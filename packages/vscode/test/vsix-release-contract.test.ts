@@ -413,7 +413,7 @@ describe("VSIX package-once lifecycle", () => {
     expect(receipt.schemaVersion).toBe(artifact.artifactSchemaVersion);
     expect(receipt.artifact.sha256).toBe(artifact.sha256(readFileSync(harness.paths.vsix)));
     expect(receipt.toolsAndInputs).toEqual(expect.objectContaining({
-      vsceVersion: "3.9.2",
+      vsceVersion: "4.1.1",
       jszipVersion: "3.10.1",
       pnpmVersion: "11.5.2",
       packageJsonSha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
@@ -453,8 +453,8 @@ describe("VSIX package-once lifecycle", () => {
   test("rejects wrong declared and resolved tool pins before invoking VSCE", async () => {
     const artifact = await loadArtifactModule();
     const cases = [
-      { label: "declared VSCE", declaredVsce: "3.9.1" },
-      { label: "resolved VSCE", resolvedVsce: "3.9.1" },
+      { label: "declared VSCE", declaredVsce: "3.9.2" },
+      { label: "resolved VSCE", resolvedVsce: "3.9.2" },
       { label: "declared JSZip", declaredJszip: "3.10.0" },
       { label: "resolved JSZip", resolvedJszip: "3.10.0" },
       { label: "actual pnpm", pnpmVersion: "11.5.1" },
@@ -715,7 +715,7 @@ describe("VSIX release surface", () => {
       "verify:ide:vsix": "pnpm --filter aurelia-2 run release:verify",
     }));
     expect(vscodePackage.devDependencies).toEqual(expect.objectContaining({
-      "@vscode/vsce": "3.9.2",
+      "@vscode/vsce": "4.1.1",
       "jszip": "3.10.1",
       "@vscode/test-electron": "3.0.0",
       "esbuild": "0.24.2",
@@ -1000,7 +1000,7 @@ async function lifecycleHarness(artifact: VsixArtifactModule, label: string) {
     nodeVersion: process.version,
     declaredPackageManager: "pnpm@11.5.2",
     pnpmVersion: "11.5.2",
-    vsceVersion: "3.9.2",
+    vsceVersion: "4.1.1",
     jszipVersion: "3.10.1",
     vscePackageJsonSha256: evidenceHash,
     jszipPackageJsonSha256: evidenceHash,
@@ -1052,7 +1052,7 @@ async function toolPinHarness(
     ...packageManifest,
     dependencies: { typescript: "6.0.3" },
     devDependencies: {
-      "@vscode/vsce": versions.declaredVsce ?? "3.9.2",
+      "@vscode/vsce": versions.declaredVsce ?? "4.1.1",
       jszip: versions.declaredJszip ?? "3.10.1",
     },
   };
@@ -1069,7 +1069,7 @@ async function toolPinHarness(
   writeFileSync(path.join(harness.repoRoot, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
   writeFileSync(vscePackageJsonPath, `${JSON.stringify({
     name: "@vscode/vsce",
-    version: versions.resolvedVsce ?? "3.9.2",
+    version: versions.resolvedVsce ?? "4.1.1",
   })}\n`);
   writeFileSync(jszipPackageJsonPath, `${JSON.stringify({
     name: "jszip",

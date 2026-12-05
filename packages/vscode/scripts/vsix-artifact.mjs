@@ -700,7 +700,7 @@ function inputEvidence(context, dependencies = {}) {
   const pnpmRuntime = pnpmRuntimeEvidence(context, dependencies);
   const pnpmVersion = pnpmRuntime.version;
   const declaredPackageManager = repositoryPackage.packageManager;
-  const expectedTools = Object.freeze({ vsce: "3.9.2", jszip: "3.10.1" });
+  const expectedTools = Object.freeze({ vsce: "4.1.1", jszip: "3.10.1" });
   if (
     extensionPackage.devDependencies?.["@vscode/vsce"] !== expectedTools.vsce
     || vscePackage.version !== expectedTools.vsce

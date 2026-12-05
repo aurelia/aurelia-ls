@@ -188,7 +188,7 @@ jobs:
           $vsceVersion = (pnpm --filter aurelia-2 exec vsce --version).Trim()
           if ($nodeVersion -ne 'v22.19.0') { throw "Expected Node v22.19.0; received $nodeVersion." }
           if ($pnpmVersion -ne '11.5.2') { throw "Expected pnpm 11.5.2; received $pnpmVersion." }
-          if ($vsceVersion -ne '3.9.2') { throw "Expected VSCE 3.9.2; received $vsceVersion." }
+          if ($vsceVersion -ne '4.1.1') { throw "Expected VSCE 4.1.1; received $vsceVersion." }
 
       - name: Recheck exact clean release tree
         run: |
@@ -434,7 +434,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ((node --version).Trim() -ne 'v22.19.0') { throw 'Node version drifted.' }
           if ((pnpm --version).Trim() -ne '11.5.2') { throw 'pnpm version drifted.' }
-          if ((pnpm --filter aurelia-2 exec vsce --version).Trim() -ne '3.9.2') { throw 'VSCE version drifted.' }
+          if ((pnpm --filter aurelia-2 exec vsce --version).Trim() -ne '4.1.1') { throw 'VSCE version drifted.' }
 
       - name: Build exact VSIX verification inputs
         run: |
@@ -523,14 +523,10 @@ jobs:
       - name: Publish the exact accepted VSIX
         if: ${{ inputs.publish }}
         env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
           VSIX_PATH: ${{ github.workspace }}/packages/vscode/.release/${{ needs.candidate.outputs.vsix_name }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if ([string]::IsNullOrWhiteSpace($env:VSCE_PAT)) {
-            throw 'VSCE_PAT is required for an opted-in Marketplace publication.'
-          }
-          pnpm --filter aurelia-2 exec vsce publish --packagePath "$env:VSIX_PATH"
+          pnpm --filter aurelia-2 exec vsce publish --oidc --packagePath "$env:VSIX_PATH"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Final verification of the published-or-ready bytes

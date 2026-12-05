@@ -473,8 +473,9 @@
     "@aurelia-ls/language-server": "workspace:*",
     "@types/vscode": "1.91.0",
     "@vscode/test-electron": "3.0.0",
-    "@vscode/vsce": "3.9.2",
+    "@vscode/vsce": "4.1.1",
     "esbuild": "0.24.2",
+    "js-yaml": "4.3.1",
     "jszip": "3.10.1",
     "mocha": "^11.7.6",
     "vscode-json-languageservice": "5.7.2"

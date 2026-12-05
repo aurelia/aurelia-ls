@@ -172,7 +172,9 @@ pnpm test:vscode:extension-host:release
 The command runs current stable and VS Code 1.91 sequentially for local use.
 CI runs the two lanes in parallel. The release workflow additionally installs
 the single packaged VSIX into isolated current/minimum hosts and publishes that
-same artifact after both lanes pass.
+same artifact after both lanes pass. Marketplace publication uses the
+`AureliaEffect` publisher's Trusted Publishing policy for `aurelia/aurelia-ls`
+and `publish-vscode.yml`.
 
 For a support report that includes a bundled server stack location, download
 the `<vsix-name>-server-source-map` artifact from that release's packaging run.
