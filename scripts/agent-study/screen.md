@@ -9,21 +9,58 @@ not an estimate of model quality or a reason to change a default.
 ## Preview without dispatch
 
 Use the trusted standalone npm **consumer directory** containing
-`node_modules/@aurelia-ls/mcp` and `package-lock.json`. This study uses the
-[frozen private task build](../../packages/mcp/docs/task-comparison.md)
-at `aa1e3cc8b`, not the first study's pilot or published 0.3.4. Retain the
+`node_modules/@aurelia-ls/mcp` and `package-lock.json`. Without a pin, the
+[private task build](../../packages/mcp/docs/task-comparison.md) at
+`aa1e3cc8b` remains the reproducible reference. It is not necessarily the
+candidate to study after later semantic fixes. Retain the
 install as a unit. The entry hashes and TypeScript 5.9.3 peer are checked;
 the plan also binds the installed tree, lockfile, Node and SDK versions.
 
 ```sh
 node scripts/agent-study/screen.mjs <consumer>
+node scripts/agent-study/screen.mjs <consumer> --pin <reviewed.json>
 node --test scripts/agent-study/study.test.mjs scripts/agent-study/screen.test.mjs
 ```
 
-Preview reads only the installed files and neutral IDs, document labels
-and hashes from `fixtures/agent-eval/second.json`. Inspect the 18 scheduled
+Preview reads the install, any specified pin and archive, and neutral IDs,
+document labels and hashes from `fixtures/agent-eval/second.json`. Inspect the 18 scheduled
 slots, including the control. It does not open participant workspaces,
 read prompts or answer keys, execute the agent or edit configuration.
+
+### Select a reviewed replacement pair
+
+Review **one** private `--with-tasks` archive and verify both entry points
+against the intended semantics. Record that review separately. Supply a
+trusted operator JSON file (UTF-8) outside the install, with exactly these
+keys. The revision is the full source commit, not the package version.
+
+```json
+{
+  "revision": "<40 hex characters>",
+  "archive": "./aurelia-ls-mcp-0.3.4.tgz",
+  "archiveSha256": "<64 hex characters>",
+  "serverSha256": "<SHA-256 of package/au-tasks.js>",
+  "cliSha256": "<SHA-256 of package/au-query.js>"
+}
+```
+
+Use the reviewed digests, not values learned from the consumer under test.
+The archive path is absolute or relative to the pin file. Install that
+exact archive with npm and TypeScript 5.9.3 in a fresh consumer. Keep
+the pin, archive and install immutable. Pass **the same `--pin` option**
+on preview and `--prepare`. The operator choice applies to every tool arm,
+never a single job. There is no automatic upgrade or acceptance mode.
+
+The override verifies the npm lock's SHA-512 integrity against the archive,
+reads both JS members via system `tar` without extracting to disk, and
+checks the installed pair. Before each job it rechecks the original pin
+bytes, archive, install and plan. The recorded stack includes the pair,
+pin and archive hashes even on ordinary trials. The unmasked report keeps
+these identities without local paths. Hashes establish byte identity, not
+proof that the operator's revision label is correct. A changed candidate
+needs a new review, plan and records, never a partial block substitution.
+
+## Comparisons
 
 | Arm | Analyzer | Prompt intervention |
 |---|---|---|
@@ -58,7 +95,7 @@ mode and an isolated pre-block access canary separately, not as trials.
 If either interface is unavailable, stop and repair delivery before starting.
 
 ```sh
-node scripts/agent-study/screen.mjs <consumer> --prepare --kit <kit> --client <binary> --framework <local-framework>
+node scripts/agent-study/screen.mjs <consumer> --pin <reviewed.json> --prepare --kit <kit> --client <binary> --framework <local-framework>
 node scripts/agent-study/run.mjs <plan.json> <arm> <task> 1 main
 ```
 

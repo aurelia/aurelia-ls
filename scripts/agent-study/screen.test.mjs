@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -8,7 +9,7 @@ import { instructions, read, sha256 } from './design.mjs';
 import { clientArgs } from './client.mjs';
 import { audit, auditTemplate, evidence } from './evidence.mjs';
 import { blocks } from './results.mjs';
-import { checkAssignment, screenDesign } from './screen.mjs';
+import { checkAssignment, checkPlan, installedStack, screenDesign } from './screen.mjs';
 
 const hashes = Object.fromEntries(['panels', 'journeys', 'ledger']
   .map(task => [task, { main: sha256(task), holdout: sha256('other-' + task) }]));
@@ -120,9 +121,17 @@ test('synthetic reports keep positive edits, harm, missing checks, invalid runs 
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const records = path.join(root, 'records');
   mkdirSync(records);
+  const pin = {
+    revision: 'c'.repeat(40), serverSha256: sha256('sdk'), cliSha256: sha256('cli'),
+    archiveSha256: sha256('archive'), pinSha256: sha256('review'),
+  };
+  const stack = {
+    consumer: 'C:/kit with space', server: 'C:/kit with space/au-tasks.js', cli: 'C:/kit with space/au-query.js',
+    pin: { ...pin, archive: '/private/pair.tgz', pinFile: '/private/review.json' },
+  };
   const plan = {
-    ...design('main'), records, timeout: 1, clientHash: 'client', kitHash: 'kit',
-    stack: { consumer: 'C:/kit with space' },
+    ...screenDesign(neutral, 'main', stack.server, stack.cli, stack.pin),
+    records, stack, timeout: 1, clientHash: 'client', kitHash: 'kit',
   };
   const planFile = path.join(root, 'plan.json');
   writeFileSync(planFile, JSON.stringify(plan));
@@ -166,11 +175,13 @@ test('synthetic reports keep positive edits, harm, missing checks, invalid runs 
   const masked = run('masked', '--blind');
   assert.equal(masked.length, 18);
   assert.doesNotMatch(JSON.stringify(masked), /kit with space|MCP|CLI|au-query|timeout|harmful/u);
+  assert(!JSON.stringify(masked).includes(pin.pinSha256));
   const template = run('audit', '--audit-template');
   assert.equal(Object.keys(template).length, 18);
   const votes = path.join(root, 'votes.json');
   writeFileSync(votes, JSON.stringify(decisions));
-  const { summary, data } = run('report', '--audit', path.join(root, 'audit'), '--decisions', votes);
+  const { summary, data, candidate } = run('report', '--audit', path.join(root, 'audit'), '--decisions', votes);
+  assert.deepEqual(candidate, pin);
   assert.equal(summary.a.clean, 2);
   assert.equal(summary.a.control, 'clean');
   assert.equal(summary.n.misses, 2);
@@ -182,4 +193,87 @@ test('synthetic reports keep positive edits, harm, missing checks, invalid runs 
   assert.equal(summary.f.harmUnknown, 2);
   assert.equal(summary.l.useUnreviewed, 2);
   assert(data.every(row => row.review[0].met === false && row.audit.discovery === 'unknown'));
+});
+
+test('an operator must select one reviewed archive pair, frozen through staging and records', t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'screen-review-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const consumer = path.join(root, 'test consumer');
+  const modules = path.join(consumer, 'node_modules');
+  const pkg = path.join(modules, '@aurelia-ls', 'mcp');
+  const put = (file, value) => {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value));
+  };
+  const server = 'throw Error("do not run server");';
+  const cli = 'throw Error("do not run CLI");';
+  for (const dir of [pkg, path.join(root, 'package')]) {
+    put(path.join(dir, 'au-tasks.js'), server);
+    put(path.join(dir, 'au-query.js'), cli);
+  }
+  put(path.join(pkg, 'docs/aurelia-user-docs.manifest.json'), { source: { sourceRevision: design('main').revisions.rc2 } });
+  for (const key of ['@modelcontextprotocol/sdk', 'zod', 'typescript']) {
+    put(path.join(modules, key, 'package.json'), { version: key === 'typescript' ? '5.9.3' : 'test' });
+  }
+  const archive = 'test pair.tgz';
+  execFileSync('tar', ['-czf', archive, 'package'], { cwd: root, windowsHide: true });
+  const bytes = readFileSync(path.join(root, archive));
+  const integrity = 'sha512-' + createHash('sha512').update(bytes).digest('base64');
+  const lock = path.join(consumer, 'package-lock.json');
+  const setLock = value => put(lock, { packages: { 'node_modules/@aurelia-ls/mcp': { integrity: value } } });
+  setLock(integrity);
+  const pinFile = path.join(root, 'review.json');
+  const pin = {
+    revision: 'a'.repeat(40), archive, archiveSha256: sha256(bytes),
+    serverSha256: sha256(server).toUpperCase(), cliSha256: sha256(cli),
+  };
+  put(pinFile, pin);
+  assert.throws(() => installedStack(consumer), /frozen task MCP/u);
+  const preview = JSON.parse(execFileSync(process.execPath, [
+    path.join(import.meta.dirname, 'screen.mjs'), consumer, '--pin', pinFile,
+  ], { encoding: 'utf8', windowsHide: true }));
+  const { stack } = preview;
+  assert.equal(preview.mode, 'preview');
+  assert.equal(stack.pin.pinSha256, sha256(JSON.stringify(pin)));
+  assert.equal(stack.pin.archiveSha256, sha256(bytes));
+  for (const name of ['n', 'm', 'd']) assert.equal(preview.arms[name].digest, sha256(server));
+  for (const name of ['f', 'l']) assert.equal(preview.arms[name].digest, sha256(cli));
+  const client = path.join(root, 'client.txt');
+  put(client, 'inert');
+  put(path.join(root, 'kit.json'), {});
+  const plan = {
+    ...screenDesign(neutral, 'main', stack.server, stack.cli, stack.pin), stack,
+    client, clientHash: sha256('inert'), kit: root, kitHash: sha256('{}'),
+  };
+  const job = 'panels.main.1.a';
+  checkPlan(plan, job);
+  const record = {
+    task: 'panels', name: 'a', rep: 1, variant: 'main', job, definition: { prompt: 'panels', sourceDigest: hashes.panels.main },
+    clientHash: plan.clientHash, kitHash: plan.kitHash, planHash: sha256(JSON.stringify(plan)), stack,
+    toolHash: null, initial: { instructions: null },
+  };
+  checkAssignment(plan, record);
+  const altered = structuredClone(record);
+  altered.stack.pin.cliSha256 = sha256('different');
+  assert.throws(() => checkAssignment(plan, altered));
+  const mixed = structuredClone(plan);
+  mixed.arms.l.digest = design('main').arms.l.digest;
+  assert.throws(() => checkPlan(mixed, job), /Screen changed/u);
+  put(pinFile, JSON.stringify(pin) + '\n');
+  assert.throws(() => checkPlan(plan, job), /Reviewed pair or installation changed/u);
+  put(pinFile, { ...pin, cliSha256: 'not-a-digest' });
+  assert.throws(() => installedStack(consumer, pinFile));
+  put(pinFile, { ...pin, auto: true });
+  assert.throws(() => installedStack(consumer, pinFile));
+  put(pinFile, { ...pin, cliSha256: sha256('spliced') });
+  put(stack.cli, 'spliced');
+  assert.throws(() => installedStack(consumer, pinFile), /archive task CLI mismatch/u);
+  put(pinFile, pin);
+  assert.throws(() => checkPlan(plan, job), /matching task CLI/u);
+  put(stack.cli, cli);
+  setLock('sha512-other');
+  assert.throws(() => checkPlan(plan, job), /reviewed archive/u);
+  setLock(integrity);
+  put(path.join(root, archive), 'changed');
+  assert.throws(() => checkPlan(plan, job), /Reviewed archive changed/u);
 });
