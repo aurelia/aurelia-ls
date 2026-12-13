@@ -12,6 +12,7 @@ import { frameworkDeclarationSourceSpec, typeMatchesFrameworkDeclarationSource }
 import type { TypeSystemProject } from '../type-system/project.js';
 import { NavigationImports, type NavigationImport } from './imperative-imports.js';
 import { imperativeSources } from './imperative-owners.js';
+import { hasLexicalComponentThis } from './imperative-context.js';
 import type { ImperativeReceiver } from './imperative-types.js';
 
 const receiverKeys = new Map<string, ImperativeReceiver['receiver']>([
@@ -254,7 +255,9 @@ export function createImperativeReceiverReader(
       return assigned.length === 1 && result == null && !ts.isParameter(declaration) ? written
         : open(result ?? written, 'The router receiver can be reassigned.');
     }
-    if (ts.isPropertyDeclaration(declaration) && declaration.initializer == null) return contract(annotation(declaration));
+    if (ts.isPropertyDeclaration(declaration) && declaration.initializer == null) {
+      return open(annotation(declaration), 'An uninitialized field type does not establish how the router is supplied.');
+    }
     return result;
   }
 
@@ -285,6 +288,9 @@ export function createImperativeReceiverReader(
     const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
     if (declaration == null) return null;
     const result = declarationReceiver(declaration);
+    if (!ts.isIdentifier(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword && !hasLexicalComponentThis(node)) {
+      return open(result, 'The callback can replace the receiver of this method.');
+    }
     if (!ts.isIdentifier(node) && node.expression.kind !== ts.SyntaxKind.ThisKeyword) {
       return open(result, 'The service belongs to another object, not necessarily this placement.');
     }

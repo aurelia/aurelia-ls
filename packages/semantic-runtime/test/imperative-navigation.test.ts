@@ -155,3 +155,49 @@ test('the router configuration alone does not prove which provider is injected',
     expect(await check()).toBeNull();
   } finally { runtime.retireWorkspaceIncarnation(); fixture.dispose(); }
 }, 60_000);
+
+test('retains the owner of inline definitions, and marks escaped or uninitialized methods as manual boundaries', async () => {
+  const fixture = setup();
+  const script = [
+    "import { resolve } from '@aurelia/kernel';",
+    "import { IRouter, IContextRouter, route, RouterConfiguration } from '@aurelia/router';",
+    "import { Aurelia, StandardConfiguration, CustomElement, customElement } from '@aurelia/runtime-html';",
+    "declare function consume(method: unknown): void;",
+    "const Leaf = CustomElement.define({ name:'inline-route', template:'Inline' }, class Inline {",
+    "  #local = resolve(IContextRouter);",
+    "  site = resolve(IRouter);",
+    "  declared!: IRouter;",
+    "  delegate = this.site.load.bind(this.site);",
+    "  check(){",
+    "    this.#local.load('owned');",
+    "    consume(this.site.load);",
+    "    consume(this.#local.load.bind(this.#local));",
+    "    this.delegate('delegate');",
+    "    this.declared.load('type-only');",
+    "    return this.site.generatePath;",
+    "  }",
+    "});",
+    "@route({ routes: [Leaf] })",
+    "@customElement({ name: 'shell', template: '<au-viewport></au-viewport>' }) class Shell {}",
+    registration,
+  ].join('\n');
+  fixture.put('src/main.ts', script);
+  const runtime = await createSemanticRuntime({ workspaceRoot: fixture.root, projectDiscovery: 'single-root' });
+  try {
+    const app = await runtime.openApp({ analysisDepth: 'binding-observation' });
+    const rows = collectImperativeNavigation(runtime.workspace.store, app.emission);
+    const target = app.emission.resourceIndex.lookupByResourceName('inline-route')!.target.identityHandle;
+    expect(target).not.toBeNull();
+    expect(rows.every(row => row.ownerIdentity === target && row.ownerName === 'Inline')).toBe(true);
+    expect(rows.map(row => [row.text, row.ownership])).toEqual([
+      ["'owned'", 'router'],
+      ['this.site.load', 'gap'],
+      ['this.#local.load.bind(this.#local)', 'gap'],
+      ["'delegate'", 'gap'],
+      ["'type-only'", 'gap'],
+      ['this.site.generatePath', 'gap'],
+    ]);
+    expect(rows[0]?.context).toBe('owner');
+    expect(rows.slice(1).every(row => row.reason && row.context === 'unknown')).toBe(true);
+  } finally { runtime.retireWorkspaceIncarnation(); fixture.dispose(); }
+}, 60_000);

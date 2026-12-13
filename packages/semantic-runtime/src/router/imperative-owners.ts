@@ -78,12 +78,16 @@ export function imperativeOwner(
     || (ts.isVariableDeclaration(declaration.parent) && ts.isVariableDeclarationList(declaration.parent.parent)
       && ts.isVariableStatement(declaration.parent.parent.parent)
       && ts.isSourceFile(declaration.parent.parent.parent.parent));
-  const resource = topLevel ? app.resourceIndex.lookupByTypeScriptDeclaration(types, declaration) : null;
+  const carrier = ts.isClassExpression(declaration) && ts.isCallExpression(declaration.parent)
+    && declaration.parent.arguments[1] === declaration ? declaration.parent : null;
+  const resource = carrier != null ? app.resourceIndex.lookupByCarrierNode(types.readEvaluatedNode(carrier))
+    : topLevel ? app.resourceIndex.lookupByTypeScriptDeclaration(types, declaration) : null;
   const element = resource?.type === ResourceDefinitionKind.CustomElement ? resource : null;
+  const variable = carrier != null && ts.isVariableDeclaration(carrier.parent) ? carrier.parent.name : null;
   return {
     ownerIdentity: element?.target.identityHandle ?? null,
-    ownerName: local ?? element?.name ?? null,
-    ownerSource: imperativeSource(declaration.name ?? declaration),
+    ownerName: local ?? (variable != null && ts.isIdentifier(variable) ? variable.text : null) ?? element?.name ?? null,
+    ownerSource: imperativeSource(declaration.name ?? variable ?? declaration),
   };
 }
 

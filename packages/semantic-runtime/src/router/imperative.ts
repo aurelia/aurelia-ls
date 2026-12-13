@@ -8,7 +8,7 @@ import { NavigationImports } from './imperative-imports.js';
 import type { IdentityHandle, ProductHandle } from '../kernel/handles.js';
 import type { KernelStore } from '../kernel/store.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
-import { navigationCall, projectNavigationCall } from './imperative-calls.js';
+import { navigationCall, navigationEscape, projectNavigationCall } from './imperative-calls.js';
 import { collectGuardNavigation } from './imperative-guards.js';
 import { createImperativeOwnerReader, imperativeOwnerClasses, imperativeSources } from './imperative-owners.js';
 import { createImperativeReceiverReader } from './imperative-receivers.js';
@@ -123,6 +123,11 @@ export function collectImperativeNavigation(
           localRouterImport || candidates.some(owner => owner.ownerIdentity != null));
         if (shape != null) {
           for (const owner of candidates) inputs.push(projectNavigationCall(app, node, shape, owner, readReceiver));
+        }
+      } else if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+        const escape = navigationEscape(node, readReceiver);
+        if (escape != null) {
+          for (const owner of owners(node)) inputs.push({ ...owner, ...escape });
         }
       }
       ts.forEachChild(node, visit);

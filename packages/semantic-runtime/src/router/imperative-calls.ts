@@ -1,8 +1,8 @@
 import ts from 'typescript';
 
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
-import { unwrapExpression } from '../evaluation/ts-syntax.js';
-import { hasLexicalComponentThis, navigationContext } from './imperative-context.js';
+import { hasModifier, unwrapExpression } from '../evaluation/ts-syntax.js';
+import { navigationContext } from './imperative-context.js';
 import { imperativeSource } from './imperative-owners.js';
 import type { ImperativeNavigationInput, ImperativeOwner, ImperativeReceiver } from './imperative-types.js';
 import { readNavigationValue, readString } from './imperative-values.js';
@@ -55,17 +55,20 @@ function indirectCall(
   read: ReceiverReader,
 ): CallShape | null {
   const types = app.typeSystem.forSourceFile(callee.getSourceFile().fileName);
-  let name = callee.getText();
+  let name: string;
   let origin: ts.Expression | null = null;
   let argument = 0;
   if (ts.isPropertyAccessExpression(callee) && (callee.name.text === 'call' || callee.name.text === 'apply')) {
     name = callee.name.text;
     argument = 1;
     origin = unwrapExpression(callee.expression);
-  } else if (ts.isIdentifier(callee)) {
-    const declaration = types.readProgramSymbolAtLocation(callee)?.valueDeclaration;
+  } else if (ts.isIdentifier(callee) || (ts.isPropertyAccessExpression(callee)
+    && callee.expression.kind === ts.SyntaxKind.ThisKeyword)) {
+    const local = ts.isIdentifier(callee) ? callee : callee.name;
+    name = local.text;
+    const declaration = types.readProgramSymbolAtLocation(local)?.valueDeclaration;
     if (declaration == null || declaration.getSourceFile() !== callee.getSourceFile()) return null;
-    if (ts.isVariableDeclaration(declaration) && declaration.initializer != null) {
+    if ((ts.isVariableDeclaration(declaration) || ts.isPropertyDeclaration(declaration)) && declaration.initializer != null) {
       origin = unwrapExpression(declaration.initializer);
       if (ts.isArrowFunction(origin) && !ts.isBlock(origin.body)) {
         const body = unwrapExpression(origin.body);
@@ -84,7 +87,7 @@ function indirectCall(
   } else if (ts.isCallExpression(callee)) {
     name = 'bind';
     origin = callee;
-  }
+  } else return null;
   if (origin != null && ts.isCallExpression(origin) && ts.isPropertyAccessExpression(origin.expression)
     && origin.expression.name.text === 'bind') origin = unwrapExpression(origin.expression.expression);
   if (origin == null || !access(origin)) return null;
@@ -109,7 +112,10 @@ export function navigationCall(
   if (!access(method)) return indirectCall(app, method, read);
   const operation = ts.isPropertyAccessExpression(method) ? method.name.text : readString(app, method.argumentExpression);
   if (operation != null && !isNavigationMethod(operation)) {
-    return operation === 'call' || operation === 'apply' ? indirectCall(app, method, read) : null;
+    if (operation === 'call' || operation === 'apply' || method.expression.kind === ts.SyntaxKind.ThisKeyword) {
+      return indirectCall(app, method, read);
+    }
+    return null;
   }
   const receiver = read(method.expression);
   if (operation == null) {
@@ -129,9 +135,39 @@ export function navigationCall(
   }
   const allowed = receiver.receiver === 'IRouteContext' ? contextMethods : routerMethods;
   if (!allowed.has(operation)) return null;
-  const invalidThis = ts.isPropertyAccessExpression(method.expression)
-    && method.expression.expression.kind === ts.SyntaxKind.ThisKeyword && !hasLexicalComponentThis(method.expression);
-  return { operation, receiver, reason: receiver.reason ?? (invalidThis ? 'The callback can replace the receiver of this method.' : null) };
+  return { operation, receiver, reason: receiver.reason };
+}
+
+/**
+ * A method value passed to unknown code carries neither a fixed instruction
+ * nor the original this binding. Its reference is a boundary, not a call. A
+ * local alias invoked in the same source is handled at the call above.
+ */
+export function navigationEscape(
+  method: Access,
+  read: ReceiverReader,
+): Omit<ImperativeNavigationInput, keyof ImperativeOwner> | null {
+  const operation = ts.isPropertyAccessExpression(method) ? method.name.text
+    : ts.isStringLiteralLike(method.argumentExpression) ? method.argumentExpression.text : null;
+  if (operation == null || !isNavigationMethod(operation)) return null;
+  let use: ts.Expression = method;
+  while (ts.isParenthesizedExpression(use.parent) || ts.isNonNullExpression(use.parent)
+    || ts.isAsExpression(use.parent) || ts.isSatisfiesExpression(use.parent)) use = use.parent;
+  if (ts.isPropertyAccessExpression(use.parent) && use.parent.name.text === 'bind'
+    && ts.isCallExpression(use.parent.parent)) use = use.parent.parent;
+  const parent = use.parent;
+  if (!(ts.isCallExpression(parent) && parent.expression !== use || ts.isReturnStatement(parent)
+    || ts.isArrowFunction(parent) || ts.isPropertyAssignment(parent) || ts.isArrayLiteralExpression(parent)
+    || ts.isExportAssignment(parent) || (ts.isVariableDeclaration(parent) && ts.isVariableDeclarationList(parent.parent)
+      && hasModifier(parent.parent.parent, ts.SyntaxKind.ExportKeyword)))) return null;
+  const receiver = read(method.expression);
+  if (receiver == null || !(receiver.receiver === 'IRouteContext' ? contextMethods : routerMethods).has(operation)) return null;
+  const reason = 'A router method is passed on as a value. Check the eventual receiver, context and arguments.';
+  return {
+    source: imperativeSource(use), text: use.getText(), operation, kind: 'imperative',
+    ownership: 'gap', context: 'unknown', receiver: receiver.receiver, routerManifest: receiver.routerManifest,
+    reason, value: { kind: 'unknown', reason },
+  };
 }
 
 export function projectNavigationCall(
