@@ -38,6 +38,7 @@ test('the private task menu and CLI deliver the same selected facts and text', a
       { name: 'aurelia_check', arguments: { page: { size: 0 } } },
       { name: 'aurelia_framework', arguments: { filePath: position.filePath } },
       { name: 'aurelia_router_migration', arguments: { compareTo: 'redesign-2595-a46dfd2565' } },
+      { name: 'aurelia_rename', arguments: { ...position, character: 29, newName: 'public-label' } },
     ].map(request => ({ ...request, arguments: { ...request.arguments, workspaceRoot: root } }));
     const replies = [];
     for (const request of requests) replies.push(await ask(client, request.name, request.arguments));
@@ -66,6 +67,14 @@ test('the private task menu and CLI deliver the same selected facts and text', a
     expect(text.stdout).toContain('src/product-card.html@37..46');
     expect(replies[2]!.text).toContain('labelText');
     expect(replies[3]!.text).not.toContain('\\u000a');
+    // Same line as the internal member, but the TS literal selects the public name.
+    const alias = replies[6]!;
+    expect(alias.data.value).toMatchObject({
+      selection: 'exact', value: { status: 'available', editCount: 2, candidateCount: 0 },
+    });
+    expect(alias.text).toContain('src/product-card.ts@229..242 [bindable-attribute-alias-declaration]');
+    expect(alias.text).toContain('src/app.html@54..67 [bindable-attribute]');
+    expect(alias.text).not.toContain('src/product-card.html');
     await ask(client, rename.name, rename.arguments, true);
     await ask(client, 'aurelia_check', { workspaceRoot: root, queryKind: 'routes' }, true);
     const bad = await ask(client, read.name, { patternId: 'missing-pattern' }, true);
@@ -114,7 +123,8 @@ test('project tasks refuse ambiguous and foreign owners, and an old edit page ca
     const { newName, ...reference } = args;
     const open = await ask(client, rename.name, reference);
     expect(open.data.value).toMatchObject({ coverage: 'open', value: { candidateCount: 0 } });
-    expect(open.text).toContain('public bindable attribute name is unresolved');
+    expect(open.text).toContain("The bindable attribute name for 'product-card.labelText' is unresolved.");
+    expect(open.text).toContain('Check its configuration before editing.');
     writeFileSync(path.join(workspaceRoot, 'second/src/app.html'),
       '<product-card label-text.bind="aliasLabel"></product-card>\n'.repeat(7));
     const refused = await ask(client, rename.name, { ...reference, newName });
