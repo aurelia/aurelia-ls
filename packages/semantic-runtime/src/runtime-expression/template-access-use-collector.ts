@@ -411,7 +411,7 @@ function addMemberAccess(
     return;
   }
   const memberContext = expression.$kind === 'AccessMember'
-    ? optionalContext(context, expression.optional || expressionHasOptionalChain(expression.object), expression)
+    ? propertyAccessContext(context, expression, role)
     : context;
   const lexicalDeclaration = rootCallbackLocalDeclaration(
     expression,
@@ -437,7 +437,7 @@ function addKeyedAccess(
   addAccess(
     rows,
     expression,
-    optionalContext(context, expression.optional || expressionHasOptionalChain(expression.object), expression),
+    propertyAccessContext(context, expression, role),
     role,
     RuntimeExpressionAccessForm.Keyed,
     {
@@ -450,6 +450,21 @@ function addKeyedAccess(
       lexicalDeclarationSpan: null,
     },
   );
+}
+
+function propertyAccessContext(
+  context: AccessCollectionContext,
+  expression: AccessMemberExpression | AccessKeyedExpression,
+  role: RuntimeExpressionAccessRole,
+): AccessCollectionContext {
+  if (expression.optional || expressionHasOptionalChain(expression.object)) {
+    return optionalContext(context, true, expression);
+  }
+  // Even a non-optional access skips the observation and property read on a nullish receiver
+  // (strict mode throws instead). astAssign may create the receiver, so do not qualify writes.
+  return role === RuntimeExpressionAccessRole.Read || role === RuntimeExpressionAccessRole.Call
+    ? qualifiedContext(context, RuntimeExpressionExecutionQualifierKind.RuntimeReceiverGuard, expression.object, null, false)
+    : context;
 }
 
 function addAccess(
