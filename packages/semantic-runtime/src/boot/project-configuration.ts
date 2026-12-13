@@ -2,7 +2,6 @@ import path from 'node:path';
 import ts from 'typescript';
 
 import { SEMANTIC_FRAMEWORK_ACTIVE_PROFILES } from '../framework/versions.js';
-import type { ComputationRead } from '../kernel/computation-lifecycle.js';
 import { stableKernelLocalHash } from '../kernel/handles.js';
 import {
   DEFAULT_SEMANTIC_PROJECT_FINDING_RULE_DISPOSITIONS,
@@ -17,6 +16,7 @@ import {
 } from '../findings/analysis-limitation-policy.js';
 import type {
   SemanticRuntimeProjectInputGeneration,
+  SemanticRuntimeProjectInputRead,
   SemanticRuntimeProjectInputReadScope,
 } from '../kernel/project-input.js';
 import { AuthoredSourceBoundary } from './source-boundary.js';
@@ -170,7 +170,7 @@ export class ProjectConfigurationResult {
     }));
   }
 
-  readRegisteredInputs(): readonly ComputationRead[] {
+  readRegisteredInputs(): readonly SemanticRuntimeProjectInputRead[] {
     return this.inputReadScope.readRegisteredInputs();
   }
 

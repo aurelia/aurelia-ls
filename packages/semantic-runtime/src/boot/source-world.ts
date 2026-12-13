@@ -342,10 +342,8 @@ const sourceWorldProjectReadScopes = new WeakMap<
 function sourceWorldProjectReads(
   project: ResolvedSemanticSourceWorldProject,
 ): readonly SemanticRuntimeProjectInputRead[] {
-  const configurationReads = project.projectConfiguration.readRegisteredInputs()
-    .filter((read): read is SemanticRuntimeProjectInputRead => read instanceof SemanticRuntimeProjectInputRead);
   return [
-    ...configurationReads,
+    ...project.projectConfiguration.readRegisteredInputs(),
     ...(sourceWorldProjectReadScopes.get(project)?.readRegisteredInputs() ?? []),
   ];
 }
