@@ -143,6 +143,12 @@ describe('opaque registry authoring boundary', () => {
     });
     expect(appDiagnosticSummary.coverage).toBe(SemanticRuntimeAnswerCoverage.Open);
     expect(appDiagnosticSummary.value.rows).toEqual([]);
+    const overview = app.ask({ kind: SemanticAppQueryKind.AppOverview, diagnosticPageSize: 0 });
+    expect(overview.coverage).toBe(SemanticRuntimeAnswerCoverage.Open);
+    expect(overview.value).not.toMatchObject({ displayText: expect.stringContaining('Pressure: no diagnostic rows') });
+    for (const result of [overview, diagnostics, appDiagnostics, appDiagnosticSummary]) {
+      expect(result.value).toMatchObject({ displayText: expect.stringContaining('Diagnostic coverage: open') });
+    }
   }, 30_000);
 
   test('keeps source-owned closed registry resources fully authorable', async () => {

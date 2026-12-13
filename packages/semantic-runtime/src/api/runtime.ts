@@ -283,6 +283,7 @@ import {
 import {
   appDiagnosticRows,
   appDiagnosticSummaryRows,
+  diagnosticCoverageNotice,
 } from './app-diagnostics.js';
 import {
   appDiagnosticPresentation,
@@ -3949,10 +3950,11 @@ function appDiagnosticsDisplayText(
   rows: readonly SemanticAppDiagnosticRow[],
   allRows: readonly SemanticAppDiagnosticRow[],
   typeScript: SemanticAppDiagnosticsResult['typeScript'],
+  coverage: SemanticRuntimeAnswerCoverage,
 ): string {
   const lines = [
     `Diagnostics: returned ${rows.length} of ${allRows.length} row(s).`,
-    ...appDiagnosticTotalsText(allRows, typeScript),
+    ...appDiagnosticTotalsText(allRows, typeScript, coverage),
   ];
   if (rows.length > 0) {
     const frameworkCodes = runtimeUniqueValues(rows, (row) => row.frameworkErrorCode, RUNTIME_DISPLAY_LIST_LIMIT);
@@ -3972,14 +3974,17 @@ function appDiagnosticsDisplayText(
 function appDiagnosticTotalsText(
   rows: readonly SemanticAppDiagnosticRow[],
   typeScript: SemanticAppDiagnosticsResult['typeScript'],
+  coverage: SemanticRuntimeAnswerCoverage,
 ): string[] {
   const scope = typeScript == null
     ? 'Scope: available products only; excludes TypeScript diagnostics and query-time type projections.'
     : semanticTypeScriptEnvironmentDisplayText(typeScript);
+  const notice = diagnosticCoverageNotice(coverage);
   return rows.length === 0
-    ? [scope, 'Pressure: no app diagnostics in this projection.']
+    ? [scope, notice ?? 'Pressure: no app diagnostics in this projection.']
     : [
         scope,
+        ...(notice == null ? [] : [notice]),
         `Severity (all diagnostic rows): ${runtimeCountMapDisplay(runtimeCountValues(rows, (row) => row.severity))}.`,
         `Domains (all diagnostic rows): ${runtimeCountMapDisplay(runtimeCountValues(rows, (row) => row.diagnosticDomain))}.`,
       ];
@@ -3993,11 +3998,12 @@ function appDiagnosticSummaryDisplayText(
   rows: readonly SemanticAppDiagnosticSummaryRow[],
   diagnostics: readonly SemanticAppDiagnosticRow[],
   typeScript: SemanticAppDiagnosticSummaryResult['typeScript'],
+  coverage: SemanticRuntimeAnswerCoverage,
 ): string {
   const covered = rows.reduce((count, row) => count + row.count, 0);
   const lines = [
     `Diagnostic clusters: ${rows.length} on this page, covering ${covered} of ${diagnostics.length} diagnostic row(s).`,
-    ...appDiagnosticTotalsText(diagnostics, typeScript),
+    ...appDiagnosticTotalsText(diagnostics, typeScript, coverage),
   ];
   if (rows.length > 0) {
     lines.push(`Clusters: ${rows.slice(0, RUNTIME_DISPLAY_SAMPLE_LIMIT).map((row) =>
@@ -5414,7 +5420,7 @@ export class SemanticApp {
       SemanticRuntimeAnswerResult.Answered,
       `Returned ${paged.rows.length} of ${rows.length} app diagnostic row(s).`,
       {
-        displayText: appDiagnosticsDisplayText(paged.rows, rows, typeScript),
+        displayText: appDiagnosticsDisplayText(paged.rows, rows, typeScript, coverage),
         typeScript,
         rows: paged.rows,
         presentation: appDiagnosticPresentation(paged.rows, paged.rows.length === rows.length),
@@ -5447,7 +5453,7 @@ export class SemanticApp {
       `Returned ${paged.rows.length} of ${rows.length} app diagnostic cluster(s); ${diagnosticRows.length} diagnostic row(s) in total.`,
       {
         totalDiagnosticRows: diagnosticRows.length,
-        displayText: appDiagnosticSummaryDisplayText(paged.rows, diagnosticRows, typeScript),
+        displayText: appDiagnosticSummaryDisplayText(paged.rows, diagnosticRows, typeScript, coverage),
         typeScript,
         rows: paged.rows,
       },

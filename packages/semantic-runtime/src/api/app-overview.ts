@@ -23,6 +23,7 @@ import {
   type SemanticSourceReference,
 } from './source-reference.js';
 import { semanticTypeScriptEnvironmentDisplayText } from './typescript-environment.js';
+import { diagnosticCoverageNotice } from './app-diagnostics.js';
 
 export function readSemanticAppOverview(
   ask: (query: SemanticAppQuery) => SemanticRuntimeAnswer<unknown>,
@@ -77,7 +78,7 @@ export function readSemanticAppOverview(
     SemanticRuntimeAnswerResult.Answered,
     `Read app overview: ${summary.summary} ${diagnostics.summary} ${analysisLimitations.summary}`,
     value,
-    COMPLETE_COLLECTION_ANSWER_OPTIONS,
+    { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, coverage: diagnostics.coverage },
   );
 }
 
@@ -126,8 +127,10 @@ function semanticAppOverviewDisplayText(value: Omit<SemanticAppOverviewResult, '
     lines.push(`Routing: ${app.routeConfigs} route config model(s), ${app.routeContexts} potential context(s), ${app.typedNavigationInstructions} typed navigation instruction(s), ${app.componentAgents} planned component agent(s).`);
   }
   lines.push(`Diagnostics: available products at ${app.analysisDepth} only. Use app-diagnostics for binding observation and TypeScript diagnostics.`);
+  const notice = diagnosticCoverageNotice(value.diagnostics.coverage);
+  if (notice != null) lines.push(notice);
   if (diagnosticRows === 0 && configuredLimitations === 0) {
-    lines.push(value.buildProfile.diagnostics.length === 0
+    if (notice == null) lines.push(value.buildProfile.diagnostics.length === 0
       ? 'Pressure: no diagnostic rows or configured analysis limitations.'
       : 'Pressure: no app diagnostic rows or configured analysis limitations. Build configuration diagnostics are separate.');
   } else {

@@ -1,0 +1,95 @@
+import path from 'node:path';
+import { expect, test } from 'vitest';
+
+import { createSemanticRuntime } from '../src/api/runtime.js';
+import type { SemanticAppOverviewResult, SemanticAppQuery } from '../src/api/contracts.js';
+import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
+import { MutableProjectSourceOverlay } from './support/incremental-conformance.js';
+import { routerReviewApp } from './support/router-review-app.js';
+
+const request = { inquiryProfile: 'mcp-orientation', appRetention: 'retain-app' } as const;
+const fixture = (name: string) => path.resolve(import.meta.dirname, '../fixtures/pressure', name);
+
+test('overview diagnostic pages stay on the issuing projection in single and batch replays', async () => {
+  const runtime = await createSemanticRuntime({ workspaceRoot: fixture('kernel-api-errors') });
+  try {
+    let shallowPage: SemanticAppQuery | undefined;
+    for (const analysisDepth of ['runtime-topology', 'binding-observation'] as const) {
+      for (const size of [1, 0]) {
+        const overview = await runtime.answerAppQuery({ ...request, kind: 'app-overview', analysisDepth, diagnosticPageSize: size });
+        const diagnostics = (overview.value as SemanticAppOverviewResult).diagnostics;
+        const target = diagnostics.continuations!.find(c => c.kind === 'next-page')!.targetQuery!;
+        expect(target.diagnosticProjection).toBe('available-products');
+        const single = await runtime.answerAppQuery({ ...request, ...target });
+        expect(single).toMatchObject({
+          result: 'answered', analysisDepth,
+          page: { totalRows: diagnostics.page!.totalRows },
+        });
+        if (analysisDepth === 'runtime-topology') shallowPage = target;
+        expect(single.page!.returnedRows).toBeGreaterThan(0);
+        const batch = await runtime.answerAppQueries({ ...request, queries: [target] });
+        expect(batch.value.rows[0]!.answer).toMatchObject({ result: 'answered', page: single.page, value: single.value });
+      }
+    }
+    // Asking for the ordinary diagnostic family is not a request for the cheaper overview projection.
+    const explicit = await runtime.answerAppQuery({ ...request, kind: 'app-diagnostic-summary' });
+    expect(explicit.analysisDepth).toBe('binding-observation');
+    const stale = await runtime.answerAppQuery({ ...request, ...shallowPage! });
+    expect(stale).toMatchObject({ result: 'invalid', page: { cursorProblem: { kind: 'stale' } } });
+    expect(stale.continuations ?? []).toEqual([]);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
+test('a source cutoff remains visible through overview, batch, and size-zero diagnostics', async () => {
+  const { root: rootDir, save, dispose } = routerReviewApp();
+  save('z.html', '<p>Undiscovered</p>');
+  const runtime = await createSemanticRuntime({
+    workspaceRoot: rootDir, projects: [{ rootDir, sourceDiscoveryOptions: { maxFiles: 4 } }],
+  });
+  try {
+    const batch = await runtime.answerAppQueries({
+      ...request, queries: [
+        { kind: 'app-overview', diagnosticPageSize: 0 },
+        { kind: 'template-diagnostics', page: { size: 0 } },
+      ],
+    });
+    for (const { answer } of batch.value.rows) {
+      expect(answer).toMatchObject({ coverage: 'truncated', value: { displayText: expect.stringContaining('Diagnostic coverage: truncated') } });
+    }
+    expect(batch.value.displayText).toContain('Child exceptions (2)');
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 60_000);
+
+test('repair continuations retain the exact diagnostic file rather than paging unrelated files', async () => {
+  const workspaceRoot = fixture('typescript-project-diagnostics');
+  const overlay = new MutableProjectSourceOverlay();
+  const runtime = await createSemanticRuntime({
+    workspaceRoot,
+    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(overlay)),
+  });
+  const sourceFile = { filePath: 'src/typescript-related-information.ts' };
+  try {
+    for (const kind of ['app-diagnostics', 'app-diagnostic-summary'] as const) {
+      const diagnostics = await runtime.answerAppQuery({ ...request, kind, sourceFile, page: { size: 1 } });
+      const related = diagnostics.continuations!.find(c =>
+        c.targetQueryKind === 'typescript-diagnostics' && c.intents.includes('repair')
+      )!.targetQuery!;
+      expect(related.sourceFile).toEqual(sourceFile);
+      const followed = await runtime.answerAppQuery({ ...request, ...related });
+      expect(followed).toMatchObject({
+        result: 'answered', page: { totalRows: 1 }, value: { rows: [{ source: { path: sourceFile.filePath } }] },
+      });
+    }
+    overlay.write(path.resolve(workspaceRoot, sourceFile.filePath),
+      [1, 2, 3, 4].map(n => `export const field${n}: string = 42;`).join('\n'));
+    const query = { ...request, kind: 'app-diagnostic-summary', sourceFile } as const;
+    const zero = await runtime.answerAppQuery({ ...query, page: { size: 0 } });
+    expect(zero.value).toMatchObject({
+      rows: [], totalDiagnosticRows: 4, displayText: expect.stringContaining('Severity (all diagnostic rows): error=4'),
+    });
+    const summary = await runtime.answerAppQuery({ ...query, page: { size: 1 } });
+    expect(summary.value).toMatchObject({ rows: [{ count: 4, sampleSources: expect.any(Array) }] });
+    const repair = summary.continuations!.find(c => c.targetQueryKind === 'typescript-diagnostics' && c.intents.includes('repair'));
+    expect(repair?.blockers.join(' ')).toContain('samples do not cover every diagnostic');
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);

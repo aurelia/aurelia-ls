@@ -262,6 +262,7 @@ import {
   type TemplateDiagnosticRelationOrigin,
 } from './template-diagnostic-relations.js';
 import {
+  diagnosticCoverageNotice,
   routerAppDiagnosticRow,
   templateAppDiagnosticRow,
   templateDiagnosticContributesToAppDiagnostics,
@@ -1068,7 +1069,7 @@ export function readSemanticTemplateDiagnostics(
       ? `Returned ${paged.rows.length} of ${rows.length} template diagnostic row(s) from the opened app basis.`
       : `Returned ${paged.rows.length} of ${rows.length} template diagnostic row(s) for the requested source file.`,
     {
-      displayText: semanticTemplateDiagnosticsDisplayText(paged.rows, rows.length, scopedToSourceFile),
+      displayText: semanticTemplateDiagnosticsDisplayText(paged.rows, rows.length, scopedToSourceFile, coverage),
       rows: paged.rows,
     },
     { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, coverage, page: paged.page },
@@ -1095,13 +1096,16 @@ function semanticTemplateDiagnosticsDisplayText(
   rows: readonly SemanticTemplateDiagnosticRow[],
   totalRows: number,
   scopedToSourceFile: boolean,
+  coverage: SemanticRuntimeAnswerCoverage,
 ): string {
   const lines = [
     `Template diagnostics: returned ${rows.length} of ${totalRows} row(s) ${scopedToSourceFile ? 'for the requested source file' : 'from the opened app basis'}.`,
   ];
-  if (totalRows === 0) {
+  const notice = diagnosticCoverageNotice(coverage);
+  if (notice != null) lines.push(notice);
+  if (totalRows === 0 && notice == null) {
     lines.push('Pressure: no template diagnostics in this locus.');
-  } else {
+  } else if (rows.length > 0) {
     lines.push(`Returned-page severity: ${formatCountMap(countValues(rows, (row) => row.severity))}.`);
     lines.push(`Kinds: ${formatList(uniqueValues(rows, (row) => row.diagnosticKind, TEMPLATE_DISPLAY_LIST_LIMIT))}.`);
     const frameworkCodes = uniqueValues(rows, (row) => row.frameworkErrorCode, TEMPLATE_DISPLAY_LIST_LIMIT);

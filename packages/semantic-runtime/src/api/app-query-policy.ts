@@ -1,13 +1,11 @@
 import {
   semanticAppAnalysisDepthMax,
+  SemanticAppAnalysisDepth,
   normalizeSemanticAppAnalysisDepth,
   normalizeSemanticTemplateAnalysisBreadth,
   semanticTemplateAnalysisBreadthMax,
 } from '../configuration/app-analysis.js';
-import type {
-  SemanticAppAnalysisDepth,
-  SemanticTemplateAnalysisBreadth,
-} from '../configuration/app-analysis.js';
+import type { SemanticTemplateAnalysisBreadth } from '../configuration/app-analysis.js';
 import {
   readSemanticRuntimeInquiryProfileDefinition,
   type SemanticRuntimeInquiryProfile,
@@ -197,7 +195,13 @@ export function routedAppQueryAnalysisDepth(
   request: SemanticRuntimeAppQueryRequest,
   catalogDepth: SemanticAppAnalysisDepth | `${SemanticAppAnalysisDepth}`,
 ): SemanticAppAnalysisDepth {
-  void request;
+  // An overview pages the products of its actual app. Asking for a deeper generation
+  // just to replay that cursor retires its issuer. A compatible deeper app still wins;
+  // the cursor itself must pass the normal generation, query and ordering checks.
+  if (request.page?.cursor != null && request.diagnosticProjection === 'available-products'
+    && diagnosticProjectionControlsMaterialization(request)) {
+    return SemanticAppAnalysisDepth.RuntimeTopology;
+  }
   return normalizeSemanticAppAnalysisDepth(catalogDepth);
 }
 

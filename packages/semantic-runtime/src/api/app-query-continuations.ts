@@ -344,6 +344,7 @@ function semanticAppQueryContinuationRows(
   result: SemanticRuntimeAnswer<unknown>,
   catalogRow: SemanticAppQueryCatalogRow,
 ): readonly SemanticRuntimeContinuationRow[] {
+  if (result.page?.cursorProblem != null) return [];
   const seeds: ContinuationSeed[] = [];
   const locusQuery = semanticAppQueryCatalogShape(query);
   const sourceFile = semanticAppQuerySourceFileLocus(locusQuery);
@@ -625,7 +626,7 @@ function addDiagnosticValueContinuations(
       {
         ...diagnoseForRepair(
           `Inspect ${relatedQueryKind} rows referenced by returned diagnostics.`,
-          rowQuery(relatedQueryKind, query, page),
+          withSourceFile(rowQuery(relatedQueryKind, query, page), sourceFile),
         ),
         sourceReferences,
         blockers: relatedDiagnosticRepairBlockers(relatedRows, relatedQueryKind),
@@ -2108,6 +2109,9 @@ function relatedDiagnosticRepairBlockers(
   }
   const blockers: string[] = [];
   const sources = relatedDiagnosticSourceReferences(rows, relatedQueryKind);
+  if (relatedRows.some(row => 'sampleSources' in row && row.count > row.sampleSources.length)) {
+    blockers.push('The cluster samples do not cover every diagnostic. Inspect the individual rows before repair.');
+  }
   if (
     sources.length === 0
     || sources.some((source) =>

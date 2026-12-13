@@ -3,6 +3,7 @@ import { externalizeSourceFileRole } from '../kernel/source-classification.js';
 import type { ProjectBootFrame } from '../boot/frames.js';
 import { semanticSourceReferenceHostPath } from '../boot/source-ownership.js';
 import { DiIssueSubjectKind } from '../di/di-issue.js';
+import { SemanticRuntimeAnswerCoverage } from './contracts.js';
 import type {
   SemanticAppDiagnosticPhase,
   SemanticAppDiagnosticRow,
@@ -28,6 +29,17 @@ import {
   semanticSourceReferenceMatchesFilePath,
   type SemanticSourceReference,
 } from './source-reference.js';
+
+/** Explain incomplete diagnostic projections even on pages with no returned rows. */
+export function diagnosticCoverageNotice(coverage: SemanticRuntimeAnswerCoverage): string | null {
+  if (coverage === SemanticRuntimeAnswerCoverage.Open) {
+    return 'Diagnostic coverage: open. Unresolved registrations may hide template diagnostics.';
+  }
+  if (coverage === SemanticRuntimeAnswerCoverage.Truncated) {
+    return 'Diagnostic coverage: truncated. Source discovery stopped before checking the entire project.';
+  }
+  return null;
+}
 
 export function appDiagnosticRows(
   project: ProjectBootFrame,
