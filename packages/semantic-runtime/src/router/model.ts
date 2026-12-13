@@ -761,6 +761,8 @@ export class RouterOptionsModel {
     readonly linkOptionsClosed = false,
     /** Selected at the registration's actual importer, independent of any cursor proposal. */
     readonly activeProfile: SemanticFrameworkTarget | null = null,
+    /** A selected package alone does not prove that the app can consume its services. */
+    readonly registrationProblem: string | null = null,
   ) {}
 
   toReference(): RouterOptionsReference {

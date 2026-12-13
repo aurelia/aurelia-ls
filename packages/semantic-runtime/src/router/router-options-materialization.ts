@@ -54,8 +54,8 @@ import {
 } from './model.js';
 import { RouterFrameworkErrorCode } from './framework-error-code.js';
 import type { TypeSystemProject } from '../type-system/project.js';
-import { installedRouterVersion, linkOptionKeys } from './router-package.js';
-import { selectRouterTarget, type SemanticFrameworkProfile, type SemanticFrameworkTarget } from '../framework/versions.js';
+import { registeredRouterEdge, routerRegistrationProblem, linkOptionKeys } from './router-package.js';
+import { selectRouterTarget, type SemanticFrameworkPackage, type SemanticFrameworkProfile, type SemanticFrameworkTarget } from '../framework/versions.js';
 import { routerInterpretation } from './interpretation.js';
 import { routerIssueProductRecords } from './router-issue-publication.js';
 import { RouterProductDetails } from './product-details.js';
@@ -69,6 +69,7 @@ interface RouterOptionsEmission {
 interface RouterOptionsSeed {
   readonly installedRouterVersion: string | null;
   readonly activeProfile: SemanticFrameworkTarget | null;
+  readonly registrationProblem: string | null;
   readonly linkOptionKeys: readonly RouterOptionsValueField[] | null;
   readonly appRoot: AppRoot;
   readonly operation: ContainerRegistrationOperation;
@@ -168,9 +169,10 @@ export class RouterOptionsMaterializationProjectPass {
     diWorld: DiWorldConstructionEmission,
     typeSystem: TypeSystemProject,
     frameworkProfile: SemanticFrameworkProfile = 'installed',
+    packagesByRoot?: ReadonlyMap<AppRoot, readonly SemanticFrameworkPackage[]>,
   ): RouterOptionsMaterializationProjectResult {
     const kernel = configuration.readConfiguration();
-    const seedSet = routerOptionsSeeds(typeSystem, kernel, diWorld, frameworkProfile);
+    const seedSet = routerOptionsSeeds(typeSystem, kernel, diWorld, frameworkProfile, packagesByRoot);
     const emissions = seedSet.seeds.map((seed, index) =>
       this.materializeRouterOptions(publication, project, seed, index)
     );
@@ -320,6 +322,7 @@ function routerOptionsModel(
     seed.installedRouterVersion,
     seed.linkOptionKeys != null && seed.linkOptionKeys.every(field => draft.winningContributions.has(field)),
     seed.activeProfile,
+    seed.registrationProblem,
   );
 }
 
@@ -353,6 +356,7 @@ function routerOptionsSeeds(
   configuration: ConfigurationKernelEmission,
   diWorld: DiWorldConstructionEmission,
   profile: SemanticFrameworkProfile,
+  packagesByRoot: ReadonlyMap<AppRoot, readonly SemanticFrameworkPackage[]> | undefined,
 ): RouterOptionsSeedSet {
   const appRootsByContainer = new Map(
     configuration.appRoots.flatMap((appRoot) =>
@@ -394,11 +398,13 @@ function routerOptionsSeeds(
       use.operation.admission,
     );
     const source = configuration.evaluationBindings.runtimeValueSourceNodeForProduct(use.operation.admission.productHandle);
-    const version = installedRouterVersion(typeSystem, source);
+    const edge = registeredRouterEdge(typeSystem, source);
+    const version = edge?.version ?? null;
     seeds.push({
       ...use,
       installedRouterVersion: version,
       activeProfile: version == null ? null : selectRouterTarget(version, profile),
+      registrationProblem: routerRegistrationProblem(edge, packagesByRoot?.get(use.appRoot)),
       linkOptionKeys: linkOptionKeys(source),
       contributions: configurationOptionContributionsForAdmission(configuration, use.operation.admission)
         .filter((contribution) =>

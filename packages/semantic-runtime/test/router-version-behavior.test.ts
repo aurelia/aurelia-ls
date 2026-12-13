@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, test } from 'vitest';
 import { routerInterpretation } from '../src/router/interpretation.js';
@@ -37,16 +37,34 @@ function fixture() {
   const app = routerReviewApp();
   cleanups.push(app.dispose);
   const local = 'node_modules/@aurelia/router';
+  const dependency = (name: string, version: string, parent = '') => {
+    const dir = parent + 'node_modules/@aurelia/' + name;
+    mkdirSync(path.join(app.root, dir), { recursive: true });
+    app.save(dir + '/package.json', JSON.stringify({ name: '@aurelia/' + name, version, types: 'index.d.ts' }));
+    app.save(dir + '/index.d.ts', name === 'runtime-html' ? `
+      export declare class Aurelia {
+        register(...args: unknown[]): this;
+        app(root: unknown): this;
+        start(): Promise<void>;
+      }
+      export declare const StandardConfiguration: object;
+      export declare function customElement(value: unknown): ClassDecorator;
+      export declare function customAttribute(value: unknown): ClassDecorator;
+    ` : 'export {};');
+  };
   mkdirSync(path.join(app.root, local), { recursive: true });
   const tsconfig = JSON.parse(readFileSync(path.join(app.root, 'tsconfig.json'), 'utf8'));
-  tsconfig.compilerOptions.paths['@aurelia/router'] = ['./' + local + '/index.d.ts'];
+  tsconfig.compilerOptions.paths = { '@aurelia/*': ['./node_modules/@aurelia/*/index.d.ts'] };
   app.save('tsconfig.json', JSON.stringify(tsconfig));
   app.save(local + '/index.d.ts', `
     export declare const RouterConfiguration: { customize(config: object): object };
     export declare function route(config: unknown): ClassDecorator;
   `);
-  const install = (version: string, name = '@aurelia/router') =>
+  const install = (version: string, name = '@aurelia/router') => {
     app.save(local + '/package.json', JSON.stringify({ name, version, types: 'index.d.ts' }));
+    dependency('runtime-html', version);
+    dependency('route-recognizer', version);
+  };
   const select = (frameworkProfile: string) =>
     app.save('aurelia.project.json', JSON.stringify({ version: 2, frameworkProfile }));
   install(rc2);
@@ -62,7 +80,7 @@ function fixture() {
     }).value as SemanticTemplateCursorInfoResult;
     return { runtime, opened, cursor, options, observations };
   };
-  return { ...app, install, select, open };
+  return { ...app, install, select, open, dependency };
 }
 
 const convention = declarations.replace('@route({routes:[', `
@@ -179,6 +197,81 @@ test('profile and package changes invalidate old report receipts without changin
     } finally { restored.receipt.dispose(); }
   } finally {
     first.receipt.dispose();
+    await session.dispose();
+  }
+}, 120_000);
+
+test('a nested runtime with identical version still cannot lend DI keys; mismatched recognizer also stays open', async () => {
+  const app = fixture();
+  app.dependency('runtime-html', rc2, 'node_modules/@aurelia/router/');
+  const { runtime, options, cursor, opened } = await app.open();
+  expect(options?.installedRouterVersion).toBe(rc2);
+  expect(opened.emission.routeRecognition.readRecognizedRoutes()).toHaveLength(0);
+  expect(cursor(0).selectedRouteTarget).toBeNull();
+  expect(cursor(0).routerComparison).toMatchObject({
+    status: 'unknown', reason: expect.stringContaining('runtime-html'), alternatives: [],
+  });
+  const result = runtime.frameworkReport({ projectKey: opened.emission.project.projectKey, compareTo: proposal }).value;
+  expect(result.active.observations.filter(row => row.rule === 'router.link').map(row => row.state))
+    .toEqual(['unknown', 'unknown', 'unknown']);
+  expect(result.changes.some(change => change.rule.startsWith('router.'))).toBe(false);
+  expect(result.unchanged.some(change => change.rule.startsWith('router.'))).toBe(false);
+
+  const other = fixture();
+  other.dependency('route-recognizer', rc0);
+  expect((await other.open()).cursor(0).routerComparison?.reason).toContain('route-recognizer');
+  other.dependency('route-recognizer', rc2);
+  expect((await other.open()).cursor(0).routerComparison?.status).toBe('changed');
+}, 90_000);
+
+
+test('only the registration with a nested conflicting runtime loses its plan; repair restores it', async () => {
+  const app = fixture();
+  const inner = 'inner/node_modules/@aurelia/router';
+  mkdirSync(path.join(app.root, inner), { recursive: true });
+  app.save(inner + '/index.d.ts', "export declare const RouterConfiguration: { customize(config: object): object };");
+  app.save(inner + '/package.json', JSON.stringify({ name: '@aurelia/router', version: rc2, types: 'index.d.ts' }));
+  app.save('inner/config.ts', "import {RouterConfiguration} from '@aurelia/router'; export const config = RouterConfiguration.customize({});");
+  app.save('second.html', links);
+  app.save('app.ts', declarations + `
+    import { config } from './inner/config';
+    import second from './second.html';
+    @route({routes:[{id:'list',path:'reports',component:Report}]})
+    @customElement({name:'second-app',template:second}) export class Second {}
+    new Aurelia().register(StandardConfiguration,config).app({host:document.body, component:Second}).start();
+  `);
+  // The actual importer's node_modules edge, not the top-level paths alias,
+  // determines the package behind the second registration.
+  const tsconfig = JSON.parse(readFileSync(path.join(app.root, 'tsconfig.json'), 'utf8'));
+  delete tsconfig.compilerOptions.paths;
+  app.save('tsconfig.json', JSON.stringify(tsconfig));
+  app.dependency('runtime-html', rc1, inner + '/');
+  const session = new ManagedSemanticWorkspaceSession({ workspaceRoot: app.root });
+  const read = () => session.runWithReceipt(({ runtime }) => {
+    const projectKey = runtime.summary({ projectPage: { size: 1 } }).value.projects[0]!.projectKey;
+    const rows = runtime.frameworkReport({ projectKey }).value.active.observations.filter(row => row.rule === 'router.link');
+    return [ 'app.html', 'second.html' ].map(file =>
+      rows.filter(row => row.filePath === path.join(app.root, file)).map(row => row.state));
+  });
+  const bad = await read();
+  try {
+    expect(bad.value).toEqual([['known','known','known'], ['unknown','unknown','unknown']]);
+    // Keep application source fixed: withdraw only the duplicate installation.
+    const nested = path.join(app.root, inner, 'node_modules');
+    const away = path.join(app.root, inner, 'parked-dependencies');
+    renameSync(nested, away);
+    expect(await session.run(({ tryAbsorbReceipt }) => tryAbsorbReceipt(bad.receipt))).toBe(false);
+    const repaired = await read();
+    try {
+      expect(repaired.value[0]).toEqual(bad.value[0]);
+      expect(repaired.value[1]?.[0]).toBe('known');
+      renameSync(away, nested);
+      expect(await session.run(({ tryAbsorbReceipt }) => tryAbsorbReceipt(repaired.receipt))).toBe(false);
+      const restored = await read();
+      try { expect(restored.value).toEqual(bad.value); } finally { restored.receipt.dispose(); }
+    } finally { repaired.receipt.dispose(); }
+  } finally {
+    bad.receipt.dispose();
     await session.dispose();
   }
 }, 120_000);

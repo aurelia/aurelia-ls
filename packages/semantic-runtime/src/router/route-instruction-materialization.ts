@@ -606,6 +606,13 @@ function closeRouterResourceInstruction(
     ? RouterLoadBindableName.Route
     : RouterHrefBindableName.Value;
   const options = routerOptions.readRouterOptionsForReference(site.routeContext.options);
+  if (options?.registrationProblem != null) {
+    // Preserve the compiler's selected resource for explanation, but don't
+    // manufacture a working router context from incompatible DI services.
+    recordOpenSeam(store, site, options.registrationProblem, [OpenSeamReasonKind.RouterInstructionNeedsRouteContext],
+      [], state.openSeams, state.openRecords);
+    return null;
+  }
   const split = routerInterpretation(options?.activeProfile)?.splitPathAndIdentity === true;
   if (split) {
     // Both RC literals lower to SetProperty(route). Only reuse that lowering for

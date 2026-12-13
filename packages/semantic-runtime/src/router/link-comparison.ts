@@ -49,6 +49,7 @@ function rootLinkBasis(
 ) {
   const options = app.routerOptions.readRouterOptionsForReference(tree.options);
   const rules = routerInterpretation(options?.activeProfile);
+  if (options?.registrationProblem != null) return options.registrationProblem;
   if (options == null || rules == null) {
     return 'Requires a supported @aurelia/router version at the selected RouterConfiguration import.';
   }

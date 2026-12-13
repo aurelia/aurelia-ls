@@ -60,6 +60,7 @@ export function compareRouterLink(
     activeProfile: options?.activeProfile ?? null,
   };
   if (shared || treeOwners.length > 1) return unknown(basis, 'Multiple template owners or placements. Select one app and check each placement.');
+  if (options?.registrationProblem != null) return unknown(basis, options.registrationProblem);
   if (host.tagName !== 'a' || host.attributes.some(other => other.productHandle !== handle
     && /^(?:href|load|external|data-external|target|download)(?:\.|$)/iu.test(other.rawName ?? ''))) {
     return unknown(basis, 'Click handling depends on the host, competing attributes or browser behavior.');
@@ -211,9 +212,9 @@ export function routerFrameworkObservations(
     const location = app.project.sourceOwnership.resolveWorkspacePath(source.path);
     if (location.kind !== 'resolved') return;
     const label = routerInterpretation(options.activeProfile)?.label;
-    const state = label != null && typeof fact !== 'string' ? 'known' : 'unknown';
-    const value = label == null ? 'No supported router version at this registration.'
-      : typeof fact === 'string' ? fact : fact.value;
+    const state = label != null && options.registrationProblem == null && typeof fact !== 'string' ? 'known' : 'unknown';
+    const value = options.registrationProblem ?? (label == null ? 'No supported router version at this registration.'
+      : typeof fact === 'string' ? fact : fact.value);
     observations.push({
       rule, filePath: location.source.hostPath, start: source.start, end: source.end, state, value,
       message: `${label ?? 'Unresolved router'}: ${value}`,
