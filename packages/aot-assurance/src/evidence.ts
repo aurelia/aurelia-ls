@@ -19,7 +19,15 @@ export function assertAotBuildEvidence(evidence: AotBuildEvidence): void {
     assert.equal(evidence.runtimeConfiguration.mode, 'preserve');
     assert.ok(evidence.runtimeConfiguration.occurrences.every((occurrence) => occurrence.disposition === 'preserved'));
     assert.equal(evidence.runtimeConfiguration.modules.length, 0);
+  } else if (evidence.compilation.fallbackScope === 'template') {
+    assert.equal(evidence.compilation.mode, 'hybrid');
+    assert.ok(evidence.compilation.preserved.length > 0);
+    assert.ok(evidence.compilation.preserved.every(resource => resource.disposition === 'explicit-runtime'));
+    assert.equal(evidence.runtimeConfiguration.mode, 'preserve');
+    assert.ok(evidence.runtimeConfiguration.occurrences.every(occurrence => occurrence.disposition === 'preserved'));
+    assert.equal(evidence.runtimeConfiguration.modules.length, 0);
   } else {
+    assert.notEqual(evidence.compilation.mode, 'hybrid');
     assert.equal(evidence.compilation.fallbackScope, 'none');
     assert.equal(evidence.compilation.preserved.length, 0);
     assert.ok(evidence.artifacts.length > 0, 'the AOT lane produced no compiler-final artifacts');

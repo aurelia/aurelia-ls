@@ -1,9 +1,16 @@
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { createHash } from "node:crypto";
+import path from "node:path";
 import * as aureliaPluginModule from "@aurelia/vite-plugin";
 import type { AureliaPluginOptions } from "@aurelia/vite-plugin";
-import type { Plugin, ResolvedConfig } from "vite";
+import type { Plugin, ResolvedConfig, ViteDevServer } from "vite";
+import { Development, checkDevelopmentTemplate, developmentError } from "./development.js";
+import { appendHotClient } from "./hot-client.js";
 import { AotViteError } from "./aot-vite-error.js";
 import { createTemplateAssetResolver } from "./template-assets.js";
 import { checkCompilerPackages } from "./compiler-target.js";
+import { WatchInputs, runtimeStyleInputs } from "./watch-inputs.js";
 import {
   isAotTemplateId,
   sourcePathFromAotTemplateId,
@@ -41,6 +48,7 @@ export {
 } from "./aot-template-query.js";
 export { createAotBuildReceipt } from "./build-receipt.js";
 export type {
+  AotHotTemplate,
   AotArtifactProvider,
   AotTemplateAssetResolver,
   AotBuildAdvisory,
@@ -121,6 +129,11 @@ interface VirtualModuleClaim {
 }
 
 interface EnvironmentState {
+  devIds?: Map<string, VirtualModuleClaim>;
+  readonly runtimeTemplates: Map<string, string>;
+  readonly dependencies: Set<string>;
+  watchFile?: (file: string) => void;
+  closed?: boolean;
   readonly assetWarnings: { id: string; message: string }[];
   sessionPromise: Promise<AotBuildSession> | undefined;
   readonly artifacts: Map<string, AotReceiptArtifact>;
@@ -136,6 +149,8 @@ class EnvironmentBuildRegistry {
     let state = this.#states.get(environment);
     if (state === undefined) {
       state = {
+        runtimeTemplates: new Map(),
+        dependencies: new Set(),
         assetWarnings: [],
         sessionPromise: undefined,
         artifacts: new Map(),
@@ -147,28 +162,43 @@ class EnvironmentBuildRegistry {
     }
     return state;
   }
+
+  public discard(environment: object): void {
+    const state = this.#states.get(environment);
+    if (state == null) return;
+    state.closed = true;
+    this.#states.delete(environment);
+    void state.sessionPromise?.then(session => session.close?.(), () => {});
+  }
 }
 
 /**
- * Creates the build-only Vite 8 preset for Aurelia AOT.
+ * Creates a client build or development Vite 8 preset for Aurelia AOT.
  *
  * Semantic disposition precedes module claiming. Explicit runtime definitions use the
  * official JIT loader; failure after an AOT claim always terminates the build.
  */
 export function aureliaAot(options: AureliaAotOptions): Plugin[] {
+  assertPresetOptions(options);
   if (options.conventions != null && "transformHtml" in options.conventions && options.conventions.transformHtml != null) {
     throw unsupported("A custom transformHtml cannot be applied after AOT has compiled the HTML. Provide the transformed template as source.");
   }
   const registry = new EnvironmentBuildRegistry();
+  const watchers = new WeakMap<object, WatchInputs>();
   const frameworkLinks = options.frameworkLinks == null
     ? undefined
     : normalizeFrameworkLinksOptions(options.frameworkLinks);
   const frameworkLinkCoordinator = frameworkLinks === undefined
     ? undefined
     : new FrameworkLinkCoordinator(frameworkLinks);
-  const effectiveOptions = frameworkLinks === undefined ? options : { ...options, frameworkLinks };
+  const effectiveOptions = { ...options, frameworkLinks,
+    ...(options.runtimeTemplates == null ? {} : { runtimeTemplates: [...options.runtimeTemplates] }),
+  };
   const conventionAdmission = conventionTransformAdmission(effectiveOptions);
   let config: ResolvedConfig | undefined;
+  let server: ViteDevServer | undefined;
+  let development: Development | undefined;
+  let reserved = false;
 
   const guard: Plugin = {
     name: "aurelia-aot:guard",
@@ -176,19 +206,143 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
     // Vite calls both preview and development "serve". Preview consumes the last build,
     // not the current source, and must not require a compilation or a client environment.
     apply: (_config, env) => !env.isPreview,
-    config(_userConfig, environment) {
-      if (environment.command !== "build") {
-        throw unsupported("Aurelia AOT currently accepts production builds only; Vite serve is unsupported.");
+    config(userConfig, environment) {
+      // The official decorator plugin binds its filter to a single config.root.
+      // Refuse overlap *before* another configResolved could replace this filter.
+      if (reserved) {
+        throw unsupported("This Aurelia AOT preset is in use. Create a fresh aureliaAot() preset per concurrent Vite host; the provider may be shared.");
       }
+      if (environment.command === "serve") {
+        if (frameworkLinks) throw unsupported("Remove frameworkLinks for Vite development.");
+        if (userConfig.server?.watch === null) throw unsupported("Enable Vite server.watch to invalidate the AOT compiler when sources change.");
+        const packages = developmentPackages(path.resolve(userConfig.root ?? "."));
+        checkCompilerPackages(packages.values(), options.compilerTarget);
+        reserved = true;
+        // Generated imports aren't visible to the initial dependency scan. Include
+        // them before first paint instead of forcing an optimizer reload on startup.
+        return { optimizeDeps: { include: [...packages.keys()] } };
+      }
+      if (userConfig.build?.watch) reserved = true;
+      if (userConfig.build?.watch && userConfig.build.watch.buildDelay == null) {
+        return { build: { watch: { buildDelay: 50 } } };
+      }
+      return undefined;
     },
     configResolved(resolved) {
       assertSupportedConfig(resolved);
+      if (resolved.build.watch && frameworkLinks != null) {
+        throw unsupported("Framework linking is one-shot only. Remove frameworkLinks for Vite watch builds.");
+      }
       config = resolved;
     },
-    generateBundle() {
-      const state = registry.for(this.environment);
-      if (state.artifacts.size > 0 || state.sourceTransformDigests.size > 0) {
-        checkCompilerPackages(this.getModuleIds(), effectiveOptions.compilerTarget);
+    configureServer(host) {
+      server = host;
+      const client = host.environments.client;
+      development = new Development(host, client, watch => {
+        const state = registry.for(client);
+        state.devIds = new Map();
+        state.watchFile = file => { if (!state.closed) watch(file); };
+        const started = startBuildSession(registry, effectiveOptions, conventionAdmission, config, client);
+        return state.sessionPromise = started.then(session => {
+          for (const warning of state.assetWarnings) host.config.logger.warn(warning.message);
+          for (const advisory of session.advisories ?? []) host.config.logger.warn(advisory.code + ": " + advisory.message);
+          try {
+            for (const html of session.runtimeTemplates ?? []) {
+              checkDevelopmentTemplate(host, html);
+              for (const file of runtimeStyleInputs(html, effectiveOptions.conventions)) state.watchFile?.(file);
+            }
+            if (session.isCurrent?.() === false) {
+              throw new Error("An Aurelia compiler input changed while updating. Save again to retry.");
+            }
+          } catch (error) {
+            session.close?.();
+            throw developmentError(host, error);
+          }
+          return session;
+        }, error => { throw developmentError(host, error); });
+      }, () => registry.discard(client));
+    },
+    hotUpdate(event) {
+      if (this.environment.name === "client") return development?.update(event);
+      return undefined;
+    },
+    async watchChange(file, { event }) {
+      // Vite skips hotUpdate when HMR is off. A manual browser refresh must
+      // nevertheless consume the edited compiler inputs.
+      if (server?.config.server.hmr === false && this.environment.name === "client") {
+        await development?.update({ file, type: event, modules: [] }, false);
+      }
+    },
+    buildStart: {
+      order: "pre",
+      sequential: true,
+      handler() {
+        if (development) return;
+        // Rolldown reuses the environment across watch cycles, including after an error.
+        // Replace the entire set of claims before any hook can open the next session.
+        registry.discard(this.environment);
+        if (!this.environment.config.build.watch) return;
+        const state = registry.for(this.environment);
+        const inputs = watchers.get(this.environment) ?? new WatchInputs(this.environment.config.root);
+        watchers.set(this.environment, inputs);
+        inputs.begin(file => this.addWatchFile(file));
+        state.watchFile = file => {
+          if (state.closed || state.dependencies.has(file)) return;
+          state.dependencies.add(file);
+          inputs.add(file);
+        };
+      },
+    },
+    buildEnd(error) {
+      if (error != null) registry.discard(this.environment);
+    },
+    renderError() {
+      registry.discard(this.environment);
+    },
+    closeBundle() {
+      if (development && this.environment.name === "client") {
+        development.close();
+        development = undefined;
+        server = undefined;
+        config = undefined;
+        reserved = false;
+      }
+    },
+    closeWatcher() {
+      reserved = false;
+      config = undefined;
+      registry.discard(this.environment);
+      watchers.get(this.environment)?.close();
+      watchers.delete(this.environment);
+    },
+    async generateBundle() {
+      // buildEnd runs before output hooks. A rejected output must not publish provider evidence.
+      try {
+        const state = registry.for(this.environment);
+        if (effectiveOptions.compilationMode === "hybrid") {
+          const session = await requireBuildSession(state, "hybrid");
+          for (const file of session.runtimeTemplates ?? []) {
+            if (!state.runtimeTemplates.has(sourcePathKey(file))) {
+              throw new AotViteError("AOT_VITE_SESSION_CONTRACT",
+                `Selected runtime template '${file}' was not reached by Vite. Check the template import and conventions filter.`, file);
+            }
+            await assertRuntimeSource(session, file);
+          }
+        }
+        if (state.watchFile != null) {
+          const session = await requireBuildSession(state, "watch");
+          if (session.isCurrent?.() === false) {
+            registry.discard(this.environment);
+            throw new AotViteError("AOT_VITE_SOURCE_AUTHORITY",
+              "An AOT input changed during compilation; refusing to publish a stale watch build.");
+          }
+        }
+        if (state.artifacts.size > 0 || state.sourceTransformDigests.size > 0) {
+          checkCompilerPackages(this.getModuleIds(), effectiveOptions.compilerTarget);
+        }
+      } catch (error) {
+        registry.discard(this.environment);
+        throw error;
       }
     },
   };
@@ -206,7 +360,13 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
     name: "aurelia-aot:sources",
     enforce: "pre",
     async buildStart() {
+      if (development) {
+        if (this.environment.name === "client") await development.start();
+        return;
+      }
       const session = await startBuildSession(registry, effectiveOptions, conventionAdmission, config, this.environment);
+      const state = registry.for(this.environment);
+      if (state.watchFile != null) for (const file of session.watchFiles ?? []) state.watchFile(file);
       for (const warning of registry.for(this.environment).assetWarnings) {
         this.warn({ code: "AOT_VITE_TEMPLATE_ASSET_MISSING", ...warning });
       }
@@ -218,6 +378,7 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
       }
     },
     async transform(code, id, transformOptions) {
+      if (server && (!path.isAbsolute(id) || id.includes("/node_modules/") || id.endsWith(".$au.ts"))) return null;
       rejectSsr(transformOptions?.ssr);
       const sourcePath = authoredSourcePath(id);
       if (sourcePath == null) {
@@ -278,28 +439,49 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
         map: artifact.map,
       };
     },
-    resolveId(source, _importer, resolveOptions) {
+    resolveId(source, importer, resolveOptions) {
       rejectSsr(resolveOptions.ssr);
+      if (effectiveOptions.compilationMode === "hybrid" && source.endsWith(".$au.ts")) {
+        // The official loader rewrites nested HTML imports to its own virtual suffix. Re-enter
+        // the disposition decision for the child; a JIT parent must not silently widen its island.
+        return this.resolve(toAotTemplateSpecifier(source.slice(0, -".$au.ts".length) + ".html"),
+          importer, { ...resolveOptions, skipSelf: true });
+      }
       const state = registry.for(this.environment);
       const claim = state.virtualClaims.get(source);
       if (claim == null) {
         return null;
       }
       return {
-        id: resolvedVirtualId(source, claim.kind),
+        id: state.devIds == null ? resolvedVirtualId(source, claim.kind) : developmentId(state.devIds, claim),
         moduleSideEffects: false,
       };
     },
     async load(id, loadOptions) {
       rejectSsr(loadOptions?.ssr);
+      if (server && id.endsWith(".$au.ts")) {
+        const file = id.slice(0, -".$au.ts".length) + ".html";
+        const state = registry.for(this.environment);
+        if (!state.runtimeTemplates.has(sourcePathKey(file))) {
+          throw new AotViteError("AOT_VITE_SOURCE_AUTHORITY", "No runtime template was selected for this development request.");
+        }
+        checkDevelopmentTemplate(server, file);
+      }
+      if (effectiveOptions.compilationMode === "hybrid" && id.endsWith(".$au.ts")) {
+        const source = id.slice(0, -".$au.ts".length) + ".html";
+        const state = registry.for(this.environment);
+        const session = await requireBuildSession(state, source);
+        await assertRuntimeSource(session, source);
+        return null; // Only the official loader may produce the runtime module.
+      }
       const specifier = specifierFromResolvedVirtualId(id);
       if (specifier == null) {
         return null;
       }
 
       const state = registry.for(this.environment);
-      const claim = state.virtualClaims.get(specifier);
-      if (claim == null || resolvedVirtualId(specifier, claim.kind) !== id) {
+      const claim = state.devIds?.get(id) ?? state.virtualClaims.get(specifier);
+      if (claim == null || (state.devIds != null ? !state.devIds.has(id) : resolvedVirtualId(specifier, claim.kind) !== id)) {
         return null;
       }
       const session = await requireBuildSession(state, claim.sourcePath);
@@ -313,7 +495,7 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
 
       let artifact: AotVirtualModuleArtifact | null;
       try {
-        artifact = await session.virtualModuleFor({ specifier });
+        artifact = await session.virtualModuleFor({ specifier: claim.specifier });
       } catch (cause) {
         throw new AotViteError(
           "AOT_VITE_ARTIFACT_FAILED",
@@ -332,7 +514,7 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
       validateVirtualModuleArtifact(artifact, claim);
       recordVirtualDigest(state, artifact, claim);
       return {
-        code: artifact.code,
+        code: server ? appendHotClient(artifact.code, artifact.hotTemplate) : artifact.code,
         map: artifact.map,
       };
     },
@@ -342,6 +524,7 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
     name: "aurelia-aot:artifacts",
     enforce: "pre",
     async buildStart() {
+      if (development) return;
       await startBuildSession(registry, effectiveOptions, conventionAdmission, config, this.environment);
     },
     async resolveId(source, importer, resolveOptions) {
@@ -363,7 +546,9 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
         );
       }
 
-      const session = await requireBuildSession(registry.for(this.environment), resolved.id);
+      const state = registry.for(this.environment);
+      if (server) checkDevelopmentTemplate(server, resolved.id);
+      const session = await requireBuildSession(state, resolved.id);
       const disposition: AotTemplateDisposition = await session.templateDispositionFor?.({ sourcePath: resolved.id })
         ?? 'compiled';
       if (disposition === 'runtime') {
@@ -372,7 +557,9 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
             "The RC.2 JIT loader cannot process templateAssets during application fallback. Disable templateAssets or use the paired post-RC.2 preview.",
           );
         }
-        if (effectiveOptions.compilationMode !== 'compatible') {
+        if (effectiveOptions.compilationMode === 'hybrid') {
+          await assertRuntimeSource(session, resolved.id);
+        } else if (effectiveOptions.compilationMode !== 'compatible') {
           throw new AotViteError(
             'AOT_VITE_SESSION_CONTRACT',
             `The provider requested runtime compilation for '${resolved.id}' in a strict build.`,
@@ -386,6 +573,11 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
             resolved.id,
           );
         }
+        state.runtimeTemplates.set(sourcePathKey(resolved.id), resolved.id);
+        if (state.watchFile) {
+          state.watchFile(resolved.id);
+          for (const file of runtimeStyleInputs(resolved.id, effectiveOptions.conventions)) state.watchFile(file);
+        }
         return {
           id: resolved.id.slice(0, -'.html'.length) + '.$au.ts',
           moduleSideEffects: resolved.moduleSideEffects,
@@ -397,6 +589,23 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
           `The provider returned an invalid compilation disposition for '${resolved.id}'.`,
           resolved.id,
         );
+      }
+
+      if (effectiveOptions.compilationMode === "hybrid" && importer != null) {
+        // A runtime <import> consumes a resource namespace. A decorator's template-value
+        // bridge exports only template/default, even when it points at a compiled payload.
+        // Check the relationship at resolution, including when Vite already loaded the child.
+        const child = await session.artifactFor({ sourcePath: resolved.id });
+        if (child.payload != null && importer.endsWith(".$au.ts")) {
+          throw new AotViteError("AOT_VITE_SESSION_CONTRACT",
+            `A runtime template import requires a registerable HTML definition. '${resolved.id}' supplies only a template value. Import its component class instead.`,
+            resolved.id);
+        }
+        if (child.payload != null && sourcePathKey(child.payload.carrierSourcePath) !== sourcePathKey(importer)) {
+          throw new AotViteError("AOT_VITE_SESSION_CONTRACT",
+            `The compiled template value belongs to '${child.payload.carrierSourcePath}'. '${importer}' cannot consume '${resolved.id}' as a string. Use an explicit ?raw import for independent text.`,
+            resolved.id);
+        }
       }
 
       return {
@@ -413,6 +622,7 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
       const state = registry.for(this.environment);
 
       const sourcePath = sourcePathFromAotTemplateId(id);
+      if (server) checkDevelopmentTemplate(server, sourcePath);
       let artifact;
       try {
         const session = await requireBuildSession(state, id);
@@ -433,7 +643,7 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
       recordTemplateArtifact(state, artifact, sourcePath, id);
 
       return {
-        code: artifact.code,
+        code: server ? appendHotClient(artifact.code, artifact.hotTemplate) : artifact.code,
         map: artifact.map,
       };
     },
@@ -473,60 +683,81 @@ function createReceiptPlugin(
     name: "aurelia-aot:receipt",
     enforce: "post",
     async generateBundle(_outputOptions, bundle) {
-      assertSupportedEnvironment(this.environment.name, this.environment.config.consumer);
-      const state = registry.for(this.environment);
-      const graph = Array.from(this.getModuleIds(), (id) => {
-        const module = this.getModuleInfo(id);
-        return {
-          id,
-          isEntry: module?.isEntry ?? false,
-          importedIds: module?.importedIds ?? [],
-          dynamicallyImportedIds: module?.dynamicallyImportedIds ?? [],
-          importers: module?.importers ?? [],
-          dynamicImporters: module?.dynamicImporters ?? [],
-        };
-      });
-      const chunks: ReceiptChunkInput[] = [];
-      for (const output of Object.values(bundle)) {
-        if (output.type !== "chunk") {
-          continue;
-        }
-        chunks.push({
-          fileName: output.fileName,
-          isEntry: output.isEntry,
-          imports: output.imports,
-          dynamicImports: output.dynamicImports,
-          modules: Object.entries(output.modules).map(([id, module]) => ({
+      // buildEnd runs before output hooks. A rejected output must not publish provider evidence.
+      try {
+        assertSupportedEnvironment(this.environment.name, this.environment.config.consumer);
+        const state = registry.for(this.environment);
+        const graph = Array.from(this.getModuleIds(), (id) => {
+          const module = this.getModuleInfo(id);
+          return {
             id,
-            renderedLength: module.renderedLength,
-            renderedExports: module.renderedExports,
-          })),
+            isEntry: module?.isEntry ?? false,
+            importedIds: module?.importedIds ?? [],
+            dynamicallyImportedIds: module?.dynamicallyImportedIds ?? [],
+            importers: module?.importers ?? [],
+            dynamicImporters: module?.dynamicImporters ?? [],
+          };
         });
-      }
+        const chunks: ReceiptChunkInput[] = [];
+        for (const output of Object.values(bundle)) {
+          if (output.type !== "chunk") {
+            continue;
+          }
+          chunks.push({
+            fileName: output.fileName,
+            isEntry: output.isEntry,
+            imports: output.imports,
+            dynamicImports: output.dynamicImports,
+            modules: Object.entries(output.modules).map(([id, module]) => ({
+              id,
+              renderedLength: module.renderedLength,
+              renderedExports: module.renderedExports,
+            })),
+          });
+        }
 
-      const frameworkLinks = frameworkLinkCoordinator?.receipt(this.environment);
-      const receipt = createAotBuildReceipt({
-        environmentName: this.environment.name,
-        artifacts: state.artifacts.values(),
-        graph,
-        chunks,
-        ...(frameworkLinks === undefined
-          ? {}
-          : { frameworkLinks }),
-      });
-      this.emitFile({
-        type: "asset",
-        fileName: options.receipt?.fileName ?? AOT_RECEIPT_FILE,
-        source: `${JSON.stringify(receipt, null, 2)}\n`,
-      });
-      await options.receipt?.onReceipt?.(receipt);
+        const frameworkLinks = frameworkLinkCoordinator?.receipt(this.environment);
+        const receipt = createAotBuildReceipt({
+          environmentName: this.environment.name,
+          runtimeTemplates: state.runtimeTemplates.values(),
+          artifacts: state.artifacts.values(),
+          graph,
+          chunks,
+          ...(frameworkLinks === undefined
+            ? {}
+            : { frameworkLinks }),
+        });
+        this.emitFile({
+          type: "asset",
+          fileName: options.receipt?.fileName ?? AOT_RECEIPT_FILE,
+          source: `${JSON.stringify(receipt, null, 2)}\n`,
+        });
+        await options.receipt?.onReceipt?.(receipt);
+      } catch (error) {
+        registry.discard(this.environment);
+        throw error;
+      }
     },
   };
+}
+
+async function assertRuntimeSource(session: AotBuildSession, sourcePath: string): Promise<void> {
+  const expected = session.runtimeTemplateSourceFor?.({ sourcePath });
+  if (expected == null || !session.runtimeTemplates?.some(file => sourcePathKey(file) === sourcePathKey(sourcePath))) {
+    throw new AotViteError("AOT_VITE_SESSION_CONTRACT",
+      `The provider requested runtime compilation without a matching hybrid selection for '${sourcePath}'.`, sourcePath);
+  }
+  if (await readFile(sourcePath, "utf8") !== expected) {
+    throw new AotViteError("AOT_VITE_SOURCE_AUTHORITY",
+      `Runtime template '${sourcePath}' differs from the admitted AOT build input. Restart the build.`, sourcePath);
+  }
 }
 
 interface AotViteEnvironment {
   readonly name: string;
   readonly config: {
+    readonly root?: string;
+    readonly mode?: string;
     readonly consumer: "client" | "server";
     readonly build: {
       readonly sourcemap: boolean | "inline" | "hidden";
@@ -545,19 +776,35 @@ function startBuildSession(
   assertSupportedEnvironment(environment.name, environment.config.consumer);
   const state = registry.for(environment);
   if (state.sessionPromise != null) return state.sessionPromise;
-  const resolveTemplateAssets = createTemplateAssetResolver(options, (id, message) => state.assetWarnings.push({ id, message }));
+  const resolveTemplateAssets = createTemplateAssetResolver(
+    options, (id, message) => state.assetWarnings.push({ id, message }), state.watchFile,
+  );
+  const root = environment.config.root ?? resolved.root;
   return state.sessionPromise = options.provider.openBuild({
+    ...(state.devIds ? { development: true as const } : {}),
+    ...(state.watchFile == null ? {} : { onWatchFile: state.watchFile }),
     ...(resolveTemplateAssets == null ? {} : { resolveTemplateAssets }),
-    root: resolved.root,
+    root,
     ...(options.compilerTarget === undefined ? {} : { compilerTarget: options.compilerTarget }),
-    mode: resolved.mode,
+    mode: environment.config.mode ?? resolved.mode,
     environmentName: environment.name,
-    sourcemap: environment.config.build.sourcemap,
+    sourcemap: state.devIds ? true : environment.config.build.sourcemap,
     ...(options.nominatedEntry === undefined ? {} : { nominatedEntry: options.nominatedEntry }),
     runtimeConfiguration: options.runtimeConfiguration ?? "preserve",
     ...(options.compilationMode === undefined ? {} : { compilationMode: options.compilationMode }),
+    ...(options.runtimeTemplates === undefined ? {} : { runtimeTemplates: [...options.runtimeTemplates] }),
     conventionTransformAdmission: conventionAdmission,
     ...(options.frameworkLinks === undefined ? {} : { frameworkLinks: options.frameworkLinks }),
+  }).then(session => {
+    if (options.compilationMode === "hybrid") {
+      const selected = new Set(options.runtimeTemplates!.map(file => sourcePathKey(path.resolve(root, file.replaceAll('\\', '/')))));
+      const matched = new Set(session.runtimeTemplates?.map(sourcePathKey));
+      if (matched.size !== selected.size || [...selected].some(key => !matched.has(key))) {
+        session.close?.();
+        throw new AotViteError("AOT_VITE_SESSION_CONTRACT", "The provider did not preserve the exact runtimeTemplates selection.");
+      }
+    }
+    return session;
   });
 }
 
@@ -619,6 +866,28 @@ function authoredSourcePath(id: string): string | null {
 
 function resolvedVirtualId(specifier: string, kind: VirtualModuleClaim["kind"]): string {
   return (kind === "payload" ? AOT_RESOLVED_PAYLOAD_PREFIX : AOT_RESOLVED_VIRTUAL_PREFIX) + specifier;
+}
+
+// Keep Vite's long-lived module graph keyed by the carrier slot, not the current
+// artifact digest. Only this generation's exact claims can resolve through that id.
+function developmentId(ids: Map<string, VirtualModuleClaim>, claim: VirtualModuleClaim): string {
+  const key = createHash("sha256").update(sourcePathKey(claim.sourcePath)).digest("hex");
+  const prefix = AOT_RESOLVED_VIRTUAL_PREFIX + "development/" + claim.kind + "/" + key + "/";
+  let slot = 0;
+  while (ids.has(prefix + slot) && ids.get(prefix + slot) !== claim) slot++;
+  ids.set(prefix + slot, claim);
+  return prefix + slot;
+}
+
+function developmentPackages(root: string): Map<string, string> {
+  const fromApp = createRequire(path.join(root, "package.json"));
+  const packages = new Map<string, string>();
+  for (const name of ["aurelia", "@aurelia/kernel", "@aurelia/metadata", "@aurelia/expression-parser",
+    "@aurelia/runtime", "@aurelia/runtime-html", "@aurelia/platform", "@aurelia/platform-browser", "@aurelia/template-compiler"]) {
+    try { packages.set(name, fromApp.resolve(name)); }
+    catch { /* Not every project imports each optional entry. Vite resolves actual imports. */ }
+  }
+  return packages;
 }
 
 function specifierFromResolvedVirtualId(id: string): string | null {
@@ -794,13 +1063,37 @@ function sameReceiptArtifact(left: AotReceiptArtifact, right: AotReceiptArtifact
     && left.definitionName === right.definitionName;
 }
 
+function assertPresetOptions(options: AureliaAotOptions): void {
+  if (typeof options?.provider?.openBuild !== "function") {
+    throw unsupported("Provide a SemanticAotArtifactProvider or an AOT provider implementing openBuild().");
+  }
+  for (const [field, allowed] of [
+    ["compilationMode", ["strict", "compatible", "hybrid"]],
+    ["runtimeConfiguration", ["preserve", "replace-explicit", "require-replaceable"]],
+    ["compilerTarget", ["rc2", "post-rc2-preview"]],
+  ] as const) {
+    const value = options[field];
+    if (value !== undefined && !allowed.some(choice => choice === value)) {
+      throw unsupported(`Invalid ${field}. Expected one of: ${allowed.join(", ")}.`);
+    }
+  }
+  if (options.compilationMode === "hybrid") {
+    if (options.conventions?.defaultShadowOptions != null) {
+      throw unsupported("Remove conventions.defaultShadowOptions for hybrid compilation. It can change light DOM projection across a runtime template boundary.");
+    }
+    if (!Array.isArray(options.runtimeTemplates) || !options.runtimeTemplates.length
+      || Array.from(options.runtimeTemplates).some(file => typeof file !== "string")) {
+      throw unsupported("Hybrid compilation requires at least one root-relative .html path in runtimeTemplates.");
+    }
+    if ((options.runtimeConfiguration ?? "preserve") !== "preserve" || options.frameworkLinks != null) {
+      throw unsupported('Hybrid compilation requires runtimeConfiguration: "preserve" and no frameworkLinks. Runtime templates need the original template compiler and expression parser.');
+    }
+  } else if (options.runtimeTemplates !== undefined) {
+    throw unsupported('runtimeTemplates requires compilationMode: "hybrid".');
+  }
+}
+
 function assertSupportedConfig(config: ResolvedConfig): void {
-  if (config.command !== "build") {
-    throw unsupported("Aurelia AOT currently accepts production builds only; Vite serve is unsupported.");
-  }
-  if (config.build.watch != null) {
-    throw unsupported("Aurelia AOT does not yet support Vite watch builds.");
-  }
   if (config.build.ssr !== false) {
     throw unsupported("Aurelia AOT does not yet support SSR builds.");
   }

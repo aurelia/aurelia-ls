@@ -23,6 +23,7 @@ type Part = NonNullable<Replacement['parts']>[number];
 export function createTemplateAssetResolver(
   options: AureliaAotOptions,
   warn: (file: string, message: string) => void,
+  onWatchFile?: (file: string) => void,
 ): AotTemplateAssetResolver | undefined {
   const policy = options.conventions?.templateAssets ?? (options.compilerTarget === 'post-rc2-preview');
   if (policy === false) return undefined;
@@ -47,6 +48,7 @@ export function createTemplateAssetResolver(
     const absolute = resolve(dirname(file), relative).replaceAll('\\', '/');
     const key = file + '\0' + relative;
     if (!exists.has(key)) {
+      if (!decoded.includes('\0')) onWatchFile?.(absolute);
       const found = !decoded.includes('\0') && statSync(absolute, { throwIfNoEntry: false })?.isFile() === true;
       exists.set(key, found);
       if (!found) {

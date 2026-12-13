@@ -66,11 +66,11 @@ export interface AotBuildEvidence {
   /** Actual application analyses, including conditional deeper inquiry on the same semantic runtime. */
   readonly analysisCount: number;
   readonly compilation: {
-    readonly mode: 'strict' | 'compatible';
-    readonly fallbackScope: 'none' | 'application';
+    readonly mode: 'strict' | 'compatible' | 'hybrid';
+    readonly fallbackScope: 'none' | 'application' | 'template';
     readonly preserved: readonly {
       readonly resourceName: string;
-      readonly disposition: 'unsupported-hook' | 'application-fallback';
+      readonly disposition: 'unsupported-hook' | 'application-fallback' | 'explicit-runtime';
     }[];
   };
   readonly analysis: {

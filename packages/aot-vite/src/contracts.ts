@@ -35,7 +35,7 @@ export type AotRuntimeConfigurationMode =
   | "replace-explicit"
   | "require-replaceable";
 
-export type AotCompilationMode = "strict" | "compatible";
+export type AotCompilationMode = "strict" | "compatible" | "hybrid";
 export type AotTemplateDisposition = "compiled" | "runtime";
 
 export type AotConventionTransformSourcePattern = string | RegExp;
@@ -61,6 +61,10 @@ export type AotTemplateAssetResolver = (
 }[];
 
 export interface AotBuildRequest {
+  /** Request narrow live text evidence only while serving. */
+  readonly development?: true;
+  /** Register inputs even when the provider subsequently refuses compilation. Server side only. */
+  readonly onWatchFile?: (fileName: string) => void;
   readonly resolveTemplateAssets?: AotTemplateAssetResolver;
   readonly compilerTarget?: 'rc2' | 'post-rc2-preview';
   readonly root: string;
@@ -70,6 +74,7 @@ export interface AotBuildRequest {
   readonly nominatedEntry?: AotNominatedEntry | null;
   readonly runtimeConfiguration?: AotRuntimeConfigurationMode;
   readonly compilationMode?: AotCompilationMode;
+  readonly runtimeTemplates?: readonly string[];
   readonly conventionTransformAdmission?: AotConventionTransformAdmission | null;
   /** Exact framework ESM inventory available to an optional link preparation port. */
   readonly frameworkLinks?: AotFrameworkLinksOptions;
@@ -182,7 +187,16 @@ export interface AotTemplateRequest {
   readonly sourcePath: string;
 }
 
+/** Only this proof's public key, revision and fields can enter the client. */
+export interface AotHotTemplate {
+  readonly key: string;
+  readonly revision: string;
+  readonly signature: string;
+  readonly fields: readonly { readonly id: string; readonly tag: string; readonly text: string }[];
+}
+
 export interface AotTemplateArtifact {
+  readonly hotTemplate?: AotHotTemplate;
   /** Must echo the canonical source path from the corresponding request. */
   readonly sourcePath: string;
   /** Complete JavaScript module consumed in place of the authored template. */
@@ -271,6 +285,7 @@ export interface AotVirtualModuleRequest {
 }
 
 export interface AotVirtualModuleArtifact {
+  readonly hotTemplate?: AotHotTemplate;
   /** Must echo the exact claimed specifier from the corresponding request. */
   readonly specifier: string;
   readonly code: string;
@@ -287,6 +302,15 @@ export interface AotBuildAdvisory {
 }
 
 export interface AotBuildSession {
+  hotTemplateFor?(request: AotTemplateRequest): AotHotTemplate | undefined;
+  ownsSource?(request: AotTemplateRequest): boolean;
+  /** Detached build inputs, including negative reads, for invalidation. Never sent to a browser. */
+  readonly watchFiles?: readonly string[];
+  isCurrent?(): boolean;
+  close?(): void;
+  /** Exact external HTML selections in a hybrid application. */
+  readonly runtimeTemplates?: readonly string[];
+  runtimeTemplateSourceFor?(request: AotTemplateRequest): string | undefined;
   readonly advisories?: readonly AotBuildAdvisory[];
   /** Optional explicit template ownership. Missing means the provider claims every requested AOT module. */
   templateDispositionFor?(request: AotTemplateRequest): AotTemplateDisposition | Promise<AotTemplateDisposition>;
@@ -338,6 +362,8 @@ export interface AureliaAotOptions {
   readonly runtimeConfiguration?: AotRuntimeConfigurationMode;
   /** Explicitly permit semantic-runtime-admitted JIT definitions; strict remains the default. */
   readonly compilationMode?: AotCompilationMode;
+  /** Hybrid only: exact project-relative external HTML names, not patterns. */
+  readonly runtimeTemplates?: readonly string[];
   readonly conventions?: AotConventionOptions;
   readonly frameworkLinks?: AotFrameworkLinksOptions;
   /** Omit to avoid emitting or retaining build-graph evidence. */
@@ -419,6 +445,8 @@ export interface AotBuildReceipt {
   readonly artifacts: readonly AotReceiptArtifact[];
   readonly graph: readonly AotReceiptGraphModule[];
   readonly chunks: readonly AotReceiptChunk[];
+  /** Modules actually handed to the official runtime loader, distinct from compiled artifacts. */
+  readonly runtimeTemplates?: readonly string[];
   /** Present only when exact-fingerprinted framework linking was requested. */
   readonly frameworkLinks?: AotFrameworkLinksReceipt;
 }

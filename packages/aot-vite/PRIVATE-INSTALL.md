@@ -1,7 +1,7 @@
-# Private one-shot build on Aurelia RC.2
+# Private client builds and development on Aurelia RC.2
 
-This is an npm installation rehearsal for **production client builds**, not a
-publication, a development server, or a claim about a future Aurelia version.
+This is a private npm installation rehearsal for production client builds,
+watch and local development, not a publication or a claim about a future Aurelia version.
 Use Node 22.13+ (on the 22 line) or Node 24, npm, Vite 8.2.2, TypeScript 6.0.3
 and the published Aurelia 2.0.0-rc.2 packages. The two private packages are
 ES modules. The browser uses the application's ordinary Aurelia installation;
@@ -92,3 +92,44 @@ application** on JIT. It is not a catch-all on failed artifacts. See the
 [provider's scope](../aot/README.md) for admission boundaries. Source maps
 and optional build receipts contain authored code or local paths; keep evidence
 separate from what you choose to deploy.
+
+## Editing an application
+
+Use the **same configuration** above, with one preset per Vite process:
+
+| From the application root | What happens |
+|---|---|
+| `npx vite` | Development client. Structural or script edits reload the application. Fix an analysis error to recover. |
+| `npx vite build --watch` | Rebuild disk output on edits. Wait for a successful build before consuming it. |
+| `npx vite build` then `npx vite preview` | Serve the previous production output, not the current source. |
+
+Use the normal Vite watcher; restart the process after changing packages or the
+toolchain. The ordinary CSS and independent self-accepting JS paths stay with
+Vite. For an eligible external root, change just the literal text in a top-level
+`<h1 id="heading">Hello</h1>` to preserve the mounted instance. Changing the
+id or inserting a nested tag instead reloads. See [eligibility](README.md#watch-and-development).
+Do not expose a development server or its source maps as public production output.
+
+If a convention component needs a runtime-only capability such as an executable
+bindable setter, keep the same provider and conventions but replace the two
+profile options with:
+
+```js
+compilationMode: 'hybrid',
+runtimeTemplates: ['src/runtime-panel.html'],
+runtimeConfiguration: 'preserve',
+```
+
+The file is exact and project-relative. The real template compiler and
+expression parser stay in the application. This does not localize arbitrary
+hooks or turn analysis errors into JIT fallback.
+
+For the installed rehearsal, run these checks **from the repository root**
+with the external consumer path from the retained JSON result (not the kit
+directory). They create isolated applications under the installation and
+exercise actual Vite servers and Chromium:
+
+```powershell
+node packages/aot-assurance/scripts/check-development.mjs $consumer
+node packages/aot-assurance/scripts/check-hybrid-development.mjs $consumer
+```

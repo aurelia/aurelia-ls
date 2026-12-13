@@ -53,6 +53,24 @@ describe("aureliaAot Vite preset", () => {
     );
   });
 
+  it("rejects malformed JavaScript profiles before any build", () => {
+    const hybrid = { compilationMode: "hybrid", runtimeTemplates: ["src/card.html"] };
+    for (const [options, expected] of [
+      [{ compilationMode: "jit" }, /compilationMode/],
+      [{ runtimeConfiguration: "preserv" }, /runtimeConfiguration/],
+      [{ compilerTarget: "2.0.0" }, /compilerTarget/],
+      [{ compilationMode: null }, /compilationMode/],
+      [{ runtimeTemplates: [] }, /hybrid/],
+      [{ ...hybrid, runtimeTemplates: null }, /runtimeTemplates/],
+      [{ ...hybrid, runtimeTemplates: new Array(1) }, /runtimeTemplates/],
+      [{ ...hybrid, runtimeConfiguration: "require-replaceable" }, /preserve/],
+      [{ ...hybrid, conventions: { defaultShadowOptions: { mode: "open" } } }, /defaultShadowOptions/],
+      [{ provider: {} }, /openBuild/],
+    ] as const) {
+      expect(() => aureliaAot({ provider: artifactProvider(), ...options } as never)).toThrow(expected);
+    }
+  });
+
   it("starts one build session and loads every marked template through it", async () => {
     const openBuild = vi.fn(async () => ({
       artifactFor: vi.fn(async ({ sourcePath }) => artifact(sourcePath, "digest-1")),
@@ -933,15 +951,14 @@ describe("aureliaAot Vite preset", () => {
     ]);
   });
 
-  it("rejects serve, watch, SSR, workers, and non-client environments", async () => {
+  it("accepts watch builds and client serve but rejects SSR, workers, and non-client environments", async () => {
     const preset = aureliaAot({ provider: artifactProvider() });
     const guard = requiredPlugin(preset, "aurelia-aot:guard");
     const loader = requiredPlugin(preset, "aurelia-aot:artifacts");
 
     await expect(invoke(guard, "config", undefined, {}, { command: "serve", mode: "development" }))
-      .rejects.toMatchObject({ code: "AOT_VITE_UNSUPPORTED_BUILD" });
-    await expect(invoke(guard, "configResolved", undefined, resolvedConfig({ watch: {} })))
-      .rejects.toMatchObject({ code: "AOT_VITE_UNSUPPORTED_BUILD" });
+      .resolves.toHaveProperty("optimizeDeps.include");
+    await invoke(guard, "configResolved", undefined, resolvedConfig({ watch: {} }));
     await expect(invoke(guard, "configResolved", undefined, resolvedConfig({ ssr: "main.ts" })))
       .rejects.toMatchObject({ code: "AOT_VITE_UNSUPPORTED_BUILD" });
     await expect(invoke(guard, "configResolved", undefined, resolvedConfig({}, true)))

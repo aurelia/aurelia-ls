@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { build, preview, type Rollup } from "vite";
+import { build, createServer, preview, type Rollup } from "vite";
 import { describe, expect, it, vi } from "vitest";
 import {
   aureliaAot,
@@ -13,6 +13,51 @@ import {
 } from "../src/index.js";
 
 describe("aureliaAot programmatic Vite 8 build", () => {
+  it("refreshes manual clients with HMR off, guards the real HTML and releases the preset on close", async () => {
+    const root = await mkdtemp(join(tmpdir(), "aot-manual-"));
+    const html = join(root, "view.html");
+    const close = vi.fn();
+    const observed = new Set<string>();
+    const plugins = aureliaAot({
+      conventions: { enableConventions: false },
+      provider: { async openBuild(request) {
+        expect(request.development).toBe(true);
+        const text = await readFile(html, "utf8");
+        request.onWatchFile?.(html);
+        return { close, async artifactFor({ sourcePath }) {
+          observed.add(sourcePath);
+          return { sourcePath, code: `export default ${JSON.stringify(text)};`, map: null, digest: text };
+        } };
+      } },
+    });
+    try {
+      await writeFile(join(root, "private.html"), "<p>Not a template</p>");
+      await writeFile(html, "initial");
+      for (const [before, after] of [["initial", "updated"], ["updated", "reverted"]] as const) {
+        const server = await createServer({
+          root, configFile: false, logLevel: "silent", plugins,
+          optimizeDeps: { noDiscovery: true },
+          server: { host: "127.0.0.1", port: 0, hmr: false, fs: { deny: ["**/private.html"] } },
+        });
+        try {
+          await server.listen();
+          const message = async () => (await server.transformRequest("/view.html?aurelia-aot"))?.code;
+          expect(await message()).toContain(before);
+          await writeFile(html, after);
+          await vi.waitFor(async () => expect(await message()).toContain(after), { timeout: 5000 });
+          await expect(server.transformRequest("/private.$au.ts")).rejects.toThrow(/No runtime template/);
+          await expect(server.transformRequest("/private.html?aurelia-aot")).rejects.toThrow(/allowed project HTML/);
+          expect([...observed]).toEqual([html.replaceAll("\\", "/")]);
+        } finally {
+          await server.close();
+        }
+      }
+      expect(close).toHaveBeenCalledTimes(4);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("previews the last successful output without opening the compiler", async () => {
     const root = await mkdtemp(join(tmpdir(), "aot-preview-"));
     const openBuild = vi.fn(async (): Promise<never> => { throw new Error("No compilation during preview"); });

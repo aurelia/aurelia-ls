@@ -14,6 +14,19 @@ Build evidence reports the actual analysis count and final inquiry depth. Ordina
 composition captures can require a deeper binding-observation inquiry on the same semantic runtime. The composition
 scenario asserts that conditional upgrade rather than hiding it behind an invariant count of one.
 
+Run `pnpm --filter @aurelia-ls/aot-assurance controls:built` after building for the
+separate untimed challenges. The composition cases compare literal conditional
+choices, controller teardown, writeback and receiver-dependent input modes against
+real JIT. Recursive spread and open-name controls require actual refusals.
+The hybrid fixture needs an executable setter: it checks a strict refusal,
+evidence for the compiled siblings, the official loader, lazy runtime compiler
+calls, and failures at HTML metadata and template-value boundaries.
+Watch cases compare minified bytes, source maps, receipts and behavior across
+edits, reversals, failed generations, repairs and CSS companion changes.
+The hot-client DOM checks complement rather than replace the
+[installed Vite development scripts](../aot-vite/PRIVATE-INSTALL.md#editing-an-application).
+These controls do not change the production scenario list or benchmark workloads.
+
 The default package assurance runs nineteen complementary scenarios (seventeen strict and two explicit preservations):
 
 - `g0` is the deeply instrumented parser/teardown control and owns the runtime string-parse guard;

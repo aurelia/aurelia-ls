@@ -30,6 +30,7 @@ export interface ReceiptChunkInput {
 }
 
 export interface BuildReceiptInput {
+  readonly runtimeTemplates?: Iterable<string>;
   readonly environmentName: string;
   readonly artifacts: Iterable<AotReceiptArtifact>;
   readonly graph: Iterable<ReceiptGraphModuleInput>;
@@ -38,6 +39,7 @@ export interface BuildReceiptInput {
 }
 
 export function createAotBuildReceipt(input: BuildReceiptInput): AotBuildReceipt {
+  const runtimeTemplates = Array.from(input.runtimeTemplates ?? []).sort();
   const artifacts = Array.from(input.artifacts, (artifact) => ({
     sourcePath: artifact.sourcePath,
     virtualId: artifact.virtualId,
@@ -70,6 +72,7 @@ export function createAotBuildReceipt(input: BuildReceiptInput): AotBuildReceipt
 
   return {
     version: 1,
+    ...(runtimeTemplates.length === 0 ? {} : { runtimeTemplates }),
     environmentName: input.environmentName,
     artifacts,
     graph,

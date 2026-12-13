@@ -1,0 +1,169 @@
+import { mkdtempSync, rmdirSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { AotViteError } from "./aot-vite-error.js";
+import type { AotConventionOptions } from "./contracts.js";
+
+/** Match the official HTML loader's file-pair search, including earlier candidates that are absent today. */
+export function runtimeStyleInputs(html: string, options?: AotConventionOptions): readonly string[] {
+  // Resolve from the actual plugin, not an unrelated top-level installation. Its public
+  // normalizer merges and orders custom extensions with this version's defaults.
+  const plugin = createRequire(import.meta.url).resolve("@aurelia/vite-plugin");
+  const { preprocessOptions } = createRequire(plugin)("@aurelia/plugin-conventions") as {
+    readonly preprocessOptions: (options?: AotConventionOptions) => Required<Pick<AotConventionOptions,
+      "enableConventions" | "cssExtensions" | "templateExtensions" | "useProcessedFilePairFilename">>;
+  };
+  const effective = preprocessOptions(options);
+  const extension = extname(html);
+  if (!effective.enableConventions || !effective.templateExtensions.includes(extension)) return [];
+  const stem = html.slice(0, -extension.length);
+  const files = new Set<string>();
+  for (const suffix of effective.cssExtensions) {
+    if (/[/\\\0]/u.test(suffix)) {
+      throw new AotViteError("AOT_VITE_UNSUPPORTED_BUILD", "conventions.cssExtensions must be file suffixes, not paths.");
+    }
+    for (const file of [stem + ".module" + suffix, stem + suffix]) {
+      files.add(file);
+      if (!isFile(file)) continue;
+      if (effective.useProcessedFilePairFilename) {
+        files.add(join(dirname(file), basename(file, extname(file)) + ".css"));
+      }
+      return [...files];
+    }
+  }
+  return [...files];
+}
+
+/**
+ * Vite 8 / Rolldown observes edits to existing addWatchFile inputs, even after a
+ * buildStart error, but cannot subscribe to a path that has never existed. Track
+ * those exact negative reads until they materialize. A single private file wakes
+ * the ordinary Vite watcher; it is not an import, output file or compiler input.
+ */
+export class WatchInputs {
+  readonly #files = new Set<string>();
+  readonly #missing = new Set<string>();
+  readonly #parents = new Map<string, { watcher: FSWatcher; names: Set<string> }>();
+  #addWatchFile?: (file: string) => void;
+  #timer?: ReturnType<typeof setTimeout>;
+  #signal?: string;
+  #revision = 0;
+
+  constructor(private readonly root: string) {}
+
+  begin(addWatchFile: (file: string) => void): void {
+    this.#reset();
+    this.#addWatchFile = addWatchFile;
+  }
+
+  add(file: string): void {
+    if (this.#addWatchFile == null || file.includes("\0")) return;
+    const absolute = resolve(this.root, file);
+    if (this.#files.has(absolute)) return;
+    this.#files.add(absolute);
+    if (!isFile(absolute)) {
+      this.#observeMissing(absolute);
+      return;
+    }
+    this.#addWatchFile(absolute);
+
+    // A convention counterpart may have no import (and no module id) until created.
+    // Do not infer companions for installed packages, external inputs or declarations.
+    const local = relative(this.root, absolute);
+    if (isAbsolute(local) || local.startsWith(".." + sep) || local.split(sep).includes("node_modules")
+      || /\.d\.[cm]?ts$/iu.test(local)) return;
+    const companions = /\.html$/iu.test(local) ? [".ts", ".js"] : /\.[jt]sx?$/iu.test(local) ? [".html"] : [];
+    for (const extension of companions) {
+      const candidate = absolute.slice(0, absolute.lastIndexOf(".")) + extension;
+      if (!isFile(candidate)) this.#observeMissing(candidate);
+    }
+  }
+
+  #observeMissing(file: string): void {
+    if (this.#missing.size === 0) {
+      if (this.#signal == null) {
+        this.#signal = join(mkdtempSync(join(tmpdir(), "aurelia-aot-watch-")), "revision");
+        writeFileSync(this.#signal, "0");
+      }
+      this.#addWatchFile!(this.#signal);
+    }
+    this.#missing.add(file);
+    this.#observeParent(file);
+  }
+
+  #observeParent(file: string): void {
+    // When multiple ancestors are absent, move the subscription down as they appear.
+    let child = file;
+    let parent = dirname(child);
+    while (!statSync(parent, { throwIfNoEntry: false })?.isDirectory()) {
+      const next = dirname(parent);
+      if (next === parent) return;
+      child = parent;
+      parent = next;
+    }
+    const name = basename(child).toLowerCase();
+    const current = this.#parents.get(parent);
+    if (current != null) {
+      current.names.add(name);
+      return;
+    }
+    const names = new Set([name]);
+    const watcher = watch(parent, { persistent: false }, (_event, fileName) => {
+      if (this.#parents.get(parent)?.watcher !== watcher) return;
+      if (fileName == null || names.has(fileName.toLowerCase()) || fileName === basename(parent)) this.#changed();
+    });
+    this.#parents.set(parent, { watcher, names });
+    watcher.on("error", () => {
+      if (this.#parents.get(parent)?.watcher !== watcher) return;
+      this.#parents.delete(parent);
+      watcher.close();
+      this.#changed();
+    });
+  }
+
+  #changed(): void {
+    // A previously *present* file can still be known by Rolldown on recreation.
+    // The corresponding native buildStart cancels this pending notification.
+    if (this.#timer != null) return;
+    this.#timer = setTimeout(() => {
+      this.#timer = undefined;
+      this.#releaseParents();
+      for (const file of this.#missing) {
+        this.#observeParent(file);
+        if (isFile(file)) {
+          writeFileSync(this.#signal!, String(++this.#revision));
+          this.#reset();
+          return;
+        }
+      }
+    }, 100).unref();
+  }
+
+  #releaseParents(): void {
+    for (const { watcher } of this.#parents.values()) watcher.close();
+    this.#parents.clear();
+  }
+
+  #reset(): void {
+    clearTimeout(this.#timer);
+    this.#timer = undefined;
+    this.#releaseParents();
+    this.#files.clear();
+    this.#missing.clear();
+    this.#addWatchFile = undefined;
+  }
+
+  close(): void {
+    this.#reset();
+    if (this.#signal != null) {
+      rmSync(this.#signal, { force: true });
+      rmdirSync(dirname(this.#signal));
+      this.#signal = undefined;
+    }
+  }
+}
+
+function isFile(path: string): boolean {
+  return statSync(path, { throwIfNoEntry: false })?.isFile() === true;
+}

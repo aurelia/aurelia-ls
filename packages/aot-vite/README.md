@@ -73,10 +73,63 @@ convention output in programmatic builds without a redundant `vite.config`
 source; a missing declaration or explicit disablement never asks semantic-runtime
 to infer convention eligibility from class/file shape.
 
-The initial adapter accepts only one-shot client production builds. Serve,
-watch, SSR, workers, and non-client environments fail explicitly. Optional
-receipts expose resource-addressed artifacts, the input graph, and final
-chunk-module rendering without assuming one artifact per source filename.
+For a **hybrid** build, set `compilationMode: 'hybrid'` and
+`runtimeTemplates: ['src/runtime-panel.html']`, retaining the original runtime
+configuration and no framework links. This selects a file, not a subtree:
+the loader resolves nested imports against their own disposition. A selected
+convention component can use an executable bindable setter that strict
+emission cannot reproduce. The compiler and parser remain in the application;
+an idle JIT island doesn't prove they were removed. Reports list the official
+loader's `runtimeTemplates` separately from compiled artifacts. Selecting all
+external templates can intentionally produce zero AOT artifacts.
+
+Use component-class metadata for compiled callers. In particular don't rely
+on the HTML loader adding a bindable, alias, capture, shadow DOM or containerless
+setting, or on `conventions.defaultShadowOptions` in a mixed build. A compiled
+template-value bridge is neither a registerable HTML definition nor a string.
+Import the component class for registration and use a separate `?raw` import
+for source text. See [eligibility and refusals](../aot/README.md#choosing-a-runtime-template).
+
+### Watch and development
+
+The same preset supports client production builds, `vite build --watch`,
+`vite` and `vite preview` (see the [commands](PRIVATE-INSTALL.md)).
+Use a **fresh** `aureliaAot(...)` call per concurrent Vite host. A provider can
+be shared, but the official decorator plugin binds its filter to one root.
+Close each watcher/server before reusing its preset. SSR, workers, non-client
+compilation and development/watch with `frameworkLinks` are not supported.
+
+Watch opens a fresh semantic session and discards the old module and receipt
+claims on each build, including after a failure. The watcher observes compiler
+inputs, convention companions, selected runtime styles and template assets.
+For missing targets not yet observable by Rolldown, it watches the closest
+parent and wakes the build via one private temporary file, removed on close.
+An error is **not** a new output: the previous files may still exist on disk.
+Consume only completed builds. A receipt describes the graph and rendered
+output at the preset's output hook; it isn't a transaction over disk writes or
+a promise that later plugins will not mutate or reject that output. The preset
+retires failed semantic, rendering, guard and receipt-callback evidence.
+
+During development, the compiler runs on the server. No endpoint exposes the
+input inventory or calls a compiler API from the page. A changed compiler
+input opens a new generation and invalidates generated modules and importers.
+An analysis error keeps the previous page visible with a Vite error; fix the
+source to reload. Class, registration and structural template changes use a
+page reload. Vite still owns its config restart, ordinary CSS changes and
+independent self-accepting scripts. Preview serves disk output without analysis.
+
+The bounded state-preserving path is **static text** in a single external
+root view, e.g. `<h1 id="heading">Hello</h1>` in the
+[development fixture](../aot-assurance/fixtures/development). It needs a
+unique id, an ordinary top-level native element with one literal text node
+and no competing writer, plus an exact app with ordinary bindings. The
+provider compares re-emitted code, unchanged source regions and other inputs.
+Only when the contract still matches does the browser update both the cached
+template and the mounted text nodes. The client checks root, controller, node
+identity and previous text first; a stale client reloads instead. This does
+not transfer component instances between definitions, replay lifecycle hooks
+or promise general template HMR. Vite can also signal a path-specific HTML
+refresh; that targets a direct document at that URL, not the application page.
 
 Optional `frameworkLinks` consumes an exact AOT-prepared framework recipe.
 For the RC2 build-only link derivation, normal kernel/runtime/runtime-html
