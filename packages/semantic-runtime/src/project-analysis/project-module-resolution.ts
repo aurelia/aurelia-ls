@@ -103,6 +103,32 @@ export class ProjectModuleResolution {
   }
 }
 
+/**
+ * Importer-local package evidence, before TypeScript can redirect equal package IDs to one declaration.
+ * Paths and dependency requests here are internal host inputs, not safe public display strings.
+ */
+export interface ProjectPackageEdge {
+  readonly importer: string;
+  readonly specifier: string;
+  readonly mode: 'import' | 'require' | null;
+  readonly importerManifest: string | null;
+  /** One unambiguous declaration in the importing package, not the selected version. */
+  readonly requested: string | null;
+  readonly resolution: ProjectModuleResolutionKind;
+  readonly opening: ProjectModuleResolutionOpeningKind | 'manifest-unavailable' | 'runtime-owner-mismatch' | null;
+  readonly resolvedFile: string | null;
+  /** Independent JS target in this package under the same conditions, not proof it ran. */
+  readonly runtimeFile: string | null;
+  /** Logical root retained for provenance even when preserveSymlinks is off. */
+  readonly locator: string | null;
+  readonly linked: boolean;
+  /** Physical manifest of the verified package owner. */
+  readonly manifest: string | null;
+  readonly instance: ResolvedPackageInstance | null;
+  readonly name: string | null;
+  readonly version: string | null;
+}
+
 interface PackageOutputLayout {
   readonly configPath: string;
   readonly rootDir: string;
@@ -233,31 +259,107 @@ export class ProjectModuleResolver {
   /**
    * Recover the package behind this specific import, not the declaration chosen after checker package merging.
    * A paths mapping can select a declaration without a TypeScript packageId. Only its actual owning manifest
-   * can supply a version; do not retry an unrelated node_modules package from the workspace root.
+   * can supply a version; do not retry an unrelated node_modules package from the workspace root. Where
+   * conditions positively select a different JS owner, no single instance can speak for this import.
    */
   resolveImportPackage(specifier: ts.StringLiteralLike): ResolvedPackageInstance | null {
-    const source = specifier.getSourceFile();
-    const options = this.optionsForFile(source.fileName);
-    const resolution = this.resolveModuleName(
-      specifier.text,
-      source.fileName,
-      undefined,
-      ts.getModeForUsageLocation(source, specifier, options),
-    );
-    if (resolution.sourceLink != null) return resolution.sourceLink.packageInstance;
-    const resolved = resolution.resolvedModule;
-    if (resolved == null) return null;
+    const edge = this.resolveImportPackageEdge(specifier);
+    return edge.opening == null ? edge.instance : null;
+  }
 
-    const locator = 'originalPath' in resolved && typeof resolved.originalPath === 'string'
-      ? resolved.originalPath
-      : resolved.resolvedFileName;
-    let root = externalPackageRootForPath(locator) ?? path.dirname(locator);
-    while (!this.inputHost.fileExists(path.join(root, 'package.json'))) {
+  resolveImportPackageEdge(specifier: ts.StringLiteralLike): ProjectPackageEdge {
+    const source = specifier.getSourceFile();
+    const importer = path.resolve(this.rootDir, source.fileName);
+    const options = this.optionsForFile(importer);
+    // A standalone tooling parse (e.g. vite.config.ts outside tsconfig) may have no Program-supplied format.
+    // Supply that context without mutating the caller's tree or overriding an explicit require/import mode.
+    const impliedNodeFormat = source.impliedNodeFormat ?? this.getImpliedNodeFormatForFile(importer);
+    const modeSource: ts.SourceFile = impliedNodeFormat === source.impliedNodeFormat ? source
+      : Object.create(source, { impliedNodeFormat: { value: impliedNodeFormat } });
+    return this.resolvePackageEdge(
+      importer,
+      specifier.text,
+      ts.getModeForUsageLocation(modeSource, specifier, options),
+    );
+  }
+
+  /** Resolve from this importer, including non-syntax probes such as a package's own dependencies. */
+  resolvePackageEdge(
+    containingFile: string,
+    specifier: string,
+    resolutionMode: ts.ResolutionMode,
+  ): ProjectPackageEdge {
+    const importer = path.resolve(this.rootDir, containingFile);
+    const importerRoot = this.packageRootForFile(importer);
+    const request = importerRoot == null ? null : readPackageManifest(this.inputHost, importerRoot);
+    const resolution = this.resolveModuleName(specifier, importer, undefined, resolutionMode);
+    const resolved = resolution.resolvedModule;
+    const options = this.optionsForFile(importer);
+    const locator = resolution.sourceLink?.logicalPackageRoot
+      ?? resolution.opening?.logicalPackageRoot
+      ?? (resolved == null ? null : this.packageRootForFile(resolvedModuleOriginalPath(resolved) ?? resolved.resolvedFileName));
+    const physicalRoot = locator == null ? null : path.resolve(this.inputHost.realpath(locator));
+    const instance = resolution.sourceLink?.packageInstance
+      ?? (resolved == null || locator == null || physicalRoot == null
+        ? null : this.selectedPackageInstance(resolved, locator, physicalRoot, options));
+    const runtime = instance == null ? null : this.runtimeCandidate(specifier, importer, resolutionMode);
+    const runtimeMismatch = runtime != null && instance != null && !this.matchesPackage(runtime, instance, options);
+    return {
+      importer,
+      specifier,
+      mode: resolutionMode === ts.ModuleKind.CommonJS ? 'require'
+        : resolutionMode === ts.ModuleKind.ESNext ? 'import' : null,
+      importerManifest: importerRoot != null && request != null ? path.join(importerRoot, 'package.json') : null,
+      requested: declaredPackageRequest(request, specifier),
+      resolution: resolution.kind,
+      opening: resolved == null ? resolution.opening?.openingKind ?? null
+        : locator == null ? 'manifest-unavailable'
+        : instance == null ? ProjectModuleResolutionOpeningKind.ManifestIdentityMismatch
+        : runtimeMismatch ? 'runtime-owner-mismatch' : null,
+      resolvedFile: resolved == null ? null : path.resolve(resolved.resolvedFileName),
+      runtimeFile: runtime == null || runtimeMismatch ? null : path.resolve(runtime.resolvedFileName),
+      locator,
+      linked: resolution.sourceLink != null || (locator != null && physicalRoot != null
+        && projectModuleHostPathKey(locator) !== projectModuleHostPathKey(physicalRoot)),
+      manifest: instance == null ? null : path.join(instance.physicalRootDir, 'package.json'),
+      instance,
+      name: instance?.name ?? null,
+      version: instance?.version ?? null,
+    };
+  }
+
+  private matchesPackage(
+    candidate: ts.ResolvedModuleFull,
+    instance: ResolvedPackageInstance,
+    options: ts.CompilerOptions,
+  ): boolean {
+    const root = this.packageRootForFile(resolvedModuleOriginalPath(candidate) ?? candidate.resolvedFileName);
+    if (root == null) return false;
+    const physicalRoot = path.resolve(this.inputHost.realpath(root));
+    return this.selectedPackageInstance(candidate, root, physicalRoot, options)?.instanceKey === instance.instanceKey;
+  }
+
+  private packageRootForFile(fileName: string): string | null {
+    const external = externalPackageRootForPath(fileName);
+    if (external != null) {
+      // Never let a manifest-less dependency borrow the enclosing application or scope directory's identity.
+      return this.inputHost.fileExists(path.join(external, 'package.json')) ? path.resolve(external) : null;
+    }
+    let root = path.dirname(path.resolve(fileName));
+    while (true) {
+      if (this.inputHost.fileExists(path.join(root, 'package.json'))) return root;
       const parent = path.dirname(root);
-      if (parent === root || path.basename(parent) === 'node_modules') return null;
+      if (parent === root || projectModuleHostPathKey(root) === projectModuleHostPathKey(this.rootDir)) return null;
       root = parent;
     }
-    const physicalRoot = this.inputHost.realpath(root);
+  }
+
+  private selectedPackageInstance(
+    resolved: ts.ResolvedModuleFull,
+    root: string,
+    physicalRoot: string,
+    options: ts.CompilerOptions,
+  ): ResolvedPackageInstance | null {
     if (!isHostPathWithin(this.inputHost.realpath(resolved.resolvedFileName), physicalRoot)) return null;
     const manifest = readPackageManifest(this.inputHost, root);
     if (typeof manifest?.name !== 'string'
@@ -281,10 +383,28 @@ export class ProjectModuleResolver {
   ): ts.ResolvedModuleFull | null {
     const roots = [...new Set(packageRoots.map((root) => path.resolve(root)))];
     if (roots.length === 0) return null;
+    const resolved = this.runtimeCandidate(moduleSpecifier, containingFile, resolutionMode, roots);
+    return resolved != null && roots.some((root) => isHostPathWithin(resolved.resolvedFileName, root)) ? resolved : null;
+  }
+
+  /**
+   * Only the evidence probe hides declarations everywhere: TS searches all ancestor declarations before
+   * trying the nearest JS. A hoisted declaration must not obscure a nested JS candidate (or its disagreement).
+   * Evaluator admission keeps its existing narrower declaration suppression and root confinement.
+   */
+  private runtimeCandidate(
+    moduleSpecifier: string,
+    containingFile: string,
+    resolutionMode: ts.ResolutionMode,
+    hideDeclarationsUnder?: readonly string[],
+  ): ts.ResolvedModuleFull | null {
     const options = this.optionsForFile(containingFile);
     const cacheKey = JSON.stringify([
       options.configFilePath ?? null,
-      roots.map(projectModuleHostPathKey).sort(),
+      hideDeclarationsUnder?.map(projectModuleHostPathKey).sort() ?? null,
+      // TS can replay an ancestor JS fallback while still searching for preferred declarations. Keep
+      // evidence local to the importing directory, even when both importers share one compiler config.
+      hideDeclarationsUnder == null ? projectModuleHostPathKey(path.dirname(containingFile)) : null,
       resolutionMode ?? null,
     ]);
     let cache = this.runtimeResolutionCaches.get(cacheKey);
@@ -299,7 +419,8 @@ export class ProjectModuleResolver {
     const host: ts.ModuleResolutionHost = {
       ...this.moduleResolutionHost,
       fileExists: (fileName) =>
-        !(isDeclarationFilePath(fileName) && roots.some((root) => isHostPathWithin(fileName, root)))
+        !(isDeclarationFilePath(fileName)
+          && (hideDeclarationsUnder == null || hideDeclarationsUnder.some((root) => isHostPathWithin(fileName, root))))
         && this.moduleResolutionHost.fileExists(fileName),
     };
     const resolved = ts.resolveModuleName(
@@ -311,11 +432,7 @@ export class ProjectModuleResolver {
       undefined,
       resolutionMode,
     ).resolvedModule;
-    return resolved != null
-      && isRuntimeJavaScriptResolution(resolved)
-      && roots.some((root) => isHostPathWithin(resolved.resolvedFileName, root))
-        ? resolved
-        : null;
+    return resolved != null && isRuntimeJavaScriptResolution(resolved) ? resolved : null;
   }
 
   readSourceLinks(): readonly ResolvedProjectModuleSourceLink[] {
@@ -665,6 +782,18 @@ export class ProjectModuleResolver {
       }
     }
   }
+}
+
+function declaredPackageRequest(manifest: BootPackageManifest | null, specifier: string): string | null {
+  const name = packageNameForBareModuleSpecifier(specifier);
+  if (name == null || manifest == null) return null;
+  const requests = new Set<string>();
+  for (const section of [manifest.dependencies, manifest.devDependencies, manifest.peerDependencies, manifest.optionalDependencies]) {
+    if (section == null || typeof section !== 'object' || Array.isArray(section) || !Object.hasOwn(section, name)) continue;
+    const value = (section as Record<string, unknown>)[name];
+    if (typeof value === 'string' && value.length > 0) requests.add(value);
+  }
+  return requests.size === 1 ? [...requests][0]! : null;
 }
 
 function canonicalPhysicalModulePath(

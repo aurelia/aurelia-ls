@@ -24,6 +24,17 @@ The exact TypeScript `ResolutionMode` is an input to ordinary resolution, linked
 and source-link revision. Consumers must pass the mode of the concrete usage rather than resolving one package
 specifier once and replaying it across import and require conditions.
 
+`TypeSystemProject.readImportPackageEdge` resolves the concrete import or re-export under its owning compiler
+configuration. `readPackageEdge` is a probe from a specified importer, not proof of an authored import. Both preserve
+the selected package owner before the checker can merge equal package IDs. The importing manifest's dependency
+request, the selected manifest's reported version, and registration are different facts. Internal paths and raw
+dependency requests (which can include credentials) are not display strings.
+
+An evidence-only second resolution hides declarations so an ancestor's types cannot mask a nested JavaScript
+candidate. A different owner leaves a `runtime-owner-mismatch` opening rather than lending its JS to the selected
+declaration. No candidate means the JS target is unproved; even a matching one proves neither registration nor
+execution. This probe does not alter evaluator admission or run project code.
+
 Resolver instances are receipt-local. Evaluator and TypeSystem computations each construct an instance over their own
 captured project-input read scope, so a cache hit cannot hide manifest, negative-existence, config, source, or realpath
 reads from a consumer receipt. Deterministic package keys and source-link revisions let those instances publish the same

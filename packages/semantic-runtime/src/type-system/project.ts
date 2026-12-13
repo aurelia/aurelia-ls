@@ -27,7 +27,7 @@ import type {
   SemanticRuntimeProjectInputReadScope,
 } from '../kernel/project-input.js';
 import { sourceTextContentRevision } from '../kernel/source-text-revision.js';
-import { ProjectModuleResolver } from '../project-analysis/project-module-resolution.js';
+import { ProjectModuleResolver, type ProjectPackageEdge } from '../project-analysis/project-module-resolution.js';
 import type { ResolvedPackageInstance } from '../project-analysis/package-identity.js';
 import { typeSystemProjectOptions } from './project-options.js';
 import {
@@ -702,6 +702,27 @@ export class TypeSystemProject {
     const owner = this.forSourceFile(specifier.getSourceFile().fileName);
     const literal = owner.readProgramNode(specifier);
     return literal == null ? null : owner.moduleResolver.resolveImportPackage(literal);
+  }
+
+  /** Resolve the concrete syntax, including re-exports and import/require conditions, not a checker symbol. */
+  readImportPackageEdge(specifier: ts.StringLiteralLike): ProjectPackageEdge {
+    const source = specifier.getSourceFile();
+    const owner = this.forSourceFile(path.resolve(this.project.rootDir, source.fileName));
+    const literal = owner.readProgramNode(specifier);
+    // Tooling files can be outside the Program. Never substitute the first package copy's syntax when
+    // TypeScript redirects a declaration in a second installation to the same package ID.
+    return owner.moduleResolver.resolveImportPackageEdge(
+      literal != null && literal.text === specifier.text
+        && canonicalTypeSystemPath(literal.getSourceFile().fileName) === canonicalTypeSystemPath(source.fileName)
+        ? literal : specifier,
+    );
+  }
+
+  /** Probe an explicit importer where no concrete syntax is available. Not evidence of an actual import. */
+  readPackageEdge(importer: string, specifier: string, mode?: ts.ResolutionMode): ProjectPackageEdge {
+    const fileName = path.resolve(this.project.rootDir, importer);
+    const resolver = this.forSourceFile(fileName).moduleResolver;
+    return resolver.resolvePackageEdge(fileName, specifier, mode ?? resolver.getImpliedNodeFormatForFile(fileName));
   }
 
   /** Resolve a package export visible from the project-root module context into its canonical symbol. */

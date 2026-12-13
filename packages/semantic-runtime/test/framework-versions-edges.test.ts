@@ -1,0 +1,270 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import ts from 'typescript';
+import { afterEach, describe, expect, test } from 'vitest';
+
+import { createSemanticRuntime } from '../src/api/runtime.js';
+import { aureliaAppProjectEvaluationProfile } from '../src/configuration/aurelia-project-evaluation.js';
+import { SourceFileRole } from '../src/kernel/address.js';
+import {
+  NodeSemanticRuntimeProjectInputHost,
+  SemanticRuntimeProjectInputAuthority,
+  SemanticRuntimeProjectInputReadKind,
+} from '../src/kernel/project-input.js';
+import { ProjectModuleResolver } from '../src/project-analysis/project-module-resolution.js';
+
+const runtimeHtml = '@aurelia/runtime-html';
+const compiler = '@aurelia/template-compiler';
+const rc1 = '2.0.0-rc.1';
+const rc2 = '2.0.0-rc.2';
+const temporaryRoots: string[] = [];
+
+afterEach(() => {
+  for (const root of temporaryRoots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+describe('importer-scoped package edges', () => {
+  test.each([false, true])('keeps equal package IDs distinct before checker merging (reverse=%s)', async reverse => {
+    const root = temporaryRoot();
+    const files = ['alpha/barrel.ts', 'beta/barrel.ts'];
+    if (reverse) files.reverse();
+    write(path.join(root, 'tsconfig.json'), {
+      compilerOptions: { module: 'NodeNext', moduleResolution: 'NodeNext', types: [], noLib: true },
+      files,
+    });
+    for (const [app, version] of [['alpha', rc1], ['beta', rc2]] as const) {
+      const owner = path.join(root, app);
+      write(path.join(owner, 'package.json'), {
+        name: app, type: 'module', dependencies: { [runtimeHtml]: '^' + version },
+      });
+      write(path.join(owner, 'barrel.ts'), "export { Aurelia as Framework } from '@aurelia/runtime-html';");
+      const installation = path.join(owner, 'node_modules', runtimeHtml);
+      install(installation, runtimeHtml, rc2, { [compiler]: version });
+      // Same declaration subpath and version, but intentionally different declaration contents.
+      write(path.join(installation, 'index.d.ts'), 'export declare const Aurelia: "' + app + '";');
+      install(path.join(installation, 'node_modules', compiler), compiler, version);
+    }
+    const runtime = await createSemanticRuntime({
+      workspaceRoot: root,
+      storeKey: 'test:package-edges:' + path.basename(root),
+      projects: [{
+        projectKey: 'app', rootDir: root,
+        sourceFiles: files.map(file => ({ path: file, role: SourceFileRole.AppSource })),
+      }],
+    });
+    try {
+      const project = runtime.workspace.projects[0]!;
+      const evaluation = runtime.projectEvaluations.acquire(project, aureliaAppProjectEvaluationProfile);
+      const generation = runtime.typeSystemProjects.acquire(project, evaluation.generation).generation;
+      const types = generation.readProject();
+      const edges = ['alpha', 'beta'].map(app => {
+        const source = types.readProgramSourceFileByProjectPath(app + '/barrel.ts')!;
+        const reexport = source.statements[0] as ts.ExportDeclaration;
+        const edge = types.readImportPackageEdge(reexport.moduleSpecifier as ts.StringLiteral);
+        const importer = path.join(root, app, 'node_modules', runtimeHtml);
+        expect(edge).toMatchObject({
+          importer: path.join(root, app, 'barrel.ts'), importerManifest: path.join(root, app, 'package.json'),
+          mode: 'import', name: runtimeHtml, version: rc2, requested: '^' + (app === 'alpha' ? rc1 : rc2),
+          manifest: path.join(importer, 'package.json'), runtimeFile: path.join(importer, 'index.js'),
+        });
+        const tooling = ts.createSourceFile(path.join(root, app, 'vite.config.ts'),
+          "import { Aurelia } from '@aurelia/runtime-html';", ts.ScriptTarget.Latest, true);
+        const plugin = (tooling.statements[0] as ts.ImportDeclaration).moduleSpecifier as ts.StringLiteral;
+        expect(types.readProgramNode(plugin)).toBeNull();
+        expect(types.readImportPackageEdge(plugin)).toMatchObject({ mode: 'import', manifest: edge.manifest });
+        expect(tooling.impliedNodeFormat).toBeUndefined();
+        const nested = types.readPackageEdge(edge.runtimeFile!, compiler);
+        expect(nested).toMatchObject({
+          importerManifest: edge.manifest, name: compiler, version: app === 'alpha' ? rc1 : rc2,
+          requested: app === 'alpha' ? rc1 : rc2,
+          manifest: path.join(importer, 'node_modules', compiler, 'package.json'),
+        });
+        return { edge, nested };
+      });
+      expect(edges[0]!.edge.instance!.instanceKey).not.toBe(edges[1]!.edge.instance!.instanceKey);
+      expect(generation.isCurrent()).toBe(true);
+      // This nested dependency was probed after checker commit, not imported by the declarations.
+      write(edges[0]!.nested.manifest!, { name: compiler, version: rc2 });
+      expect(generation.isCurrent()).toBe(false);
+    } finally {
+      runtime.retireWorkspaceIncarnation();
+    }
+  });
+
+  test('does not let hoisted declarations hide nested JavaScript or silently mix those owners', () => {
+    const root = temporaryRoot();
+    const app = path.join(root, 'apps', 'one');
+    const file = path.join(app, 'main.ts');
+    const hoisted = path.join(root, 'node_modules', compiler);
+    const local = path.join(app, 'node_modules', compiler);
+    install(hoisted, compiler, rc2);
+    install(local, compiler, rc1);
+    const probe = () => {
+      const { resolver } = capture(root);
+      // Prime the TS cache with a successful JS fallback at the ancestor first.
+      const parent = resolver.resolvePackageEdge(path.join(root, 'main.ts'), compiler, ts.ModuleKind.ESNext);
+      expect(parent.runtimeFile).toBe(path.join(hoisted, 'index.js'));
+      return resolver.resolvePackageEdge(file, compiler, ts.ModuleKind.ESNext);
+    };
+    expect(probe()).toMatchObject({
+      version: rc1, resolvedFile: path.join(local, 'index.d.ts'), runtimeFile: path.join(local, 'index.js'), opening: null,
+    });
+    unlinkSync(path.join(local, 'index.d.ts'));
+    // TS resolves the hoisted copy. The JS lane resolves the local copy. Neither can speak for both.
+    expect(probe()).toMatchObject({
+      version: rc2, resolvedFile: path.join(hoisted, 'index.d.ts'), runtimeFile: null, opening: 'runtime-owner-mismatch',
+    });
+    const source = ts.createSourceFile('main.mts', "import '@aurelia/template-compiler';", ts.ScriptTarget.Latest, true);
+    const literal = (source.statements[0] as ts.ImportDeclaration).moduleSpecifier as ts.StringLiteral;
+    const { resolver } = capture(app);
+    expect(resolver.resolveImportPackageEdge(literal)).toMatchObject({
+      importer: path.join(app, 'main.mts'), mode: 'import', opening: 'runtime-owner-mismatch',
+    });
+    expect(resolver.resolveImportPackage(literal)).toBeNull();
+  });
+
+  test('preserves npm alias, subpath and concrete usage conditions without reading JavaScript', () => {
+    const root = temporaryRoot();
+    const owner = path.join(root, 'node_modules', 'my-compiler');
+    const request = 'npm:' + compiler + '@^' + rc1;
+    write(path.join(root, 'package.json'), { type: 'module', devDependencies: { 'my-compiler': request } });
+    write(path.join(owner, 'package.json'), {
+      name: compiler, version: rc2,
+      exports: { './feature': {
+        import: { types: './feature.d.mts', default: './feature.mjs' },
+        require: { types: './feature.d.cts', default: './feature.cjs' },
+      } },
+    });
+    for (const extension of ['d.mts', 'd.cts', 'mjs', 'cjs']) {
+      write(path.join(owner, 'feature.' + extension), "throw Error('must never execute');");
+    }
+    const { resolver, scope } = capture(root);
+    const file = path.join(root, 'main.ts');
+    const source = ts.createSourceFile(file, [
+      "export * from 'my-compiler/feature';",
+      "import c = require('my-compiler/feature');",
+    ].join('\n'), { languageVersion: ts.ScriptTarget.Latest, impliedNodeFormat: resolver.getImpliedNodeFormatForFile(file) }, true);
+    const reexport = source.statements[0] as ts.ExportDeclaration;
+    const required = (source.statements[1] as ts.ImportEqualsDeclaration).moduleReference as ts.ExternalModuleReference;
+    for (const [specifier, mode, ext] of [
+      [reexport.moduleSpecifier, 'import', 'm'], [required.expression, 'require', 'c'],
+    ] as const) {
+      const edge = resolver.resolveImportPackageEdge(specifier as ts.StringLiteral);
+      expect(edge).toMatchObject({
+        specifier: 'my-compiler/feature', name: compiler, requested: request, version: rc2, mode,
+        resolvedFile: path.join(owner, 'feature.d.' + ext + 'ts'), runtimeFile: path.join(owner, 'feature.' + ext + 'js'),
+      });
+    }
+    expect(scope.readRegisteredInputs().filter(read =>
+      read.descriptor.kind === SemanticRuntimeProjectInputReadKind.FileContent && /\.[cm]js$/.test(read.descriptor.fileName)
+    )).toEqual([]);
+  });
+
+  test('honors a paths target with an unrelated owner instead of retrying the named package', () => {
+    const root = temporaryRoot();
+    write(path.join(root, 'package.json'), { name: 'project', dependencies: { [runtimeHtml]: rc2 } });
+    install(path.join(root, 'node_modules', runtimeHtml), runtimeHtml, rc2);
+    const mapped = path.join(root, 'vendor');
+    write(path.join(mapped, 'package.json'), { name: 'my-adapter' });
+    write(path.join(mapped, 'index.d.ts'), 'export {};');
+    const { resolver } = capture(root, { paths: { [runtimeHtml]: [path.join(mapped, 'index.d.ts')] } });
+    expect(resolver.resolvePackageEdge(path.join(root, 'main.ts'), runtimeHtml, ts.ModuleKind.ESNext)).toMatchObject({
+      name: 'my-adapter', version: null, requested: rc2, runtimeFile: null, manifest: path.join(mapped, 'package.json'),
+    });
+  });
+
+  test('captures missing, manifest-less, installed and removed edges independently of the dependency key', () => {
+    const root = temporaryRoot();
+    const file = path.join(root, 'main.ts');
+    const owner = path.join(root, 'node_modules', compiler);
+    write(path.join(root, 'package.json'), { name: 'project', version: rc2, optionalDependencies: { [compiler]: '*' } });
+    const probe = () => {
+      const { resolver, generation } = capture(root);
+      const edge = resolver.resolvePackageEdge(file, compiler, ts.ModuleKind.CommonJS);
+      expect(edge.requested).toBe('*');
+      expect(generation.validateRegisteredInputValues().isCurrent).toBe(true);
+      return { edge, generation };
+    };
+    const missing = probe();
+    expect(missing.edge).toMatchObject({ resolution: 'unresolved', name: null, version: null, manifest: null });
+    write(path.join(owner, 'index.d.ts'), 'export {};');
+    expect(missing.generation.validateRegisteredInputValues().isCurrent).toBe(false);
+    const partial = probe();
+    expect(partial.edge).toMatchObject({ resolution: 'typescript', opening: 'manifest-unavailable', version: null });
+    install(owner, compiler, rc1);
+    expect(partial.generation.validateRegisteredInputValues().isCurrent).toBe(false);
+    const installed = probe();
+    expect(installed.edge).toMatchObject({ name: compiler, version: rc1 });
+    rmSync(owner, { recursive: true });
+    expect(installed.generation.validateRegisteredInputValues().isCurrent).toBe(false);
+    expect(probe().edge).toEqual(missing.edge);
+  });
+
+  test.each([false, true])('tracks linked source, built owner and same-version retarget (preserveSymlinks=%s)', preserveSymlinks => {
+    const root = temporaryRoot();
+    const app = path.join(root, 'app');
+    const file = path.join(app, 'main.ts');
+    const locator = path.join(app, 'node_modules', compiler);
+    write(path.join(app, 'package.json'), { dependencies: { [compiler]: rc2 } });
+    mkdirSync(path.dirname(locator), { recursive: true });
+    const probe = (target: string, built: boolean) => {
+      const owner = path.join(root, target);
+      install(owner, compiler, rc2);
+      if (!built) {
+        unlinkSync(path.join(owner, 'index.d.ts'));
+        unlinkSync(path.join(owner, 'index.js'));
+        write(path.join(owner, 'tsconfig.json'), { compilerOptions: { rootDir: './src', declarationDir: '.' } });
+        write(path.join(owner, 'src/index.ts'), 'export {};');
+      }
+      symlinkSync(owner, locator, process.platform === 'win32' ? 'junction' : 'dir');
+      const { resolver, generation } = capture(app, { preserveSymlinks });
+      const edge = resolver.resolvePackageEdge(file, compiler, ts.ModuleKind.ESNext);
+      expect(edge).toMatchObject({
+        locator, linked: true, manifest: path.join(owner, 'package.json'), version: rc2,
+        resolution: built ? 'typescript' : 'linked-source',
+        resolvedFile: path.join(preserveSymlinks ? locator : owner, built ? 'index.d.ts' : 'src/index.ts'),
+        instance: { locatorRootDir: preserveSymlinks ? locator : null, physicalRootDir: owner },
+      });
+      expect(generation.validateRegisteredInputValues().isCurrent).toBe(true);
+      return { edge, generation };
+    };
+    const first = probe('one', true);
+    unlinkSync(locator);
+    const second = probe('two', true);
+    expect(first.generation.validateRegisteredInputValues().isCurrent).toBe(false);
+    expect(first.edge.instance!.instanceKey).not.toBe(second.edge.instance!.instanceKey);
+    unlinkSync(locator);
+    expect(probe('source', false).edge.runtimeFile).toBeNull();
+  });
+});
+
+function capture(rootDir: string, overrides: ts.CompilerOptions = {}) {
+  const generation = new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost())
+    .capture({ projectKey: 'edge-test', rootDir });
+  const scope = generation.createReadScope('package-edges');
+  const resolver = new ProjectModuleResolver(rootDir, {
+    module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext, ...overrides,
+  }, scope.host);
+  return { resolver, generation, scope };
+}
+
+function temporaryRoot(): string {
+  const root = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'aurelia-package-edges-')));
+  temporaryRoots.push(root);
+  return root;
+}
+
+function write(fileName: string, value: string | object): void {
+  mkdirSync(path.dirname(fileName), { recursive: true });
+  writeFileSync(fileName, typeof value === 'string' ? value : JSON.stringify(value));
+}
+
+function install(dir: string, name: string, version: string, dependencies: Record<string, string> = {}): void {
+  write(path.join(dir, 'package.json'), {
+    name, version, type: 'module', dependencies,
+    exports: { '.': { types: './index.d.ts', default: './index.js' } },
+  });
+  write(path.join(dir, 'index.d.ts'), 'export {};');
+  write(path.join(dir, 'index.js'), "throw Error('must never execute');");
+}
