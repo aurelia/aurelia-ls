@@ -1,5 +1,8 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { build, type Rollup } from "vite";
+import { build, preview, type Rollup } from "vite";
 import { describe, expect, it, vi } from "vitest";
 import {
   aureliaAot,
@@ -10,6 +13,32 @@ import {
 } from "../src/index.js";
 
 describe("aureliaAot programmatic Vite 8 build", () => {
+  it("previews the last successful output without opening the compiler", async () => {
+    const root = await mkdtemp(join(tmpdir(), "aot-preview-"));
+    const openBuild = vi.fn(async (): Promise<never> => { throw new Error("No compilation during preview"); });
+    try {
+      await mkdir(join(root, "dist"));
+      await writeFile(join(root, "dist/index.html"), "<p>published</p>");
+      await writeFile(join(root, "index.html"), "<p>not built</p>");
+      const server = await preview({
+        root, configFile: false, logLevel: "silent",
+        preview: { host: "127.0.0.1", port: 0 },
+        plugins: aureliaAot({ provider: { openBuild } }),
+      });
+      try {
+        const address = server.httpServer.address();
+        if (typeof address !== "object" || address == null) throw new Error("Preview server did not listen");
+        const response = await fetch(`http://127.0.0.1:${address.port}/`);
+        expect(await response.text()).toBe("<p>published</p>");
+        expect(openBuild).not.toHaveBeenCalled();
+      } finally {
+        await server.close();
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("preserves runtime templates through the real official HTML loader", async () => {
     const root = fileURLToPath(new URL('./fixtures/programmatic', import.meta.url));
     const loc = { file: fileURLToPath(new URL('./fixtures/programmatic/src/main.js', import.meta.url)), line: 3, column: 3 };

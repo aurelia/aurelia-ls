@@ -173,6 +173,9 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
   const guard: Plugin = {
     name: "aurelia-aot:guard",
     enforce: "pre",
+    // Vite calls both preview and development "serve". Preview consumes the last build,
+    // not the current source, and must not require a compilation or a client environment.
+    apply: (_config, env) => !env.isPreview,
     config(_userConfig, environment) {
       if (environment.command !== "build") {
         throw unsupported("Aurelia AOT currently accepts production builds only; Vite serve is unsupported.");
