@@ -1,4 +1,4 @@
-// A renderer is allowed to consume and replace a structural source expression.
+// Keep this independent of the nested scope app: the renderer itself changes the provider world.
 import { Registration } from '@aurelia/kernel';
 import { Aurelia, CustomElement, IRenderer, StandardConfiguration, TextBindingRenderer } from '@aurelia/runtime-html';
 export { tasksSettled } from '@aurelia/runtime';

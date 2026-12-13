@@ -35,6 +35,18 @@ async function inspect() {
   await tasksSettled();
   observer.unsubscribe(subscriber);
   const sameObserver = observer === binding.oL.getObserver(item, 'message');
+  // RC.2 reconnects the returned array only when its identity changes. Replacing
+  // the owner while preserving the array differs from the paired preview.
+  const sharedArray = ['array'];
+  item.message = sharedArray;
+  await tasksSettled();
+  view.scope.bindingContext.i = { message: sharedArray };
+  await tasksSettled();
+  sharedArray.push('later');
+  await tasksSettled();
+  const sameArray = host.firstElementChild.textContent;
+  view.scope.bindingContext.i = item;
+  await tasksSettled();
   const original = view.scope.overrideContext;
   view.scope.overrideContext = Object.create({ i: { message: 'shadow' } });
   item.message = 'refresh';
@@ -56,7 +68,7 @@ async function inspect() {
   const restored = host.textContent;
   await app.stop(true);
   app.dispose();
-  return { extra, sameObserver, overridden, strictError, shared, restored, ast: spread.from, empty: !host.childNodes.length };
+  return { extra, sameObserver, sameArray, overridden, strictError, shared, restored, ast: spread.from, empty: !host.childNodes.length };
 }
 
 function checkSourceMap(app, code, map) {
@@ -117,7 +129,7 @@ async function compare(browser, app) {
     ...(app === nested ? [] : [['ordinary', 'group'], ['ordinary', 'narrow'], ['ordinary', 'combined'], ['both', 'combined']]),
   ];
   let reference;
-  let structural;
+  const structural = app === simple ? await exerciseRepeat(browser, { app, code: jit.code, journey: inspect }) : null;
   for (const [cell, variant = 'stock'] of trials) {
     const counts = variant === 'count';
     const closedNodes = variant === 'narrow' || variant === 'combined';
@@ -153,11 +165,13 @@ async function compare(browser, app) {
         const { sha256, ...result } = await exerciseRepeat(browser, { app, code, journey: inspect });
         assert.equal(sha256, proof.sha256);
         assert.equal(result.shared && result.sameObserver && result.empty, true);
+        assert.equal(result.sameArray, 'hello array item');
         assert.equal(result.strictError, 'AUR0114:message,null');
         assert.equal(result.overridden, 'hello shadow item');
         assert.equal(result.restored, 'hello refresh itemhello sibling item');
-        structural ??= result;
-        assert.deepEqual(result, structural);
+        const { sha256: inspectedJit, ...expected } = structural;
+        assert.equal(inspectedJit, jit.proof.sha256);
+        assert.deepEqual(result, expected);
         row.inspection = result;
       }
       if (cell === 'both' && app !== nested) {

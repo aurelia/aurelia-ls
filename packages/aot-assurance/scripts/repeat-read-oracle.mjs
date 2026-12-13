@@ -31,9 +31,9 @@ function stage(project, app) {
   };
   mkdirSync(join(project, app));
   mkdirSync(join(project, 'utils'));
-  const supplemental = app === 'app-repeat-scope' ? 'index.js' : app === 'app-repeat-renderer' ? 'renderer.js' : null;
+  const supplemental = app === 'app-repeat-scope' || app === 'app-repeat-renderer';
   copy(app + '/index.js', supplemental
-    ? resolve(import.meta.dirname, '../fixtures/repeat-scope', supplemental) : join(source, app, 'index.js'));
+    ? resolve(import.meta.dirname, '../fixtures', app.slice('app-'.length), 'index.js') : join(source, app, 'index.js'));
   for (const file of utilities) copy('utils/' + file, join(source, 'utils', file));
   return manifest;
 }
