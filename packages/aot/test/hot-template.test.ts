@@ -79,8 +79,8 @@ describe('compiled root hot text', () => {
     expect(edited.proof.signature).toBe(original.proof.signature);
     expect(edited.proof.revision).not.toBe(original.proof.revision);
     expect(edited.code).toBe(original.code
-      .replace('createTextNode("Hello")', 'createTextNode("New title")')
-      .replace('createTextNode("Ready")', 'createTextNode("Done")'));
+      .replace('append("Hello")', 'append("New title")')
+      .replace('append("Ready")', 'append("Done")'));
   }, 45_000);
 
   it('distinguishes other generated operations, sibling text, configuration, and app code from hot fields', async () => {

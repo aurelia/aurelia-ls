@@ -272,7 +272,7 @@ test('one explicit runtime panel keeps its setter and dynamic templates, not an 
   // decorator template can still contain the same text and must not be changed.
   const entry = resolve(hybrid.outDir, hybrid.entry);
   const code = await readFile(entry, 'utf8');
-  const operations = [...code.matchAll(/\.createTextNode\(\s*["'`]Destination \[/gu)];
+  const operations = [...code.matchAll(/\.append\(\s*["'`]Destination \[/gu)];
   assert.equal(operations.length, 1);
   const offset = operations[0].index + operations[0][0].indexOf('Destination');
   await writeFile(entry, code.slice(0, offset) + 'X' + code.slice(offset + 1));

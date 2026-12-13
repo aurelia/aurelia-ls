@@ -36,7 +36,7 @@ async function stage(root) {
       ? before.replace('>owned</small>', '>\\u03a9\\n&amp; ${ownedLabel}</small>')
         .replace('class OwnedDependency {', "class OwnedDependency { ownedLabel = 'owned';")
         .replace("host.removeAttribute('data-remove')", "host.setAttribute('data-remove', 'overwritten')")
-      : before.replace('<owned-dependency ', '<img src="./badge.svg?v=2#logo">\n  <owned-dependency ');
+      : before.replace('<owned-dependency ', '<img src="./badge.svg?v=2#logo"><span>R&amp;D</span>\n  <owned-dependency ');
     assert.notEqual(after, before);
     sources.set(file, after.replace(/\r?\n/g, '\r\n'));
     await writeFile(path, sources.get(file));
@@ -102,7 +102,9 @@ test('minified Vite maps keep authored operations across patches, locals, moves 
   const bindings = origins(/name:\s*["'`]value["'`]/g);
   const writes = origins(/\.setAttribute\(["'`]src["'`]/g);
   const moved = origins(/\.createElement\(["'`]b["'`]\)/g);
+  const literals = origins(/\.append\(["'`]R&D["'`]\)/g);
   for (const file of [patch, complete]) {
+    assert.deepEqual(literals.filter(row => row?.[0] === file), [authored(file, 'R&amp;D')]);
     assert.deepEqual(writes.filter(row => row?.[0] === file), [authored(file, 'src="./badge.svg')]);
     assert.deepEqual(moved.filter(row => row?.[0] === file), [authored(file, '<b>bold:')]);
     // Both expressions are identical, but the hook moves the second node in front of the first.

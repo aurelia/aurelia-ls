@@ -755,7 +755,7 @@ function emitTemplateNodeValue(
     "  const $document = $platformDocument.createElement('template').content.ownerDocument;",
   ];
 
-  const emitNode = (nodeId: string): string => {
+  const emitNode = (nodeId: string, parent: string | null): void => {
     if (emitted.has(nodeId)) {
       throw invalidHandoff(request, `Compiled tree node '${nodeId}' has more than one structural owner.`);
     }
@@ -766,10 +766,7 @@ function emitTemplateNodeValue(
     switch (node.nodeKind) {
       case 'fragment':
         lines.push(`  const ${variable} = $document.createDocumentFragment();`);
-        for (const childId of node.children) {
-          const child = emitNode(childId);
-          lines.push(`  ${variable}.append(${child});`);
-        }
+        for (const childId of node.children) emitNode(childId, variable);
         break;
       case 'element': {
         if (node.customElementIs !== null && typeof node.customElementIs !== 'string') {
@@ -802,31 +799,30 @@ function emitTemplateNodeValue(
         }
         emitAttributes(node, variable, attributes, request, lines);
         emitNativeRangeInitialization(node, variable, request, lines);
-        const childIds = node.templateContentNodeId == null ? node.children : [node.templateContentNodeId];
-        const parent = node.templateContentNodeId == null ? variable : `${variable}.content`;
-        for (const childId of childIds) {
-          const child = emitNode(childId);
-          lines.push(`  ${parent}.append(${child});`);
+        if (node.templateContentNodeId == null) {
+          for (const childId of node.children) emitNode(childId, variable);
+        } else {
+          emitNode(node.templateContentNodeId, `${variable}.content`);
         }
         break;
       }
       case 'text':
-        lines.push({
-          code: `  const ${variable} = $document.createTextNode(${emitJavaScriptValue(node.text, request)});`,
-          source: node.source,
-        });
-        break;
-      case 'comment':
-        lines.push({
-          code: `  const ${variable} = $document.createComment(${emitJavaScriptValue(node.text, request)});`,
-          source: node.source,
-        });
-        break;
+      case 'comment': {
+        if (parent == null || typeof node.text !== 'string') {
+          throw invalidHandoff(request, 'Compiled text or comment requires a parent and literal data.');
+        }
+        // append(string) creates one Text in the parent's document, even for an empty
+        // string. Keep one write per leaf: adjacent nodes and markers address distinct targets.
+        const data = emitJavaScriptValue(node.text, request);
+        const leaf = node.nodeKind === 'text' ? data : `$document.createComment(${data})`;
+        lines.push({ code: `  ${parent}.append(${leaf});`, source: node.source });
+        return;
+      }
     }
-    return variable;
+    if (parent != null) lines.push(`  ${parent}.append(${variable});`);
   };
 
-  emitNode(tree.compilerCarrierNodeId);
+  emitNode(tree.compilerCarrierNodeId, null);
   if (!emitted.has(tree.compilerContentNodeId)) {
     throw invalidHandoff(request, 'Compiler carrier did not structurally own its compiler content fragment.');
   }

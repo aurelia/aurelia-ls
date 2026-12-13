@@ -192,7 +192,7 @@ describe('AOT compiler patch module emitter', () => {
       const map = new SourceMap({ ...artifact.map, sourceRoot: '' });
       const at = (token: string) => map.findEntry(...position(artifact.code, artifact.code.indexOf(token)));
       expect(at('createElement("h1")')).toMatchObject(authored('<h1 id="headline">'));
-      expect(at('createTextNode("Increment")')).toMatchObject(authored('Increment</button>'));
+      expect(at('append("Increment")')).toMatchObject(authored('Increment</button>'));
       expect(at('setAttribute("id", "headline")')).toMatchObject(authored('id="headline"'));
       expect(at('"name": "increment"')).toMatchObject(authored('click.trigger="increment()"'));
       expect(at('"name": "addItem"')).toMatchObject(authored('click.trigger="addItem()"'));
@@ -200,6 +200,42 @@ describe('AOT compiler patch module emitter', () => {
       expect(at('$platformDocument =')).toMatchObject({ originalSource: undefined });
       expect(at('createComment("au")')).toMatchObject({ originalSource: undefined });
       expect(at('export const template')).toMatchObject({ originalSource: undefined });
+    }
+  });
+
+  it('appends distinct literal text and marker nodes without reparsing, including empty text', async () => {
+    const value = withNativeConstructionTree('platform', 'template-contents');
+    const data = ['', '<b>&amp;</b>', 'left', 'right', '', 'au', ' '];
+    const leaves = data.map((text, i) => {
+      const leaf = { nodeId: `leaf-${i}`, text, source: null, fieldProvenance: [] };
+      return text === 'au'
+        ? { ...leaf, nodeKind: 'comment' as const, semanticKind: 'compiler-marker' }
+        : { ...leaf, nodeKind: 'text' as const, textKind: 'ordinary' };
+    });
+    const input: TemplateCompilerCompiledHandoffValue = {
+      ...value,
+      definitions: value.definitions.map(definition => definition.definitionId !== value.rootDefinitionId ? definition : {
+        ...definition,
+        header: { ...definition.header, dependencies: [] },
+        tree: {
+          ...definition.tree,
+          nodes: [
+            ...definition.tree.nodes.map(node => node.nodeId === 'inert-probe'
+              ? { ...node, children: leaves.map(leaf => leaf.nodeId) } : node),
+            ...leaves,
+          ],
+        },
+      }),
+    };
+    for (const emitter of [new AotTemplateModuleEmitter(), new AotCompilerPatchModuleEmitter()]) {
+      const artifact = emitter.emit({ handoff: input, projectRoot: fixtureRoot, sourcePath: templatePath, sourceText });
+      expect(artifact.code).not.toContain('createTextNode(');
+      const { template } = await importPatchModule(artifact.code, artifact.digest);
+      const nested = template.content.querySelector('template')!.content;
+      const children = Array.from(nested.firstElementChild!.childNodes);
+      expect(children.map(child => child.nodeValue)).toEqual(data);
+      expect(children.map(child => child.nodeType)).toEqual([3, 3, 3, 3, 3, 8, 3]);
+      expect(children.every(child => child.ownerDocument === nested.ownerDocument)).toBe(true);
     }
   });
 

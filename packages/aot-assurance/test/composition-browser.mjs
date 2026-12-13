@@ -174,7 +174,7 @@ test('bounded named composition switches capture partitions, projections and loc
   const invoice = markers.find(row => basename(row.sourceId) === 'invoice-card.ts');
   const file = builds.aotReceipt.moduleGraph.find(module => module.moduleId === invoice.moduleId).chunkFile;
   const bytes = await readFile(resolve(builds.aotOutDir, file));
-  const anchor = 'createTextNode("Invoice")';
+  const anchor = '.append("Invoice")';
   const offset = bytes.indexOf(anchor);
   assert.ok(offset >= 0 && bytes.lastIndexOf(anchor) === offset, 'unique emitted invoice text node');
   const before = digest(bytes);
