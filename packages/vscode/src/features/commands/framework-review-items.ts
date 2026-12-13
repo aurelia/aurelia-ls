@@ -68,16 +68,18 @@ export function frameworkReviewItems(vscode: VscodeApi, review: FrameworkReview,
       explanation: `Active: ${identity(active)}\n\nProject configuration: ${applicationState}. ${diagnosticCount} diagnostic(s). Check Problems for details.`,
     });
   }
-  if (changes.length) group("Changes at authored sites");
-  for (const { source, excerpt, rule, before, after, message } of changes) {
-    items.push({
-      label: singleLine(excerpt || rule), description: locate(source), source,
-      detail: singleLine(message),
-      explanation: [
-        `${rule} · ${locate(source)}`, `Active · ${active.label}\n${before ?? "No observation"}`,
-        `Comparison · ${proposed?.label}\n${after ?? "No observation"}`,
-      ].join("\n\n"),
-    });
+  if (proposed != null && changes.length) {
+    group("Changes at authored sites");
+    for (const { source, excerpt, rule, before, after, message } of changes) {
+      items.push({
+        label: singleLine(excerpt || rule), description: locate(source), source,
+        detail: singleLine(message),
+        explanation: [
+          `${rule} · ${locate(source)}`, `Active · ${active.label}\n${before ?? "No observation"}`,
+          `Comparison · ${proposed.label}\n${after ?? "No observation"}`,
+        ].join("\n\n"),
+      });
+    }
   }
   if (review.unchanged.length) group("Unchanged behavior");
   for (const { source, excerpt, rule, message } of review.unchanged) {
