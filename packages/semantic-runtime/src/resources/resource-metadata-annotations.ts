@@ -14,6 +14,7 @@ import {
   ShadowRootMode,
 } from './custom-element-definition.js';
 import type { ResourceRecognitionContext } from './resource-recognition-context.js';
+import { readDecoratorCalleeName } from './resource-field-readers.js';
 import {
   ResourceDependencyReference,
   ResourceDependencyReferenceKind,
@@ -72,8 +73,8 @@ export function readAliasMetadataAnnotations(
   const aliases: ResourceAliasObservation[] = [];
   const open: ConvergenceOpen[] = [];
   for (const decorator of classDecorators(targetClass)) {
-    const call = decoratorCallNamed(decorator, 'alias');
-    if (call == null) {
+    const call = decorator.expression;
+    if (!ts.isCallExpression(call) || readDecoratorCalleeName(decorator, context) !== 'alias') {
       continue;
     }
     for (const argument of call.arguments) {

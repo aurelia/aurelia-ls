@@ -454,6 +454,8 @@ function materializeContext(
       attribute.occurrence.namespaceUri,
       attribute.occurrence.prefix,
       [],
+      attribute.occurrence.scalarWriteRevision === 0 ? attribute.authoredSourceAddressHandle : null,
+      family.execution.attachment.execution.wasObservedByHook(attribute.occurrence),
     ),
     attribute.reservation,
     KernelVocabulary.Template.StructuralAttribute.key,
@@ -537,6 +539,7 @@ function materializeNode(
       occurrence.parserInertScript,
       [],
       nativeRanges.get(occurrence) ?? null,
+      node.authoredSourceAddressHandle,
     );
   } else if (occurrence instanceof TemplateCompilerTextOccurrence) {
     product = new CompilerTransformedTemplateText(
@@ -546,6 +549,7 @@ function materializeNode(
         ? CompilerTransformedTextKind.BindingPlaceholder
         : CompilerTransformedTextKind.Ordinary,
       [],
+      occurrence.scalarWriteRevision === 0 ? node.authoredSourceAddressHandle : null,
     );
   } else if (occurrence instanceof TemplateCompilerCommentOccurrence) {
     product = new CompilerTransformedTemplateComment(
@@ -553,6 +557,7 @@ function materializeNode(
       occurrence.text,
       occurrence.semanticKind,
       [],
+      occurrence.scalarWriteRevision === 0 ? node.authoredSourceAddressHandle : null,
     );
   } else {
     throw new Error(`Unsupported transformed occurrence '${occurrence.occurrenceKey}'.`);

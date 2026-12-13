@@ -1,4 +1,5 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { SourceMap } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -175,6 +176,33 @@ beforeAll(async () => {
 }, 45_000);
 
 describe('AOT compiler patch module emitter', () => {
+  it('maps each generated operation to its own authored span and clears generated gaps in both carriers', () => {
+    const request = { handoff, projectRoot: fixtureRoot, sourcePath: templatePath, sourceText };
+    const position = (text: string, index: number): [number, number] => {
+      expect(index).toBeGreaterThanOrEqual(0);
+      const lines = text.slice(0, index).split('\n');
+      return [lines.length - 1, lines.at(-1)!.length];
+    };
+    const authored = (needle: string) => {
+      const [originalLine, originalColumn] = position(sourceText, sourceText.indexOf(needle));
+      return { originalSource: templatePath, originalLine, originalColumn };
+    };
+    for (const emitter of [new AotTemplateModuleEmitter(), new AotCompilerPatchModuleEmitter()]) {
+      const artifact = emitter.emit(request);
+      const map = new SourceMap({ ...artifact.map, sourceRoot: '' });
+      const at = (token: string) => map.findEntry(...position(artifact.code, artifact.code.indexOf(token)));
+      expect(at('createElement("h1")')).toMatchObject(authored('<h1 id="headline">'));
+      expect(at('createTextNode("Increment")')).toMatchObject(authored('Increment</button>'));
+      expect(at('setAttribute("id", "headline")')).toMatchObject(authored('id="headline"'));
+      expect(at('"name": "increment"')).toMatchObject(authored('click.trigger="increment()"'));
+      expect(at('"name": "addItem"')).toMatchObject(authored('click.trigger="addItem()"'));
+      expect(at('"name": "doubled"')).toMatchObject(authored('doubled}</output>'));
+      expect(at('$platformDocument =')).toMatchObject({ originalSource: undefined });
+      expect(at('createComment("au")')).toMatchObject({ originalSource: undefined });
+      expect(at('export const template')).toMatchObject({ originalSource: undefined });
+    }
+  });
+
   it('realizes raw i18n keys with framework behavior in both complete modules and carrier patches', async () => {
     const rawKey = '[title]greeting;hello';
     const source = handoff.definitions[0]!.rows[0]![0]!;
@@ -409,6 +437,7 @@ describe('AOT compiler patch module emitter', () => {
             reasonKind: 'spread-compilation-open',
             summary: 'Runtime spread compilation remains open.',
             stableKeys: ['open-spread'],
+            source: null,
           }],
         },
       },

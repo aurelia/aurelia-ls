@@ -1765,6 +1765,23 @@ function renderInterpolationRuntimeBinding(input: RuntimeRendererInvocation): Ru
   if (!(instruction instanceof InterpolationInstruction)) {
     return RuntimeRendererRenderResult.none();
   }
+  if (instruction.textContentSources != null) {
+    // InterpolationBindingRenderer creates ContentBinding instances here, not one property binding.
+    return new RuntimeRendererRenderResult(instruction.textContentSources.map((source, index) => {
+      const allocation = input.run.allocate(`${input.local}:content:${index}`);
+      return new ContentBinding(
+        allocation.productHandle,
+        allocation.identityHandle,
+        instruction.productHandle,
+        input.renderer.toReference(),
+        instruction.node,
+        instruction.expressionProductHandles[0]!,
+        index,
+        [],
+        source,
+      );
+    }));
+  }
   const allocation = input.allocateBinding();
   return new RuntimeRendererRenderResult(new InterpolationBinding(
     allocation.productHandle,

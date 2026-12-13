@@ -60,7 +60,7 @@ export class TemplateCompilerOccurrenceRowAssemblyReason {
 /** Shared reached-element fields needed by row lowering, independent from ordinary or family completion ownership. */
 export type TemplateCompilerElementLoweringSite = Pick<
   TemplateCompilerCompletedElementSite,
-  'siteKind' | 'rowSlotKey' | 'event' | 'owner' | 'hydrateElement' | 'containerlessPlacement'
+  'siteKind' | 'rowSlotKey' | 'event' | 'owner' | 'hydrateElement' | 'containerlessPlacement' | 'nativeText'
 >;
 
 /** Shared reached-text fields needed by row lowering, independent from ordinary or family completion ownership. */
@@ -373,6 +373,9 @@ export class TemplateCompilerOccurrenceRowAssembly {
     readonly textExpansions: readonly TemplateCompilerTextExpansionDraft[],
   ) {
     const rowSites = new Set(rows.map((row) => row.site));
+    const nativeInputs = new Set(rows.flatMap(row =>
+      row.site.siteKind === 'element' && row.site.nativeText != null ? [row.site.nativeText] : []
+    ));
     const staticSiteSet = new Set<TemplateCompilerLoweringSite>(staticSites.map((site) => site.site));
     const rootAuthoredProduct = receipt.transcript.binding.forest
       .exactAuthoredNodeOrigin(rootMembership.compilerCarrier)?.authored.productHandle ?? null;
@@ -421,8 +424,9 @@ export class TemplateCompilerOccurrenceRowAssembly {
       )
       || new Set(rows.map((row) => row.stableSlotKey)).size !== rows.length
       || staticSites.some((site) => rowSites.has(site.site))
-      || new Set([...rowSites, ...staticSiteSet]).size !== receipt.orderedSites.length
-      || receipt.orderedSites.some((site) => !rowSites.has(site) && !staticSiteSet.has(site))
+      || new Set([...rowSites, ...staticSiteSet]).size + nativeInputs.size !== receipt.orderedSites.length
+      || receipt.orderedSites.some((site) => !rowSites.has(site) && !staticSiteSet.has(site)
+        && !(site.siteKind === 'text' && nativeInputs.has(site.event)))
       || textExpansions.some((expansion) =>
         !rowSites.has(expansion.site)
         || expansion.outputs.some((output) =>
@@ -659,7 +663,10 @@ export function lowerTemplateCompilerElementSite(
   const hydrateElement = envelope == null
     ? null
     : new TemplateCompilerOccurrenceHydrateElementRowDraft(site, envelope);
-  const instructions = site.owner.instructionStaging.directRowTail;
+  const content = site.nativeText?.textContentInstruction;
+  const instructions = content == null
+    ? site.owner.instructionStaging.directRowTail
+    : [...site.owner.instructionStaging.directRowTail, content];
   const posture = sourcePostureForElement(site);
   if (hydrateElement == null && instructions.length === 0) {
     staticSites.push(new TemplateCompilerOccurrenceStaticSite(site, posture));
@@ -699,6 +706,18 @@ export function lowerTemplateCompilerTextSite(
   firstRowOrdinal = rows.length,
 ): TemplateCompilerOccurrenceRowAssemblyReason | null {
   const staging = site.event.instructionStaging;
+  if (staging?.textContentInstruction != null) {
+    // Its source is consumed, not expanded. The owning element has the only marker and instruction.
+    const row = rows.at(-1);
+    if (row?.site.siteKind !== 'element' || row.site.nativeText !== site.event
+      || row.instructions.at(-1) !== staging.textContentInstruction) {
+      return new TemplateCompilerOccurrenceRowAssemblyReason(
+        TemplateCompilerOccurrenceRowAssemblyReasonKind.SiteTokenMismatch,
+        `Native text '${site.event.text.occurrenceKey}' lost its element-row instruction.`,
+      );
+    }
+    return null;
+  }
   const posture = sourcePostureForText(site);
   if (staging == null) {
     if (site.holeSlotKeys.length !== 0) {

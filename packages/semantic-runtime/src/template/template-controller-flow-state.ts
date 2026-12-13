@@ -10,6 +10,17 @@ export class TemplateControllerFlowApplication {
   ) {}
 }
 
+/** An else-if condition executes in the false scope of its predecessors, not the outer sibling scope. */
+class ConditionalApplication extends TemplateControllerFlowApplication {
+  constructor(
+    instruction: HydrateTemplateControllerInstruction,
+    controller: RuntimeControllerFrame | null,
+    readonly conditionScope: BindingScope,
+  ) {
+    super(instruction, controller);
+  }
+}
+
 export class TemplateControllerPromiseState {
   constructor(
     readonly application: TemplateControllerFlowApplication,
@@ -23,7 +34,7 @@ export const enum TemplateControllerPromiseSettlementKind {
 }
 
 export class TemplateControllerFlowState {
-  private readonly previousIfByParentScope = new Map<string, TemplateControllerFlowApplication>();
+  private readonly previousIfByParentScope = new Map<string, ConditionalApplication>();
   private readonly promiseByChildScopeState = new Map<string, TemplateControllerPromiseState>();
   private readonly switchByChildScopeState = new Map<string, TemplateControllerFlowApplication[]>();
 
@@ -34,14 +45,26 @@ export class TemplateControllerFlowState {
   ): void {
     this.previousIfByParentScope.set(
       parent.productHandle,
-      new TemplateControllerFlowApplication(instruction, controller),
+      new ConditionalApplication(instruction, controller, parent),
     );
   }
 
-  consumeIf(parent: BindingScope): TemplateControllerFlowApplication | null {
+  consumeIf(parent: BindingScope): ConditionalApplication | null {
     const application = this.previousIfByParentScope.get(parent.productHandle) ?? null;
     this.previousIfByParentScope.delete(parent.productHandle);
     return application;
+  }
+
+  /** Expose only the linked immediate inner If at its outer Else's sibling frontier. */
+  forwardLinkedIf(
+    parent: BindingScope,
+    child: BindingScope,
+    owner: HydrateTemplateControllerInstruction,
+  ): void {
+    const nested = this.consumeIf(child);
+    if (child !== parent && nested != null && nested.instruction.node.productHandle === owner.node.productHandle) {
+      this.previousIfByParentScope.set(parent.productHandle, nested);
+    }
   }
 
   clearBranch(parent: BindingScope): void {

@@ -55,7 +55,7 @@ import type {
   TemplateCompilerProcessContentResult,
 } from './template-compiler-process-content.js';
 import type { TemplateCompilerLiveAttributeContribution } from './template-compiler-live-attribute-assembly.js';
-import type { TemplateCompilerTextInstructionStaging } from './template-compiler-text-instruction-staging.js';
+import type { TemplateCompilerTextTargetStaging } from './template-compiler-text-instruction-staging.js';
 import type { TemplateCompilerLetElementStaging } from './template-compiler-let-element-staging.js';
 import type { TemplateCompilerSurrogateStagingResult } from './template-compiler-surrogate-staging.js';
 import {
@@ -473,6 +473,10 @@ export class TemplateCompilerSiteCursorContainerlessPlacementEvent extends Templ
 }
 
 export class TemplateCompilerSiteCursorTextEvent extends TemplateCompilerSiteCursorEvent {
+  get textContentInstruction() {
+    return this.instructionStaging?.textContentInstruction ?? null;
+  }
+
   constructor(
     authority: object,
     ordinal: number,
@@ -486,7 +490,7 @@ export class TemplateCompilerSiteCursorTextEvent extends TemplateCompilerSiteCur
     readonly spend: TemplateCompilerSiteSpend | null,
     readonly occurrenceOnlyRow: TemplateCompilerOccurrenceOnlyRow | null,
     readonly siteOutcome: TemplateCompilerSiteCursorSiteOutcome,
-    readonly instructionStaging: TemplateCompilerTextInstructionStaging | null = null,
+    readonly instructionStaging: TemplateCompilerTextTargetStaging | null = null,
     readonly liveParse: {
       readonly expressionProductHandle: ProductHandle;
       readonly read: TemplateCompilerObservedValue<ExpressionParseResult>;

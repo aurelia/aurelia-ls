@@ -8,9 +8,11 @@ import { BuiltInBindingBehaviorName } from '../resources/built-in-resources.js';
 /** True for binding behaviors whose framework `bind(...)` inserts their same-named value converter into the AST. */
 export function bindingBehaviorProjectsThroughValueConverter(
   expression: BindingBehaviorExpression,
+  /** Use the selected built-in's canonical name when the lookup key can be an alias. */
+  behaviorName = expression.name.name,
 ): boolean {
   return expression.expression.$kind !== 'ValueConverter'
-    && i18nValueConverterBindingBehaviorNames.has(expression.name.name);
+    && i18nValueConverterBindingBehaviorNames.has(behaviorName);
 }
 
 /** Synthesize the value-converter expression that Aurelia i18n binding behaviors write into the binding AST. */

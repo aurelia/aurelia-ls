@@ -1,3 +1,4 @@
+import type { TemplateCompilerTarget } from '../compiler-target.js';
 import type { ProductHandle } from '../kernel/handles.js';
 import type { ProductDetailReadView } from '../kernel/product-details.js';
 import type { KernelReadProjectionRevisionView } from '../kernel/store.js';
@@ -131,6 +132,7 @@ export type TemplateCompilerRuntimeInstructionValue =
     }
   | {
       readonly type: TemplateCompilerFrameworkInstructionType.Interpolation;
+      readonly isTextContent?: true;
       readonly from: RuntimeExpressionAstValue;
       readonly to: string;
     }
@@ -182,6 +184,7 @@ export type TemplateCompilerRuntimeInstructionValue =
     }
   | {
       readonly type: TemplateCompilerFrameworkInstructionType.HydrateTemplateController;
+      readonly linked?: true;
       readonly def: TemplateCompilerRuntimeDefinitionReferenceValue;
       readonly res: TemplateCompilerRuntimeResourceNameValue;
       readonly alias: undefined;
@@ -281,6 +284,7 @@ export const enum TemplateCompilerRuntimeInstructionReasonKind {
   InterpolationExpressionCardinality = 'interpolation-expression-cardinality',
   TextExpressionChainUnavailable = 'text-expression-chain-unavailable',
   BindingModeOpen = 'binding-mode-open',
+  TemplateControllerLinkOpen = 'template-controller-link-open',
   ListenerStrategyOpen = 'listener-strategy-open',
   MissingNestedInstruction = 'missing-nested-instruction',
   MissingChildDefinition = 'missing-child-definition',
@@ -406,6 +410,7 @@ export class TemplateCompilerRuntimeInstructionFamilyResult {
 }
 
 export interface TemplateCompilerRuntimeInstructionFamilyRequest {
+  readonly compilerTarget?: TemplateCompilerTarget;
   readonly family: TemplateCompilerContextFamilyValue;
   readonly productDetails: ProductDetailReadView & KernelReadProjectionRevisionView;
   readonly resourceRepresentation: TemplateCompilerRuntimeResourceRepresentation.Name;
@@ -434,6 +439,7 @@ export function projectTemplateCompilerRuntimeInstructionFamily(
   const productDetailRevision = request.productDetails.readProjectionRevision();
   const projector = new RuntimeInstructionValueProjector({
     instructions: request.family.instructions,
+    compilerTarget: request.compilerTarget,
     contexts: request.family.contexts,
     productDetails: request.productDetails,
     resourceRepresentation: request.resourceRepresentation,
@@ -548,6 +554,7 @@ export class TemplateCompilerRuntimeInstructionClosureResult {
 export interface TemplateCompilerRuntimeInstructionClosureRequest {
   readonly rootInstructions: readonly TemplateInstruction[];
   readonly createdInstructions: readonly TemplateInstruction[];
+  readonly compilerTarget?: TemplateCompilerTarget;
   readonly productDetails: ProductDetailReadView & KernelReadProjectionRevisionView;
   readonly resourceRepresentation: TemplateCompilerRuntimeResourceRepresentation.Name;
 }
@@ -569,6 +576,7 @@ export function projectTemplateCompilerRuntimeInstructionClosure(
   const revision = request.productDetails.readProjectionRevision();
   const projector = new RuntimeInstructionValueProjector({
     instructions: request.createdInstructions,
+    compilerTarget: request.compilerTarget,
     contexts: [],
     productDetails: request.productDetails,
     resourceRepresentation: request.resourceRepresentation,
@@ -622,6 +630,7 @@ export function projectTemplateCompilerRuntimeInstructionClosure(
 }
 
 interface RuntimeInstructionValueProjectionRequest {
+  readonly compilerTarget: TemplateCompilerTarget | undefined;
   readonly instructions: readonly TemplateInstruction[];
   readonly contexts: readonly TemplateCompilerContextFamilyValueContext[];
   readonly productDetails: ProductDetailReadView & KernelReadProjectionRevisionView;
@@ -693,6 +702,7 @@ class RuntimeInstructionValueProjector {
         const from = this.expression(instruction, instruction.expressionProductHandles[0]!, null);
         return from == null ? null : {
           type: TemplateCompilerFrameworkInstructionType.Interpolation,
+          ...(instruction.isTextContent ? { isTextContent: true } : {}),
           from,
           to: instruction.target,
         };
@@ -804,6 +814,14 @@ class RuntimeInstructionValueProjector {
         };
       }
       case TemplateInstructionKind.HydrateTemplateController: {
+        if (instruction.linkTargetOpen) {
+          this.pending(
+            instruction,
+            TemplateCompilerRuntimeInstructionReasonKind.TemplateControllerLinkOpen,
+            `Template controller '${instruction.controllerName}' linkTarget could not be determined.`,
+          );
+          return null;
+        }
         const props = this.nested(instruction);
         const childHandle = instruction.childCompiledTemplate?.productHandle ?? null;
         const child = childHandle == null ? null : this.contextByCompiledTemplate.get(childHandle) ?? null;
@@ -813,6 +831,7 @@ class RuntimeInstructionValueProjector {
         const res = this.resource(instruction, instruction.resource?.name ?? null);
         return props == null || child == null || res == null ? null : {
           type: TemplateCompilerFrameworkInstructionType.HydrateTemplateController,
+          ...(instruction.linked ? { linked: true } : {}),
           def: new TemplateCompilerRuntimeDefinitionReferenceValue(child),
           res,
           alias: undefined,
@@ -1043,7 +1062,7 @@ class RuntimeInstructionValueProjector {
     instruction: TemplateInstruction,
     ast: ExpressionAstNode,
   ): RuntimeExpressionAstValue | null {
-    const projection = projectRuntimeExpressionAstValue(ast);
+    const projection = projectRuntimeExpressionAstValue(ast, this.request.compilerTarget);
     if (projection.state !== RuntimeExpressionAstProjectionState.Exact || projection.value == null) {
       this.pending(
         instruction,

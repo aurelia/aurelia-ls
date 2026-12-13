@@ -36,7 +36,7 @@ export function createAotAssuranceAdapter(request: AotAdapterRequest): AotAssura
         },
       },
     }),
-    readEvidence(_moduleGraph: readonly RenderedModuleEvidence[]): Promise<AotBuildEvidence> {
+    readEvidence(moduleGraph: readonly RenderedModuleEvidence[]): Promise<AotBuildEvidence> {
       falsification.assertExercised();
       const semantic = semanticProvider.evidence();
       if (semantic == null || receipt == null) {
@@ -70,6 +70,9 @@ export function createAotAssuranceAdapter(request: AotAdapterRequest): AotAssura
           );
           if (vite == null) {
             throw new Error(`Vite receipt omitted semantic artifact '${artifact.sourcePath}'.`);
+          }
+          if (!moduleGraph.some(module => module.moduleId === vite.virtualId && module.renderedLength > 0)) {
+            throw new Error(`No rendered production chunk contains the AOT payload for '${artifact.sourcePath}'.`);
           }
           return {
             generation: semantic.generation,

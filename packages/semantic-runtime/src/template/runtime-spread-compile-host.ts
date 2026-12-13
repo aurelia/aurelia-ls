@@ -732,7 +732,21 @@ export class RuntimeTemplateCompilerSpreadCompileHost implements TemplateCompile
   }
 
   private compilerReads(): TemplateCompilerReadView {
-    return new TemplateCompilerReadView(this.compilerReadProjection, TemplateCompilerWorldAuthority.fixed(this.world));
+    const projection = this.compilerReadProjection;
+    const authority = TemplateCompilerWorldAuthority.fixed(this.world);
+    if (this.bindingOwner == null) return new TemplateCompilerReadView(projection, authority);
+    // The active render owns its child containers, but publishes their records only after every
+    // spread has returned. Include their actual materializations (including any open seams) in
+    // this invocation's read snapshot; do not infer closure from the static requestor world.
+    const local = this.records.filter(record => record.kind === 'materialization-record');
+    return new TemplateCompilerReadView({
+      readProjectionRevision: () => projection.readProjectionRevision(),
+      readProductDetail: (slot, handle) => projection.readProductDetail(slot, handle),
+      readMaterializationsByOwner: owner => [
+        ...projection.readMaterializationsByOwner(owner),
+        ...local.filter(record => record.ownerHandle === owner),
+      ],
+    }, authority);
   }
 
   private targetNode(request: TemplateCompilerSpreadCompileRequest): HtmlElement | null {

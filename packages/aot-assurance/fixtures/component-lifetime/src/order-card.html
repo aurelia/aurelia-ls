@@ -1,0 +1,4 @@
+<template class="card ${tone}" title="Order: ${label}" style="margin: 2px">
+  <order-badge ...$bindables="{ label: label }"><strong au-slot>${tone}</strong></order-badge>
+  <button id="pick" click.trigger="onPick(label)">Choose ${label}</button>
+</template>

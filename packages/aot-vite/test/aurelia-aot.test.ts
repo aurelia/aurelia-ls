@@ -223,6 +223,22 @@ describe("aureliaAot Vite preset", () => {
     expect(artifactFor).not.toHaveBeenCalled();
   });
 
+  it("does not silently lose explicit asset processing when RC.2 preserves an application as JIT", async () => {
+    const preset = aureliaAot({
+      compilationMode: 'compatible',
+      conventions: { templateAssets: { onMissing: 'error' } },
+      provider: { async openBuild() {
+        return { artifactFor: vi.fn(), templateDispositionFor: () => 'runtime' as const };
+      } },
+    });
+    const loader = requiredPlugin(preset, 'aurelia-aot:artifacts');
+    const context = pluginContext();
+    await invoke(requiredPlugin(preset, 'aurelia-aot:guard'), 'configResolved', undefined, resolvedConfig());
+    await invoke(loader, 'buildStart', context);
+    await expect(invoke(loader, 'resolveId', context, './app.html?aurelia-aot', '/app/main.ts', {}))
+      .rejects.toThrow(/RC\.2 JIT loader cannot process templateAssets/);
+  });
+
   it("does not reinterpret a claimed artifact failure as compatible fallback", async () => {
     const preset = aureliaAot({ compilationMode: 'compatible', provider: { async openBuild() {
       return {
@@ -284,7 +300,7 @@ describe("aureliaAot Vite preset", () => {
       "C:/app/app.html?aurelia-aot",
       { attributes: {}, isEntry: false },
     ) as { readonly id: string };
-    expect(resolution.id).toBe(`\0aurelia-aot:${payloadSpecifier}`);
+    expect(resolution.id).toBe(`aurelia-aot:${payloadSpecifier}`);
     expect(virtualModuleFor).not.toHaveBeenCalled();
 
     const payload = await invoke(sources, "load", context, resolution.id, { ssr: false });
@@ -545,7 +561,7 @@ describe("aureliaAot Vite preset", () => {
       map: sourceMap,
     });
     expect(runtimeResolution.id).toBe("\0aurelia-aot:virtual:aurelia-aot/runtime-proof");
-    expect(payloadResolution.id).toBe("\0aurelia-aot:virtual:aurelia-aot/payload/proof-0");
+    expect(payloadResolution.id).toBe("aurelia-aot:virtual:aurelia-aot/payload/proof-0");
     expect(unclaimed).toBeNull();
     expect(runtime).toEqual({ code: "export const apply = value => value;", map: null });
     expect(payload).toEqual({
@@ -900,7 +916,7 @@ describe("aureliaAot Vite preset", () => {
     expect(observed?.artifacts).toEqual([
       {
         sourcePath: "C:/app/component.ts",
-        virtualId: "\0aurelia-aot:virtual:aurelia-aot/payload/proof-0",
+        virtualId: "aurelia-aot:virtual:aurelia-aot/payload/proof-0",
         digest: "payload-digest-0",
         resourceKey: "resource-0",
         compilerVariantKey: "variant-0",
@@ -908,7 +924,7 @@ describe("aureliaAot Vite preset", () => {
       },
       {
         sourcePath: "C:/app/component.ts",
-        virtualId: "\0aurelia-aot:virtual:aurelia-aot/payload/proof-1",
+        virtualId: "aurelia-aot:virtual:aurelia-aot/payload/proof-1",
         digest: "payload-digest-1",
         resourceKey: "resource-1",
         compilerVariantKey: "variant-1",

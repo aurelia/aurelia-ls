@@ -83,6 +83,8 @@ export class ResourceDefinitionSourceAttachment {
     readonly templateSource: ResourceDefinitionAuthoredSourceSpan | null,
     readonly templateModuleRole: CustomElementTemplateModuleRole,
     readonly recognitionOpenReasons: readonly ResourceDefinitionSourceOpenReason[],
+    /** Admitted name producers, not editable tokens in the carrier. */
+    readonly nameInputSourcePaths: readonly string[] = [],
   ) {}
 }
 
@@ -166,6 +168,10 @@ function sourceAttachmentForDefinition(
       ? definition.template?.moduleRole ?? CustomElementTemplateModuleRole.None
       : CustomElementTemplateModuleRole.None,
     observation.openSeams.map((open) => sourceOpenReason(context, open, readView)),
+    observation.nameInputNodes.flatMap(node => {
+      const owner = context.readAdmittedNodeContext(node);
+      return owner == null ? [] : [path.resolve(owner.sourceFile.fileName)];
+    }),
   );
 }
 

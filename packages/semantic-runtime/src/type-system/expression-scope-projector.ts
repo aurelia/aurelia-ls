@@ -4,6 +4,7 @@ import {
   type BindingContextReference,
   type BindingScopeLookup,
 } from '../configuration/scope.js';
+import { scopeOptionalAncestor } from '../expression/ast.js';
 import type {
   AccessGlobalExpression,
   AccessScopeExpression,
@@ -79,7 +80,7 @@ export class CheckerExpressionScopeProjector {
       expression.name.name,
       expression.ancestor,
       localKey,
-      expression.optional,
+      scopeOptionalAncestor(expression),
     );
   }
 
@@ -115,11 +116,7 @@ export class CheckerExpressionScopeProjector {
     scope: BindingScope,
     localKey: string,
   ): CheckerExpressionTypeEvaluation | null {
-    if (!expression.optionalAccess) {
-      return null;
-    }
-    const lookup = scope.lookup(expression.name.name, expression.ancestor);
-    return lookup.lookupKind === BindingScopeLookupKind.MissingAncestor
+    return scope.missesOptionalAncestor(scopeOptionalAncestor(expression))
       ? this.support.projectPrimitive(
           expression,
           scope,
@@ -153,11 +150,11 @@ export class CheckerExpressionScopeProjector {
     name: string,
     ancestor: number,
     localKey: string,
-    optionalAccess: boolean = false,
+    optionalAncestor?: number,
   ): CheckerExpressionTypeEvaluation {
     const lookup = scope.lookup(name, ancestor);
     if (lookup.lookupKind === BindingScopeLookupKind.MissingAncestor) {
-      if (optionalAccess) {
+      if (scope.missesOptionalAncestor(optionalAncestor)) {
         return this.support.projectPrimitive(
           expression,
           scope,

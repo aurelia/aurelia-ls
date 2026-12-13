@@ -3,6 +3,32 @@
 This private package is the Vite 8 adapter for Aurelia AOT. It owns bundler
 ordering and build lifecycle, not semantic analysis or artifact generation.
 
+Start with the [independent npm installation and Vite configuration](PRIVATE-INSTALL.md).
+The one-shot control is Aurelia **2.0.0-rc.2**. The adapter checks resolved standard package entries,
+including nested installs, for the supported package version and duplicate core instances before delivery.
+Local forks, virtual aliases and unpublished changes cannot be qualified by a version string. For the
+paired compiler/parser/runtime and conventions preview at Aurelia `af62886741`, select
+`compilerTarget: 'post-rc2-preview'` on `aureliaAot` explicitly. The packages still report RC.2.
+This is not automatic branch detection or a claim about a future published 2.0 build.
+
+### Static URLs in HTML
+
+The preview processes static template assets by default. Configure `conventions.templateAssets` with
+`false` to leave the markup alone, or `{ onMissing: 'error' }` to reject missing assets. The other
+policies are `'warn'` (default, preserve the URL with a warning) and `'ignore'` (preserve it silently).
+`au-vite-ignore` suppresses processing on its element and is removed when processing is enabled.
+The RC.2 official loader predates this option: compiled templates can opt in, but an explicit request
+cannot silently pass through the RC.2 compatible JIT fallback.
+
+The adapter supplies Vite URL imports resolved from the original HTML path, including for a template-value
+bridge backed by a virtual patch. Vite owns base paths, inlining and final filenames. A fragment does not
+identify a separate asset. Dynamic bindings, external/absolute URLs, inline JS templates and hook-generated
+lookalikes are not rewritten. If an original asset was consumed as a binding, overwritten, or observed
+by source `processContent` before the bundled value was available, use an explicit imported URL and bind it
+instead. A custom `transformHtml` is not a second compilation step.
+
+### Build lifecycle
+
 `aureliaAot()` runs the AOT authored-source transform before the official
 conventions and standard-decorator transforms. A transformed module may claim
 shared runtime support, build-specific configuration/browser-facade modules,

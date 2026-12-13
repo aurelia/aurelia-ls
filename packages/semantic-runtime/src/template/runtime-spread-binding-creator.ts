@@ -17,6 +17,7 @@ import { ResourceProductDetails } from '../resources/product-details.js';
 import type { AttributeSyntax } from './attribute-syntax.js';
 import {
   type TemplateCompilerSpreadCompileResult,
+  type TemplateResourceScope,
   TemplateCompilerSpreadCompileRequest,
   TemplateCompilerSpreadCompileState,
 } from './compiler-world.js';
@@ -64,6 +65,8 @@ export class RuntimeDynamicInstructionContext {
     readonly requestorDefinitionProductHandle: ProductHandle,
     /** Exact framework hydration context whose captured instruction was compiled. */
     readonly hydrationContext: RuntimeHydrationContext,
+    /** SpreadBinding compiles and resolves expression resources with this same controller locator. */
+    readonly resourceScope: TemplateResourceScope,
   ) {}
 }
 
@@ -177,7 +180,18 @@ export class RuntimeSpreadBindingCreator {
         [OpenSeamReasonKind.FeatureNotYetModeled],
       ), usage, capturedSyntaxes);
     }
-    const compilerWorld = runtimeResource.compilerWorld;
+    const container = usage.contextController.containerFrame;
+    if (container == null) {
+      return retain(RuntimeRendererSpreadCompileResult.open(
+        'TemplateCompiler.compileSpread requires the captured hydration controller container.',
+        spread.instruction.sourceAddressHandle,
+        [OpenSeamReasonKind.SpreadHydrationContextOpen],
+      ), usage, capturedSyntaxes);
+    }
+    // Sharing the requestor's static compiler services does not grant its declaring ancestor's local resources.
+    const compilerWorld = state.input.projectContext.compilerWorldForRuntimeContainer(
+      container, runtimeResource.compilerWorld, `${spread.local}:spread-world`, spread.instruction.sourceAddressHandle,
+    );
 
     const request = new TemplateCompilerSpreadCompileRequest(
       `${spread.local}:capture-usage`,
@@ -212,6 +226,7 @@ export class RuntimeSpreadBindingCreator {
           instruction.productHandle,
           requestorDefinitionProductHandle,
           usage.hydrationContext,
+          compilerWorld.resourceScope,
         )
       ));
     }

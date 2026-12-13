@@ -88,7 +88,11 @@ import {
   SetPropertyInstruction,
   type TemplateInstruction,
 } from './instruction-ir.js';
-import { frameworkTemplateControllerSemanticsForController, frameworkTemplateControllerSemanticsForInstruction } from './template-controller-semantics.js';
+import {
+  BuiltInTemplateControllerName,
+  frameworkTemplateControllerSemanticsForController,
+  frameworkTemplateControllerSemanticsForInstruction,
+} from './template-controller-semantics.js';
 import { TemplateProductDetails } from './product-details.js';
 import {
   RuntimeControllerCreationKind,
@@ -1478,18 +1482,23 @@ function elseTemplateControllerLinkIssue(
   readonly frameworkErrorCode: RuntimeHtmlControllerFrameworkErrorCode;
 } | null {
   if (!(creation.instruction instanceof HydrateTemplateControllerInstruction)
-    || creation.instruction.controllerName !== 'else') {
+    || frameworkTemplateControllerSemanticsForInstruction(publication, creation.instruction)?.controllerName !== BuiltInTemplateControllerName.Else) {
     return null;
   }
 
   const previousSibling = lastRuntimeController(creation.parent.readChildren());
   if (previousSibling?.creationKind === RuntimeControllerCreationKind.TemplateController
-    && frameworkTemplateControllerSemanticsForController(publication, previousSibling)?.controllerName === 'if') {
-    return null;
+    && previousSibling.instructionProductHandle != null) {
+    const previous = publication.readProductDetail(TemplateProductDetails.Instruction, previousSibling.instructionProductHandle);
+    if (previous instanceof HydrateTemplateControllerInstruction) {
+      const owner = frameworkTemplateControllerSemanticsForInstruction(publication, previous)?.controllerName;
+      if (owner === BuiltInTemplateControllerName.If
+        || (owner === BuiltInTemplateControllerName.Else && previous.linked)) return null;
+    }
   }
   return {
     kind: RuntimeControllerIssueKind.ElseWithoutIf,
-    message: 'Invalid [else] usage. The previous controller sibling is not [if].',
+    message: 'Invalid [else] usage. The previous controller sibling does not start or continue a conditional branch.',
     frameworkErrorCode: RuntimeHtmlControllerFrameworkErrorCode.ElseWithoutIf,
   };
 }

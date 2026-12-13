@@ -9,6 +9,7 @@ import {
   SemanticAppEntryActivationError,
   type SemanticAppEntryArgument,
 } from '../src/configuration/nominated-app-entry.js';
+import { SEMANTIC_RUNTIME_APP_ENTRYPOINT_SELECTION_REQUIRED_ERROR_CODE } from '../src/configuration/application-entrypoint-preflight.js';
 import { StaticProjectEvaluationSourceIndex } from '../src/evaluation/project-source-index.js';
 import { EvaluationValueKind } from '../src/evaluation/values.js';
 import {
@@ -45,6 +46,53 @@ describe('nominated synchronous app entry activation', () => {
     expect(roots).toHaveLength(1);
     expect(roots[0]?.component?.localName).toBe('BenchmarkApp');
   });
+
+  test('checks the activated graph, not the dormant module baseline or an aggregate incumbent', async () => {
+    const root = await mkdtemp(path.join(packageRoot, '.nominated-graphs-'));
+    try {
+      await writeWorkspace(root);
+      const otherPath = path.join(root, 'src/other.ts');
+      const other = [
+        "import Aurelia from 'aurelia';",
+        "import { BenchmarkApp } from './app';",
+        'new Aurelia().app(BenchmarkApp).start();',
+      ].join('\n');
+      await writeFile(otherPath, other);
+      const graph = await createSemanticRuntime({ workspaceRoot: root, storeKey: path.basename(root) });
+      const refusal = {
+        code: SEMANTIC_RUNTIME_APP_ENTRYPOINT_SELECTION_REQUIRED_ERROR_CODE,
+        entrypointEvidenceKind: 'evaluated-closed',
+        entrypointSelectionReason: 'independent-graphs',
+        entrypointClusterCount: 2,
+        activationSiteCount: 2,
+      };
+      // Sharing a leaf component is not a shared entrypoint.
+      await expect(openBenchmarkEntry(graph)).rejects.toMatchObject(refusal);
+      expect(graph.projectEvaluations.readEntryCount()).toBe(0);
+      expect(graph.typeSystemProjects.readEntryCount()).toBe(0);
+      const ordinary = await graph.openApp({ analysisDepth: 'runtime-topology' });
+      expect(ordinary.emission.configuration.readConfiguration().appRoots).toHaveLength(1);
+      await expect(openBenchmarkEntry(graph)).rejects.toMatchObject(refusal);
+      expect(await graph.openApp({ analysisDepth: 'runtime-topology' })).toBe(ordinary);
+
+      const aggregate = await openBenchmarkEntry(graph, [], 'aggregate-independent-graphs');
+      expect(aggregate.emission.configuration.readConfiguration().appRoots).toHaveLength(2);
+      await expect(openBenchmarkEntry(graph)).rejects.toMatchObject(refusal);
+      expect(await openBenchmarkEntry(graph, [], 'aggregate-independent-graphs')).toBe(aggregate);
+
+      // Both activations now have a common static origin. Two roots in one graph are supported.
+      await writeFile(otherPath, "import './main';\n" + other);
+      graph.workspace.projectInputAuthority.advance();
+      const connected = await openBenchmarkEntry(graph);
+      expect(connected.emission.configuration.readConfiguration().appRoots).toHaveLength(2);
+      await writeFile(otherPath, other);
+      graph.workspace.projectInputAuthority.advance();
+      await expect(openBenchmarkEntry(graph)).rejects.toMatchObject(refusal);
+      expect(connected.isCurrent()).toBe(false);
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  }, 45_000);
 
   test('routes imported-helper effects to their owning source while retaining one activation order', async () => {
     const app = await openBenchmarkEntry(runtime);
@@ -188,9 +236,11 @@ describe('nominated synchronous app entry activation', () => {
 async function openBenchmarkEntry(
   runtime: SemanticRuntime,
   items: readonly SemanticAppEntryArgument[] = [],
+  applicationEntrypointPolicy?: 'aggregate-independent-graphs',
 ): Promise<SemanticApp> {
   return runtime.openApp({
     analysisDepth: 'runtime-topology',
+    applicationEntrypointPolicy,
     nominatedEntry: {
       sourceFilePath: 'src/main.ts',
       callable: { kind: 'export', name: 'start' },

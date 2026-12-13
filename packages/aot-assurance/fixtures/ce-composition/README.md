@@ -17,9 +17,10 @@ identities. The supplied title follows the caller's changing message; the fallba
 Four checkpoints cover initial rendering, parent/captured updates, projected writeback, and model replacement while
 retaining the composed hosts. Teardown must detach those hosts and empty the application.
 
-The AOT lane requires compiler-final definitions, replaced runtime configuration and exact renderer leaves. It retains
-`DefaultResources` intentionally: compiler-only capture plans do not yet include rendered expression-resource lifecycle
-demand for safe behavior/converter pruning. This is not a real compiler/parser fallback or a size-optimized resource claim.
+The AOT lane requires compiler-final definitions, replaced runtime configuration and exact renderer leaves. Its plain
+captures need no expression resources, so only `AuCompose` and `AuSlot` remain from `DefaultResources`. The separate
+`component-lifetime` journey exercises a captured converter and behaviors, including a declaring-scope override and
+deactivation. Neither journey assumes a full simulation of composed binding activation.
 
 Dynamic component values, arbitrary templates, promises, CE instances and component switching remain covered by
 the original analysis-pressure fixtures, not certified by this compiler-free browser corridor.

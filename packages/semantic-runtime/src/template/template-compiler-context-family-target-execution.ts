@@ -326,6 +326,23 @@ export function executeTemplateCompilerContextFamilyTarget(
     if (!(entry instanceof TemplateCompilerFamilyTextOperationScheduleEntry)) {
       throw new Error('Context-family operation schedule contains an unknown entry.');
     }
+    if (entry.schedule.nativeText != null) {
+      const attempt = execution.beginOperation({
+        operationKey: entry.operationKey,
+        context: entry.context,
+        operationKind: entry.operationKind,
+        executionMechanism: TemplateCompilerOperationExecutionMechanism.BuiltIn,
+        target: execution.occurrenceTarget(entry.context, entry.occurrence),
+        causeHandles: entry.causeHandles,
+        sourceAddressHandle: entry.sourceAddressHandle,
+      });
+      structural.consumeNodeForContext(
+        entry.occurrence, entry.context.targetContext, entry.causeHandles,
+        () => execution.detachTargetText(attempt, entry.occurrence),
+      );
+      operations.push(complete(execution, attempt));
+      continue;
+    }
     const result = executeTemplateCompilerTextExpansionOperation({
       execution,
       structural,

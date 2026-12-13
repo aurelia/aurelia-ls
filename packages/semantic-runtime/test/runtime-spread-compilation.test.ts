@@ -15,6 +15,8 @@ import {
   SemanticRuntimeProjectInputAuthority,
 } from '../src/kernel/project-input.js';
 import { sourceSpanAddressForAddress } from '../src/kernel/source-address.js';
+import { ResourceDefinitionKind } from '../src/resources/resource-kind.js';
+import { findVisibleTemplateResource } from '../src/template/compiler-resource-lookup.js';
 import {
   HydrateAttributeInstruction,
   HydrateElementInstruction,
@@ -296,18 +298,23 @@ describe('runtime captured-attribute compilation', () => {
         );
         return renderContext.renderingController.productHandle === sourceController.productHandle
           ? []
-          : [{ renderContext, sourceController, requestor }];
+          : [{ renderContext, sourceController, requestor, context }];
       });
     });
     expect(nestedEnvironmentBindings.length).toBeGreaterThan(0);
-    for (const { renderContext, sourceController, requestor } of nestedEnvironmentBindings) {
+    for (const { renderContext, sourceController, requestor, context } of nestedEnvironmentBindings) {
       expect(renderContext.sourceController.productHandle).toBe(sourceController.productHandle);
-      expect(renderContext.resourceScope.productHandle).toBe(
-        requestor.compilation.compilerWorld.resourceScope.productHandle,
-      );
-      expect(renderContext.requireActiveContainer().identityHandle).toBe(
-        sourceController.containerFrame?.identityHandle,
-      );
+      expect(renderContext.renderingController.name).toBe('capture-shell');
+      expect(sourceController.name).toBe('nested-capture-shell');
+      expect(sourceController.definitionProductHandle).toBe(requestor.compilation.definition.productHandle);
+      const active = renderContext.requireActiveContainer();
+      expect(active.identityHandle).toBe(sourceController.containerFrame?.identityHandle);
+      expect(renderContext.resourceScope).toBe(context.resourceScope);
+      expect(renderContext.resourceScope.container.identityHandle).toBe(active.identityHandle);
+      const registered = active.find('value-converter', 'nestedIdentity').resourceSlot;
+      expect(registered?.resourceProductHandle).toEqual(expect.any(String));
+      expect(findVisibleTemplateResource(renderContext.resourceScope, ResourceDefinitionKind.ValueConverter, 'nestedIdentity')
+        ?.definitionProductHandle).toBe(registered!.resourceProductHandle);
     }
 
     const diagnostics = await runtime.templateDiagnostics({

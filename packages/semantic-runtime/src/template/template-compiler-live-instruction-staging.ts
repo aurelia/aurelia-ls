@@ -31,6 +31,7 @@ import {
   TemplateCompilerValueInstructionLane,
   TemplateCompilerValueInstructionStagingRequest,
   stageTemplateCompilerHydrateAttributeInstruction,
+  templateControllerLinks,
   stageTemplateCompilerSpreadInstruction,
   stageTemplateCompilerValueInstruction,
 } from './template-compiler-instruction-staging.js';
@@ -81,6 +82,7 @@ export function stageTemplateCompilerLiveAttributeOwner(
 
   const reads: TemplateCompilerReadObservation[] = [];
   let resolveResources: TemplateCompilerObservedValue<boolean> | null = null;
+  const links = templateControllerLinks(request.compilerReads, request.owner.contributions, entry => entry.classification);
   for (const contribution of request.owner.contributions) {
     const syntax = contribution.syntax;
     if (syntax == null) continue;
@@ -178,6 +180,7 @@ export function stageTemplateCompilerLiveAttributeOwner(
           resolveResources.value ? contribution.classification.resource?.toReference() ?? null : null,
           props,
           syntax.sourceAddressHandle,
+          links?.get(contribution),
         ));
         break;
       }

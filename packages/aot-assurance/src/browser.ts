@@ -27,6 +27,7 @@ import { runOrdinaryHooksLane } from './ordinary-hooks-scenario.js';
 import { runStateStoreListLane } from './state-store-list-scenario.js';
 import { runLocalizedFormLane } from './localized-form-scenario.js';
 import { runCeCompositionLane } from './ce-composition-scenario.js';
+import { runComponentLifetimeLane } from './component-lifetime-scenario.js';
 
 export interface BrowserBatchResult {
   readonly browser: Browser;
@@ -76,6 +77,7 @@ async function runLane(
   if (scenario === 'state-store-list') return runStateStoreListLane(browser, lane, url);
   if (scenario === 'localized-form') return runLocalizedFormLane(browser, lane, url);
   if (scenario === 'ce-composition') return runCeCompositionLane(browser, lane, url);
+  if (scenario === 'component-lifetime') return runComponentLifetimeLane(browser, lane, url);
   if (scenario === 'projects-and-milestones') return runProjectsAndMilestonesLane(browser, lane, url);
   const context = await browser.newContext();
   const page = await context.newPage();

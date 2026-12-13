@@ -14,6 +14,7 @@ import {
 } from '../src/expression/ast.js';
 import { ExpressionParser } from '../src/expression/expression-parser.js';
 import { ExpressionParseResultKind } from '../src/expression/parse-result-algebra.js';
+import { ExpressionParseResultInspector } from '../src/expression/parse-result-inspection.js';
 import {
   projectRuntimeExpressionAstValue,
   RuntimeExpressionAstProjectionReasonKind,
@@ -23,6 +24,85 @@ import { SourceSpan } from '../src/expression/source-span.js';
 import { runtimeAcceptedBindingExpressionAstForResult } from '../src/template/expression-parse-projection.js';
 
 describe('runtime expression AST value projection', () => {
+  test.each([
+    ['$parent.$parent.label', 2, undefined, false],
+    ['$parent?.$parent.label', 2, 1, true],
+    ['$parent.$parent?.label', 2, 2, true],
+    ['$parent?.$parent?.label', 2, 2, true],
+    ['$parent.$parent?.$parent.label', 3, 2, true],
+    ['($parent?.$parent).label', 2, undefined, false],
+    ['($parent.$parent)?.label', 2, 2, true],
+    ['$this?.label', 0, undefined, true],
+  ] as const)('projects the effective guard of %s only on the paired preview', (source, ancestor, guard, pending) => {
+    const result = new ExpressionParser().parse(source);
+    if (result.kind !== ExpressionParseResultKind.ExpressionSuccess) throw new Error(source);
+    const expected = {
+      $kind: 'AccessScope', name: 'label', ancestor,
+      ...(guard == null ? {} : { optionalAncestor: guard }),
+    };
+    expect(projectRuntimeExpressionAstValue(result.ast, 'post-rc2-preview').value).toStrictEqual(expected);
+    const rc2 = projectRuntimeExpressionAstValue(result.ast);
+    if (pending) {
+      expect(rc2.reasons.map(reason => reason.reasonKind)).toEqual([
+        RuntimeExpressionAstProjectionReasonKind.OptionalScopeAccessUnsupported,
+      ]);
+    } else {
+      expect(rc2.value).toStrictEqual(expected);
+    }
+  });
+
+  test.each([
+    ['$parent?.run(argument())', 1, 1, false, true],
+    ['$parent.run?.(argument())', 1, undefined, true, false],
+    ['$parent?.run?.(argument())', 1, 1, true, true],
+    ['$parent?.$parent.run?.(argument())', 2, 1, true, true],
+    ['($parent?.run)(argument())', 1, undefined, false, false],
+    ['($parent?.run)?.(argument())', 1, 1, true, true],
+    ['$this?.run(argument())', 0, undefined, false, true],
+  ] as const)('keeps receiver and callee guards independent in %s', (source, ancestor, guard, optional, pending) => {
+    const result = new ExpressionParser().parse(source);
+    if (result.kind !== ExpressionParseResultKind.ExpressionSuccess) throw new Error(source);
+    expect(result.ast).toMatchObject({ $kind: 'CallScope', optionalAccess: pending, optional });
+    expect(projectRuntimeExpressionAstValue(result.ast, 'post-rc2-preview').value).toStrictEqual({
+      $kind: 'CallScope', name: 'run', ancestor, optional,
+      args: [{ $kind: 'CallScope', name: 'argument', args: [], ancestor: 0, optional: false }],
+      ...(guard == null ? {} : { optionalAncestor: guard }),
+    });
+    expect(projectRuntimeExpressionAstValue(result.ast, 'rc2').state).toBe(
+      pending ? RuntimeExpressionAstProjectionState.Pending : RuntimeExpressionAstProjectionState.Exact,
+    );
+  });
+
+  test('retains authored guard and qualifier ranges separately from arrow-adjusted depth', () => {
+    const source = 'x => $parent?.$parent?.$parent.run(x)';
+    const result = new ExpressionParser().parse(source, { baseOffset: 10 });
+    if (result.kind !== ExpressionParseResultKind.ExpressionSuccess || result.ast.$kind !== 'ArrowFunction'
+      || result.ast.body.$kind !== 'CallScope') throw new Error(source);
+    const path = result.ast.body.authoredScopePath!;
+    expect(path.optionalAccesses.map(({ qualifierIndex, span }) =>
+      [qualifierIndex, source.slice(span.start - 10, span.end - 10)])).toStrictEqual([[0, '?.'], [1, '?.']]);
+    expect(path.optionalAccessSpan).toBeNull();
+    const second = ExpressionParseResultInspector.bindingContextAccessAtOffset(result, 10 + source.indexOf('$parent', 7));
+    expect(second).toMatchObject({ authoredScopeAncestor: 2, scopeLookupAncestor: 3 });
+    expect(second?.expression.authoredScopePath?.optionalAccesses).toStrictEqual(path.optionalAccesses.slice(0, 1));
+    expect(projectRuntimeExpressionAstValue(result.ast, 'post-rc2-preview').value).toMatchObject({
+      body: { $kind: 'CallScope', ancestor: 4, optionalAncestor: 3, name: 'run' },
+    });
+  });
+
+  test('keeps keyed tails separate and preserves optional-chain assignment errors', () => {
+    const result = new ExpressionParser().parse('$parent?.$parent?.[0]');
+    if (result.kind !== ExpressionParseResultKind.ExpressionSuccess) throw new Error('Expected keyed tail.');
+    expect(projectRuntimeExpressionAstValue(result.ast, 'post-rc2-preview').value).toStrictEqual({
+      $kind: 'AccessKeyed', object: { $kind: 'AccessThis', ancestor: 2 }, accessGlobal: false,
+      key: { $kind: 'PrimitiveLiteral', value: 0 }, optional: true,
+    });
+    for (const source of ['$parent?.$parent.label = 1', '$parent?.$parent[0] = 2', '($parent?.label) = 1', '$this?.label = 1']) {
+      expect(new ExpressionParser().parse(source)).toMatchObject({ frameworkErrorCode: 'AUR0158' });
+    }
+    expect(new ExpressionParser().parse('$parent?.$parent?.')).toMatchObject({ frameworkErrorCode: 'AUR0155' });
+  });
+
   test.each([
     ['message', 'IsProperty', {
       $kind: 'AccessScope',

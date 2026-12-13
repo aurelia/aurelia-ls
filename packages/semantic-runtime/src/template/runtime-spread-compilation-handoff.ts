@@ -1,3 +1,4 @@
+import { describeAddress, type SemanticSourceReference } from '../api/source-reference.js';
 import type { ProductHandle } from '../kernel/handles.js';
 import { sameHydrateElementOwnership } from './runtime-hydrate-element-ownership.js';
 import { isRuntimeAuComposeInstruction } from './runtime-composition-compiler-demand.js';
@@ -27,6 +28,7 @@ import type { RuntimeSpreadCompilation } from './runtime-spread-compilation.js';
 import { RuntimeRendererSpreadCompileState } from './runtime-renderer.js';
 import {
   projectTemplateCompilerCompiledHandoffInstructionValue,
+  sameCompiledAttributeSite,
   type TemplateCompilerCompiledHandoffSpreadCase,
   type TemplateCompilerCompiledHandoffSpreadExpressionEntry,
   type TemplateCompilerCompiledHandoffSpreadPlan,
@@ -41,6 +43,7 @@ import {
   type TemplateCompilerRuntimeInstructionClosureValue,
 } from './template-instruction-runtime-value.js';
 import { runtimeAcceptedBindingExpressionAstForParse } from './expression-parse-projection.js';
+import { readTemplateExpressionParse } from './expression-parse-product.js';
 import type { TemplateResourceRuntimeAnalysisEmission } from './template-compilation-project-pass.js';
 import { TemplateExpressionParseState, type TemplateExpressionParse } from './value-site.js';
 
@@ -56,6 +59,7 @@ export class RuntimeSpreadCompilationHandoffReason {
     readonly reasonKind: string,
     readonly summary: string,
     readonly stableKeys: readonly string[] = [],
+    readonly source: SemanticSourceReference | null = null,
   ) {}
 }
 
@@ -66,11 +70,13 @@ export class RuntimeSpreadCompilationHandoffResult {
     /** Exact run-local instruction closures whose detached roots populate the spread plans. */
     readonly instructionClosures: readonly TemplateCompilerRuntimeInstructionClosureValue[],
     readonly reasons: readonly RuntimeSpreadCompilationHandoffReason[],
+    /** Parser requests in the static rows, outside any compileSpread invocation. */
+    readonly directExpressions: readonly TemplateCompilerCompiledHandoffSpreadExpressionEntry[] = [],
   ) {
     const exact = state === RuntimeSpreadCompilationHandoffState.Exact;
     if (
       exact !== (reasons.length === 0)
-      || (!exact && (plansByInstruction.size > 0 || instructionClosures.length > 0))
+      || (!exact && (plansByInstruction.size > 0 || instructionClosures.length > 0 || directExpressions.length > 0))
     ) {
       throw new Error('Runtime spread compilation handoff lost exact or unavailable ownership.');
     }
@@ -223,6 +229,7 @@ export function projectRuntimeSpreadCompilationHandoffs(
     let projected;
     try {
       projected = projectTemplateCompilerRuntimeInstructionClosure({
+        compilerTarget: request.resource.compilation.compilerWorld.compilerTarget,
         rootInstructions: roots,
         createdInstructions: created,
         productDetails: request.store,
@@ -278,7 +285,7 @@ export function projectRuntimeSpreadCompilationHandoffs(
         [finalTarget.definitionProductHandle],
       );
     }
-    const residual = residualExpressions(created, parses, request.store);
+    const residual = residualExpressions(request, created, dynamicParses);
     if (residual instanceof RuntimeSpreadCompilationHandoffReason) {
       return new RuntimeSpreadCompilationHandoffResult(
         RuntimeSpreadCompilationHandoffState.Pending,
@@ -358,6 +365,12 @@ export function projectRuntimeSpreadCompilationHandoffs(
     );
   }
 
+  const direct = residualExpressions(request, request.family.instructions);
+  if (direct instanceof RuntimeSpreadCompilationHandoffReason) {
+    return new RuntimeSpreadCompilationHandoffResult(
+      RuntimeSpreadCompilationHandoffState.Pending, new Map(), [], [direct],
+    );
+  }
   return new RuntimeSpreadCompilationHandoffResult(
     RuntimeSpreadCompilationHandoffState.Exact,
     new Map([...accumulators].map(([instruction, accumulator]) => [
@@ -366,6 +379,7 @@ export function projectRuntimeSpreadCompilationHandoffs(
     ])),
     instructionClosures,
     [],
+    direct,
   );
 }
 
@@ -720,21 +734,41 @@ function readCustomElementDefinition(
   return definition instanceof CustomElementDefinition ? definition : null;
 }
 
+/**
+ * SpreadValueRenderer parses the exact string at render time. The compiler deliberately does not
+ * parse direct "...item" or "...$bindables" syntax. Reconnect the final instruction to the earlier
+ * semantic value site, not a same-spelled expression elsewhere or a replaced hook attribute.
+ */
+function directSpreadParse(
+  request: RuntimeSpreadCompilationHandoffRequest,
+  instruction: SpreadValueBindingInstruction,
+): TemplateExpressionParse | null {
+  const matches = request.resource.compilation.compiledTemplate.instructions.filter(
+    (candidate): candidate is SpreadValueBindingInstruction =>
+      candidate instanceof SpreadValueBindingInstruction
+      && candidate.target === instruction.target
+      && candidate.value === instruction.value
+      && sameCompiledAttributeSite(candidate, instruction, request.store),
+  );
+  return matches.length === 1 ? readTemplateExpressionParse(request.store, matches[0]!.expressionProductHandle) : null;
+}
+
 function residualExpressions(
+  request: RuntimeSpreadCompilationHandoffRequest,
   instructions: readonly TemplateInstruction[],
-  parses: readonly TemplateExpressionParse[],
-  store: KernelStore,
+  dynamicParses?: ReadonlyMap<ProductHandle, TemplateExpressionParse>,
 ): readonly TemplateCompilerCompiledHandoffSpreadExpressionEntry[] | RuntimeSpreadCompilationHandoffReason {
-  const parseByProduct = new Map(parses.map((parse) => [parse.productHandle, parse]));
+  const compilerTarget = request.resource.compilation.compilerWorld.compilerTarget;
   const entries: TemplateCompilerCompiledHandoffSpreadExpressionEntry[] = [];
   for (const instruction of instructions) {
-    if (!(instruction instanceof SpreadValueBindingInstruction) || instruction.expressionProductHandle == null) continue;
-    const parse = parseByProduct.get(instruction.expressionProductHandle) ?? null;
+    if (!(instruction instanceof SpreadValueBindingInstruction)) continue;
+    const parse = dynamicParses == null ? directSpreadParse(request, instruction)
+      : instruction.expressionProductHandle == null ? null : dynamicParses.get(instruction.expressionProductHandle);
     const site = parse == null
       ? null
-      : store.readProductDetail(TemplateProductDetails.ValueSite, parse.site.productHandle);
+      : request.store.readProductDetail(TemplateProductDetails.ValueSite, parse.site.productHandle);
     const ast = parse == null ? null : runtimeAcceptedBindingExpressionAstForParse(parse);
-    const projection = ast == null ? null : projectRuntimeExpressionAstValue(ast);
+    const projection = ast == null ? null : projectRuntimeExpressionAstValue(ast, compilerTarget);
     if (
       parse == null
       || parse.state !== TemplateExpressionParseState.Complete
@@ -745,8 +779,10 @@ function residualExpressions(
     ) {
       return new RuntimeSpreadCompilationHandoffReason(
         'spread-residual-expression-unavailable',
-        'A string-valued spread instruction has no exact residual expression cache entry.',
-        [instruction.productHandle, instruction.expressionProductHandle],
+        `Cannot precompile the spread renderer's IsProperty request for ${JSON.stringify(instruction.value)}. `
+          + 'Check the expression or bind the target properties individually.',
+        [instruction.productHandle, parse?.productHandle ?? '(no matching spread parse)'],
+        describeAddress(request.store, instruction.attribute.addressHandle ?? instruction.sourceAddressHandle),
       );
     }
     entries.push({ expressionType: site.entryFamily, source: site.rawValue, value: projection.value });

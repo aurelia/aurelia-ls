@@ -89,7 +89,7 @@ interface AttributePatternEntryRead {
 }
 
 const decoratorModules = new Set(['aurelia', '@aurelia/runtime-html', '@aurelia/template-compiler']);
-const decoratorExports = new Set([...RESOURCE_DECORATOR_KIND.keys(), 'bindable']);
+const decoratorExports = new Set([...RESOURCE_DECORATOR_KIND.keys(), 'bindable', 'alias']);
 const decoratorDeclarationSource = {
   names: decoratorExports,
   packageNames: [...decoratorModules],
@@ -205,10 +205,28 @@ export function readResourceKindField(
 export function readResourceNameField(
   expression: ts.Expression,
   reader: StaticEvaluationExpressionReader,
+  observeInput: (node: ts.Node) => void,
 ): ResourceFieldRead<string> {
   const current = unwrapExpression(expression);
   if (ts.isStringLiteral(current) || ts.isNoSubstitutionTemplateLiteral(current)) {
     return new ResourceFieldRead(current.text, current, null, [], current);
+  }
+
+  // The string overload is a value contract, not syntax restricted to an inline literal.
+  // Keep the referenced initializer as an input, not a directly editable token in this decorator.
+  if (ts.isIdentifier(current)) {
+    const scalar = reader.evaluateExpression(current);
+    if (scalar.value?.kind === EvaluationValueKind.String && scalar.abruptCompletion == null) {
+      const literal = scalar.value.node;
+      const owner = literal != null && ts.isStringLiteralLike(literal) ? ts.findAncestor(literal, ts.isVariableDeclaration) : undefined;
+      if (owner?.initializer != null && (owner.parent.flags & ts.NodeFlags.Const) !== 0
+        && unwrapExpression(owner.initializer) === literal) {
+        observeInput(owner.initializer);
+        return resourceFieldReadWithEvaluationPressure(
+          scalar.value.value, literal, null, 'Resource name evaluation remained open.', scalar,
+        );
+      }
+    }
   }
 
   const value = reader.readObjectProperty(expression, 'name');
@@ -222,6 +240,11 @@ export function readResourceNameField(
     );
   }
   const name = readStaticStringValue(value.value);
+  if (name != null) {
+    // The metadata object can select a constant from a third module. Either source can change the name.
+    if (value.node != null) observeInput(value.node);
+    if (value.value.node != null) observeInput(value.value.node);
+  }
   return name == null
     ? new ResourceFieldRead<string>(
       null,

@@ -177,8 +177,12 @@ import {
   stageTemplateCompilerHydrateTemplateControllerInstruction,
   stageTemplateCompilerSpreadInstruction,
   stageTemplateCompilerValueInstruction,
+  templateControllerLinks,
+  type TemplateControllerLink,
 } from './template-compiler-instruction-staging.js';
 import {
+  createNativeTextContentInstruction,
+  targetsNativeTextContent,
   TemplateCompilerTextHoleSourceRange,
   TemplateCompilerTextInstructionAllocation,
   type TemplateCompilerTextInstructionAllocationRequest,
@@ -710,6 +714,7 @@ class CompiledTemplateInstructionFactory {
     attribute: HtmlAttribute | null,
     node: HtmlElement,
     props: readonly TemplateInstruction[],
+    link: TemplateControllerLink,
   ): HydrateTemplateControllerInstruction => {
     const authority = new CompiledTemplateInstructionStagingAuthority(
       this.assemblyState,
@@ -731,6 +736,7 @@ class CompiledTemplateInstructionFactory {
           : null,
         props,
         classification.sourceAddressHandle,
+        link,
       ),
       authority,
       (instructionLocal) => {
@@ -832,6 +838,43 @@ class CompiledTemplateInstructionTraversal {
     this.visitElementNode(node, contextPlan);
   };
 
+  private textHoleSources(node: HtmlText, parse: TemplateExpressionParse): TemplateCompilerTextHoleSourceRange[] {
+    if (parse.result.kind !== ExpressionParseResultKind.InterpolationSuccess) return [];
+    return parse.result.ast.expressions.map((expression, expressionChainIndex) => {
+      const source = sourceAddressForRuntimeExpressionSpan(
+        this.assemblyState.store,
+        `compiled-template:${this.input.localKey}:text:${node.productHandle}:expression:${expressionChainIndex}`,
+        parse.sourceAddressHandle,
+        expression.span,
+        SourceSpanRole.Range,
+      );
+      this.assemblyState.records.push(...source.records);
+      return new TemplateCompilerTextHoleSourceRange(
+        expressionChainIndex, expression.span, parse.sourceAddressHandle, source.handle,
+      );
+    });
+  }
+
+  private nativeTextContentInstruction(node: HtmlElement, custom: boolean): InterpolationInstruction | null {
+    if (!targetsNativeTextContent(this.input.compilerReads.world.compilerTarget, node, custom)
+      || node.children.length !== 1) return null;
+    const text = this.nodeForReference(node.children[0]!);
+    if (!(text instanceof HtmlText)) return null;
+    const site = this.indexes.textValueSiteByNode.get(text.productHandle);
+    const parse = site == null ? null : this.indexes.parseBySite.get(site.productHandle);
+    if (parse?.result.kind !== ExpressionParseResultKind.InterpolationSuccess) return null;
+    const sources = this.textHoleSources(text, parse);
+    return this.assemblyState.createInstruction(
+      `text-content:${node.productHandle}`,
+      TemplateInstructionKind.Interpolation,
+      node.identityHandle,
+      parse.sourceAddressHandle,
+      (productHandle, identityHandle) => createNativeTextContentInstruction(
+        { productHandle, identityHandle }, node.toReference(), parse.productHandle, sources,
+      ),
+    );
+  }
+
   private visitTextNode(
     node: HtmlText,
     contextPlan: TemplateCompilerTargetContextPlan,
@@ -841,24 +884,7 @@ class CompiledTemplateInstructionTraversal {
     if (parse == null || parse.resultKind === ExpressionParseResultKind.InterpolationAbsent) {
       return;
     }
-    const sources = parse.result.kind === ExpressionParseResultKind.InterpolationSuccess
-      ? parse.result.ast.expressions.map((expression, expressionChainIndex) => {
-          const expressionSource = sourceAddressForRuntimeExpressionSpan(
-            this.assemblyState.store,
-            `compiled-template:${this.input.localKey}:text:${node.productHandle}:expression:${expressionChainIndex}`,
-            parse.sourceAddressHandle,
-            expression.span,
-            SourceSpanRole.Range,
-          );
-          this.assemblyState.records.push(...expressionSource.records);
-          return new TemplateCompilerTextHoleSourceRange(
-            expressionChainIndex,
-            expression.span,
-            parse.sourceAddressHandle,
-            expressionSource.handle,
-          );
-        })
-      : [];
+    const sources = this.textHoleSources(node, parse);
     const staging = stageTemplateCompilerTextInstructions(new TemplateCompilerTextInstructionStagingRequest(
       this.textInstructionStagingAuthority(node),
       `text:${node.productHandle}`,
@@ -1084,11 +1110,13 @@ class CompiledTemplateInstructionTraversal {
       elementInstructions.push(elementInstruction);
     }
 
+    const textContent = this.nativeTextContentInstruction(node, elementDefinition != null);
     const directRow = [
       ...elementInstructions,
       ...parts.attributeInstructions,
       ...orderCompilerInstructionsForElement(node, owner, parts.plainInstructions),
     ];
+    if (textContent != null) directRow.push(textContent);
     const directPlacement = effectiveContainerless
       ? new TemplateCompilerContainerlessReplacementPlacement(elementInstruction!)
       : new TemplateCompilerMarkerTargetPlacement();
@@ -1150,7 +1178,7 @@ class CompiledTemplateInstructionTraversal {
           [seam.handle],
         );
       }
-      if (shouldCompileChildren) {
+      if (shouldCompileChildren && textContent == null) {
         for (const child of node.children) {
           if (this.isExtractedProjectionChild(child, extractedProjectionChildren)) {
             continue;
@@ -1231,6 +1259,7 @@ class CompiledTemplateInstructionTraversal {
       return;
     }
 
+    if (textContent != null) return;
     for (const child of node.children) {
       if (this.isExtractedProjectionChild(child, extractedProjectionChildren)) {
         continue;
@@ -1397,8 +1426,9 @@ class CompiledTemplateInstructionTraversal {
   ): ElementInstructionPartBuckets {
     const parts = this.elementInstructionPartBuckets(elementDefinition, hasKnownProcessContent);
     this.recordProcessContentOpenSeam(node, elementDefinition, parts);
+    const links = templateControllerLinks(this.input.compilerReads, classifications, classification => classification);
     for (const classification of classifications) {
-      this.collectAttributeClassificationInstructionPart(node, classification, parts);
+      this.collectAttributeClassificationInstructionPart(node, classification, parts, links?.get(classification));
     }
     return parts;
   }
@@ -1746,6 +1776,7 @@ class CompiledTemplateInstructionTraversal {
     node: HtmlElement,
     classification: AttributeClassification,
     parts: ElementInstructionPartBuckets,
+    link: TemplateControllerLink,
   ): void {
     const syntax = this.indexes.syntaxByProduct.get(classification.syntaxProductHandle) ?? null;
     const attribute = syntax?.attribute.productHandle == null
@@ -1766,7 +1797,7 @@ class CompiledTemplateInstructionTraversal {
         this.collectCustomAttributeInstructionPart(node, classification, syntax, attribute, commandBuilt, parts);
         break;
       case AttributeClassificationKind.TemplateController:
-        this.collectTemplateControllerInstructionPart(node, classification, syntax, attribute, commandBuilt, parts);
+        this.collectTemplateControllerInstructionPart(node, classification, syntax, attribute, commandBuilt, parts, link);
         break;
       case AttributeClassificationKind.Plain:
         this.collectPlainInstructionPart(node, classification, syntax, attribute, commandBuilt, parts);
@@ -1893,6 +1924,7 @@ class CompiledTemplateInstructionTraversal {
     attribute: HtmlAttribute | null,
     commandBuilt: readonly TemplateInstruction[],
     parts: ElementInstructionPartBuckets,
+    link: TemplateControllerLink,
   ): void {
     if (!this.multiBindingClassificationIsCommitted(classification)) {
       return;
@@ -1900,7 +1932,9 @@ class CompiledTemplateInstructionTraversal {
     const props = commandBuilt.length > 0
       ? commandBuilt
       : nullableInstruction(this.instructionFactory.valueInstructionForClassification(classification, syntax, attribute, node, 'template-controller'));
-    parts.templateControllerInstructions.push(this.instructionFactory.createTemplateControllerInstruction(classification, syntax, attribute, node, props));
+    parts.templateControllerInstructions.push(this.instructionFactory.createTemplateControllerInstruction(
+      classification, syntax, attribute, node, props, link,
+    ));
   }
 
   private multiBindingClassificationIsCommitted(classification: AttributeClassification): boolean {

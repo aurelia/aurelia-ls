@@ -369,6 +369,26 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
       options.applicationEntrypointPolicy,
       validationScope,
     );
+    // The generation's cached preflight describes module evaluation only. An explicit activation adds
+    // invocations to a private fork; check that exact overlay without poisoning the baseline for other callers.
+    let nominatedEvaluation: StaticProjectEvaluationResult | undefined;
+    if (options.nominatedEntry != null) {
+      try {
+        nominatedEvaluation = activateNominatedSemanticAppEntry(appEvaluationAccess.forkSession(), options.nominatedEntry);
+        if (options.applicationEntrypointPolicy !== SemanticApplicationEntrypointPolicy.AggregateIndependentGraphs) {
+          requireSupportedSemanticApplicationEntrypoints(
+            project.projectKey,
+            readSemanticApplicationEntrypointPreflight(nominatedEvaluation),
+            options.applicationEntrypointPolicy,
+          );
+        }
+      } catch (error) {
+        if (appEvaluationAccess.kind === StaticProjectEvaluationAcquisitionKind.Computed) {
+          this.projectEvaluations.retire(appEvaluationAccess.generation);
+        }
+        throw error;
+      }
+    }
     const conventionToolingEvaluationAccess = this.projectEvaluations.acquire(
       project,
       resourceConventionToolingEvaluationProfile,
@@ -399,15 +419,12 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
     const run = this.lifecycle.begin(locus);
     try {
       run.guardCurrent(project.inputGeneration.currentnessGuardKey, project.inputGeneration);
-      const evaluation = appEvaluationAccess.forkSession();
       const candidate = new AureliaAppWorldProjectPass(this.support).constructAndEmit(
         this.store,
         run,
         project,
         appEvaluationAccess.generation,
-        options.nominatedEntry == null
-          ? evaluation
-          : activateNominatedSemanticAppEntry(evaluation, options.nominatedEntry),
+        nominatedEvaluation ?? appEvaluationAccess.forkSession(),
         typeSystemProjectAccess.generation,
         typeSystemProjectAccess.readProject(),
         conventionToolingEvaluationAccess,

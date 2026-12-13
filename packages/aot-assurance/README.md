@@ -14,7 +14,7 @@ Build evidence reports the actual analysis count and final inquiry depth. Ordina
 composition captures can require a deeper binding-observation inquiry on the same semantic runtime. The composition
 scenario asserts that conditional upgrade rather than hiding it behind an invariant count of one.
 
-The default package assurance runs eighteen complementary scenarios:
+The default package assurance runs nineteen complementary scenarios (seventeen strict and two explicit preservations):
 
 - `g0` is the deeply instrumented parser/teardown control and owns the runtime string-parse guard;
 - `content-moves` is strict AOT for relocation of original source-hook descendants. It moves authored content into
@@ -100,9 +100,8 @@ The default package assurance runs eighteen complementary scenarios:
   same-named components through supplied/fallback projections; both capture bound host titles from their respective
   scopes, exercising target identity rather than the empty-capture path. Four checkpoints and teardown require six separate
   compiled artifacts (including the two same-named definitions), exact renderer leaves and no compiler fallback.
-  `DefaultResources` is intentionally retained: compiler-only capture plans do not yet supply rendered expression-resource
-  lifecycle demand, so behavior/converter pruning would be unsafe. This is compiled composition parity, not a claim of
-  fully optimized resource selection.
+  Its captures use no value converter or binding behavior: only `AuCompose` and `AuSlot` should remain from
+  `DefaultResources`. The separate `component-lifetime` scenario exercises captured expression resources.
   Dynamic component values, CE instances, promises, arbitrary templates and component switching are not certified here.
 - `projects-and-milestones` runs a curated ordinary application assembled by the former app-builder program. It covers
   the initial router redirect, four routed list/detail areas, shared DI state, project and assignment creation, boolean
@@ -136,6 +135,15 @@ The default package assurance runs eighteen complementary scenarios:
   elements, DOM factories create buttons and controlled panels, and variadic `append` relocates original bound content.
   Its strict lane requires exactly the app and tabs definitions; the same browser journey checks initial projection,
   tab changes, bound updates, keyed repeated hosts, removal and reactivation, with teardown.
+- `component-lifetime` keeps a native `section` via `as-element`, merges host attributes with a reactive surrogate,
+  and projects caller content through a user-defined containerless badge. A lambda callback changes caller state.
+  Nine checkpoints verify component and controller identity, reference clearing, detached listeners, cached
+  reactivation and the distinct update cadence of an adjacent static composition (`& oneTime & signal`).
+  A local `sanitize` converter marks ordinary caller output; the transferred binding must instead use the
+  root converter, stop responding to signals when hidden, and respond again after restoration.
+  The badge receives its label via `...$bindables`; its updates require the precompiled spread-value
+  parser lookup. Strict delivery requires all four definitions, including the two inline components,
+  six resource leaves and the RC.2 renderer group (no standalone `SpreadValueRenderer` export).
 
 ```powershell
 pnpm --filter @aurelia-ls/aot-assurance test
@@ -149,6 +157,7 @@ node packages/aot-assurance/out/cli.js --scenario explicit-shadow
 node packages/aot-assurance/out/cli.js --scenario compiler-hooks
 node packages/aot-assurance/out/cli.js --scenario strict-compiler-hooks
 node packages/aot-assurance/out/cli.js --scenario ordinary-hooks
+node packages/aot-assurance/out/cli.js --scenario component-lifetime
 node packages/aot-assurance/out/cli.js --scenario routed-storefront
 node packages/aot-assurance/out/cli.js --scenario state-backed-form
 node packages/aot-assurance/out/cli.js --scenario state-store-list
@@ -156,8 +165,35 @@ node packages/aot-assurance/out/cli.js --scenario projects-and-milestones
 node packages/aot-assurance/out/cli.js --scenario all
 ```
 
-The default test and `assure` run all scenarios; `test` additionally typechecks all fixtures. Build evidence requires
-one semantic analysis per AOT build, compiler-final artifacts, source maps, and `needsCompile: false`. G0 additionally
+The default test and `assure` run all scenarios; `test` additionally typechecks all fixtures and runs
+`pnpm --filter @aurelia-ls/aot-assurance controls:built`. These untimed controls decode final Vite maps and
+exercise the storefront's actual detail link, fragment link, history, rejection and reload. The two
+rejected RC.2 links and the reload behavior reproduce under JIT too; the controls do not redefine them
+as successful navigation or change any timed fixture.
+
+The same untimed suite changes a separate custom-attribute definition during Vite resolution, checking
+both directions of a rename and an unrelated imported script. It also stages separate copies of the
+composition fixture for direct API lookups and ordinary forwarded captures. JIT must actually resolve
+the behavior, converter or container key; a working pure converter and unrelated methods must not
+silently defeat resource trimming. The original fixture remains the two-leaf control.
+
+To check a standalone installation, follow [the private kit recipe](../aot-vite/PRIVATE-INSTALL.md).
+After building the assurance driver, these additional checks accept an **external** directory containing
+ordinary installed packages (no aliases), the two private tarballs installed, and a matched framework set:
+
+```powershell
+node packages/aot-assurance/scripts/check-compiler-target.mjs $rcConsumer rc2
+node packages/aot-assurance/scripts/check-compiler-target.mjs $previewConsumer post-rc2-preview
+node packages/aot-assurance/scripts/check-template-assets.mjs $previewConsumer
+```
+
+The second and third checks require the explicit unpublished development packages, not another installation
+of published RC.2. They check actual hydrated instructions, live edits and branch re-entry, convention peers,
+and response bytes under a non-root base. A deliberate build refusal is a negative control, never a compiled pair.
+
+Build evidence requires
+the reported analysis depth and count, compiler-final artifacts, source maps, and `needsCompile: false`. The built-in
+adapter joins every compiled payload to a nonempty rendered module in a production chunk. G0 additionally
 requires a positive JIT parser control and zero AOT string-parser calls. The generated `AotTemplateCompiler` is itself
 fail-closed for unplanned markup/spread calls; browser success covers its required null-template bypass without an
 app-authored compiler override. Bundle size, heap, and timing outcomes belong to the benchmark scorecard; package or

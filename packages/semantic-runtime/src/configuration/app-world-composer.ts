@@ -276,6 +276,7 @@ export class AureliaAppWorldComposer {
   ): readonly TemplateCompilerWorldEmission[] {
     return new AppRootCompilerWorldFrame(
       this.publication,
+      this.support.compilerTarget,
       this.compilerWorldMaterializer,
       this.resourceVisibilityComposer,
       configuration,
@@ -337,6 +338,7 @@ class AppRootCompilerWorldFrame {
 
   constructor(
     publication: ComputationRun,
+    private readonly compilerTarget: FrameworkSupportCatalogs['compilerTarget'],
     private readonly compilerWorldMaterializer: TemplateCompilerWorldMaterializer,
     private readonly resourceVisibilityComposer: AppWorldResourceVisibilityComposer,
     private readonly configuration: ConfigurationKernelEmission,
@@ -454,6 +456,8 @@ class AppRootCompilerWorldFrame {
       resourceResolution.lookups,
       resourceResolution.blockedLookups,
       compilerHooks,
+      undefined,
+      this.compilerTarget,
     );
     return this.compilerWorldMaterializer.construct(request);
   }

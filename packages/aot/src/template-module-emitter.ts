@@ -13,11 +13,15 @@ import type {
   TemplateCompilerCompiledHandoffValue,
 } from '@aurelia-ls/semantic-runtime/browser-template';
 import {
+  CustomElementTemplateModuleRole,
+  ResourceCarrierKind,
   TemplateCompilerFrameworkInstructionType,
   TemplateCompilerRuntimeElementDataKind,
 } from '@aurelia-ls/semantic-runtime/browser-template';
 import { pascalCase } from '@aurelia/kernel';
 import { visitCompiledHandoffInstructions } from './compiled-instructions.js';
+import type { TemplateAssetPlan } from './template-assets.js';
+import { emitTemplateModule, joinTemplateCode, type TemplateCode } from './template-source-map.js';
 
 import {
   AOT_COMPILED_DEFINITION_IDENTITY_PROTOCOL,
@@ -28,18 +32,31 @@ import {
 
 const htmlNamespace = 'http://www.w3.org/1999/xhtml';
 export type AotArtifactErrorCode =
+  | 'AOT_ARTIFACT_INVALID_SOURCE'
   | 'AOT_ARTIFACT_INVALID_HANDOFF'
   | 'AOT_ARTIFACT_UNSUPPORTED_HEADER'
   | 'AOT_ARTIFACT_UNSUPPORTED_VALUE';
 
 export class AotArtifactError extends Error {
+  /** Absolute authored source and half-open UTF-16 offsets when the failed operation is known. */
+  readonly id?: string;
+  readonly start?: number;
+  readonly end?: number;
+  /** Vite/Rollup uses one-based lines and zero-based columns. */
+  readonly loc?: { readonly file: string; readonly line: number; readonly column: number };
+
   public constructor(
     readonly code: AotArtifactErrorCode,
     message: string,
     readonly sourcePath: string,
+    site?: Pick<AotArtifactError, 'id' | 'start' | 'end' | 'loc'>,
   ) {
     super(message);
     this.name = 'AotArtifactError';
+    this.id = site?.id;
+    this.start = site?.start;
+    this.end = site?.end;
+    this.loc = site?.loc;
   }
 }
 
@@ -62,6 +79,9 @@ export interface AotTemplateModuleArtifact {
 }
 
 export interface AotTemplateModuleEmissionRequest {
+  /** Omit private definition identity tags only on a closed whole-app absence proof. */
+  readonly spreadLookup?: boolean;
+  readonly assets?: TemplateAssetPlan;
   readonly handoff: TemplateCompilerCompiledHandoffValue;
   readonly projectRoot: string;
   readonly sourcePath: string;
@@ -103,9 +123,10 @@ export class AotCompiledTemplateEmission {
     visitCompiledHandoffInstructions(request.handoff, instruction => {
       if (instruction.type === TemplateCompilerFrameworkInstructionType.TranslationBinding) hasTranslationKey = true;
     });
-    this.instructionImports = hasTranslationKey
-      ? ["import { CustomExpression as $aotTranslationKey } from '@aurelia/expression-parser';"]
-      : [];
+    this.instructionImports = [
+      ...(request.assets?.imports ?? []),
+      ...(hasTranslationKey ? ["import { CustomExpression as $aotTranslationKey } from '@aurelia/expression-parser';"] : []),
+    ];
     this.#definitionById = definitions;
     this.#variableByDefinitionId = new Map(request.handoff.definitions.map((definition, index) => [
       definition.definitionId,
@@ -128,6 +149,7 @@ export class AotCompiledTemplateEmission {
     value: string,
     definition: TemplateCompilerCompiledHandoffDefinition = this.root,
   ): readonly string[] {
+    if (this.request.spreadLookup === false) return [];
     const identity = definition.owner.ownerKind === 'root'
       ? this.request.handoff.address.definitionIdentityHandle
       : definition.owner.ownerKind === 'local-template'
@@ -148,7 +170,7 @@ export class AotCompiledTemplateEmission {
   public completeDefinitionValue(
     definition: TemplateCompilerCompiledHandoffDefinition,
     dependencies: AotDefinitionDependencyPlan,
-  ): string {
+  ): TemplateCode {
     validateHeader(definition, this.request);
     return definitionValue(
       definition,
@@ -159,22 +181,17 @@ export class AotCompiledTemplateEmission {
     );
   }
 
-  public compilerPatchValue(definition: TemplateCompilerCompiledHandoffDefinition = this.root): string {
+  public compilerPatchValue(definition: TemplateCompilerCompiledHandoffDefinition = this.root): TemplateCode {
     if (definition.header.needsCompile !== false) {
       throw invalidHandoff(this.request, `Definition '${definition.definitionId}' is not compiler-final.`);
     }
-    return objectLiteral({
-      template: emitTemplateNodeValue(definition.tree, this.request),
-      instructions: instructionRows(definition.rows, this.request, this.#variableByDefinitionId),
-      surrogates: instructionList(
-        definition.surrogates.map((entry) => entry.value),
-        this.request,
-        this.#variableByDefinitionId,
-      ),
-      hasSlots: emitJavaScriptValue(definition.header.hasSlots, this.request),
-      needsCompile: 'false',
-      compilerAddedDependencies: '[]',
-    });
+    return [
+      '{ "template": ', emitTemplateNodeValue(definition.tree, this.request),
+      ', "instructions": ', instructionRows(definition.rows, this.request, this.#variableByDefinitionId),
+      ', "surrogates": ', instructionOperations(definition.surrogates, this.request, this.#variableByDefinitionId),
+      ', "hasSlots": ', emitJavaScriptValue(definition.header.hasSlots, this.request),
+      ', "needsCompile": false, "compilerAddedDependencies": [] }',
+    ];
   }
 
   public variableFor(definitionId: string): string {
@@ -302,7 +319,7 @@ export class AotTemplateModuleEmitter {
     const dependencies = emission.dependencyPlanFor(emission.definitions);
     const rootVariable = emission.variableFor(emission.root.definitionId);
     const rootTypeVariable = '$rootType';
-    const lines: string[] = [
+    const lines: TemplateCode[] = [
       "import { CustomElement } from '@aurelia/runtime-html';",
       ...emission.instructionImports,
       ...dependencies.imports,
@@ -315,7 +332,7 @@ export class AotTemplateModuleEmitter {
     for (const definition of [...emission.definitions].reverse()) {
       const variable = emission.variableFor(definition.definitionId);
       const value = emission.completeDefinitionValue(definition, dependencies);
-      lines.push(`Object.assign(${variable}, ${value});`);
+      lines.push([`Object.assign(${variable}, `, value, ');']);
     }
 
     if (locals.hasLocals) {
@@ -364,8 +381,7 @@ export class AotTemplateModuleEmitter {
       '',
     );
 
-    const code = lines.join('\n');
-    const map = createAotRawSourceMap(request, '?aurelia-aot');
+    const { code, map } = emitTemplateModule(lines, request, '?aurelia-aot');
     return {
       sourcePath: request.sourcePath,
       definitionName: request.handoff.resourceName,
@@ -377,20 +393,7 @@ export class AotTemplateModuleEmitter {
   }
 }
 
-export function createAotRawSourceMap(
-  request: AotTemplateModuleEmissionRequest,
-  generatedFileSuffix: string,
-): AotRawSourceMap {
-  return {
-    version: 3,
-    file: `${request.sourcePath}${generatedFileSuffix}`,
-    sources: [request.sourcePath],
-    sourcesContent: [request.sourceText],
-    names: [],
-    // One honest coarse segment. Fine-grained generated-field mapping remains a separate G9 gate.
-    mappings: 'AAAA',
-  };
-}
+export { createAotRawSourceMap } from './template-source-map.js';
 
 export function digestAotArtifact(code: string, map: AotRawSourceMap): string {
   return `sha256:${createHash('sha256').update(code).update('\0').update(JSON.stringify(map)).digest('hex')}`;
@@ -402,7 +405,7 @@ function definitionValue(
   variableByDefinitionId: ReadonlyMap<string, string>,
   realizedNameByDefinitionId: ReadonlyMap<string, string>,
   dependenciesByDefinitionId: ReadonlyMap<string, readonly string[]>,
-): string {
+): TemplateCode {
   const header = definition.header;
   const fields = [
     ['type', emitJavaScriptValue(header.type, request)],
@@ -419,9 +422,9 @@ function definitionValue(
     ['strict', emitJavaScriptValue(header.strict ?? false, request)],
     ['needsCompile', 'false'],
     ['instructions', instructionRows(definition.rows, request, variableByDefinitionId)],
-    ['surrogates', instructionList(definition.surrogates.map((entry) => entry.value), request, variableByDefinitionId)],
+    ['surrogates', instructionOperations(definition.surrogates, request, variableByDefinitionId)],
   ] as const;
-  return `{ ${fields.map(([name, value]) => `${name}: ${value}`).join(', ')} }`;
+  return ['{ ', joinTemplateCode(fields.map(([name, value]) => [`${name}: `, value]), ', '), ' }'];
 }
 
 function validateHeader(
@@ -454,9 +457,17 @@ function planDependencies(
 ): AotDefinitionDependencyPlan {
   const variableByModule = new Map<string, string>();
   const byDefinitionId = new Map<string, readonly string[]>();
+  const attachment = request.handoff.address.sourceAttachment;
   let needsAliasRegistry = false;
   for (const definition of definitions) {
-    const variables = definition.header.dependencies.map((dependency) => {
+    const variables = definition.header.dependencies.flatMap((dependency) => {
+      // The official conventions transform appends these class references to the imported
+      // HTML namespace at the owning class. Importing the carrier here would create a cycle.
+      if (definition.definitionId === request.handoff.rootDefinitionId
+        && attachment?.templateModuleRole === CustomElementTemplateModuleRole.DefinitionModule
+        && (attachment.carrierKind === ResourceCarrierKind.Convention || attachment.carrierKind === ResourceCarrierKind.Decorator)
+        && dependency.moduleKey === attachment.owningModuleKey && dependency.localName != null
+        && dependency.identityHandle != null && String(dependency.dependencyKind) === 'resource') return [];
       validateDependency(dependency, definition.definitionId, request);
       const moduleKey = dependency.moduleKey!;
       let variable = variableByModule.get(moduleKey);
@@ -543,11 +554,24 @@ function bindableRecord(
 }
 
 function instructionRows(
-  rows: readonly (readonly { readonly value: TemplateCompilerCompiledHandoffInstructionValue }[])[],
+  rows: TemplateCompilerCompiledHandoffDefinition['rows'],
   request: AotTemplateModuleEmissionRequest,
   variableByDefinitionId: ReadonlyMap<string, string>,
-): string {
-  return `[${rows.map((row) => instructionList(row.map((entry) => entry.value), request, variableByDefinitionId)).join(', ')}]`;
+): TemplateCode {
+  const operations = rows.map((row) => instructionOperations(row, request, variableByDefinitionId));
+  return ['[', joinTemplateCode(operations, ', '), ']'];
+}
+
+function instructionOperations(
+  entries: TemplateCompilerCompiledHandoffDefinition['surrogates'],
+  request: AotTemplateModuleEmissionRequest,
+  variableByDefinitionId: ReadonlyMap<string, string>,
+): TemplateCode {
+  const operations = entries.map(({ value, source }) => ({
+    code: instructionValue(value, request, variableByDefinitionId),
+    source,
+  }));
+  return ['[', joinTemplateCode(operations, ', '), ']'];
 }
 
 function instructionList(
@@ -575,6 +599,7 @@ function instructionValue(
     return objectLiteral({
       type: emitJavaScriptValue(value.type, request),
       def: requireMap(variableByDefinitionId, value.def.definitionId, request),
+      ...(value.linked ? { linked: 'true' } : {}),
       res: emitJavaScriptValue(value.res, request),
       alias: 'void 0',
       props: instructionList(value.props, request, variableByDefinitionId),
@@ -702,7 +727,7 @@ function definitionIdentityToken(identity: string | null): string | null {
 function emitTemplateNodeValue(
   tree: TemplateCompilerCompiledHandoffTree,
   request: AotTemplateModuleEmissionRequest,
-): string {
+): TemplateCode {
   const nodes = new Map(tree.nodes.map((node) => [node.nodeId, node]));
   const attributes = new Map(tree.attributes.map((attribute) => [attribute.attributeId, attribute]));
   if (nodes.size !== tree.nodes.length || attributes.size !== tree.attributes.length) {
@@ -722,7 +747,7 @@ function emitTemplateNodeValue(
   const variableByNodeId = new Map(tree.nodes.map((node, index) => [node.nodeId, `$node${index}`]));
   const emitted = new Set<string>();
   const carrierVariable = requireMap(variableByNodeId, tree.compilerCarrierNodeId, request);
-  const lines = [
+  const lines: TemplateCode[] = [
     '(() => {',
     '  const $platformDocument = globalThis.document;',
     "  if ($platformDocument == null) throw new Error('AOT browser template requires globalThis.document.');",
@@ -766,11 +791,14 @@ function emitTemplateNodeValue(
           const parser = `${variable}Parser`;
           const is = node.customElementIs === null ? '' : ` is="${escapeHtmlAttribute(node.customElementIs)}"`;
           lines.push(`  const ${parser} = $document.createElement('template');`);
-          lines.push(`  ${parser}.innerHTML = ${emitJavaScriptValue(`<script${is}></script>`, request)};`);
+          lines.push({
+            code: `  ${parser}.innerHTML = ${emitJavaScriptValue(`<script${is}></script>`, request)};`,
+            source: node.source,
+          });
           lines.push(`  const ${variable} = ${parser}.content.firstChild;`);
           if (node.customElementIs !== null) lines.push(`  ${variable}.removeAttribute('is');`);
         } else {
-          lines.push(`  const ${variable} = ${create};`);
+          lines.push({ code: `  const ${variable} = ${create};`, source: node.source });
         }
         emitAttributes(node, variable, attributes, request, lines);
         emitNativeRangeInitialization(node, variable, request, lines);
@@ -783,10 +811,16 @@ function emitTemplateNodeValue(
         break;
       }
       case 'text':
-        lines.push(`  const ${variable} = $document.createTextNode(${emitJavaScriptValue(node.text, request)});`);
+        lines.push({
+          code: `  const ${variable} = $document.createTextNode(${emitJavaScriptValue(node.text, request)});`,
+          source: node.source,
+        });
         break;
       case 'comment':
-        lines.push(`  const ${variable} = $document.createComment(${emitJavaScriptValue(node.text, request)});`);
+        lines.push({
+          code: `  const ${variable} = $document.createComment(${emitJavaScriptValue(node.text, request)});`,
+          source: node.source,
+        });
         break;
     }
     return variable;
@@ -803,7 +837,7 @@ function emitTemplateNodeValue(
     lines.push(`  $platformDocument.adoptNode(${carrierVariable}.content);`);
   }
   lines.push(`  return ${carrierVariable};`, '})()');
-  return lines.join('\n');
+  return joinTemplateCode(lines, '\n');
 }
 
 function escapeHtmlAttribute(value: string): string {
@@ -816,7 +850,7 @@ function emitAttributes(
   variable: string,
   attributes: ReadonlyMap<string, TemplateCompilerCompiledHandoffAttribute>,
   request: AotTemplateModuleEmissionRequest,
-  lines: string[],
+  lines: TemplateCode[],
 ): void {
   for (const attributeId of node.attributeIds) {
     const attribute = attributes.get(attributeId);
@@ -829,15 +863,13 @@ function emitAttributes(
     // setAttribute lowercases HTML names; a hook's setAttributeNS(null, ...) can intentionally preserve uppercase.
     const requiresExactNullNamespaceName = node.namespaceUri === htmlNamespace
       && attribute.prefix == null && !name.includes(':') && /[A-Z]/u.test(name);
-    if (attribute.namespaceUri == null && !requiresExactNullNamespaceName) {
-      lines.push(
-        `  ${variable}.setAttribute(${emitJavaScriptValue(name, request)}, ${emitJavaScriptValue(attribute.value, request)});`,
-      );
-    } else {
-      lines.push(
-        `  ${variable}.setAttributeNS(${emitJavaScriptValue(attribute.namespaceUri, request)}, ${emitJavaScriptValue(name, request)}, ${emitJavaScriptValue(attribute.value, request)});`,
-      );
-    }
+    const asset = request.assets?.values.get(attribute);
+    if (asset === null) continue;
+    const attributeValue = asset ?? emitJavaScriptValue(attribute.value, request);
+    const code = attribute.namespaceUri == null && !requiresExactNullNamespaceName
+      ? `  ${variable}.setAttribute(${emitJavaScriptValue(name, request)}, ${attributeValue});`
+      : `  ${variable}.setAttributeNS(${emitJavaScriptValue(attribute.namespaceUri, request)}, ${emitJavaScriptValue(name, request)}, ${attributeValue});`;
+    lines.push({ code, source: attribute.source });
   }
 }
 
@@ -845,7 +877,7 @@ function emitNativeRangeInitialization(
   node: TemplateCompilerCompiledHandoffElement,
   variable: string,
   request: AotTemplateModuleEmissionRequest,
-  lines: string[],
+  lines: TemplateCode[],
 ): void {
   const initialization = node.nativeRangeInitialization;
   if (initialization === null) return;

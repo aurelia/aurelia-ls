@@ -7,12 +7,12 @@ import {
   AotArtifactError,
   AotCompiledTemplateEmission,
   AotLocalDefinitionEmission,
-  createAotRawSourceMap,
   digestAotArtifact,
   type AotDefinitionDependencyPlan,
   type AotRawSourceMap,
   type AotTemplateModuleEmissionRequest,
 } from './template-module-emitter.js';
+import { emitTemplateModule, type TemplateCode } from './template-source-map.js';
 
 export interface AotCompilerPatchModuleArtifact {
   readonly sourcePath: string;
@@ -41,7 +41,7 @@ export class AotCompilerPatchModuleEmitter {
       byDefinitionId: new Map(generatedDefinitions.map((definition) => [definition.definitionId, []])),
     };
     const rootVariable = emission.variableFor(emission.root.definitionId);
-    const lines: string[] = [
+    const lines: TemplateCode[] = [
       ...emission.instructionImports,
       ...(!locals.hasLocals
         ? []
@@ -53,11 +53,12 @@ export class AotCompilerPatchModuleEmitter {
     ];
 
     for (const definition of [...generatedDefinitions].reverse()) {
-      lines.push(
-        `Object.assign(${emission.variableFor(definition.definitionId)}, ${emission.completeDefinitionValue(definition, generatedDependencies)});`,
-      );
+      lines.push([
+        `Object.assign(${emission.variableFor(definition.definitionId)}, `,
+        emission.completeDefinitionValue(definition, generatedDependencies), ');',
+      ]);
     }
-    lines.push(`Object.assign(${rootVariable}, ${emission.compilerPatchValue()});`);
+    lines.push([`Object.assign(${rootVariable}, `, emission.compilerPatchValue(), ');']);
     lines.push(...emission.definitionIdentityLines(rootVariable));
     if (locals.hasLocals) {
       lines.push(
@@ -80,8 +81,7 @@ export class AotCompilerPatchModuleEmitter {
       '',
     );
 
-    const code = lines.join('\n');
-    const map = createAotRawSourceMap(request, '?aurelia-aot-compiler-patch');
+    const { code, map } = emitTemplateModule(lines, request, '?aurelia-aot-compiler-patch');
     return {
       sourcePath: request.sourcePath,
       definitionName: request.handoff.resourceName,

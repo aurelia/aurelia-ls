@@ -1,3 +1,4 @@
+import type { TemplateCompilerTarget } from '../compiler-target.js';
 import type { InterpolationSuccess } from '../expression/parse-result-algebra.js';
 import { ExpressionParseResultKind, type ExpressionParseResult } from '../expression/parse-result-algebra.js';
 import type { SourceSpan } from '../expression/source-span.js';
@@ -8,10 +9,23 @@ import type {
 } from '../kernel/handles.js';
 import type { HtmlNodeReference } from './html-ir.js';
 import {
+  InterpolationInstruction,
   TextBindingInstruction,
 } from './instruction-ir.js';
+import { runtimeNodeName, type HtmlRuntimeNamespace } from './runtime-dom-name.js';
 
 const textInstructionStagingAuthority = {};
+
+/** Match the compiler's DOM nodeName test *after* resolving as-element. SVG title is not RCDATA. */
+export function targetsNativeTextContent(
+  target: TemplateCompilerTarget,
+  element: { readonly tagName: string; readonly namespace: HtmlRuntimeNamespace },
+  isCustomElement: boolean,
+): boolean {
+  if (target !== 'post-rc2-preview' || isCustomElement) return false;
+  const name = runtimeNodeName(element.tagName, element.namespace);
+  return name === 'TEXTAREA' || name === 'TITLE';
+}
 
 /** Exact caller-owned source range for one parser-owned interpolation hole. */
 export class TemplateCompilerTextHoleSourceRange {
@@ -71,10 +85,11 @@ export class TemplateCompilerTextInstructionHole {
   ) {}
 }
 
-/** Nominal complete multi-hole instruction staging for one reached text occurrence. */
-export class TemplateCompilerTextInstructionStaging {
+/** One reached interpolation: either one text-binding row per hole, or a single native element instruction. */
+export class TemplateCompilerTextInstructionStaging<
+  TInstruction extends TextBindingInstruction | InterpolationInstruction = TextBindingInstruction,
+> {
   readonly #authority: object;
-  readonly instructions: readonly TextBindingInstruction[];
 
   constructor(
     authority: object,
@@ -83,13 +98,22 @@ export class TemplateCompilerTextInstructionStaging {
     readonly node: HtmlNodeReference,
     readonly expressionProductHandle: ProductHandle,
     readonly parseResult: InterpolationSuccess,
+    readonly sources: readonly TemplateCompilerTextHoleSourceRange[],
     readonly holes: readonly TemplateCompilerTextInstructionHole[],
+    readonly instructions: readonly TInstruction[],
   ) {
-    if (authority !== textInstructionStagingAuthority || holes.length === 0) {
+    if (authority !== textInstructionStagingAuthority || sources.length !== parseResult.ast.expressions.length
+      || sources.length === 0 || (this.textContentInstruction == null
+        ? holes.length !== sources.length || instructions.length !== holes.length
+        : holes.length !== 0 || instructions.length !== 1)) {
       throw new Error('Text instruction staging requires module-owned non-empty interpolation-hole authority.');
     }
     this.#authority = authority;
-    this.instructions = holes.map((hole) => hole.instruction);
+  }
+
+  get textContentInstruction(): InterpolationInstruction | null {
+    const first = this.instructions[0];
+    return first instanceof InterpolationInstruction ? first : null;
   }
 
   isModuleConstructed(): boolean {
@@ -97,15 +121,40 @@ export class TemplateCompilerTextInstructionStaging {
   }
 }
 
+export type TemplateCompilerTextTargetStaging =
+  TemplateCompilerTextInstructionStaging<TextBindingInstruction | InterpolationInstruction>;
+
+export function createNativeTextContentInstruction(
+  allocation: { readonly productHandle: ProductHandle; readonly identityHandle: IdentityHandle },
+  element: HtmlNodeReference,
+  expression: ProductHandle,
+  sources: readonly TemplateCompilerTextHoleSourceRange[],
+): InterpolationInstruction {
+  return new InterpolationInstruction(
+    allocation.productHandle, allocation.identityHandle, element, null, 'textContent', [expression],
+    sources[0]!.carrierSourceAddressHandle, [], sources.map(source => source.sourceAddressHandle),
+  );
+}
+
 /**
- * Stage one text-binding instruction per completed interpolation hole.
+ * Stage native content once on the parent or one text-binding instruction per completed interpolation hole.
  *
  * Static, absent, companion, and invalid parser results deliberately allocate nothing. Their distinct downstream
  * postures remain owned by the caller rather than being compressed into an open instruction here.
  */
 export function stageTemplateCompilerTextInstructions(
   request: TemplateCompilerTextInstructionStagingRequest,
-): TemplateCompilerTextInstructionStaging | null {
+): TemplateCompilerTextInstructionStaging | null;
+// eslint-disable-next-line no-redeclare -- TypeScript overload: native targets have one interpolation, not text rows.
+export function stageTemplateCompilerTextInstructions(
+  request: TemplateCompilerTextInstructionStagingRequest,
+  nativeInstruction: InterpolationInstruction,
+): TemplateCompilerTextInstructionStaging<InterpolationInstruction> | null;
+// eslint-disable-next-line no-redeclare -- Single implementation for both target shapes.
+export function stageTemplateCompilerTextInstructions(
+  request: TemplateCompilerTextInstructionStagingRequest,
+  nativeInstruction?: InterpolationInstruction,
+): TemplateCompilerTextTargetStaging | null {
   if (request.parseResult.kind !== ExpressionParseResultKind.InterpolationSuccess) {
     return null;
   }
@@ -115,7 +164,7 @@ export function stageTemplateCompilerTextInstructions(
       `Text instruction staging '${request.siteKey}' has ${expressions.length} holes and ${request.sources.length} source ranges.`,
     );
   }
-  const holes = expressions.map((expression, expressionChainIndex) => {
+  for (const [expressionChainIndex, expression] of expressions.entries()) {
     const source = request.sources[expressionChainIndex]!;
     if (
       source.expressionChainIndex !== expressionChainIndex
@@ -125,6 +174,15 @@ export function stageTemplateCompilerTextInstructions(
         `Text instruction staging '${request.siteKey}' lost source authority for hole ${expressionChainIndex}.`,
       );
     }
+  }
+  if (nativeInstruction != null) {
+    return new TemplateCompilerTextInstructionStaging(
+      textInstructionStagingAuthority, request.siteKey, request.occurrenceKey, request.node,
+      request.expressionProductHandle, request.parseResult, request.sources, [], [nativeInstruction],
+    );
+  }
+  const holes = expressions.map((expression, expressionChainIndex) => {
+    const source = request.sources[expressionChainIndex]!;
     const instruction = request.authority.create(
       new TemplateCompilerTextInstructionAllocationRequest(
         request.siteKey,
@@ -166,7 +224,9 @@ export function stageTemplateCompilerTextInstructions(
     request.node,
     request.expressionProductHandle,
     request.parseResult,
+    request.sources,
     holes,
+    holes.map(hole => hole.instruction),
   );
 }
 

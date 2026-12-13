@@ -182,6 +182,35 @@ describe('AOT runtime configuration', () => {
     }
   });
 
+  it('drops unused lookups without making any unexpected runtime request succeed', async () => {
+    const emitter = new AotRuntimeConfigurationModuleEmitter();
+    const closed = emitter.emit(new AotRuntimeConfigurationPlan([], undefined, undefined, false));
+    const standalone = emitter.emit(new AotRuntimeConfigurationPlan());
+    expect(standalone.code).toContain(AOT_RUNTIME_SPREAD_PLAN_PROTOCOL);
+    expect(closed.moduleId).not.toBe(standalone.moduleId);
+    expect(closed.code).not.toContain(AOT_RUNTIME_SPREAD_PLAN_PROTOCOL);
+    expect(closed.code).not.toContain('$expressions');
+    const root = await mkdtemp(path.resolve(import.meta.dirname, '../.tmp-runtime-configuration-'));
+    try {
+      const file = path.join(root, 'closed.mjs');
+      await writeFile(file, closed.code, 'utf8');
+      const { AotConfiguration } = await import(pathToFileURL(file).href) as { AotConfiguration: AotRuntimeConfiguration };
+      const container = DI.createContainer();
+      AotConfiguration.register(container);
+      const parser = container.get(IExpressionParser);
+      expect(() => parser.parse('name', 'IsProperty')).toThrow('no precompiled IsProperty');
+      const compiler = container.get(ITemplateCompiler) as unknown as AotTemplateCompiler;
+      const slot = { template: null, needsCompile: true };
+      expect(compiler.compile(slot)).toBe(slot);
+      expect(slot.needsCompile).toBe(false);
+      expect(() => compiler.compile({ template: '<b/>' })).toThrow('refused runtime compilation');
+      expect(compiler.compileSpread({}, [], container, {})).toEqual([]);
+      expect(() => compiler.compileSpread({}, [{}], container, {})).toThrow('no precompiled spread plan');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('admits compiler-final definitions and closes the null-template AuSlot path', () => {
     const compiler = new AotTemplateCompiler();
     const compiled = { name: 'app', template: {}, needsCompile: false };
@@ -617,7 +646,7 @@ describe('AOT runtime configuration', () => {
       createHash('sha256').update(legacyCanonicalPlan).digest('hex')
     }`;
 
-    expect(AOT_RUNTIME_CONFIGURATION_PROTOCOL).toBe('aurelia-aot/runtime-configuration/v2');
+    expect(AOT_RUNTIME_CONFIGURATION_PROTOCOL).toBe('aurelia-aot/runtime-configuration/v3');
     expect(artifact.moduleId).not.toBe(legacyModuleId);
     expect(artifact.planDigest).not.toBe(`sha256:${legacyModuleId.slice(AOT_RUNTIME_CONFIGURATION_MODULE_PREFIX.length)}`);
   });

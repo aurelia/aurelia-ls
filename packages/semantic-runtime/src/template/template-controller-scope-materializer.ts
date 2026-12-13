@@ -1337,7 +1337,7 @@ export class TemplateControllerScopeMaterializer {
       syntheticController,
       projectionContext,
     );
-    frame.services.controllerFlow.finishFlowState(frame, instruction, childScope);
+    frame.services.controllerFlow.finishFlowState(frame, instruction, currentScope, childScope);
   }
 
   private attachSyntheticTemplateControllerScope(

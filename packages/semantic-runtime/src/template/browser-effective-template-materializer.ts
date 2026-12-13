@@ -798,7 +798,7 @@ export class BrowserEffectiveTemplateMaterializer {
       return null;
     }
     const authored = state.authored.node(derivation.authored);
-    return derivation.extent === 'identical'
+    return derivation.extent === 'identical' || derivation.association === 'decoded-range'
       ? authored?.sourceAddressHandle ?? null
       : authored instanceof HtmlElement
         ? authored.tagNameAddressHandle
@@ -959,7 +959,7 @@ export class BrowserEffectiveTemplateMaterializer {
   private authoredNodeTerm(
     state: BrowserEffectiveTemplateState,
     reference: AuthoredNodeDraftReference,
-    association: 'opening-token' | 'exact-range' = 'exact-range',
+    association: BrowserTemplateCorrespondenceDraft['nodeDerivations'][number]['association'] = 'exact-range',
   ): TemplateStructureDerivationTerm {
     const node = state.authored.node(reference);
     if (node == null) throw new Error(`Authored node ${reference.occurrenceKey} has no retained product binding.`);

@@ -868,7 +868,6 @@ export class CheckerExpressionTypeEvaluator {
       expression.name.name,
       expression.ancestor,
       `${context.projectionLocalKey()}:callee:${expression.name.name}`,
-      false,
     );
   }
 

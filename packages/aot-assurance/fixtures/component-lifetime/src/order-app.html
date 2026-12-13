@@ -1,0 +1,14 @@
+<template>
+  <label>Order <input id="message" value.bind="message"></label>
+  <button id="refresh" click.trigger="refresh()">Refresh summary</button>
+  <button id="toggle" click.trigger="visible = !visible">Toggle editor</button>
+  <output id="selection">${selection}</output>
+  <output id="local">${message | sanitize}</output>
+  <template if.bind="visible">
+    <section as-element="order-card" class="host" style="padding: 4px"
+      component.ref="card" controller.ref="controller"
+      label.bind="message" tone.bind="tone" on-pick.bind="value => pick(tone, value)">
+    </section>
+    <au-compose component="order-summary" summary.bind="message | sanitize & oneTime & signal:'refresh'"></au-compose>
+  </template>
+</template>

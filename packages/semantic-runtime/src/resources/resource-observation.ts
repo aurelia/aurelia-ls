@@ -40,5 +40,7 @@ export class ResourceRecognitionObservation {
     readonly openSeams: readonly ResourceRecognitionOpen[] = [],
     /** Additional direct witnesses needed to derive this resource observation. */
     readonly supportingEvidenceHandles: readonly EvidenceHandle[] = [],
+    /** External name inputs, distinct from an editable name at the use site. */
+    readonly nameInputNodes: readonly ts.Node[] = [],
   ) {}
 }

@@ -1,3 +1,4 @@
+import type { TemplateCompilerTarget } from '../compiler-target.js';
 import {
   computationCommitCurrentnessError,
   ComputationCommitState,
@@ -49,6 +50,7 @@ import {
 
 /** Stable framework catalogs borrowed by app and authoring computations. */
 export interface FrameworkSupportCatalogs {
+  readonly compilerTarget: TemplateCompilerTarget;
   materializeSyntaxCatalogs(inputs: readonly BuiltInSyntaxCatalogInput[]): BuiltInSyntaxCatalogEmission;
   materializeResourceCatalogs(inputs: readonly BuiltInResourceCatalogInput[]): BuiltInResourceCatalogEmission;
   materializeRendererCatalogs(inputs: readonly BuiltInRuntimeRendererCatalogInput[]): BuiltInRuntimeRendererCatalogEmission;
@@ -72,6 +74,20 @@ class FrameworkSupportCatalogEntry<TEmission> {
  * The logical catalog keys identify this analyzer corpus; installed-package profile selection is a separate concern.
  */
 export class FrameworkSupportAuthority implements SemanticRuntimeSupport {
+  private selectedCompilerTarget: TemplateCompilerTarget | undefined;
+
+  /** A preview uses its own runtime incarnation. Never retarget warm app or compilation generations. */
+  selectCompilerPreview(target: 'post-rc2-preview'): void {
+    if (target !== 'post-rc2-preview' || this.selectedCompilerTarget !== undefined) {
+      throw new Error('Select the supported compiler preview once, before opening a semantic app.');
+    }
+    this.selectedCompilerTarget = target;
+  }
+
+  get compilerTarget(): TemplateCompilerTarget {
+    return this.selectedCompilerTarget ??= 'rc2';
+  }
+
   private readonly syntaxByKey = new Map<string, FrameworkSupportCatalogEntry<BuiltInSyntaxCatalogEmission>>();
   private readonly resourcesByKey = new Map<string, FrameworkSupportCatalogEntry<BuiltInResourceCatalogEmission>>();
   private readonly renderersByKey = new Map<string, FrameworkSupportCatalogEntry<BuiltInRuntimeRendererCatalogEmission>>();

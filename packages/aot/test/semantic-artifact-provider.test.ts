@@ -29,7 +29,7 @@ import {
 } from '../src/index.js';
 import {
   collapseEquivalentAotResourcePlans,
-  collectAotRuntimeExpressions,
+  collectAotRuntimeLookups,
   frameworkLinkSessionAdmission,
   runtimeCompilerReplacementRefusal,
   runtimeSpreadClosureRefusal,
@@ -75,6 +75,24 @@ afterEach(async () => {
 });
 
 describe('semantic AOT artifact provider', () => {
+  it('distinguishes preview variants and declines even a valid RC.2 rewrite without losing AOT', async () => {
+    const request = {
+      root: fixtureRoot, mode: 'production', environmentName: 'client', sourcemap: true,
+      runtimeConfiguration: 'require-replaceable',
+    } as const;
+    const current = await new SemanticAotArtifactProvider().openBuild(request);
+    const preview = await new SemanticAotArtifactProvider().openBuild({ ...request, compilerTarget: 'post-rc2-preview' });
+    const before = await current.artifactFor({ sourcePath: templatePath });
+    const after = await preview.artifactFor({ sourcePath: templatePath });
+    expect(after.resource!.compilerVariantKey).not.toBe(before.resource!.compilerVariantKey);
+    const link = await exactFrameworkLinkRequest();
+    expect((await current.prepareFrameworkLinks(link)).disposition).toBe('applied');
+    expect(await preview.prepareFrameworkLinks(link)).toMatchObject({
+      disposition: 'c0-fallback', reason: { summary: expect.stringContaining('framework-link-compiler-target-unsupported') },
+    });
+    expect(preview.evidence().compilation.fallbackScope).toBe('none');
+    expect(preview.evidence().artifacts).toHaveLength(1);
+  }, 30_000);
   it('raises composition inquiry only for an admitted built-in use before compiler replacement', async () => {
     const compositionSession = await new SemanticAotArtifactProvider().openBuild({
       root: path.resolve(repositoryRoot, 'packages/semantic-runtime/fixtures/pressure/content-projection-topology'),
@@ -153,6 +171,118 @@ describe('semantic AOT artifact provider', () => {
     await expect(session.artifactFor({ sourcePath: path.resolve(fixtureRoot, 'src/missing.html') }))
       .rejects.toMatchObject({ code: 'AOT_ARTIFACT_INVALID_HANDOFF' });
   }, 15_000);
+
+  it('detaches one admitted revision for convention, paired bridge, patch and inline emission in either order', async () => {
+    const root = await makeTemporaryDirectory('snapshot-');
+    temporaryDirectories.push(root);
+    const src = (file: string) => path.join(root, 'src', file);
+    const completePath = src('my-app.html');
+    const pairedPath = src('paired.html');
+    const inlinePath = src('inline.ts');
+    const complete = '<p stamp>${message}</p><paired-view></paired-view><inline-view></inline-view>';
+    const stamp = "import { customAttribute } from 'aurelia'; @customAttribute('stamp') export class Marker {}";
+    const paired = '<main>${message}</main>';
+    const pairedRequest = {
+      sourcePath: src('paired.ts'),
+      code: [
+        "import { customElement } from 'aurelia';",
+        "import template from './paired.html';",
+        "@customElement({ name: 'paired-view', template })",
+        "export class Paired { message = 'old'; revised = 'new'; }",
+      ].join('\n'),
+    };
+    const inline = [
+      "import { customElement } from 'aurelia';",
+      "const template = '<div>${message}</div>';",
+      "@customElement({ name: 'inline-view', template })",
+      "export class Inline { message = 'old'; revised = 'new'; }",
+    ].join('\n');
+    const revise = (text: string) => text.replace('${message}', '${revised}');
+    await mkdir(src(''));
+    await Promise.all([
+      writeFile(path.join(root, 'package.json'), JSON.stringify({ type: 'module', dependencies: { aurelia: '2.0.0-rc.2' } })),
+      writeFile(path.join(root, 'tsconfig.json'), JSON.stringify({
+        compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', skipLibCheck: true },
+        include: ['src'],
+      })),
+      writeFile(src('main.ts'), [
+        "import Aurelia from 'aurelia';",
+        "import { MyApp } from './my-app';",
+        "import { Paired } from './paired';",
+        "import { Inline } from './inline';",
+        "import { Marker } from './stamp';",
+        'Aurelia.register(Paired, Inline, Marker).app(MyApp).start();',
+      ].join('\n')),
+      writeFile(src('stamp.ts'), stamp),
+      writeFile(src('unrelated.ts'), stamp.replaceAll('stamp', 'unrelated')),
+      writeFile(src('my-app.ts'), "export class MyApp { message = 'old'; revised = 'new'; }"),
+      writeFile(completePath, complete),
+      writeFile(pairedRequest.sourcePath, pairedRequest.code),
+      writeFile(pairedPath, paired),
+      writeFile(inlinePath, inline),
+    ]);
+    const snapshots = new SemanticAotArtifactProvider();
+    const open = () => snapshots.openBuild({
+      root, mode: 'production', environmentName: 'client', sourcemap: true,
+      conventionTransformAdmission: {
+        providerModuleSpecifier: '@aurelia-ls/aot-vite', patternResolutionBase: root,
+        include: ['src/**/*.{ts,js,html}'], exclude: [],
+      },
+    });
+    const consume = async (build: SemanticAotBuildSession, code: string) => {
+      const definition = await build.artifactFor({ sourcePath: completePath });
+      const bridge = await build.artifactFor({ sourcePath: pairedPath });
+      const carrier = await build.transformSource(pairedRequest);
+      const owner = await build.transformSource({ sourcePath: inlinePath, code });
+      const patch = await build.virtualModuleFor({ specifier: carrier!.resources[0]!.payloadSpecifier });
+      const local = await build.virtualModuleFor({ specifier: owner!.resources[0]!.payloadSpecifier });
+      if (patch == null || local == null) throw new Error('Missing compiler payload.');
+      expect(bridge.payload?.payloadDigest).toBe(patch.digest);
+      expect(bridge.map.sourcesContent).toEqual(patch.map?.sourcesContent);
+      return { definition, bridge, patch, local };
+    };
+
+    const control = await consume(await open(), inline);
+    const htmlFirst = await open();
+    const sourceFirst = await open();
+    // Neither class owns a template. Only the registered resource participates in the lookup table.
+    const stampPath = src('stamp.ts');
+    await expect(sourceFirst.transformSource({ sourcePath: stampPath, code: stamp })).resolves.toBeNull();
+    await expect(sourceFirst.transformSource({ sourcePath: stampPath, code: stamp.replace('stamp', 'stomp') }))
+      .rejects.toMatchObject({ code: 'AOT_SOURCE_STALE', sourcePath: stampPath });
+    await expect(sourceFirst.transformSource({ sourcePath: src('unrelated.ts'), code: stamp })).resolves.toBeNull();
+    await sourceFirst.transformSource(pairedRequest);
+    await Promise.all([
+      writeFile(completePath, revise(complete)),
+      writeFile(pairedPath, revise(paired)),
+      writeFile(inlinePath, revise(inline)),
+    ]);
+    // Same-width edit outside the original decorator and class slices.
+    await expect(htmlFirst.transformSource({ sourcePath: inlinePath, code: revise(inline) }))
+      .rejects.toMatchObject({ code: 'AOT_SOURCE_STALE', sourcePath: inlinePath });
+    expect(await consume(htmlFirst, inline)).toEqual(control);
+    // Loaders can normalize a returned map. One consumer must not change another load or the recorded evidence.
+    const first = await consume(htmlFirst, inline);
+    for (const artifact of Object.values(first)) artifact.map!.sourcesContent[0] = 'mutated by caller';
+    const receipt = htmlFirst.evidence();
+    receipt.artifacts[0]!.map.sources[0] = 'also mutated';
+    expect(await consume(htmlFirst, inline)).toEqual(control);
+    expect(htmlFirst.evidence().artifacts[0]!.map.sources[0]).not.toBe('also mutated');
+    expect(await consume(sourceFirst, inline)).toEqual(control);
+    const changed = await consume(await open(), revise(inline));
+    for (const kind of ['definition', 'patch', 'local'] as const) {
+      expect(control[kind].code).toContain('"message"');
+      expect(changed[kind].code).toContain('"revised"');
+      expect(changed[kind].digest).not.toBe(control[kind].digest);
+      expect(changed[kind].map?.sourcesContent).toEqual(control[kind].map?.sourcesContent.map(revise));
+    }
+    expect(changed.bridge.digest).not.toBe(control.bridge.digest);
+    await writeFile(completePath, complete);
+    const repaired = await consume(await open(), revise(inline));
+    expect(repaired.definition.digest).toBe(control.definition.digest);
+    expect(repaired.patch.digest).toBe(changed.patch.digest);
+    expect(repaired.local.digest).toBe(changed.local.digest);
+  }, 60_000);
 
   it('preserves the entire application and unmodeled template demand only in compatible mode', async () => {
     const root = path.resolve(repositoryRoot, 'packages/aot-assurance/fixtures/compatible-hooks');
@@ -320,7 +450,8 @@ describe('semantic AOT artifact provider', () => {
     const configuration = await stateFormSession.virtualModuleFor({
       specifier: configurationEvidence[0]!.moduleSpecifier,
     });
-    expect(configuration?.code).toContain('const $expressions = []');
+    expect(configurationEvidence[0]).toMatchObject({ expressionCount: 0, spreadLookup: true });
+    expect(configuration?.code).not.toContain('const $expressions');
     expect(configuration?.code).not.toContain('request.customerName');
     expect(configuration?.code).not.toContain('request.email');
     expect(await stateFormSession.prepareFrameworkLinks(await exactFrameworkLinkRequest()))
@@ -350,6 +481,7 @@ describe('semantic AOT artifact provider', () => {
   );
 
   it('preserves nonexact static spread handoffs but refuses generated compiler profiles', () => {
+    const inputs = { root: fixtureRoot, host: { readFile: () => 'first\n  attribute' } };
     const handoff = {
       resourceName: 'state-backed-form',
       spreadClosure: {
@@ -358,15 +490,16 @@ describe('semantic AOT artifact provider', () => {
           reasonKind: 'spread-compilation-open',
           summary: 'Open binding command.',
           stableKeys: ['open-command'],
+          source: { path: templatePath, start: 8, end: 17 },
         }],
       },
     } as unknown as TemplateCompilerCompiledHandoffValue;
 
-    expect(runtimeSpreadClosureRefusal('preserve', [handoff])).toBeNull();
+    expect(runtimeSpreadClosureRefusal('preserve', [handoff], inputs)).toBeNull();
     for (const mode of ['replace-explicit', 'require-replaceable'] as const) {
-      expect(runtimeSpreadClosureRefusal(mode, [handoff])).toEqual({
+      expect(runtimeSpreadClosureRefusal(mode, [handoff], inputs)).toEqual({
         reasonKind: 'runtime-spread-closure-nonexact',
-        summary: 'Generated AotTemplateCompiler requires exact runtime spread closure; state-backed-form: open (spread-compilation-open [open-command]).',
+        summary: `Generated AotTemplateCompiler requires exact runtime spread closure; state-backed-form: open (${templatePath}:2:2: Open binding command. [spread-compilation-open]).`,
       });
     }
   });
@@ -530,12 +663,18 @@ describe('semantic AOT artifact provider', () => {
       ...expression,
       value: { $kind: 'AccessScope' as const, name: 'otherValues', ancestor: 0 },
     };
+    const direct = {
+      ...spreadExpressionHandoff(expression),
+      definitions: [],
+      spreadClosure: { state: 'exact', reasons: [], directExpressions: [equal] },
+    } as const;
 
-    expect(collectAotRuntimeExpressions(fixtureRoot, [
+    expect(collectAotRuntimeLookups(fixtureRoot, [
       spreadExpressionHandoff(expression),
-      spreadExpressionHandoff(equal),
-    ])).toEqual([expression]);
-    expect(() => collectAotRuntimeExpressions(fixtureRoot, [
+      direct,
+    ])).toEqual({ expressions: [expression], spreadLookup: true });
+    expect(collectAotRuntimeLookups(fixtureRoot, [direct])).toEqual({ expressions: [expression], spreadLookup: false });
+    expect(() => collectAotRuntimeLookups(fixtureRoot, [
       spreadExpressionHandoff(expression),
       spreadExpressionHandoff(conflict),
     ])).toThrow(expect.objectContaining({
@@ -563,12 +702,12 @@ describe('semantic AOT artifact provider', () => {
       type: TemplateCompilerFrameworkInstructionType.SpreadElementProp,
       instruction: dynamic,
     }]);
-    expect(collectAotRuntimeExpressions(fixtureRoot, [input, input])).toEqual([
+    expect(collectAotRuntimeLookups(fixtureRoot, [input, input]).expressions).toEqual([
       { expressionType: 'Interpolation', source: '${key}', value: interpolation },
       { expressionType: 'Interpolation', source: 'greeting', value: undefined },
       residual,
     ]);
-    expect(() => collectAotRuntimeExpressions(fixtureRoot, [input, spreadExpressionHandoff(residual, [{
+    expect(() => collectAotRuntimeLookups(fixtureRoot, [input, spreadExpressionHandoff(residual, [{
       ...literal, from: { value: 'greeting', interpolation },
     }])])).toThrow(/runtime parser demands disagree/);
   });
@@ -674,7 +813,7 @@ describe('semantic AOT artifact provider', () => {
       ].join('\n'), 'utf8'),
     ]);
     const nominatedProvider = new SemanticAotArtifactProvider();
-    const nominatedSession = await nominatedProvider.openBuild({
+    const request = {
       root,
       mode: 'production',
       environmentName: 'client',
@@ -688,7 +827,8 @@ describe('semantic AOT artifact provider', () => {
           { kind: 'primitive', value: 10 },
         ],
       },
-    });
+    } as const;
+    const nominatedSession = await nominatedProvider.openBuild(request);
     const code = await readFile(sourcePath, 'utf8');
     const transformed = await nominatedSession.transformSource({ sourcePath, code });
 
@@ -730,7 +870,17 @@ describe('semantic AOT artifact provider', () => {
         coerceNullish: false,
       }],
     });
-  }, 20_000);
+    await writeFile(path.join(sourceRoot, 'other.js'), [
+      "import { Aurelia, CustomElement, StandardConfiguration } from '@aurelia/runtime-html';",
+      "const Other = CustomElement.define({ name: 'other-app', template: '<p>Other</p>' }, class {});",
+      'new Aurelia().register(StandardConfiguration).app({ component: Other, host: document.body }).start();',
+    ].join('\n'));
+    await expect(nominatedProvider.openBuild(request)).rejects.toMatchObject({
+      code: 'SEMANTIC_RUNTIME_APP_ENTRYPOINT_SELECTION_REQUIRED',
+      entrypointEvidenceKind: 'evaluated-closed',
+      entrypointClusterCount: 2,
+    });
+  }, 30_000);
 
   it('emits a customized configuration for a configuration-only source module', async () => {
     const root = await makeTemporaryDirectory('configuration-only-');
@@ -1018,6 +1168,7 @@ function spreadExpressionHandoff(
   instructions: readonly TemplateCompilerCompiledHandoffInstructionValue[] = [],
 ): TemplateCompilerCompiledHandoffValue {
   return {
+    spreadClosure: { state: 'exact', reasons: [], directExpressions: [] },
     definitions: [{
       rows: [[{
         value: {

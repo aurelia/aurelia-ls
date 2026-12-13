@@ -114,6 +114,7 @@ export class RuntimeCompositionSpreadCompiler {
       state,
       origin: { kind: 'composition-host', contextProductHandle: context.productHandle,
         contextIdentityHandle: context.identityHandle, host,
+        compilerWorldProductHandle: world.world.productHandle, resourceScope: world.resourceScope,
         retainedCaptureSyntaxProductHandles: retained.map(syntax => syntax.productHandle) },
       requestorDefinitionProductHandle: controller.definitionProductHandle,
       requestorDefinitionIdentityHandle: requestor?.identityHandle ?? null,

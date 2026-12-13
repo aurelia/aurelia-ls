@@ -224,13 +224,17 @@ export class MyApp {}
       .toBe(false);
     const trees = JSON.stringify(definitions.map(definition => definition.tree));
     const nodes = definitions.flatMap(definition => definition.tree.nodes);
-    // Nodes retain structural product addresses, not fabricated authored source spans.
-    expect(nodes.find(node => node.nodeKind === 'element' && node.tagName === 'section')?.source)
-      .toMatchObject({ kind: 'unexpanded-address' });
-    expect(nodes.find(node => node.nodeKind === 'text' && node.text === 'static text')?.source)
-      .toMatchObject({ kind: 'unexpanded-address' });
-    expect(nodes.find(node => node.nodeKind === 'comment' && node.text === 'hook-comment')?.source)
-      .toMatchObject({ kind: 'unexpanded-address' });
+    // v10 separates structural node identity from exact authored origin. Never publish a cursor's
+    // unexpanded address as a source, nor erase the authored host along with its generated children.
+    expect(nodes.find(node => node.nodeKind === 'element' && node.tagName === 'node-maker')?.source)
+      .toMatchObject({ kind: 'source-span-address', path: 'src/my-app.ts' });
+    const section = nodes.find(node => node.nodeKind === 'element' && node.tagName === 'section');
+    const text = nodes.find(node => node.nodeKind === 'text' && node.text === 'static text');
+    const comment = nodes.find(node => node.nodeKind === 'comment' && node.text === 'hook-comment');
+    for (const generated of [section, text, comment]) {
+      expect(generated).toMatchObject({ nodeId: expect.any(String), source: null });
+    }
+    expect(section).toMatchObject({ children: expect.arrayContaining([text!.nodeId, comment!.nodeId]) });
     expect(trees).toContain('static text');
     expect(trees).toContain('hook-comment');
     expect(trees).not.toContain('discarded outlet child');
@@ -284,8 +288,8 @@ export class MyApp {}
     expect(markupNodes.filter(node => node.nodeKind === 'element' && node.tagName === 'tbody')).toHaveLength(1);
     expect(markupNodes.find(node => node.nodeKind === 'element' && node.tagName === 'script'))
       .toMatchObject({ parserInertScript: true });
-    expect(markupNodes.find(node => node.nodeKind === 'comment' && node.text === 'parsed-comment')?.source)
-      .toMatchObject({ kind: 'unexpanded-address' });
+    expect(markupNodes.find(node => node.nodeKind === 'comment' && node.text === 'parsed-comment'))
+      .toMatchObject({ nodeId: expect.any(String), source: null });
     const markupAttributes = markupDefinitions.flatMap(definition => definition.tree.attributes);
     expect(markupAttributes.find(attribute => attribute.name === 'data-parsed')).toMatchObject({ value: '&', source: null });
     expect(markupAttributes.find(attribute => attribute.name === 'data-form-context')).toMatchObject({ value: 'suppressed', source: null });

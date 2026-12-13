@@ -606,8 +606,13 @@ export class TemplateCompilerDomHost {
       if (selector == null) return staticInvocationValue(this.unsupported(member, frame.node, frame.moduleKey, host, 'runtime-dependent-input'));
       const adapter = this.execution.domServices;
       if (adapter == null) return staticInvocationValue(this.unsupported(member, frame.node, frame.moduleKey, host, 'dom-selectors-unavailable'));
-      const result = adapter.query(occurrence, selector, attribute => attribute.owner != null && this.ownedNodes.has(attribute.owner)
-        ? this.execution.readAttributeValue(this.attempt, attribute) : attribute.value);
+      const result = adapter.query(occurrence, selector, attribute => {
+        if (attribute.owner != null && this.ownedNodes.has(attribute.owner)) {
+          return this.execution.readAttributeValue(this.attempt, attribute);
+        }
+        this.execution.observeHookAttribute(attribute);
+        return attribute.value;
+      });
       if (result.kind !== 'complete') return result.kind === 'syntax-error' ? domThrow('SyntaxError', result.summary)
         : staticInvocationValue(this.unsupported(member, frame.node, frame.moduleKey, host, 'dom-selector-profile', result.summary));
       // Each call returns a fresh static NodeList, unlike getElementsBy* and childNodes live collections.
@@ -923,6 +928,9 @@ export class TemplateCompilerDomHost {
     frame: StaticInvocationFrame,
     host: StaticIntrinsicEvaluationHost,
   ): StaticInvocationDispatch | null {
+    if (member === 'getAttributeNames' || member === 'hasAttributes') {
+      for (const attribute of element.readAttributes()) this.execution.observeHookAttribute(attribute);
+    }
     if (member === 'hasAttributes') return staticInvocationValue(new EvaluationBooleanValue(element.readAttributes().length > 0));
     if (member === 'getAttributeNames') {
       const names = stringArray(element.readAttributes().map(attributeName));
@@ -952,6 +960,7 @@ export class TemplateCompilerDomHost {
         return staticInvocationValue(this.setAttributeDescriptor(element, descriptor, value, member, frame.node, frame.moduleKey, host));
       }
       const attribute = this.namespacedAttribute(element, namespaceUri, nameValue);
+      if (attribute != null && member === 'hasAttributeNS') this.execution.observeHookAttribute(attribute);
       if (member === 'getAttributeNS') return staticInvocationValue(attribute == null ? new EvaluationNullValue()
         : new EvaluationStringValue(this.execution.readAttributeValue(this.attempt, attribute)));
       if (member === 'hasAttributeNS') return staticInvocationValue(new EvaluationBooleanValue(attribute != null));
@@ -972,6 +981,9 @@ export class TemplateCompilerDomHost {
     }
     const name = element.namespace === HtmlNamespaceKind.Html ? asciiLower(nameValue) : nameValue;
     const attribute = this.attribute(element, name);
+    if (attribute != null && (member === 'hasAttribute' || member === 'toggleAttribute')) {
+      this.execution.observeHookAttribute(attribute);
+    }
     if (member === 'getAttribute') return staticInvocationValue(attribute == null ? new EvaluationNullValue()
       : new EvaluationStringValue(this.execution.readAttributeValue(this.attempt, attribute)));
     if (member === 'hasAttribute') return staticInvocationValue(new EvaluationBooleanValue(attribute != null));

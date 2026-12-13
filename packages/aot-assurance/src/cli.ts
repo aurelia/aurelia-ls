@@ -1,6 +1,6 @@
 import { format, parse } from 'node:path';
 
-import type { AssuranceScenario, EmissionFalsifier } from './contract.js';
+import { assuranceScenarios, type AssuranceScenario, type EmissionFalsifier } from './contract.js';
 import { runAssurance } from './run.js';
 
 interface CliOptions {
@@ -17,7 +17,7 @@ const adapterSpecifier = options.adapterSpecifier
   ?? process.env.AOT_ASSURANCE_ADAPTER
   ?? new URL('./aot-adapter.js', import.meta.url).href;
 const scenarios: readonly AssuranceScenario[] = options.scenario === 'all'
-  ? ['g0', 'hello-world', 'local-templates', 'built-in-controllers', 'browser-recovery', 'explicit-shadow', 'compiler-hooks', 'strict-compiler-hooks', 'ordinary-hooks', 'compatible-hooks', 'content-attributes', 'content-moves', 'routed-storefront', 'state-backed-form', 'state-store-list', 'localized-form', 'ce-composition', 'projects-and-milestones']
+  ? assuranceScenarios
   : [options.scenario];
 if (options.falsifier != null && scenarios.some((scenario) => scenario !== 'g0')) {
   throw new Error('Emission falsifiers are G0-only controls; select --scenario g0.');
@@ -59,30 +59,11 @@ function readOptions(args: readonly string[]): CliOptions {
         break;
       case '--scenario': {
         const value = requireValue(args, ++index, argument);
-        if (
-          value !== 'g0'
-          && value !== 'hello-world'
-          && value !== 'local-templates'
-          && value !== 'built-in-controllers'
-          && value !== 'browser-recovery'
-          && value !== 'explicit-shadow'
-          && value !== 'compiler-hooks'
-          && value !== 'strict-compiler-hooks'
-          && value !== 'ordinary-hooks'
-          && value !== 'compatible-hooks'
-          && value !== 'content-attributes'
-          && value !== 'content-moves'
-          && value !== 'routed-storefront'
-          && value !== 'state-backed-form'
-          && value !== 'state-store-list'
-          && value !== 'localized-form'
-          && value !== 'ce-composition'
-          && value !== 'projects-and-milestones'
-          && value !== 'all'
-        ) {
+        const scenario = value === 'all' ? value : assuranceScenarios.find(name => name === value);
+        if (scenario === undefined) {
           throw new Error(`Unknown assurance scenario ${value}`);
         }
-        options.scenario = value;
+        options.scenario = scenario;
         break;
       }
       case '--falsifier': {

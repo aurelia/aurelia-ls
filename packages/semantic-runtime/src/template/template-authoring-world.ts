@@ -122,6 +122,10 @@ export class TemplateAuthoringCompilerWorldMaterializer {
       [],
       null,
       authoringResourceLookups(visibleResources),
+      [],
+      undefined,
+      undefined,
+      this.support.compilerTarget,
     ));
   }
 

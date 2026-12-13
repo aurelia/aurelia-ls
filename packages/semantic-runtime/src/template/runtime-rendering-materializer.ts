@@ -776,10 +776,7 @@ export class RuntimeRenderingMaterializer {
       const sourceController = sourceControllerProductHandle == null
         ? null
         : state.readController(sourceControllerProductHandle);
-      const resource = state.input.projectContext.readResourceForDefinition(
-        context.requestorDefinitionProductHandle,
-      );
-      if (sourceController == null || resource == null) {
+      if (sourceController == null || sourceController.container.identityHandle !== context.resourceScope.container.identityHandle) {
         throw new Error(
           `Runtime-created instruction '${context.instructionProductHandle}' lost its compiler or hydration context.`,
         );
@@ -788,7 +785,7 @@ export class RuntimeRenderingMaterializer {
         context.instructionProductHandle,
         new RuntimeBindingInstructionEnvironment(
           sourceController,
-          resource.compilerWorld.resourceScope,
+          context.resourceScope,
         ),
       );
     }

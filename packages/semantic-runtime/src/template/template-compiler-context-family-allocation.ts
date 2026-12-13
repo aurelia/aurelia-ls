@@ -394,6 +394,7 @@ export function prepareTemplateCompilerContextFamilyAllocation(
             row.draft.props,
             row.draft.sourceAddressHandle,
             new FamilyTemplateControllerChildFundingPlan(registry, row),
+            row.draft.link,
           ),
         ]);
         fundedInstructions.push(funding.edges[0]!);

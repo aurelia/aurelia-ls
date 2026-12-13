@@ -119,6 +119,8 @@ export type ConventionTransformSourcePattern = string | RegExp;
 /** Exact convention-transform reach declared by an active build provider for one app-analysis invocation. */
 export interface ResourceConventionTransformAdmissionInput {
   readonly providerModuleSpecifier: string;
+  /** When true, the active conventions plugin only transforms directly exported classes. */
+  readonly exportedClassesOnly?: boolean;
   /** Absolute or relative base used by the provider when resolving string filter patterns. */
   readonly patternResolutionBase: string;
   readonly include: readonly ConventionTransformSourcePattern[];
@@ -134,12 +136,14 @@ export class NormalizedResourceConventionTransformAdmission {
     readonly patternResolutionBase: string,
     readonly include: readonly ConventionTransformSourcePattern[],
     readonly exclude: readonly ConventionTransformSourcePattern[],
+    readonly exportedClassesOnly = false,
   ) {
     this.identityKey = JSON.stringify([
       providerModuleSpecifier,
       patternResolutionBase,
       include.map(conventionTransformSourcePatternIdentity),
       exclude.map(conventionTransformSourcePatternIdentity),
+      exportedClassesOnly,
     ]);
   }
 }
@@ -161,6 +165,7 @@ export function normalizeResourceConventionTransformAdmissions(
       path.normalize(path.resolve(patternResolutionBase)),
       normalizeConventionTransformSourcePatterns(input.include, index, 'include'),
       normalizeConventionTransformSourcePatterns(input.exclude, index, 'exclude'),
+      input.exportedClassesOnly,
     );
   });
   return [...new Map(normalized.map((admission) => [admission.identityKey, admission])).values()];
@@ -178,6 +183,7 @@ export class ResourceConventionTransformAdmission {
     private readonly projectRootDir: string,
     private readonly filter: (sourcePath: string) => boolean,
     private readonly requirePairedTemplateTransform = false,
+    readonly exportedClassesOnly = false,
   ) {}
 
   admits(source: SourceFileAdmission, pairedTemplate?: SourceFileAdmission): boolean {
@@ -193,6 +199,10 @@ export class ResourceConventionTransformAdmissionIndex {
     private readonly configuredGroups: readonly (readonly ResourceConventionTransformAdmission[])[],
     private readonly invocation: readonly ResourceConventionTransformAdmission[],
   ) {}
+
+  exportedClassesOnly(source: SourceFileAdmission): boolean {
+    return this.invocation.some(admission => admission.exportedClassesOnly && admission.admits(source));
+  }
 
   evidenceHandlesForSource(source: SourceFileAdmission, pairedTemplate?: SourceFileAdmission): readonly EvidenceHandle[] {
     const evidence = (admissions: readonly ResourceConventionTransformAdmission[]) => admissions
@@ -682,6 +692,8 @@ function providerConventionTransformEmission(
       [evidenceHandle],
       project.rootDir,
       createFilter(input.include, input.exclude, { resolve: input.patternResolutionBase }),
+      false,
+      input.exportedClassesOnly,
     ),
   );
 }

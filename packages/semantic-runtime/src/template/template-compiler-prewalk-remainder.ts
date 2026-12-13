@@ -1,4 +1,4 @@
-import type { ProductHandle } from '../kernel/handles.js';
+import type { AddressHandle, ProductHandle } from '../kernel/handles.js';
 import {
   type AuthoredAttributeDropDerivationDraft,
   type AuthoredNodeDropDerivationDraft,
@@ -201,6 +201,11 @@ export class TemplateCompilerPreWalkRemainderAuthority {
 
   originRouteForBrowserProduct(productHandle: ProductHandle): TemplateCompilerBrowserOriginRoute | null {
     return this.originIndex?.routeForBrowserProduct(productHandle) ?? null;
+  }
+
+  /** An affected authored site for explanation, never authority to lower a non-singular browser node. */
+  blockedTextForBrowserProduct(productHandle: ProductHandle) {
+    return this.correspondenceIndex?.blockedTextForBrowserProduct(productHandle) ?? null;
   }
 
   private captureReceipts(): void {
@@ -478,7 +483,10 @@ class PreWalkCompilerInputDispositionIndex {
 class PreWalkCorrespondenceDispositionIndex {
   private readonly partitionsByAuthoredProduct = new Map<ProductHandle, CorrespondenceUnresolvedPartitionDraft[]>();
   private readonly dropsByAuthoredProduct = new Map<ProductHandle, TemplateCompilerTypedAuthoredDrop>();
-  private readonly openBrowserProducts = new Set<ProductHandle>();
+  private readonly openBrowserProducts = new Map<ProductHandle, {
+    readonly summary: string;
+    readonly sourceAddressHandle: AddressHandle | null;
+  } | null>();
   private unresolvedAuthoredJoin = false;
 
   constructor(
@@ -504,6 +512,7 @@ class PreWalkCorrespondenceDispositionIndex {
       this.validateTypedDrop(attribute.productHandle, drop, input, origins);
     }
     for (const partition of correspondence.unresolvedPartitions) {
+      let affectedText: HtmlText | null = null;
       for (const authored of partition.authoredNodes) {
         const node = input.authoredNode(authored);
         if (node == null) {
@@ -511,6 +520,7 @@ class PreWalkCorrespondenceDispositionIndex {
           continue;
         }
         if (node instanceof HtmlText && binding.index.siteForText(node.productHandle) != null) {
+          affectedText ??= node;
           appendDistinctMap(this.partitionsByAuthoredProduct, node.productHandle, partition);
         }
       }
@@ -530,14 +540,19 @@ class PreWalkCorrespondenceDispositionIndex {
         if (node == null) {
           throw new Error(`Unresolved partition '${partition.partitionKey}' lost a browser node product.`);
         }
-        if (blocksOrigin) this.openBrowserProducts.add(node.productHandle);
+        if (blocksOrigin && !this.openBrowserProducts.get(node.productHandle)) {
+          this.openBrowserProducts.set(node.productHandle, affectedText == null ? null : {
+            summary: partition.summary,
+            sourceAddressHandle: affectedText.sourceAddressHandle,
+          });
+        }
       }
       for (const browser of partition.browserAttributes) {
         const productHandle = input.browserAttribute(browser);
         if (productHandle == null) {
           throw new Error(`Unresolved partition '${partition.partitionKey}' lost a browser attribute product.`);
         }
-        if (blocksOrigin) this.openBrowserProducts.add(productHandle);
+        if (blocksOrigin) this.openBrowserProducts.set(productHandle, null);
       }
     }
   }
@@ -552,6 +567,10 @@ class PreWalkCorrespondenceDispositionIndex {
 
   isBrowserProductOpen(productHandle: ProductHandle): boolean {
     return this.openBrowserProducts.has(productHandle);
+  }
+
+  blockedTextForBrowserProduct(productHandle: ProductHandle) {
+    return this.openBrowserProducts.get(productHandle) ?? null;
   }
 
   get hasUnresolvedAuthoredJoin(): boolean {

@@ -26,6 +26,7 @@ export type CustomAttributeDefinitionField =
   | 'aliases'
   | 'key'
   | 'isTemplateController'
+  | 'linkTarget'
   | 'bindables'
   | 'noMultiBindings'
   | 'watches'
@@ -50,6 +51,7 @@ export class CustomAttributeDefinitionContribution {
     readonly containerStrategy: CustomAttributeContainerStrategy | null = null,
     readonly defaultProperty: string | null = null,
     readonly fieldProvenance: readonly FieldProvenance<CustomAttributeDefinitionField>[] = [],
+    readonly linkTarget: string | null = null,
   ) {}
 }
 
@@ -79,5 +81,8 @@ export class CustomAttributeDefinition {
     readonly fieldProvenance: readonly FieldProvenance<CustomAttributeDefinitionField>[] = [],
     /** Exact address for the authored public resource-name token, when the declaration has one. */
     readonly nameSourceAddressHandle: AddressHandle | null = null,
+    /** Canonical name of an immediately nested controller, spent only by compilers supporting link provenance. */
+    readonly linkTarget: string | null = null,
+    readonly linkTargetOpen: boolean = false,
   ) {}
 }

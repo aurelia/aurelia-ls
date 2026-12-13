@@ -209,6 +209,7 @@ export class TemplateControllerFlowScopeMaterializer {
   finishFlowState(
     frame: TemplateScopeConstructionFrame,
     instruction: HydrateTemplateControllerInstruction,
+    parent: BindingScope,
     childScope: BindingScope,
   ): void {
     const semantics = frameworkTemplateControllerSemanticsForInstruction(
@@ -220,6 +221,9 @@ export class TemplateControllerFlowScopeMaterializer {
     }
     if (semantics?.flowKind === BuiltInTemplateControllerFlowKind.Switch) {
       frame.flowState.forgetSwitch(childScope);
+    }
+    if (semantics?.flowKind === BuiltInTemplateControllerFlowKind.ConditionalElse && instruction.linked) {
+      frame.flowState.forwardLinkedIf(parent, childScope, instruction);
     }
   }
 
@@ -241,7 +245,7 @@ export class TemplateControllerFlowScopeMaterializer {
       );
       const emission = this.constructIfNarrowedScope(
         frame.input,
-        parent,
+        previousIf.conditionScope,
         previousIf.instruction,
         instruction,
         previousIf.controller,
@@ -254,7 +258,7 @@ export class TemplateControllerFlowScopeMaterializer {
       }
       return frame.addDerivedScope(this.constructConditionBranchScope(
         frame.input,
-        parent,
+        previousIf.conditionScope,
         previousIf.instruction,
         instruction,
         controller,

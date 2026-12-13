@@ -73,6 +73,7 @@ export type TemplateInstructionField =
   | 'storeName'
   | 'rawExpression'
   | 'children'
+  | 'linked'
   | 'processContent'
   | 'processContentRemovedChildren'
   | 'captures'
@@ -232,6 +233,9 @@ export class HydrateAttributeInstruction {
 @auLink('template-compiler:HydrateTemplateController')
 export class HydrateTemplateControllerInstruction {
   readonly instructionKind = TemplateInstructionKind.HydrateTemplateController;
+  /** Presence, not a boolean default, is the compiler's positive same-element provenance. */
+  declare readonly linked?: true;
+  declare readonly linkTargetOpen?: true;
 
   constructor(
     readonly productHandle: ProductHandle,
@@ -246,7 +250,11 @@ export class HydrateTemplateControllerInstruction {
     readonly bindingInstructionProductHandles: readonly ProductHandle[],
     readonly sourceAddressHandle: AddressHandle | null,
     readonly fieldProvenance: readonly FieldProvenance<TemplateInstructionField>[] = [],
-  ) {}
+    link?: true | 'open',
+  ) {
+    if (link === true) this.linked = true;
+    if (link === 'open') this.linkTargetOpen = true;
+  }
 
   get definitionProductHandle(): ProductHandle | null {
     return this.resource?.definitionProductHandle ?? null;
@@ -276,6 +284,9 @@ export class PropertyBindingInstruction {
 @auLink('template-compiler:InterpolationInstruction')
 export class InterpolationInstruction {
   readonly instructionKind = TemplateInstructionKind.Interpolation;
+  declare readonly isTextContent?: true;
+  /** One independently rendered content binding per hole, unlike ordinary textContent property interpolation. */
+  declare readonly textContentSources?: readonly (AddressHandle | null)[];
 
   constructor(
     readonly productHandle: ProductHandle,
@@ -286,7 +297,13 @@ export class InterpolationInstruction {
     readonly expressionProductHandles: readonly ProductHandle[],
     readonly sourceAddressHandle: AddressHandle | null,
     readonly fieldProvenance: readonly FieldProvenance<TemplateInstructionField>[] = [],
-  ) {}
+    textContentSources?: readonly (AddressHandle | null)[],
+  ) {
+    if (textContentSources != null) {
+      this.isTextContent = true;
+      this.textContentSources = textContentSources;
+    }
+  }
 }
 
 /** Lowered listener binding instruction. */
@@ -741,6 +758,7 @@ export function templateInstructionSemanticSignature(instruction: TemplateInstru
         instruction.instructionKind,
         instruction.controllerName,
         instruction.resource?.name ?? null,
+        instruction.linkTargetOpen ? 'open' : instruction.linked ?? null,
         instruction.childCompiledTemplate?.productHandle ?? null,
         instruction.bindingInstructionProductHandles,
       ];
@@ -755,7 +773,12 @@ export function templateInstructionSemanticSignature(instruction: TemplateInstru
         instruction.command?.name ?? null,
       ];
     case TemplateInstructionKind.Interpolation:
-      return [instruction.instructionKind, instruction.target, instruction.expressionProductHandles];
+      return [
+        instruction.instructionKind,
+        instruction.target,
+        instruction.expressionProductHandles,
+        ...(instruction.isTextContent ? ['native-text-content'] : []),
+      ];
     case TemplateInstructionKind.ListenerBinding:
       return [
         instruction.instructionKind,

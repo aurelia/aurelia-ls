@@ -18,6 +18,7 @@ import {
   PrimitiveLiteralExpression,
 } from './ast.js';
 import type {
+  AuthoredScopeGuard,
   Identifier,
   IsAssign,
   IsPrimary,
@@ -271,14 +272,16 @@ export class CompletedInputPrimaryCorridor {
     }
 
     const qualifierSpans: SourceSpan[] = [firstQualifierSpan];
+    const guards: AuthoredScopeGuard[] = [];
     const authoredScopePath = (): AuthoredScopePath => new AuthoredScopePath(
       AuthoredScopePathKind.AncestorBindingContext,
       [...qualifierSpans],
+      guards,
     );
 
     while (true) {
       const dot = this.state.peekToken();
-      if (dot.type !== TokenType.Dot) {
+      if (dot.type !== TokenType.Dot && dot.type !== TokenType.QuestionDot) {
         if (!this.isScopeSpecialAccessBoundary(dot)) {
           return this.state.failures.error(
             "Invalid member expression after '$parent'",
@@ -288,8 +291,17 @@ export class CompletedInputPrimaryCorridor {
         }
         break;
       }
+      const optional = dot.type === TokenType.QuestionDot ? this.state.createCheckpoint(dot.start) : null;
       this.state.nextToken();
       const maybeParent = this.state.peekToken();
+      if (optional != null) {
+        if (!this.deps.isIdentifierNameToken(maybeParent)) {
+          // Keyed and call tails, and incomplete `?.`, belong to the normal left-hand-side corridor.
+          this.state.restoreCheckpoint(optional);
+          break;
+        }
+        guards.push({ qualifierIndex: qualifierSpans.length - 1, span: this.state.spanFromToken(dot) });
+      }
       if (maybeParent.type === TokenType.KeywordDollarParent) {
         this.state.nextToken();
         qualifierSpans.push(this.state.spanFromToken(maybeParent));
@@ -315,6 +327,7 @@ export class CompletedInputPrimaryCorridor {
         this.deps.identifierFromToken(maybeParent),
         this.state.scopeDepth + qualifierSpans.length,
         authoredScopePath(),
+        guards.length > 0,
       );
     }
 

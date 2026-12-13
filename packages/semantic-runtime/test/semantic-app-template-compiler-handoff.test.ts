@@ -151,7 +151,15 @@ describe('semantic app template compiler handoff', () => {
       const row = batch.resources.find(resource => resource.resourceName === 'my-app');
       expect(row?.state, row?.reasons.map(reason => reason.summary).join('\n')).toBe(TemplateCompilerCompiledHandoffState.Exact);
       const definition = row?.value?.definitions[0];
-      expect(definition?.tree.nodes).toContainEqual(expect.objectContaining({ nodeKind: 'text', text: 'plain\u00a0&' }));
+      const nodes = definition!.tree.nodes;
+      const element = nodes.find(node => node.nodeKind === 'element' && node.tagName === 'b');
+      const text = nodes.find(node => node.nodeKind === 'text' && node.text === 'plain\u00a0&');
+      expect(element?.source).toMatchObject({ path: 'src/my-app.html', start: markup.indexOf('<b>') });
+      expect(text?.source).toMatchObject({
+        path: 'src/my-app.html', start: markup.indexOf('plain'), end: markup.indexOf('</b>'),
+      });
+      expect(nodes.find(node => node.nodeKind === 'comment' && node.text === 'au')?.source).toBeNull();
+      expect(nodes.find(node => node.nodeKind === 'text' && node.textKind === 'binding-placeholder')?.source).toBeNull();
       const instruction = definition?.rows.flat().find(item => item.value.type === TemplateCompilerFrameworkInstructionType.TextBinding);
       expect(instruction?.value).toMatchObject({ from: { $kind: 'AccessScope', name: 'message' } });
       const start = markup.indexOf(rawName);
@@ -530,6 +538,46 @@ describe('semantic app template compiler handoff', () => {
     }
   }, 45_000);
 
+  test('detaches static spread renderer requests without inventing capture invocations', async () => {
+    const workspaceRoot = path.join(packageRoot, 'fixtures/pressure/template-spread-capture-semantics');
+    const template = path.join(workspaceRoot, 'src/template-spread-capture-semantics-app.html');
+    const overlay = new MutableProjectSourceOverlay();
+    overlay.write(template, [
+      '<spread-card ...$bindables="spreadState"></spread-card>',
+      '<spread-card ...spreadState></spread-card>',
+      '<spread-card $bindables.spread="spreadState"></spread-card>',
+      '<spread-card if.bind="spreadState" ...$bindables="{ title: spreadState.title }"></spread-card>',
+      '<local-spread></local-spread>',
+      '<template as-custom-element="local-spread"><spread-card ...$bindables="localItem"></spread-card></template>',
+    ].join('\n'));
+    const runtime = await createSemanticRuntime({
+      workspaceRoot,
+      projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(overlay)),
+    });
+    try {
+      const app = await runtime.openApp({
+        analysisDepth: 'runtime-topology', includeAuthoringTemplates: false,
+        includeCompilerOccurrencePrecedents: true, telemetry: { inquiryProfile: 'aot' },
+      });
+      const batch = materializeSemanticAppTemplateCompilerHandoffs({ app });
+      const owner = batch.resources.find(resource => resource.resourceName === 'template-spread-capture-semantics-app');
+      expect(owner?.value?.spreadClosure).toMatchObject({
+        state: 'exact',
+        directExpressions: [
+          { expressionType: 'IsProperty', source: 'spreadState', value: { $kind: 'AccessScope', name: 'spreadState' } },
+          { expressionType: 'IsProperty', source: 'spreadstate', value: { $kind: 'AccessScope', name: 'spreadstate' } },
+          { expressionType: 'IsProperty', source: 'spreadState', value: { $kind: 'AccessScope', name: 'spreadState' } },
+          { expressionType: 'IsProperty', source: '{ title: spreadState.title }', value: { $kind: 'ObjectLiteral' } },
+          { expressionType: 'IsProperty', source: 'localItem', value: { $kind: 'AccessScope', name: 'localItem' } },
+        ],
+      });
+      expect(batch.runtimeRegistrationRequirements.renderers.reasons).toMatchObject([{
+        reasonKind: RuntimeRegistrationRequirementReasonKind.PackageExportUnavailable,
+        summary: expect.stringContaining('SpreadValueRenderer'),
+      }]);
+    } finally { runtime.retireWorkspaceIncarnation(); }
+  }, 45_000);
+
   test('detaches two exact state-backed form spread cases onto their capture owners', async () => {
     const runtime = await createSemanticRuntime({
       workspaceRoot: stateBackedFormRoot,
@@ -581,7 +629,7 @@ describe('semantic app template compiler handoff', () => {
       if (resource?.state !== TemplateCompilerCompiledHandoffState.Exact) {
         throw new Error(resource?.reasons.map((reason) => reason.summary).join(' ') ?? 'No state-backed form handoff.');
       }
-      expect(resource.value.spreadClosure).toEqual({ state: 'exact', reasons: [] });
+      expect(resource.value.spreadClosure).toEqual({ state: 'exact', reasons: [], directExpressions: [] });
       const owners = resource.value.definitions.flatMap((definition) => definition.rows.flat())
         .map((instruction) => instruction.value)
         .filter((value) =>
@@ -811,7 +859,7 @@ describe('semantic app template compiler handoff', () => {
         includeAuthoringResources: true,
       });
       const resource = stateBackedFormHandoff(batch.resources);
-      expect(resource.value.spreadClosure).toEqual({ state: 'exact', reasons: [] });
+      expect(resource.value.spreadClosure).toEqual({ state: 'exact', reasons: [], directExpressions: [] });
       const cases = spreadCases(resource.value.definitions);
       expect(cases).toHaveLength(2);
       expect(cases.every((entry) =>

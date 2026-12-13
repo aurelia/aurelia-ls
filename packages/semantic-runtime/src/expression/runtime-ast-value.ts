@@ -1,3 +1,5 @@
+import type { TemplateCompilerTarget } from '../compiler-target.js';
+import { scopeOptionalAncestor } from './ast.js';
 import type {
   ArrayBindingPattern,
   AssignmentOperator,
@@ -42,7 +44,7 @@ export type RuntimeExpressionAstValue =
   | { readonly $kind: 'AccessGlobal'; readonly name: string }
   | { readonly $kind: 'AccessThis'; readonly ancestor: number }
   | { readonly $kind: 'AccessBoundary' }
-  | { readonly $kind: 'AccessScope'; readonly name: string; readonly ancestor: number }
+  | { readonly $kind: 'AccessScope'; readonly name: string; readonly ancestor: number; readonly optionalAncestor?: number }
   | {
       readonly $kind: 'AccessMember';
       readonly accessGlobal: boolean;
@@ -64,6 +66,7 @@ export type RuntimeExpressionAstValue =
       readonly args: readonly RuntimeExpressionAstValue[];
       readonly ancestor: number;
       readonly optional: boolean;
+      readonly optionalAncestor?: number;
     }
   | {
       readonly $kind: 'CallMember';
@@ -186,8 +189,9 @@ export class RuntimeExpressionAstProjectionResult {
 /** Project semantic-runtime's source-rich AST into Aurelia's plain runtime expression value graph. */
 export function projectRuntimeExpressionAstValue(
   expression: ExpressionAstNode,
+  target: TemplateCompilerTarget = 'rc2',
 ): RuntimeExpressionAstProjectionResult {
-  const projector = new RuntimeExpressionAstValueProjector();
+  const projector = new RuntimeExpressionAstValueProjector(target);
   const value = projector.project(expression, []);
   return value == null
     ? new RuntimeExpressionAstProjectionResult(
@@ -200,6 +204,8 @@ export function projectRuntimeExpressionAstValue(
 
 class RuntimeExpressionAstValueProjector {
   readonly reasons: RuntimeExpressionAstProjectionReason[] = [];
+
+  constructor(private readonly target: TemplateCompilerTarget) {}
 
   project(expression: ExpressionAstNode, path: RuntimeExpressionAstPath): RuntimeExpressionAstValue | null {
     switch (expression.$kind) {
@@ -250,15 +256,23 @@ class RuntimeExpressionAstValueProjector {
         return { $kind: 'AccessThis', ancestor: expression.ancestor };
       case 'AccessBoundary':
         return { $kind: 'AccessBoundary' };
-      case 'AccessScope':
-        return expression.optional
-          ? this.pending(
-              RuntimeExpressionAstProjectionReasonKind.OptionalScopeAccessUnsupported,
-              expression,
-              path,
-              'Semantic optional AccessScope intent has no RC2 runtime AST field.',
-            )
-          : { $kind: 'AccessScope', name: expression.name.name, ancestor: expression.ancestor };
+      case 'AccessScope': {
+        if (expression.optional && this.target !== 'post-rc2-preview') {
+          return this.pending(
+            RuntimeExpressionAstProjectionReasonKind.OptionalScopeAccessUnsupported,
+            expression,
+            path,
+            'Semantic optional AccessScope intent has no RC2 runtime AST field.',
+          );
+        }
+        const optionalAncestor = scopeOptionalAncestor(expression);
+        return {
+          $kind: 'AccessScope',
+          name: expression.name.name,
+          ancestor: expression.ancestor,
+          ...(optionalAncestor == null ? {} : { optionalAncestor }),
+        };
+      }
       case 'AccessMember': {
         const object = this.project(expression.object, [...path, 'object']);
         return object == null ? null : {
@@ -289,21 +303,22 @@ class RuntimeExpressionAstValueProjector {
       }
       case 'CallScope': {
         const args = this.projectAll(expression.args, [...path, 'args']);
-        if (expression.optionalAccess) {
-          this.pending(
+        if (expression.optionalAccess && this.target !== 'post-rc2-preview') {
+          return this.pending(
             RuntimeExpressionAstProjectionReasonKind.OptionalAncestorCallAccessUnsupported,
             expression,
             path,
             'Semantic optional ancestor CallScope access has no RC2 runtime AST field.',
           );
-          return null;
         }
+        const optionalAncestor = scopeOptionalAncestor(expression);
         return args == null ? null : {
           $kind: 'CallScope',
           name: expression.name.name,
           args,
           ancestor: expression.ancestor,
           optional: expression.optional,
+          ...(optionalAncestor == null ? {} : { optionalAncestor }),
         };
       }
       case 'CallMember': {
@@ -322,15 +337,6 @@ class RuntimeExpressionAstValueProjector {
         const func = this.project(expression.func, [...path, 'func']);
         const args = this.projectAll(expression.args, [...path, 'args']);
         if (func == null || args == null) return null;
-        if (func.$kind === 'AccessScope') {
-          return {
-            $kind: 'CallScope',
-            name: func.name,
-            args,
-            ancestor: func.ancestor,
-            optional: expression.optional,
-          };
-        }
         if (func.$kind === 'AccessMember') {
           return {
             $kind: 'CallMember',

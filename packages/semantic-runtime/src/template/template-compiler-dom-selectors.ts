@@ -223,8 +223,9 @@ function matchAttribute(
       ? null : matchName(attribute.name, item.name, html);
     if (name === false) continue;
     let matchesValue = true;
+    // A presence-only selector also observes this attribute (notably a removable build marker).
+    let value = readAttributeValue(attribute);
     if (item.value?.type === 'String') {
-      let value = readAttributeValue(attribute);
       let expected = item.value.value;
       if (item.caseSensitivityModifier !== undefined || (html && htmlInsensitiveValues.has(asciiLower(item.name)))) {
         value = asciiLower(value);

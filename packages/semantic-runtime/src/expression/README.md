@@ -175,6 +175,12 @@ state, with special corridors split out by ownership:
   access in `AuthoredScopePath` even when the runtime-shaped AST lowers them to
   `AccessScope`/`CallScope`; downstream consumers should spend that syntax provenance
   instead of re-reading source text for `$this.` or `$parent.` prefixes.
+  Consecutive parents form a single lookup even across `?.`. The last guarded
+  qualifier determines `scopeOptionalAncestor` including the arrow offset. For
+  `$parent?.$parent.title`, a missing first parent short-circuits the lookup;
+  if only the second is absent, the first guard does not hide that failure.
+  The explicit post-RC preview projects that depth into `optionalAncestor`.
+  RC.2 cannot represent the guard and keeps the projection pending.
 - `completed-input-left-hand-side-corridor.ts`
   `new`, member access, optional chaining, keyed access, calls, and tagged
   template handoff. It also owns Aurelia's optional-chain/tagged-template
@@ -187,8 +193,9 @@ state, with special corridors split out by ownership:
   tagged-template tails resume only after the `NewExpression` is closed. This
   keeps `new Foo()` from becoming a call-shaped constructor target and prevents
   runtime AST diagnostics from seeing class construction as an ordinary call.
-  Call-scope lowering copies `AccessScope.authoredScopePath`, so `$this.method()` and
-  `$parent.method()` keep every authored qualifier and optional-access fact after the call transform.
+  Call-scope lowering copies `AccessScope.authoredScopePath`, so grouping
+  retains the selected receiver. `($parent?.method)()` ends the receiver guard,
+  while `($parent?.method)?.()` retains it and separately guards the callee.
 - `completed-input-tail-corridor.ts`
   Value-converter and binding-behavior tails.
 - `completed-input-arrow-corridor.ts`

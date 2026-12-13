@@ -9,6 +9,7 @@ export const enum TemplateCompilerOperationKind {
   TemplateControllerWrapping = 'template-controller-wrapping',
   ContainerlessReplacement = 'containerless-replacement',
   TextInterpolationExpansion = 'text-interpolation-expansion',
+  TextContentConsumption = 'text-content-consumption',
   HydrationTargetCreation = 'hydration-target-creation',
   AttributeDisposition = 'attribute-disposition',
 }

@@ -1,3 +1,4 @@
+import ts from 'typescript';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import {
   registrationOperationsVisibleToContainer,
@@ -6,7 +7,12 @@ import {
   frameworkRegistrationKindForOperation,
   type ContainerRegistrationOperation,
 } from '../di/container-registration.js';
+import type { ExpressionAstNode } from '../expression/ast.js';
+import { bindingBehaviorProjectsThroughValueConverter } from '../expression/binding-behavior-bind-effects.js';
+import { ExpressionParseResultKind } from '../expression/parse-result-algebra.js';
+import { parseI18nTranslationKeyInterpolation } from '../i18n/key-evaluation-result.js';
 import type { ProductHandle, IdentityHandle } from '../kernel/handles.js';
+import type { ProductDetailReadView } from '../kernel/product-details.js';
 import { KernelVocabulary } from '../kernel/vocabulary.js';
 import { OpenSeamReasonKind } from '../kernel/open-seam.js';
 import type { RegistrationAdmissionProduct } from '../registration/registration-admission.js';
@@ -21,7 +27,21 @@ import {
   builtInResourcePackageModuleSpecifier,
 } from '../resources/built-in-resources.js';
 import type { BuiltInResourceEmission } from '../resources/built-in-resource-catalog-materializer.js';
-import type { TemplateVisibleResourceReference } from './compiler-world-reference.js';
+import type { BindingBehaviorDefinition } from '../resources/binding-behavior-definition.js';
+import { ResourceDefinitionKind } from '../resources/resource-kind.js';
+import { checkerSymbolValueType, checkerValueImportName } from '../type-system/checker-node-helpers.js';
+import { checkerRawTypeAssignable } from '../type-system/checker-type-assignability.js';
+import { CheckerStrictTrueComparisonKind } from '../type-system/checker-type-member-surface.js';
+import { checkerTypeShapeHasUnresolvedBase } from '../type-system/checker-related-types.js';
+import { checkerMemberForOwnerType, readCheckerTypeShape } from '../type-system/checker-type-shape-access.js';
+import { CheckerTypeShapeKind } from '../type-system/type-shape.js';
+import { VALUE_CONVERTER_WITH_CONTEXT_PROPERTY, valueConverterWithContextComparisonKindFromMembers } from '../type-system/value-converter-call-surface.js';
+import { findVisibleTemplateResource, readVisibleTemplateResourceDefinition } from './compiler-resource-lookup.js';
+import type { TemplateResourceScope } from './compiler-world.js';
+import type { TemplateVisibleResource, TemplateVisibleResourceReference } from './compiler-world-reference.js';
+import { runtimeAcceptedBindingExpressionAstForParse, runtimeAcceptedBindingExpressionAstForResult } from './expression-parse-projection.js';
+import { expressionResourceOccurrences, isBindingBehaviorOccurrence } from './expression-resource-occurrence.js';
+import type { RuntimeSpreadCompilationOrigin } from './runtime-spread-compilation.js';
 import {
   TemplateCompilerFrameworkInstructionType,
   type TemplateCompilerRuntimeInstructionValue,
@@ -39,7 +59,7 @@ import {
 import { RuntimeSpreadCompilationHandoffState } from './runtime-spread-compilation-handoff.js';
 import { RuntimeCompositionCompilerDemand } from './runtime-composition-compiler-demand.js';
 import type { TemplateInstruction } from './instruction-ir.js';
-import { HydrateElementInstruction, TemplateInstructionKind } from './instruction-ir.js';
+import { expressionProductHandlesForInstruction, HydrateElementInstruction, TemplateInstructionKind } from './instruction-ir.js';
 import {
   dedupeRuntimeRegistrationRequirementReasons as dedupeReasons,
   RuntimeRegistrationRequirementGroupKind,
@@ -190,19 +210,14 @@ function collectRuntimeHtmlResourceUses(
     : [[emission.resource.productHandle, emission] as const]
   ));
   const uses = new Map<string, RequirementUse>();
+  const expressionDemand: ExpressionResourceDemand = {
+    store: appEmission.templates.expressionWorld.projector.publication, byResource, uses, reasons: resourceReasons,
+  };
   const compositionDemand = new RuntimeCompositionCompilerDemand(appEmission.templates.resources, inputs);
   for (const input of inputs) {
     const family = input.family;
     if (family == null) continue;
     const compilerWorldProductHandle = input.resource.compilation.compilerWorld.world.productHandle;
-    const compositionInstructions = input.resource.runtimeAnalysis.runtimeComposition.spreads.instructions;
-    if (compositionInstructions.length > 0) {
-      resourceReasons.push(reason(
-        RuntimeRegistrationRequirementReasonKind.ProgrammaticRuntimeRegistrationUse,
-        'Composition-host instructions are compiled, but their converter/behavior activation resources are not yet part of the runtime expression-resource plan.',
-        compositionInstructions.map((instruction) => instruction.productHandle),
-      ));
-    }
     const spreadPressure = runtimeSpreadRegistrationPressure(input);
     if (spreadPressure != null) {
       resourceReasons.push(spreadPressure);
@@ -214,7 +229,68 @@ function collectRuntimeHtmlResourceUses(
           closure.instructions.map((entry) => entry.instruction)
         )
       : [];
+    const spreads = input.resource.runtimeAnalysis.runtimeComposition.spreads;
+    const compositionOwners = new Map<ProductHandle, CompositionHostOrigin>();
+    for (const { origin, createdInstructionProductHandles } of spreads.compilations) {
+      if (origin.kind !== 'composition-host') continue;
+      for (const handle of createdInstructionProductHandles) compositionOwners.set(handle, origin);
+    }
+    const parses = new Map(spreads.expressionParses.map((parse) => [parse.productHandle, parse]));
+    const runtimeRendering = input.resource.runtimeAnalysis.runtimeRendering;
+    const planned = input.resource.runtimeAnalysis.expressionResourcePlan.entries;
+    const unplannedTransfers = new Map(runtimeRendering.dynamicExpressionParses.map(parse => [parse.productHandle, parse]));
+    for (const entry of planned) unplannedTransfers.delete(entry.expressionProductHandle);
+    const plannedResources = new Set(planned.flatMap(entry => entry.builtInResource?.productHandle == null
+      ? [] : [entry.builtInResource.productHandle]));
+    const liveExpressions = new Set<ProductHandle>();
     for (const instruction of [...family.instructions, ...dynamicInstructions]) {
+      const owner = compositionOwners.get(instruction.productHandle);
+      const world = owner?.compilerWorldProductHandle ?? compilerWorldProductHandle;
+      if (instruction.instructionKind === TemplateInstructionKind.TranslationBinding) {
+        // The plugin reparses a CustomExpression as interpolation. Unlike t.bind, this raw key has no
+        // expression product in the rendered plan. A normal spread uses the receiving render context.
+        const key = parseI18nTranslationKeyInterpolation(instruction.rawExpression);
+        if (key.kind !== ExpressionParseResultKind.InterpolationAbsent) {
+          const ast = runtimeAcceptedBindingExpressionAstForResult(key);
+          const scopes = owner == null
+            ? runtimeRendering.readBindingsForInstruction(instruction.productHandle)
+              .map(binding => runtimeRendering.requireRenderContextForBinding(binding.productHandle).resourceScope)
+            : [owner.resourceScope];
+          if (scopes.length === 0) scopes.push(input.resource.compilation.compilerWorld.resourceScope);
+          for (const scope of scopes) {
+            collectUnplannedExpressionUses(ast, instruction.productHandle, world, scope, expressionDemand);
+          }
+        }
+      } else if (owner != null) {
+        for (const handle of expressionProductHandlesForInstruction(instruction)) {
+          const parse = parses.get(handle);
+          const ast = parse == null ? null : runtimeAcceptedBindingExpressionAstForParse(parse);
+          collectUnplannedExpressionUses(ast, handle, world, owner.resourceScope, expressionDemand);
+        }
+      } else if (family.liveExpressions.length > 0 || unplannedTransfers.size > 0) {
+        // A hook can create or replace a binding *after* the authored expression plan. Only spend live
+        // parser products actually referenced by final instructions (a parse may serve multiple text holes).
+        for (const handle of expressionProductHandlesForInstruction(instruction)) {
+          const transfer = unplannedTransfers.get(handle);
+          if (transfer != null) {
+            // Never substitute the declaring scope for a forwarded expression whose locator is unknown.
+            const ast = runtimeAcceptedBindingExpressionAstForParse(transfer);
+            const bindings = runtimeRendering.readBindingsForInstruction(instruction.productHandle);
+            if (bindings.length === 0) collectUnplannedExpressionUses(ast, handle, world, null, expressionDemand);
+            for (const binding of bindings) {
+              const scope = runtimeRendering.readRenderContextForBinding(binding.productHandle)?.resourceScope ?? null;
+              collectUnplannedExpressionUses(ast, handle, world, scope, expressionDemand);
+            }
+            continue;
+          }
+          const live = family.liveExpressionForProduct(handle);
+          if (live == null || liveExpressions.has(handle)) continue;
+          liveExpressions.add(handle);
+          const scope = input.resource.compilation.compilerWorld.resourceScope;
+          collectUnplannedExpressionUses(runtimeAcceptedBindingExpressionAstForResult(live.result), handle, world,
+            live.compilerScopeIdentityHandle === scope.identityHandle ? scope : null, expressionDemand, plannedResources);
+        }
+      }
       const reference = instructionResourceReference(instruction);
       if (reference == null) continue;
       const emission = builtInEmissionForReference(reference, byDefinition, byResource);
@@ -223,13 +299,13 @@ function collectRuntimeHtmlResourceUses(
           resourceReasons.push(reason(
             RuntimeRegistrationRequirementReasonKind.ResourceReferenceOpen,
             'A browser-final instruction selected a resource without a complete product and definition identity.',
-            [instruction.productHandle, compilerWorldProductHandle],
+            [instruction.productHandle, world],
           ));
         }
         continue;
       }
       if (emission.resource.packageId !== BuiltInResourcePackage.RuntimeHtml) continue;
-      addRequirementUse(uses, compilerWorldProductHandle, emission, 1);
+      addRequirementUse(uses, world, emission, 1);
       if (emission.resource.targetName === 'AuCompose' && instruction instanceof HydrateElementInstruction) {
         const compileReason = compositionDemand.reasonFor(input, instruction);
         if (compileReason != null) {
@@ -240,7 +316,7 @@ function collectRuntimeHtmlResourceUses(
       }
     }
 
-    for (const entry of input.resource.runtimeAnalysis.expressionResourcePlan.entries) {
+    for (const entry of planned) {
       if (entry.resource == null) {
         resourceReasons.push(reason(
           RuntimeRegistrationRequirementReasonKind.ResourceReferenceOpen,
@@ -249,14 +325,20 @@ function collectRuntimeHtmlResourceUses(
         ));
         continue;
       }
-      const emission = entry.builtInResource?.productHandle == null
-        ? null
-        : byResource.get(entry.builtInResource.productHandle) ?? null;
+      // Ordinary ...$attrs transfers already have rendered bindings. Their selected resources have
+      // the same ability to request additional leaves as an unrendered composition-host capture.
+      if (entry.builtInResource == null) {
+        const expression = entry.resourceKind === ResourceDefinitionKind.BindingBehavior
+          ? entry.occurrence.expression : entry.expression;
+        collectCustomResourcePressure(expressionDemand, entry.resource, entry.resourceKind, expression.name.name,
+          entry.expressionProductHandle, compilerWorldProductHandle);
+        continue;
+      }
+      const emission = entry.builtInResource.productHandle == null ? null : byResource.get(entry.builtInResource.productHandle);
       if (emission == null || emission.resource.packageId !== BuiltInResourcePackage.RuntimeHtml) continue;
       addRequirementUse(uses, compilerWorldProductHandle, emission, 1);
     }
 
-    const runtimeRendering = input.resource.runtimeAnalysis.runtimeRendering;
     const instructionLaneSeams = runtimeRendering.openSeams.filter((seam) => seam.reasonKinds.some((kind) =>
       kind === OpenSeamReasonKind.RuntimeRenderingProductMissing
       || kind === OpenSeamReasonKind.RuntimeRenderingRendererUnavailable
@@ -274,6 +356,116 @@ function collectRuntimeHtmlResourceUses(
     }
   }
   return [...uses.values()];
+}
+
+type CompositionHostOrigin = Extract<RuntimeSpreadCompilationOrigin, { kind: 'composition-host' }>;
+
+interface ExpressionResourceDemand {
+  readonly store: ProductDetailReadView;
+  readonly byResource: ReadonlyMap<ProductHandle, BuiltInResourceEmission>;
+  readonly uses: Map<string, RequirementUse>;
+  readonly reasons: RuntimeRegistrationRequirementReason[];
+}
+
+const behaviorModules = new Set(['aurelia', '@aurelia/runtime-html']);
+
+/** A selected, directly decorated class whose only member is an empty bind cannot request another resource. */
+function hasOnlyEmptyBind(store: ProductDetailReadView, definition: BindingBehaviorDefinition): boolean {
+  const shape = readCheckerTypeShape(store, definition.target.targetType);
+  if (shape?.shapeKind !== CheckerTypeShapeKind.Class || shape.carrier?.declarations.length !== 1) return false;
+  const declaration = shape.carrier.declarations[0]!;
+  if (!ts.isClassDeclaration(declaration) || declaration.getSourceFile().isDeclarationFile
+    || declaration.name?.text !== definition.target.localName || declaration.heritageClauses?.length
+    || declaration.members.length !== 1) return false;
+  const decorators = ts.getDecorators(declaration);
+  const decorator = decorators?.length === 1 ? decorators[0]!.expression : null;
+  if (decorator == null || !ts.isCallExpression(decorator)
+    || checkerValueImportName(decorator.expression, shape.carrier.checker, behaviorModules) !== 'bindingBehavior') return false;
+  const bind = declaration.members[0]!;
+  return ts.isMethodDeclaration(bind) && ts.isIdentifier(bind.name) && bind.name.text === 'bind'
+    && !bind.modifiers?.length && bind.asteriskToken == null && bind.body?.statements.length === 0
+    && bind.parameters.every(parameter => ts.isIdentifier(parameter.name)
+      && parameter.initializer == null && !parameter.modifiers?.length)
+    && checkerMemberForOwnerType(shape, 'unbind') == null;
+}
+
+/** Custom resources may request further behavior/converter lookups through the binding, including on unbind. */
+function collectCustomResourcePressure(
+  demand: ExpressionResourceDemand,
+  selected: TemplateVisibleResource | null,
+  kind: ResourceDefinitionKind,
+  name: string,
+  handle: ProductHandle,
+  world: ProductHandle,
+): void {
+  const definition = readVisibleTemplateResourceDefinition(demand.store, selected);
+  let summary: string;
+  if (definition == null || definition.type !== kind) {
+    summary = `No complete ${kind} definition was selected for '${name}' in the invocation scope.`;
+  } else if (definition.type === ResourceDefinitionKind.ValueConverter) {
+    // evaluatorUseConverter passes the binding only for withContext === true. Read the committed checker
+    // surface without publishing new products during detachment. A deferred member is not a proven absence.
+    const shape = readCheckerTypeShape(demand.store, definition.target.targetType);
+    if (shape != null && shape.shapeKind !== CheckerTypeShapeKind.Any && shape.shapeKind !== CheckerTypeShapeKind.Unknown) {
+      const context = valueConverterWithContextComparisonKindFromMembers(demand.store, shape.members);
+      if (context === CheckerStrictTrueComparisonKind.DefinitelyFalse) return;
+      if (context === CheckerStrictTrueComparisonKind.Missing && (shape.carrier != null || shape.members.length > 0)
+        && !checkerTypeShapeHasUnresolvedBase(shape)) {
+        const member = checkerMemberForOwnerType(shape, VALUE_CONVERTER_WITH_CONTEXT_PROPERTY);
+        if (member == null) return;
+        const { checker, symbol } = member;
+        const type = checkerSymbolValueType(checker, symbol);
+        if (type != null && checkerRawTypeAssignable(checker, type, checker.getFalseType())
+          && !checkerRawTypeAssignable(checker, checker.getTrueType(), type)) return;
+      }
+    }
+    summary = `Value converter '${name}' may receive the binding through withContext and request other resources.`;
+  } else {
+    if (definition.type === ResourceDefinitionKind.BindingBehavior && hasOnlyEmptyBind(demand.store, definition)) return;
+    summary = `Custom binding behavior '${name}' may request other resources during bind or unbind.`;
+  }
+  demand.reasons.push(reason(RuntimeRegistrationRequirementReasonKind.ResourceReferenceOpen, summary,
+    [handle, world, kind, name]));
+}
+
+/**
+ * Browser-final changes, compiler-only composition captures and raw i18n keys may have no rendered plan. Keep the union of
+ * every wrapper in every hole (including evaluate-only and teardown demand) without guessing which bind succeeds.
+ */
+function collectUnplannedExpressionUses(
+  ast: ExpressionAstNode | null,
+  handle: ProductHandle,
+  world: ProductHandle,
+  scope: TemplateResourceScope | null,
+  demand: ExpressionResourceDemand,
+  plannedResources?: ReadonlySet<ProductHandle>,
+): void {
+  const { byResource, uses, reasons } = demand;
+  if (ast == null) {
+    reasons.push(reason(RuntimeRegistrationRequirementReasonKind.ResourceReferenceOpen,
+      'An instruction has no accepted expression for resource lookup.', [handle, world]));
+    return;
+  }
+  const retain = (kind: ResourceDefinitionKind, name: string): BuiltInResourceEmission | null => {
+    const selected = findVisibleTemplateResource(scope, kind, name);
+    const emission = selected?.resourceProductHandle == null ? null : byResource.get(selected.resourceProductHandle) ?? null;
+    if (emission == null) {
+      collectCustomResourcePressure(demand, selected, kind, name, handle, world);
+    } else if (emission.resource.packageId === BuiltInResourcePackage.RuntimeHtml
+      && emission.resource.productHandle != null && !plannedResources?.has(emission.resource.productHandle)) {
+      // Regeneration also visits unchanged expressions. Don't count an already planned leaf twice,
+      // but still follow any converter projection required by the final behavior chain.
+      addRequirementUse(uses, world, emission, 1);
+    }
+    return emission;
+  };
+  for (const occurrence of expressionResourceOccurrences(ast)) {
+    const selected = retain(occurrence.resourceKind, occurrence.expression.name.name);
+    if (selected?.resource.resourceKind === ResourceDefinitionKind.BindingBehavior && isBindingBehaviorOccurrence(occurrence)
+      && bindingBehaviorProjectsThroughValueConverter(occurrence.expression, selected.resource.name)) {
+      retain(ResourceDefinitionKind.ValueConverter, selected.resource.name);
+    }
+  }
 }
 
 function runtimeSpreadRegistrationPressure(
@@ -723,6 +915,14 @@ class ProviderAttributionIndex {
           appEmission.appWorld.containerChainFacts,
         ),
       );
+      const { runtimeRendering, runtimeComposition } = input.resource.runtimeAnalysis;
+      for (const { origin, capturedAttributeContextControllerProductHandle: handle } of runtimeComposition.spreads.compilations) {
+        if (origin.kind !== 'composition-host' || handle == null) continue;
+        const container = runtimeRendering.readController(handle)?.containerFrame;
+        if (container == null || container.identityHandle !== origin.resourceScope.container.identityHandle) continue;
+        this.operationsByWorld.set(origin.compilerWorldProductHandle,
+          registrationOperationsVisibleToContainer(container, appEmission.appWorld.diWorld, appEmission.containerChainFacts));
+      }
     }
   }
 

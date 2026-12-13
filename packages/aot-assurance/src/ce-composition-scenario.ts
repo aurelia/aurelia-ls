@@ -136,9 +136,9 @@ export function assertCeCompositionBuildEvidence(evidence: AotBuildEvidence): vo
     'same-named scoped resources must retain separate compiled source identities');
   for (const module of evidence.runtimeConfiguration.modules) {
     assert.deepEqual(module.registrations.resources, {
-      kind: 'conservative-group',
-      group: { moduleSpecifier: '@aurelia/runtime-html', exportName: 'DefaultResources' },
-    }, 'compiler-only capture plans retain resources until their expression-resource lifecycle demand is modeled');
+      kind: 'exact-leaves',
+      leaves: ['AuCompose', 'AuSlot'].map(exportName => ({ moduleSpecifier: '@aurelia/runtime-html', exportName })),
+    }, 'simple captures need no expression-resource registrations');
     assert.equal(module.registrations.renderers.kind, 'exact-leaves');
     if (module.registrations.renderers.kind === 'exact-leaves') {
       assert.deepEqual(module.registrations.renderers.leaves.map(leaf => leaf.exportName).sort(), [

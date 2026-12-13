@@ -10,27 +10,16 @@ import type { OrdinaryHooksApplicationObservation } from './ordinary-hooks-scena
 import type { StateStoreListApplicationObservation } from './state-store-list-scenario.js';
 import type { LocalizedFormApplicationObservation } from './localized-form-scenario.js';
 import type { CeCompositionApplicationObservation } from './ce-composition-scenario.js';
+import type { ComponentLifetimeObservation } from './component-lifetime-scenario.js';
 
 export type AssuranceLane = 'jit' | 'aot';
-export type AssuranceScenario =
-  | 'g0'
-  | 'hello-world'
-  | 'local-templates'
-  | 'built-in-controllers'
-  | 'browser-recovery'
-  | 'explicit-shadow'
-  | 'compiler-hooks'
-  | 'strict-compiler-hooks'
-  | 'ordinary-hooks'
-  | 'compatible-hooks'
-  | 'content-attributes'
-  | 'content-moves'
-  | 'routed-storefront'
-  | 'state-backed-form'
-  | 'state-store-list'
-  | 'localized-form'
-  | 'ce-composition'
-  | 'projects-and-milestones';
+export const assuranceScenarios = [
+  'g0', 'hello-world', 'local-templates', 'built-in-controllers', 'browser-recovery', 'explicit-shadow',
+  'compiler-hooks', 'strict-compiler-hooks', 'ordinary-hooks', 'compatible-hooks', 'content-attributes',
+  'content-moves', 'routed-storefront', 'state-backed-form', 'state-store-list', 'localized-form',
+  'ce-composition', 'projects-and-milestones', 'component-lifetime',
+] as const;
+export type AssuranceScenario = typeof assuranceScenarios[number];
 
 export type EmissionFalsifier =
   | 'mutate-instruction'
@@ -210,6 +199,7 @@ export type ApplicationObservation =
   | StateStoreListApplicationObservation
   | LocalizedFormApplicationObservation
   | CeCompositionApplicationObservation
+  | ComponentLifetimeObservation
   | ProjectsAndMilestonesApplicationObservation;
 
 export interface CheckpointTranscript {

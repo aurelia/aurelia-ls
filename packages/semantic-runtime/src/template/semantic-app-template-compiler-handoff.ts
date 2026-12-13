@@ -1,13 +1,16 @@
 import path from 'node:path';
 
 import type { SemanticApp } from '../api/runtime.js';
+import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import {
   semanticSourceReferenceMatchesFilePath,
   type SemanticSourceReference,
 } from '../api/source-reference.js';
 import type { KernelStore } from '../kernel/store.js';
-import type { IdentityHandle, ProductHandle } from '../kernel/handles.js';
+import type { AddressHandle, IdentityHandle, ProductHandle } from '../kernel/handles.js';
+import { SourceFileRole } from '../kernel/address.js';
+import { sourceFileAddressForAddress } from '../kernel/source-address.js';
 import type { ComputationRun } from '../kernel/computation-lifecycle.js';
 import {
   BrowserEffectiveTemplateMaterializer,
@@ -18,6 +21,7 @@ import {
   serializeBrowserTemplateInnerHtml,
 } from './browser-template-parser.js';
 import type { TemplateCompilerDomServices } from './template-compiler-execution.js';
+import type { TemplateResourceScope } from './compiler-world.js';
 import { queryTemplateCompilerDescendantElements } from './template-compiler-dom-selectors.js';
 import { selectBrowserTemplateCompilerCarrier } from './browser-template-selection.js';
 import {
@@ -70,6 +74,10 @@ import {
   type TemplateCompilerOccurrenceLocalDefinitionValue,
 } from './template-compiler-occurrence-family-compilation.js';
 import { TemplateCompilerSiteCursorFrontierKind } from './template-compiler-site-cursor-event.js';
+import { HydrateTemplateControllerInstruction } from './instruction-ir.js';
+import { TemplateProductDetails } from './product-details.js';
+import { RuntimeControllerIssueKind } from './runtime-controller-issue.js';
+import { frameworkTemplateControllerSemanticsForInstruction } from './template-controller-semantics.js';
 
 const domServices: TemplateCompilerDomServices = {
   parse: parseBrowserTemplateContextualFragmentDraft,
@@ -105,6 +113,7 @@ export interface TemplateCompilerCompiledHandoffFrontierCause {
   readonly nodeOccurrenceKey: string | null;
   readonly attributeOccurrenceKey: string | null;
   readonly issue: TemplateCompilerCompiledHandoffIssueAuthority | null;
+  readonly frameworkErrorCode: string | null;
   readonly source: SemanticSourceReference | null;
 }
 
@@ -129,6 +138,8 @@ export class SemanticAppTemplateCompilerHandoffBatch {
     readonly resources: readonly SemanticAppTemplateCompilerHandoffResource[],
     readonly unmatchedTemplateSourcePaths: readonly string[],
     readonly runtimeRegistrationRequirements: SemanticAppRuntimeRegistrationRequirements,
+    /** Authored scripts supplying this cohort's effective resource and syntax lookup tables. */
+    readonly compilerResourceSourcePaths: readonly string[],
   ) {}
 }
 
@@ -276,12 +287,64 @@ export function materializeSemanticAppTemplateCompilerHandoffs(
                 .map((candidate) => candidate.compilation.localKey),
             }],
       ),
+      compilerResourceSourcePaths(emission, selectedResources, store),
     );
     app.requireCurrent();
     return batch;
   } finally {
     run.abort();
   }
+}
+
+/**
+ * Resource lookup can change without any template or component carrier edit. Include effective winners
+ * even for negative reads: a registered attribute renamed to a formerly plain HTML attribute changes lowering.
+ * Don't treat every script or every declaration discovered for standalone authoring as a compiler input.
+ */
+function compilerResourceSourcePaths(
+  emission: AureliaAppWorldProjectEmission,
+  resources: readonly TemplateResourceRuntimeAnalysisEmission[],
+  store: KernelStore,
+): readonly string[] {
+  const scopes = new Set<TemplateResourceScope>();
+  const definitions = new Set<ProductHandle>();
+  const headers = new Set<ProductHandle>();
+  const witnesses = new Set<AddressHandle>();
+  for (const { compilation, runtimeAnalysis } of resources) {
+    if (compilation.definition.productHandle != null) definitions.add(compilation.definition.productHandle);
+    scopes.add(compilation.compilerWorld.resourceScope);
+    for (const context of runtimeAnalysis.runtimeRendering.dynamicInstructionContexts) {
+      scopes.add(context.resourceScope);
+    }
+    for (const { origin } of runtimeAnalysis.runtimeComposition.spreads.compilations) {
+      if (origin.kind === 'composition-host') scopes.add(origin.resourceScope);
+    }
+  }
+  for (const scope of scopes) {
+    for (const lookup of [...scope.lookups, ...scope.blockedLookups]) {
+      if (lookup.sourceAddressHandle != null) witnesses.add(lookup.sourceAddressHandle);
+    }
+    for (const resource of [...scope.lookups.map(lookup => lookup.winner), ...scope.syntaxResources]) {
+      if (resource.definitionProductHandle != null) definitions.add(resource.definitionProductHandle);
+      else if (resource.resourceProductHandle != null) headers.add(resource.resourceProductHandle);
+      if (resource.sourceAddressHandle != null) witnesses.add(resource.sourceAddressHandle);
+    }
+  }
+  const paths = new Set<string>();
+  for (const witness of witnesses) {
+    const source = sourceFileAddressForAddress(store, witness);
+    if (source?.role === SourceFileRole.AppSource) {
+      paths.add(sourceFileAddressHostPath(emission.project.workspaceRootDir, source));
+    }
+  }
+  for (const attachment of emission.resources.readDefinitionSourceAttachments()) {
+    if (!definitions.has(attachment.definitionProductHandle) && !headers.has(attachment.headerProductHandle)) continue;
+    for (const file of attachment.nameInputSourcePaths) paths.add(file);
+    for (const span of [attachment.carrier, attachment.definitionExpression, attachment.target, attachment.targetDeclaration]) {
+      if (span != null) paths.add(span.sourceFilePath);
+    }
+  }
+  return [...paths].sort();
 }
 
 function resourceAddress(
@@ -382,6 +445,7 @@ function prepareResource(
     }));
   }
   const instructions = projectTemplateCompilerRuntimeInstructionFamily({
+    compilerTarget: compilation.compilerWorld.compilerTarget,
     family: family.value,
     productDetails: store,
     resourceRepresentation: TemplateCompilerRuntimeResourceRepresentation.Name,
@@ -519,6 +583,7 @@ function prepareOccurrenceResource(
 
   const projected = [occurrence.value.rootFamily, ...occurrence.value.locals.map((local) => local.family)].map((family) => {
     const instructions = projectTemplateCompilerRuntimeInstructionFamily({
+      compilerTarget: compilation.compilerWorld.compilerTarget,
       family,
       productDetails: run.domainReadProjection,
       resourceRepresentation: TemplateCompilerRuntimeResourceRepresentation.Name,
@@ -628,6 +693,15 @@ function finalizeResource(
   }
   const resource = preparation.resource;
   const compilation = resource.compilation;
+  const orphan = rootConditionalLinkFailure(resource, preparation.family, store);
+  if (orphan != null) {
+    return unavailableMaterialization(resource, {
+      state: TemplateCompilerCompiledHandoffState.Abrupt,
+      source: preparation.source,
+      value: null,
+      reasons: [orphan],
+    });
+  }
   const spreadCompilations = [
     projectRuntimeSpreadCompilationHandoffs({
       resource,
@@ -684,6 +758,7 @@ function finalizeResource(
       sourceAttachment: preparation.sourceAttachment,
     },
     markup: preparation.markup,
+    compilerTarget: compilation.compilerWorld.compilerTarget,
     authoredSourceRevision: preparation.authoredSourceRevision,
     sourceMap,
     source: preparation.source,
@@ -740,6 +815,55 @@ function finalizeResource(
       })),
     ],
   );
+}
+
+/**
+ * An authored controller issue alone cannot reject a build: hooks may reorder the final rows, and
+ * lazy views need not run. Require the same unconditional built-in controller prefix at the app root.
+ */
+function rootConditionalLinkFailure(
+  resource: TemplateResourceRuntimeAnalysisEmission,
+  family: TemplateCompilerContextFamilyValue,
+  store: KernelStore,
+): TemplateCompilerCompiledHandoffReason | null {
+  const { compilation, runtimeAnalysis: { runtimeRendering } } = resource;
+  if (compilation.appRootDefinitionProductHandle !== compilation.definition.productHandle
+    || !runtimeRendering.controllerIssues.some(issue => issue.issueKind === RuntimeControllerIssueKind.ElseWithoutIf)
+    || family.sourceOpenSeams.length > 0) return null;
+
+  const children = runtimeRendering.rootController.readChildren();
+  for (const [index, row] of family.root.rows.entries()) {
+    const instruction = row.instructions[0];
+    const child = children[index];
+    if (row.instructions.length !== 1 || !(instruction instanceof HydrateTemplateControllerInstruction)
+      || instruction.attribute.productHandle == null || child?.instructionProductHandle == null
+      || frameworkTemplateControllerSemanticsForInstruction(store, instruction) == null) return null;
+    const authored = store.readProductDetail(TemplateProductDetails.Instruction, child.instructionProductHandle);
+    if (!(authored instanceof HydrateTemplateControllerInstruction)
+      || authored.attribute.productHandle !== instruction.attribute.productHandle
+      || authored.definitionProductHandle !== instruction.definitionProductHandle
+      || authored.linked !== instruction.linked) return null;
+    const issue = runtimeRendering.controllerIssues.find(candidate =>
+      candidate.issueKind === RuntimeControllerIssueKind.ElseWithoutIf && candidate.controllerProductHandle === child.productHandle);
+    if (issue == null) continue;
+    // RC.2 dereferences a missing first sibling before reaching the mapped AUR0810 throw.
+    if (index === 0 && compilation.compilerWorld.compilerTarget === 'rc2') return null;
+    return {
+      stage: TemplateCompilerCompiledHandoffStage.RuntimeInstructions,
+      reasonKind: issue.issueKind,
+      summary: issue.message + ' Place [else] after [if] in the same controller sequence.',
+      stableKeys: [issue.productHandle],
+      frontierCause: {
+        frontierKind: issue.phase,
+        nodeOccurrenceKey: null,
+        attributeOccurrenceKey: null,
+        frameworkErrorCode: issue.frameworkErrorCode,
+        source: sourceReference(store, issue.sourceAddressHandle),
+        issue: issueAuthority(issue),
+      },
+    };
+  }
+  return null;
 }
 
 function uniquePreparedFamiliesByDefinitionProduct(
@@ -814,6 +938,15 @@ function resourceMatchesPath(
   return candidates.some((candidate) => semanticSourceReferenceMatchesFilePath(source, candidate));
 }
 
+function issueAuthority(issue: TemplateCompilerCompiledHandoffIssueAuthority): TemplateCompilerCompiledHandoffIssueAuthority {
+  return {
+    productHandle: issue.productHandle,
+    identityHandle: issue.identityHandle,
+    issueKind: issue.issueKind,
+    frameworkErrorCode: issue.frameworkErrorCode,
+  };
+}
+
 function contextFamilyReason(
   reason: TemplateCompilerContextFamilyCompilationReason,
   store: KernelStore,
@@ -829,16 +962,10 @@ function contextFamilyReason(
       ? null
       : {
           frontierKind: cause.frontierKind,
+          frameworkErrorCode: cause.frameworkErrorCode,
           nodeOccurrenceKey: cause.nodeOccurrenceKey,
           attributeOccurrenceKey: cause.attributeOccurrenceKey,
-          issue: issue == null
-            ? null
-            : {
-                productHandle: issue.productHandle,
-                identityHandle: issue.identityHandle,
-                issueKind: issue.issueKind,
-                frameworkErrorCode: issue.frameworkErrorCode,
-              },
+          issue: issue == null ? null : issueAuthority(issue),
           source: sourceReference(store, cause.sourceAddressHandle),
         },
   };
@@ -913,7 +1040,9 @@ function combinedSpreadCompilationClosure(
   results: readonly RuntimeSpreadCompilationHandoffResult[],
 ): TemplateCompilerCompiledHandoffSpreadClosure {
   const unavailable = results.filter((result) => result.state !== RuntimeSpreadCompilationHandoffState.Exact);
-  if (unavailable.length === 0) return { state: 'exact', reasons: [] };
+  if (unavailable.length === 0) return {
+    state: 'exact', reasons: [], directExpressions: results.flatMap(result => result.directExpressions),
+  };
   const state = unavailable.some((result) => result.state === RuntimeSpreadCompilationHandoffState.Ineligible)
     ? 'ineligible'
     : unavailable.some((result) => result.state === RuntimeSpreadCompilationHandoffState.Open)
@@ -925,6 +1054,7 @@ function combinedSpreadCompilationClosure(
       reasonKind: reason.reasonKind,
       summary: reason.summary,
       stableKeys: reason.stableKeys,
+      source: reason.source,
     }))),
   };
 }

@@ -767,6 +767,11 @@ export class BindingScope {
     return this.locateThis(ancestor).toLookup();
   }
 
+  /** `$parent?.$parent.name` short-circuits on a missing first parent, not a missing second parent. */
+  missesOptionalAncestor(guard: number | undefined): boolean {
+    return guard != null && this.locateThis(guard).lookupKind === BindingScopeLookupKind.MissingAncestor;
+  }
+
   locateThis(ancestor: number = 0): BindingScopeLocatedLookup {
     let current: BindingScope | null = this;
 

@@ -1536,6 +1536,7 @@ function referencesForTemplateInstruction(
         common,
         htmlAttributeReferenceReferences(instruction.attribute),
         expressionReferences(...instruction.expressionProductHandles),
+        kernelRecordReferences(...(instruction.textContentSources ?? [])),
       );
     case TemplateInstructionKind.ListenerBinding:
       return mergeKernelDetailReferences(

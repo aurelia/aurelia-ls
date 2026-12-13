@@ -173,12 +173,18 @@ export const enum AuthoredScopePathKind {
   AncestorBindingContext = 'ancestor-binding-context',
 }
 
+export interface AuthoredScopeGuard {
+  /** Zero-based index of the qualifier immediately before this `?.`. */
+  readonly qualifierIndex: number;
+  readonly span: SourceSpan;
+}
+
 /** Exact parser-local source provenance for an authored `$this` or `$parent` path. */
 export class AuthoredScopePath {
   constructor(
     readonly pathKind: AuthoredScopePathKind,
     readonly qualifierSpans: readonly SourceSpan[],
-    readonly optionalAccessSpan: SourceSpan | null = null,
+    readonly optionalAccesses: readonly AuthoredScopeGuard[] = [],
   ) {
     if (
       qualifierSpans.length === 0
@@ -188,8 +194,17 @@ export class AuthoredScopePath {
     }
   }
 
+  /** Separator on the final named access (not a guard on an earlier parent). */
+  get optionalAccessSpan(): SourceSpan | null {
+    const last = this.optionalAccesses.at(-1);
+    return last?.qualifierIndex === this.qualifierSpans.length - 1 ? last.span : null;
+  }
+
   withOptionalAccess(span: SourceSpan): AuthoredScopePath {
-    return new AuthoredScopePath(this.pathKind, this.qualifierSpans, span);
+    return new AuthoredScopePath(this.pathKind, this.qualifierSpans, [
+      ...this.optionalAccesses,
+      { qualifierIndex: this.qualifierSpans.length - 1, span },
+    ]);
   }
 }
 
@@ -203,7 +218,7 @@ export class AccessScopeExpression extends ExpressionNodeBase {
     /** Runtime Scope depth; independent from the number of authored qualifiers. */
     readonly ancestor: number = 0,
     readonly authoredScopePath: AuthoredScopePath | null = null,
-    /** Intended optional explicit-ancestor lookup semantics retained ahead of the framework parser fix. */
+    /** A guard somewhere on the explicit scope lookup path, independent of the target runtime. */
     readonly optional: boolean = false,
   ) {
     super(span);
@@ -296,6 +311,17 @@ export function scopeExpressionWasAuthoredFromCurrentBindingContext(
   expression: AccessScopeExpression | CallScopeExpression,
 ): boolean {
   return expression.authoredScopePath?.pathKind === AuthoredScopePathKind.CurrentBindingContext;
+}
+
+/** Last guarded runtime depth, including arrow scopes. A guard on the current scope needs no runtime field. */
+export function scopeOptionalAncestor(expression: AccessScopeExpression | CallScopeExpression): number | undefined {
+  const optional = expression.$kind === 'CallScope' ? expression.optionalAccess : expression.optional;
+  if (!optional || expression.ancestor === 0) return undefined;
+  const path = expression.authoredScopePath;
+  const guard = path?.optionalAccesses.at(-1);
+  return path == null || guard == null
+    ? expression.ancestor
+    : expression.ancestor - path.qualifierSpans.length + guard.qualifierIndex + 1;
 }
 
 @auLink('expression-parser:CallMemberExpression')
@@ -593,6 +619,8 @@ export type IsLeftHandSide =
 /** Whether a left-hand-side tree contains an optional access or call segment. */
 export function expressionHasOptionalChain(expression: IsLeftHandSide): boolean {
   switch (expression.$kind) {
+    case 'AccessThis':
+      return (expression.authoredScopePath?.optionalAccesses.length ?? 0) > 0;
     case 'AccessScope':
       return expression.optional;
     case 'AccessMember':

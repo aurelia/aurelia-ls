@@ -118,10 +118,11 @@ import {
   TemplateCompilerSiteCursorSemanticResolver,
 } from './template-compiler-site-cursor-semantics.js';
 import {
+  createNativeTextContentInstruction,
+  targetsNativeTextContent,
   TemplateCompilerTextHoleSourceRange,
   TemplateCompilerTextInstructionAllocation,
   type TemplateCompilerTextInstructionAllocationRequest,
-  type TemplateCompilerTextInstructionStaging,
   type TemplateCompilerTextInstructionStagingAuthority,
   TemplateCompilerTextInstructionStagingRequest,
   stageTemplateCompilerTextInstructions,
@@ -481,6 +482,7 @@ class TemplateCompilerRootSiteCursor {
   private readonly taskSession: TemplateCompilerSiteCursorTaskSession;
   private readonly attributeOwners: TemplateCompilerLiveAttributeOwnerResult[] = [];
   private readonly hydrateElementEnvelopes: TemplateCompilerHydrateElementStagingResult[] = [];
+  private readonly nativeTextTargets = new Map<TemplateCompilerTextOccurrence, HtmlNodeReference>();
   private readonly rootState: TemplateCompilerRootCompilationAccumulator;
   private readonly allocations: TemplateCompilerLiveAllocationLedger;
   private readonly allocationNamespace: TemplateCompilerLiveAllocationNamespace;
@@ -1256,11 +1258,38 @@ class TemplateCompilerRootSiteCursor {
     }
 
     const hydrateElementDraft = hydrateElementEnvelope.draft;
+    if (targetsNativeTextContent(this.compilerReads.world.compilerTarget, element, elementDefinition != null)) {
+      const children = element.readChildren();
+      if (children.length === 1 && children[0] instanceof TemplateCompilerTextOccurrence) {
+        this.nativeTextTargets.set(children[0], authoredElement?.toReference()
+          ?? new HtmlNodeReference(element.nodeKind, null, null, null));
+      } else if (children.length !== 0) {
+        // Hooks can synthesize non-RCDATA structures. Per-child lowering cannot represent aggregate textContent.
+        this.stop(TemplateCompilerSiteCursorFrontierKind.TextReloweringRequired, element, null, null, successor,
+          'Native textarea/title content after compilation hooks requires a single text source.');
+        return null;
+      }
+    }
     const hasTemplateController = assembly.instructionStaging.templateControllers.length > 0;
     const hasClosedProjection = hydrateElementDraft?.projection.state
       === TemplateCompilerHydrateElementProjectionState.PendingExtraction;
 
     if (processContent?.returnedFalse === true && element.readChildren().length > 0) {
+      // Returning false skips projection, but the framework still replaces a containerless host.
+      // Do not certify loss of remaining content as an exact compilation. Inspect the *post-hook*
+      // children before both ordinary placement and any template-controller transition.
+      if (hydrateElementDraft?.containerless.effective === true
+        && hydrateElementDraft.projection.postProcessChildren.some(child => !(child instanceof TemplateCompilerCommentOccurrence)
+          && (!(child instanceof TemplateCompilerTextOccurrence) || /[^\t\n\f\r ]/u.test(child.text)))) {
+        this.stop(
+          TemplateCompilerSiteCursorFrontierKind.AfterAttributesBeforeContainerless,
+          element, null, null, successor,
+          `processContent returned false for containerless '${lookupName}'. Replacing the host would discard `
+            + 'its uncompiled children. Keep the host, consume the children in the hook, or allow projection.',
+          authoredElement?.tagNameAddressHandle ?? elementDefinition?.processContent?.addressHandle,
+        );
+        return null;
+      }
       this.excludeSubtree(element, element, TemplateCompilerSiteSpendDisposition.ProcessContentSuppressed, element.readChildren());
       if (this.frontier != null) return null;
     }
@@ -1780,13 +1809,19 @@ class TemplateCompilerRootSiteCursor {
         null,
         TemplateCompilerSiteCursorSiteOutcome.ReloweringRequired,
       ));
+      const blocked = text.inputReference == null
+        ? null
+        : this.preWalk.blockedTextForBrowserProduct(text.inputReference.productHandle);
       this.stop(
         TemplateCompilerSiteCursorFrontierKind.AuthoredPrecedentMismatch,
         text,
         null,
         null,
         successor,
-        'Text authored/browser correspondence remains open or unavailable.',
+        blocked == null
+          ? 'Text authored/browser correspondence remains open or unavailable.'
+          : `${blocked.summary} Move the affected interpolation into a single valid text container.`,
+        blocked?.sourceAddressHandle,
       );
       return;
     }
@@ -1943,14 +1978,14 @@ class TemplateCompilerRootSiteCursor {
         'Live text accounting conflicted with the site ledger.');
       return;
     }
-    let staging: TemplateCompilerTextInstructionStaging | null = null;
+    let staging: TemplateCompilerSiteCursorTextEvent['instructionStaging'] = null;
     let liveParse: TemplateCompilerSiteCursorTextEvent['liveParse'] = null;
     if (interpolated) {
       const siteKey = `${this.binding.lane.localKey}:live-text:${text.occurrenceKey}`;
       const allocation = this.allocations.allocateExpression(siteKey, `${siteKey}:expression`, 'Interpolation', text.text, 0);
       this.allocations.bindExpression(allocation.productHandle, read.observation, result, null);
       liveParse = { expressionProductHandle: allocation.productHandle, read };
-      staging = stageTemplateCompilerTextInstructions(new TemplateCompilerTextInstructionStagingRequest(
+      staging = this.stageTextTarget(text, new TemplateCompilerTextInstructionStagingRequest(
         new CursorTextInstructionStagingAuthority(this.allocations),
         siteKey,
         text.occurrenceKey,
@@ -1980,7 +2015,7 @@ class TemplateCompilerRootSiteCursor {
   private stageTextInstructions(
     text: TemplateCompilerTextOccurrence,
     bundle: TemplateCompilerNormalizedTextSite,
-  ): TemplateCompilerTextInstructionStaging | null {
+  ): TemplateCompilerSiteCursorTextEvent['instructionStaging'] {
     const parseResult = bundle.expressionParse.result;
     if (parseResult.kind !== ExpressionParseResultKind.InterpolationSuccess) return null;
     const siteKey = `${this.binding.lane.localKey}:live-text:${text.occurrenceKey}`;
@@ -2002,7 +2037,7 @@ class TemplateCompilerRootSiteCursor {
       this.allocations.bindSource(source);
       return source;
     });
-    return stageTemplateCompilerTextInstructions(new TemplateCompilerTextInstructionStagingRequest(
+    return this.stageTextTarget(text, new TemplateCompilerTextInstructionStagingRequest(
       new CursorTextInstructionStagingAuthority(this.allocations),
       siteKey,
       text.occurrenceKey,
@@ -2011,6 +2046,24 @@ class TemplateCompilerRootSiteCursor {
       parseResult,
       sources,
     ));
+  }
+
+  private stageTextTarget(
+    text: TemplateCompilerTextOccurrence,
+    request: TemplateCompilerTextInstructionStagingRequest,
+  ): TemplateCompilerSiteCursorTextEvent['instructionStaging'] {
+    const element = this.nativeTextTargets.get(text);
+    if (element == null) return stageTemplateCompilerTextInstructions(request);
+    if (request.parseResult.kind !== ExpressionParseResultKind.InterpolationSuccess) return null;
+    const allocation = this.allocations.allocateInstruction(
+      request.siteKey, 'text-content', TemplateInstructionKind.Interpolation,
+      request.sources[0]!.carrierSourceAddressHandle, `${request.siteKey}:text-content`,
+    );
+    const instruction = createNativeTextContentInstruction(
+      allocation, element, request.expressionProductHandle, request.sources,
+    );
+    this.allocations.bindInstruction(instruction);
+    return stageTemplateCompilerTextInstructions(request, instruction);
   }
 
   private stageLetElement(
@@ -2529,6 +2582,7 @@ class TemplateCompilerRootSiteCursor {
     }
     if (result.state === TemplateCompilerSurrogateStagingState.Exact) return;
     const reason = result.reasons[0];
+    const attribute = reason?.contribution?.frame.attribute ?? null;
     this.stop(
       reason?.reasonKind === TemplateCompilerSurrogateStagingReasonKind.TemplateControllerInvalid
         ? TemplateCompilerSiteCursorFrontierKind.InvalidSurrogateTemplateController
@@ -2538,10 +2592,8 @@ class TemplateCompilerRootSiteCursor {
             ? TemplateCompilerSiteCursorFrontierKind.SurrogateStructuralMutationPending
             : TemplateCompilerSiteCursorFrontierKind.SurrogateClassificationOpen,
       carrier,
-      owner.terminalContribution?.frame.attribute ?? null,
-      owner.terminalContribution == null
-        ? null
-        : this.semantics.singularAttributeBundle(owner.terminalContribution.frame.attribute),
+      attribute,
+      attribute == null ? null : this.semantics.singularAttributeBundle(attribute),
       null,
       reason?.summary ?? 'Surrogate live classification remained unavailable.',
     );
@@ -2618,7 +2670,10 @@ class TemplateCompilerRootSiteCursor {
       this.binding.forest.mutationRevision,
       this.binding.execution.sequence.readOperations().length,
       summary,
-      sourceAddressHandle,
+      sourceAddressHandle
+        ?? (attribute == null ? null : this.semantics.originRoute(attribute)?.exactOrigin?.authored.addressHandle)
+        ?? (node == null ? null : this.semantics.originRoute(node)?.exactOrigin?.authored.addressHandle)
+        ?? null,
       terminalOperation,
     );
     this.frontier = frontier;
@@ -2862,10 +2917,13 @@ function liveAllocationSnapshotIsCoherent(
         retainExpression(event.liveParse.expressionProductHandle, event.liveParse.read.observation,
           event.liveParse.read.value, null);
       }
-      for (const hole of event.instructionStaging?.holes ?? []) {
-        expectedInstructions.set(hole.instruction.productHandle, hole.instruction);
-        const sourceAddressHandle = hole.source.sourceAddressHandle;
-        if (sourceAddressHandle != null) expectedSources.set(sourceAddressHandle, hole.source);
+      const staging = event.instructionStaging;
+      if (staging == null) continue;
+      for (const instruction of staging.instructions) {
+        expectedInstructions.set(instruction.productHandle, instruction);
+      }
+      for (const source of staging.sources) {
+        if (source.sourceAddressHandle != null) expectedSources.set(source.sourceAddressHandle, source);
       }
     } else if (event instanceof TemplateCompilerSiteCursorLetElementEvent) {
       expectedInstructions.set(event.staging.instruction.productHandle, event.staging.instruction);

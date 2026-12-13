@@ -120,7 +120,8 @@ export class TemplateRuntimeAnalysisProjectContext {
       scope.blockedLookups,
       inheritedServices.compilerHooks.toCandidate(),
       inheritedServices.cssClassMapping.toCandidate(),
-    ));
+      inheritedServices.compilerTarget,
+    ), inheritedServices.rendering);
   }
 
   /** Spend every exact compiler product required before analyzing one resource. */

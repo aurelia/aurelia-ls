@@ -186,7 +186,10 @@ products; target JavaScript emission remains outside this substrate.
 - `browser-template-correspondence.ts` conservatively relates one authored draft to the exact browser draft and parser
   authorities before carrier selection. It uses opening-token/range anchors for exact occurrences, reconstruction
   cohorts for one-to-many recovery, named implied/drop/factory derivations, and explicit unresolved partitions for
-  composite, partial, normalized-subspan, or profile-divergent cases. Stable occurrence keys combine template identity
+  composite, partial, normalized-subspan, or profile-divergent cases. When HTML strips a leading textarea LF,
+  the complete decoded text can still have a proven source even if the tokenizer starts its range later. The
+  `decoded-range` association requires the same opening token, sole child, complete scalar and a boundary map.
+  Stable occurrence keys combine template identity
   with unambiguous authored or browser paths; a separate currentness receipt includes source revision, markup digest,
   authored recovery policy, parser authority, and planner schemas. The helper remains product-free and internal; the
   compiled-handoff owner spends it into structural and derivation products before detaching the build-consumer value.
@@ -319,10 +322,15 @@ products; target JavaScript emission remains outside this substrate.
   produce a zero-prop hydration wrapper; Error/Companion expression results never become committed value instructions.
   HydrateElement, TC child definitions, projections, processContent metadata, and containerless geometry remain the
   later structural convergence boundary.
-- `template-compiler-text-instruction-staging.ts` is the corresponding shared text-hole law. A completed interpolation
+- `template-compiler-text-instruction-staging.ts` is the corresponding shared text-hole law. Ordinary completed text
   owns one nominal `TextBindingInstruction` per parser expression in chain order, with explicit occurrence/hole slots
   and exact caller-supplied ranges. Authored compiled-template traversal and compatible live cursor text events use the
   same staging; static, companion, invalid, and relowering text allocate no committed hole instructions.
+  The explicit post-RC preview lowers native HTML `textarea` and `title` interpolation onto the element instead:
+  after its attributes, append one `InterpolationInstruction` with `isTextContent: true`, consume the text source,
+  and mark the now-empty element once. The renderer still creates one `ContentBinding` per expression. The flag
+  never follows from a `textContent` target alone. Resolved custom elements, SVG titles and RC.2 keep ordinary
+  lowering; a hook-created multi-node native content tree lacks a single scalar source and is refused.
 - `template-compiler-reached-site-semantics.ts`, `template-compiler-site-spend-ledger.ts`, and
   `template-compiler-site-cursor.ts` join that transaction to current root invocation authority. Scalar capture and
   authored/browser routes are shared with the cursor rather than re-derived. Singular compatible sites, successfully
@@ -649,8 +657,9 @@ products; target JavaScript emission remains outside this substrate.
   known row boundaries, projected/logical target ordinals, target kinds, authored target lineage, and instruction
   grouping. Row posture and context frontiers keep executable command/process effects from turning later projected
   ordinals into false exactness. Open command bodies still allocate their known target row with an empty exact row
-  sequence. A closed text interpolation keeps one parser-owned aggregate expression product while each hole owns an
-  independent complete target row, `TextBindingInstruction`, exact expression-range source, and stable chain index.
+  sequence. A closed text interpolation keeps one parser-owned aggregate expression product. Each hole owns an
+  exact expression-range source and stable chain index, with a separate target row and `TextBindingInstruction`
+  except for the preview's native element-content instruction above.
   An incomplete text parse retains one explicitly open compatibility row/instruction with a null aggregate chain
   selector so MCP and IDE keep the instruction-to-scope handoff without making that row AOT-emittable. A typed
   `compiler.open-text-expansion` seam owns that uncertainty. The root `TemplateCompilationContext` remains the durable
@@ -874,8 +883,13 @@ products; target JavaScript emission remains outside this substrate.
   static string `component` / `view-model` names probe the parent hydration-context controller container, including
   controller-local dependency resource slots, and map missing custom elements to `AUR0806`. Runtime composition
   re-entry/deactivation errors remain unclaimed until lifecycle phases are
-  modeled. `else` link-hook failures are also controller-owned: when the previous child controller sibling is not `if`,
-  the issue maps to `AUR0810`. `case` and `default-case` link-hook failures use the same lane: missing parent `switch` maps to
+  modeled. `else` link-hook failures are also controller-owned (`AUR0810`). RC.2 requires the previous child controller
+  to be the built-in `If`. The explicit post-RC preview also accepts a preceding built-in `Else` carrying `linked: true`.
+  This flag comes from the outer definition's `linkTarget` matching the immediately inner controller's canonical name
+  on the same element. Only controller attributes count; neither an alias nor a local namesake supplies built-in flow
+  semantics. Each continuation preserves the preceding false scopes. Build admission rejects a proven broken link in a
+  matching unconditional app-root controller prefix, not every issue in a potentially lazy or rewritten template.
+  `case` and `default-case` link-hook failures use the same lane: missing parent `switch` maps to
   `AUR0815`, and a second `default-case` linked to the same switch maps to `AUR0816`. Promise-result controller
   link-hook failures are the same kind of controller-owned issue: orphan `pending`, `then`, and `catch` controllers map
   to `AUR0813` when their rendering parent is not the synthetic view owned by a parent `promise` controller. Portal
@@ -1706,8 +1720,12 @@ ownership to the shared composition inquiry for literal named-CE and null-templa
 belong to the emitted compiler cohort in its actual DI context; bound component inputs, dynamic markup, reference
 escapes, and unclosed captured-attribute compilation retain compiler demand. Evaluated candidates and TypeScript union
 coverage are not lifetime closure. Compiler-only composition spread instructions use numeric ABI plus the active
-Rendering service, without invented rendered-instruction claims; their not-yet-modeled expression-resource activation
-keeps resource registrations conservative. `enhance` and other programmatic compiler demand remain independent.
+Rendering service, without invented rendered-instruction claims. Their resource requirements include every wrapper in
+the accepted capture expressions and known behavior-to-converter projections. The value comes from the declaring
+scope, but resource resolution uses the actual AuCompose invocation container. Raw i18n key interpolations also
+contribute demand despite having no ordinary expression product. This is a may-use set, not a lifecycle simulation:
+missing lookups or opaque captured binding behaviors keep the resource group. `enhance` and other programmatic
+compiler demand remain independent.
 Classified programmatic resource/renderer/event use is likewise distinct from uninspected reachable
 code, unresolved modules, and external package boundaries that can hide compiler use.
 The exactness proof has a separate closure-pressure owner: evaluator reachability selects runtime-code sources, checker-

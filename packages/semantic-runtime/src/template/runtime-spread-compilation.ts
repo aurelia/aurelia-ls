@@ -2,6 +2,7 @@ import type { IdentityHandle, ProductHandle } from '../kernel/handles.js';
 import type { OpenSeamReasonKind } from '../kernel/open-seam.js';
 import { RuntimeRendererSpreadCompileState } from './runtime-renderer.js';
 import type { HtmlElement } from './html-ir.js';
+import type { TemplateResourceScope } from './compiler-world.js';
 import type { KernelStoreRecord } from '../kernel/store.js';
 import { KernelVocabulary } from '../kernel/vocabulary.js';
 
@@ -29,6 +30,9 @@ export type RuntimeSpreadCompilationOrigin = {
   readonly kind: 'composition-host';
   readonly contextProductHandle: ProductHandle;
   readonly contextIdentityHandle: IdentityHandle;
+  /** SpreadBinding renders through AuCompose's own locator, not the declaring or composed CE's. */
+  readonly compilerWorldProductHandle: ProductHandle;
+  readonly resourceScope: TemplateResourceScope;
   /** Addressless host created by AuCompose, rather than a target row in a compiled template. */
   readonly host: HtmlElement;
   /** Original captured attributes retained by the composed element, in native partition order. */

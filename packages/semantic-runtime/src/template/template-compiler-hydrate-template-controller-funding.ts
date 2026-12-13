@@ -6,6 +6,7 @@ import type { HydrateTemplateControllerInstruction, TemplateInstruction } from '
 import {
   stageTemplateCompilerHydrateTemplateControllerInstruction,
   TemplateCompilerHydrateTemplateControllerDraft,
+  type TemplateControllerLink,
 } from './template-compiler-instruction-staging.js';
 import {
   TemplateCompilerLiveProductReservationRole,
@@ -92,6 +93,7 @@ export class TemplateCompilerHydrateTemplateControllerFundingDraft {
     readonly props: readonly TemplateInstruction[],
     readonly sourceAddressHandle: TemplateInstruction['sourceAddressHandle'],
     readonly childFundingPlan: TemplateCompilerHydrateTemplateControllerChildFundingPlan,
+    readonly link?: TemplateControllerLink,
   ) {
     if (
       row.edge !== edge
@@ -129,6 +131,7 @@ export class TemplateCompilerFundedHydrateTemplateControllerEdge {
       || instruction.node !== draft.node
       || instruction.attribute !== draft.attribute
       || instruction.controllerName !== draft.controllerName
+      || (instruction.linkTargetOpen ? 'open' : instruction.linked) !== draft.link
       || instruction.resource !== draft.resource
       || instruction.childCompiledTemplate !== childFunding.compiledTemplate
       || !sameObjects(
@@ -187,6 +190,7 @@ export function fundTemplateCompilerHydrateTemplateControllers(
         draft.resource,
         draft.props,
         draft.sourceAddressHandle,
+        draft.link,
       ),
       authority,
       (instructionLocal) => {

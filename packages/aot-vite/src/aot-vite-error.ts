@@ -11,6 +11,7 @@ export type AotViteErrorCode =
 export class AotViteError extends Error {
   public readonly code: AotViteErrorCode;
   public readonly sourcePath: string | undefined;
+  public readonly id: string | undefined;
 
   public constructor(
     code: AotViteErrorCode,
@@ -18,9 +19,12 @@ export class AotViteError extends Error {
     sourcePath?: string,
     cause?: unknown,
   ) {
-    super(message, cause === undefined ? undefined : { cause });
+    // Vite normally prints the outer plugin message, not Error.cause.
+    super(cause instanceof Error && cause.message !== message ? `${message} ${cause.message}` : message,
+      cause === undefined ? undefined : { cause });
     this.name = "AotViteError";
     this.code = code;
     this.sourcePath = sourcePath;
+    this.id = sourcePath;
   }
 }

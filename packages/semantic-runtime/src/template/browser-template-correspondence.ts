@@ -20,11 +20,11 @@ import {
   type ParsedHtmlNodeDraft,
 } from './html-parse-materializer.js';
 import { htmlAsciiLowercase } from './html-ascii.js';
-import { HtmlIrNodeKind, HtmlRecoveryKind } from './html-ir.js';
+import { HtmlIrNodeKind, HtmlNamespaceKind, HtmlRecoveryKind } from './html-ir.js';
 import type { TemplateRecoveryPolicy } from './parse-context.js';
 
 export const BROWSER_TEMPLATE_CORRESPONDENCE_SCHEMA_VERSION =
-  'semantic-runtime/browser-template-correspondence/v2' as const;
+  'semantic-runtime/browser-template-correspondence/v3' as const;
 
 export type BrowserTemplateCorrespondencePathSegment = number | 'template-content';
 
@@ -74,7 +74,7 @@ export class AuthoredBrowserNodeDerivationDraft {
     readonly authored: AuthoredNodeDraftReference,
     readonly browser: BrowserNodeOccurrenceDraftReference,
     /** Exact token/range association; placement and value fidelity are deliberately separate. */
-    readonly association: 'opening-token' | 'exact-range',
+    readonly association: 'opening-token' | 'exact-range' | 'decoded-range',
     readonly extent: 'identical' | 'divergent',
     readonly placement: 'retained' | 'wrapped-by-implied-node' | 'reparented',
     readonly value: 'not-applicable' | 'identical' | 'normalized',
@@ -252,7 +252,7 @@ interface BrowserAttributeEntry {
 interface MatchedNode {
   readonly authored: AuthoredNodeEntry;
   readonly browser: BrowserNodeEntry;
-  readonly association: 'opening-token' | 'exact-range';
+  readonly association: AuthoredBrowserNodeDerivationDraft['association'];
 }
 
 /** Product-free conservative planner. It never treats a parse5 location envelope as lineage by itself. */
@@ -367,6 +367,24 @@ export function planBrowserTemplateCorrespondence(
         candidate.draft.nodeKind === HtmlIrNodeKind.Text
         && rangesIntersect(candidate.draft.start, candidate.draft.end, location.startOffset, location.endOffset)
       );
+      // After dropping textarea's first LF the tokenizer may locate the remaining text at the
+      // next token, even inside a character reference. Require the exact owning tag, its only
+      // text child, the full decoded scalar and its offset table; a partial range alone is not proof.
+      const source = intersecting.length === 1 ? intersecting[0] : null;
+      const owner = browser.parent?.draft;
+      if (source?.parent != null && owner?.nodeKind === BrowserTemplateDraftNodeKind.Element
+        && owner.namespace === HtmlNamespaceKind.Html && owner.tagName === 'textarea' && owner.children.length === 1
+        && owner.startTagSourceLocation?.startOffset === source.parent.draft.start
+        && source.parent.draft.children.length === 1
+        && source.draft.start === owner.startTagSourceLocation.endOffset
+        && source.draft.end === location.endOffset
+        && (source.draft.decodedText?.offsets?.[0] ?? 0) > 0
+        && source.draft.decodedText?.value === browser.draft.text) {
+        matches.push({ authored: source, browser, association: 'decoded-range' });
+        matchedBrowserKeys.add(browser.ref.occurrenceKey);
+        matchedAuthoredKeys.add(source.ref.occurrenceKey);
+        continue;
+      }
       const kind = intersecting.length > 1 ? 'composite-text' : 'partial-text';
       unresolved.push(unresolvedNodes(
         occurrenceIdentityKey,
@@ -393,6 +411,7 @@ export function planBrowserTemplateCorrespondence(
   const matchesByBrowser = new Map(matches.map((match) => [match.browser.ref.occurrenceKey, match]));
   const nodeDerivations = matches.map((match) => nodeDerivation(match, matchesByBrowser));
   for (const derivation of nodeDerivations) {
+    if (derivation.association === 'decoded-range') continue;
     if (derivation.extent === 'divergent') {
       unresolved.push(unresolvedNodes(
         occurrenceIdentityKey,
@@ -673,7 +692,7 @@ function nodeDerivation(
     : skippedImplied
       ? 'wrapped-by-implied-node'
       : 'retained';
-  const value = match.association === 'exact-range' && match.authored.draft.text !== null
+  const value = match.association !== 'opening-token' && match.authored.draft.text !== null
     ? match.authored.draft.text === ('text' in match.browser.draft ? match.browser.draft.text : null)
       ? 'identical'
       : 'normalized'

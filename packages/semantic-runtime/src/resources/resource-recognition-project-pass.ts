@@ -38,6 +38,7 @@ import {
 import type { FullResourceDefinition } from './resource-definition.js';
 import {
   NamedResourceDefinitionContributionKind,
+  ResourceDefinitionKind,
   registrationResourceKindFor,
 } from './resource-kind.js';
 import {
@@ -226,8 +227,8 @@ function resourceDefinitionSupersedes(
 ): boolean {
   const candidateKind = primaryContributionKind(candidate);
   const currentKind = primaryContributionKind(current);
-  const candidateRank = resourceDefinitionContributionRank(candidateKind);
-  const currentRank = resourceDefinitionContributionRank(currentKind);
+  const candidateRank = resourceDefinitionContributionRank(candidateKind, candidate.type);
+  const currentRank = resourceDefinitionContributionRank(currentKind, current.type);
   if (candidateRank !== currentRank) {
     return candidateRank > currentRank;
   }
@@ -255,16 +256,19 @@ function primaryContributionKind(
 
 function resourceDefinitionContributionRank(
   kind: NamedResourceDefinitionContributionKind | null,
+  type: ResourceDefinitionKind,
 ): number {
   switch (kind) {
     case NamedResourceDefinitionContributionKind.DefinitionObject:
-      return 4;
+      return 5;
     case NamedResourceDefinitionContributionKind.Annotation:
       return 3;
     case NamedResourceDefinitionContributionKind.TypeStaticProperty:
       return 2;
     case NamedResourceDefinitionContributionKind.Convention:
-      return 1;
+      // The transform prepends a non-element decorator. Its initializer therefore runs
+      // after the authored decorators, and installed metadata wins over static $au.
+      return type === ResourceDefinitionKind.CustomElement ? 1 : 4;
     case NamedResourceDefinitionContributionKind.LocalTemplate:
       return 0;
     case NamedResourceDefinitionContributionKind.Header:
@@ -418,6 +422,7 @@ function evaluatedResourceRecognitionContexts(
       conventionTransforms.evidenceHandlesForSource(source.admission),
       index,
       template => conventionTransforms.evidenceHandlesForSource(source.admission, template),
+      conventionTransforms.exportedClassesOnly(source.admission),
     );
     index.add(context);
     contexts.set(source.moduleKey, context);

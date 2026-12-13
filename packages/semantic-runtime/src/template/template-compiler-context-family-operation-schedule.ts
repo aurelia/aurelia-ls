@@ -46,6 +46,7 @@ export const enum TemplateCompilerFamilyOperationScheduleEntryKind {
   ProjectionExtraction = 'projection-extraction',
   OrdinaryTarget = 'ordinary-target',
   TextExpansion = 'text-expansion',
+  TextContentConsumption = 'text-content-consumption',
 }
 
 interface TemplateCompilerFamilyOperationScheduleEntryBase {
@@ -297,18 +298,26 @@ export class TemplateCompilerFamilyOrdinaryTargetOperationScheduleEntry
 
 export class TemplateCompilerFamilyTextOperationScheduleEntry
   implements TemplateCompilerFamilyOperationScheduleEntryBase {
-  readonly entryKind = TemplateCompilerFamilyOperationScheduleEntryKind.TextExpansion;
-  readonly operationKind = TemplateCompilerOperationKind.TextInterpolationExpansion;
+  readonly entryKind;
+  readonly operationKind;
   readonly causeHandles: readonly ClaimEndpointHandle[];
 
   constructor(
     readonly schedule: TemplateCompilerFamilyTextScheduleEntry,
     readonly context: TemplateCompilerExecutionContextReference,
   ) {
-    this.causeHandles = schedule.rows.flatMap((mapping) => rowCauseHandles(mapping.row.instructions));
+    const native = schedule.nativeText?.textContentInstruction;
+    this.entryKind = native == null
+      ? TemplateCompilerFamilyOperationScheduleEntryKind.TextExpansion
+      : TemplateCompilerFamilyOperationScheduleEntryKind.TextContentConsumption;
+    this.operationKind = native == null
+      ? TemplateCompilerOperationKind.TextInterpolationExpansion
+      : TemplateCompilerOperationKind.TextContentConsumption;
+    this.causeHandles = native == null
+      ? schedule.rows.flatMap((mapping) => rowCauseHandles(mapping.row.instructions))
+      : [native.productHandle];
     if (
-      schedule.expansion == null
-      || schedule.rows.length === 0
+      (schedule.expansion == null) !== (native != null)
       || context.targetContext !== schedule.contextMapping.targetContext
       || this.causeHandles.length === 0
     ) {
@@ -317,11 +326,13 @@ export class TemplateCompilerFamilyTextOperationScheduleEntry
   }
 
   get occurrence(): TemplateCompilerTextOccurrence {
-    return this.schedule.expansion!.site.event.text;
+    return this.schedule.nativeText?.text ?? this.schedule.expansion!.site.event.text;
   }
 
   get operationKey(): string {
-    return `${this.context.localKey}:${this.schedule.expansion!.stableSlotKey}`;
+    return this.schedule.nativeText == null
+      ? `${this.context.localKey}:${this.schedule.expansion!.stableSlotKey}`
+      : `${this.context.localKey}:text-content:${this.occurrence.occurrenceKey}`;
   }
 
   get sourceAddressHandle(): AddressHandle | null {
@@ -388,7 +399,7 @@ export class TemplateCompilerContextFamilyOperationSchedule {
       ...lowered.flatMap((entry) => entry.targetRow == null ? [] : [entry.targetRow]),
       ...lets.map((entry) => entry.targetRow),
     ];
-    const expectedTexts = texts.filter((entry) => entry.expansion != null);
+    const expectedTexts = texts.filter((entry) => entry.expansion != null || entry.nativeText != null);
     const generatedEntries = entries.filter(
       (entry): entry is TemplateCompilerFamilyGeneratedContextOperationScheduleEntry =>
         entry instanceof TemplateCompilerFamilyGeneratedContextOperationScheduleEntry,
@@ -540,7 +551,7 @@ export function buildTemplateCompilerContextFamilyOperationSchedule(
         ));
         continue;
       }
-      if (entry.expansion != null) {
+      if (entry.expansion != null || entry.nativeText != null) {
         entries.push(new TemplateCompilerFamilyTextOperationScheduleEntry(
           entry,
           executionContext(entry.contextMapping),

@@ -1,7 +1,7 @@
 import type { ExpressionType } from '../expression/ast.js';
 import type { ExpressionParseResult } from '../expression/parse-result-algebra.js';
 import type { SourceSpan } from '../expression/source-span.js';
-import type { ProductHandle } from '../kernel/handles.js';
+import type { IdentityHandle, ProductHandle } from '../kernel/handles.js';
 import type { TemplateCompilerLiveExpressionAllocation } from './template-compiler-live-allocation.js';
 
 const contextFamilyExpressionValueAuthority = {};
@@ -13,6 +13,7 @@ export class TemplateCompilerContextFamilyExpressionValue {
   constructor(
     authority: object,
     readonly productHandle: ProductHandle,
+    readonly compilerScopeIdentityHandle: IdentityHandle,
     readonly entryFamily: ExpressionType,
     readonly expression: string,
     readonly result: ExpressionParseResult,
@@ -46,6 +47,7 @@ export function projectTemplateCompilerContextFamilyExpressionValue(
   return new TemplateCompilerContextFamilyExpressionValue(
     contextFamilyExpressionValueAuthority,
     allocation.productHandle,
+    compilerRead.compilerScopeIdentityHandle,
     allocation.entryFamily,
     allocation.expression,
     result,

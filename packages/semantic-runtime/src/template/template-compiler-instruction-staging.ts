@@ -10,7 +10,9 @@ import {
   TemplateAttributeEmptyValueBindingPolicy,
 } from './attribute-value-site-selection.js';
 import { BindingCommandInstructionAllocation } from './binding-command-execution.js';
-import type { TemplateCompilerReadObservation } from './compiler-read-view.js';
+import type { TemplateCompilerReadObservation, TemplateCompilerReadView } from './compiler-read-view.js';
+import { AttributeClassificationKind, type AttributeClassification } from './attribute-syntax.js';
+import { CustomAttributeDefinition } from '../resources/custom-attribute-definition.js';
 import type { TemplateVisibleResourceReference } from './compiler-world-reference.js';
 import type {
   HtmlAttributeOwnerLike,
@@ -314,6 +316,36 @@ export function stageTemplateCompilerHydrateAttributeInstruction(
     ));
 }
 
+export type TemplateControllerLink = true | 'open' | undefined;
+
+/**
+ * Same-element linking concerns adjacent controllers, not adjacent attributes or sibling elements.
+ * Spend the classification's selected definitions before resolveResources can erase their identities.
+ */
+export function templateControllerLinks<T>(
+  reads: TemplateCompilerReadView,
+  attributes: readonly T[],
+  classificationFor: (attribute: T) => Pick<AttributeClassification, 'classificationKind' | 'resource'>,
+): ReadonlyMap<T, TemplateControllerLink> | undefined {
+  if (reads.world.compilerTarget !== 'post-rc2-preview' || attributes.length < 2) return;
+  let outer: T | undefined;
+  let links: Map<T, TemplateControllerLink> | undefined;
+  for (const attribute of attributes) {
+    const inner = classificationFor(attribute);
+    if (inner.classificationKind !== AttributeClassificationKind.TemplateController) continue;
+    if (outer != null) {
+      const definition = reads.currentDefinition(classificationFor(outer).resource);
+      if (!(definition instanceof CustomAttributeDefinition) || definition.linkTargetOpen) {
+        (links ??= new Map()).set(outer, 'open');
+      } else if (definition.linkTarget != null && definition.linkTarget === inner.resource?.name) {
+        (links ??= new Map()).set(outer, true);
+      }
+    }
+    outer = attribute;
+  }
+  return links;
+}
+
 /** Product-free TC wrapper awaiting structural child-definition reservation. */
 export class TemplateCompilerHydrateTemplateControllerDraft {
   constructor(
@@ -325,6 +357,7 @@ export class TemplateCompilerHydrateTemplateControllerDraft {
     readonly resource: TemplateVisibleResourceReference | null,
     readonly props: readonly TemplateInstruction[],
     readonly sourceAddressHandle: AddressHandle | null,
+    readonly link?: TemplateControllerLink,
   ) {}
 }
 
@@ -350,6 +383,8 @@ export function stageTemplateCompilerHydrateTemplateControllerInstruction(
       childCompiledTemplate(allocation.instructionLocal),
       draft.props.map((instruction) => instruction.productHandle),
       draft.sourceAddressHandle,
+      [],
+      draft.link,
     ),
   );
 }

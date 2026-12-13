@@ -30,6 +30,7 @@ import type {
   TemplateResourceScope,
 } from './compiler-world.js';
 import {
+  RuntimeBindingKind,
   type RuntimeBindingScopeEffect,
   RuntimeTargetOperation,
   type RuntimeBinding,
@@ -245,7 +246,10 @@ export class RuntimeRenderedInstructionRecorder {
     targetControllerClaims: readonly SemanticClaim[],
     controllerBindingClaimHandles: readonly ClaimHandle[],
   ): void {
-    const semanticBindingKindKey = renderer.semanticBindingKindKey;
+    // A native content interpolation uses the interpolation renderer but creates per-hole content bindings.
+    const semanticBindingKindKey = binding.bindingKind === RuntimeBindingKind.Content
+      ? KernelVocabulary.Binding.Content.key
+      : renderer.semanticBindingKindKey;
     if (semanticBindingKindKey == null || renderer.productHandle == null) {
       return;
     }

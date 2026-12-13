@@ -1,4 +1,5 @@
 import type { SemanticSourceReference } from '../api/source-reference.js';
+import type { TemplateCompilerTarget } from '../compiler-target.js';
 import { describeAddress, sourceReferenceForParserSpan } from '../api/source-reference.js';
 import { sourceFileAddressForAddress } from '../kernel/source-address.js';
 import { sourceAddressHandleForRuntimeExpressionSpan } from './runtime-expression-source-address.js';
@@ -64,9 +65,10 @@ import {
 } from './template-instruction-runtime-value.js';
 
 export const TEMPLATE_COMPILER_COMPILED_HANDOFF_VERSION =
-  'semantic-runtime/template-compiler-compiled-handoff/v9' as const;
+  'semantic-runtime/template-compiler-compiled-handoff/v10' as const;
 
 export interface TemplateCompilerCompiledHandoffValue {
+  readonly compilerTarget: TemplateCompilerTarget;
   readonly schemaVersion: typeof TEMPLATE_COMPILER_COMPILED_HANDOFF_VERSION;
   readonly address: TemplateCompilerCompiledHandoffAddress;
   readonly resourceName: string;
@@ -80,11 +82,17 @@ export interface TemplateCompilerCompiledHandoffSpreadClosureReason {
   readonly reasonKind: string;
   readonly summary: string;
   readonly stableKeys: readonly string[];
+  readonly source: SemanticSourceReference | null;
 }
 
 /** Runtime spread lookup closure is independent from the exact static compiled-definition handoff. */
 export type TemplateCompilerCompiledHandoffSpreadClosure =
-  | { readonly state: 'exact'; readonly reasons: readonly [] }
+  | {
+      readonly state: 'exact';
+      readonly reasons: readonly [];
+      /** Static SpreadValueRenderer requests, independent of any captured spread cases. */
+      readonly directExpressions: readonly TemplateCompilerCompiledHandoffSpreadExpressionEntry[];
+    }
   | {
       readonly state: 'open' | 'pending' | 'ineligible';
       readonly reasons: readonly TemplateCompilerCompiledHandoffSpreadClosureReason[];
@@ -308,6 +316,8 @@ export interface TemplateCompilerCompiledHandoffComment extends TemplateCompiler
 }
 
 export interface TemplateCompilerCompiledHandoffAttribute {
+  /** Source-level DOM observation, independent of whether the attribute was rewritten. */
+  readonly observedByHook?: true;
   readonly attributeId: string;
   readonly ownerNodeId: string;
   readonly name: string;
@@ -396,6 +406,7 @@ export type TemplateCompilerCompiledHandoffInstructionValue =
   | HandoffUnchangedInstructionValue
   | {
       readonly type: TemplateCompilerFrameworkInstructionType.HydrateTemplateController;
+      readonly linked?: true;
       readonly def: TemplateCompilerCompiledHandoffDefinitionReference;
       readonly res: string;
       readonly alias: undefined;
@@ -436,6 +447,7 @@ export type TemplateCompilerCompiledHandoffInstructionValue =
     };
 
 export interface TemplateCompilerCompiledHandoffProjectionRequest {
+  readonly compilerTarget: TemplateCompilerCompiledHandoffValue['compilerTarget'];
   readonly definitions: TemplateCompilerCompiledDefinitionFamilyValue;
   /** Original compiler-front-door family whose products are referenced by runtime controllers and view factories. */
   readonly sourceCompiledTemplates: CompiledTemplateEmission;
@@ -510,6 +522,7 @@ function projectCompiledHandoff(
   ));
   return {
     schemaVersion: TEMPLATE_COMPILER_COMPILED_HANDOFF_VERSION,
+    compilerTarget: request.compilerTarget,
     address: request.address,
     resourceName: request.definitions.root.baseDefinition!.name,
     source: {
@@ -600,8 +613,7 @@ function projectSourceCompiledTemplate(
     }
     const matches = source.instructions.filter((candidate): candidate is HydrateTemplateControllerInstruction =>
       candidate instanceof HydrateTemplateControllerInstruction
-      && sameSourceNodeReference(candidate.node, instruction.node, store)
-      && sameSourceAttributeReference(candidate.attribute, instruction.attribute, store)
+      && sameCompiledAttributeSite(candidate, instruction, store)
     );
     const match = matches[0] ?? null;
     if (matches.length === 0 || (matches.length === 1 && match?.childCompiledTemplate == null)) return null;
@@ -644,6 +656,16 @@ function projectSourceCompiledTemplate(
     CompiledTemplateContextRole.Projection,
     'projection definition',
   );
+}
+
+/** A local-template occurrence can reallocate products while retaining the same source node and attribute. */
+export function sameCompiledAttributeSite(
+  left: Pick<HydrateTemplateControllerInstruction, 'node' | 'attribute'>,
+  right: Pick<HydrateTemplateControllerInstruction, 'node' | 'attribute'>,
+  store: KernelStore,
+): boolean {
+  return sameSourceNodeReference(left.node, right.node, store)
+    && sameSourceAttributeReference(left.attribute, right.attribute, store);
 }
 
 function sameSourceNodeReference(
@@ -811,7 +833,11 @@ function nodeValue(
 ): TemplateCompilerCompiledHandoffNode {
   const common = {
     nodeId: requireMap(nodeIds, node.productHandle, 'node'),
-    source: sourceReference(store, node.sourceAddressHandle),
+    // The node's transformed address belongs to the sealed cursor, not the committed store.
+    // Only the freeze's exact authored occurrence survives relocation; never guess from siblings.
+    source: node instanceof CompilerTransformedTemplateFragment
+      ? null
+      : sourceReference(store, node.authoredSourceAddressHandle),
     fieldProvenance: fieldProvenance(node.fieldProvenance, store),
   };
   if (node instanceof CompilerTransformedTemplateFragment) {
@@ -851,12 +877,13 @@ function attributeValue(
 ): TemplateCompilerCompiledHandoffAttribute {
   return {
     attributeId: requireMap(attributeIds, attribute.productHandle, 'attribute'),
+    ...(attribute.observedByHook ? { observedByHook: true } : {}),
     ownerNodeId: requireMap(nodeIds, attribute.owner.productHandle, 'attribute owner'),
     name: attribute.name,
     value: attribute.value,
     namespaceUri: attribute.namespaceUri,
     prefix: attribute.prefix,
-    source: sourceReference(store, attribute.sourceAddressHandle),
+    source: sourceReference(store, attribute.authoredSourceAddressHandle),
     fieldProvenance: fieldProvenance(attribute.fieldProvenance, store),
   };
 }
@@ -902,6 +929,7 @@ export function projectTemplateCompilerCompiledHandoffInstructionValue(
     case TemplateCompilerFrameworkInstructionType.HydrateTemplateController:
       return {
         type: value.type,
+        ...(value.linked ? { linked: true } : {}),
         def: { definitionId: requireMap(definitionIds, value.def.definition, 'template-controller definition') },
         res: value.res.name,
         alias: undefined,

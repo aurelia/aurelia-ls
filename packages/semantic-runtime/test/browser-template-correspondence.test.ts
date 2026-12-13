@@ -38,6 +38,14 @@ const cases = [
 ] as const;
 
 describe('authored/browser correspondence planner', () => {
+  test('a textarea line feed has exact decoded lineage, not permission to merge recovered text', () => {
+    const result = plan('textarea', '<textarea>\r\n&amp; ${message}</textarea>before<table>inside<tr><td>x</td></tr>after</table>');
+    expect(result.nodeDerivations.filter(row => row.association === 'decoded-range')).toMatchObject([
+      { extent: 'divergent', value: 'normalized', placement: 'retained' },
+    ]);
+    expect(result.unresolvedPartitions.map(row => row.kind)).toContain('composite-text');
+  });
+
   test('derives the 17 browser cases and falsifiers conservatively in one fast batch', () => {
     const plans = new Map(cases.map(([id, markup]) => [id, plan(id, markup)]));
 

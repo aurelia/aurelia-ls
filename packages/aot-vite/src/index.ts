@@ -2,6 +2,8 @@ import * as aureliaPluginModule from "@aurelia/vite-plugin";
 import type { AureliaPluginOptions } from "@aurelia/vite-plugin";
 import type { Plugin, ResolvedConfig } from "vite";
 import { AotViteError } from "./aot-vite-error.js";
+import { createTemplateAssetResolver } from "./template-assets.js";
+import { checkCompilerPackages } from "./compiler-target.js";
 import {
   isAotTemplateId,
   sourcePathFromAotTemplateId,
@@ -40,6 +42,7 @@ export {
 export { createAotBuildReceipt } from "./build-receipt.js";
 export type {
   AotArtifactProvider,
+  AotTemplateAssetResolver,
   AotBuildAdvisory,
   AotBuildReceipt,
   AotBuildRequest,
@@ -103,6 +106,9 @@ const officialAureliaPlugin = (
 ).default;
 
 const AOT_RESOLVED_VIRTUAL_PREFIX = "\0aurelia-aot:";
+// Rolldown treats NUL-prefixed ids as source-less, dropping even an explicit load map.
+// Payloads are compiled from authored HTML/TS; only generated helpers are source-less.
+const AOT_RESOLVED_PAYLOAD_PREFIX = "aurelia-aot:";
 const authoredModuleExtension = /\.[cm]?[jt]sx?$/iu;
 const DEFAULT_CONVENTION_INCLUDE = "src/**/*.{ts,js,html}";
 
@@ -115,6 +121,7 @@ interface VirtualModuleClaim {
 }
 
 interface EnvironmentState {
+  readonly assetWarnings: { id: string; message: string }[];
   sessionPromise: Promise<AotBuildSession> | undefined;
   readonly artifacts: Map<string, AotReceiptArtifact>;
   readonly sourceTransformDigests: Map<string, string>;
@@ -129,6 +136,7 @@ class EnvironmentBuildRegistry {
     let state = this.#states.get(environment);
     if (state === undefined) {
       state = {
+        assetWarnings: [],
         sessionPromise: undefined,
         artifacts: new Map(),
         sourceTransformDigests: new Map(),
@@ -148,6 +156,9 @@ class EnvironmentBuildRegistry {
  * official JIT loader; failure after an AOT claim always terminates the build.
  */
 export function aureliaAot(options: AureliaAotOptions): Plugin[] {
+  if (options.conventions != null && "transformHtml" in options.conventions && options.conventions.transformHtml != null) {
+    throw unsupported("A custom transformHtml cannot be applied after AOT has compiled the HTML. Provide the transformed template as source.");
+  }
   const registry = new EnvironmentBuildRegistry();
   const frameworkLinks = options.frameworkLinks == null
     ? undefined
@@ -156,7 +167,7 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
     ? undefined
     : new FrameworkLinkCoordinator(frameworkLinks);
   const effectiveOptions = frameworkLinks === undefined ? options : { ...options, frameworkLinks };
-  const conventionAdmission = conventionTransformAdmission(effectiveOptions.conventions);
+  const conventionAdmission = conventionTransformAdmission(effectiveOptions);
   let config: ResolvedConfig | undefined;
 
   const guard: Plugin = {
@@ -170,6 +181,12 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
     configResolved(resolved) {
       assertSupportedConfig(resolved);
       config = resolved;
+    },
+    generateBundle() {
+      const state = registry.for(this.environment);
+      if (state.artifacts.size > 0 || state.sourceTransformDigests.size > 0) {
+        checkCompilerPackages(this.getModuleIds(), effectiveOptions.compilerTarget);
+      }
     },
   };
 
@@ -187,8 +204,14 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
     enforce: "pre",
     async buildStart() {
       const session = await startBuildSession(registry, effectiveOptions, conventionAdmission, config, this.environment);
+      for (const warning of registry.for(this.environment).assetWarnings) {
+        this.warn({ code: "AOT_VITE_TEMPLATE_ASSET_MISSING", ...warning });
+      }
       for (const advisory of session.advisories ?? []) {
-        this.warn({ code: advisory.code, message: advisory.message, id: advisory.sourcePath ?? undefined });
+        this.warn({
+          code: advisory.code, message: advisory.message, id: advisory.loc?.file ?? advisory.sourcePath ?? undefined,
+          ...(advisory.loc == null ? {} : { loc: advisory.loc }),
+        });
       }
     },
     async transform(code, id, transformOptions) {
@@ -255,11 +278,12 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
     resolveId(source, _importer, resolveOptions) {
       rejectSsr(resolveOptions.ssr);
       const state = registry.for(this.environment);
-      if (!state.virtualClaims.has(source)) {
+      const claim = state.virtualClaims.get(source);
+      if (claim == null) {
         return null;
       }
       return {
-        id: resolvedVirtualId(source),
+        id: resolvedVirtualId(source, claim.kind),
         moduleSideEffects: false,
       };
     },
@@ -272,7 +296,7 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
 
       const state = registry.for(this.environment);
       const claim = state.virtualClaims.get(specifier);
-      if (claim == null) {
+      if (claim == null || resolvedVirtualId(specifier, claim.kind) !== id) {
         return null;
       }
       const session = await requireBuildSession(state, claim.sourcePath);
@@ -340,6 +364,11 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
       const disposition: AotTemplateDisposition = await session.templateDispositionFor?.({ sourcePath: resolved.id })
         ?? 'compiled';
       if (disposition === 'runtime') {
+        if (effectiveOptions.compilerTarget !== 'post-rc2-preview' && effectiveOptions.conventions?.templateAssets) {
+          throw unsupported(
+            "The RC.2 JIT loader cannot process templateAssets during application fallback. Disable templateAssets or use the paired post-RC.2 preview.",
+          );
+        }
         if (effectiveOptions.compilationMode !== 'compatible') {
           throw new AotViteError(
             'AOT_VITE_SESSION_CONTRACT',
@@ -512,8 +541,12 @@ function startBuildSession(
   const resolved = requireResolvedConfig(config);
   assertSupportedEnvironment(environment.name, environment.config.consumer);
   const state = registry.for(environment);
-  return state.sessionPromise ??= options.provider.openBuild({
+  if (state.sessionPromise != null) return state.sessionPromise;
+  const resolveTemplateAssets = createTemplateAssetResolver(options, (id, message) => state.assetWarnings.push({ id, message }));
+  return state.sessionPromise = options.provider.openBuild({
+    ...(resolveTemplateAssets == null ? {} : { resolveTemplateAssets }),
     root: resolved.root,
+    ...(options.compilerTarget === undefined ? {} : { compilerTarget: options.compilerTarget }),
     mode: resolved.mode,
     environmentName: environment.name,
     sourcemap: environment.config.build.sourcemap,
@@ -526,13 +559,14 @@ function startBuildSession(
 }
 
 function conventionTransformAdmission(
-  options: AotConventionOptions | undefined,
+  { conventions: options, compilerTarget }: AureliaAotOptions,
 ): AotConventionTransformAdmission | null {
   if (options?.enableConventions === false) {
     return null;
   }
   return {
     providerModuleSpecifier: "@aurelia-ls/aot-vite",
+    ...(compilerTarget === "post-rc2-preview" && { exportedClassesOnly: true }),
     patternResolutionBase: process.cwd(),
     include: conventionTransformSourcePatterns(options?.include, [DEFAULT_CONVENTION_INCLUDE]),
     exclude: conventionTransformSourcePatterns(options?.exclude, []),
@@ -580,11 +614,12 @@ function authoredSourcePath(id: string): string | null {
   return authoredModuleExtension.test(id) ? id : null;
 }
 
-function resolvedVirtualId(specifier: string): string {
-  return `${AOT_RESOLVED_VIRTUAL_PREFIX}${specifier}`;
+function resolvedVirtualId(specifier: string, kind: VirtualModuleClaim["kind"]): string {
+  return (kind === "payload" ? AOT_RESOLVED_PAYLOAD_PREFIX : AOT_RESOLVED_VIRTUAL_PREFIX) + specifier;
 }
 
 function specifierFromResolvedVirtualId(id: string): string | null {
+  if (id.startsWith(AOT_RESOLVED_PAYLOAD_PREFIX)) return id.slice(AOT_RESOLVED_PAYLOAD_PREFIX.length);
   return id.startsWith(AOT_RESOLVED_VIRTUAL_PREFIX)
     ? id.slice(AOT_RESOLVED_VIRTUAL_PREFIX.length)
     : null;
@@ -634,7 +669,7 @@ function claimResourcePayload(
 
   const receipt: AotReceiptArtifact = {
     sourcePath: carrierSourcePath,
-    virtualId: resolvedVirtualId(payload.payloadSpecifier),
+    virtualId: resolvedVirtualId(payload.payloadSpecifier, "payload"),
     digest: payload.payloadDigest,
     resourceKey: payload.resourceKey,
     compilerVariantKey: payload.compilerVariantKey,

@@ -172,7 +172,7 @@ function keyNameForContainerKeyExpression(
   return null;
 }
 
-function containerApiMethodKind(
+export function containerApiMethodKind(
   name: string,
 ): DiContainerApiMethodKind | null {
   switch (name) {
@@ -226,7 +226,7 @@ function booleanArgument(
 export function isAureliaContainerReceiver(
   typeSystem: TypeSystemProject,
   receiver: ts.Expression,
-  methodKind: DiContainerApiMethodKind,
+  methodKind: DiContainerApiMethodKind | 'find',
   sourcePathByFileName: ReadonlyMap<string, string>,
 ): boolean {
   const checker = typeSystem.checker;
@@ -234,7 +234,8 @@ export function isAureliaContainerReceiver(
   if (type == null) {
     return false;
   }
-  const property = checkerPropertySymbol(checker, type, methodKind);
+  // An optional receiver still dispatches the same framework method when the container exists.
+  const property = checkerPropertySymbol(checker, checker.getNonNullableType(type), methodKind);
   const declarations = property?.declarations ?? [];
   return declarations.some((declaration) =>
     isAureliaContainerDeclaration(declaration, sourcePathByFileName)

@@ -25,6 +25,7 @@ import {
   MatchedDelimiterKind,
 } from './parse-result-algebra.js';
 import { isParseCompanionFailure, isParseFailure } from './parse-failure.js';
+import { unwrapExpressionAstNodeParens } from './parse-result-inspection.js';
 import type { ParseOutcome } from './parse-failure.js';
 import { CompletedInputCompanionBuilder } from './completed-input-companion-builder.js';
 import { CompletedInputParserState } from './completed-input-parser-state.js';
@@ -169,12 +170,7 @@ export class CompletedInputLeftHandSideCorridor {
         }
 
         this.state.nextToken();
-        expr = new AccessMemberExpression(
-          this.state.spanFrom(expr, nameTok.end),
-          expr,
-          this.deps.identifierFromToken(nameTok),
-          false,
-        );
+        expr = this.namedAccess(expr, nameTok, null);
         continue;
       }
 
@@ -284,21 +280,26 @@ export class CompletedInputLeftHandSideCorridor {
     }
 
     this.state.nextToken();
-    if (expr.$kind === 'AccessThis') {
+    return this.namedAccess(expr, next, questionDot);
+  }
+
+  private namedAccess(expr: IsLeftHandSide, name: Token, questionDot: Token | null): IsLeftHandSide {
+    // Grouping ends a preceding guard, but ($parent).name still selects the exact scope (including overrides).
+    const owner = unwrapExpressionAstNodeParens(expr);
+    const span = this.state.spanFrom(expr, name.end);
+    const identifier = this.deps.identifierFromToken(name);
+    if (owner.$kind === 'AccessThis') {
       return new AccessScopeExpression(
-        this.state.spanFrom(expr, next.end),
-        this.deps.identifierFromToken(next),
-        expr.ancestor,
-        expr.authoredScopePath?.withOptionalAccess(this.state.spanFromToken(questionDot)) ?? null,
-        true,
+        span,
+        identifier,
+        owner.ancestor,
+        questionDot == null
+          ? owner.authoredScopePath
+          : owner.authoredScopePath?.withOptionalAccess(this.state.spanFromToken(questionDot)) ?? null,
+        questionDot != null,
       );
     }
-    return new AccessMemberExpression(
-      this.state.spanFrom(expr, next.end),
-      expr,
-      this.deps.identifierFromToken(next),
-      true,
-    );
+    return new AccessMemberExpression(span, expr, identifier, questionDot != null);
   }
 
   private parseCallExpression(
@@ -314,15 +315,17 @@ export class CompletedInputLeftHandSideCorridor {
     }
 
     const span = this.state.spanFrom(expr, this.state.consumedEnd);
-    if (this.isAccessScope(expr)) {
+    const callee = unwrapExpressionAstNodeParens(expr);
+    if (callee.$kind === 'AccessScope') {
+      // Parentheses keep the scope as the receiver, but end its guard for (scope?.fn)(), not (scope?.fn)?.().
       return new CallScopeExpression(
         span,
-        expr.name,
+        callee.name,
         args,
-        expr.ancestor,
+        callee.ancestor,
         optional,
-        expr.authoredScopePath,
-        expr.optional,
+        callee.authoredScopePath,
+        callee.optional && (expr === callee || optional),
       );
     }
 
@@ -493,10 +496,6 @@ export class CompletedInputLeftHandSideCorridor {
     }
 
     return args;
-  }
-
-  private isAccessScope(expr: IsLeftHandSide): expr is AccessScopeExpression {
-    return expr.$kind === 'AccessScope';
   }
 
   private isAccessGlobal(expr: IsLeftHandSide): expr is AccessGlobalExpression {

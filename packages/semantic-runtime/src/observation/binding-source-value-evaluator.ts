@@ -7,6 +7,7 @@ import {
   BindingContextSlot,
   type BindingScopeContext,
 } from '../configuration/scope.js';
+import { scopeOptionalAncestor } from '../expression/ast.js';
 import type {
   AccessBoundaryExpression,
   AccessGlobalExpression,
@@ -929,7 +930,7 @@ export class RuntimeBindingSourceValueEvaluator {
       expression.name.name,
       expression.ancestor,
       context,
-      expression.optional,
+      scopeOptionalAncestor(expression),
     );
   }
 
@@ -971,12 +972,12 @@ export class RuntimeBindingSourceValueEvaluator {
     name: string,
     ancestor: number,
     context: RuntimeBindingSourceValueEvaluationContext,
-    optionalAccess: boolean = false,
+    optionalAncestor: number | undefined,
   ): RuntimeBindingSourceValueEvaluation {
     const scope = context.scope;
     const lookup = scope.locate(name, ancestor);
     if (lookup.lookupKind === BindingScopeLookupKind.MissingAncestor) {
-      if (optionalAccess) {
+      if (scope.missesOptionalAncestor(optionalAncestor)) {
         return RuntimeBindingSourceValueEvaluation.value(EvaluationUndefined);
       }
       return openBindingSourceSlotNoStaticValue(`Could not resolve ancestor ${ancestor} for '${name}'.`);
@@ -1423,7 +1424,7 @@ export class RuntimeBindingSourceValueEvaluator {
       expression.name.name,
       expression.ancestor,
       context,
-      expression.optionalAccess,
+      scopeOptionalAncestor(expression),
     );
     const callee = target.callee.executableValue;
     if (callee == null) {
@@ -2314,11 +2315,11 @@ export class RuntimeBindingSourceValueEvaluator {
     name: string,
     ancestor: number,
     context: RuntimeBindingSourceValueEvaluationContext,
-    optionalAccess: boolean,
+    optionalAncestor: number | undefined,
   ): RuntimeBindingSourceCallTargetEvaluation {
     const lookup = context.scope.locate(name, ancestor);
     if (lookup.lookupKind === BindingScopeLookupKind.MissingAncestor) {
-      if (optionalAccess) {
+      if (context.scope.missesOptionalAncestor(optionalAncestor)) {
         return RuntimeBindingSourceCallTargetEvaluation.nullishOwner(
           RuntimeBindingSourceValueEvaluation.value(EvaluationUndefined),
         );

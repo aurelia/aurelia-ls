@@ -10,7 +10,7 @@ import {
   type ContainerRegistrationOperation,
 } from '../di/container-registration.js';
 import {
-  DiContainerApiMethodKind,
+  containerApiMethodKind,
   isAureliaContainerReceiver,
 } from '../di/container-api-recognition.js';
 import { ContainerLookupKeyKind } from '../di/container-key.js';
@@ -26,6 +26,7 @@ import {
   readDiResolveCallSites,
   type DiResolveCallSite,
 } from '../di/resolve-call-recognition.js';
+import { readAureliaResolverWrapperCall } from '../di/resolver-wrapper-recognition.js';
 import { containerLookupKeyKindForExpression } from '../di/source-key-expression.js';
 import { ResolvedEvaluationModuleSourceScope } from '../evaluation/package-origin.js';
 import { unwrapExpression } from '../evaluation/ts-syntax.js';
@@ -38,6 +39,7 @@ import {
 import {
   FrameworkRegistrationCapability,
 } from '../registration/framework-registration-manifest.js';
+import { readResourceKindFromRuntimeTypeName } from '../resources/resource-kind.js';
 import type {
   RouteConfigModel,
   RouteConfigReference,
@@ -375,6 +377,12 @@ function programmaticUsePressure(emission: AureliaAppWorldProjectEmission): Runt
     'SpreadValueBinding',
   ]);
   const resourceApiNames = new Set(['CustomElement', 'CustomAttribute', 'BindingBehavior', 'ValueConverter']);
+  const evaluatorMethods = new Set(['bindBehavior', 'unbindBehavior', 'bindConverter', 'unbindConverter', 'useConverter']);
+  const bindingSources = frameworkDeclarationSourceSpec(
+    new Set(['IAstEvaluator', 'IBinding', ...bindingConstructorNames]),
+    ['@aurelia/runtime', '@aurelia/runtime-html'],
+    ['/packages/runtime/', '/packages/runtime-html/'],
+  );
   const runtimeCompilerPolicyKnownNames = new Set([
     ...compilerApiNames,
     ...runtimeCompilerIndependentValueExports['expression-parser'],
@@ -495,6 +503,10 @@ function programmaticUsePressure(emission: AureliaAppWorldProjectEmission): Runt
       checker,
       sourcePathByFileName,
       aureliaInstanceSources,
+    );
+  const isBinding = (receiver: ts.Expression): boolean =>
+    typeMatchesFrameworkDeclarationSource(
+      typeSystem.readProgramTypeAtLocation(receiver), checker, sourcePathByFileName, bindingSources,
     );
   const sourceFiles = new Map<string, ts.SourceFile>();
   for (const source of emission.evaluation.sources) {
@@ -838,57 +850,62 @@ function programmaticUsePressure(emission: AureliaAppWorldProjectEmission): Runt
           ));
         }
       }
-      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
-        const receiverExport = importedExport(node.expression.expression);
-        const method = node.expression.name.text;
-        const containerMethodKind = diContainerApiMethodKind(method);
-        if (
-          containerMethodKind != null
-          && isAureliaContainerReceiver(
-            typeSystem,
-            node.expression.expression,
-            containerMethodKind,
-            sourcePathByFileName,
-          )
-          && resourceKeyMayAddressRuntimeResource(typeSystem, node.arguments[0] ?? null, null)
-        ) {
-          resourceReasons.push(programmaticReason(
-            sourceFile.fileName,
-            method,
-            'container-resource-key-use',
-          ));
-        }
-        if (
-          receiverExport != null
-          && resourceApiNames.has(receiverExport)
-          && (method === 'find' || method === 'keyFrom')
-        ) {
-          resourceReasons.push(programmaticReason(
-            sourceFile.fileName,
-            receiverExport,
-            method === 'find' ? 'resource-find' : 'resource-key-construction',
-          ));
-        }
-        if (receiverExport != null && bindingConstructorNames.has(receiverExport) && method === 'mix') {
-          rendererReasons.push(programmaticReason(sourceFile.fileName, receiverExport, 'binding-mixin'));
-        }
-        if (method === 'enhance' && (receiverExport === 'Aurelia' || isAureliaInstance(node.expression.expression))) {
-          addRuntimeCompilationPressure(
-            sourceFile.fileName,
-            'Aurelia.enhance',
-            resourceReasons,
-            rendererReasons,
-            eventReasons,
-          );
-        }
-        if (method === 'find') {
-          const resourceKindExport = node.arguments[0] == null ? null : importedExport(node.arguments[0]);
-          if (resourceKindExport != null && resourceApiNames.has(resourceKindExport)) {
-            resourceReasons.push(programmaticReason(sourceFile.fileName, resourceKindExport, 'container-resource-find'));
-          }
+      if (ts.isCallExpression(node)) {
+        const callee = unwrapExpression(node.expression);
+        if (ts.isPropertyAccessExpression(callee)) {
+          visitMethod(node, callee.expression, callee.name.text);
+        } else if (ts.isElementAccessExpression(callee)) {
+          const key = typeSystem.readProgramTypeAtLocation(callee.argumentExpression);
+          if (key?.isStringLiteral()) visitMethod(node, callee.expression, key.value);
         }
       }
       ts.forEachChild(node, visit);
+    };
+    const visitMethod = (node: ts.CallExpression, receiver: ts.Expression, method: string): void => {
+      const receiverExport = importedExport(receiver);
+      const containerMethodKind = method === 'find' ? 'find' : containerApiMethodKind(method);
+      if (
+        containerMethodKind != null
+        && (isAureliaContainerReceiver(typeSystem, receiver, containerMethodKind, sourcePathByFileName)
+          || (method === 'get' && isBinding(receiver)))
+        && (method === 'find'
+          ? containerFindMayAddressRuntimeResource(typeSystem, node)
+          : resourceKeyMayAddressRuntimeResource(typeSystem, node.arguments[0] ?? null, null))
+      ) {
+        resourceReasons.push(programmaticReason(
+          sourceFile.fileName,
+          method,
+          method === 'find' ? 'container-resource-find' : 'container-resource-key-use',
+        ));
+      }
+      // An evaluator's bind, update and teardown calls all consult its own service locator.
+      if (evaluatorMethods.has(method) && isBinding(receiver)) {
+        resourceReasons.push(programmaticReason(sourceFile.fileName, method, 'binding-resource-lookup'));
+      }
+      if (
+        receiverExport != null
+        && resourceApiNames.has(receiverExport)
+        && (method === 'find' || method === 'keyFrom'
+          || (method === 'get' && (receiverExport === 'BindingBehavior' || receiverExport === 'ValueConverter')))
+      ) {
+        resourceReasons.push(programmaticReason(
+          sourceFile.fileName,
+          receiverExport,
+          method === 'keyFrom' ? 'resource-key-construction' : `resource-${method}`,
+        ));
+      }
+      if (receiverExport != null && bindingConstructorNames.has(receiverExport) && method === 'mix') {
+        rendererReasons.push(programmaticReason(sourceFile.fileName, receiverExport, 'binding-mixin'));
+      }
+      if (method === 'enhance' && (receiverExport === 'Aurelia' || isAureliaInstance(receiver))) {
+        addRuntimeCompilationPressure(
+          sourceFile.fileName,
+          'Aurelia.enhance',
+          resourceReasons,
+          rendererReasons,
+          eventReasons,
+        );
+      }
     };
     ts.forEachChild(sourceFile, visit);
   }
@@ -981,16 +998,15 @@ function isRuntimeCodeSource(moduleKey: string): boolean {
   }
 }
 
-function diContainerApiMethodKind(method: string): DiContainerApiMethodKind | null {
-  switch (method) {
-    case 'get': return DiContainerApiMethodKind.Get;
-    case 'getResolver': return DiContainerApiMethodKind.GetResolver;
-    case 'getAll': return DiContainerApiMethodKind.GetAll;
-    case 'has': return DiContainerApiMethodKind.Has;
-    case 'getFactory': return DiContainerApiMethodKind.GetFactory;
-    case 'invoke': return DiContainerApiMethodKind.Invoke;
-    default: return null;
+/** IContainer.find accepts a complete resource key or constructs one from (kind, name). */
+function containerFindMayAddressRuntimeResource(typeSystem: TypeSystemProject, call: ts.CallExpression): boolean {
+  const first = call.arguments[0];
+  if (first == null) return false;
+  const kind = unwrapExpression(first);
+  if (call.arguments.length > 1 && ts.isStringLiteralLike(kind) && readResourceKindFromRuntimeTypeName(kind.text) != null) {
+    return true;
   }
+  return resourceKeyMayAddressRuntimeResource(typeSystem, first, null);
 }
 
 function resourceKeyMayAddressRuntimeResource(
@@ -1010,6 +1026,12 @@ function resourceKeyMayAddressRuntimeResource(
   if (expression == null) return false;
   const current = unwrapExpression(expression);
   if (ts.isStringLiteralLike(current)) return current.text.startsWith('au:resource:');
+  if (ts.isCallExpression(current)) {
+    const wrapper = readAureliaResolverWrapperCall(typeSystem, current);
+    if (wrapper != null) {
+      return wrapper.hasSpreadArgument || resourceKeyMayAddressRuntimeResource(typeSystem, wrapper.innerExpression, null);
+    }
+  }
   const keyKind = containerLookupKeyKindForExpression(typeSystem, current);
   if (keyKind === ContainerLookupKeyKind.Resource) return true;
   if (keyKind !== ContainerLookupKeyKind.Unknown) return false;
@@ -1082,11 +1104,14 @@ function relevantContainerIdentityHandles(
   inputs: readonly RuntimeRegistrationRequirementCompilerInput[],
 ): ReadonlySet<IdentityHandle> {
   const identities = new Set<IdentityHandle>();
+  const includeChain = (container: IdentityHandle | null): void => {
+    if (container == null || identities.has(container)) return;
+    for (const identity of emission.containerChainFacts.containerChainIdentityHandles(container)) identities.add(identity);
+  };
   for (const input of inputs) {
-    const containerIdentity = input.resource.compilation.compilerWorld.container.identityHandle;
-    if (containerIdentity == null) continue;
-    for (const identity of emission.appWorld.containerChainFacts.containerChainIdentityHandles(containerIdentity)) {
-      identities.add(identity);
+    includeChain(input.resource.compilation.compilerWorld.container.identityHandle);
+    for (const { origin } of input.resource.runtimeAnalysis.runtimeComposition.spreads.compilations) {
+      if (origin.kind === 'composition-host') includeChain(origin.resourceScope.container.identityHandle);
     }
   }
   return identities;

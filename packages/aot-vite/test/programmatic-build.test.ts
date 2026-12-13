@@ -12,6 +12,8 @@ import {
 describe("aureliaAot programmatic Vite 8 build", () => {
   it("preserves runtime templates through the real official HTML loader", async () => {
     const root = fileURLToPath(new URL('./fixtures/programmatic', import.meta.url));
+    const loc = { file: fileURLToPath(new URL('./fixtures/programmatic/src/main.js', import.meta.url)), line: 3, column: 3 };
+    const warnings: unknown[] = [];
     const artifactFor = vi.fn(async (): Promise<AotTemplateArtifact> => {
       throw new Error('A preserved template must never request an AOT artifact.');
     });
@@ -23,7 +25,13 @@ describe("aureliaAot programmatic Vite 8 build", () => {
         compilationMode: 'compatible',
         conventions: { include: '**/*.{ts,js,html}' },
         provider: { async openBuild() {
-          return { artifactFor, templateDispositionFor: () => 'runtime' as const };
+          return {
+            artifactFor, templateDispositionFor: () => 'runtime' as const,
+            advisories: [{
+              code: 'AOT_APPLICATION_JIT_FALLBACK', message: 'Preserve the application compiler.',
+              sourcePath: fileURLToPath(new URL('./fixtures/programmatic/src/app.html', import.meta.url)), loc,
+            }],
+          };
         } },
       })],
       build: {
@@ -32,15 +40,38 @@ describe("aureliaAot programmatic Vite 8 build", () => {
         rolldownOptions: {
           input: fileURLToPath(new URL('./fixtures/programmatic/src/main.js', import.meta.url)),
           external: ['@aurelia/runtime-html'],
+          onwarn(warning) { warnings.push(warning); },
         },
       },
     });
     const chunks = buildOutput(result as Rollup.RolldownOutput | Rollup.RolldownOutput[])
       .filter((output) => output.type === 'chunk');
     expect(artifactFor).not.toHaveBeenCalled();
+    expect(warnings).toContainEqual(expect.objectContaining({
+      message: expect.stringContaining('Preserve the application compiler.'), id: loc.file, loc,
+    }));
     expect(chunks.flatMap((chunk) => Object.keys(chunk.modules)))
       .toEqual(expect.arrayContaining([expect.stringMatching(/app\.\$au\.ts$/u)]));
     expect(chunks.map((chunk) => chunk.code).join('\n')).toContain('${message}');
+  });
+
+  it("keeps the provider cause visible in a failed production load", async () => {
+    const root = fileURLToPath(new URL('./fixtures/programmatic', import.meta.url));
+    await expect(build({
+      root,
+      configFile: false,
+      logLevel: 'silent',
+      plugins: [aureliaAot({
+        conventions: { include: '**/*.{ts,js,html}' },
+        provider: { async openBuild() {
+          return { async artifactFor() { throw new Error('The admitted payload is stale.'); } };
+        } },
+      })],
+      build: {
+        write: false,
+        rolldownOptions: { input: fileURLToPath(new URL('./fixtures/programmatic/src/main.js', import.meta.url)) },
+      },
+    })).rejects.toThrow(/artifact production failed.*app\.html.*admitted payload is stale/u);
   });
 
   it("carries the official convention rewrite through the AOT provider and final output", async () => {

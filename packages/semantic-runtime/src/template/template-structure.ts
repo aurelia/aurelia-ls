@@ -458,6 +458,8 @@ export class CompilerTransformedTemplateElement {
     readonly parserInertScript: boolean,
     readonly fieldProvenance: readonly FieldProvenance<CompilerTransformedTemplateNodeField>[] = [],
     readonly nativeRangeInitialization: TemplateNativeRangeInitialization | null = null,
+    /** Exact authored origin, independent of the transformed tree's own run-local node address. */
+    readonly authoredSourceAddressHandle: AddressHandle | null = null,
   ) {}
 
   get productHandle(): ProductHandle {
@@ -485,6 +487,7 @@ export class CompilerTransformedTemplateText {
     readonly text: string,
     readonly textKind: CompilerTransformedTextKind = CompilerTransformedTextKind.Ordinary,
     readonly fieldProvenance: readonly FieldProvenance<CompilerTransformedTemplateNodeField>[] = [],
+    readonly authoredSourceAddressHandle: AddressHandle | null = null,
   ) {}
 
   get productHandle(): ProductHandle {
@@ -512,6 +515,7 @@ export class CompilerTransformedTemplateComment {
     readonly text: string,
     readonly semanticKind: HtmlCommentSemanticKind,
     readonly fieldProvenance: readonly FieldProvenance<CompilerTransformedTemplateNodeField>[] = [],
+    readonly authoredSourceAddressHandle: AddressHandle | null = null,
   ) {}
 
   get productHandle(): ProductHandle {
@@ -540,6 +544,9 @@ export class CompilerTransformedTemplateAttribute {
     readonly namespaceUri: string | null,
     readonly prefix: string | null,
     readonly fieldProvenance: readonly FieldProvenance<CompilerTransformedTemplateAttributeField>[] = [],
+    /** A hook can replace the scalar while retaining the browser attribute's identity. */
+    readonly authoredSourceAddressHandle: AddressHandle | null = null,
+    readonly observedByHook: boolean = false,
   ) {}
 
   get productHandle(): ProductHandle {

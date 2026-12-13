@@ -1,3 +1,4 @@
+export type { AotTemplateAssetResolver } from './template-assets.js';
 export {
   AotFrameworkLinkPackageError,
   readAotFrameworkLinkPackage,

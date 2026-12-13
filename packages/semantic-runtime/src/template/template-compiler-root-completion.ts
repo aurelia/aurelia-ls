@@ -68,6 +68,7 @@ export class TemplateCompilerCompletedElementSite {
     readonly owner: TemplateCompilerSiteCursorTranscript['attributeOwners'][number],
     readonly hydrateElement: TemplateCompilerSiteCursorTranscript['hydrateElementEnvelopes'][number],
     readonly containerlessPlacement: TemplateCompilerSiteCursorContainerlessPlacementEvent | null,
+    readonly nativeText: TemplateCompilerSiteCursorTextEvent | null,
   ) {
     this.rowSlotKey = `element:${event.element.occurrenceKey}:direct-row`;
     if (
@@ -86,6 +87,7 @@ export class TemplateCompilerCompletedElementSite {
 
   get rowRequired(): boolean {
     return this.hydrateElement.draft != null
+      || this.nativeText != null
       || this.owner.instructionStaging.directRowTail.length > 0;
   }
 }
@@ -284,6 +286,7 @@ export function completeTemplateCompilerOrdinaryRoot(
     audit.ownersByElement.get(event.element)!,
     audit.envelopesByElement.get(event.element)!,
     audit.placementsByElement.get(event.element) ?? null,
+    audit.nativeTextByElement.get(event.element) ?? null,
   ));
   const textSites = audit.textEvents.map((event) => new TemplateCompilerCompletedTextSite(event));
   const letSites = audit.letEvents.map((event) => new TemplateCompilerCompletedLetElementSite(event));

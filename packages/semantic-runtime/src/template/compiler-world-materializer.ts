@@ -1,3 +1,4 @@
+import type { TemplateCompilerTarget } from '../compiler-target.js';
 import {
   AttributeParserMachine,
   AttributeParserService,
@@ -161,6 +162,7 @@ export class TemplateCompilerWorldConstructionRequest {
     readonly compilerHooks: TemplateCompilerHookSetCandidate = unmodeledTemplateCompilerHooks,
     /** Component-local `ICssClassMapping` candidate shared by generated hooks and runtime class consumers. */
     readonly cssClassMapping: CssClassMappingAuthorityCandidate = CssClassMappingAuthorityCandidate.exactNone,
+    readonly compilerTarget: TemplateCompilerTarget = 'rc2',
   ) {}
 }
 
@@ -205,6 +207,7 @@ export class TemplateCompilerWorldEmission {
     readonly issues: readonly TemplateCompilerIssue[],
     readonly syntaxResources: readonly TemplateVisibleResource[],
     readonly records: readonly KernelStoreRecord[],
+    readonly compilerTarget: TemplateCompilerTarget = 'rc2',
   ) {}
 
   /** Preserve immutable compiler products while attaching the current generation's live DI container frame. */
@@ -235,6 +238,7 @@ export class TemplateCompilerWorldEmission {
           this.issues,
           this.syntaxResources,
           this.records,
+          this.compilerTarget,
         );
   }
 }
@@ -326,6 +330,7 @@ class CompilerWorldHandleSet {
     readonly attributeMapperIdentityHandle: IdentityHandle,
     readonly renderingProductHandle: ProductHandle,
     readonly renderingIdentityHandle: IdentityHandle,
+    readonly inheritedRendering: TemplateRenderingService | null,
   ) {}
 
   get materializedProductHandles(): readonly ProductHandle[] {
@@ -341,7 +346,7 @@ class CompilerWorldHandleSet {
       this.resourceResolverProductHandle,
       this.expressionParserProductHandle,
       this.attributeMapperProductHandle,
-      this.renderingProductHandle,
+      ...(this.inheritedRendering == null ? [this.renderingProductHandle] : []),
     ];
   }
 }
@@ -393,6 +398,7 @@ class CompilerWorldProducts {
       this.issues,
       this.syntaxResources,
       [...records, ...this.issueRecords],
+      input.compilerTarget,
     );
   }
 }
@@ -425,7 +431,22 @@ export class TemplateCompilerWorldMaterializer {
     readonly store: KernelPublicationContext,
   ) {}
 
-  construct(input: TemplateCompilerWorldConstructionRequest): TemplateCompilerWorldEmission {
+  construct(
+    input: TemplateCompilerWorldConstructionRequest,
+    inheritedRendering?: TemplateRenderingService,
+  ): TemplateCompilerWorldEmission {
+    // Runtime captures change the lookup container, not the root's renderer dispatch table. Reuse
+    // its published service only with the same root and ordered renderer instances (first match wins).
+    if (inheritedRendering != null
+      && inheritedRendering.container.identityHandle === input.container.root.identityHandle
+      && inheritedRendering.container.productHandle === input.container.root.productHandle
+      && inheritedRendering.renderers.length === input.runtimeRenderers.length
+      && inheritedRendering.renderers.every((renderer, index) => renderer === input.runtimeRenderers[index]!.renderer)
+      && this.store.readProductDetail(TemplateProductDetails.RenderingService, inheritedRendering.productHandle) === inheritedRendering) {
+      const emission = this.recordsForWorld(input, inheritedRendering);
+      this.store.publish(this.publicationFor(input.localKey, emission, false));
+      return emission;
+    }
     return this.publish(input.localKey, this.project(input));
   }
 
@@ -516,6 +537,7 @@ export class TemplateCompilerWorldMaterializer {
       resolution.blockedLookups,
       compilerHooks,
       cssClassMapping,
+      parent.compilerTarget,
     );
   }
 
@@ -543,6 +565,7 @@ export class TemplateCompilerWorldMaterializer {
   private publicationFor(
     localKey: string,
     emission: TemplateCompilerWorldEmission,
+    ownsRendering = true,
   ): KernelPublicationPlan {
     return new KernelPublicationPlan(
       new KernelStoreBatch(emission.records, `template-compiler-world:${localKey}`),
@@ -583,11 +606,11 @@ export class TemplateCompilerWorldMaterializer {
           emission.attributeMapper.productHandle,
           emission.attributeMapper,
         ),
-        publishProductDetail(
+        ...(ownsRendering ? [publishProductDetail(
           TemplateProductDetails.RenderingService,
           emission.rendering.productHandle,
           emission.rendering,
-        ),
+        )] : []),
         publishProductDetail(
           TemplateProductDetails.AttributeParserService,
           emission.attributeParser.productHandle,
@@ -610,13 +633,16 @@ export class TemplateCompilerWorldMaterializer {
     );
   }
 
-  private recordsForWorld(input: TemplateCompilerWorldConstructionRequest): TemplateCompilerWorldEmission {
+  private recordsForWorld(
+    input: TemplateCompilerWorldConstructionRequest,
+    inheritedRendering: TemplateRenderingService | null = null,
+  ): TemplateCompilerWorldEmission {
     const records: KernelStoreRecord[] = [];
     const local = input.localKey;
     const source = this.recordsForSource(local, input.sourceAddressHandle ?? input.container.sourceAddressHandle);
     records.push(...source.records);
 
-    const handles = this.handlesForWorld(local);
+    const handles = this.handlesForWorld(local, inheritedRendering);
     const products = this.productsForWorld(input, handles, source);
     records.push(...products.hookRecords, ...products.cssClassMappingRecords);
 
@@ -629,7 +655,7 @@ export class TemplateCompilerWorldMaterializer {
       products.syntaxResources,
       products.attributeParser,
       products.attributeParserMachine,
-      products.rendering,
+      inheritedRendering == null ? products.rendering : null,
       source.provenanceHandle,
     );
     records.push(...claims.allClaims);
@@ -648,7 +674,7 @@ export class TemplateCompilerWorldMaterializer {
     return products.toEmission(input, records);
   }
 
-  private handlesForWorld(local: string): CompilerWorldHandleSet {
+  private handlesForWorld(local: string, inheritedRendering: TemplateRenderingService | null): CompilerWorldHandleSet {
     return new CompilerWorldHandleSet(
       this.store.handles.product(`template-world:${local}`),
       this.store.handles.identity(`template-world:${local}`),
@@ -674,6 +700,7 @@ export class TemplateCompilerWorldMaterializer {
       this.store.handles.identity(`attribute-mapper-service:${local}`),
       this.store.handles.product(`rendering-service:${local}`),
       this.store.handles.identity(`rendering-service:${local}`),
+      inheritedRendering,
     );
   }
 
@@ -707,7 +734,7 @@ export class TemplateCompilerWorldMaterializer {
     const resourceResolver = this.resourceResolverForWorld(input, handles, source);
     const expressionParser = this.expressionParserForWorld(input, handles, source);
     const attributeMapper = this.attributeMapperForWorld(input, handles, source);
-    const rendering = this.renderingServiceForWorld(input, handles, source);
+    const rendering = handles.inheritedRendering ?? this.renderingServiceForWorld(input, handles, source);
     const services = [
       templateCompiler.toReference(),
       compilerHooks.toReference(),
@@ -1190,7 +1217,9 @@ export class TemplateCompilerWorldMaterializer {
       identity(handles.resourceResolverIdentityHandle, KernelVocabulary.Compiler.Service.key, handles.worldIdentityHandle, source, 'IResourceResolver'),
       identity(handles.expressionParserIdentityHandle, KernelVocabulary.Compiler.Service.key, handles.worldIdentityHandle, source, 'IExpressionParser'),
       identity(handles.attributeMapperIdentityHandle, KernelVocabulary.Compiler.Service.key, handles.worldIdentityHandle, source, 'IAttrMapper'),
-      identity(handles.renderingIdentityHandle, KernelVocabulary.Compiler.Service.key, handles.worldIdentityHandle, source, 'Rendering'),
+      ...(handles.inheritedRendering == null
+        ? [identity(handles.renderingIdentityHandle, KernelVocabulary.Compiler.Service.key, handles.worldIdentityHandle, source, 'Rendering')]
+        : []),
     ];
   }
 
@@ -1210,7 +1239,9 @@ export class TemplateCompilerWorldMaterializer {
       [handles.resourceResolverProductHandle, KernelVocabulary.Compiler.Service.key, handles.resourceResolverIdentityHandle],
       [handles.expressionParserProductHandle, KernelVocabulary.Compiler.Service.key, handles.expressionParserIdentityHandle],
       [handles.attributeMapperProductHandle, KernelVocabulary.Compiler.Service.key, handles.attributeMapperIdentityHandle],
-      [handles.renderingProductHandle, KernelVocabulary.Compiler.Service.key, handles.renderingIdentityHandle],
+      ...(handles.inheritedRendering == null
+        ? [[handles.renderingProductHandle, KernelVocabulary.Compiler.Service.key, handles.renderingIdentityHandle] as const]
+        : []),
     ];
     return products.map(([productHandle, productKindKey, identityHandle]) =>
       new MaterializedProduct(
@@ -1272,7 +1303,7 @@ export class TemplateCompilerWorldMaterializer {
     syntaxResources: readonly TemplateVisibleResource[],
     attributeParser: AttributeParserService,
     attributeParserMachine: AttributeParserMachine,
-    rendering: TemplateRenderingService,
+    rendering: TemplateRenderingService | null,
     provenanceHandle: ProvenanceHandle,
   ): CompilerWorldClaims {
     return new CompilerWorldClaims(
@@ -1351,13 +1382,13 @@ export class TemplateCompilerWorldMaterializer {
     local: string,
     attributeParser: AttributeParserService,
     attributeParserMachine: AttributeParserMachine,
-    rendering: TemplateRenderingService,
+    rendering: TemplateRenderingService | null,
     provenanceHandle: ProvenanceHandle,
   ): readonly SemanticClaim[] {
     return [
       this.attributeParserUsesMachineClaim(local, attributeParser, attributeParserMachine, provenanceHandle),
       ...this.attributeParserMachinePatternClaims(local, attributeParserMachine, provenanceHandle),
-      ...this.renderingRendererClaims(local, rendering, provenanceHandle),
+      ...(rendering == null ? [] : this.renderingRendererClaims(local, rendering, provenanceHandle)),
     ];
   }
 

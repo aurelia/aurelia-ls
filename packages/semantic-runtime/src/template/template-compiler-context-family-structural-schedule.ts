@@ -403,6 +403,7 @@ export class TemplateCompilerFamilyLoweredElementScheduleEntry {
 
 export class TemplateCompilerFamilyTextScheduleEntry {
   readonly entryKind = TemplateCompilerFamilyStructuralEntryKind.Text;
+  readonly nativeText;
 
   constructor(
     readonly disposition: TemplateCompilerFamilyReachDisposition,
@@ -424,6 +425,7 @@ export class TemplateCompilerFamilyTextScheduleEntry {
     ) {
       throw new Error('Family text schedule lost expansion or hole-row ownership.');
     }
+    this.nativeText = disposition.site.event.textContentInstruction != null ? disposition.site.event : null;
   }
 }
 

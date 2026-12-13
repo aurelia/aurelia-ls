@@ -24,7 +24,7 @@ export {
   type AotRuntimeSpreadTargetDefinitionMatch,
 } from './runtime-spread-plan.js';
 
-export const AOT_RUNTIME_CONFIGURATION_PROTOCOL = 'aurelia-aot/runtime-configuration/v2';
+export const AOT_RUNTIME_CONFIGURATION_PROTOCOL = 'aurelia-aot/runtime-configuration/v3';
 export const AOT_RUNTIME_CONFIGURATION_MODULE_PREFIX = 'virtual:aurelia-aot/configuration/';
 
 export type AotRuntimeExpressionType =
@@ -132,6 +132,8 @@ export class AotRuntimeConfigurationPlan {
     public readonly expressions: readonly AotRuntimeExpressionEntry[] = [],
     public readonly coercion: AotRuntimeCoercionOptions = defaultCoercionOptions,
     public readonly registrations: AotRuntimeRegistrationPlan = conservativeRuntimeRegistrations,
+    /** A standalone configuration has no global absence proof; keep the lookup unless explicitly closed. */
+    public readonly spreadLookup = true,
   ) {
     assertDistinctExpressions(expressions);
     this.registrationOrder = registrations === conservativeRuntimeRegistrations
@@ -147,15 +149,26 @@ export interface AotRuntimeConfigurationModuleArtifact {
   readonly code: string;
   readonly digest: string;
   readonly expressionCount: number;
+  readonly spreadLookup: boolean;
   readonly registrationOrder: readonly AotRuntimeRegistrationKind[];
   readonly registrations: AotRuntimeRegistrationPlan;
 }
 
+/** Keep the negative contracts even when the app needs no lookup tables. */
+class ClosedExpressionParser {
+  public parse(source: string, expressionType: AotRuntimeExpressionType): RuntimeExpressionAstValue | undefined {
+    throw new Error(
+      `AOT expression parser has no precompiled ${expressionType} source ${JSON.stringify(source)}.`,
+    );
+  }
+}
+
 /** A string-only expression service: every admitted runtime request must have an emitted result. */
-export class AotExpressionParser {
+export class AotExpressionParser extends ClosedExpressionParser {
   readonly #lookup = new Map<AotRuntimeExpressionType, Map<string, RuntimeExpressionAstValue | undefined>>();
 
   public constructor(entries: readonly AotRuntimeExpressionEntry[]) {
+    super();
     for (const entry of entries) {
       let expressions = this.#lookup.get(entry.expressionType);
       if (expressions == null) {
@@ -173,14 +186,12 @@ export class AotExpressionParser {
     }
   }
 
-  public parse(source: string, expressionType: Exclude<AotRuntimeExpressionType, 'Interpolation'>): RuntimeExpressionAstValue;
-  public parse(source: string, expressionType: AotRuntimeExpressionType): RuntimeExpressionAstValue | undefined;
-  public parse(source: string, expressionType: AotRuntimeExpressionType): RuntimeExpressionAstValue | undefined {
+  public override parse(source: string, expressionType: Exclude<AotRuntimeExpressionType, 'Interpolation'>): RuntimeExpressionAstValue;
+  public override parse(source: string, expressionType: AotRuntimeExpressionType): RuntimeExpressionAstValue | undefined;
+  public override parse(source: string, expressionType: AotRuntimeExpressionType): RuntimeExpressionAstValue | undefined {
     const expressions = this.#lookup.get(expressionType);
     if (expressions == null || !expressions.has(source)) {
-      throw new Error(
-        `AOT expression parser has no precompiled ${expressionType} source ${JSON.stringify(source)}.`,
-      );
+      return super.parse(source, expressionType);
     }
     return expressions.get(source);
   }
@@ -200,12 +211,7 @@ interface AotSpreadCompileTarget {
 }
 
 /** Compiler-interface closure for compiler-final definitions and Aurelia's null-template built-ins. */
-export class AotTemplateCompiler {
-  /** Keep the literal self-contained: the runtime module emits this class through `Function#toString()`. */
-  public static readonly spreadPlan = Symbol.for('aurelia-aot/runtime-spread-plan/v2');
-  public static readonly spreadCapture = Symbol.for('aurelia-aot/runtime-spread-capture/v1');
-  public static readonly definitionIdentity = Symbol.for('aurelia-aot/compiled-definition-identity/v1');
-
+class ClosedTemplateCompiler {
   public debug = false;
   public resolveResources = true;
 
@@ -224,6 +230,26 @@ export class AotTemplateCompiler {
     requestor: AotCompilableDefinition,
     captures: readonly unknown[],
     _container: unknown,
+    _target: AotSpreadCompileTarget,
+    _targetDefinition?: AotCompilableDefinition,
+  ): TemplateCompilerCompiledHandoffInstructionValue[] {
+    if (captures.length === 0) return [];
+    throw new Error(
+      `AOT template compiler has no precompiled spread plan for ${captures.length} captured attributes on requestor ${JSON.stringify(requestor.name ?? '(anonymous)')} (${JSON.stringify(requestor.key ?? '(no key)')}).`,
+    );
+  }
+}
+
+/** Keep the literal self-contained: the runtime module emits these classes through `Function#toString()`. */
+export class AotTemplateCompiler extends ClosedTemplateCompiler {
+  public static readonly spreadPlan = Symbol.for('aurelia-aot/runtime-spread-plan/v2');
+  public static readonly spreadCapture = Symbol.for('aurelia-aot/runtime-spread-capture/v1');
+  public static readonly definitionIdentity = Symbol.for('aurelia-aot/compiled-definition-identity/v1');
+
+  public override compileSpread(
+    requestor: AotCompilableDefinition,
+    captures: readonly unknown[],
+    _container: unknown,
     target: AotSpreadCompileTarget,
     targetDefinition?: AotCompilableDefinition,
   ): TemplateCompilerCompiledHandoffInstructionValue[] {
@@ -234,13 +260,11 @@ export class AotTemplateCompiler {
     ];
     const firstCapture = captures[0] as Readonly<Record<symbol, AotRuntimeSpreadCapture | undefined>> | null;
     const plan = attachedPlan ?? firstCapture?.[AotTemplateCompiler.spreadCapture]?.plan;
+    if (plan == null) {
+      return super.compileSpread(requestor, captures, _container, target, targetDefinition);
+    }
     const requestorName = requestor.name ?? null;
     const requestorKey = requestor.key ?? null;
-    if (plan == null) {
-      throw new Error(
-        `AOT template compiler has no precompiled spread plan for ${captures.length} captured attributes on requestor ${JSON.stringify(requestorName ?? '(anonymous)')} (${JSON.stringify(requestorKey ?? '(no key)')}).`,
-      );
-    }
     const captureOrdinals = captures.map((capture) => {
       const origin = (capture as Readonly<Record<symbol, AotRuntimeSpreadCapture | undefined>> | null)?.[
         AotTemplateCompiler.spreadCapture
@@ -347,6 +371,7 @@ export class AotRuntimeConfigurationModuleEmitter {
     const canonicalPlan = emitAotJavaScriptValue({
       coercion: plan.coercion,
       expressions: expressionValues,
+      spreadLookup: plan.spreadLookup,
       protocol: AOT_RUNTIME_CONFIGURATION_PROTOCOL,
       registrationOrder: plan.registrationOrder,
       registrations: plan.registrations,
@@ -358,22 +383,33 @@ export class AotRuntimeConfigurationModuleEmitter {
     const lines = [
       ...registrationImports.lines,
       '',
-      `export ${AotExpressionParser.toString()}`,
+      ClosedExpressionParser.toString(),
+      ...(expressions.length === 0
+        ? ['export { ClosedExpressionParser as AotExpressionParser };']
+        : [
+            `export ${AotExpressionParser.toString()}`,
+            `const $expressions = ${emitAotJavaScriptValue(expressionValues, moduleId)}`,
+            '  .map(([expressionType, source, value]) => ({ expressionType, source, value }));',
+          ]),
       '',
-      `export ${AotTemplateCompiler.toString()}`,
+      ClosedTemplateCompiler.toString(),
+      plan.spreadLookup
+        ? `export ${AotTemplateCompiler.toString()}`
+        : 'export { ClosedTemplateCompiler as AotTemplateCompiler };',
       '',
       `export ${AotRuntimeConfiguration.toString()}`,
       '',
       `export const aotRuntimeConfigurationProtocol = ${JSON.stringify(AOT_RUNTIME_CONFIGURATION_PROTOCOL)};`,
       `export const aotRuntimeConfigurationPlanDigest = ${JSON.stringify(planDigest)};`,
       '',
-      `const $expressions = ${emitAotJavaScriptValue(expressionValues, moduleId)}`,
-      '  .map(([expressionType, source, value]) => ({ expressionType, source, value }));',
-      '',
       'export const AotConfiguration = new AotRuntimeConfiguration(',
       `  Registration.instance(ICoercionConfiguration, ${emitAotJavaScriptValue(plan.coercion, moduleId)}),`,
-      '  Registration.instance(IExpressionParser, new AotExpressionParser($expressions)),',
-      '  Registration.instance(ITemplateCompiler, new AotTemplateCompiler()),',
+      expressions.length === 0
+        ? '  Registration.instance(IExpressionParser, new ClosedExpressionParser()),'
+        : '  Registration.instance(IExpressionParser, new AotExpressionParser($expressions)),',
+      plan.spreadLookup
+        ? '  Registration.instance(ITemplateCompiler, new AotTemplateCompiler()),'
+        : '  Registration.instance(ITemplateCompiler, new ClosedTemplateCompiler()),',
       '  DirtyChecker,',
       '  NodeObserverLocator,',
       `  ${runtimeRegistrationSelectionExpression(plan.registrations.resources, registrationImports)},`,
@@ -396,6 +432,7 @@ export class AotRuntimeConfigurationModuleEmitter {
       code,
       digest: `sha256:${createHash('sha256').update(code).digest('hex')}`,
       expressionCount: expressions.length,
+      spreadLookup: plan.spreadLookup,
       registrationOrder: plan.registrationOrder,
       registrations: plan.registrations,
     };

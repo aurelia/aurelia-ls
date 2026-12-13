@@ -1309,6 +1309,18 @@ export interface TemplateCompilerDomServices {
  * boundaries terminate only the affected exact lane.
  */
 export class TemplateCompilerExecutionSession {
+  // Source hooks can branch or copy data from a value that survives unchanged. Such an input
+  // cannot safely be substituted after compilation. The evidence dies with this execution.
+  private readonly observedAttributes = new WeakSet<TemplateCompilerAttributeOccurrence>();
+
+  observeHookAttribute(attribute: TemplateCompilerAttributeOccurrence): void {
+    this.observedAttributes.add(attribute);
+  }
+
+  wasObservedByHook(attribute: TemplateCompilerAttributeOccurrence): boolean {
+    return this.observedAttributes.has(attribute);
+  }
+
   private readonly projectionSlotConsumptions = new Map<TemplateCompilerProjectionSlotConsumptionReceipt, {
     readonly operation: TemplateCompilerOperation;
     readonly mutation: TemplateCompilerAttributeDetachmentMutation;
@@ -2011,6 +2023,7 @@ export class TemplateCompilerExecutionSession {
   ): string {
     const overlay = this.requirePendingMutationOverlay(attempt);
     this.requirePendingAttributeContext(attempt, attribute);
+    this.observeHookAttribute(attribute);
     return overlay.readAttributeValue(attribute);
   }
 
@@ -2466,7 +2479,7 @@ export class TemplateCompilerExecutionSession {
     overlay.recordAttributeDetachment(mutation);
   }
 
-  /** Detach the exact text input owned by one target-execution expansion operation. */
+  /** Detach the exact text input owned by one expansion or native content operation. */
   detachTargetText(
     attempt: TemplateCompilerPendingOperationAttempt,
     text: TemplateCompilerTextOccurrence,
@@ -2474,7 +2487,8 @@ export class TemplateCompilerExecutionSession {
     const overlay = this.requirePendingMutationOverlay(attempt);
     if (
       !(attempt.context instanceof TemplateCompilerExecutionContextReference)
-      || attempt.operationKind !== TemplateCompilerOperationKind.TextInterpolationExpansion
+      || (attempt.operationKind !== TemplateCompilerOperationKind.TextInterpolationExpansion
+        && attempt.operationKind !== TemplateCompilerOperationKind.TextContentConsumption)
       || attempt.executionMechanism !== TemplateCompilerOperationExecutionMechanism.BuiltIn
       || !(attempt.target instanceof TemplateCompilerOccurrenceOperationTarget)
       || attempt.target.occurrence !== text
@@ -3869,8 +3883,9 @@ export class TemplateCompilerExecutionSession {
         && operation.executionMechanism === TemplateCompilerOperationExecutionMechanism.BuiltIn
         && operation.mutationBatch.topologyMutations.length === 1
         && operation.mutationBatch.attributeDetachmentMutations.length === 1;
-      const isTargetTextExpansion = operation.context instanceof TemplateCompilerExecutionContextReference
-        && operation.operationKind === TemplateCompilerOperationKind.TextInterpolationExpansion
+      const isTargetTextDisposition = operation.context instanceof TemplateCompilerExecutionContextReference
+        && (operation.operationKind === TemplateCompilerOperationKind.TextInterpolationExpansion
+          || operation.operationKind === TemplateCompilerOperationKind.TextContentConsumption)
         && operation.executionMechanism === TemplateCompilerOperationExecutionMechanism.BuiltIn
         && operation.mutationBatch.topologyMutations.length === 1
         && operation.mutationBatch.nodeDetachmentMutations.length === 1
@@ -3920,7 +3935,7 @@ export class TemplateCompilerExecutionSession {
       const topologyIsAdmitted = operation.operationKind === TemplateCompilerOperationKind.LocalTemplateExtraction
         || isSiteProjectionSlots
         || isTargetAttributeDisposition
-        || isTargetTextExpansion
+        || isTargetTextDisposition
         || isTargetContainerlessReplacement
         || isTargetTemplateControllerWrapping
         || isTargetProjectionExtraction
@@ -4943,6 +4958,18 @@ export class TemplateCompilerExecutionSession {
     }
 
     if (expected instanceof TemplateCompilerFamilyTextOperationScheduleEntry) {
+      const native = expected.schedule.nativeText;
+      if (native != null) {
+        const disposition = structural.readConsumedNodeDispositions(expected.context.targetContext)
+          .find(candidate => candidate.node === native.text);
+        const mutation = batch.nodeDetachmentMutations[0];
+        return disposition?.owner === native.parent && native.parent.readChildren().length === 0
+          && sameOccurrences(disposition.causeHandles, operation.causeHandles)
+          && batch.topologyMutations.length === 1 && batch.occurrenceGenerationReservations.length === 0
+          && mutation?.eventOrdinal === 0 && mutation.node === native.text
+          && mutation.previousParent === native.parent && mutation.previousOrdinal === 0
+          && forestDelta === 1;
+      }
       const expansion = structural.readInputTextExpansions(expected.context.targetContext)
         .find((candidate) => candidate.input === expected.occurrence) ?? null;
       return expansion != null

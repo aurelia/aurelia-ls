@@ -4,6 +4,7 @@ import {
 } from './template-compiler-instruction-staging.js';
 import {
   TemplateCompilerLiveAttributeCompletion,
+  type TemplateCompilerLiveAttributeContribution,
   type TemplateCompilerLiveAttributeOwnerResult,
 } from './template-compiler-live-attribute-assembly.js';
 import { TemplateCompilerAttributeDispositionDraft } from './template-compiler-attribute-disposition.js';
@@ -28,6 +29,7 @@ export class TemplateCompilerSurrogateStagingReason {
   constructor(
     readonly reasonKind: TemplateCompilerSurrogateStagingReasonKind,
     readonly summary: string,
+    readonly contribution: TemplateCompilerLiveAttributeContribution | null = null,
   ) {}
 }
 
@@ -124,19 +126,21 @@ export function stageTemplateCompilerSurrogate(
       TemplateCompilerSurrogateStagingState.Invalid,
       TemplateCompilerSurrogateStagingReasonKind.TemplateControllerInvalid,
       'Template controllers are invalid on a root surrogate.',
+      owner.templateControllers[0],
     );
   }
   const dispositions = owner.contributions.map((contribution) =>
     new TemplateCompilerSurrogateAttributeDispositionDraft(owner, contribution)
   );
-  if (dispositions.some((disposition) =>
-    disposition.instructionCauseHandles.length === 0
-  )) {
+  const unsupported = dispositions.find(disposition => disposition.instructionCauseHandles.length === 0);
+  if (unsupported != null) {
     return unavailable(
       owner,
       TemplateCompilerSurrogateStagingState.Pending,
       TemplateCompilerSurrogateStagingReasonKind.StructuralMutationPending,
-      'A surrogate attribute has no instruction-owned compiler outcome.',
+      `No host instruction represents '${unsupported.qualifiedName}' on the root <template> surrogate. `
+        + 'Remove that attribute or configure the component definition explicitly.',
+      unsupported.contribution,
     );
   }
   return new TemplateCompilerSurrogateStagingResult(
@@ -152,11 +156,12 @@ function unavailable(
   state: Exclude<TemplateCompilerSurrogateStagingState, TemplateCompilerSurrogateStagingState.Exact>,
   reasonKind: TemplateCompilerSurrogateStagingReasonKind,
   summary: string,
+  contribution: TemplateCompilerLiveAttributeContribution | null = owner.terminalContribution,
 ): TemplateCompilerSurrogateStagingResult {
   return new TemplateCompilerSurrogateStagingResult(
     owner,
     state,
     null,
-    [new TemplateCompilerSurrogateStagingReason(reasonKind, summary)],
+    [new TemplateCompilerSurrogateStagingReason(reasonKind, summary, contribution)],
   );
 }

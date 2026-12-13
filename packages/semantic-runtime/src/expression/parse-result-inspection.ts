@@ -709,6 +709,7 @@ function bindingContextAccessForNodeOffset(
           new AuthoredScopePath(
             AuthoredScopePathKind.AncestorBindingContext,
             selectedQualifierSpans,
+            path.optionalAccesses.filter(guard => guard.qualifierIndex < qualifierIndex),
           ),
         );
     return new ExpressionBindingContextAccess(

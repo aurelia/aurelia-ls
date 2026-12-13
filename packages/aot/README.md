@@ -29,8 +29,10 @@ The current public API is deliberately narrow:
   `Aurelia` name.
 - `AotRuntimeConfigurationModuleEmitter` emits the compile-free parser/compiler services, conservative runtime
   fallbacks or exact semantic-runtime-selected resource/renderer leaves, BrowserPlatform container, and base-runtime
-  Aurelia facade used by strict AOT builds. Runtime-configuration protocol v2 includes the lookup-only captured-spread
-  compiler contract; its content address cannot collide with the earlier blanket-refusal module semantics.
+  Aurelia facade used by strict AOT builds. Runtime-configuration protocol v3 addresses expression and spread
+  demand independently. A closed application with no captured-spread plans omits the lookup code and private
+  definition tags. A direct spread can still require an expression. An empty expression table emits only the
+  rejection path. Null-template built-ins and empty captures remain valid; other unplanned calls still throw.
 - `AotTemplateModuleEmitter` remains the standalone HTML-resource realization.
 - `AotFrameworkLinkEmitter` combines compiler/parser ABI facades with optional framework-published link graphs.
   The current RC2 build-only derivation pins all three core package manifests independently of the original RC2
@@ -51,8 +53,32 @@ re-exports `template` from the already-validated compiler payload owned by the s
 dependency/header realization. The bridge carries its payload identity and digest so bundlers do not depend on
 source-before-HTML traversal order. Inline and other carrier-owned templates use the same patch route without an HTML
 bridge.
-This split does not infer unresolved convention composition: named/local dependencies, registry-valued dependencies,
-and executable header values remain subject to the complete emitter's existing fail-closed checks.
+Supported same-file convention peers are attached once by the official conventions transform, not imported
+back from their carrier into the generated HTML module. Unresolved dependency composition, registry-valued
+dependencies and executable header values remain subject to the complete emitter's fail-closed checks.
+
+The v10 detached handoff carries the selected compiler target in its variant identity. The default is the RC.2
+control. The explicit `post-rc2-preview` target creates a fresh semantic runtime with the preview selected
+before its first compiler world. This target preserves linked controller continuations, element-bound native
+textarea/title interpolation and guarded ancestor access through the same instruction and expression owners.
+It never enables the RC.2 framework link recipe. See [the adapter](../aot-vite/README.md) for version and asset policy.
+
+One build session uses the source text admitted by semantic-runtime. Editing a template after `openBuild` cannot
+change that session's emitted code, map or digest, even when the carrier and HTML bridge load in opposite orders.
+If the bundler supplies different script text for an admitted template, carrier, configuration replacement
+or effective resource registration, `transformSource` refuses with `AOT_SOURCE_STALE`; open a new build to
+compile the edit. This also covers a separate declaration or imported name literal: a registered attribute
+can change a previous **negative** lookup even when its script needs no patch. It does not freeze unrelated
+scripts, arbitrary indirect dependencies or the filesystem. A `nominatedEntry`
+activates a synchronous factory **in addition to** ordinary module execution. Both must belong to one connected
+application graph; nomination does not select a page from a multi-entry project.
+
+With Vite's production `build.sourcemap` enabled, complete modules and compiler patches map DOM creation, static
+attribute writes, and instruction construction to their authored operations. Text bindings use the expression span;
+an attribute instruction uses its attribute, and nested properties share the enclosing instruction's origin. Moved
+nodes retain their original location. Generated helpers, marker nodes, and operations without a proven origin have
+no mapping. This does **not** locate later errors inside interpreted bindings. After building the packages, run
+`node --test packages/aot-assurance/test/generated-maps.mjs` from the repository root to check the minified output.
 
 The current emitter is a CSR baseline. It preserves the compiler's exact DOM node graph rather than serializing and
 reparsing HTML, because reparsing can merge adjacent text nodes that Aurelia instruction rows address separately.
@@ -84,6 +110,15 @@ before its first `Rendering.compile`; this is the candidate for a later additive
 keeps Aurelia/AppRoot lifecycle while replacing implicit `StandardConfiguration` installation through an exact
 old-text-validated source carrier. Runtime-html resources, renderers, and event-modifier support are selected
 independently from the detached browser-final requirements; uncertainty retains only the affected aggregate group.
+Resource demand includes direct framework lookups such as `BindingBehavior.get`, `ValueConverter.get` and
+`IContainer.find` as well as declarative uses. A forwarded behavior can ask its binding for another behavior
+even during teardown. A value converter may receive that binding through `withContext`. These open cases
+keep the resource group, without forcing general runtime compilation or losing the narrow configuration
+for an ordinary converter with no such access. This is not a proof about arbitrary runtime reflection.
+For example, RC.2 registers `SpreadValueRenderer` but does not export it independently. A direct
+`...$bindables="item"` retains `DefaultRenderers`, not the general expression parser: the renderer's
+`IsProperty` request for `item` uses the same lookup table as captured spread expressions. The detached
+spread closure must prove that request against the effective attribute and its authored parse.
 Static compiler patches remain usable with the authored JIT configuration when runtime spread closure is nonexact;
 profiles that replace `StandardConfiguration` require exact spread closure for every admitted resource and refuse
 typed general-compiler pressure from incomplete cohorts, open registration/program sources, `AuCompose`, `enhance`, or
@@ -109,6 +144,19 @@ Evidence reports `fallbackScope: 'application'`, the trigger and preserved cohor
 The effective configuration mode becomes `preserve` even when replacement was requested. Compiler-removing framework
 links cannot apply: `allow-c0-fallback` keeps the original graph, while `require-applied` remains an explicit conflict.
 Strict remains the default, and compatible builds with no fallback trigger still compile normally.
+
+When compilation fails, check `AotArtifactError.code` and the authored location before changing profiles.
+`AOT_ARTIFACT_INVALID_SOURCE` cites a reached Aurelia error (for example `AUR0155` for a missing operand).
+`AOT_ARTIFACT_UNSUPPORTED_VALUE` can instead mean a requested guarantee cannot be proved: browser recovery
+merged separate text runs, a root `<template containerless>` has no host instruction, or a required replacement
+cannot remove the runtime compiler. Where known, `start`/`end` are half-open UTF-16 offsets in `sourcePath`;
+`loc` and printed locations follow Vite's one-based lines and zero-based columns. A hook diagnostic can identify
+the hook declaration in a different file from its consuming template.
+
+A `processContent` hook returning `false` suppresses child compilation. If a containerless host still has material
+children after the hook, RC.2 removes those children with the host. AOT refuses to certify that loss in either mode.
+Keep the host, consume the children in the hook, or allow projection. Formatting whitespace, comments and hosts
+without remaining children do not trigger this refusal.
 
 Shared hook support includes owned document factories, node copying, text edits, contextual innerHTML, structural
 selectors, variadic append and generated

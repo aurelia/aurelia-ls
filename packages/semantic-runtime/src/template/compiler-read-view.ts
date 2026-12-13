@@ -836,6 +836,8 @@ function attributeResourceResultParts(result: TemplateResolvedResource | null): 
         definition.identityHandle ?? '',
         definition.name,
         scalarPart(definition.isTemplateController),
+        definition.linkTarget ?? '',
+        scalarPart(definition.linkTargetOpen),
         scalarPart(definition.noMultiBindings),
         definition.defaultProperty,
       ]
@@ -976,6 +978,7 @@ function compiledPatternResultParts(
 
 function compilerWorldResultParts(world: TemplateCompilerWorldEmission): readonly string[] {
   return [
+    world.compilerTarget,
     world.world.productHandle,
     world.world.identityHandle,
     world.world.worldKind,

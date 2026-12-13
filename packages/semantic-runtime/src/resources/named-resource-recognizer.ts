@@ -12,6 +12,8 @@ import { EvaluationValueKind } from '../evaluation/values.js';
 import { OpenSeamReasonKind } from '../kernel/open-seam.js';
 import { KernelVocabulary } from '../kernel/vocabulary.js';
 import {
+  conventionDecorator,
+  conventionProcessesClass,
   readConventionalTemplateAdmission,
   readResourceNameConvention,
 } from './resource-convention.js';
@@ -54,6 +56,7 @@ export class NamedResourceRecognizer {
 interface NamedResourceDefinitionRead {
   readonly definition: NamedResourceDefinitionHeader;
   readonly openSeams: readonly ResourceRecognitionOpen[];
+  readonly nameInputNodes: readonly ts.Node[];
 }
 
 function recognizeNamedResources(
@@ -165,6 +168,8 @@ function readDecoratorResource(
     definitionExpression,
     read.definition,
     openSeams,
+    [],
+    read.nameInputNodes,
   );
 }
 
@@ -309,6 +314,8 @@ function recognizeStaticAu(
       initializer,
       read.definition,
       openSeams,
+      [],
+      read.nameInputNodes,
     ),
   ];
 }
@@ -325,9 +332,7 @@ function recognizeConventions(
   if (!ts.isClassDeclaration(classNode) || classNode.name == null || hasDeclareModifier(classNode)) {
     return [];
   }
-  if (hasExplicitResourceCarrier(context, classNode) || defineCallTargets.has(classNode)) {
-    return [];
-  }
+  if (defineCallTargets.has(classNode) || !conventionProcessesClass(context, classNode)) return [];
 
   const convention = readResourceNameConvention(classNode.name.text);
   if (
@@ -336,6 +341,11 @@ function recognizeConventions(
   ) {
     return [];
   }
+  // Unlike element pairing, a non-element suffix synthesizes a decorator even over
+  // static $au or an aliased decorator. Keep both observations for target selection.
+  if (convention.resourceKind === ResourceDefinitionKind.CustomElement
+    ? hasExplicitResourceCarrier(context, classNode)
+    : conventionDecorator(classNode) != null) return [];
   const templateAdmission = convention.resourceKind === ResourceDefinitionKind.CustomElement
     ? readConventionalTemplateAdmission(context, classNode)
     : null;
@@ -445,6 +455,8 @@ function recognizeDefineCall(
     definitionExpression,
     read.definition,
     openSeams,
+    [],
+    read.nameInputNodes,
   );
 }
 
@@ -508,9 +520,15 @@ function readNamedResourceDefinition(
   carrierNode: ts.Node,
   missingNameSummary: string,
 ): NamedResourceDefinitionRead {
+  const nameInputNodes: ts.Node[] = [];
   const name = definitionExpression == null
     ? null
-    : readResourceNameField(definitionExpression, expressionReader);
+    : readResourceNameField(definitionExpression, expressionReader, node => {
+        const file = node.getSourceFile();
+        if (file !== carrierNode.getSourceFile() && !nameInputNodes.some(input => input.getSourceFile() === file)) {
+          nameInputNodes.push(node);
+        }
+      });
   const aliases = definitionExpression == null
     ? null
     : readResourceAliasesField(definitionExpression, expressionReader);
@@ -550,6 +568,7 @@ function readNamedResourceDefinition(
       aliases?.value ?? [],
       name?.valueNode ?? null,
     ),
+    nameInputNodes,
     openSeams,
   };
 }

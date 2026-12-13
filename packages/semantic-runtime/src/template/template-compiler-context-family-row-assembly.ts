@@ -89,6 +89,7 @@ export class TemplateCompilerFamilyElementLoweringSite implements TemplateCompil
   readonly event;
   readonly owner;
   readonly hydrateElement;
+  readonly nativeText;
   readonly containerlessPlacement;
 
   constructor(
@@ -101,6 +102,7 @@ export class TemplateCompilerFamilyElementLoweringSite implements TemplateCompil
     this.event = reach.event;
     this.owner = reach.owner;
     this.hydrateElement = reach.hydrateElement.staging;
+    this.nativeText = reach.nativeText;
     this.containerlessPlacement = reach.hydrateElement.containerlessPlacement;
     if (
       this.owner.element !== this.event.element

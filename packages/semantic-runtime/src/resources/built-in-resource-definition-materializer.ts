@@ -194,6 +194,8 @@ function builtInCustomAttributeDefinition(
     builtInDefaultProperty(resource.targetName),
     [],
     [],
+    null,
+    resource.targetName === 'Else' ? 'if' : null,
   );
 }
 

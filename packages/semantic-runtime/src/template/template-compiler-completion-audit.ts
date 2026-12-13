@@ -69,6 +69,8 @@ export class TemplateCompilerTraversalCompletionAudit {
     TemplateCompilerSiteCursorElementEvent['element'],
     TemplateCompilerSiteCursorContainerlessPlacementEvent
   >;
+  /** RCDATA sources may be reached in the TC leaf rather than in the owning element's entry context. */
+  readonly nativeTextByElement: ReadonlyMap<TemplateCompilerSiteCursorTextEvent['parent'], TemplateCompilerSiteCursorTextEvent>;
 
   constructor(
     authority: object,
@@ -90,11 +92,14 @@ export class TemplateCompilerTraversalCompletionAudit {
       transcript.hydrateElementEnvelopes.map((envelope) => [envelope.element, envelope]),
     );
     this.placementsByElement = new Map(containerlessPlacements.map((event) => [event.element, event]));
+    const nativeText = textEvents.filter(event => event.textContentInstruction != null);
+    this.nativeTextByElement = new Map(nativeText.map(event => [event.parent, event]));
     if (
       authority !== traversalCompletionAuditAuthority
       || this.ownersByElement.size !== transcript.attributeOwners.length
       || this.envelopesByElement.size !== transcript.hydrateElementEnvelopes.length
       || this.placementsByElement.size !== containerlessPlacements.length
+      || this.nativeTextByElement.size !== nativeText.length
       || surrogateValidations.some((validation) => !validation.isCoherent())
       || (surrogateClassification != null && !surrogateClassification.isCoherent())
     ) {

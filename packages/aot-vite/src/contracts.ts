@@ -43,12 +43,26 @@ export type AotConventionTransformSourcePattern = string | RegExp;
 /** Exact source reach of the active conventions transform for this build invocation. */
 export interface AotConventionTransformAdmission {
   readonly providerModuleSpecifier: "@aurelia-ls/aot-vite";
+  /** The paired post-RC conventions plugin only transforms directly exported classes. */
+  readonly exportedClassesOnly?: boolean;
   readonly patternResolutionBase: string;
   readonly include: readonly AotConventionTransformSourcePattern[];
   readonly exclude: readonly AotConventionTransformSourcePattern[];
 }
 
+/** A bundler selects authored static attributes. Null removes an opt-out marker; strings remain literal. */
+export type AotTemplateAssetResolver = (
+  sourcePath: string,
+  tagName: string,
+  attributes: ReadonlyMap<string, string>,
+) => readonly {
+  readonly name: string;
+  readonly parts: readonly (string | { readonly specifier: string })[] | null;
+}[];
+
 export interface AotBuildRequest {
+  readonly resolveTemplateAssets?: AotTemplateAssetResolver;
+  readonly compilerTarget?: 'rc2' | 'post-rc2-preview';
   readonly root: string;
   readonly mode: string;
   readonly environmentName: string;
@@ -266,6 +280,7 @@ export interface AotVirtualModuleArtifact {
 
 /** Provider-authored, non-fatal build advice; adapters render it without reconstructing semantic eligibility. */
 export interface AotBuildAdvisory {
+  readonly loc?: { readonly file: string; readonly line: number; readonly column: number };
   readonly code: string;
   readonly message: string;
   readonly sourcePath: string | null;
@@ -308,9 +323,14 @@ type ReservedConventionOption =
   | "transformHtmlImportSpecifier"
   | "useDev";
 
-export type AotConventionOptions = Omit<AureliaPluginOptions, ReservedConventionOption>;
+export type AotConventionOptions = Omit<AureliaPluginOptions, ReservedConventionOption | "templateAssets"> & {
+  /** Enabled by default for the explicit post-RC.2 preview. Inline component strings bypass the HTML loader. */
+  readonly templateAssets?: boolean | { readonly onMissing?: "warn" | "error" | "ignore" };
+};
 
 export interface AureliaAotOptions {
+  /** Explicit opt-in for paired post-RC.2 development packages; never inferred from an RC version. */
+  readonly compilerTarget?: AotBuildRequest['compilerTarget'];
   readonly provider: AotArtifactProvider;
   /** Explicit dormant app factory activation passed to the build provider. */
   readonly nominatedEntry?: AotNominatedEntry | null;

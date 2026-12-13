@@ -1238,7 +1238,17 @@ class HtmlScanner {
     const end = closingStart < 0 ? this.text.length : closingStart;
     const text = this.text.slice(start, end);
     const name = htmlAsciiLowercase(tagName);
-    const nodes = end === start
+    let decoded = decodeHtmlCharacterData(text, name === 'textarea' || name === 'title' ? 'rcdata' : 'raw-text');
+    const data = decoded?.value ?? text;
+    if (name === 'textarea' && data.startsWith('\n')) {
+      // HTML ignores exactly the first LF token after <textarea>, including a CRLF or entity spelling.
+      // Retain the lexical range for authored coordinates, not the tokenizer's whitespace grouping.
+      decoded = {
+        value: data.slice(1),
+        offsets: decoded?.offsets?.slice(1) ?? Array.from({ length: data.length }, (_, i) => i + 1),
+      };
+    }
+    const nodes = end === start || decoded?.value === ''
       ? []
       : [new ParsedHtmlNodeDraft(
           HtmlIrNodeKind.Text,
@@ -1253,7 +1263,7 @@ class HtmlScanner {
           text,
           [],
           null,
-          decodeHtmlCharacterData(text, name === 'textarea' || name === 'title' ? 'rcdata' : 'raw-text'),
+          decoded,
         )];
     this.pos = end;
     if (closingStart < 0) {

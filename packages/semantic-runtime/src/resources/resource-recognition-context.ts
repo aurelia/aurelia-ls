@@ -61,6 +61,7 @@ export class ResourceRecognitionContext {
     readonly contextIndex: ResourceRecognitionContextIndex | null = null,
     /** Build providers can require both the component and its template to match a loader. */
     readonly pairedConventionEvidence: (template: SourceFileAdmission) => readonly EvidenceHandle[] = () => conventionTransformEvidenceHandles,
+    readonly exportedClassesOnly = false,
   ) {
     this.expressionReader = new StaticEvaluationExpressionReader(
       evaluation.environment,

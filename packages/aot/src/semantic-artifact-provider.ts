@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -72,6 +71,14 @@ import {
   type AotTemplateModuleArtifact,
 } from './template-module-emitter.js';
 import { visitCompiledHandoffInstructions } from './compiled-instructions.js';
+import {
+  applicationFallbackAdvisory,
+  diagnosticSite,
+  frameworkRejection,
+  unavailableHandoffError,
+  type DiagnosticInputs,
+} from './compilation-diagnostics.js';
+import { planTemplateAssets, type AotTemplateAssetResolver, type TemplateAssetPlan } from './template-assets.js';
 
 export const AOT_COMPILER_PATCH_PAYLOAD_MODULE_PREFIX = 'virtual:aurelia-aot/payload/';
 
@@ -83,6 +90,9 @@ export type SemanticAotRuntimeConfigurationMode =
 export type SemanticAotCompilationMode = 'strict' | 'compatible';
 
 export interface SemanticAotBuildRequest {
+  readonly resolveTemplateAssets?: AotTemplateAssetResolver;
+  /** Opt in only with a matched development compiler, parser and browser runtime. */
+  readonly compilerTarget?: TemplateCompilerCompiledHandoffValue['compilerTarget'];
   readonly root: string;
   readonly mode: string;
   readonly environmentName: string;
@@ -121,6 +131,8 @@ export interface SemanticAotBuildAdvisory {
   readonly code: 'AOT_APPLICATION_JIT_FALLBACK';
   readonly message: string;
   readonly sourcePath: string | null;
+  /** The hook declaration can live in another source file than the affected template. */
+  readonly loc?: { readonly file: string; readonly line: number; readonly column: number };
 }
 
 export interface SemanticAotTemplateArtifact {
@@ -200,6 +212,8 @@ export interface SemanticAotRuntimeConfigurationEvidence {
     readonly digest: string;
     readonly enableCoercion: boolean;
     readonly coerceNullish: boolean;
+    readonly spreadLookup: boolean;
+    readonly expressionCount: number;
     readonly registrations: AotRuntimeRegistrationPlan;
   }[];
 }
@@ -222,8 +236,11 @@ export interface SemanticAotRuntimeConfigurationOccurrenceEvidence {
 }
 
 interface PendingResourceArtifact {
+  readonly spreadLookup: boolean;
+  readonly assets: TemplateAssetPlan | undefined;
   readonly projectRoot: string;
   readonly templateSourcePath: string;
+  readonly sourceText: string;
   readonly carrierSourcePath: string;
   readonly resourceKey: string;
   readonly compilerVariantKey: string;
@@ -244,7 +261,6 @@ interface RuntimeConfigurationBuildPlan {
 }
 
 export class SemanticAotBuildSession {
-  readonly advisories: readonly SemanticAotBuildAdvisory[];
   readonly #pendingByVariant: ReadonlyMap<string, PendingResourceArtifact>;
   readonly #pendingByPayloadSpecifier: ReadonlyMap<string, PendingResourceArtifact>;
   readonly #pendingByCarrierPath: ReadonlyMap<string, readonly PendingResourceArtifact[]>;
@@ -256,7 +272,7 @@ export class SemanticAotBuildSession {
   readonly #frameworkLinkAdmission: AotFrameworkLinkSessionAdmission;
   readonly #compilationEvidence: SemanticAotCompilationEvidence;
   readonly #templateArtifactsByVariant = new Map<string, AotTemplateModuleArtifact>();
-  readonly #patchArtifactPromisesByVariant = new Map<string, Promise<AotCompilerPatchModuleArtifact>>();
+  readonly #patchArtifactsByVariant = new Map<string, AotCompilerPatchModuleArtifact>();
   readonly #evidenceByVariant = new Map<string, SemanticAotArtifactEvidence['artifacts'][number]>();
   readonly #fullEmitter = new AotTemplateModuleEmitter();
   readonly #patchEmitter = new AotCompilerPatchModuleEmitter();
@@ -268,6 +284,7 @@ export class SemanticAotBuildSession {
     pending: readonly PendingResourceArtifact[],
     runtimeConfiguration: RuntimeConfigurationBuildPlan,
     analysisEvidence: SemanticAotAnalysisEvidence,
+    private readonly admittedSources: ReadonlyMap<string, string>,
     frameworkLinkAdmission: AotFrameworkLinkSessionAdmission = {
       state: 'c0-fallback',
       reasonKind: 'framework-link-session-unadmitted',
@@ -275,6 +292,7 @@ export class SemanticAotBuildSession {
     },
     compilation: SemanticAotCompilationEvidence = { mode: 'strict', fallbackScope: 'none', preserved: [] },
     private readonly analysisCount = 1,
+    readonly advisories: readonly SemanticAotBuildAdvisory[] = [],
   ) {
     if (compilation.fallbackScope === 'application'
       && (pending.length > 0 || runtimeConfiguration.replacements.length > 0 || runtimeConfiguration.artifacts.size > 0)) {
@@ -305,14 +323,6 @@ export class SemanticAotBuildSession {
     this.#analysisEvidence = analysisEvidence;
     this.#frameworkLinkAdmission = frameworkLinkAdmission;
     this.#compilationEvidence = compilation;
-    const cause = compilation.preserved.find(resource => resource.disposition === 'unsupported-hook');
-    this.advisories = compilation.fallbackScope !== 'application' ? [] : [{
-      code: 'AOT_APPLICATION_JIT_FALLBACK',
-      message: `This application is preserved as JIT because a content hook${cause == null ? '' : ` used by '${cause.resourceName}'`} could not be compiled and its effects cannot be proven template-local. `
-        + 'No AOT source or configuration patches are applied; the template compiler and expression parser remain required. '
-        + (cause?.reasons[0]?.summary ?? ''),
-      sourcePath: cause?.source?.path ?? null,
-    }];
   }
 
   public prepareFrameworkLinks(
@@ -337,18 +347,19 @@ export class SemanticAotBuildSession {
     const templateModuleRole = pending.handoff.address.sourceAttachment?.templateModuleRole;
     const bridge = templateModuleRole === CustomElementTemplateModuleRole.TemplateValue;
     const completeDefinitionModule = templateModuleRole === CustomElementTemplateModuleRole.DefinitionModule;
-    const compilerPayload = completeDefinitionModule ? null : await this.#patchArtifactFor(pending);
+    const compilerPayload = completeDefinitionModule ? null : this.#patchArtifactFor(pending);
     if (compilerPayload != null) {
       this.#recordEvidence(pending, compilerPayload, pending.payloadSpecifier);
     }
     let artifact = this.#templateArtifactsByVariant.get(pending.compilerVariantKey);
     if (artifact == null) {
-      const sourceText = await readFile(pending.templateSourcePath, 'utf8');
       const emissionRequest = {
+        spreadLookup: pending.spreadLookup,
+        assets: pending.assets,
         handoff: pending.handoff,
         projectRoot: pending.projectRoot,
         sourcePath: pending.templateSourcePath,
-        sourceText,
+        sourceText: pending.sourceText,
       };
       if (bridge) {
         const code = `export { template, template as default } from ${JSON.stringify(pending.payloadSpecifier)};\n`;
@@ -386,7 +397,7 @@ export class SemanticAotBuildSession {
     return {
       sourcePath: request.sourcePath,
       code: artifact.code,
-      map: artifact.map,
+      map: copyRawSourceMap(artifact.map),
       digest: artifact.digest,
       resource: !completeDefinitionModule
         ? null
@@ -416,11 +427,21 @@ export class SemanticAotBuildSession {
   public async transformSource(
     request: SemanticAotSourceTransformRequest,
   ): Promise<SemanticAotSourceTransformArtifact | null> {
-    const pending = this.#pendingByCarrierPath.get(canonicalPath(request.sourcePath)) ?? [];
-    const runtimeReplacements = this.#configurationByCarrierPath.get(canonicalPath(request.sourcePath)) ?? [];
+    const key = canonicalPath(request.sourcePath);
+    const admitted = this.admittedSources.get(key);
+    // Validate before the no-patch return: selected resource scripts need not own a template or any edit.
+    if (admitted != null && request.code !== admitted) {
+      throw new AotSourceTransformError(
+        'AOT_SOURCE_STALE',
+        `Source '${request.sourcePath}' differs from the admitted AOT build input. Restart the build with the current source.`,
+        request.sourcePath,
+      );
+    }
+    const pending = this.#pendingByCarrierPath.get(key) ?? [];
+    const runtimeReplacements = this.#configurationByCarrierPath.get(key) ?? [];
     if (pending.length === 0 && runtimeReplacements.length === 0) return null;
-    const plans = await Promise.all(pending.map(async (resource): Promise<AotSourceTransformResourcePlan> => {
-      const artifact = await this.#patchArtifactFor(resource);
+    const plans = pending.map((resource): AotSourceTransformResourcePlan => {
+      const artifact = this.#patchArtifactFor(resource);
       const attachment = resource.handoff.address.sourceAttachment;
       if (attachment == null) {
         throw new AotArtifactError(
@@ -442,7 +463,7 @@ export class SemanticAotBuildSession {
         payloadSpecifier: resource.payloadSpecifier,
         payloadDigest: artifact.digest,
       };
-    }));
+    });
     return this.#sourceEmitter.emit({
       sourcePath: request.sourcePath,
       code: request.code,
@@ -480,32 +501,29 @@ export class SemanticAotBuildSession {
     }
     const pending = this.#pendingByPayloadSpecifier.get(request.specifier);
     if (pending == null) return null;
-    const artifact = await this.#patchArtifactFor(pending);
+    const artifact = this.#patchArtifactFor(pending);
     this.#recordEvidence(pending, artifact, pending.payloadSpecifier);
     return {
       specifier: request.specifier,
       code: artifact.code,
-      map: artifact.map,
+      map: copyRawSourceMap(artifact.map),
       digest: artifact.digest,
     };
   }
 
-  async #patchArtifactFor(pending: PendingResourceArtifact): Promise<AotCompilerPatchModuleArtifact> {
-    let artifact = this.#patchArtifactPromisesByVariant.get(pending.compilerVariantKey);
+  #patchArtifactFor(pending: PendingResourceArtifact): AotCompilerPatchModuleArtifact {
+    let artifact = this.#patchArtifactsByVariant.get(pending.compilerVariantKey);
     if (artifact != null) return artifact;
-    artifact = this.#emitPatchArtifact(pending);
-    this.#patchArtifactPromisesByVariant.set(pending.compilerVariantKey, artifact);
-    return artifact;
-  }
-
-  async #emitPatchArtifact(pending: PendingResourceArtifact): Promise<AotCompilerPatchModuleArtifact> {
-    const sourceText = await readFile(pending.templateSourcePath, 'utf8');
-    return this.#patchEmitter.emit({
+    artifact = this.#patchEmitter.emit({
+      spreadLookup: pending.spreadLookup,
+      assets: pending.assets,
       handoff: pending.handoff,
       projectRoot: pending.projectRoot,
       sourcePath: pending.templateSourcePath,
-      sourceText,
+      sourceText: pending.sourceText,
     });
+    this.#patchArtifactsByVariant.set(pending.compilerVariantKey, artifact);
+    return artifact;
   }
 
   #recordEvidence(
@@ -532,7 +550,7 @@ export class SemanticAotBuildSession {
       analysisCount: this.analysisCount,
       analysis: this.#analysisEvidence,
       compilation: this.#compilationEvidence,
-      artifacts: [...this.#evidenceByVariant.values()],
+      artifacts: [...this.#evidenceByVariant.values()].map(entry => ({ ...entry, map: copyRawSourceMap(entry.map) })),
       runtimeConfiguration: this.#runtimeConfigurationEvidence,
     };
   }
@@ -551,6 +569,9 @@ export class SemanticAotArtifactProvider {
       storeKey,
     });
     try {
+      if (request.compilerTarget != null && request.compilerTarget !== 'rc2') {
+        runtime.frameworkSupport.selectCompilerPreview(request.compilerTarget);
+      }
       let analysis: SemanticAotAnalysisEvidence = {
         depth: 'runtime-topology',
         templateBreadth: 'app-aggregate',
@@ -580,8 +601,16 @@ export class SemanticAotArtifactProvider {
       });
       const compilationMode = request.compilationMode ?? 'strict';
       const compilation = planSemanticAotCompilation(batch.resources, compilationMode);
+      const inputs = { root: app.project.rootDir, host: app.project.inputGeneration.host };
+      // Compiler replacement is downstream of template compilation. Never report the secondary
+      // registration refusal instead of the operation and authored source that caused it.
+      if (compilation.unavailable.length > 0) {
+        throw unavailableHandoffError(inputs, compilation.unavailable);
+      }
+      const fallback = compilation.preserved.find(resource => resource.runtimeFallback != null);
+      const advisories = fallback == null ? [] : [applicationFallbackAdvisory(inputs, fallback)];
       const handoffs = compilation.compiled.map((resource) => resource.value);
-      const runtimeExpressions = collectAotRuntimeExpressions(
+      const lookups = collectAotRuntimeLookups(
         root,
         handoffs,
       );
@@ -593,16 +622,17 @@ export class SemanticAotArtifactProvider {
         runtimeConfigurationMode,
         batch.runtimeRegistrationRequirements,
       );
-      const spreadClosureRefusal = runtimeSpreadClosureRefusal(runtimeConfigurationMode, handoffs);
+      const spreadClosureRefusal = runtimeSpreadClosureRefusal(runtimeConfigurationMode, handoffs, inputs);
       const runtimeConfiguration = runtimeConfigurationBuildPlan(
-        root,
+        inputs,
         runtimeConfigurationMode,
         materializeSemanticAppStandardConfigurationSourceAttachments(app),
         batch.runtimeRegistrationRequirements,
-        runtimeExpressions,
+        lookups,
         compilerReplacementRefusal ?? spreadClosureRefusal,
       );
       const frameworkLinkAdmission = frameworkLinkSessionAdmission({
+        compilerTarget: runtime.frameworkSupport.compilerTarget,
         requirements: batch.runtimeRegistrationRequirements,
         runtimeConfiguration: runtimeConfiguration.evidence,
         compilerReplacementRefusal,
@@ -613,9 +643,24 @@ export class SemanticAotArtifactProvider {
             .map((occurrence) => occurrence.operationProductHandle),
         )),
       });
-      if (compilation.unavailable.length > 0) {
-        throw unavailableHandoffError(root, compilation.unavailable);
+      // Detach only strings from the generation's immutable input table. Once the runtime retires,
+      // neither module traversal order nor a later disk edit may change an emitted source or digest.
+      const admittedSources = new Map<string, string>();
+      const captureSource = (file: string): string => {
+        const key = canonicalPath(file);
+        const captured = admittedSources.get(key);
+        if (captured != null) return captured;
+        const text = app.project.inputGeneration.host.readFile(file);
+        if (text == null) {
+          throw new AotSourceTransformError('AOT_SOURCE_STALE', `Cannot capture AOT build input '${file}'.`, file);
+        }
+        admittedSources.set(key, text);
+        return text;
+      };
+      if (compilation.fallbackScope !== 'application') {
+        for (const file of batch.compilerResourceSourcePaths) captureSource(file);
       }
+      for (const replacement of runtimeConfiguration.replacements) captureSource(replacement.sourcePath);
       const pending = compilation.compiled.map((resource): PendingResourceArtifact => {
         if (resource.value == null) {
           throw new Error('Exact semantic AOT handoff unexpectedly has no value.');
@@ -633,10 +678,16 @@ export class SemanticAotArtifactProvider {
           ? templateSourcePath
           : path.resolve(app.project.rootDir, templateSourcePath);
         const compilerVariantKey = compilerVariantKeyFor(resource.value);
+        const carrierSourcePath = path.resolve(attachment.carrier.sourceFilePath);
+        captureSource(carrierSourcePath);
+        const sourceText = captureSource(absoluteTemplateSourcePath);
         return {
           projectRoot: app.project.rootDir,
           templateSourcePath: absoluteTemplateSourcePath,
-          carrierSourcePath: path.resolve(attachment.carrier.sourceFilePath),
+          sourceText,
+          assets: planTemplateAssets(resource.value, absoluteTemplateSourcePath, sourceText, request.resolveTemplateAssets),
+          spreadLookup: lookups.spreadLookup,
+          carrierSourcePath,
           resourceKey: resource.value.address.definitionProductHandle,
           compilerVariantKey,
           payloadSpecifier: `${AOT_COMPILER_PATCH_PAYLOAD_MODULE_PREFIX}${compilerVariantKey.slice('sha256:'.length)}`,
@@ -650,6 +701,7 @@ export class SemanticAotArtifactProvider {
         pending,
         runtimeConfiguration,
         analysis,
+        admittedSources,
         frameworkLinkAdmission,
         {
           mode: compilationMode,
@@ -666,6 +718,7 @@ export class SemanticAotArtifactProvider {
           })),
         },
         analysisCount,
+        advisories,
       );
     } finally {
       runtime.retireWorkspaceIncarnation();
@@ -705,7 +758,7 @@ export function planSemanticAotCompilation(
   // refusals remain build blockers; preserving source must not hide them behind another resource's fallback.
   const unavailable = resources.filter(resource => resource.state !== TemplateCompilerCompiledHandoffState.Exact
     && (!applicationFallback || resource.state !== TemplateCompilerCompiledHandoffState.Open
-      || resource.reasons.some(reason => reason.frontierCause?.issue != null)));
+      || resource.reasons.some(reason => reason.frontierCause?.issue != null || frameworkRejection(reason) != null)));
   return {
     fallbackScope: applicationFallback ? 'application' : 'none',
     compiled: resources.filter((resource): resource is ExactSemanticAotResource =>
@@ -733,11 +786,11 @@ interface RuntimeConfigurationOccurrencePlan {
 }
 
 function runtimeConfigurationBuildPlan(
-  root: string,
+  inputs: DiagnosticInputs,
   mode: SemanticAotRuntimeConfigurationMode,
   attachments: readonly StandardConfigurationSourceAttachment[],
   requirements: SemanticAppRuntimeRegistrationRequirements,
-  expressions: readonly AotRuntimeExpressionEntry[],
+  lookups: AotRuntimeLookupDemand,
   compilerReplacementRefusal: RuntimeConfigurationRefusal | null,
 ): RuntimeConfigurationBuildPlan {
   const emitter = new AotRuntimeConfigurationModuleEmitter();
@@ -789,7 +842,7 @@ function runtimeConfigurationBuildPlan(
       };
     }
     const artifact = refusal == null && coercion != null && mode !== 'preserve'
-      ? emitter.emit(new AotRuntimeConfigurationPlan(expressions, coercion, registrations))
+      ? emitter.emit(new AotRuntimeConfigurationPlan(lookups.expressions, coercion, registrations, lookups.spreadLookup))
       : null;
     return {
       attachment,
@@ -867,6 +920,8 @@ function runtimeConfigurationBuildPlan(
       digest: artifact.digest,
       enableCoercion: coercion.enableCoercion,
       coerceNullish: coercion.coerceNullish,
+      spreadLookup: artifact.spreadLookup,
+      expressionCount: artifact.expressionCount,
       registrations: artifact.registrations,
     });
   }
@@ -874,7 +929,7 @@ function runtimeConfigurationBuildPlan(
   if (mode === 'require-replaceable') {
     const refused = occurrences.filter((occurrence) => !occurrence.replace);
     if (refused.length > 0) {
-      throw unavailableRuntimeConfigurationError(root, refused);
+      throw unavailableRuntimeConfigurationError(inputs, refused);
     }
   }
 
@@ -919,15 +974,17 @@ function runtimeConfigurationBuildPlan(
 export function runtimeSpreadClosureRefusal(
   mode: SemanticAotRuntimeConfigurationMode,
   handoffs: readonly TemplateCompilerCompiledHandoffValue[],
+  inputs: DiagnosticInputs,
 ): RuntimeConfigurationRefusal | null {
   if (mode === 'preserve') return null;
   const unavailable = handoffs.filter((handoff) => handoff.spreadClosure.state !== 'exact');
   if (unavailable.length === 0) return null;
   const detail = unavailable.map((handoff) => {
     const closure = handoff.spreadClosure;
-    const reasons = closure.reasons.map((reason) =>
-      `${reason.reasonKind}${reason.stableKeys.length === 0 ? '' : ` [${reason.stableKeys.join(', ')}]`}`
-    );
+    const reasons = closure.reasons.map((reason) => {
+      const site = diagnosticSite(inputs, reason.source?.path == null ? handoff.source.source : reason.source);
+      return `${site.label}: ${reason.summary} [${reason.reasonKind}]`;
+    });
     return `${handoff.resourceName}: ${closure.state}${reasons.length === 0 ? '' : ` (${reasons.join('; ')})`}`;
   });
   return {
@@ -961,19 +1018,27 @@ export function runtimeCompilerReplacementRefusal(
   if (reasons.length === 0) return null;
   return {
     reasonKind: 'runtime-template-compiler-closure-open',
-    summary: `Generated AotTemplateCompiler cannot replace the general runtime compiler while ${reasons.map((reason) =>
-      `${reason.reasonKind}${reason.stableKeys.length === 0 ? '' : ` [${reason.stableKeys.join(', ')}]`}`
-    ).join('; ')}.`,
+    summary: `Generated AotTemplateCompiler cannot replace the general runtime compiler. ${reasons.map((reason) =>
+      `${reason.summary} [${reason.reasonKind}]`
+    ).join('; ')}`,
   };
 }
 
 export function frameworkLinkSessionAdmission(request: {
+  readonly compilerTarget?: TemplateCompilerCompiledHandoffValue['compilerTarget'];
   readonly requirements: SemanticAppRuntimeRegistrationRequirements;
   readonly runtimeConfiguration: SemanticAotRuntimeConfigurationEvidence;
   readonly compilerReplacementRefusal: RuntimeConfigurationRefusal | null;
   readonly spreadClosureRefusal: RuntimeConfigurationRefusal | null;
   readonly retainedCompilerRegistrations: readonly RuntimeRegistrationRequirementReason[];
 }): AotFrameworkLinkSessionAdmission {
+  if (request.compilerTarget != null && request.compilerTarget !== 'rc2') {
+    return {
+      state: 'c0-fallback',
+      reasonKind: 'framework-link-compiler-target-unsupported',
+      reason: `The RC.2 framework link recipe cannot replace modules for '${request.compilerTarget}'. Use unlinked AOT.`,
+    };
+  }
   if (request.compilerReplacementRefusal != null) {
     return {
       state: 'c0-fallback',
@@ -1026,10 +1091,17 @@ export function frameworkLinkSessionAdmission(request: {
   return { state: 'admitted' };
 }
 
-export function collectAotRuntimeExpressions(
+interface AotRuntimeLookupDemand {
+  readonly expressions: readonly AotRuntimeExpressionEntry[];
+  readonly spreadLookup: boolean;
+}
+
+/** One whole-app walk: a spread plan in one definition can consume the identity of another. */
+export function collectAotRuntimeLookups(
   root: string,
   handoffs: readonly TemplateCompilerCompiledHandoffValue[],
-): readonly AotRuntimeExpressionEntry[] {
+): AotRuntimeLookupDemand {
+  let spreadLookup = false;
   const entries = new Map<string, { readonly entry: AotRuntimeExpressionEntry; readonly ast: string }>();
   const add = (entry: AotRuntimeExpressionEntry): void => {
     const key = `${entry.expressionType}\0${entry.source}`;
@@ -1049,23 +1121,27 @@ export function collectAotRuntimeExpressions(
       add({ expressionType: 'Interpolation', source: instruction.from.value, value: instruction.from.interpolation });
     }
     if ('spreadPlan' in instruction && instruction.spreadPlan != null) {
+      spreadLookup = true;
       for (const spreadCase of instruction.spreadPlan.cases) {
-        for (const expression of spreadCase.residualExpressions) {
-          add({
-            expressionType: expression.expressionType,
-            source: expression.source,
-            value: expression.value,
-          });
-        }
+        for (const expression of spreadCase.residualExpressions) add(expression);
       }
     }
   };
-  for (const handoff of handoffs) visitCompiledHandoffInstructions(handoff, visit);
-  return [...entries.values()]
+  for (const handoff of handoffs) {
+    if (handoff.spreadClosure.state === 'exact') {
+      for (const expression of handoff.spreadClosure.directExpressions) add(expression);
+    } else {
+      // The preserve profile can keep a general compiler. Do not elide metadata on an open closure.
+      spreadLookup = true;
+    }
+    visitCompiledHandoffInstructions(handoff, visit);
+  }
+  const expressions = [...entries.values()]
     .map((value) => value.entry)
     .sort((left, right) =>
       left.expressionType.localeCompare(right.expressionType) || left.source.localeCompare(right.source)
     );
+  return { expressions, spreadLookup };
 }
 
 function aotRuntimeRegistrationPlan(
@@ -1128,35 +1204,23 @@ function configurationSliceKey(source: RuntimeConfigurationSourceSlice): string 
 }
 
 function unavailableRuntimeConfigurationError(
-  root: string,
+  inputs: DiagnosticInputs,
   occurrences: readonly RuntimeConfigurationOccurrencePlan[],
 ): AotArtifactError {
-  const detail = occurrences.map((occurrence) => {
-    const source = occurrence.locus == null
-      ? '(source unavailable)'
-      : `${occurrence.locus.sourceFilePath}:${occurrence.locus.start}`;
-    return `${source} [${occurrence.carrierKind}]: ${occurrence.refusal?.summary ?? 'no exact replacement plan'}`;
-  }).join('; ');
+  const failures = occurrences.map(({ locus, carrierKind, refusal }) => {
+    const site = diagnosticSite(inputs, locus == null ? null : {
+      path: locus.sourceFilePath, start: locus.start, end: locus.end,
+    });
+    return { site, message: `${site.label} [${carrierKind}]: ${refusal?.summary ?? 'no exact replacement plan'}` };
+  });
+  const primary = failures[0]!.site;
   return new AotArtifactError(
     'AOT_ARTIFACT_UNSUPPORTED_VALUE',
-    `AOT runtime configuration profile 'require-replaceable' could not replace every spent StandardConfiguration occurrence: ${detail}`,
-    root,
-  );
-}
-
-function unavailableHandoffError(
-  root: string,
-  resources: readonly SemanticAppTemplateCompilerHandoffResource[],
-): AotArtifactError {
-  const detail = resources.map((resource) => {
-    const source = resource.source?.label ?? resource.source?.path ?? '(unknown template)';
-    const reasons = resource.reasons.map((reason) => `${reason.stage}/${reason.reasonKind}`).join(', ');
-    return `${source}: ${resource.state}${reasons.length === 0 ? '' : ` (${reasons})`}`;
-  }).join('; ');
-  return new AotArtifactError(
-    'AOT_ARTIFACT_INVALID_HANDOFF',
-    `Semantic-runtime could not produce exact AOT handoffs: ${detail}`,
-    root,
+    "AOT runtime configuration 'require-replaceable' could not replace StandardConfiguration. "
+      + "Use 'preserve' to keep the runtime services. "
+      + failures.map(failure => failure.message).join('; '),
+    primary.id ?? inputs.root,
+    primary,
   );
 }
 
@@ -1175,6 +1239,8 @@ function compilerVariantKeyFor(handoff: TemplateCompilerCompiledHandoffValue): s
     .update(handoff.source.authoredSourceRevision)
     .update('\0')
     .update(handoff.schemaVersion)
+    .update('\0')
+    .update(handoff.compilerTarget)
     .digest('hex');
   return `sha256:${digest}`;
 }

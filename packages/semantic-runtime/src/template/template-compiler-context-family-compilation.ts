@@ -1,4 +1,6 @@
 import type { AddressHandle } from '../kernel/handles.js';
+import type { ExpressionParseResult } from '../expression/parse-result-algebra.js';
+import { TemplateCompilerFrameworkErrorCode } from './framework-error-code.js';
 import type { ProductDetailReadView } from '../kernel/product-details.js';
 import type {
   KernelMaterializationReadView,
@@ -104,6 +106,8 @@ export class TemplateCompilerContextFamilyFrontierCause {
     readonly attributeOccurrenceKey: string | null,
     readonly issue: TemplateCompilerIssue | null,
     readonly sourceAddressHandle: AddressHandle | null,
+    /** A reached parser or compiler failure need not have an authored classification issue. */
+    readonly frameworkErrorCode: string | null = issue?.frameworkErrorCode ?? null,
   ) {}
 }
 
@@ -504,17 +508,31 @@ function primaryFrontierReason(
         && candidate.sourceAddressHandle != null
         && sourceCandidates.includes(candidate.sourceAddressHandle)
       ) ?? null;
+  const contribution = attributeEvent?.liveContribution;
+  const parseFailure = firstParserFailure([
+    contribution?.valueParse?.read.value,
+    ...(contribution?.command?.expressionParses.map(parse => parse.result) ?? []),
+    ...(frontier.bundle != null && 'expressionParse' in frontier.bundle
+      && (frontier.frontierKind === TemplateCompilerSiteCursorFrontierKind.ReachedNormalizedOpen
+        || frontier.frontierKind === TemplateCompilerSiteCursorFrontierKind.ReachedNormalizedInvalid)
+      ? [frontier.bundle.expressionParse.result] : []),
+  ]);
+  const valueSource = parseFailure != null && contribution?.frame.source.hasExactAuthoredScalar
+    ? contribution.frame.source.authoredAttribute?.valueAddressHandle
+    : null;
   const cause = new TemplateCompilerContextFamilyFrontierCause(
     frontier.frontierKind,
     frontier.node?.occurrenceKey ?? null,
     frontier.attribute?.occurrenceKey ?? null,
     issue,
-    issue?.sourceAddressHandle ?? frontier.sourceAddressHandle ?? bundle?.syntax.sourceAddressHandle ?? null,
+    issue?.sourceAddressHandle ?? valueSource ?? frontier.sourceAddressHandle ?? bundle?.syntax.sourceAddressHandle ?? null,
+    issue?.frameworkErrorCode ?? parseFailure?.code ?? decisionIssue?.frameworkErrorCode
+      ?? contribution?.command?.outcome.frameworkErrorCode ?? reachedFrameworkErrorCode(frontier.frontierKind),
   );
   return reasonFor(
     TemplateCompilerContextFamilyCompilationStage.FamilyCompletion,
     issue?.issueKind ?? frontier.frontierKind,
-    issue?.message ?? frontier.summary,
+    issue?.message ?? parseFailure?.message ?? frontier.summary,
     [
       frontier.frontierKind,
       ...(cause.nodeOccurrenceKey == null ? [] : [cause.nodeOccurrenceKey]),
@@ -525,6 +543,33 @@ function primaryFrontierReason(
     TemplateCompilerContextFamilyCompilationReasonRole.PrimaryFrontier,
     cause,
   );
+}
+
+function firstParserFailure(results: readonly (ExpressionParseResult | undefined)[]) {
+  for (const result of results) {
+    if (result == null) continue;
+    const cause = 'activeHole' in result ? result.activeHole : result;
+    if ('frameworkErrorCode' in cause && cause.frameworkErrorCode != null) {
+      return {
+        code: cause.frameworkErrorCode,
+        message: 'message' in cause ? cause.message : cause.diagnosticMessage,
+      };
+    }
+  }
+  return null;
+}
+
+function reachedFrameworkErrorCode(kind: TemplateCompilerSiteCursorFrontierKind): string | null {
+  switch (kind) {
+    case TemplateCompilerSiteCursorFrontierKind.InvalidSurrogateAttribute:
+      return TemplateCompilerFrameworkErrorCode.CompilerInvalidSurrogateAttribute;
+    case TemplateCompilerSiteCursorFrontierKind.InvalidSurrogateTemplateController:
+      return TemplateCompilerFrameworkErrorCode.CompilerNoTemplateControllerOnSurrogate;
+    case TemplateCompilerSiteCursorFrontierKind.NativeSlotWithoutShadowDomInvalid:
+      return TemplateCompilerFrameworkErrorCode.CompilerSlotWithoutShadowDom;
+    default:
+      return null;
+  }
 }
 
 const frontierDerivativeReasonKinds = new Set<string>([

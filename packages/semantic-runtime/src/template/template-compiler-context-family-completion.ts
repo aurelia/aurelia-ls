@@ -187,6 +187,7 @@ export class TemplateCompilerCompletedFamilyElementReach {
     readonly event: TemplateCompilerSiteCursorElementEvent,
     readonly owner: TemplateCompilerSiteCursorTranscript['attributeOwners'][number],
     readonly hydrateElement: TemplateCompilerCompletedFamilyHydrateElement,
+    readonly nativeText: TemplateCompilerSiteCursorTextEvent | null,
   ) {
     if (
       owner.element !== event.element
@@ -1009,6 +1010,7 @@ function completedContext(
     event,
     audit.ownersByElement.get(event.element)!,
     hydrateElementByElement.get(event.element)!,
+    audit.nativeTextByElement.get(event.element) ?? null,
   ));
   const textSites = textEvents.map((event) => new TemplateCompilerCompletedFamilyTextReach(event));
   const letSites = letEvents.map((event) => new TemplateCompilerCompletedFamilyLetReach(event));

@@ -58,6 +58,20 @@ base for one app-analysis invocation. The materializer merges that addressless e
 authored tooling-config evidence, while app cache and incumbent identity retain the declaration as part of analysis
 currentness. This is a provider fact, not inferred source truth: semantic-runtime does not enable conventions merely
 because source names and file pairs happen to match.
+
+The paired-element transform can also append classes from the same source to the HTML module's dependencies.
+Convergence joins the recognized class targets in source order. The classes are local to that component, not
+global registrations or additional imports of its own carrier. An active transform can declare
+`exportedClassesOnly` (the paired post-RC preview); the RC.2 plugin also transforms private classes.
+An explicit dependency on a private class cannot create skipped convention metadata. Authored decorators
+and static definitions remain independent. This distinction belongs to convention admission and its cache identity.
+For a transformed non-element suffix, distinguish what the plugin sees from what the decorator resolves to.
+Its syntax pass recognizes direct decorator names. In the absence of one it prepends a resource decorator,
+even over a static `$au` or an aliased import such as `@attr(...)`. The prepended decorator initializes last;
+the authored definition stays as superseded evidence. A resource alias itself is read by framework identity,
+not inferred from the local import name `alias`.
+For a complete compiled HTML definition, the official conventions transform still attaches the classes once.
+
 Generic expression and value reads belong in `evaluation`; resource field readers should only interpret Aurelia
 definition fields such as `type`, `name`, `aliases`, `pattern`, and `symbols`.
 `resource-definition-source.ts` is the product-free companion for source

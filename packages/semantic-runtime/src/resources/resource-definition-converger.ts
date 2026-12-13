@@ -137,6 +137,7 @@ import {
 import type { ResourceRecognitionContext } from './resource-recognition-context.js';
 import {
   conventionalResourceNameForFilePath,
+  readConventionLocalDependencies,
   readConventionalTemplateAdmission,
 } from './resource-convention.js';
 import {
@@ -400,6 +401,7 @@ class CustomElementConvergenceFrame {
     private readonly definition: CustomElementDefinitionHeader,
     private readonly observation: ResourceRecognitionObservation,
     private readonly header: ResourceDefinitionHeaderEmission,
+    private readonly conventionLocals: readonly ResourceDependencyReference[],
     private readonly productHandle: ProductHandle,
     private readonly provenanceHandle: ProvenanceHandle,
     private readonly sourceTextCache: AuthoredSourceTextCache,
@@ -597,6 +599,13 @@ class CustomElementConvergenceFrame {
       new ResourceDependenciesRead(this.annotations.dependencies, []),
       readResourceDependencies(this.context, this.definitionExpression, this.targetClass),
       template.dependencies,
+      new ResourceDependenciesRead(
+        template.template.moduleRole === CustomElementTemplateModuleRole.DefinitionModule
+          && (this.observation.carrierKind === ResourceCarrierKind.Convention
+            || this.observation.carrierKind === ResourceCarrierKind.Decorator)
+          ? this.conventionLocals : [],
+        [],
+      ),
     );
   }
 
@@ -903,12 +912,13 @@ export class ResourceDefinitionConverger {
     const issues: ResourceIssue[] = [];
     const callableBindings: StaticCallableExecutionBinding[] = [];
 
+    const conventionLocals = readConventionLocalDependencies(context, observations, headerEmission.definitions);
     for (const header of headerEmission.definitions) {
       const observation = observations[header.observationIndex] ?? null;
       if (observation?.definition == null) {
         continue;
       }
-      const product = this.recordsForDefinition(context, observation, header);
+      const product = this.recordsForDefinition(context, observation, header, conventionLocals);
       records.push(...product.records);
       issues.push(...product.issues);
       callableBindings.push(...product.callableBindings);
@@ -939,6 +949,7 @@ export class ResourceDefinitionConverger {
     context: ResourceRecognitionContext,
     observation: ResourceRecognitionObservation,
     header: ResourceDefinitionHeaderEmission,
+    conventionLocals: readonly ResourceDependencyReference[],
   ): ResourceDefinitionConvergenceProduct {
     if (observation.definition == null) {
       return new ResourceDefinitionConvergenceProduct([], null);
@@ -949,7 +960,7 @@ export class ResourceDefinitionConverger {
     }
 
     const source = this.recordsForConvergenceSource(observation, header);
-    const converged = this.convergeDefinition(context, observation, header, definitionProductHandle, source.provenanceHandle);
+    const converged = this.convergeDefinition(context, observation, header, definitionProductHandle, source.provenanceHandle, conventionLocals);
     if (converged == null) {
       return new ResourceDefinitionConvergenceProduct([], null);
     }
@@ -1059,6 +1070,7 @@ export class ResourceDefinitionConverger {
     header: ResourceDefinitionHeaderEmission,
     productHandle: ProductHandle,
     provenanceHandle: ProvenanceHandle,
+    conventionLocals: readonly ResourceDependencyReference[],
   ): ConvergedResourceDefinition | null {
     const definition = observation.definition;
     if (definition == null) {
@@ -1066,7 +1078,7 @@ export class ResourceDefinitionConverger {
     }
     switch (definition.type) {
       case ResourceDefinitionKind.CustomElement:
-        return this.convergeCustomElement(context, definition, observation, header, productHandle, provenanceHandle);
+        return this.convergeCustomElement(context, definition, observation, header, productHandle, provenanceHandle, conventionLocals);
       case ResourceDefinitionKind.CustomAttribute:
       case ResourceDefinitionKind.TemplateController:
         return this.convergeCustomAttribute(context, definition, observation, header, productHandle, provenanceHandle);
@@ -1086,6 +1098,7 @@ export class ResourceDefinitionConverger {
     header: ResourceDefinitionHeaderEmission,
     productHandle: ProductHandle,
     provenanceHandle: ProvenanceHandle,
+    conventionLocals: readonly ResourceDependencyReference[],
   ): ConvergedResourceDefinition | null {
     const facts = new CustomElementConvergenceFrame(
       this.store,
@@ -1093,6 +1106,7 @@ export class ResourceDefinitionConverger {
       definition,
       observation,
       header,
+      conventionLocals,
       productHandle,
       provenanceHandle,
       this.sourceTextCache,
@@ -1262,6 +1276,9 @@ export class ResourceDefinitionConverger {
     const containerStrategyRead = readContainerStrategy(context, definitionExpression, targetClass);
     const isTemplateController = definition.type === ResourceDefinitionKind.TemplateController
       || isTemplateControllerRead.value === true;
+    const linkTargetRead = isTemplateController
+      ? readTemplateControllerLinkTarget(context, definitionExpression, targetClass, observation.sourceNode)
+      : null;
     const noMultiBindings = noMultiBindingsRead.value ?? false;
     const defaultProperty = defaultPropertyRead.value ?? 'value';
     const containerStrategy = containerStrategyRead.value ?? CustomAttributeContainerStrategy.Reuse;
@@ -1308,10 +1325,14 @@ export class ResourceDefinitionConverger {
             dependencies.dependencies,
             containerStrategy,
             defaultProperty,
+            [],
+            linkTargetRead?.value ?? null,
           ),
         ],
         [],
         nameSource?.addressHandle ?? null,
+        linkTargetRead?.value ?? null,
+        (linkTargetRead?.open.length ?? 0) > 0,
       ),
       open,
       [...(nameSource?.records ?? []), ...aliases.records, ...bindables.records, ...watches.records],
@@ -2938,6 +2959,50 @@ function sourceBindingCommandIgnoreAttr(target: ts.ClassLikeDeclarationBase | nu
   if (flag == null) return null;
   const value = unwrapExpression(flag);
   return value.kind === ts.SyntaxKind.TrueKeyword ? true : value.kind === ts.SyntaxKind.FalseKeyword ? false : null;
+}
+
+/** CustomAttributeDefinition.create reads def.linkTarget ?? Type.linkTarget, not just own field initializers. */
+function readTemplateControllerLinkTarget(
+  context: ResourceRecognitionContext,
+  definitionExpression: ts.Expression | null,
+  targetClass: ts.ClassLikeDeclarationBase | null,
+  source: ts.Node,
+): ConvergenceScalarRead<string> {
+  const summary = 'Template controller linkTarget metadata did not close to a string.';
+  const declared = readStringField(context, definitionExpression, null, 'linkTarget', summary);
+  if (declared.value != null || declared.open.length !== 0) return declared;
+  const open = (node: ts.Node) => new ConvergenceScalarRead<string>(
+    null, convergenceOpenForNode(summary, node, [OpenSeamReasonKind.ResourceDefinitionFieldOpen]), node,
+  );
+  if (targetClass == null) return open(source);
+  const chain = context.typeSystem?.readClassPrototypeChain(targetClass) ?? [targetClass];
+  for (const owner of chain) {
+    const ownerContext = context.readAdmittedNodeContext(owner);
+    if (ownerContext == null) return open(owner);
+    let selected: ts.ClassElement | undefined;
+    for (const member of owner.members) {
+      if (ts.isClassStaticBlockDeclaration(member)) return open(member);
+      if (!hasStaticModifier(member)) continue;
+      if (member.name != null && ts.isComputedPropertyName(member.name)) return open(member);
+      if (memberName(member) !== 'linkTarget') continue;
+      if (selected != null || (ts.canHaveDecorators(member) && ts.getDecorators(member)?.length)) return open(member);
+      selected = member;
+    }
+    if (selected == null) continue;
+    if (ts.isPropertyDeclaration(selected) && selected.initializer != null) {
+      return readStringField(ownerContext, null, owner, 'linkTarget', summary);
+    }
+    // Never invoke an accessor speculatively. A single literal return needs neither an environment nor a receiver.
+    if (ts.isGetAccessorDeclaration(selected) && selected.body?.statements.length === 1) {
+      const statement = selected.body.statements[0]!;
+      const value = ts.isReturnStatement(statement) && statement.expression != null
+        ? unwrapExpression(statement.expression) : null;
+      if (value != null && ts.isStringLiteralLike(value)) return new ConvergenceScalarRead(value.text, [], value);
+    }
+    return open(selected);
+  }
+  const unresolvedBase = chain.at(-1)?.heritageClauses?.find(clause => clause.token === ts.SyntaxKind.ExtendsKeyword);
+  return unresolvedBase == null ? declared : open(unresolvedBase);
 }
 
 function readContainerStrategy(
