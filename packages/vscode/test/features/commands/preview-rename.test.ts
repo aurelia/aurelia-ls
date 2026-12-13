@@ -1,0 +1,158 @@
+import { readFileSync } from "node:fs";
+import type { CancellationToken, Disposable, Uri } from "vscode";
+import { expect, test, vi } from "vitest";
+import {
+  AURELIA_WORKSPACE_EDIT_TRANSACTION_SCHEMA,
+  aureliaWorkspaceEditContentRevision,
+  type ProtocolWorkspaceEdit,
+} from "@aurelia-ls/language-server/protocol";
+import type { VscodeApi } from "../../../out/vscode-api.js";
+import { UserCommandsFeature } from "../../../out/features/commands/user-commands.js";
+import { AureliaCommand } from "../../../out/product-contract.js";
+import { createVscodeApi, stubExtensionContext } from "../../helpers/vscode-stub.js";
+import { createTestServices } from "../../helpers/test-helpers.js";
+
+const script = "file:///repo/card.ts";
+const template = "file:///repo/card.html";
+const scriptText = "// 🌿 dirty\r\nclass Card { label = ''; }";
+const templateText = "<b>${label}</b> <i>${label}</i>";
+const replacement = (line: number, character: number) => ({
+  range: { start: { line, character }, end: { line, character: character + 5 } }, newText: "caption",
+});
+function plan(key = "current"): ProtocolWorkspaceEdit {
+  return {
+    documentChanges: [
+      { textDocument: { uri: script, version: 3 }, edits: [replacement(1, 13)] },
+      { textDocument: { uri: template, version: 1 }, edits: [replacement(0, 21), replacement(0, 5)] },
+    ],
+    aureliaWorkspaceEditTransaction: {
+      schema: AURELIA_WORKSPACE_EDIT_TRANSACTION_SCHEMA,
+      documents: [
+        { uri: script, version: 3, physicalPath: null, contentRevision: aureliaWorkspaceEditContentRevision(scriptText) },
+        { uri: template, version: 1, physicalPath: null, contentRevision: aureliaWorkspaceEditContentRevision(templateText) },
+      ],
+    },
+    aureliaRename: { planKey: key, selectionKey: "card.label", preservedAliases: { total: 1, examples: ["display-label"] } },
+  };
+}
+
+type Item = { action: string; label: string; description?: string; file?: { name: string; before: string; after: string } };
+class Diff {
+  constructor(readonly original: Uri, readonly modified: Uri) {}
+}
+
+function harness(origin = script) {
+  const { vscode, recorded } = createVscodeApi();
+  const api = vscode as unknown as VscodeApi;
+  const { errors, logger } = createTestServices(api);
+  const buffer = (uri: string, version: number, languageId: string, text: string) => ({
+    uri: vscode.Uri.parse(uri), version, languageId, isClosed: false, isDirty: true, getText: () => text,
+  });
+  const ts = buffer(script, 3, "typescript", scriptText);
+  const html = buffer(template, 1, "aurelia-html", templateText);
+  const document = origin === script ? ts : html;
+  const selection = { active: origin === script ? { line: 1, character: 15 } : { line: 0, character: 7 } };
+  const session = { client: {}, incarnation: 2, workspace: { key: "repo" } };
+  const prepared = { status: "available", placeholder: "label", selectionKey: "card.label" };
+  const readPlan = vi.fn(async () => plan());
+  const renameFromTs = vi.fn(async (_uri: string, _position: unknown, name?: string) =>
+    name == null ? prepared : { status: "success", workspaceEdit: await readPlan(), candidateCount: 0 });
+  const prepareTemplateRename = vi.fn(async () => prepared);
+  const converted = { entries: () => [] };
+  const convertWorkspaceEdit = vi.fn(async () => converted);
+  const apply = vi.fn(async () => true);
+  const pick = vi.fn((items: Item[]) => items.find(item => item.action === "apply"));
+  const warn = vi.fn((_message: string, _options?: { detail?: string }, button?: { title: string }) => button);
+  const input = vi.fn((): string | undefined => "caption");
+  const progress = new vscode.CancellationTokenSource();
+  let tabChanged: (event: { closed: { input: Diff }[] }) => void;
+  Object.assign(vscode, { ProgressLocation: { Notification: 15 }, TabInputTextDiff: Diff });
+  Object.assign(vscode.window, {
+    activeTextEditor: { document, selection },
+    tabGroups: { onDidChangeTabs: (fn: typeof tabChanged) => { tabChanged = fn; return { dispose() {} }; } },
+    showInputBox: input, showQuickPick: pick, showWarningMessage: warn,
+    withProgress: (_: unknown, task: (reporter: object, token: typeof progress.token) => Promise<unknown>) => task({}, progress.token),
+  });
+  Object.assign(vscode.workspace, { textDocuments: [ts, html], applyEdit: apply, asRelativePath: (uri: Uri) => uri.path });
+  const contributions: Disposable[] = [];
+  const subscribe = () => ({ dispose() {} });
+  UserCommandsFeature.activate({
+    vscode: api, extension: stubExtensionContext(vscode), errors, logger,
+    lsp: { renameFromTs, prepareTemplateRename, renameTemplate: readPlan, convertWorkspaceEdit, onAnalysisChanged: subscribe },
+    languageClient: { sessions: [], sessionForUri: () => session, onDidChangeSessions: subscribe },
+  } as never, contribution => { contributions.push(contribution); return contribution; });
+  const run = () => recorded.commandHandlers.get(AureliaCommand.PreviewRename)!({ uri: "file:///other.ts", newName: "wrong" });
+  return { vscode, recorded, run, ts, html, session, input, pick, warn, apply, converted, readPlan, renameFromTs, prepareTemplateRename,
+    convertWorkspaceEdit, progress, close: (input: Diff) => tabChanged({ closed: [{ input }] }),
+    dispose: () => contributions.forEach(item => item.dispose()) };
+}
+
+test("offers the command only from an active writable symbol context", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8"));
+  const command = AureliaCommand.PreviewRename;
+  expect(manifest.contributes.commands).toContainEqual({ command, category: "Aurelia", title: "Preview Rename" });
+  expect(manifest.contributes.menus.commandPalette).toContainEqual({
+    command, when: expect.stringMatching(/aurelia.active.*!editorReadonly.*aurelia.activeTemplateOwned.*typescript.*javascript/),
+  });
+});
+
+test.each([script, template])("previews the complete rename at %s and submits exactly one freshly verified edit", async origin => {
+  const h = harness(origin);
+  await h.run();
+  expect(h.readPlan).toHaveBeenCalledTimes(2);
+  if (origin === script) {
+    expect(h.renameFromTs).toHaveBeenLastCalledWith(script, { line: 1, character: 15 }, "caption", expect.anything(), 3);
+  } else {
+    expect(h.prepareTemplateRename).toHaveBeenCalledWith(template, { line: 0, character: 7 }, expect.anything());
+    expect(h.renameFromTs).not.toHaveBeenCalled();
+  }
+  expect(h.apply).toHaveBeenCalledExactlyOnceWith(h.converted);
+  expect(h.pick.mock.calls[0]![0][0]?.description).toBe("3 replacements in 2 files");
+  expect(h.warn.mock.calls[0]?.[1]?.detail).toContain("display-label");
+});
+
+test("shows both exact read-only snapshots, pauses until the matching tab closes and does not apply on cancel", async () => {
+  const h = harness();
+  let diff: Diff | undefined;
+  h.pick.mockImplementationOnce(items => items.find(item => item.file?.name.endsWith("card.html")))
+    .mockReturnValueOnce(undefined);
+  const showDiff = vi.fn(async (_name: string, before: Uri, after: Uri) => { diff = new Diff(before, after); });
+  Object.assign(h.vscode.commands, { executeCommand: showDiff });
+  const result = h.run();
+  await vi.waitFor(() => expect(diff).toBeDefined());
+  const provider = h.recorded.contentProviders.find(item => item.scheme === "aurelia-rename-preview")!.provider;
+  const text = (uri: Uri) => provider.provideTextDocumentContent(uri, h.progress.token as unknown as CancellationToken);
+  expect(text(diff!.original)).toBe(templateText);
+  expect(text(diff!.modified)).toBe("<b>${caption}</b> <i>${caption}</i>");
+  expect(showDiff.mock.calls[0]?.[0]).toBe("vscode.diff");
+  h.close(new Diff(diff!.modified, diff!.original));
+  expect(h.pick).toHaveBeenCalledTimes(1);
+  h.close(diff!);
+  await result;
+  expect(h.pick).toHaveBeenCalledTimes(2);
+  expect(text(diff!.original)).toBeUndefined();
+  expect(h.apply).not.toHaveBeenCalled();
+});
+
+test.each(["cancel name", "decline", "new evidence", "changed target", "discarded origin", "changed session", "cancel progress", "disposed"])(
+  "never applies a partial or stale preview: %s", async outcome => {
+    const h = harness();
+    if (outcome === "cancel name") h.input.mockReturnValueOnce(undefined);
+    h.warn.mockImplementationOnce((_message, _options, button) => {
+      if (outcome === "decline") return;
+      if (outcome === "new evidence") h.readPlan.mockResolvedValueOnce(plan("different"));
+      if (outcome === "changed target") h.html.version++;
+      if (outcome === "discarded origin") h.ts.isClosed = true;
+      if (outcome === "changed session") h.session.incarnation++;
+      if (outcome === "disposed") h.dispose();
+      if (outcome === "cancel progress") h.progress.cancel();
+      return button;
+    });
+    if (outcome === "cancel progress") h.readPlan.mockImplementationOnce(async () => { h.progress.cancel(); return plan(); });
+    await h.run();
+    expect(h.apply).not.toHaveBeenCalled();
+    if (["new evidence", "changed target", "discarded origin", "changed session"].includes(outcome)) {
+      expect(h.warn.mock.calls.at(-1)?.[0]).toContain("changed");
+    }
+  },
+);

@@ -209,9 +209,31 @@ behaviors when declarations are editable and references are verified. Renames
 initiated from TypeScript, TSX, JavaScript, or JSX members extend atomically into
 admitted templates after the complete current transaction is verified.
 
-An unverified candidate, stale target, excluded target, or physical file
-mismatch refuses the whole transaction. Supported VS Code F2 journeys apply a
-multi-file rename as one undo unit. A name that would capture another binding is refused. An edit in a shared template requires every component using that occurrence to resolve it to the same declaration.
+For example, given `@bindable({ attribute: 'display-label' }) labelText`:
+
+- Rename **`labelText`** in the class to change the internal member and its template
+  expressions. The explicit public binding `display-label.bind` stays as written.
+- Rename **`display-label`** at a template usage to change the public name and its
+  editable alias declaration, without renaming the internal property.
+
+Use **F2** for an immediate rename. A refused Aurelia rename shows a warning and
+returns no edits rather than falling through to a script-only or tag-only change.
+Ordinary TypeScript symbols without Aurelia references still use the built-in provider.
+Shared markup requires the components using an occurrence to agree on its declaration.
+Unresolved candidates, capture of another binding and stale targets can block the whole operation.
+
+**For a preview you intend to leave open, use Aurelia: Preview Rename.** Place
+the cursor on the symbol, enter the new name and review the proposed replacements.
+Select a replacement to inspect that file in a read-only diff. Close the diff tab
+to return to the list. Choose **Apply All Changes** and then **Apply Rename**, or
+press Escape to cancel. The command rechecks the full plan, including inputs that
+are not themselves edited, before submitting one workspace edit. Undo once to
+roll back the rename without losing earlier unsaved changes.
+
+VS Code's own **Refactor Preview** is different. After a provider hands an edit to
+VS Code, the extension cannot revalidate it when you later click Apply or prevent
+you from deselecting individual changes. If files or dependencies changed, discard
+that preview and start again.
 
 ### Semantic Tokens
 
@@ -320,20 +342,20 @@ before navigating. Do not mix cursors between apps, filters or pins.
 ### Review a router link
 
 For an app using `@aurelia/router@2.0.0-rc.2`, set
-`"aurelia.routerComparison": "redesign-2595"` for its workspace folder.
+`"aurelia.routerComparison": "redesign-2595-a46dfd2565"` for its workspace folder.
 Hover the value in a root template link such as `<a load="reports">`.
 If one route has id `reports` and path `archive` and another has path
 `reports`, both versions can render `/reports` but open different pages.
 Try hovering `load="route: reports"` too: preserving the click can change the
 address a user copies. Change the route declaration and hover again to recheck.
 
-This hover uses the original #2595 snapshot at `1f1641b78b`, not the newer
-migration target or a second typecheck. It compares supported static links, not guard outcomes
+This opt-in hover compares against the same corrected #2595 snapshot as the project review.
+Use `"redesign-2595"` for the older `1f1641b78b` interpretation. It compares supported static links, not guard outcomes
 or live page state. Check saved URLs separately: `LegacyUrlSyntax` can change
-how an address opens without restoring old link syntax. Problems and Go to
+how an address opens without restoring old link syntax. Completions, Problems and Go to
 Definition still use the active project interpretation. Set the option to `"off"` to hide
 the preview. LSP clients without `workspace/configuration` can pass
-`"routerComparison": "redesign-2595"` in `initializationOptions`.
+`"routerComparison": "redesign-2595-a46dfd2565"` in `initializationOptions`.
 
 ## What Aurelia constructs are supported
 
@@ -433,6 +455,7 @@ visible. Use the Keyboard Shortcuts editor to replace or remove this default.
 | Aurelia: Go to Resource... | — | Search current navigable resource inventory across active Aurelia workspace folders |
 | Aurelia: Review Build Profile | — | Inspect the active project's Vite build and serve settings and open their source |
 | Aurelia: Review Framework Version | — | Inspect installed packages and active behavior, compare a target and open affected sites |
+| Aurelia: Preview Rename | — | Inspect read-only diffs and recheck all changes before applying a symbol rename |
 | Aurelia: Review Router Migration to #2595 | — | Review template links, calls and guard returns in the active app against the proposal at a46dfd2565 |
 | Aurelia: Open Related File | `Alt+R` | Open a component class or file-backed template, prompting when topology proves multiple counterparts |
 | Aurelia: Go to Resource Available to Active Template... | — | Search resources reported for the active template cursor's current compiler scope, prompting when scope is ambiguous |

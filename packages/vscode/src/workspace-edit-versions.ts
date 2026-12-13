@@ -39,6 +39,7 @@ import {
 export async function workspaceEditTransactionMismatches(
   vscode: Pick<VscodeApi, "workspace" | "Uri">,
   workspaceEdit: ProtocolWorkspaceEdit,
+  editorText?: Map<string, string>,
 ): Promise<string[]> {
   const transaction: unknown = workspaceEdit.aureliaWorkspaceEditTransaction;
   if (!isAureliaWorkspaceEditTransaction(transaction)) {
@@ -155,8 +156,13 @@ export async function workspaceEditTransactionMismatches(
     const text = open?.getText() ?? closedText.get(key);
     if (text != null && aureliaWorkspaceEditContentRevision(text) !== expected.contentRevision) {
       mismatches.push(`${expected.uri} content changed after the rename was planned`);
-    } else if (text != null && !validEditRanges(targets.get(key)!.ranges, open ? text : text.replace(/^\uFEFF/u, ""))) {
-      mismatches.push(`${expected.uri} has invalid or overlapping edit ranges`);
+    } else if (text != null) {
+      const visible = open ? text : text.replace(/^\uFEFF/u, "");
+      if (!validEditRanges(targets.get(key)!.ranges, visible)) {
+        mismatches.push(`${expected.uri} has invalid or overlapping edit ranges`);
+      } else {
+        editorText?.set(targets.get(key)!.uri, visible);
+      }
     }
     const physical = physicalPaths.get(key);
     if (expected.physicalPath != null && physical == null) {
@@ -172,11 +178,13 @@ export async function assertWorkspaceEditTransactionCurrent(
   vscode: Pick<VscodeApi, "workspace" | "Uri">,
   workspaceEdit: ProtocolWorkspaceEdit,
   messagePrefix: string,
-): Promise<void> {
-  const mismatches = await workspaceEditTransactionMismatches(vscode, workspaceEdit);
+): Promise<ReadonlyMap<string, string>> {
+  const editorText = new Map<string, string>();
+  const mismatches = await workspaceEditTransactionMismatches(vscode, workspaceEdit, editorText);
   if (mismatches.length > 0) {
     throw new Error(`${messagePrefix}: ${mismatches.join("; ")}`);
   }
+  return editorText;
 }
 
 function isAureliaWorkspaceEditTransaction(value: unknown): value is AureliaWorkspaceEditTransaction {

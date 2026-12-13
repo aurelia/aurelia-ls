@@ -223,6 +223,11 @@
         "category": "Aurelia"
       },
       {
+        "command": "aurelia.previewRename",
+        "title": "Preview Rename",
+        "category": "Aurelia"
+      },
+      {
         "command": "aurelia.reviewRouterMigration",
         "title": "Review Router Migration to #2595",
         "category": "Aurelia"
@@ -387,6 +392,10 @@
           "when": "aurelia.active && (resourceFilename == aurelia.project.json || editorLangId == html || editorLangId == aurelia-html || editorLangId == typescript || editorLangId == typescriptreact || editorLangId == javascript || editorLangId == javascriptreact)"
         },
         {
+          "command": "aurelia.previewRename",
+          "when": "aurelia.active && !editorReadonly && (aurelia.activeTemplateOwned || editorLangId == typescript || editorLangId == typescriptreact || editorLangId == javascript || editorLangId == javascriptreact)"
+        },
+        {
           "command": "aurelia.reviewRouterMigration",
           "when": "aurelia.active && (resourceFilename == aurelia.project.json || editorLangId == html || editorLangId == aurelia-html || editorLangId == typescript || editorLangId == typescriptreact || editorLangId == javascript || editorLangId == javascriptreact)"
         },
@@ -458,15 +467,16 @@
         },
         "aurelia.routerComparison": {
           "type": "string",
-          "enum": ["off", "redesign-2595"],
+          "enum": ["off", "redesign-2595", "redesign-2595-a46dfd2565"],
           "enumDescriptions": [
-              "Show only the active router interpretation.",
-              "Compare supported RC.2 links with the historical #2595 pin 1f1641b78b on hover. For the newer pin, run Review Router Migration to #2595. Neither changes Problems or Go to Definition."
+            "Show only the active router interpretation.",
+            "Compare with the original router proposal #2595 at 1f1641b78b.",
+            "Compare with the router proposal #2595 at a46dfd2565, including the useHref fix."
           ],
           "default": "off",
           "scope": "resource",
           "order": 25,
-          "description": "Review how a router upgrade could change a link's destination, rendered href or parameters."
+          "description": "Compare a template link on hover. Completions, Go to Definition and Problems keep using the active project profile."
         },
         "aurelia.templateDiagnostics.suppressNative": {
           "type": "boolean",

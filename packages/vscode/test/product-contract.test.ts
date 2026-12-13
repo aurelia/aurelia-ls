@@ -594,7 +594,8 @@ describe("VS Code product contract", () => {
     }));
     expect(properties["aurelia.routerComparison"]).toEqual(expect.objectContaining({
       default: "off",
-      enum: ["off", "redesign-2595"],
+      enum: ["off", "redesign-2595", "redesign-2595-a46dfd2565"],
+      enumDescriptions: [expect.stringContaining("active"), expect.stringContaining("1f1641b78b"), expect.stringContaining("a46dfd2565")],
       scope: "resource",
     }));
     expect(properties["aurelia.templateDiagnostics.suppressNative"]).toEqual(expect.objectContaining({
