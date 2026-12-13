@@ -16,6 +16,9 @@ workspace-relative package instances, dependency edges, npm origins and integrit
   splitting the kernel within either app. The conventional companion has a private in-file attribute.
 - `rc0` is a separate published control. `skew` requests RC.2 with an RC.1 router and its own nested
   runtime. The unrelated `missing` root has RC.2 requests but no installation.
+- In `shadow`, direct resolution from the app finds the RC.2 compiler and conventions packages.
+  The RC.1 runtime and Vite plugin load their nested RC.1 copies instead. This mixed installation
+  should still render like RC.1, unlike the split runtime in `skew`.
 - The bare `reports` link collides with an id on path `archive`. Change only that id to `records` in
   one app, then restore it. Check the same template location, its sibling app, and the unrelated root.
   For a same-file typo, change only `review_name.bind="message"` to `review_name.bind="messgae"`.

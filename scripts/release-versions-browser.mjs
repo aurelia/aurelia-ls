@@ -46,8 +46,15 @@ async function bundle(app, mode) {
       assert.equal(digest(readFileSync(file)), record.esmSha256, id);
       return relative;
     });
-    for (const name of ['runtime-html', 'template-compiler', 'expression-parser', 'router']) {
-      assert.ok(closure.includes(app.direct['@aurelia/' + name] + '/dist/esm/index.mjs'), name);
+    const runtime = app.direct['@aurelia/runtime-html'];
+    const dependencies = app.packages[runtime].dependencies;
+    for (const id of [runtime, app.direct['@aurelia/router'], dependencies['@aurelia/template-compiler'], dependencies['@aurelia/expression-parser']]) {
+      assert.ok(closure.includes(id + '/dist/esm/index.mjs'), id);
+    }
+    // A package can be installed and even directly resolvable without being the loaded compiler.
+    const direct = app.direct['@aurelia/template-compiler'];
+    if (direct !== dependencies['@aurelia/template-compiler']) {
+      assert.ok(!closure.includes(direct + '/dist/esm/index.mjs'), direct);
     }
     const entry = chunks.find(chunk => chunk.isEntry);
     return { output, proof: { sourceSha256, closure, entrySha256: digest(entry.code) } };
@@ -101,7 +108,7 @@ async function native(browser, app, mode) {
 }
 
 function verifyNative(label, { active, disabled, excluded }) {
-  const legacy = label === 'rc0' || label === 'rc1';
+  const legacy = label === 'rc0' || label === 'rc1' || label === 'shadow';
   // The actual proposal archive is based on master. This does not imply a
   // router-only LS comparison should also switch unrelated compiler behavior.
   const post = label === 'master' || label === 'redesign';
@@ -135,7 +142,7 @@ function verifyNative(label, { active, disabled, excluded }) {
 }
 
 async function routed(browser, app, label, edit) {
-  const legacy = label === 'rc0' || label === 'rc1';
+  const legacy = label === 'rc0' || label === 'rc1' || label === 'shadow';
   const redesign = label === 'redesign';
   const { output, proof } = await bundle(app);
   const rendered = await visit(browser, output, async page => {

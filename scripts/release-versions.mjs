@@ -50,7 +50,7 @@ function install(root) {
   }
 }
 
-function inspect(workspace, root, version, { preview, skew = false } = {}) {
+function inspect(workspace, root, version, { preview, skew, shadow, overrides } = {}) {
   const lockFile = path.join(workspace, 'package-lock.json');
   const lock = read(lockFile).packages;
   const packages = {};
@@ -88,12 +88,18 @@ function inspect(workspace, root, version, { preview, skew = false } = {}) {
   const direct = {};
   for (const name of versionPackages) {
     const importer = name === '@aurelia/vite-plugin' ? 'vite.config.ts' : 'src/main.ts';
-    const target = skew && name === '@aurelia/router' ? '2.0.0-rc.1' : version;
+    const target = preview ? version : overrides?.[name] ?? version;
     direct[name] = resolve(path.join(root, importer), name, target);
   }
   if (skew) {
     const router = packages[direct['@aurelia/router']];
     assert.notEqual(router.dependencies['@aurelia/runtime-html'], direct['@aurelia/runtime-html']);
+  } else if (shadow) {
+    for (const [owner, dependency] of [['runtime-html', 'template-compiler'], ['vite-plugin', 'plugin-conventions']]) {
+      const selected = packages[direct['@aurelia/' + owner]].dependencies['@aurelia/' + dependency];
+      assert.notEqual(selected, direct['@aurelia/' + dependency]);
+      assert.equal(packages[selected].version, version);
+    }
   } else {
     assert.equal(Object.keys(packages).length, versionPackages.length, 'Duplicate framework instance');
   }
@@ -118,15 +124,18 @@ const apps = {
   rc2: inspect(mixed, betaRoot, '2.0.0-rc.2'),
 };
 assert.notEqual(apps.rc1.direct['@aurelia/router'], apps.rc2.direct['@aurelia/router']);
-for (const label of ['rc0', 'skew', 'master', 'redesign']) {
+for (const label of ['rc0', 'skew', 'shadow', 'master', 'redesign']) {
   if (revisions[label] && !values[label]) continue;
   const preview = revisions[label] && candidate(label, values[label]);
-  const version = label === 'rc0' ? '2.0.0-rc.0' : '2.0.0-rc.2';
   const skew = label === 'skew';
-  const overrides = skew ? { '@aurelia/router': '2.0.0-rc.1' } : preview?.overrides;
+  const shadow = label === 'shadow';
+  const version = label === 'rc0' ? '2.0.0-rc.0' : shadow ? '2.0.0-rc.1' : '2.0.0-rc.2';
+  const overrides = skew ? { '@aurelia/router': '2.0.0-rc.1' }
+    : shadow ? { '@aurelia/template-compiler': '2.0.0-rc.2', '@aurelia/plugin-conventions': '2.0.0-rc.2' }
+    : preview?.overrides;
   const root = stageVersionApp(path.join(base, label), { version, overrides });
   install(root);
-  apps[label] = inspect(root, root, version, { preview, skew });
+  apps[label] = inspect(root, root, version, { preview, skew, shadow, overrides });
 }
 const receipt = path.join(base, 'installed.json');
 writeFileSync(receipt, JSON.stringify({ node: process.version, missing, apps }, null, 2) + '\n');
