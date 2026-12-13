@@ -41,11 +41,69 @@ async function fixture(workspaceRoot = root) {
     expect(result, result.summary).toMatchObject({ result: 'answered', coverage: 'complete', value: { status: 'available' } });
     return (result.value as SemanticTemplateRenameResult).edits;
   };
-  return { read, write, plan, inspect, edits, dispose: () => runtime.retireWorkspaceIncarnation() };
+  const references = (file: string, token: string) => runtime.answerAppQuery({
+    kind: 'template-references', cursor: cursor(file, token), inquiryProfile: 'lsp-cursor', appRetention: 'retain-app',
+  });
+  return { read, write, plan, inspect, edits, references, dispose: () => runtime.retireWorkspaceIncarnation() };
 }
 
 const refused = { value: { status: 'not-available', edits: [] } };
 const conflict = { value: { ...refused.value, reason: 'name-conflict' } };
+
+test('a public alias is the same editable family from an authored TS literal or its exact template usage', async () => {
+  const f = await fixture();
+  try {
+    const original = f.read(card), html = f.read(app);
+    const prepare = await f.plan(card, 'display-label');
+    expect(prepare.value).toMatchObject({
+      status: 'available', placeholder: 'display-label', edits: [], activeSource: {
+        path: card, start: original.indexOf('display-label'), end: original.indexOf('display-label') + 13,
+      },
+    });
+    const references = await f.references(card, 'display-label');
+    expect(references.value).toMatchObject({
+      origin: 'typescript-resource', rows: [{ source: { path: app, start: html.indexOf('display-label') }, targetSource: { path: card } }],
+    });
+    expect(await f.plan(card, 'display-label', 'title')).toMatchObject(conflict);
+    expect(await f.plan(card, 'display-label', 'MixedCase')).toMatchObject({ value: { status: 'invalid-name', edits: [] } });
+    const fromScript = await f.edits(card, 'display-label', 'public-label');
+    const fromView = await f.edits(app, 'display-label.bind', 'public-label');
+    expect(fromScript).toEqual(fromView);
+    expect(fromScript).toHaveLength(2);
+    for (const edit of fromScript) {
+      const { path: file, start, end } = edit.source!;
+      const text = f.read(file!);
+      expect(text.slice(start!, end!)).toBe('display-label');
+      f.write(file!, text.slice(0, start!) + edit.newText + text.slice(end!));
+    }
+    expect(receipt(references)!.isCurrent()).toBe(false);
+    expect((await f.inspect(app, 'public-label.bind')).value).toMatchObject({
+      selectedBindable: { name: 'labelText', attribute: 'public-label' },
+    });
+    expect(f.read(app)).toContain('display-hint="display-label.bind:');
+    expect(f.read(card)).toContain("labelText = ''");
+    f.write(card, original);
+    f.write(app, html);
+    expect(await f.edits(card, 'display-label', 'public-label')).toEqual(fromScript);
+    const custom = await f.edits(control, 'display-label', 'hint-caption');
+    expect(custom.filter(row => row.source?.path === app)).toMatchObject([
+      { source: { start: html.lastIndexOf('display-label') } },
+    ]);
+  } finally { f.dispose(); }
+}, 90_000);
+
+test('a matching string is not an alias declaration when the public option is computed', async () => {
+  const f = await fixture();
+  try {
+    const original = f.read(card);
+    for (const expression of ['fromName', "'display-' + 'label'", "true ? 'display-label' : 'alias'"]) {
+      f.write(card, "const fromName = 'display-label';\n" + original.replace("'display-label'", expression));
+      expect(await f.plan(card, 'display-label', 'new-label')).toMatchObject(refused);
+      expect(await f.plan(app, 'display-label.bind', 'new-label')).toMatchObject(refused);
+      expect(await f.edits(card, 'labelText', 'headlineText')).toHaveLength(2);
+    }
+  } finally { f.dispose(); }
+}, 60_000);
 
 test('public destination checks follow the selected component, not spelling in an unrelated scope', async () => {
   const f = await fixture();
@@ -76,7 +134,9 @@ test('public destination checks follow the selected component, not spelling in a
     f.write(app, markup + '<product-card display-hint.bind="aliasLabel"></product-card>');
     expect(receipt(initial)!.isCurrent()).toBe(false);
     // This other instance would switch from a custom attribute to the newly named bindable.
-    expect(await f.plan(card, 'title', 'displayHint')).toMatchObject(conflict);
+    const captured = await f.plan(card, 'title', 'displayHint');
+    expect(captured).toMatchObject(conflict);
+    expect(captured.summary).toContain('product-card');
     expect(await f.plan(app, 'display-label.bind', 'display-hint')).toMatchObject(conflict);
     f.write(app, markup + '<product-card display-hint.attr="aliasLabel"></product-card>');
     expect((await f.plan(card, 'title', 'displayHint')).value).toMatchObject({ status: 'available' });

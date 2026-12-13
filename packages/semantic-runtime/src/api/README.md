@@ -458,6 +458,11 @@ already know the project can still pass `projectKey` and `authoringTemplateSourc
 Retained-app reuse preserves the `includeAuthoringTemplates` admission bit separately from an empty/unbounded source
 selection. A project-only app therefore cannot satisfy a later source-locus authoring request merely because both
 requests normalize to an empty source-file list and no limit.
+For routed references and rename queries, the cursor selects a project and symbol, **not** a consumer filter.
+By default both single and batch reads also include the project's eligible authoring-only templates.
+Explicit filters and limits are respected even after a wider read. When eligible owners or discovery inputs
+were omitted, references are truncated and rename refuses with `incomplete-template-coverage` rather than
+returning a partial edit or suggesting a TypeScript-only fallback.
 
 Browser-occurrence compiler consumers can separately request `includeCompilerOccurrencePrecedents: true`. This retains
 one raw whole-source, pre-local-world compiler precedent for each admitted candidate-local resource family without
@@ -905,6 +910,14 @@ the complete selected family. The reference `source` is the attribute token, `ta
 `bindableAttributeSource` is an exact alias literal only when one is shared by the participating owners.
 Computed strings can be explicit aliases without an editable literal, even if they equal the default spelling.
 An unresolved mapping or conflicting propagation at one shared token is a candidate, not an edit.
+An exact `attribute` literal in TypeScript selects the same public family as the corresponding template
+attribute. Invoke `template-rename-from-typescript` at that literal; use a template-safe public name, not a
+property identifier. An unrelated string or a computed value does not acquire an editable declaration.
+Renaming the backing member from either language leaves explicit public aliases and configured callbacks
+alone, even when their evaluated text matches convention spelling. A handler shared between explicit and
+conventional callback owners cannot be renamed independently. A public key change can also capture a
+different existing attribute on another instance of the same element. Resolve the conflict first; for
+an empty binding whose source is inferred from its target, write the intended source expression explicitly.
 
 Lexical and member references join parse-owned occurrences through the binding-context resolution and materialized
 `BindingScope`; they do not require a runtime use or observed-dependency row. That distinction keeps listener, dispatch,
@@ -1053,6 +1066,9 @@ The historical `redesign-2595` selector retains its narrower root-link outcomes.
 `redesign-2595-a46dfd2565`, `assessment` carries the project review's before, after and legacy outcomes at
 the selected placement, including native clicks with a changed href. Only a project review can establish
 alternatives across all placements. Neither hover comparison changes the active completion choices or definitions.
+Route completion uses only the active registration and authored slot. The completion caret may follow the
+last component character. The replacement excludes context prefixes, query, fragment, viewport and other
+multi-binding options. A route candidate requires a proved token; no whole-attribute replacement is inferred.
 Check its status and source before using it. Dynamic or compound inputs, uncertain placements and
 unsupported versions are not certified. Requery after edits, including edits outside the template.
 

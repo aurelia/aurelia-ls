@@ -60,7 +60,7 @@ export function bindableAttributeConflict(
       const handle = segment.bindable?.reference.ownerDefinitionProductHandle;
       if (handle == null || segment.command == null || segment.rawValue !== '') continue;
       const owner = owners.get(handle);
-      if (owner?.previous === segment.bindable?.reference.attribute && owner != null) {
+      if (owner != null && owner.previous === segment.bindable?.reference.attribute) {
         return implicitSourceConflict(owner.name, owner.previous);
       }
     }
@@ -90,7 +90,7 @@ export function bindableAttributeConflict(
         continue;
       }
       const source = describeAddress(store, syntax.targetSourceAddressHandle);
-      return `Renaming to '${destination}' would capture an existing attribute on '${owner}' at ${source?.label ?? syntax.rawName}.`;
+      return `Renaming to '${destination}' would capture an existing attribute on '${owner.name}' at ${source?.label ?? syntax.rawName}.`;
     }
   }
   return null;

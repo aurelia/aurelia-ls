@@ -102,7 +102,7 @@ function hoverLine(text: string): string {
 
 function previewHeading(basis: Basis, status: SemanticRouterComparison['status']): string {
   const label = routerInterpretation(basis.activeProfile)?.label ?? 'unresolved';
-  return hoverLine(`Active ${label} → #2595 preview ${frameworkRevision(basis.target)?.slice(0, 10)}: ${status}.`);
+  return hoverLine(`Active ${label} → #2595 preview ${frameworkRevision(basis.target)?.slice(0, 10) ?? basis.target}: ${status}.`);
 }
 
 function projectMigrationLink(basis: Basis, row: SemanticRouterMigrationRow): SemanticRouterComparison {
@@ -114,7 +114,7 @@ function projectMigrationLink(basis: Basis, row: SemanticRouterMigrationRow): Se
     destination == null ? disposition : `${destination.component} (${destination.match})`;
   const href = before.href === after.href ? before.href : `${before.href ?? 'none'} → ${after.href ?? 'none'}`;
   const detail = after.disposition === 'native-literal' || after.disposition === 'native-rewritten'
-    ? `useHref: false. Browser click, no router interception. Href: ${href}.`
+    ? `useHref: false. Browser click, no router interception. Href: ${href ?? 'none'}.`
     : `Before guards: ${describeClick(before)} → ${describeClick(after)}.`
       + (href == null ? '' : ` Href: ${href}.`)
       + (after.reload == null ? '' : ` Reload: ${after.reload.component}.`);
@@ -199,7 +199,7 @@ function projectReview(
     // The suffix-free path was independently recognized when checking RC address re-entry.
     alternatives.push({ value: rc.path, href: prefix + rc.path, preserves: 'Keep the parameter on the sole viewport; the copied href changes.' });
   }
-  const summary = `${sourceLabel}: ${describe(original)} (href ${authored}) → #2595 preview ${frameworkRevision(basis.target)?.slice(0, 10)}: ${click == null ? 'no href; click unknown' : describe(click) + ' (href ' + rendered + ')'}.`;
+  const summary = `${sourceLabel}: ${describe(original)} (href ${authored}) → #2595 preview ${frameworkRevision(basis.target)?.slice(0, 10) ?? basis.target}: ${click == null ? 'no href; click unknown' : describe(click) + ' (href ' + rendered + ')'}.`;
   const alternative = alternatives[0];
   let detail = reason;
   if (shadow && legacyCopy != null && rendered != null) {

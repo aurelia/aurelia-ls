@@ -373,6 +373,13 @@ export class SemanticAppTemplateQueries {
     const detail = query.detail ?? SemanticRuntimeDetail.Compact;
     const handles = includeHandles(detail);
     const contexts = this.templateReferenceContexts({ ...query, includeDeclaration: true }, detail, handles);
+    return this.planTemplateRename(query, contexts);
+  }
+
+  private planTemplateRename(
+    query: SemanticAppQuery,
+    contexts: readonly TemplateReferenceContext[],
+  ): SemanticRuntimeAnswer<SemanticTemplateRenameResult> {
     const selected = activeTemplateRenameContext(contexts, query.cursor);
     if (selected == null) {
       const context = contexts[0] ?? null;
@@ -604,7 +611,10 @@ export class SemanticAppTemplateQueries {
 
   private referenceCoverageLimit(): string | null {
     const discovery = this.emission.project.sourceDiscovery;
-    if (discovery?.truncated) return `Source discovery stopped at maxFiles=${discovery.maxFiles}. Review all sources before editing.`;
+    if (discovery?.truncated) {
+      const limit = discovery.maxFiles == null ? 'early' : `at maxFiles=${discovery.maxFiles}`;
+      return `Source discovery stopped ${limit}. Review all sources before editing.`;
+    }
     const omitted = this.emission.templates.frontDoor.plan.cohortPlan.omittedAuthoringDefinitions;
     return omitted === 0 ? null
       : `The selected authoring scope omits ${omitted} template definition(s). Recheck without a template filter or limit.`;
@@ -718,6 +728,8 @@ export class SemanticAppTemplateQueries {
     const handles = includeHandles(detail);
     const context = this.typeScriptReferenceContext(query, handles);
     if (context == null) {
+      const alias = this.bindableAliasDeclarationContext(query, handles);
+      if (alias != null) return this.planTemplateRename(query, [alias]);
       return templateRenameUnavailable(
         SemanticTemplateRenameUnavailableReason.NoSourceBackedMember,
         'No source-backed TypeScript member is selected at this cursor.',
@@ -1102,8 +1114,6 @@ export class SemanticAppTemplateQueries {
         propertyName: selectedMemberName,
         propertyTargetIdentityHandle: selectedMember.handles?.declarationIdentityHandle ?? null,
         propertyTargetSource: targetSource,
-        aliasName: null,
-        aliasTargetSource: null,
       },
     }, handles);
   }
@@ -1138,6 +1148,7 @@ export class SemanticAppTemplateQueries {
       this.templateBindableAliasReferenceContext(query, detail, handles),
       this.templateBindableReferenceContext(query, detail, handles),
       this.templateResourceReferenceContext(query, handles),
+      this.bindableAliasDeclarationContext(query, handles),
       this.templateResourceReferenceContextFromTypeScript(query, handles),
       this.templateReferenceContextFromTypeScript(query, handles),
     ].filter((context): context is TemplateReferenceContext => context != null);
@@ -1339,8 +1350,6 @@ export class SemanticAppTemplateQueries {
         propertyName: selectedMemberName,
         propertyTargetIdentityHandle: selectedBindable.handles?.propertyTargetIdentityHandle ?? null,
         propertyTargetSource: targetSource,
-        aliasName: null,
-        aliasTargetSource: null,
       },
     }, handles);
   }
@@ -1365,20 +1374,35 @@ export class SemanticAppTemplateQueries {
     if (selectedBindable == null || aliasName == null || aliasTargetSource == null) {
       return null;
     }
+    return this.bindableAliasFamily(aliasName, aliasTargetSource, selectedBindable.handles?.attributeSourceAddressHandle ?? null, handles);
+  }
 
+  /** Only a converged, authored attribute token can initiate an alias rename.
+   * Never select equal strings in another decorator or in a constant initializer. */
+  private bindableAliasDeclarationContext(query: SemanticAppQuery, handles: boolean): TemplateReferenceContext | null {
+    const cursor = query.cursor;
+    if (cursor?.offset == null) return null;
+    for (const definition of this.emission.resources.readDefinitions()) {
+      if (!('bindables' in definition)) continue;
+      for (const bindable of definition.bindables) {
+        const handle = bindable.attributeSourceAddressHandle;
+        if (handle == null || bindable.attributeOrigin !== 'explicit') continue;
+        const source = semanticExactSourceReference(describeAddress(this.store, handle));
+        if (source == null || !semanticSourceReferenceContainsFileOffset(source, cursor.filePath, cursor.offset)
+          || this.authoredTextForSource(source) !== bindable.attribute) continue;
+        return { ...this.bindableAliasFamily(bindable.attribute, source, handle, handles), origin: 'typescript-resource' };
+      }
+    }
+    return null;
+  }
+
+  private bindableAliasFamily(
+    aliasName: string, aliasTargetSource: SemanticSourceReference, declarationHandle: AddressHandle | null, handles: boolean,
+  ): TemplateReferenceContext {
     const { templateUsageRows, candidateRows } = bindableAttributeReferenceRows(
       this.store,
       [...this.emission.templates.resources, ...this.emission.templates.authoringResources],
-      {
-        surface: TemplateRenameSurface.BindableAttributeAlias,
-        propertyName: selectedBindable.name,
-        propertyTargetIdentityHandle: selectedBindable.handles?.propertyTargetIdentityHandle ?? null,
-        propertyTargetSource: semanticExactSourceReference(
-          selectedBindable.propertySource ?? selectedBindable.nameSource ?? selectedBindable.source ?? null,
-        ),
-        aliasName,
-        aliasTargetSource,
-      },
+      { surface: TemplateRenameSurface.BindableAttributeAlias, aliasName, aliasTargetSource },
       handles,
     );
     return templateReferenceContextFromRows({
@@ -1390,10 +1414,10 @@ export class SemanticAppTemplateQueries {
       hasEditableDeclarationSource: semanticEditSourceIsEditable(this.emission, aliasTargetSource),
       declarationRows: [
         templateReferenceDeclarationRow(
-          selectedBindable.attributeSource,
+          aliasTargetSource,
           aliasName,
           aliasTargetSource,
-          selectedBindable.handles?.attributeSourceAddressHandle ?? null,
+          declarationHandle,
           handles,
           null,
           SemanticTemplateBindableDeclarationKind.AttributeAlias,
@@ -1889,8 +1913,6 @@ export class SemanticAppTemplateQueries {
         propertyName: selectedMemberName,
         propertyTargetIdentityHandle: null,
         propertyTargetSource: targetSource,
-        aliasName: null,
-        aliasTargetSource: null,
       },
       handles,
     );
@@ -2030,14 +2052,16 @@ interface TemplateReferenceTarget {
   readonly bindableAttributeTarget?: BindableAttributeReferenceTarget | null;
 }
 
-interface BindableAttributeReferenceTarget {
-  readonly surface: TemplateRenameSurface.BindableProperty | TemplateRenameSurface.BindableAttributeAlias;
+type BindableAttributeReferenceTarget = {
+  readonly surface: TemplateRenameSurface.BindableProperty;
   readonly propertyName: string;
   readonly propertyTargetIdentityHandle: IdentityHandle | null;
   readonly propertyTargetSource: SemanticSourceReference | null;
-  readonly aliasName: string | null;
-  readonly aliasTargetSource: SemanticSourceReference | null;
-}
+} | {
+  readonly surface: TemplateRenameSurface.BindableAttributeAlias;
+  readonly aliasName: string;
+  readonly aliasTargetSource: SemanticSourceReference;
+};
 
 interface BindablePropertyReferenceEvidence {
   readonly blocker: RenameBlocker | null;
@@ -3462,8 +3486,7 @@ function bindableReferenceMatchesTarget(
 ): boolean {
   if (target.surface === TemplateRenameSurface.BindableAttributeAlias) {
     const aliasSource = semanticExactSourceReference(describeAddress(store, bindable.attributeSourceAddressHandle));
-    return target.aliasName != null
-      && bindable.attribute === target.aliasName
+    return bindable.attribute === target.aliasName
       && sourceReferencesMatchExactSpan(aliasSource, target.aliasTargetSource);
   }
 

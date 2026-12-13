@@ -22,6 +22,7 @@ import {
   readStaticStringValue,
 } from '../evaluation/expression-reader.js';
 import { readEvaluationEnumerableOwnEntries } from '../evaluation/enumerable-own-properties.js';
+import { unwrapExpression } from '../evaluation/ts-syntax.js';
 import {
   closedStaticValueMemberValue,
   readStaticOwnProperty,
@@ -720,6 +721,12 @@ function readObjectStringFieldSource(
     return null;
   }
   const sourceNode = authoredStringLiteralNode(property.value, property.value.node, property.node);
+  if (propertyName === 'attribute' && sourceNode != null) {
+    // A selected ternary branch can be a literal inside the option, but
+    // editing only that branch is not a rename of the whole public name.
+    const expression = property.node == null ? null : templateCarrierExpression(property.node);
+    if (expression == null || unwrapExpression(expression) !== sourceNode) return null;
+  }
   return sourceNode == null
     ? null
     : sourceSpanEvidenceForNode(store, context, sourceNode, local, SourceSpanRole.Name);
