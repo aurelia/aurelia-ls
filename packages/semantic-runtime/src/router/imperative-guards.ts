@@ -213,8 +213,14 @@ function appendGuard(
   guardRoots?: readonly ProductHandle[],
 ): void {
   const types = app.typeSystem.forSourceFile(declaration.getSourceFile().fileName);
-  const chain = types.readClassPrototypeChain(declaration)
-    .filter(type => authored.has(canonicalTypeSystemPath(type.getSourceFile().fileName)));
+  const ancestry = types.readClassPrototypeChain(declaration);
+  const chain = ancestry.filter(type => authored.has(canonicalTypeSystemPath(type.getSourceFile().fileName)));
+  // A base from a package can declare a guard even when its implementation
+  // is outside this review. Read only the contract; never inventory that body.
+  if (ancestry.length !== chain.length && ancestry.some(type => !chain.includes(type)
+    && type.members.some(member => instanceGuardName(member) && (!lifecycle || ts.isMethodDeclaration(member))))) {
+    markGuarded?.(guardRoots);
+  }
   const members = chain.flatMap(type => type.members.filter(instanceGuardName));
   const prototype = members.find(member => !ts.isPropertyDeclaration(member)
     && (!ts.isMethodDeclaration(member) || member.body != null));

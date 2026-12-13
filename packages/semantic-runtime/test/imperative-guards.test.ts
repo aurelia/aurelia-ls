@@ -179,6 +179,22 @@ test('one global hook registration does not leak to a second application mountin
   } finally { dispose(); }
 }, 60_000);
 
+test('a base declaration outside the app can limit navigation, but cannot supply a redirect site', async () => {
+  const { put, main, inspect, dispose } = setup();
+  try {
+    put('node_modules/policy/package.json', JSON.stringify({ name: 'policy', version: '1.0.0', types: 'index.d.ts' }));
+    put('node_modules/policy/index.d.ts', "export declare class External { canLoad(): 'reports' | false; }");
+    const source = main([
+      "import { External } from 'policy';",
+      "@customElement({name:'one-page',template:'Page'}) export class Page extends External {}",
+      "@customElement({name:'other-page',template:'Other'}) export class Other { static canLoad() {return false;} }",
+    ].join('\n'));
+    const guarded = new Map<string, number>();
+    expect(await inspect(source, guarded)).toEqual([]);
+    expect(Object.fromEntries(guarded)).toEqual({ Page: 1 });
+  } finally { dispose(); }
+}, 60_000);
+
 test('assignment in a real constructor can supply an instance guard, but an opaque getter is not evaluated', async () => {
   const { main, inspect, dispose } = setup();
   try {

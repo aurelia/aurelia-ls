@@ -298,7 +298,7 @@ class NavigationValueReader {
     const rawParams = fields.get('params');
     const paramsExpression = rawParams == null ? null : this.expression(rawParams, depth);
     const hasParams = rawParams != null && paramsExpression?.kind !== ts.SyntaxKind.NullKeyword;
-    const params: Record<string, string> = Object.create(null);
+    const params = Object.create(null) as Record<string, string>;
     if (hasParams) {
       const values = paramsExpression != null && ts.isObjectLiteralExpression(paramsExpression)
         ? this.fields(paramsExpression, depth + 1) : null;
