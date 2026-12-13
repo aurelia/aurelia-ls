@@ -338,6 +338,9 @@ function compilerPackageConflict(app: SemanticApp, emission: AureliaAppWorldProj
     if (edge.status === 'mismatch') {
       return `Conflicting package owners for '${edge.specifier}' from ${edge.importer}. Align the compiler package resolutions or use JIT.`;
     }
+    if (edge.manifest != null && (edge.version == null || edge.status === 'unknown')) {
+      return `Cannot establish the installed compiler package '${edge.name ?? edge.specifier}' from ${edge.importer}. Check its version and runtime entrypoint.`;
+    }
     if (edge.manifest != null && edge.version != null && edge.version !== '2.0.0-rc.2') {
       return `Resolved ${edge.name}@${edge.version} from ${edge.importer}. The supported compiler targets require the 2.0.0-rc.2 package line. Align the installation or use JIT.`;
     }

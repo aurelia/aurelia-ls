@@ -41,8 +41,17 @@ function safeRequest(value: string | null): string | null {
     && /^(?:npm:(?:@[\w-]+\/)?[\w-]+@|workspace:)?[\w.*+~^<>=| -]+$/u.test(value) ? value : null;
 }
 
+// Keep malformed metadata (including ranges and URLs) out of a semver field. The
+// supported policy remains exact: syntactically valid is not semantically supported.
+function installedSemver(value: string | null): string | null {
+  if (value == null || value.length > 256) return null;
+  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([\da-zA-Z-]+(?:\.[\da-zA-Z-]+)*))?(?:\+[\da-zA-Z-]+(?:\.[\da-zA-Z-]+)*)?$/u.exec(value);
+  return match == null || match[4]?.split('.').some(id => /^0\d+$/u.test(id)) ? null : value;
+}
+
 function packageRow(edge: ProjectPackageEdge, role: Role, kind: Kind): SemanticFrameworkPackage {
-  const { importer, specifier, name, version, mode, linked, manifest, resolvedFile, runtimeFile } = edge;
+  const { importer, specifier, name, mode, linked, manifest, resolvedFile, runtimeFile } = edge;
+  const version = installedSemver(edge.version);
   const expected = frameworkName(specifier);
   const supported = publishedFrameworkTarget(version) != null;
   const status = edge.opening === 'manifest-identity-mismatch' || edge.opening === 'runtime-owner-mismatch'
@@ -84,7 +93,6 @@ function typeOnly(statement: ts.ImportDeclaration | ts.ExportDeclaration): boole
 export class FrameworkPackageGraph {
   readonly packages: readonly SemanticFrameworkPackage[];
   private readonly imports = new Map<string, Map<string, Set<SemanticFrameworkPackage>>>();
-  private readonly redirects = new Map<string, Set<string>>();
 
   constructor(typeSystem: TypeSystemProject, app: StaticProjectEvaluationResult, tooling: StaticProjectEvaluationResult) {
     const rows = new Map<string, SemanticFrameworkPackage>();
@@ -112,14 +120,10 @@ export class FrameworkPackageGraph {
         if (seen.has(key)) continue;
         seen.add(key);
         const roots = new Map<string, Set<SemanticFrameworkPackage>>();
-        const redirects = new Set<string>();
         const add = (edge: ProjectPackageEdge, kind: Kind, canProvideCompiler = true) => {
           const name = frameworkName(edge.specifier) ?? frameworkName(edge.name)
             ?? frameworkName(edge.requested?.match(/^npm:(.+)@[^@]+$/u)?.[1] ?? null);
-          if (name == null) {
-            if (kind === 'value' && edge.resolvedFile != null) redirects.add(canonicalTypeSystemPath(edge.resolvedFile));
-            return;
-          }
+          if (name == null) return;
           const row = visit(typeSystem.forSourceFile(sourceFile.fileName), edge, roleFor(name), kind);
           if (canProvideCompiler && kind === 'value' && row.role === 'compiler') {
             const closure = new Set([row]);
@@ -131,8 +135,9 @@ export class FrameworkPackageGraph {
           if (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) {
             const specifier = statement.moduleSpecifier;
             if (specifier == null || !ts.isStringLiteralLike(specifier)) continue;
-            // Relative re-exports and importers of local facades retain the facade's own package edge.
-            if (specifier.text.startsWith('.') && /\.(?:css|html|json|svg)$/iu.test(specifier.text)) continue;
+            // The evaluator follows local barrels. Read their own imports and re-exports below;
+            // treating all relative dependencies as possible compiler owners borrows unrelated apps.
+            if (specifier.text.startsWith('.') || specifier.text.startsWith('node:')) continue;
             add(typeSystem.readImportPackageEdge(specifier), typeOnly(statement) ? 'type' : 'value', importsCompiler(statement));
           } else if (ts.isImportEqualsDeclaration(statement) && ts.isExternalModuleReference(statement.moduleReference)) {
             const expression = statement.moduleReference.expression;
@@ -153,7 +158,6 @@ export class FrameworkPackageGraph {
           }
         }
         if (roots.size > 0) this.imports.set(key, roots);
-        if (redirects.size > 0) this.redirects.set(key, redirects);
       }
     }
     this.packages = Object.freeze([...rows.values()].sort((a, b) =>
@@ -161,19 +165,10 @@ export class FrameworkPackageGraph {
   }
 
   forImporter(fileName: string, specifier?: string): readonly SemanticFrameworkPackage[] {
-    const origin = canonicalTypeSystemPath(fileName);
-    const files = new Set([origin]);
     const closure = new Set<SemanticFrameworkPackage>();
-    for (const file of files) {
-      const imports = this.imports.get(file);
-      if (imports == null) {
-        for (const dependency of this.redirects.get(file) ?? []) files.add(dependency);
-        continue;
-      }
-      for (const [name, rows] of imports) {
-        if (file === origin && specifier != null && name !== specifier) continue;
-        for (const row of rows) closure.add(row);
-      }
+    for (const [name, rows] of this.imports.get(canonicalTypeSystemPath(fileName)) ?? []) {
+      if (specifier != null && name !== specifier) continue;
+      for (const row of rows) closure.add(row);
     }
     return this.packages.filter(row => row.role !== 'compiler' || closure.has(row));
   }

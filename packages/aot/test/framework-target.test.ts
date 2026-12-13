@@ -90,6 +90,10 @@ test('a direct provider refuses a known incompatible compiler tuple, including a
       code: 'AOT_ARTIFACT_UNSUPPORTED_VALUE', message: expect.stringContaining('@aurelia/template-compiler@2.0.0-rc.0'),
     });
   expect(provider.evidence()).toBeNull();
+  await compiler(install, 'local-build');
+  await expect(provider.openBuild(request)).rejects.toMatchObject({
+    code: 'AOT_ARTIFACT_UNSUPPORTED_VALUE', message: expect.stringContaining('Cannot establish the installed compiler package'),
+  });
   const nested = await compiler(install, '2.0.0-rc.2');
   await writeFile(path.join(nested, 'package.json'), JSON.stringify({
     name: 'local-impostor', version: '2.0.0-rc.2', main: 'index.js', types: 'index.d.ts',
