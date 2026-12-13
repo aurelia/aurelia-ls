@@ -108,6 +108,10 @@ node --max-old-space-size=8192 ./node_modules/@aurelia-ls/mcp/au-mcp.js
 Provider-specific examples are in the
 [MCP provider setup guides](../packages/mcp/docs/providers/README.md).
 
+For source builds, [Agent workflows](./agent-workflows.md) shows how to
+try the separate task server or its CLI counterpart. Neither changes the
+default published server.
+
 After restarting the client, call `aurelia_app_query` with
 `queryKind=typescript-diagnostic-summary`. Project-local installation should
 report `relation=same-package`. The response tells you when the analyzer uses a
