@@ -33,18 +33,51 @@ import {
 interface TranslationKeyPath {
   readonly key: string;
   readonly sourceNode: ts.Node;
+  readonly staticMarkup: boolean;
 }
 
 /** Translation-key catalog materialized from static I18nConfiguration init resources. */
 export class I18nTranslationCatalogProjectResult {
+  private readonly markupLocales = new Map<string, string[]>();
+
   constructor(
     readonly configuration: ConfigurationRecognitionProjectResult,
     readonly translationKeys: readonly I18nTranslationKey[],
-  ) {}
+  ) {
+    if (!translationKeys.some(key => key.staticMarkup) || !singleAdmittedResources(configuration)) return;
+    for (const entry of translationKeys) {
+      if (!entry.staticMarkup || entry.namespace !== 'translation' || !entry.locale) continue;
+      const locales = this.markupLocales.get(entry.key);
+      if (locales == null) this.markupLocales.set(entry.key, [entry.locale]);
+      else locales.push(entry.locale);
+    }
+  }
 
   readTranslationKeys(): readonly I18nTranslationKey[] {
     return this.translationKeys;
   }
+
+  /** Candidate catalog entries only; i18next owns locale selection, fallback and postprocessing. */
+  readMarkupLocales(key: string): readonly string[] {
+    return this.markupLocales.get(key) ?? [];
+  }
+
+  get hasMarkupCandidates(): boolean { return this.markupLocales.size !== 0; }
+}
+
+// Unlike completion, a behavior review cannot borrow keys from another app or an unused customization.
+function singleAdmittedResources(configuration: ConfigurationRecognitionProjectResult): boolean {
+  if (configuration.readConfiguration().appRoots.length !== 1) return false;
+  const steps = configuration.readObservations().flatMap(sequence => sequence.steps);
+  const registrations = steps.flatMap(step => step.executionOrdinal == null ? [] : step.registrationAdmissions)
+    .filter(row => row.registeredValue?.frameworkKind === FrameworkRegistrationKind.I18nConfiguration);
+  if (registrations.length !== 1) return false;
+  const contributions = steps.flatMap(step => step.optionContributions
+    .filter(option => option.configurationKind === FrameworkRegistrationKind.I18nConfiguration
+      && option.optionPath[0] === 'initOptions')
+    .map(() => step));
+  return contributions.length === 1 && contributions[0]!.executionOrdinal != null
+    && registrations[0]!.registeredValue?.node === contributions[0]!.sourceNode;
 }
 
 /** Read static i18n resource object values into translation-key products for analysis. */
@@ -167,9 +200,12 @@ function translationKeySeedsForContribution(
   }
   if (optionPath.length === 1) {
     const resources = objectPropertyValue(value, 'resources');
+    // Namespace, key separators, plugins etc. can all change what these strings mean.
+    const simpleOptions = value.kind === EvaluationValueKind.Object && !value.mayHaveUnknownProperties
+      && [...value.properties.keys()].every(name => ['resources', 'lng', 'fallbackLng', 'debug'].includes(name));
     return resources == null
       ? []
-      : translationKeySeedsFromResources(resources, [], sourceFile, sourceFileAddressHandle, sourceNode);
+      : translationKeySeedsFromResources(resources, [], sourceFile, sourceFileAddressHandle, sourceNode, simpleOptions);
   }
   if (optionPath[1] !== 'resources') {
     return [];
@@ -180,6 +216,7 @@ function translationKeySeedsForContribution(
     sourceFile,
     sourceFileAddressHandle,
     sourceNode,
+    optionPath.length === 2,
   );
 }
 
@@ -189,6 +226,7 @@ function translationKeySeedsFromResources(
   sourceFile: ts.SourceFile,
   sourceFileAddressHandle: AddressHandle,
   sourceNode: ts.Node,
+  reviewMarkup: boolean,
 ): readonly I18nTranslationKeyProductSeed[] {
   if (resourcePath.length >= 2) {
     return translationKeySeedsFromNamespace(
@@ -199,6 +237,7 @@ function translationKeySeedsFromResources(
       sourceFile,
       sourceFileAddressHandle,
       sourceNode,
+      reviewMarkup,
     );
   }
   if (value.kind !== EvaluationValueKind.Object) {
@@ -214,6 +253,7 @@ function translationKeySeedsFromResources(
         sourceFile,
         sourceFileAddressHandle,
         sourceNode,
+        reviewMarkup && !value.mayHaveUnknownProperties,
       )
     );
   }
@@ -224,6 +264,7 @@ function translationKeySeedsFromResources(
       sourceFile,
       sourceFileAddressHandle,
       sourceNode,
+      reviewMarkup && !value.mayHaveUnknownProperties,
     )
   );
 }
@@ -236,11 +277,13 @@ function translationKeySeedsFromNamespace(
   sourceFile: ts.SourceFile,
   sourceFileAddressHandle: AddressHandle,
   sourceNode: ts.Node,
+  reviewMarkup: boolean,
 ): readonly I18nTranslationKeyProductSeed[] {
   return translationKeyPaths(value, keyPrefix, sourceNode).map((path) => ({
     key: path.key,
     locale,
     namespace,
+    staticMarkup: reviewMarkup && path.staticMarkup,
     sourceFile: path.sourceNode.getSourceFile() ?? sourceFile,
     sourceFileAddressHandle,
     sourceNode: path.sourceNode,
@@ -255,13 +298,18 @@ function translationKeyPaths(
   if (value.kind !== EvaluationValueKind.Object) {
     return prefix.length === 0 || sourceNode == null
       ? []
-      : [{ key: prefix.join('.'), sourceNode }];
+      : [{
+          key: prefix.join('.'), sourceNode,
+          staticMarkup: value.kind === EvaluationValueKind.String
+            && !value.value.includes('{{') && !value.value.includes('$t(')
+            && /<[a-z][a-z0-9-]*(?:\s[^<>]*)?\/?>/iu.test(value.value),
+        }];
   }
   if (value.mayHaveUnknownProperties) {
     const node = value.node ?? sourceNode;
     return prefix.length === 0 || node == null
       ? []
-      : [{ key: prefix.join('.'), sourceNode: node }];
+      : [{ key: prefix.join('.'), sourceNode: node, staticMarkup: false }];
   }
   return [...value.properties.entries()].flatMap(([name, property]) =>
     translationKeyPaths(property.value, [...prefix, name], property.node)
@@ -280,17 +328,14 @@ function objectPropertyValue(
 function uniqueTranslationKeySeeds(
   seeds: readonly I18nTranslationKeyProductSeed[],
 ): readonly I18nTranslationKeyProductSeed[] {
-  const seen = new Set<string>();
-  const unique: I18nTranslationKeyProductSeed[] = [];
+  const unique = new Map<string, I18nTranslationKeyProductSeed>();
   for (const seed of seeds) {
     const key = `${seed.locale ?? ''}\0${seed.namespace ?? ''}\0${seed.key}`;
-    if (seen.has(key)) {
-      continue;
-    }
-    seen.add(key);
-    unique.push(seed);
+    const first = unique.get(key);
+    // Preserve completion provenance, but do not assume which duplicate (e.g. nested vs dotted) would win.
+    unique.set(key, first == null ? seed : { ...first, staticMarkup: false });
   }
-  return unique.sort((left, right) =>
+  return [...unique.values()].sort((left, right) =>
     (left.locale ?? '').localeCompare(right.locale ?? '')
     || (left.namespace ?? '').localeCompare(right.namespace ?? '')
     || left.key.localeCompare(right.key)

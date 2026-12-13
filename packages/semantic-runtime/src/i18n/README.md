@@ -64,6 +64,29 @@ resource. Behavior cleanup without prior bind state remains explicitly open (a c
 converters still participate in evaluation. This follows current runtime behavior, not a promise to extend i18n/state
 compatibility upstream.
 
+## Version review: translation text output
+
+The target name alone does not describe the writer. In RC.0–RC.2 the
+[translation binding](https://github.com/aurelia/aurelia/blob/4ff6090659/packages/i18n/src/t/translation-binding.ts#L306-L334)
+passes even `textContent` through an HTML parser. At the pinned master revision,
+[#2424](https://github.com/aurelia/aurelia/commit/24e2aad3088c793ab878773175c5d538fcbe7c99) writes literal text for default and
+`[text]` translations, as [documented](https://github.com/aurelia/aurelia/blob/af62886741/docs/user-docs/aurelia-packages/internationalization.md#L316-L365).
+[#2562](https://github.com/aurelia/aurelia/commit/5171a561b40da3634c64d020d856c9c99f6fba03) can reuse an existing translation-owned
+text node; it does not change this distinction. The [native integration tests](https://github.com/aurelia/aurelia/blob/af62886741/packages/__tests__/src/i18n/t/translation-integration.spec.ts#L173-L294)
+cover tag-shaped text, HTML precedence in both orders, empty values, and node reuse.
+
+The `i18n-text` review joins actual rendered bindings to the existing catalog. It keeps a marker for
+static strings containing tag-like text, not the translated string. For example, `<span t="welcome">`
+with `welcome: '<b>Hello</b>'` merits review: if that entry is used, the tags become visible characters.
+Check the wording in each affected locale. A comparison does not select a language, resolve fallback,
+predict live DOM contents, diagnose a security issue, or recommend switching to HTML.
+
+The [review tests](../../test/framework-versions-i18n.test.ts) exercise a single registered customization,
+the `translation` namespace and one static text target. Dynamic or missing values remain unverified,
+not unchanged. Parameterized, compound and interpolated keys, custom lookup settings,
+ambiguous registrations, image sources, and HTML-capable targets stay outside this check. Existing
+key completion and binding lifecycle diagnostics do not depend on these review restrictions.
+
 ## Boundaries
 
 - I18n syntax visibility remains in `template/built-in-syntax-catalog-materializer.ts`, because translation attribute

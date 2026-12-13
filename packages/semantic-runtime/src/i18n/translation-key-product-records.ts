@@ -37,6 +37,7 @@ export interface I18nTranslationKeyProductSeed {
   readonly key: string;
   readonly locale: string | null;
   readonly namespace: string | null;
+  readonly staticMarkup: boolean;
   readonly sourceFile: ts.SourceFile;
   readonly sourceFileAddressHandle: AddressHandle;
   readonly sourceNode: ts.Node;
@@ -100,6 +101,7 @@ function translationKeyModel(
     seed.namespace,
     handles.sourceAddressHandle,
     [],
+    seed.staticMarkup,
   );
 }
 
