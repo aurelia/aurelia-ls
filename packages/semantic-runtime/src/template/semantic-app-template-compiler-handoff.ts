@@ -65,6 +65,7 @@ import {
   projectSemanticAppRuntimeRegistrationRequirements,
   RuntimeRegistrationRequirementReasonKind,
   type RuntimeRegistrationRequirementCompilerInput,
+  type RuntimeRegistrationRequirementReason,
   type SemanticAppRuntimeRegistrationRequirements,
 } from './runtime-registration-requirements.js';
 import {
@@ -236,6 +237,7 @@ export function materializeSemanticAppTemplateCompilerHandoffs(
   // Every resource in a handoff belongs to one committed app world. Revalidate that world before
   // returning the detached batch, including the registration requirements projected below.
   const emission = app.emission;
+  const conflict = compilerPackageConflict(app, emission);
   const store = app.runtime.workspace.store;
   const requestedPaths = [...new Set(request.templateSourcePaths ?? [])];
   const candidates = request.includeAuthoringResources === true
@@ -263,32 +265,43 @@ export function materializeSemanticAppTemplateCompilerHandoffs(
     summary: 'Materialize detached browser-effective compiled template handoffs.',
   });
   try {
-    const preparations = resources.map((resource, ordinal) => prepareResource(
-      app,
-      emission,
-      resource,
-      ordinal,
-      run,
-      store,
-    ));
+    const preparations = resources.map((resource, ordinal) => conflict == null
+      ? prepareResource(app, emission, resource, ordinal, run, store)
+      : unavailablePreparation(unavailableMaterialization(resource, unavailable(
+          TemplateCompilerCompiledHandoffState.Ineligible,
+          sourceReference(store, resource.compilation.unit.templateSource.sourceAddressHandle),
+          TemplateCompilerCompiledHandoffStage.Input,
+          'compiler-target-unsupported',
+          conflict,
+        ))));
     const requestorFamiliesByDefinitionProduct = uniquePreparedFamiliesByDefinitionProduct(preparations);
     const materialized = preparations.map((preparation) => preparation.state === 'exact'
       ? finalizeResource(preparation, requestorFamiliesByDefinitionProduct, store)
       : preparation.materialization
     );
+    const cohortReasons: RuntimeRegistrationRequirementReason[] = [];
+    if (selectedResources.length !== candidates.length) {
+      cohortReasons.push({
+        reasonKind: RuntimeRegistrationRequirementReasonKind.CompilerCohortIncomplete,
+        summary: 'Selective template handoff materialization does not cover the complete app runtime cohort.',
+        stableKeys: candidates
+          .filter((candidate) => !selectedResources.includes(candidate))
+          .map((candidate) => candidate.compilation.localKey),
+      });
+    }
+    // With no resource to carry the refusal, compiler replacement still needs the negative evidence.
+    if (resources.length === 0 && conflict != null) {
+      cohortReasons.push({
+        reasonKind: RuntimeRegistrationRequirementReasonKind.CompilerHandoffUnavailable,
+        summary: conflict,
+        stableKeys: ['compiler-target-unsupported'],
+      });
+    }
     const requirements = projectSemanticAppRuntimeRegistrationRequirements(
       emission,
       materialized.flatMap((entry) => entry.requirementInputs),
       store,
-      selectedResources.length === candidates.length
-        ? []
-        : [{
-            reasonKind: RuntimeRegistrationRequirementReasonKind.CompilerCohortIncomplete,
-            summary: 'Selective template handoff materialization does not cover the complete app runtime cohort.',
-            stableKeys: candidates
-              .filter((candidate) => !selectedResources.includes(candidate))
-              .map((candidate) => candidate.compilation.localKey),
-          }],
+      cohortReasons,
     );
     const inputs = compilerResourceInputs(emission, selectedResources, store, requirements);
     const batch = new SemanticAppTemplateCompilerHandoffBatch(
@@ -309,6 +322,27 @@ export function materializeSemanticAppTemplateCompilerHandoffs(
   } finally {
     run.abort();
   }
+}
+
+// A build ABI is deliberately narrower than any editing profile. The two qualified
+// graphs both report RC.2. A mismatched installed package contradicts either graph,
+// but a matching version (or no resolution in a source-only inquiry) cannot prove
+// the bundler will load it. Delivery still validates the actual module graph.
+function compilerPackageConflict(app: SemanticApp, emission: AureliaAppWorldProjectEmission): string | null {
+  const framework = emission.preTemplate.framework;
+  if (app.runtime.frameworkSupport.buildCompilerTarget == null && framework.profile !== 'installed') {
+    return `The '${framework.profile}' editing profile does not select a build ABI. Open a separate runtime with an explicit compiler target.`;
+  }
+  for (const edge of framework.packages) {
+    if (edge.role !== 'compiler' || edge.kind === 'type') continue;
+    if (edge.status === 'mismatch') {
+      return `Conflicting package owners for '${edge.specifier}' from ${edge.importer}. Align the compiler package resolutions or use JIT.`;
+    }
+    if (edge.manifest != null && edge.version != null && edge.version !== '2.0.0-rc.2') {
+      return `Resolved ${edge.name}@${edge.version} from ${edge.importer}. The supported compiler targets require the 2.0.0-rc.2 package line. Align the installation or use JIT.`;
+    }
+  }
+  return null;
 }
 
 /**

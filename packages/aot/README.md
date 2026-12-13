@@ -57,11 +57,17 @@ Supported same-file convention peers are attached once by the official conventio
 back from their carrier into the generated HTML module. Unresolved dependency composition, registry-valued
 dependencies and executable header values remain subject to the complete emitter's fail-closed checks.
 
-The v10 detached handoff carries the selected compiler target in its variant identity. The default is the RC.2
+The v11 detached handoff carries the selected compiler target in its variant identity. The default is the RC.2
 control. The explicit `post-rc2-preview` target creates a fresh semantic runtime with the preview selected
 before its first compiler world. This target preserves linked controller continuations, element-bound native
 textarea/title interpolation and guarded ancestor access through the same instruction and expression owners.
 It never enables the RC.2 framework link recipe. See [the adapter](../aot-vite/README.md) for version and asset policy.
+
+`frameworkProfile` in `aurelia.project.json` selects **editing** behavior. It never opts the build into a
+different compiler or link recipe. The provider pins its own target before opening the app. A raw browser handoff
+rejects an editing-only override and a known conflicting compiler package (including a nested RC.0 or RC.1
+installation). A source-only inquiry can still return compiler products without proving the installed runtime.
+The delivery adapter separately validates the package entries the bundler actually selected.
 
 One build session uses the source text admitted by semantic-runtime. Editing a template after `openBuild` cannot
 change that session's emitted code, map or digest, even when the carrier and HTML bridge load in opposite orders.

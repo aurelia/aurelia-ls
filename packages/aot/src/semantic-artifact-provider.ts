@@ -698,9 +698,8 @@ export class SemanticAotArtifactProvider {
     let session: SemanticAotBuildSession;
     let watchRegistered = false;
     try {
-      if (compilerTarget !== 'rc2') {
-        runtime.frameworkSupport.selectCompilerPreview(compilerTarget);
-      }
+      // Pin the control too: a project can explicitly use a development interpretation for editing.
+      runtime.frameworkSupport.selectBuildCompilerTarget(compilerTarget);
       let analysis: SemanticAotAnalysisEvidence = {
         depth: 'runtime-topology',
         templateBreadth: 'app-aggregate',
@@ -757,6 +756,11 @@ export class SemanticAotArtifactProvider {
         ? compilation.preserved.map(resource => templateJitAdvisory(inputs, resource))
         : fallback == null ? [] : [applicationFallbackAdvisory(inputs, fallback)];
       const handoffs = compilation.compiled.map((resource) => resource.value);
+      const inconsistent = handoffs.find(handoff => handoff.compilerTarget !== compilerTarget);
+      if (inconsistent != null) {
+        throw new AotArtifactError('AOT_ARTIFACT_INVALID_HANDOFF',
+          `AOT requested '${compilerTarget}' but '${inconsistent.resourceName}' was compiled for '${inconsistent.compilerTarget}'.`, root);
+      }
       if (handoffs.some(handoff => handoff.address.sourceAttachment?.templateModuleRole === CustomElementTemplateModuleRole.TemplateValue)) {
         const { typeSystem } = app.emission;
         for (const handoff of handoffs) assertTemplateValueUse(typeSystem, handoff);
