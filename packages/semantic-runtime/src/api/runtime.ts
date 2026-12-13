@@ -2530,32 +2530,6 @@ export class SemanticRuntime {
     }
   }
 
-  private openPlannedApp(
-    plan: SemanticAppOpenPlan,
-    transaction: SemanticAnswerTransaction | null = null,
-    cachePreflight: SemanticAppCachePreflight | null = null,
-  ): SemanticApp {
-    if (cachePreflight != null && cachePreflight.plan !== plan) {
-      throw new Error('A cache preflight may only be reused for the exact app-open plan that produced it.');
-    }
-    return this.openProjectApp(
-      plan.project,
-      plan.analysisDepth,
-      plan.applicationEntrypointPolicy,
-      plan.templateAnalysisBreadth,
-      plan.includeAuthoringTemplates,
-      plan.includeCompilerOccurrencePrecedents,
-      plan.authoringTemplateSourceFiles,
-      plan.authoringTemplateLimit,
-      plan.telemetry,
-      plan.nominatedEntry,
-      plan.conventionTransformAdmissions,
-      plan.conventionTransformAdmissionsIdentityKey,
-      transaction?.token,
-      cachePreflight,
-    );
-  }
-
   async templateCompletions(
     query: SemanticTemplateCursorQuery,
   ): Promise<SemanticRuntimeAnswer<SemanticTemplateCompletionResult>> {
@@ -2618,24 +2592,20 @@ export class SemanticRuntime {
     }) as Promise<SemanticRuntimeAnswer<SemanticTemplateDiagnosticsResult>>;
   }
 
-  private openProjectApp(
-    project: ProjectBootFrame,
-    analysisDepth: SemanticAppAnalysisDepth,
-    applicationEntrypointPolicy: SemanticApplicationEntrypointPolicy,
-    templateAnalysisBreadth: SemanticTemplateAnalysisBreadth,
-    includeAuthoringTemplates: boolean,
-    includeCompilerOccurrencePrecedents: boolean,
-    authoringTemplateSourceFiles: readonly string[],
-    authoringTemplateLimit: number | null,
-    telemetry: OpenSemanticAppOptions['telemetry'] = null,
-    nominatedEntry: NormalizedSemanticAppNominatedEntry | null = null,
-    conventionTransformAdmissions: readonly NormalizedResourceConventionTransformAdmission[] = [],
-    conventionTransformAdmissionsIdentityKey: string = resourceConventionTransformAdmissionsIdentityKey(
-      conventionTransformAdmissions,
-    ),
-    transactionToken?: object,
+  private openPlannedApp(
+    plan: SemanticAppOpenPlan,
+    transaction: SemanticAnswerTransaction | null = null,
     cachePreflight: SemanticAppCachePreflight | null = null,
   ): SemanticApp {
+    if (cachePreflight != null && cachePreflight.plan !== plan) {
+      throw new Error('A cache preflight may only be reused for the exact app-open plan that produced it.');
+    }
+    const transactionToken = transaction?.token;
+    const {
+      project, analysisDepth, applicationEntrypointPolicy, templateAnalysisBreadth, includeAuthoringTemplates,
+      includeCompilerOccurrencePrecedents, authoringTemplateSourceFiles, authoringTemplateLimit, telemetry,
+      nominatedEntry, conventionTransformAdmissions, conventionTransformAdmissionsIdentityKey,
+    } = plan;
     if (
       cachePreflight != null
       && (transactionToken == null || !this.isAnalysisTransactionTokenActive(transactionToken))
@@ -2646,19 +2616,7 @@ export class SemanticRuntime {
     // the transaction's aggregate receipt remains the exact egress proof. A miss is also authoritative only for this
     // invocation; neither result may turn into cross-operation currentness reuse.
     const existing = cachePreflight == null
-      ? this.readCachedApp(
-          project.projectKey,
-          project.inputGeneration.revision,
-          analysisDepth,
-          applicationEntrypointPolicy,
-          templateAnalysisBreadth,
-          includeAuthoringTemplates,
-          includeCompilerOccurrencePrecedents,
-          authoringTemplateSourceFiles,
-          authoringTemplateLimit,
-          nominatedEntry,
-          conventionTransformAdmissionsIdentityKey,
-        )
+      ? this.readCachedApp(plan)
       : cachePreflight.cachedApp;
     if (existing != null) {
       return existing;
@@ -2735,22 +2693,7 @@ export class SemanticRuntime {
         kernelMarker,
       },
     );
-    this.appsByCacheKey.set(
-      appCacheKey(
-        project.projectKey,
-        project.inputGeneration.revision,
-        analysisDepth,
-        applicationEntrypointPolicy,
-        templateAnalysisBreadth,
-        includeAuthoringTemplates,
-        includeCompilerOccurrencePrecedents,
-        authoringTemplateSourceFiles,
-        authoringTemplateLimit,
-        nominatedEntry?.identityKey ?? null,
-        conventionTransformAdmissionsIdentityKey,
-      ),
-      app,
-    );
+    this.appsByCacheKey.set(appCacheKey(plan), app);
     return app;
   }
 
@@ -2760,50 +2703,15 @@ export class SemanticRuntime {
   ): SemanticAppCachePreflight {
     return Object.freeze({
       plan,
-      cachedApp: this.readCachedApp(
-        plan.project.projectKey,
-        plan.project.inputGeneration.revision,
-        plan.analysisDepth,
-        plan.applicationEntrypointPolicy,
-        plan.templateAnalysisBreadth,
-        plan.includeAuthoringTemplates,
-        plan.includeCompilerOccurrencePrecedents,
-        plan.authoringTemplateSourceFiles,
-        plan.authoringTemplateLimit,
-        plan.nominatedEntry,
-        plan.conventionTransformAdmissionsIdentityKey,
-        validationScope,
-      ),
+      cachedApp: this.readCachedApp(plan, validationScope),
     });
   }
 
   private readCachedApp(
-    projectKey: string,
-    projectInputRevision: string,
-    requestedDepth: SemanticAppAnalysisDepth,
-    applicationEntrypointPolicy: SemanticApplicationEntrypointPolicy,
-    requestedTemplateBreadth: SemanticTemplateAnalysisBreadth,
-    includeAuthoringTemplates: boolean,
-    includeCompilerOccurrencePrecedents: boolean,
-    authoringTemplateSourceFiles: readonly string[],
-    authoringTemplateLimit: number | null,
-    nominatedEntry: NormalizedSemanticAppNominatedEntry | null,
-    conventionTransformAdmissionsIdentityKey: string,
+    plan: SemanticAppOpenPlan,
     validationScope?: ComputationReadValidationScope,
   ): SemanticApp | null {
-    const exactCacheKey = appCacheKey(
-      projectKey,
-      projectInputRevision,
-      requestedDepth,
-      applicationEntrypointPolicy,
-      requestedTemplateBreadth,
-      includeAuthoringTemplates,
-      includeCompilerOccurrencePrecedents,
-      authoringTemplateSourceFiles,
-      authoringTemplateLimit,
-      nominatedEntry?.identityKey ?? null,
-      conventionTransformAdmissionsIdentityKey,
-    );
+    const exactCacheKey = appCacheKey(plan);
     const exact = this.appsByCacheKey.get(exactCacheKey);
     if (exact?.isCurrent(validationScope) === true) {
       return exact;
@@ -2811,20 +2719,7 @@ export class SemanticRuntime {
     for (const app of this.appsByCacheKey.values()) {
       if (
         app !== exact
-        && app.isCurrentForCacheRequest(
-          projectKey,
-          projectInputRevision,
-          requestedDepth,
-          applicationEntrypointPolicy,
-          requestedTemplateBreadth,
-          includeAuthoringTemplates,
-          includeCompilerOccurrencePrecedents,
-          authoringTemplateSourceFiles,
-          authoringTemplateLimit,
-          nominatedEntry?.identityKey ?? null,
-          conventionTransformAdmissionsIdentityKey,
-          validationScope,
-        )
+        && app.isCurrentForCacheRequest(plan, validationScope)
       ) {
         return app;
       }
@@ -4182,28 +4077,19 @@ export class SemanticApp {
 
   /** @internal Cheap cache-shape rejection followed by one exact currentness proof for a compatible variant. */
   isCurrentForCacheRequest(
-    projectKey: string,
-    projectInputRevision: string,
-    requestedDepth: SemanticAppAnalysisDepth,
-    applicationEntrypointPolicy: SemanticApplicationEntrypointPolicy,
-    requestedTemplateBreadth: SemanticTemplateAnalysisBreadth,
-    includeAuthoringTemplates: boolean,
-    includeCompilerOccurrencePrecedents: boolean,
-    authoringTemplateSourceFiles: readonly string[],
-    authoringTemplateLimit: number | null,
-    nominatedEntryIdentityKey: string | null,
-    conventionTransformAdmissionsIdentityKey: string,
+    plan: SemanticAppOpenPlan,
     validationScope?: ComputationReadValidationScope,
   ): boolean {
+    const { includeAuthoringTemplates, authoringTemplateSourceFiles, authoringTemplateLimit } = plan;
     if (
-      this.project.projectKey !== projectKey
-      || this.project.inputGeneration.revision !== projectInputRevision
-      || !semanticAppAnalysisDepthSatisfies(this.cacheRequest.analysisDepth, requestedDepth)
-      || this.cacheRequest.applicationEntrypointPolicy !== applicationEntrypointPolicy
-      || this.cacheRequest.templateAnalysisBreadth !== requestedTemplateBreadth
-      || (includeCompilerOccurrencePrecedents && !this.cacheRequest.includeCompilerOccurrencePrecedents)
-      || this.cacheRequest.nominatedEntryIdentityKey !== nominatedEntryIdentityKey
-      || this.cacheRequest.conventionTransformAdmissionsIdentityKey !== conventionTransformAdmissionsIdentityKey
+      this.project.projectKey !== plan.project.projectKey
+      || this.project.inputGeneration.revision !== plan.project.inputGeneration.revision
+      || !semanticAppAnalysisDepthSatisfies(this.cacheRequest.analysisDepth, plan.analysisDepth)
+      || this.cacheRequest.applicationEntrypointPolicy !== plan.applicationEntrypointPolicy
+      || this.cacheRequest.templateAnalysisBreadth !== plan.templateAnalysisBreadth
+      || (plan.includeCompilerOccurrencePrecedents && !this.cacheRequest.includeCompilerOccurrencePrecedents)
+      || this.cacheRequest.nominatedEntryIdentityKey !== (plan.nominatedEntry?.identityKey ?? null)
+      || this.cacheRequest.conventionTransformAdmissionsIdentityKey !== plan.conventionTransformAdmissionsIdentityKey
       || !this.isCurrent(validationScope)
     ) {
       return false;
@@ -7568,31 +7454,19 @@ function roundMilliseconds(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
-function appCacheKey(
-  projectKey: string,
-  projectInputRevision: string,
-  analysisDepth: SemanticAppAnalysisDepth,
-  applicationEntrypointPolicy: SemanticApplicationEntrypointPolicy,
-  templateAnalysisBreadth: SemanticTemplateAnalysisBreadth,
-  includeAuthoringTemplates: boolean,
-  includeCompilerOccurrencePrecedents: boolean,
-  authoringTemplateSourceFiles: readonly string[],
-  authoringTemplateLimit: number | null,
-  nominatedEntryIdentityKey: string | null,
-  conventionTransformAdmissionsIdentityKey: string,
-): string {
+function appCacheKey(plan: SemanticAppOpenPlan): string {
   return JSON.stringify([
-    projectKey,
-    projectInputRevision,
-    analysisDepth,
-    applicationEntrypointPolicy,
-    templateAnalysisBreadth,
-    includeAuthoringTemplates,
-    includeCompilerOccurrencePrecedents,
-    authoringTemplateSourceFiles,
-    authoringTemplateLimit,
-    nominatedEntryIdentityKey,
-    conventionTransformAdmissionsIdentityKey,
+    plan.project.projectKey,
+    plan.project.inputGeneration.revision,
+    plan.analysisDepth,
+    plan.applicationEntrypointPolicy,
+    plan.templateAnalysisBreadth,
+    plan.includeAuthoringTemplates,
+    plan.includeCompilerOccurrencePrecedents,
+    plan.authoringTemplateSourceFiles,
+    plan.authoringTemplateLimit,
+    plan.nominatedEntry?.identityKey ?? null,
+    plan.conventionTransformAdmissionsIdentityKey,
   ]);
 }
 
