@@ -531,6 +531,15 @@ export class SemanticRuntimeLspSession {
     return false;
   }
 
+  /** Retire the push-only witness on final close, independently of any change to the editor-visible text. */
+  releaseSynchronizedFile(filePath: string): void {
+    this.assertOpen();
+    if (!this.projectInputAuthority.hasCapturedFileContent(filePath)) return;
+    this.projectInputAuthority.advance([
+      new SemanticRuntimeProjectInputChange(SemanticRuntimeProjectInputChangeKind.FileValue, filePath),
+    ]);
+  }
+
   recordSourceTextChanged(filePaths: readonly string[]): void {
     if (filePaths.length === 0) {
       throw new Error("A source-text change must identify at least one workspace file.");

@@ -544,11 +544,12 @@ export function registerLifecycleHandlers(ctx: ServerContext): void {
 
     const state = lifecycleRefreshState(ctx);
     if (state.shutdown != null) return;
-    // Closing returns source-text authority to the workspace host. Diagnostic
-    // pull owns editor collection cleanup; invalidate only when that authority
-    // transfer actually changes the effective file value.
+    // A clean final close transfers authority without changing editor-visible text. Input reads may
+    // have used the synchronized buffer's push guarantee; they must now validate disk (including BOM).
+    // This is not a user edit and must not schedule an analysis/diagnostics wave.
     if (!tracksSynchronizedDocumentValue(uri, filePath)) return;
     if (!closedDocumentValueChanged(ctx, uri, filePath, e.document.getText())) {
+      if (ctx.openWorkspaceDocument(uri) == null) ctx.semanticRuntime.releaseSynchronizedFile(filePath);
       ctx.logger.log(`document close retained host value ${uri}`);
       return;
     }

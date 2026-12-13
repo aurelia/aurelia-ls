@@ -62,6 +62,7 @@ function createLifecycleHarness() {
   const semanticRuntime = {
     configureWorkspace: vi.fn(),
     mayDependOnFileContent: vi.fn((_filePath: string) => true),
+    releaseSynchronizedFile: vi.fn(),
     recordProjectTopologyChanged: vi.fn(() => {
       generation = createGeneration(generation.sourceGeneration + 1, generation.workspaceGeneration + 1);
       return generation;
@@ -462,6 +463,7 @@ describe("document source authority", () => {
     harness.synchronize(clean);
     harness.close(clean);
 
+    expect(harness.semanticRuntime.releaseSynchronizedFile).toHaveBeenCalledWith(harness.ctx.documentUris.hostPath(uri));
     expect(harness.semanticRuntime.recordSourceTextChanged).not.toHaveBeenCalled();
     expect(harness.connection.sendNotification).not.toHaveBeenCalled();
   });

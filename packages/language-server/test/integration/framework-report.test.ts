@@ -1,7 +1,9 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
-import { ErrorCodes, HoverRequest, type Diagnostic } from "vscode-languageserver/node";
+import {
+  DefinitionRequest, ErrorCodes, HoverRequest, type CompletionList, type Diagnostic, type LocationLink,
+} from "vscode-languageserver/node";
 import {
   AureliaProtocolRequest, aureliaWorkspaceEditContentRevision, type FrameworkReportParams,
   type FrameworkReportResponse,
@@ -72,16 +74,28 @@ test("framework review follows the exact project, captured buffers and nested co
   const request = (uri: string, compareTo?: string, documentVersion = 1) =>
     connection.sendRequest<FrameworkReportResponse>(AureliaProtocolRequest.FrameworkReport, { uri, documentVersion, compareTo });
   const review = async (uri: string, compareTo?: FrameworkReportParams["compareTo"], version = 1) => {
-    const response = await request(uri, compareTo ?? undefined, version);
+    const response = await request(uri, compareTo ?? undefined, version).catch(error => {
+      throw new Error(`Framework review of ${uri}@${version} against ${compareTo ?? "active"} failed: ${error}\n${getStderr().slice(-6000)}`, { cause: error });
+    });
     if (response.status !== "review") throw new Error(`Framework review failed: ${JSON.stringify(response)}`);
     return response;
   };
   const close = (uri: string) => connection.sendNotification("textDocument/didClose", { textDocument: { uri } });
   const diagnostics = async () => (await waitForDiagnostics(connection, child, getStderr, template, 30_000) as Diagnostic[])
     .map(({ code, range, message }) => ({ code, range, message }));
-  const hover = async () => decodeHover(await connection.sendRequest(HoverRequest.type, {
-    textDocument: { uri: template }, position: positionAt(html, html.indexOf("order_id}") + 2),
-  }));
+  const cursor = (local: string) => ({
+    textDocument: { uri: template }, position: positionAt(html, html.indexOf(local + "}") + 2),
+  });
+  const hover = async () => decodeHover(await connection.sendRequest(HoverRequest.type, cursor("order_id")));
+  const localTools = async (local: string) => {
+    const position = cursor(local);
+    const completions = await connection.sendRequest<CompletionList>("textDocument/completion", position);
+    const links = await connection.sendRequest(DefinitionRequest.type, position) as LocationLink[];
+    return {
+      completions: completions.items.map(row => row.label).filter(label => label.startsWith("order")),
+      definitions: links?.map(link => ({ uri: normalizedUriPath(link.targetUri), range: link.targetSelectionRange })),
+    };
+  };
   try {
     await initialize(connection, child, getStderr, root, {
       projectRootHintUris: ["old", "new"].map(name => fileUri(root, name)),
@@ -122,6 +136,11 @@ test("framework review follows the exact project, captured buffers and nested co
     expect(before.some(row => row.range.start.line === 1 && row.range.start.character === html.split("\r\n")[1]!.indexOf("orderId"))).toBe(true);
     const ordinary = await hover();
     expect(ordinary).toContain("order_id");
+    const live = await localTools("order_id");
+    expect(live).toEqual({ completions: ["order_id"], definitions: [{ uri: normalizedUriPath(template), range: site.source!.range }] });
+    const hypothetical = await review(template, rc1);
+    expect(hypothetical.changes.some(row => row.rule === "let-underscores")).toBe(true);
+    expect(await localTools("order_id")).toEqual(live);
     const proposal = await review(template, preview);
     expect(proposal.active.profile).toBe("installed");
     expect(proposal.proposed).toMatchObject({ profile: preview, revision: expect.stringMatching(/^af62886741/) });
@@ -165,11 +184,17 @@ test("framework review follows the exact project, captured buffers and nested co
     const replacement = await review(script);
     expect(replacement.evidenceKey).not.toBe(other.evidenceKey);
     expect(replacement.active.observations).toContainEqual(expect.objectContaining({ excerpt: "order_id", value: "orderId" }));
+    openDocument(connection, template, "html", html);
+    expect(await localTools("orderId")).toEqual({ ...live, completions: ["orderId"] });
+    expect((await diagnostics()).some(row => row.range.start.line === 1
+      && row.range.start.character === html.split("\r\n")[1]!.indexOf("order_id"))).toBe(true);
     writeFileSync(installed, manifest(compiler, "9.0.0"));
     const unknown = await review(script, rc2);
     expect(unknown.active.observations).toContainEqual(expect.objectContaining({ excerpt: "order_id", state: "unknown" }));
     expect(unknown.changes.every(row => row.rule !== "let-underscores")).toBe(true);
     writeFileSync(installed, manifest(compiler, rc2));
+    expect(await localTools("order_id")).toEqual(live);
+    await close(template);
     expect((await review(script)).active).toEqual(other.active);
 
     // A clean open/close of a BOM file must hand authority back to disk as well.
