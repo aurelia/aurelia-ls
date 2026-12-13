@@ -20,6 +20,13 @@ import type {
   SemanticFrameworkCapabilityExplanationContender,
   SemanticFrameworkReport,
   SemanticFrameworkProfile,
+  SemanticRouterMigrationRequest,
+  SemanticRouterMigrationResult,
+  SemanticRouterMigrationEntry,
+  SemanticRouterMigrationDestination,
+  SemanticRouterMigrationOutcome,
+  LATEST_ROUTER_MIGRATION_TARGET,
+  SemanticRuntimePageResult,
   SemanticRuntimeContinuationRow,
   SemanticProjectFindingEffectivePolicy,
   SemanticProjectAnalysisCount,
@@ -49,6 +56,7 @@ export const AureliaProtocolRequest = {
   AnalysisLimitations: "aurelia/analysisLimitations",
   BuildProfile: "aurelia/buildProfile",
   FrameworkReport: "aurelia/frameworkReport",
+  RouterMigration: "aurelia/routerMigration",
   FrameworkCapabilityExplanation: "aurelia/frameworkCapabilityExplanation",
   BindingUncertaintyExplanation: "aurelia/bindingUncertaintyExplanation",
   AttributeInterpretationExplanation: "aurelia/attributeInterpretationExplanation",
@@ -467,6 +475,8 @@ export interface BuildProfileParams {
 /** Source selected by a project review. A null range identifies the whole file. */
 export interface ReviewLocation {
   readonly uri: string;
+  /** An observed workspace module outside the project. Read-only navigation, never an edit grant. */
+  readonly workspaceDependency?: true;
   readonly range: Range | null;
   readonly documentVersion: number | null;
   readonly contentRevision: string;
@@ -545,6 +555,52 @@ export interface FrameworkReview {
 export type FrameworkReportResponse =
   | { readonly status: "unowned" | "ambiguous" | "stale" | "unavailable" }
   | FrameworkReview;
+
+/** A deliberate project-wide what-if, never an editor setting or a source of Problems. */
+export type LatestRouterMigrationTarget = typeof LATEST_ROUTER_MIGRATION_TARGET;
+export interface RouterMigrationParams extends Pick<SemanticRouterMigrationRequest,
+  "target" | "kind" | "status" | "owner" | "rowId" | "siteId" | "page"> {
+  readonly uri: string;
+  readonly documentVersion: number;
+  readonly currentFile?: boolean;
+  /** Require the same inventory even if a different filter or page is requested. */
+  readonly reviewKey?: string;
+}
+
+export type RouterMigrationDestination = Omit<SemanticRouterMigrationDestination, "declaration"> & {
+  readonly declaration: ReviewLocation | null;
+};
+export type RouterMigrationOutcome = Omit<SemanticRouterMigrationOutcome, "destination" | "reload" | "copied" | "saved"> & {
+  readonly destination: RouterMigrationDestination | null;
+  readonly reload: RouterMigrationDestination | null;
+  readonly copied: RouterMigrationDestination | null;
+  readonly saved: RouterMigrationDestination | null;
+};
+export type RouterMigrationEntry = Omit<SemanticRouterMigrationEntry,
+  "source" | "ownerSource" | "placementSource" | "registration" | "before" | "after" | "legacy"> & {
+  readonly source: ReviewLocation | null;
+  readonly ownerSource: ReviewLocation | null;
+  readonly placementSource: ReviewLocation | null;
+  readonly registration: ReviewLocation | null;
+  readonly before: RouterMigrationOutcome | null;
+  readonly after: RouterMigrationOutcome | null;
+  readonly legacy: RouterMigrationOutcome | null;
+};
+export type RouterMigrationReview = Omit<SemanticRouterMigrationResult, "rows" | "projectRoot" | "selectionProblem"> & {
+  readonly status: "review";
+  readonly projectRootUri: string;
+  readonly documentVersion: number;
+  readonly configuration: FrameworkReview["configuration"];
+  readonly reviewKey: string;
+  /** Exact projected page, including source revisions. Recheck before navigation. */
+  readonly evidenceKey: string;
+  readonly coverage: `${SemanticRuntimeAnswer<unknown>["coverage"]}`;
+  readonly page: SemanticRuntimePageResult;
+  readonly rows: readonly RouterMigrationEntry[];
+};
+export type RouterMigrationResponse =
+  | { readonly status: "unowned" | "ambiguous" | "stale" | "unavailable" }
+  | RouterMigrationReview;
 
 /** A newer semantic-runtime generation has settled and should replace cached client views. */
 export type AnalysisChangedPayload =

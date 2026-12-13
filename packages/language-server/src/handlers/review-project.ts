@@ -23,7 +23,8 @@ export async function selectReviewProject(
   if (parsed.query || parsed.fragment || origin == null) return { status: "unowned" } as const;
   const document = operation.documents.openDocument(params.uri);
   if (document == null || document.version !== params.documentVersion) return { status: "stale" } as const;
-  const owners = documentUris.hasHostFileName(params.uri, AURELIA_PROJECT_CONFIGURATION_FILE_NAME)
+  const fromConfig = documentUris.hasHostFileName(params.uri, AURELIA_PROJECT_CONFIGURATION_FILE_NAME);
+  const owners = fromConfig
     ? (await operation.nativeProjectConfigurations([params.uri])).value.rows
     : (await operation.authoredSourceOwnership(params.uri)).value.owners;
   if (owners.length !== 1) return { status: owners.length === 0 ? "unowned" : "ambiguous" } as const;
@@ -31,41 +32,62 @@ export async function selectReviewProject(
   const projectRootUri = documentUris.uriForHostPath(projectRootDir);
   const projectPath = physicalPath(projectRootDir);
   const excluded = documentUris.excludedWorkspaceRoots.map(physicalPath);
-  const inProject = (filePath: string) => {
-    if (!isHostPathAtOrUnder(filePath, projectRootDir) || projectPath == null) return false;
+  const contained = (filePath: string, root = projectRootDir, realRoot = projectPath) => {
+    if (!isHostPathAtOrUnder(filePath, root) || realRoot == null) return false;
     const uri = documentUris.uriForHostPath(filePath);
     if (!ctx.ownsDocument(uri)) return false;
     // A synchronized new file can legitimately precede its first save.
     const resolved = physicalPath(filePath) ?? (operation.documents.openDocument(uri) == null
       ? null : physicalPath(path.dirname(filePath)));
-    return resolved != null && isHostPathAtOrUnder(resolved, projectPath)
+    return resolved != null && isHostPathAtOrUnder(resolved, realRoot)
       && !excluded.some(root => root != null && isHostPathAtOrUnder(resolved, root));
   };
-  if (!inProject(origin)) return { status: "unowned" } as const;
+  if (!contained(origin)) return { status: "unowned" } as const;
 
   const location = reviewLocations(ctx, operation);
   const configUri = documentUris.uriForHostPath(path.join(projectRootDir, AURELIA_PROJECT_CONFIGURATION_FILE_NAME));
   const config = (await operation.nativeProjectConfigurations([configUri])).value.rows.find(row =>
     row.projectKey === projectKey && documentUris.sameDocument(row.filePath, configUri));
   const configuration = config == null ? null : {
-    source: inProject(config.filePath) ? location(null, config.filePath) : null,
+    source: contained(config.filePath) ? location(null, config.filePath) : null,
     applicationState: config.applicationState, diagnosticCount: config.diagnosticCount,
   };
 
   // A workspace can contain nested or overlapping apps. A readable location alone isn't evidence of ownership.
-  async function locations(paths: Iterable<string>) {
+  async function locations(paths: Iterable<string>, observedModules?: ReadonlySet<string>) {
     const destinations = new Set<string>();
+    const shared = new Set<string>();
+    const workspace = documentUris.workspaceRoot;
+    const realWorkspace = observedModules && workspace ? physicalPath(workspace) : null;
     for (const filePath of new Set(paths)) {
-      if (!inProject(filePath)) continue;
+      const local = isHostPathAtOrUnder(filePath, projectRootDir);
+      if (local) {
+        if (!contained(filePath)) continue;
+      } else {
+        if (!observedModules?.has(filePath) || !workspace || !realWorkspace
+          || !contained(filePath, workspace, realWorkspace)) continue;
+        // A symlinked workspace root is fine, but an interior alias can hide a sibling application's
+        // source behind what looks like an otherwise unowned common module.
+        const actual = physicalPath(filePath);
+        if (!actual || !documentUris.sameDocument(actual, path.join(realWorkspace, path.relative(workspace, filePath)))) continue;
+      }
       const { owners } = (await operation.authoredSourceOwnership(documentUris.uriForHostPath(filePath))).value;
-      if (owners.length === 1 && owners[0]!.projectKey === projectKey) destinations.add(filePath);
+      if (local && owners.length === 1 && owners[0]!.projectKey === projectKey) destinations.add(filePath);
+      // Only a primary site reached through this app's semantic graph may authorize an external
+      // workspace module. The enclosing workspace can own it; a sibling project cannot.
+      if (!local && owners.every(owner => isHostPathAtOrUnder(projectRootDir, owner.projectRootDir))) shared.add(filePath);
     }
-    return (span: ReviewSpan | null | undefined) =>
-      span != null && destinations.has(span.filePath) ? location(span) : null;
+    return (span: ReviewSpan | null | undefined, primary?: ReviewSpan) => {
+      if (!span) return null;
+      if (destinations.has(span.filePath)) return location(span);
+      // Another placement happening to share this page must never grant a secondary source.
+      const dependency = primary?.filePath === span.filePath && shared.has(span.filePath) ? location(span) : null;
+      return dependency && { ...dependency, workspaceDependency: true as const };
+    };
   }
 
   return {
-    status: "ready", origin, locations,
+    status: "ready", origin, fromConfig, locations,
     project: { projectKey, projectRootUri, documentVersion: document.version, configuration },
   } as const;
 }

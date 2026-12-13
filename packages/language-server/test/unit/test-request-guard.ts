@@ -35,6 +35,7 @@ export function createTestOperation(
     authoredSourceOwnership: unsupportedTestOperationMethod,
     buildProfile: unsupportedTestOperationMethod,
     frameworkReport: unsupportedTestOperationMethod,
+    routerMigration: unsupportedTestOperationMethod,
     nativeProjectConfigurations: unsupportedTestOperationMethod,
     analysisLimitations: unsupportedTestOperationMethod,
     frameworkCapabilityExplanation: unsupportedTestOperationMethod,

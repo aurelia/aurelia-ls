@@ -1,0 +1,250 @@
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { expect, test } from "vitest";
+import { DefinitionRequest, ErrorCodes, HoverRequest } from "vscode-languageserver/node";
+import { declarations, links } from "../../../semantic-runtime/test/support/router-review-app.js";
+import {
+  AureliaProtocolRequest, aureliaWorkspaceEditContentRevision,
+  type RouterMigrationParams, type RouterMigrationResponse,
+} from "../../src/protocol.js";
+import {
+  changeDocument, createFixture, decodeHover, fileUri, initialize, normalizedUriPath,
+  openDocument, positionAt, startServer, waitForDiagnostics, waitForExit,
+} from "./helpers/lsp-harness.js";
+
+const rc = "2.0.0-rc.2";
+const target = "redesign-2595";
+const newer = "redesign-2595-a46dfd2565";
+const html = '<!-- 🌿 --><a load="reports">duplicate</a>\r\n' + links;
+const script = declarations
+  .replace("@route({routes:[", `@customElement({name:'gate-page',template:'Gate'}) export class Gate { canLoad() { return 'reports'; } }
+@route({routes:[
+  {path:'gate',component:Gate}, {path:'actions',component:Actions},`)
+  .replace("export class App {}", `export class App {
+  router = resolve(Navigation);
+  one() { return this.router.load('reports'); }
+  two() { return this.router.load('reports'); }
+  unsure(value: string) { return this.router.load(value); }
+  foreign(receiver: any) { return receiver.load('reports'); }
+}`)
+  .replace("new Aurelia()", `import { resolve } from '@aurelia/kernel';
+import { IRouter as Navigation } from '@aurelia/router';
+import { Actions } from './calls.js';
+new Aurelia()`);
+const alternate = script.replace("id:'reports'", "id:'records'");
+const calls = `import { resolve as inject } from '@aurelia/kernel';
+import { IRouter as Navigation } from '@aurelia/router';
+const cache = { load(value) { return value; } };
+export class Actions {
+  static $au = { type: 'custom-element', name: 'action-page', template: 'Actions' };
+  router = inject(Navigation);
+  bare() { const r = this.router; /* 🌱 */ return r.load('reports'); }
+  local() { return cache.load('reports'); }
+}`;
+const config = '{"version":2}';
+const installed = "node_modules/@aurelia/router/package.json";
+const manifest = (name: string, version: string) => JSON.stringify({
+  name: `@aurelia/${name}`, version, type: "module", exports: { ".": { types: "./index.d.ts", default: "./index.js" } },
+});
+
+// Only disposable declaration fixtures. Mutate no workspace dependency or shared checkout.
+function fixture(name: string, source: string) {
+  const files: Record<string, string> = {
+    "package.json": JSON.stringify({ name, private: true, type: "module", dependencies: { "@aurelia/router": rc, "@aurelia/runtime-html": rc } }),
+    "tsconfig.json": JSON.stringify({ compilerOptions: {
+      target: "ES2022", module: "ESNext", moduleResolution: "Bundler", types: [], strict: true, skipLibCheck: true, allowJs: true, checkJs: true,
+    }, include: ["src"] }),
+    "aurelia.project.json": config,
+    "src/typings.d.ts": "declare module '*.html' { const value:string; export default value; }",
+    "src/app.ts": source,
+    "src/app.html": "\uFEFF" + html,
+    "src/calls.js": "\uFEFF" + calls,
+  };
+  for (const [module, types] of Object.entries({
+    router: `export declare const RouterConfiguration: { customize(config: object): object };
+export declare function route(config: unknown): ClassDecorator;
+export interface IRouter { load(value: unknown): Promise<boolean>; }
+export declare const IRouter: import('@aurelia/kernel').InterfaceSymbol<IRouter>;`,
+    "runtime-html": `export declare class Aurelia {
+  register(...args: unknown[]): this;
+  app(input: unknown): this;
+  start(): void;
+}
+export declare const StandardConfiguration: object;
+export declare function customElement(value: unknown): ClassDecorator;`,
+    "route-recognizer": "export {};",
+    kernel: "export interface InterfaceSymbol<T> { $isInterface: boolean; } export declare function resolve<T>(key: InterfaceSymbol<T>): T;",
+  })) {
+    const prefix = `node_modules/@aurelia/${module}`;
+    files[prefix + "/package.json"] = manifest(module, rc);
+    files[prefix + "/index.d.ts"] = types;
+    files[prefix + "/index.js"] = "import { writeFileSync } from 'node:fs'; writeFileSync('executed.txt', 'dependency ran');";
+  }
+  return Object.entries(files).map(([file, value]) => [`${name}/${file}`, value]);
+}
+
+test("router migration pages follow the selected app, closed JS and TS sites, dirty buffers and dependency-only replacements", async () => {
+  const root = createFixture(Object.fromEntries([...fixture("one", script), ...fixture("two", alternate)]));
+  const { connection, child, dispose, getStderr } = startServer(root);
+  const template = fileUri(root, "one/src/app.html");
+  const other = fileUri(root, "two/src/app.html");
+  const app = fileUri(root, "one/src/app.ts");
+  const js = fileUri(root, "one/src/calls.js");
+  const settings = fileUri(root, "one/aurelia.project.json");
+  const send = (params: unknown) =>
+    connection.sendRequest<RouterMigrationResponse>(AureliaProtocolRequest.RouterMigration, params);
+  const request = (options: Partial<RouterMigrationParams> = {}) =>
+    send({ uri: template, documentVersion: 1, target, ...options });
+  const review = async (options: Partial<RouterMigrationParams> = {}) => {
+    const response = await request(options);
+    if (response.status !== "review") throw new Error(`${JSON.stringify(options)} → ${response.status}\n${getStderr().slice(-2000)}`);
+    return response;
+  };
+  const close = (uri: string) => connection.sendNotification("textDocument/didClose", { textDocument: { uri } });
+  const cursor = { textDocument: { uri: template }, position: positionAt(html, html.indexOf("reports") + 2) };
+  const ordinary = async () => ({
+    hover: decodeHover(await connection.sendRequest(HoverRequest.type, cursor)),
+    definition: await connection.sendRequest(DefinitionRequest.type, cursor),
+    problems: await waitForDiagnostics(connection, child, getStderr, template, 30_000),
+  });
+  const stale = { status: "stale" };
+  try {
+    await initialize(connection, child, getStderr, root, { projectRootHintUris: ["one", "two"].map(name => fileUri(root, name)) });
+    openDocument(connection, template, "html", html);
+    openDocument(connection, other, "html", html);
+    const before = await ordinary();
+    expect(before.hover).toContain('(route id) "reports"');
+    expect(before.definition).toHaveLength(1);
+    expect(before.problems).toEqual([]);
+    await expect(send({ uri: template, documentVersion: 1 })).rejects.toMatchObject({ code: ErrorCodes.InvalidParams });
+    for (const invalid of [{ target: "master-af62886741" }, { kind: "call" }, { status: "safe" },
+      { page: { size: -1 } }, { page: { cursor: "x".repeat(513) } }, { rowId: "x".repeat(129) }]) {
+      await expect(send({ uri: template, documentVersion: 1, target, ...invalid })).rejects.toMatchObject({ code: ErrorCodes.InvalidParams });
+    }
+    expect(await request({ documentVersion: 0 })).toEqual(stale);
+    expect(await request({ uri: fileUri(path.dirname(root), "other.ts") })).toEqual({ status: "unowned" });
+
+    const all = await review();
+    expect(all).toMatchObject({ projectKey: "one", activeProfile: "installed", target, targetRevision: expect.stringMatching(/^1f1641b78b/) });
+    expect(all.page.exhausted).toBe(true);
+    expect(all.totals).toEqual(all.selected);
+    expect(all.pageCounts).toEqual(all.totals);
+    expect(all.manualChecks.length).toBeGreaterThan(0);
+    expect(all.rows.every(row => !row.source || normalizedUriPath(row.source.uri).includes("one"))).toBe(true);
+    const { rows, reviewKey } = all;
+    expect(new Set(rows.map(row => row.id)).size).toBe(rows.length);
+    const repeated = rows.filter(row => row.kind === "template" && row.before?.destination?.component === "Archive"
+      && row.after?.destination?.component === "Report");
+    expect(repeated, JSON.stringify(rows.map(item => [item.kind, item.text, item.status, item.reason]))).toHaveLength(2);
+    expect(repeated.map(row => row.source?.range?.start.line)).toEqual([0, 1]);
+    expect(repeated[0]).toMatchObject({ status: "changed", installedVersion: rc, activeProfile: rc,
+      source: { documentVersion: 1 }, before: { href: "/reports" }, after: { href: "/reports" } });
+    expect(rows.some(row => row.kind === "guard" && row.operation === "canLoad")).toBe(true);
+    expect(rows.some(row => row.status === "gap")).toBe(true);
+    expect(rows.some(row => row.status === "unknown")).toBe(true);
+    expect(rows.some(row => row.status === "not-ours")).toBe(true);
+    expect(rows.some(row => row.status === "unchanged")).toBe(true);
+    const changes = await review({ status: "changed", kind: "imperative", reviewKey });
+    expect(changes.totals).toEqual(all.totals);
+    expect(changes.coverage).toBe("open");
+    expect(changes.rows.filter(row => row.source && normalizedUriPath(row.source.uri) === normalizedUriPath(app))).toHaveLength(2);
+    const call = changes.rows.find(row => row.source && normalizedUriPath(row.source.uri) === normalizedUriPath(js))!;
+    const start = calls.indexOf("'reports'");
+    expect(call).toMatchObject({
+      text: "'reports'", source: { documentVersion: null, contentRevision: aureliaWorkspaceEditContentRevision(calls),
+        range: { start: positionAt(calls, start), end: positionAt(calls, start + 9) } },
+      before: { destination: { component: "Archive" } }, after: { destination: { component: "Report" } },
+    });
+    expect((await review({ rowId: call.id, reviewKey })).rows).toEqual([call]);
+    expect((await review({ currentFile: true, reviewKey })).rows.every(row => row.kind === "template")).toBe(true);
+    const first = await review({ page: { size: 1 }, reviewKey });
+    expect(first.rows).toEqual(rows.slice(0, 1));
+    expect((await review({ page: { size: 0 } })).rows).toEqual([]);
+    expect((await review({ page: { size: 500 } })).page.size).toBeLessThanOrEqual(50);
+    const page = { size: 2, cursor: first.page.nextCursor };
+    expect(page.cursor).toBeTruthy();
+    expect((await review({ page, reviewKey })).rows).toEqual(rows.slice(1, 3));
+    expect(await request({ page, status: "changed" })).toEqual(stale);
+    expect(await request({ page, uri: other })).toEqual(stale);
+    expect(await request({ uri: other, rowId: call.id })).toEqual(stale);
+    const updated = await review({ target: newer });
+    expect(updated.targetRevision).toMatch(/^a46dfd2565/);
+    expect(updated.reviewKey).not.toBe(reviewKey);
+    expect(await request({ target: newer, reviewKey })).toEqual(stale);
+    expect(await request({ target: newer, page })).toEqual(stale);
+    expect(await request({ target: newer, rowId: call.id })).toEqual(stale);
+    expect(updated.rows.some(row => row.kind === "imperative" && row.status === "changed")).toBe(true);
+    const sibling = await review({ uri: other });
+    expect(sibling.projectKey).toBe("two");
+    expect((await review({ reviewKey })).evidenceKey).toBe(all.evidenceKey);
+    expect(await ordinary()).toEqual(before);
+
+    // Registration and route changes outside the selected page, without watcher notifications.
+    const route = path.join(root, "one/src/app.ts");
+    writeFileSync(route, alternate);
+    expect(await request({ page })).toEqual(stale);
+    expect(await request({ reviewKey })).toEqual(stale);
+    expect(await request({ rowId: call.id })).toEqual(stale);
+    const moved = await review();
+    expect(moved.rows.some(row => row.before?.destination?.component === "Archive" && row.after?.destination?.component === "Report")).toBe(false);
+    expect((await review({ uri: other })).rows).toEqual(sibling.rows);
+    writeFileSync(route, script);
+    const restored = await review();
+    expect(restored.rows).toEqual(rows);
+    writeFileSync(path.join(root, "one", installed), manifest("router", "9.0.0"));
+    expect(await request({ reviewKey: restored.reviewKey })).toEqual(stale);
+    const unverified = await review();
+    expect(unverified.totals.unknown + unverified.totals.gap).toBeGreaterThan(0);
+    expect(unverified.totals.changed).toBe(0);
+    writeFileSync(path.join(root, "one", installed), manifest("router", rc));
+
+    openDocument(connection, app, "typescript", script);
+    const opened = await review({ uri: app });
+    changeDocument(connection, app, script.replace(",RouterConfiguration)", ")"), 2);
+    expect(await request({ reviewKey: opened.reviewKey, uri: app, documentVersion: 2 })).toEqual(stale);
+    expect((await review()).totals.changed).toBe(0);
+    await close(app);
+
+    openDocument(connection, js, "javascript", calls);
+    const warm = await review();
+    changeDocument(connection, js, calls.replace("r.load('reports')", "r.load('archive')"), 2);
+    expect(await request({ reviewKey: warm.reviewKey })).toEqual(stale);
+    const dirty = await review({ uri: js, documentVersion: 2, currentFile: true });
+    expect(dirty.rows.some(row => row.status === "unchanged" && row.source?.documentVersion === 2)).toBe(true);
+    await close(js);
+    expect((await review()).rows).toEqual(rows);
+
+    openDocument(connection, settings, "jsonc", config);
+    changeDocument(connection, settings, JSON.stringify({ version: 2, frameworkProfile: target }), 2);
+    const already = await review({ uri: settings, documentVersion: 2 });
+    expect(already.activeProfile).toBe(target);
+    expect(already.coverage).toBe("open");
+    expect(already.manualChecks.join(" ")).toContain("already active");
+    await close(settings);
+    expect((await review()).rows).toEqual(rows);
+    expect(await ordinary()).toEqual(before);
+
+    // Same captured disabled href; only the corrected pin preserves the literal attribute.
+    openDocument(connection, app, "typescript", script);
+    changeDocument(connection, app, script.replace(",RouterConfiguration)",
+      ",RouterConfiguration.customize({useHref:false,basePath:'/app/',useUrlFragmentHash:true}))"), 2);
+    changeDocument(connection, template, '<a href="reports">native</a>\n' + html, 2);
+    const disabled = { documentVersion: 2, kind: "template" as const };
+    const historical = await review(disabled);
+    const corrected = await review({ ...disabled, target: newer });
+    const href = (result: typeof corrected) => result.rows.find(row => row.source?.range?.start.line === 0);
+    expect(href(historical)).toMatchObject({ status: "unchanged", after: { href: "/app/#/reports", destination: null } });
+    expect(href(corrected)).toMatchObject({
+      status: "changed", before: { href: "/app/#/reports" }, after: { href: "reports", destination: null },
+    });
+    expect(corrected.rows.some(row => row.before?.destination?.component === "Archive"
+      && row.after?.destination?.component === "Report")).toBe(true);
+    expect(readFileSync(path.join(root, "one/src/calls.js"), "utf8")).toBe("\uFEFF" + calls);
+    expect(existsSync(path.join(root, "executed.txt"))).toBe(false);
+  } finally {
+    dispose();
+    child.kill("SIGKILL");
+    await waitForExit(child);
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 180_000);

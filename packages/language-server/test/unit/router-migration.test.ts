@@ -1,0 +1,77 @@
+import { rmSync, symlinkSync } from "node:fs";
+import path from "node:path";
+import { expect, test } from "vitest";
+import type { ServerContext } from "../../src/context.js";
+import { handleRouterMigration } from "../../src/handlers/router-migration.js";
+import { SourceDocument } from "../../src/runtime/source-document.js";
+import { WorkspaceDocumentUris } from "../../src/utils/document-uri.js";
+import { createFixture, fileUri } from "../integration/helpers/lsp-harness.js";
+import { createTestOperation } from "./test-request-guard.js";
+
+test("only primary graph evidence authorizes a shared workspace module, never a sibling app or an arbitrary secondary source", async () => {
+  const root = createFixture(Object.fromEntries([
+    "app/entry.ts", "app/route.ts", "common/service.ts", "common/other.ts", "elsewhere/entry.ts", "nested/excluded.ts",
+  ].map(file => [file, "row"])));
+  try {
+    symlinkSync(path.join(root, "nested"), path.join(root, "alias"), process.platform === "win32" ? "junction" : "dir");
+    symlinkSync(path.join(root, "elsewhere"), path.join(root, "common/wrong"), process.platform === "win32" ? "junction" : "dir");
+    const documentUris = new WorkspaceDocumentUris();
+    documentUris.configure(fileUri(root, "."), [fileUri(root, "nested")]);
+    const ctx = { documentUris, ownsDocument: (value: string) => documentUris.ownsDocument(value) } as ServerContext;
+    const project = { projectKey: "app", projectRootDir: path.join(root, "app") };
+    const source = (file: string) => ({ filePath: path.join(root, file), start: 0, end: 3 });
+    const destination = (name: string) => ({ declaration: source(name) });
+    const outcome = {
+      destination: destination("app/route.ts"), saved: destination("common/other.ts"),
+      copied: destination("elsewhere/entry.ts"), reload: destination("alias/excluded.ts"),
+    };
+    const rows = ["app/entry.ts", "common/service.ts", "elsewhere/entry.ts", "alias/excluded.ts", "common/wrong/entry.ts"].map((file, i) => ({
+      id: String(i), kind: "imperative", source: source(file),
+      ownerSource: source("common/service.ts"), registration: source("app/entry.ts"), placementSource: source("app/route.ts"),
+      before: outcome, after: outcome, legacy: outcome,
+    }));
+    const opened: string[] = [];
+    let revision = "same";
+    const operation = createTestOperation({
+      documents: {
+        openDocument: () => ({ version: 1 }),
+        lookupReadableDocument: (uri: string) => {
+          opened.push(uri);
+          return new SourceDocument({ uri, languageId: "typescript", version: null, text: "row" });
+        },
+      },
+      authoredSourceOwnership: (uri: string) => ({
+        value: { owners: uri.includes("/app/") ? [project] : uri.includes("/elsewhere/")
+          ? [{ projectKey: "elsewhere", projectRootDir: path.join(root, "elsewhere") }]
+          : [{ projectKey: "workspace", projectRootDir: root }] },
+      }),
+      nativeProjectConfigurations: () => ({ value: { rows: [] } }),
+      routerMigration: () => ({
+        result: "answered", analysisBasis: { revision }, page: { returnedRows: rows.length },
+        value: { projectKey: project.projectKey, projectRoot: project.projectRootDir,
+          target: "redesign-2595-a46dfd2565", targetRevision: "a46dfd2565", revision: "inventory", rows },
+      }),
+    });
+    const params = { uri: fileUri(root, "app/entry.ts"), documentVersion: 1, target: "redesign-2595-a46dfd2565" } as const;
+    const review = await handleRouterMigration(ctx, params, operation);
+    if (review.status !== "review") throw new Error(review.status);
+    expect(opened.sort()).toEqual(["app/entry.ts", "app/route.ts", "common/service.ts"].map(name => fileUri(root, name)).sort());
+    expect(review.rows[1]?.source).toMatchObject({ workspaceDependency: true, uri: fileUri(root, "common/service.ts") });
+    expect(review.rows[1]?.ownerSource).toEqual(review.rows[1]?.source);
+    expect(review.rows[0]?.ownerSource).toBeNull();
+    expect(review.rows.slice(2).every(row => row.source == null)).toBe(true);
+    expect(review.rows[0]?.placementSource?.uri).toBe(fileUri(root, "app/route.ts"));
+    for (const value of [review.rows[0]?.before, review.rows[0]?.after, review.rows[0]?.legacy]) {
+      expect(value?.destination?.declaration?.uri).toBe(fileUri(root, "app/route.ts"));
+      expect(value?.copied?.declaration).toBeNull();
+      expect(value?.reload?.declaration).toBeNull();
+      expect(value?.saved?.declaration).toBeNull();
+    }
+    expect(JSON.stringify(review)).not.toContain("filePath");
+    revision = "input-only-change";
+    expect(await handleRouterMigration(ctx, { ...params, reviewKey: review.reviewKey }, operation)).toEqual({ status: "stale" });
+    expect(opened).toHaveLength(3);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

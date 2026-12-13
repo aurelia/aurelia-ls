@@ -24,6 +24,8 @@ import {
   type SemanticBuildProfile,
   type SemanticFrameworkProfile,
   type SemanticFrameworkReport,
+  type SemanticRouterMigrationRequest,
+  type SemanticRouterMigrationResult,
   type ManagedSemanticWorkspaceOperationContext,
   type ManagedSemanticWorkspaceOperationReceipt,
   type ManagedSemanticWorkspaceRuntimeReadFacade,
@@ -104,6 +106,7 @@ export interface SemanticRuntimeLspOperation {
   authoredSourceOwnership(uri: DocumentUri): Promise<SemanticRuntimeAnswer<SemanticAuthoredSourceOwnershipResult>>;
   buildProfile(projectKey: string, command: "build" | "serve"): SemanticRuntimeAnswer<SemanticBuildProfile>;
   frameworkReport(projectKey: string, compareTo: SemanticFrameworkProfile | null): SemanticRuntimeAnswer<SemanticFrameworkReport>;
+  routerMigration(request: SemanticRouterMigrationRequest): SemanticRuntimeAnswer<SemanticRouterMigrationResult>;
   nativeProjectConfigurations(sourceUris: readonly DocumentUri[]): Promise<SemanticRuntimeAnswer<SemanticNativeProjectConfigurationsResult>>;
   analysisLimitations(projectKey: string): Promise<SemanticRuntimeAnswer<SemanticAnalysisLimitationsResult>>;
   frameworkCapabilityExplanation(
@@ -964,6 +967,9 @@ export class SemanticRuntimeLspSession {
       }),
       frameworkReport: (projectKey, compareTo) => this.runtimeForOperation(token).frameworkReport({
         projectKey, compareTo, inquiryProfile: "lsp-cursor",
+      }),
+      routerMigration: (request) => this.runtimeForOperation(token).routerMigration({
+        ...request, inquiryProfile: "lsp-cursor",
       }),
       nativeProjectConfigurations: (sourceUris) => this.nativeProjectConfigurations(sourceUris, token),
       analysisLimitations: (projectKey) => this.analysisLimitations(projectKey, token),

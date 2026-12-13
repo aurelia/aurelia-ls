@@ -40,6 +40,7 @@ import type {
   BindingUncertaintyExplanationResponse,
   BuildProfileParams,
   FrameworkReportParams,
+  RouterMigrationParams,
   DocumentUriParams,
   FrameworkCapabilityExplanationParams,
   FrameworkCapabilityExplanationAnswerTransport,
@@ -68,6 +69,7 @@ import type {
 import { createLanguageServerSupportSnapshot } from "../support-snapshot.js";
 import { handleBuildProfile } from "./build-profile.js";
 import { handleFrameworkReport } from "./framework-report.js";
+import { handleRouterMigration } from "./router-migration.js";
 import {
   AppProjectSelection,
   AureliaProtocolRequest,
@@ -1206,6 +1208,9 @@ export function registerCustomHandlers(ctx: ServerContext): void {
   ctx.connection.onRequest(AureliaProtocolRequest.FrameworkReport, (params: FrameworkReportParams, token: CancellationToken) =>
     request(ctx, "frameworkReport", token, params?.uri,
       (guard) => handleFrameworkReport(ctx, params, guard)));
+  ctx.connection.onRequest(AureliaProtocolRequest.RouterMigration, (params: RouterMigrationParams, token: CancellationToken) =>
+    request(ctx, "routerMigration", token, params?.uri,
+      (guard) => handleRouterMigration(ctx, params, guard)));
   ctx.connection.onRequest(AureliaProtocolRequest.SourceOwnership, (params: SourceOwnershipParams, token: CancellationToken) =>
     request(ctx, "sourceOwnership", token, params?.uri,
       (guard) => handleSourceOwnership(ctx, params, guard)));
