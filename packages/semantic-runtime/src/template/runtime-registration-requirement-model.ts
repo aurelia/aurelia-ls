@@ -3,9 +3,11 @@ import type { TemplateCompilerContextFamilyValue } from './template-compiler-con
 import type { TemplateCompilerRuntimeInstructionFamilyValue } from './template-instruction-runtime-value.js';
 import type { TemplateResourceRuntimeAnalysisEmission } from './template-compilation-project-pass.js';
 import type { RuntimeSpreadCompilationHandoffResult } from './runtime-spread-compilation-handoff.js';
+import type { HtmlNamespaceKind } from './html-ir.js';
+import type { RuntimeBindingTargetAccessLookup, RuntimeBindingTargetAccessStrategy } from './runtime-binding.js';
 
 export const SEMANTIC_APP_RUNTIME_REGISTRATION_REQUIREMENTS_VERSION =
-  'semantic-runtime/runtime-registration-requirements/v2' as const;
+  'semantic-runtime/runtime-registration-requirements/v3' as const;
 
 export const enum RuntimeRegistrationRequirementSelectionKind {
   ExactLeaves = 'exact-leaves',
@@ -34,6 +36,7 @@ export const enum RuntimeRegistrationRequirementReasonKind {
   PackageExportUnavailable = 'package-export-unavailable',
   ProgrammaticRuntimeRegistrationUse = 'programmatic-runtime-registration-use',
   ProgrammaticUseOpen = 'programmatic-use-open',
+  NodeObserverDemandOpen = 'node-observer-demand-open',
   /** A retained registry still mutates the attribute parser; template compilation alone does not remove this effect. */
   RetainedAttributePatternRegistration = 'retained-attribute-pattern-registration',
 }
@@ -80,6 +83,28 @@ export type RuntimeRegistrationRequirementSelection =
       readonly reasons: readonly RuntimeRegistrationRequirementReason[];
     };
 
+/** A direct renderer/binding request on the final DOM target, not a count of calls or live observers. */
+export interface RuntimeNodeObserverTarget {
+  readonly compilerWorldProductHandle: ProductHandle;
+  readonly instructionProductHandle: ProductHandle;
+  readonly nodeName: string;
+  readonly namespace: `${HtmlNamespaceKind}`;
+  readonly property: string;
+  readonly lookup: `${RuntimeBindingTargetAccessLookup}`;
+  readonly strategy: `${RuntimeBindingTargetAccessStrategy}`;
+}
+
+/**
+ * Static native target demand under ordinary renderer and service semantics. A complete target list does not
+ * close source receivers, programmatic access or DI identity. Even an app with no static demand can observe
+ * a Node after an item is replaced. An open assessment retains any known targets as partial evidence.
+ */
+export interface RuntimeNodeObserverDemand {
+  readonly state: 'required' | 'open' | 'no-static-demand';
+  readonly targets: readonly RuntimeNodeObserverTarget[];
+  readonly reasons: readonly RuntimeRegistrationRequirementReason[];
+}
+
 /** Detached app-wide registration requirements produced from browser-final compiler families. */
 export class SemanticAppRuntimeRegistrationRequirements {
   readonly schemaVersion = SEMANTIC_APP_RUNTIME_REGISTRATION_REQUIREMENTS_VERSION;
@@ -88,6 +113,7 @@ export class SemanticAppRuntimeRegistrationRequirements {
     readonly resources: RuntimeRegistrationRequirementSelection,
     readonly renderers: RuntimeRegistrationRequirementSelection,
     readonly eventModifier: RuntimeRegistrationRequirementSelection,
+    readonly nodeObserverLocator: RuntimeNodeObserverDemand,
   ) {}
 }
 

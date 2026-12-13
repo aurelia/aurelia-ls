@@ -1579,6 +1579,13 @@ function affectedStyleNamesFromCssText(cssText: string): readonly string[] {
   return [...names];
 }
 
+/** PropertyBindingRenderer installs this observer before bind on a native target. Interpolation does not. */
+export function propertyRendererTargetObserver(instruction: TemplateInstruction): RuntimeBindingTargetAccessStrategy | null {
+  return instruction instanceof PropertyBindingInstruction && instruction.targetProperty === 'class'
+    ? RuntimeBindingTargetAccessStrategy.ClassAttributeAccessor
+    : null;
+}
+
 function renderPropertyRuntimeBinding(input: RuntimeRendererInvocation): RuntimeRendererRenderResult {
   const instruction = input.instruction;
   if (!(instruction instanceof PropertyBindingInstruction)
@@ -1615,9 +1622,7 @@ function renderPropertyRuntimeBinding(input: RuntimeRendererInvocation): Runtime
         : instruction instanceof StylePropertyBindingInstruction
           ? TemplateBindingMode.ToView
           : instruction.bindingMode,
-      instruction.targetProperty === 'class'
-        ? RuntimeBindingTargetAccessStrategy.ClassAttributeAccessor
-        : null,
+      propertyRendererTargetObserver(instruction),
       semanticBindingKindKey,
       instruction instanceof PropertyBindingInstruction ? instruction.command : null,
       effect == null ? [] : [effect.toReference()],

@@ -34,6 +34,92 @@ const routeConfigIdentityRoot = path.join(packageRoot, 'fixtures/pressure/router
 const routeConfigValidationRoot = path.join(packageRoot, 'fixtures/pressure/router-route-config-validation-errors');
 
 describe('runtime registration requirements', () => {
+  test('distinguishes content, controller targets and native access without inferring the source receiver', async () => {
+    const root = path.join(packageRoot, 'fixtures/pressure/aliased-bindable-surfaces');
+    const overlay = new MutableProjectSourceOverlay();
+    overlay.write(path.join(root, 'src/app.html'), [
+      '<p repeat.for="i of items">${i.message}</p>',
+      '<product-card display-label.bind="current.value"></product-card>',
+    ].join('\n'));
+    const simple = await readRequirements(root, overlay, 'no-static-native-demand');
+    // A later current = inputElement can still require NodeObserverLocator; this is not a registration decision.
+    expect(simple.nodeObserverLocator).toEqual({ state: 'no-static-demand', targets: [], reasons: [] });
+
+    overlay.write(path.join(root, 'src/product-card.html'), [
+      '<article class.bind="tone" title.bind="labelText"><h3>${labelText}</h3>',
+      '<progress value.bind="progress" max="100"></progress></article>',
+      '<span class="${tone}"></span>',
+    ].join('\n'));
+    const { nodeObserverLocator } = await readRequirements(root, overlay, 'native-demand');
+    expect(nodeObserverLocator.state).toBe('required');
+    expect(nodeObserverLocator.reasons).toEqual([]);
+    // class.bind gets the renderer override before bind. Interpolation resolves its accessor first.
+    expect(nodeObserverLocator.targets).toMatchObject([
+      { nodeName: 'ARTICLE', namespace: 'html', property: 'title', lookup: 'accessor', strategy: 'data-attribute-accessor' },
+      { nodeName: 'PROGRESS', namespace: 'html', property: 'value', lookup: 'accessor', strategy: 'element-property-accessor' },
+      { nodeName: 'SPAN', namespace: 'html', property: 'class', lookup: 'accessor', strategy: 'class-attribute-accessor' },
+    ]);
+    expect(new Set(nodeObserverLocator.targets.map(target => target.instructionProductHandle)).size).toBe(3);
+    expect(new Set(nodeObserverLocator.targets.map(target => target.compilerWorldProductHandle)).size).toBe(1);
+  });
+
+  test('keeps programmatic access, ref-supplied receivers and configured node locators open', async () => {
+    const overlay = new MutableProjectSourceOverlay();
+    overlay.write(path.join(minimalRoot, 'src/my-app.html'), '<p>Ready</p>');
+    overlay.write(path.join(minimalRoot, 'src/my-app.ts'), [
+      "import { IObserverLocator as Lookup } from '@aurelia/runtime';",
+      "import { resolve } from '@aurelia/kernel';",
+      'export class MyApp {',
+      '  readonly locator = resolve(Lookup);',
+      '  attached() { this.locator.getObserver(document.querySelector("input"), "value").subscribe(this); }',
+      '  handleChange() {}',
+      '}',
+    ].join('\n'));
+    const programmatic = await readRequirements(minimalRoot, overlay, 'programmatic-observer');
+    expect(programmatic.nodeObserverLocator).toMatchObject({ state: 'open', targets: [] });
+    expect(programmatic.nodeObserverLocator.reasons.some(reason =>
+      reason.reasonKind === RuntimeRegistrationRequirementReasonKind.ProgrammaticRuntimeRegistrationUse
+      && reason.stableKeys.includes('IObserverLocator'))).toBe(true);
+    expect(programmatic.renderers.selectionKind).toBe(RuntimeRegistrationRequirementSelectionKind.ExactLeaves);
+
+    const ref = new MutableProjectSourceOverlay();
+    ref.write(path.join(minimalRoot, 'src/my-app.html'), '<input ref="box"><p>${box.value}</p>');
+    const fromRef = await readRequirements(minimalRoot, ref, 'ref-observer');
+    expect(fromRef.nodeObserverLocator).toMatchObject({ state: 'open', targets: [] });
+    expect(fromRef.nodeObserverLocator.reasons.some(reason => reason.stableKeys.includes('ref-binding'))).toBe(true);
+
+    const configured = await readRequirements(path.join(packageRoot, 'fixtures/pressure/node-observer-config-errors'),
+      null, 'configured-observer');
+    expect(configured.nodeObserverLocator.state).toBe('open');
+    expect(configured.nodeObserverLocator.reasons.some(reason =>
+      reason.stableKeys.includes('service-configuration'))).toBe(true);
+  });
+
+  test('retains the service for named controls, identity-sensitive behaviors and independent providers', async () => {
+    const overlay = new MutableProjectSourceOverlay();
+    overlay.write(path.join(minimalRoot, 'src/my-app.html'), [
+      '<form class.bind="message"><input name="nodeType"></form>',
+      '<p>${message & updateTrigger:"input"}</p>',
+    ].join('\n'));
+    const indirect = await readRequirements(minimalRoot, overlay, 'indirect-native');
+    expect(indirect.nodeObserverLocator).toMatchObject({ state: 'open', targets: [] });
+    expect(indirect.nodeObserverLocator.reasons.flatMap(reason => reason.stableKeys))
+      .toEqual(expect.arrayContaining(['target-identity', 'UpdateTriggerBindingBehavior']));
+
+    overlay.write(path.join(minimalRoot, 'src/my-app.html'), '<p>Static</p>');
+    overlay.write(path.join(minimalRoot, 'src/main.ts'), [
+      "import { Aurelia, DefaultComponents, StandardConfiguration } from '@aurelia/runtime-html';",
+      "import * as services from '@aurelia/runtime';",
+      "import { MyApp } from './my-app';",
+      'export const tokens = services;',
+      'new Aurelia().register(DefaultComponents, StandardConfiguration).app({ component: MyApp, host: document.body }).start();',
+    ].join('\n'));
+    const parallel = await readRequirements(minimalRoot, overlay, 'parallel-providers');
+    expect(parallel.nodeObserverLocator.state).toBe('open');
+    expect(parallel.nodeObserverLocator.reasons.some(reason => reason.summary.includes('DefaultComponents'))).toBe(true);
+    expect(parallel.nodeObserverLocator.reasons.some(reason => reason.stableKeys.includes('namespace-escape'))).toBe(true);
+  });
+
   test('spends imported framework intrinsic identity before a broad local declaration', async () => {
     const runtime = await createSemanticRuntime({
       workspaceRoot: helloWorldRoot,
@@ -216,6 +302,11 @@ describe('runtime registration requirements', () => {
       expect(exact.renderers.leaves.find((leaf) => leaf.exportName === 'SetAttributeRenderer')?.staticUseCount)
         .toBe(2);
       expect(exact.eventModifier.leaves).toEqual([]);
+      expect(exact.nodeObserverLocator.state).toBe('open');
+      expect(exact.nodeObserverLocator.targets).toEqual(expect.arrayContaining([
+        expect.objectContaining({ nodeName: 'SELECT', property: 'value', lookup: 'observer', strategy: 'select-value-observer' }),
+        expect.objectContaining({ nodeName: 'INPUT', property: 'checked', lookup: 'observer', strategy: 'checked-observer' }),
+      ]));
 
       const resource = app.emission.templates.resources.find((candidate) =>
         candidate.compilation.definition.name === 'state-backed-form'
@@ -347,6 +438,7 @@ describe('runtime registration requirements', () => {
 
     const requirements = await readRequirements(minimalRoot, overlay, 'custom-renderer');
 
+    expect(requirements.nodeObserverLocator.state).toBe('open');
     expect(requirements.renderers.selectionKind)
       .toBe(RuntimeRegistrationRequirementSelectionKind.ConservativeGroup);
     expect(requirements.renderers.reasons.map((reason) => reason.reasonKind)).toContain(

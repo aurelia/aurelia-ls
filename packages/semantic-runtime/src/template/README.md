@@ -1718,6 +1718,15 @@ Browser-final instructions are regenerated products, so the older runtime-render
 treated as their identity authority. Each group falls back independently when provider attribution, relevant
 registration pressure, custom renderer precedence, dynamic template compilation, package export visibility, or ABI
 coverage remains open. Plugin configurations remain whole; they are not decomposed by this runtime-html projection.
+
+`nodeObserverLocator` describes **static native target demand**, not permission to remove a service. It uses the
+same final renderer visits and the ordinary mode and observer selectors. A nested bindable targets the controller
+view model; a text hole uses ContentBinding. A native class property binding gets its renderer override before
+bind, while class interpolation asks for an accessor before replacing it. An open assessment keeps known requests
+but does not close the list (for example, transfers, hook effects, configuration or programmatic uses). Even
+`no-static-demand` says nothing about a DOM node supplied tomorrow as a source receiver, getter effects, external
+callers, or mutable providers. Ordinary applications still need the registration and its alias.
+
 Optional compiler-package rewriting has an additional, separate registration boundary. The existing closure-pressure
 owner joins retained actual DI operations to configured syntax catalogs, excluding only exact replaced configuration
 operations. A retained attribute-pattern registration still needs the real parser even when all templates are compiled.

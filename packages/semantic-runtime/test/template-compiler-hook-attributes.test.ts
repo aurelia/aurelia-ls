@@ -114,6 +114,10 @@ export class MyApp {}
       return row.value;
     };
     const generated = compiled('generated-view');
+    expect(batch.runtimeRegistrationRequirements.nodeObserverLocator.state).toBe('open');
+    // The host's value.bind was rewritten; its old physical expression cannot back the new read.
+    expect(generated.definitions.flatMap(d => d.rows.flat().flatMap(i => i.scopeReads ?? []))
+      .some(read => read.scope.name === 'hostValue')).toBe(false);
     const values = JSON.stringify(generated.definitions.flatMap((definition) => definition.rows));
     for (const name of ['hostValue', 'activate', 'title', 'highlight', 'color', 'visible', 'items', 'newValue']) {
       expect(values, name).toContain(name);

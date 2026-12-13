@@ -1,6 +1,7 @@
 /** Detached build-consumer contract; ordinary semantic-runtime imports do not load the HTML parser. */
 export type { RuntimeExpressionAstValue } from '../expression/runtime-ast-value.js';
 export type { TemplateCompilerCompiledHandoffScopeRead } from './compiled-binding-scope-read.js';
+export type { RuntimeNodeObserverDemand, RuntimeNodeObserverTarget } from './runtime-registration-requirement-model.js';
 
 /** Explicit browser oracle helpers retained for standards-parity assurance. */
 export { browserTemplateStructure } from './browser-template-draft.js';

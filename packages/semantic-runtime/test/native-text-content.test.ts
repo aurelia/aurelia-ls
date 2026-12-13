@@ -52,12 +52,13 @@ async function compile(source: string, target: TemplateCompilerTarget) {
         index: binding.expressionChainIndex,
         source: describeAddress(runtime.workspace.store, binding.sourceAddressHandle),
       }));
-    const handoff = materializeSemanticAppTemplateCompilerHandoffs({ app, templateSourcePaths: [file] })
-      .resources.find(row => row.resourceName === 'my-app')!;
+    const batch = materializeSemanticAppTemplateCompilerHandoffs({ app, templateSourcePaths: [file] });
+    const handoff = batch.resources.find(row => row.resourceName === 'my-app')!;
     expect(handoff.state, handoff.reasons.map(reason => reason.summary).join('\n'))
       .toBe(TemplateCompilerCompiledHandoffState.Exact);
     expect(handoff.value?.compilerTarget).toBe(target);
-    return { interpolations, content, definitions: handoff.value!.definitions };
+    return { interpolations, content, definitions: handoff.value!.definitions,
+      targets: batch.runtimeRegistrationRequirements.nodeObserverLocator.targets };
   } finally {
     runtime.retireWorkspaceIncarnation();
   }
@@ -85,7 +86,7 @@ describe('native textarea and title content', () => {
   });
 
   test('preview targets the element after its own attributes but binds each decoded expression independently', async () => {
-    const { definitions, interpolations, content } = await compile(markup, 'post-rc2-preview');
+    const { definitions, interpolations, content, targets } = await compile(markup, 'post-rc2-preview');
     const { rows, tree } = definitions[0]!;
     expect(rows.map(row => row.map(item => item.value.type))).toEqual([[12, 11], [11], [30], [30], [11]]);
     expect(rows[0]![1]!.value).toMatchObject({
@@ -95,6 +96,8 @@ describe('native textarea and title content', () => {
     expect(rows[1]![0]!.value).toMatchObject({ to: 'textContent', isTextContent: true });
     expect(rows.at(-1)![0]!.value).toMatchObject({ to: 'textContent' });
     expect(rows.at(-1)![0]!.value).not.toHaveProperty('isTextContent');
+    expect(targets.map(t => [t.nodeName, t.property])).toEqual([['TEXTAREA', 'aria-label'], ['DIV', 'textContent']]);
+    expect(rows[0]![1]!.scopeReads).toBeUndefined();
     expect(interpolations.map(instruction => instruction.isTextContent)).toEqual([true, true, undefined]);
     const area = content.filter(binding => binding.instruction === interpolations[0]!.productHandle);
     expect(area.map(binding => binding.index)).toEqual([0, 1]);

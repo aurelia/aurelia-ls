@@ -1431,7 +1431,7 @@ export function bindRuntimeBinding(
   return RuntimeBindingBindContribution.none();
 }
 
-function targetAccessLookupForBindingMode(
+export function targetAccessLookupForBindingMode(
   bindingMode: TemplateBindingMode,
 ): RuntimeBindingTargetAccessLookup {
   switch (bindingMode) {

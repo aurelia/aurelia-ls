@@ -13,6 +13,8 @@ import { ExpressionParseResultKind } from '../expression/parse-result-algebra.js
 import { parseI18nTranslationKeyInterpolation } from '../i18n/key-evaluation-result.js';
 import type { ProductHandle, IdentityHandle } from '../kernel/handles.js';
 import type { ProductDetailReadView } from '../kernel/product-details.js';
+import type { KernelStore } from '../kernel/store.js';
+import type { CheckerTypeProjector } from '../type-system/checker-projector.js';
 import { KernelVocabulary } from '../kernel/vocabulary.js';
 import { OpenSeamReasonKind } from '../kernel/open-seam.js';
 import type { RegistrationAdmissionProduct } from '../registration/registration-admission.js';
@@ -58,6 +60,8 @@ import {
 } from './runtime-registration-closure-pressure.js';
 import { RuntimeSpreadCompilationHandoffState } from './runtime-spread-compilation-handoff.js';
 import { RuntimeCompositionCompilerDemand } from './runtime-composition-compiler-demand.js';
+import { nodeObserverDemandForFamily } from './runtime-node-observer-demand.js';
+import type { TemplateCompilerContextFamilyValueRow } from './template-compiler-context-family-value.js';
 import type { TemplateInstruction } from './instruction-ir.js';
 import { expressionProductHandlesForInstruction, HydrateElementInstruction, TemplateInstructionKind } from './instruction-ir.js';
 import {
@@ -67,6 +71,7 @@ import {
   RuntimeRegistrationRequirementSelectionKind,
   runtimeRegistrationRequirementReason as reason,
   SemanticAppRuntimeRegistrationRequirements,
+  type RuntimeNodeObserverTarget,
   type RuntimeRegistrationRequirementCompilerInput,
   type RuntimeRegistrationRequirementGroupReference,
   type RuntimeRegistrationRequirementLeaf,
@@ -129,6 +134,7 @@ const eventModifierConservativeGroup: RuntimeRegistrationRequirementGroupReferen
 export function projectSemanticAppRuntimeRegistrationRequirements(
   appEmission: AureliaAppWorldProjectEmission,
   compilerInputs: readonly RuntimeRegistrationRequirementCompilerInput[],
+  store: KernelStore,
   cohortReasons: readonly RuntimeRegistrationRequirementReason[] = [],
 ): SemanticAppRuntimeRegistrationRequirements {
   const resourceReasons: RuntimeRegistrationRequirementReason[] = [];
@@ -162,7 +168,11 @@ export function projectSemanticAppRuntimeRegistrationRequirements(
   eventReasons.push(...closurePressure.eventModifier);
 
   const resourceUses = collectRuntimeHtmlResourceUses(appEmission, compilerInputs, resourceReasons, rendererReasons, eventReasons);
-  const rendererProjection = collectRendererUses(compilerInputs, rendererReasons);
+  const observerReasons = [...closurePressure.nodeObserverLocator];
+  const targets: RuntimeNodeObserverTarget[] = [];
+  const rendererProjection = collectRendererUses(
+    compilerInputs, rendererReasons, store, appEmission.templates.expressionWorld.projector, targets, observerReasons,
+  );
   const providerAttribution = new ProviderAttributionIndex(appEmission, compilerInputs);
   const resourceSelection = resourceReasons.length === 0
     ? exactResourceSelection(appEmission, providerAttribution, resourceUses, resourceReasons)
@@ -174,6 +184,26 @@ export function projectSemanticAppRuntimeRegistrationRequirements(
     ? exactEventModifierSelection(providerAttribution, compilerInputs, rendererProjection.eventModifierUseCount, eventReasons)
     : null;
 
+  const worlds = compilerInputs.map(input => input.resource.compilation.compilerWorld.world.productHandle);
+  if (!worlds.length) {
+    observerReasons.push(reason(RuntimeRegistrationRequirementReasonKind.CompilerCohortIncomplete,
+      'There is no compiled cohort for native observation demand.', []));
+  } else if (providerAttribution.uniqueCapabilityProviders(
+    worlds, FrameworkRegistrationCapability.RuntimeHtmlCompilerServices, 'rendering',
+  ).length !== 1) {
+    observerReasons.push(reason(RuntimeRegistrationRequirementReasonKind.ProviderAttributionAmbiguous,
+      'Rendering does not have one root provider of the standard observation services.', worlds));
+  }
+  // updateTrigger checks the concrete service before checking the binding or its mode. Its selection
+  // matters even when the binding is not a property binding and no native target was reached.
+  for (const leaf of resourceSelection?.leaves ?? []) {
+    if (leaf.exportName === 'UpdateTriggerBindingBehavior') {
+      observerReasons.push(reason(RuntimeRegistrationRequirementReasonKind.NodeObserverDemandOpen,
+        'UpdateTriggerBindingBehavior requires the concrete NodeObserverLocator.',
+        [leaf.moduleSpecifier, leaf.exportName, leaf.providerAdmissionProductHandle ?? '(unknown)']));
+    }
+  }
+  observerReasons.push(...resourceReasons, ...rendererReasons);
   return new SemanticAppRuntimeRegistrationRequirements(
     resourceSelection ?? conservativeSelection(
       RuntimeRegistrationRequirementGroupKind.RuntimeHtmlDefaultResources,
@@ -190,6 +220,11 @@ export function projectSemanticAppRuntimeRegistrationRequirements(
       eventModifierConservativeGroup,
       eventReasons,
     ),
+    {
+      state: observerReasons.length ? 'open' : targets.length ? 'required' : 'no-static-demand',
+      targets,
+      reasons: dedupeReasons(observerReasons),
+    },
   );
 }
 
@@ -497,6 +532,10 @@ function runtimeSpreadRegistrationPressure(
 function collectRendererUses(
   inputs: readonly RuntimeRegistrationRequirementCompilerInput[],
   rendererReasons: RuntimeRegistrationRequirementReason[],
+  store: KernelStore,
+  projector: CheckerTypeProjector,
+  targets: RuntimeNodeObserverTarget[],
+  observerReasons: RuntimeRegistrationRequirementReason[],
 ): { readonly uses: readonly RuntimeRendererUse[]; readonly eventModifierUseCount: number } {
   const uses = new Map<string, RuntimeRendererUse>();
   let eventModifierUseCount = 0;
@@ -527,7 +566,8 @@ function collectRendererUses(
     const compilerOnlyCompositionInstructions = new Set(
       input.resource.runtimeAnalysis.runtimeComposition.spreads.instructions.map((instruction) => instruction.productHandle),
     );
-    const visit = (value: TemplateCompilerRuntimeInstructionValue): void => {
+    const observe = nodeObserverDemandForFamily(store, projector, input, targets, observerReasons);
+    const visit = (value: TemplateCompilerRuntimeInstructionValue, receiver: TemplateCompilerContextFamilyValueRow | 'controller' | null): void => {
       const instruction = instructionByValue.get(value) ?? null;
       if (instruction == null) {
         rendererReasons.push(reason(
@@ -537,9 +577,10 @@ function collectRendererUses(
         ));
         return;
       }
+      observe(instruction, value, receiver);
       // SpreadBinding consumes the type-51 wrapper itself and dispatches only its inner instruction through IRenderer.
       if (value.type === TemplateCompilerFrameworkInstructionType.SpreadElementProp) {
-        visit(value.instruction);
+        visit(value.instruction, null);
         return;
       }
       if (value.type === TemplateCompilerFrameworkInstructionType.ListenerBinding && value.modifier != null) {
@@ -588,13 +629,13 @@ function collectRendererUses(
           staticUseCount: (existing?.staticUseCount ?? 0) + 1,
         });
       }
-      nestedRuntimeInstructionValues(value).forEach(visit);
+      nestedRuntimeInstructionValues(value).forEach(prop => visit(prop, 'controller'));
     };
     for (const context of instructions.contexts) {
-      context.rows.flat().forEach(visit);
-      context.surrogates.forEach(visit);
+      context.rows.forEach((row, index) => row.forEach(value => visit(value, context.context.rows[index]!)));
+      context.surrogates.forEach(value => visit(value, null));
     }
-    exactSpreadClosures.forEach((closure) => closure.roots.forEach(visit));
+    exactSpreadClosures.forEach((closure) => closure.roots.forEach(value => visit(value, null)));
   }
   return { uses: [...uses.values()], eventModifierUseCount };
 }
@@ -970,10 +1011,11 @@ class ProviderAttributionIndex {
   uniqueCapabilityProviders(
     worldProductHandles: readonly ProductHandle[],
     capability: FrameworkRegistrationCapability,
+    scope: 'compiler' | 'rendering' = 'compiler',
   ): readonly ProviderIdentity[] {
     const providers = new Map<ProductHandle, ProviderIdentity>();
     for (const worldProductHandle of new Set(worldProductHandles)) {
-      const candidates = this.operations(worldProductHandle).filter((operation) => {
+      const candidates = this.operations(worldProductHandle, scope).filter((operation) => {
         const kind = frameworkRegistrationKindForOperation(operation);
         return kind != null && frameworkRegistrationCapabilitiesForKind(kind).includes(capability);
       });

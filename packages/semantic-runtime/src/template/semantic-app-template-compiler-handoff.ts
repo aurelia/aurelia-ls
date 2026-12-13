@@ -279,6 +279,7 @@ export function materializeSemanticAppTemplateCompilerHandoffs(
     const requirements = projectSemanticAppRuntimeRegistrationRequirements(
       emission,
       materialized.flatMap((entry) => entry.requirementInputs),
+      store,
       selectedResources.length === candidates.length
         ? []
         : [{

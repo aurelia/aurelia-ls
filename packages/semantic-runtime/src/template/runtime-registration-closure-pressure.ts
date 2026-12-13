@@ -39,6 +39,7 @@ import {
 import {
   FrameworkRegistrationCapability,
 } from '../registration/framework-registration-manifest.js';
+import { FrameworkRegistrationKind } from '../registration/registration-reference.js';
 import { readResourceKindFromRuntimeTypeName } from '../resources/resource-kind.js';
 import type {
   RouteConfigModel,
@@ -71,7 +72,14 @@ export interface RuntimeRegistrationClosurePressure {
   readonly resources: readonly RuntimeRegistrationRequirementReason[];
   readonly renderers: readonly RuntimeRegistrationRequirementReason[];
   readonly eventModifier: readonly RuntimeRegistrationRequirementReason[];
+  readonly nodeObserverLocator: readonly RuntimeRegistrationRequirementReason[];
 }
+
+const observerApiNames = new Set([
+  'IObserverLocator', 'ObserverLocator', 'INodeObserverLocator', 'NodeObserverLocator',
+  'IObservation', 'Observation', 'ISVGAnalyzer',
+]);
+const observerApiModules = new Set(['aurelia', '@aurelia/runtime', '@aurelia/runtime-html']);
 
 /**
  * Compiler-service registration effects left after exact configuration occurrences are replaced.
@@ -168,8 +176,9 @@ export function collectRuntimeRegistrationClosurePressure(
   const resources = [...templateUniverseReasons, ...programmatic.resources];
   const renderers = [...templateUniverseReasons, ...programmatic.renderers];
   const eventModifier = [...templateUniverseReasons, ...programmatic.eventModifier];
-  collectRegistrationPressure(emission, inputs, resources, renderers, eventModifier);
-  return { resources, renderers, eventModifier };
+  const nodeObserverLocator = [...programmatic.nodeObserverLocator];
+  collectRegistrationPressure(emission, inputs, resources, renderers, eventModifier, nodeObserverLocator);
+  return { resources, renderers, eventModifier, nodeObserverLocator };
 }
 
 function collectRegistrationPressure(
@@ -178,6 +187,7 @@ function collectRegistrationPressure(
   resourceReasons: RuntimeRegistrationRequirementReason[],
   rendererReasons: RuntimeRegistrationRequirementReason[],
   eventReasons: RuntimeRegistrationRequirementReason[],
+  observerReasons: RuntimeRegistrationRequirementReason[],
 ): void {
   const relevantContainers = relevantContainerIdentityHandles(emission, inputs);
   for (const fact of registrationOpenPressureFacts(
@@ -197,6 +207,9 @@ function collectRegistrationPressure(
     // Known framework-group operations already have exact catalog selection products. Their internal registry-body
     // opacity must not re-open those catalog effects; only genuinely unclassified operations can hide new members.
     if (registrationOpenSeamCanHideResource(operation)) resourceReasons.push(openReason);
+    if (frameworkRegistrationKindForOperationOrNull(operation) == null && registrationOpenSeamCanHideFrameworkCapability(
+      operation, FrameworkRegistrationCapability.RuntimeHtmlCompilerServices,
+    )) observerReasons.push(openReason);
     if (
       frameworkRegistrationKindForOperationOrNull(operation) == null
       && registrationOpenSeamCanHideFrameworkCapability(
@@ -215,7 +228,21 @@ function collectRegistrationPressure(
   for (const operation of emission.appWorld.diWorld.registrationOperations) {
     const containerIdentity = operation.container.identityHandle;
     if (containerIdentity == null || !relevantContainers.has(containerIdentity)) continue;
-    if (frameworkRegistrationKindForOperation(operation) != null) continue;
+    const kind = frameworkRegistrationKindForOperation(operation);
+    if (kind === FrameworkRegistrationKind.RuntimeHtmlDefaultComponents) {
+      observerReasons.push(reason(RuntimeRegistrationRequirementReasonKind.NodeObserverDemandOpen,
+        'DefaultComponents independently registers NodeObserverLocator and its interface alias.',
+        [operation.productHandle, operation.admission.productHandle]));
+    }
+    if (kind != null) continue;
+    const key = registrationKeyLocalName(operation.admission);
+    if (key != null && observerApiNames.has(key)) {
+      observerReasons.push(reason(
+        RuntimeRegistrationRequirementReasonKind.NodeObserverDemandOpen,
+        'An application registration can replace an observation service.',
+        [operation.productHandle, operation.admission.productHandle, key],
+      ));
+    }
     if (registrationKeyLocalName(operation.admission) === 'IRenderer') {
       rendererReasons.push(reason(
         RuntimeRegistrationRequirementReasonKind.CustomRendererRegistration,
@@ -321,6 +348,7 @@ function programmaticUsePressure(emission: AureliaAppWorldProjectEmission): Runt
   const resourceReasons: RuntimeRegistrationRequirementReason[] = [];
   const rendererReasons: RuntimeRegistrationRequirementReason[] = [];
   const eventReasons: RuntimeRegistrationRequirementReason[] = [];
+  const observerReasons: RuntimeRegistrationRequirementReason[] = [];
   const rendererApiNames = new Set(['IRenderer', 'Rendering', 'IRendering', 'renderer']);
   const compilerApiNames = new Set([
     'IExpressionParser',
@@ -392,6 +420,7 @@ function programmaticUsePressure(emission: AureliaAppWorldProjectEmission): Runt
     'Aurelia',
     'resolve',
     ...rendererApiNames,
+    ...observerApiNames,
     ...compilerApiNames,
     ...eventApiNames,
     ...bindingConstructorNames,
@@ -403,6 +432,7 @@ function programmaticUsePressure(emission: AureliaAppWorldProjectEmission): Runt
     frameworkApiNames,
     [
       'aurelia',
+      '@aurelia/runtime',
       '@aurelia/runtime-html',
       '@aurelia/template-compiler',
       '@aurelia/expression-parser',
@@ -410,6 +440,7 @@ function programmaticUsePressure(emission: AureliaAppWorldProjectEmission): Runt
     ],
     [
       '/packages/aurelia/',
+      '/packages/runtime/',
       '/packages/runtime-html/',
       '/packages/template-compiler/',
       '/packages/expression-parser/',
@@ -584,6 +615,7 @@ function programmaticUsePressure(emission: AureliaAppWorldProjectEmission): Runt
   for (const sourceFile of sourceFiles.values()) {
     const imports = new Map<string, string>();
     const namespaces = new Set<string>();
+    const observerNamespaces = new Set<string>();
     const runtimeCompilerImports = new Map<string, RuntimeCompilerPackageValue>();
     const runtimeCompilerNamespaces = new Map<string, RuntimeCompilerNamespaceBinding>();
     const runtimeCompilerReexports: RuntimeCompilerPackageValue[] = [];
@@ -595,6 +627,13 @@ function programmaticUsePressure(emission: AureliaAppWorldProjectEmission): Runt
         && ts.isStringLiteralLike(statement.moduleSpecifier)
       ) {
         const packageKind = runtimeCompilerPackageKindForModuleSpecifier(statement.moduleSpecifier.text);
+        if (observerApiModules.has(statement.moduleSpecifier.text) && !statement.isTypeOnly) {
+          const clause = statement.exportClause;
+          if (clause == null || ts.isNamespaceExport(clause) || clause.elements.some(element =>
+            !element.isTypeOnly && observerApiNames.has(element.propertyName?.text ?? element.name.text))) {
+            observerReasons.push(programmaticReason(sourceFile.fileName, statement.moduleSpecifier.text, 'observer-reexport'));
+          }
+        }
         if (packageKind == null || statement.isTypeOnly) continue;
         if (statement.exportClause == null || ts.isNamespaceExport(statement.exportClause)) {
           runtimeCompilerOpenReexports.push(packageKind);
@@ -632,6 +671,7 @@ function programmaticUsePressure(emission: AureliaAppWorldProjectEmission): Runt
       if (bindings == null) continue;
       if (ts.isNamespaceImport(bindings)) {
         namespaces.add(bindings.name.text);
+        if (observerApiModules.has(statement.moduleSpecifier.text)) observerNamespaces.add(bindings.name.text);
         if (runtimeCompilerPackageKind != null || statement.moduleSpecifier.text === 'aurelia') {
           runtimeCompilerNamespaces.set(bindings.name.text, {
             packageKind: runtimeCompilerPackageKind,
@@ -730,6 +770,9 @@ function programmaticUsePressure(emission: AureliaAppWorldProjectEmission): Runt
           ?? (imports.has(node.text) && identifierRefersToImportBinding(typeSystem, node)
             ? imports.get(node.text) ?? null
             : null);
+        if (exportName != null && observerApiNames.has(exportName)) {
+          observerReasons.push(programmaticReason(sourceFile.fileName, exportName, 'value-use'));
+        }
         if (exportName != null && rendererApiNames.has(exportName)) {
           rendererReasons.push(programmaticReason(sourceFile.fileName, exportName, 'value-use'));
         }
@@ -750,6 +793,10 @@ function programmaticUsePressure(emission: AureliaAppWorldProjectEmission): Runt
           );
         }
         const namespace = runtimeCompilerNamespaces.get(node.text);
+        if (observerNamespaces.has(node.text) && identifierRefersToImportBinding(typeSystem, node)
+          && !isStaticOrComputedNamespaceReceiver(node)) {
+          observerReasons.push(programmaticReason(sourceFile.fileName, node.text, 'namespace-escape'));
+        }
         if (
           namespace?.canExposeRuntimeCompilerPackages === true
           && identifierRefersToImportBinding(typeSystem, node)
@@ -777,6 +824,9 @@ function programmaticUsePressure(emission: AureliaAppWorldProjectEmission): Runt
           admitRuntimeCompilerPackageValue(runtimeCompilerValue);
         }
         const exportName = frameworkApiValue(node.name)?.exportName ?? node.name.text;
+        if (observerApiNames.has(exportName)) {
+          observerReasons.push(programmaticReason(sourceFile.fileName, exportName, 'namespace-value-use'));
+        }
         if (rendererApiNames.has(exportName)) {
           rendererReasons.push(programmaticReason(sourceFile.fileName, exportName, 'namespace-value-use'));
         }
@@ -799,6 +849,13 @@ function programmaticUsePressure(emission: AureliaAppWorldProjectEmission): Runt
         && !isTypePosition(node)
       ) {
         const namespace = runtimeCompilerNamespaces.get(node.expression.text);
+        if (observerNamespaces.has(node.expression.text) && identifierRefersToImportBinding(typeSystem, node.expression)) {
+          const key = typeSystem.readProgramTypeAtLocation(node.argumentExpression);
+          if (!key?.isStringLiteral() || observerApiNames.has(key.value)) {
+            observerReasons.push(programmaticReason(sourceFile.fileName, key?.isStringLiteral() ? key.value : '*',
+              'namespace-computed-access'));
+          }
+        }
         if (
           namespace?.canExposeRuntimeCompilerPackages === true
           && identifierRefersToImportBinding(typeSystem, node.expression)
@@ -826,6 +883,9 @@ function programmaticUsePressure(emission: AureliaAppWorldProjectEmission): Runt
         && ts.isStringLiteralLike(node.arguments[0])
       ) {
         const packageKind = runtimeCompilerPackageKindForModuleSpecifier(node.arguments[0].text);
+        if (observerApiModules.has(node.arguments[0].text)) {
+          observerReasons.push(programmaticReason(sourceFile.fileName, node.arguments[0].text, 'dynamic-import'));
+        }
         if (packageKind != null) {
           addRuntimeCompilerNamespacePressure(
             sourceFile.fileName,
@@ -913,6 +973,7 @@ function programmaticUsePressure(emission: AureliaAppWorldProjectEmission): Runt
     resources: dedupeReasons(resourceReasons),
     renderers: dedupeReasons(rendererReasons),
     eventModifier: dedupeReasons(eventReasons),
+    nodeObserverLocator: dedupeReasons(observerReasons),
   };
 }
 
@@ -970,6 +1031,7 @@ function runtimeCompilerPackageKindForModuleSpecifier(
 
 function isRuntimeRegistrationApiModule(moduleSpecifier: string): boolean {
   return moduleSpecifier === 'aurelia'
+    || moduleSpecifier === '@aurelia/runtime'
     || moduleSpecifier === '@aurelia/runtime-html'
     || moduleSpecifier === '@aurelia/kernel'
     || moduleSpecifier === '@aurelia/template-compiler'
