@@ -143,5 +143,18 @@ public rows and bounded page/section payloads. Search omits permanently
 excluded docs surfaces such as `router-direct/`; explicit fetches for excluded
 paths remain possible for provenance and return caution text.
 
+Pass a search hit's `documentPath` and `sectionAnchor` unchanged to
+`fetchAureliaDocs`. Selectors are local to the docs snapshot. For a repeated
+heading (for example **Steps** in several recipes) or text with no slug, a line
+suffix identifies the section; the public link points to the document rather
+than an invented web fragment. An old ambiguous bare slug still returns the
+first occurrence with a caution.
+
+`page.totalRows` counts all matches, also when `page.size` is zero. Treat
+`nextCursor` as opaque and replay it with the same query, document path prefix
+and corpus. The page size can change. Restart without a cursor if the scope
+changes. In-range legacy `after:N` offsets are accepted for compatibility but
+cannot establish that scope.
+
 MCP tools consume this package through a thin adapter and should keep transport
 concerns out of the pattern contract.

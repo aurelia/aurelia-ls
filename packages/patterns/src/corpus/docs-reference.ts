@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type {
   CodeFence,
   DocsCorpus,
@@ -32,6 +33,7 @@ export interface AureliaDocsCorpusSummary {
 export interface AureliaDocsPage {
   readonly size: number;
   readonly returnedRows: number;
+  readonly totalRows: number;
   readonly cursor?: string;
   readonly nextCursor?: string;
 }
@@ -93,7 +95,7 @@ interface DocsSearchEntry {
   readonly document: MarkdownDocument;
   readonly section: MarkdownSection;
   readonly title: string;
-  readonly sectionAnchor?: string;
+  readonly sectionAnchor: string;
   readonly text: string;
   readonly codeText: string;
   readonly signalNames: readonly string[];
@@ -127,7 +129,10 @@ export function searchAureliaDocs(
       left.entry.document.relativePath.localeCompare(right.entry.document.relativePath) ||
       left.entry.section.startLine - right.entry.section.startLine
     ));
-  const startIndex = cursorToStartIndex(page.cursor);
+  // Bind continuations to the query and ordered results, not a local install
+  // directory or process. A replay can change the page size.
+  const cursor = searchCursor(corpus, query, documentPathPrefix, entries);
+  const startIndex = cursorToStartIndex(page.cursor, entries.length, cursor);
   const pageItems = entries.slice(startIndex, startIndex + page.size);
   const nextIndex = startIndex + pageItems.length;
 
@@ -140,15 +145,16 @@ export function searchAureliaDocs(
     page: {
       size: page.size,
       returnedRows: pageItems.length,
+      totalRows: entries.length,
       ...(page.cursor !== undefined ? { cursor: page.cursor } : {}),
-      ...(page.size > 0 && nextIndex < entries.length ? { nextCursor: `after:${nextIndex - 1}` } : {})
+      ...(page.size > 0 && nextIndex < entries.length ? { nextCursor: cursor(nextIndex) } : {})
     },
     items: pageItems.map(({ entry, score }) => ({
       documentPath: entry.document.relativePath,
       title: entry.title,
       ...(entry.section.heading !== undefined ? { heading: entry.section.heading } : {}),
       headingPath: entry.section.headingPath,
-      ...(entry.sectionAnchor !== undefined ? { sectionAnchor: entry.sectionAnchor } : {}),
+      sectionAnchor: entry.sectionAnchor,
       officialUrl: officialAureliaDocsUrl(entry.document.relativePath, entry.sectionAnchor),
       snippet: makeSnippet(entry.text.length > 0 ? entry.text : entry.codeText, tokens),
       score
@@ -167,10 +173,21 @@ export function fetchAureliaDocs(
 
   const maxChars = normalizeMaxChars(input.maxChars);
   const requestedAnchor = input.sectionAnchor?.trim();
-  const availableSections = document.sections.map((section) => sectionSummary(document.relativePath, section));
-  const selectedSections = requestedAnchor == null || requestedAnchor.length === 0
-    ? document.sections
-    : sectionsForAnchor(document, requestedAnchor);
+  const sections = addressSections(document);
+  const availableSections = sections.map(({ section, anchor }) => sectionSummary(document.relativePath, section, anchor));
+  const cautions = cautionsForDocument(document.relativePath);
+  let selectedSections = sections;
+  if (requestedAnchor) {
+    selectedSections = sections.filter(row => row.anchor === requestedAnchor);
+    if (selectedSections.length === 0) {
+      // Older search results used the bare slug for every occurrence.
+      const legacy = sections.filter(row => row.slug === requestedAnchor);
+      if (legacy.length > 1) {
+        selectedSections = legacy.slice(0, 1);
+        cautions.push('Several sections share this heading. Returned the first; use an exact sectionAnchor from availableSections.');
+      }
+    }
+  }
 
   if (selectedSections.length === 0) {
     const anchors = availableSections
@@ -178,31 +195,28 @@ export function fetchAureliaDocs(
       .filter((anchor): anchor is string => anchor !== undefined)
       .slice(0, 20)
       .join(', ');
-    throw new Error(`Unknown sectionAnchor '${requestedAnchor}' for ${document.relativePath}. Available anchors include: ${anchors}`);
+    throw new Error(`Unknown sectionAnchor '${requestedAnchor ?? ''}' for ${document.relativePath}. Available anchors include: ${anchors}`);
   }
 
   const budget = { remaining: maxChars, truncated: false };
   const fetchedSections: AureliaDocsFetchedSection[] = [];
 
-  for (const section of selectedSections) {
+  for (const { section, anchor } of selectedSections) {
     if (budget.remaining <= 0) {
       budget.truncated = true;
       break;
     }
-    fetchedSections.push(fetchSection(document, section, budget));
-    if (requestedAnchor != null && requestedAnchor.length > 0) {
-      break;
-    }
+    fetchedSections.push(fetchSection(document, section, anchor, budget));
   }
 
   return {
     documentPath: document.relativePath,
     title: document.title ?? document.relativePath,
-    officialUrl: officialAureliaDocsUrl(document.relativePath, requestedAnchor ?? undefined),
+    officialUrl: officialAureliaDocsUrl(document.relativePath, requestedAnchor ? selectedSections[0]!.anchor : undefined),
     mode: requestedAnchor == null || requestedAnchor.length === 0 ? 'document' : 'section',
     maxChars,
     truncated: budget.truncated,
-    cautions: cautionsForDocument(document.relativePath),
+    cautions,
     availableSections,
     sections: fetchedSections
   };
@@ -219,7 +233,9 @@ export function officialAureliaDocsUrl(documentPath: string, sectionAnchor?: str
     .map(encodeURIComponent)
     .join('/');
   const base = `https://docs.aurelia.io/${encodedPath}`;
-  return sectionAnchor === undefined || sectionAnchor.length === 0
+  // A local disambiguator isn't a public GitBook fragment. Link to the
+  // document rather than claiming the site exposes a particular duplicate.
+  return sectionAnchor === undefined || sectionAnchor.length === 0 || /~\d+$/.test(sectionAnchor)
     ? base
     : `${base}#${encodeURIComponent(sectionAnchor)}`;
 }
@@ -260,12 +276,12 @@ function buildDocsSearchEntries(corpus: DocsCorpus): readonly DocsSearchEntry[] 
       codeBySection.set(sourceUnit.sectionId, code);
     }
 
-    for (const section of document.sections) {
+    for (const { section, anchor } of addressSections(document)) {
       entries.push({
         document,
         section,
         title: document.title ?? document.relativePath,
-        ...(aureliaDocsSectionAnchor(section) !== undefined ? { sectionAnchor: aureliaDocsSectionAnchor(section) } : {}),
+        sectionAnchor: anchor,
         text: [
           document.relativePath,
           document.title ?? '',
@@ -344,9 +360,10 @@ function docsSurfacePrior(documentPath: string, tokens: readonly string[]): numb
 function fetchSection(
   document: MarkdownDocument,
   section: MarkdownSection,
+  anchor: string,
   budget: { remaining: number; truncated: boolean }
 ): AureliaDocsFetchedSection {
-  const summary = sectionSummary(document.relativePath, section);
+  const summary = sectionSummary(document.relativePath, section, anchor);
   const prose = takeFromBudget(section.prose, budget);
   const codeFences: AureliaDocsFetchedCodeFence[] = [];
   const fencesById = new Map(document.codeFences.map((fence) => [fence.fenceId, fence]));
@@ -384,21 +401,35 @@ function fetchCodeFence(
   };
 }
 
-function sectionSummary(documentPath: string, section: MarkdownSection): AureliaDocsSectionSummary {
-  const sectionAnchor = aureliaDocsSectionAnchor(section);
+function sectionSummary(documentPath: string, section: MarkdownSection, sectionAnchor: string): AureliaDocsSectionSummary {
   return {
     ...(section.heading !== undefined ? { heading: section.heading } : {}),
     headingPath: section.headingPath,
-    ...(sectionAnchor !== undefined ? { sectionAnchor } : {}),
+    sectionAnchor,
     officialUrl: officialAureliaDocsUrl(documentPath, sectionAnchor)
   };
 }
 
-function sectionsForAnchor(document: MarkdownDocument, sectionAnchor: string): readonly MarkdownSection[] {
-  return document.sections.filter((section) => aureliaDocsSectionAnchor(section) === sectionAnchor);
+/** Compute before ranking, filtering or truncating. Source lines identify
+ * preambles, non-sluggable headings and duplicates even under one parent.
+ * No generated slug can contain "~", including a natural "Steps 2". */
+function addressSections(document: MarkdownDocument) {
+  const slugs = document.sections.map(aureliaDocsSectionAnchor);
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const slug of slugs) {
+    if (slug === undefined) continue;
+    if (seen.has(slug)) repeated.add(slug);
+    seen.add(slug);
+  }
+  return document.sections.map((section, index) => {
+    const slug = slugs[index];
+    const anchor = slug !== undefined && !repeated.has(slug) ? slug : `${slug ?? ''}~${section.startLine}`;
+    return { section, slug, anchor };
+  });
 }
 
-function cautionsForDocument(documentPath: string): readonly string[] {
+function cautionsForDocument(documentPath: string): string[] {
   if (isRouterDirectDocument(documentPath)) {
     return ['router-direct is permanently excluded from Aurelia Patterns; prefer current @aurelia/router docs for new app guidance.'];
   }
@@ -407,10 +438,11 @@ function cautionsForDocument(documentPath: string): readonly string[] {
 
 function normalizePage(page: AureliaDocsPageInput | null | undefined): { size: number; cursor?: string } {
   const requestedSize = page?.size ?? DEFAULT_SEARCH_PAGE_SIZE;
+  if (!Number.isSafeInteger(requestedSize)) throw new Error('Aurelia docs page size must be an integer.');
   const size = Math.min(Math.max(requestedSize, 0), MAX_SEARCH_PAGE_SIZE);
   return {
     size,
-    ...(page?.cursor != null && page.cursor.length > 0 ? { cursor: page.cursor } : {})
+    ...(page?.cursor != null ? { cursor: page.cursor } : {})
   };
 }
 
@@ -421,15 +453,38 @@ function normalizeMaxChars(maxChars: number | null | undefined): number {
   return Math.min(Math.max(Math.floor(maxChars), MIN_FETCH_MAX_CHARS), MAX_FETCH_MAX_CHARS);
 }
 
-function cursorToStartIndex(cursor: string | undefined): number {
-  if (cursor === undefined) {
-    return 0;
+function searchCursor(
+  corpus: DocsCorpus,
+  query: string,
+  prefix: string | undefined,
+  entries: readonly { entry: DocsSearchEntry; score: number }[]
+): (offset: number) => string {
+  let scope: string | undefined;
+  return (offset) => {
+    if (scope === undefined) {
+      const markdown = corpus.files.filter(file => file.kind === 'markdown').map(file => [file.relativePath, file.sha256]);
+      const ranked = entries.map(({ entry, score }) => [entry.document.relativePath, entry.sectionAnchor, score]);
+      // Parsed in-memory corpora need not have backing files.
+      scope = createHash('sha256').update(JSON.stringify([
+        query, prefix, markdown.length ? markdown : corpus.markdownDocuments, ranked
+      ])).digest('hex');
+    }
+    const digest = createHash('sha256').update(`${scope}:${offset}`).digest('base64url');
+    return `docs-v1:${offset}:${digest}`;
+  };
+}
+
+function cursorToStartIndex(cursor: string | undefined, total: number, encode: (offset: number) => string): number {
+  if (cursor === undefined) return 0;
+  if (typeof cursor !== 'string') throw new Error('Invalid Aurelia docs cursor. Restart the search without a cursor.');
+  const scoped = /^docs-v1:([1-9]\d*):[\w-]{43}$/.exec(cursor);
+  // Accept in-range old offsets only. They never carried a query fingerprint.
+  const legacy = /^after:(0|[1-9]\d*)$/.exec(cursor);
+  const start = scoped ? Number(scoped[1]) : legacy ? Number(legacy[1]) + 1 : NaN;
+  if (!Number.isSafeInteger(start) || start >= total || (scoped && cursor !== encode(start))) {
+    throw new Error('Invalid or stale Aurelia docs cursor. Restart the search without a cursor.');
   }
-  const match = cursor.match(/^after:(\d+)$/);
-  if (match === null) {
-    return 0;
-  }
-  return Number.parseInt(match[1]!, 10) + 1;
+  return start;
 }
 
 function searchableDocumentCount(corpus: DocsCorpus): number {
@@ -474,11 +529,19 @@ function makeSnippet(text: string, tokens: readonly string[], maxLength = 280): 
     .map((token) => lower.indexOf(token))
     .filter((index) => index >= 0)
     .sort((left, right) => left - right)[0] ?? 0;
-  const start = Math.max(0, firstHit - 80);
-  const end = Math.min(compact.length, start + maxLength);
+  const start = characterBoundary(compact, Math.max(0, firstHit - 80));
+  const end = characterBoundary(compact, Math.min(compact.length, start + maxLength));
   const prefix = start > 0 ? '...' : '';
   const suffix = end < compact.length ? '...' : '';
   return `${prefix}${compact.slice(start, end).trim()}${suffix}`;
+}
+
+// Budgets count UTF-16 code units. Don't expose half a supplementary
+// character at either edge of a snippet, a prose section or a code fence.
+function characterBoundary(text: string, offset: number): number {
+  const before = text.charCodeAt(offset - 1);
+  const after = text.charCodeAt(offset);
+  return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff ? offset - 1 : offset;
 }
 
 function takeFromBudget(text: string, budget: { remaining: number; truncated: boolean }): string {
@@ -490,7 +553,7 @@ function takeFromBudget(text: string, budget: { remaining: number; truncated: bo
     budget.remaining -= text.length;
     return text;
   }
-  const slice = text.slice(0, budget.remaining);
+  const slice = text.slice(0, characterBoundary(text, budget.remaining));
   budget.remaining = 0;
   budget.truncated = true;
   return slice;

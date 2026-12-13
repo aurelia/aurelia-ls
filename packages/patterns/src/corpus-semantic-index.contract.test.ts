@@ -4,7 +4,7 @@ import { buildDocumentSemanticIndex } from './corpus/semantic-index.js';
 import { parseMarkdownDocument } from './corpus/markdown-parser.js';
 import { sourceUnitForSourceText } from './corpus/source-units.js';
 
-test('route link evidence accepts a quoted expression inside the HTML attribute', () => {
+void test('route link evidence accepts a quoted expression inside the HTML attribute', () => {
   const hasLink = (html: string) => sourceUnitForSourceText(html, 'html').signals.some(signal => signal.name === 'route-link');
   assert.ok(hasLink(`<a href.bind="'../projects/' + project.id">Details</a>`));
   assert.ok(hasLink(`<a href.bind='"../projects/" + project.id'>Details</a>`));

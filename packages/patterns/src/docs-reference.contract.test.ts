@@ -52,7 +52,7 @@ test('docs search supports path-prefix filtering and pagination', () => {
   });
   assert.equal(first.items.length, 1);
   assert.equal(first.items[0]?.documentPath, 'templates/binding.md');
-  assert.equal(first.page.nextCursor, 'after:0');
+  assert.ok(first.page.nextCursor);
 
   const second = searchAureliaDocs(corpus, {
     query: 'binding',
@@ -60,7 +60,7 @@ test('docs search supports path-prefix filtering and pagination', () => {
     page: { size: 1, cursor: first.page.nextCursor }
   });
   assert.equal(second.items.length, 1);
-  assert.equal(second.page.cursor, 'after:0');
+  assert.equal(second.page.cursor, first.page.nextCursor);
 });
 
 test('docs search size zero returns no cursor loop', () => {
@@ -73,6 +73,7 @@ test('docs search size zero returns no cursor loop', () => {
 
   assert.equal(result.items.length, 0);
   assert.equal(result.page.returnedRows, 0);
+  assert.ok(result.page.totalRows > 0);
   assert.equal(result.page.nextCursor, undefined);
 });
 
@@ -166,6 +167,107 @@ test('official docs URLs normalize README pages and anchors', () => {
     officialAureliaDocsUrl('templates/template-syntax/template-promises.md', 'promise-bind'),
     'https://docs.aurelia.io/templates/template-syntax/template-promises#promise-bind'
   );
+});
+
+function docsFixture(markdown: string): DocsCorpus {
+  const relativePath = 'router/sample.md';
+  return {
+    rootDir: '/docs',
+    files: [],
+    markdownDocuments: [parseMarkdownDocument(relativePath, markdown)],
+    navigation: parseGitBookNavigation('', [relativePath])
+  };
+}
+
+void test('repeated headings, preambles and non-Latin headings round-trip without invented public fragments', () => {
+  const documentPath = 'router/sample.md';
+  const corpus = docsFixture(`Welcome with a preamble
+# Guides
+## Authentication
+### Steps
+Always authenticate first.
+## Unsaved changes
+### Steps
+Block closing a dirty editor.
+### Steps!
+Second set of steps with the same parent.
+### Steps 2
+Already a distinct slug.
+### 更新
+Refresh the editor.`);
+
+  const overview = fetchAureliaDocs(corpus, { documentPath });
+  const publicUrl = 'https://docs.aurelia.io/router/sample';
+  const headings = overview.availableSections;
+  assert.equal(new Set(headings.map(row => row.sectionAnchor)).size, headings.length);
+  for (const [index, section] of headings.entries()) {
+    assert.ok(section.sectionAnchor);
+    const fetched = fetchAureliaDocs(corpus, { documentPath, sectionAnchor: section.sectionAnchor });
+    assert.equal(fetched.mode, 'section');
+    assert.equal(fetched.sections.length, 1);
+    assert.deepEqual(fetched.sections[0], overview.sections[index]);
+    assert.equal(fetched.officialUrl, section.officialUrl);
+    assert.equal(fetched.cautions.length, 0);
+  }
+  const input = { query: 'unsaved changes steps dirty editor', documentPathPrefix: documentPath };
+  const top = searchAureliaDocs(corpus, { ...input, page: { size: 1 } }).items[0]!;
+  assert.equal(top.heading, 'Steps');
+  assert.equal(top.officialUrl, publicUrl);
+  const selected = fetchAureliaDocs(corpus, { documentPath, sectionAnchor: top.sectionAnchor });
+  assert.equal(selected.sections[0]?.startLine, 7);
+  assert.match(selected.sections[0].prose, /dirty editor/);
+  const unique = headings.find(item => item.heading === 'Steps 2')!;
+  assert.equal(unique.sectionAnchor, 'steps-2');
+  assert.equal(unique.officialUrl, publicUrl + '#steps-2');
+  const legacy = fetchAureliaDocs(corpus, { documentPath, sectionAnchor: 'steps' });
+  assert.equal(legacy.sections[0]?.startLine, 4);
+  assert.match(legacy.cautions.join(' '), /first/i);
+  assert.throws(() => fetchAureliaDocs(corpus, { documentPath, sectionAnchor: top.sectionAnchor + '0' }), /Unknown sectionAnchor/);
+});
+
+void test('docs cursors replay exactly, reject stale or unrelated selectors, and do not silently restart', () => {
+  const markdown = '# Guide\n## One\nbinding a\n## Two\nbinding b\n## Three\nbinding c';
+  const corpus = docsFixture(markdown);
+  const query = 'binding';
+  const first = searchAureliaDocs(corpus, { query, page: { size: 1 } });
+  const cursor = first.page.nextCursor!;
+  assert.equal(first.page.totalRows, 3);
+  assert.ok(cursor);
+  const next = searchAureliaDocs(docsFixture(markdown), { query, page: { size: 2, cursor } });
+  assert.deepEqual(next.items.map(item => item.heading), ['Two', 'Three']);
+  assert.equal(next.page.totalRows, 3);
+  assert.equal(next.page.nextCursor, undefined);
+  const legacy = searchAureliaDocs(corpus, { query, page: { size: 2, cursor: 'after:0' } });
+  assert.deepEqual(legacy.items, next.items);
+  for (const invalid of ['', 'invalid', 'after:-1', 'after:2', 'after:9007199254740991', cursor + 'x']) {
+    assert.throws(() => searchAureliaDocs(corpus, { query, page: { cursor: invalid } }), /cursor/i);
+  }
+  assert.throws(() => searchAureliaDocs(corpus, { query: 'another binding', page: { cursor } }), /cursor/i);
+  assert.throws(() => searchAureliaDocs(corpus, { query, documentPathPrefix: 'router/', page: { cursor } }), /cursor/i);
+  assert.throws(() => searchAureliaDocs(docsFixture(markdown + ' edited'), { query, page: { cursor } }), /cursor/i);
+});
+
+void test('fetch budgets and both snippet edges do not split surrogate pairs', () => {
+  const documentPath = 'router/sample.md';
+  const content = 'x'.repeat(999) + '📚end';
+  for (const [fenced, body] of [[false, content], [true, '```ts\n' + content + '\n```']] as const) {
+    const corpus = docsFixture('# Books\n' + body);
+    for (const [maxChars, suffix] of [[1000, ''], [1001, '📚']] as const) {
+      const result = fetchAureliaDocs(corpus, { documentPath, maxChars });
+      const section = result.sections[0]!;
+      const shown = fenced ? section.codeFences[0]?.code : section.prose;
+      assert.equal(shown, 'x'.repeat(999) + suffix);
+      assert.ok(section.truncated && result.truncated);
+    }
+  }
+  // Sweep both sides of the match so a split at either boundary is visible.
+  for (let distance = 0; distance < 300; distance++) {
+    const gap = 'x'.repeat(distance);
+    const corpus = docsFixture('# Books\n' + 'x'.repeat(300) + '📚' + gap + 'needle' + gap + '📚' + 'x'.repeat(300));
+    const snippet = searchAureliaDocs(corpus, { query: 'needle' }).items[0]!.snippet;
+    assert.ok(snippet.includes('needle'));
+    assert.equal(Buffer.from(snippet).toString(), snippet);
+  }
 });
 
 function fixtureCorpus(): DocsCorpus {
