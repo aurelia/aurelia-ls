@@ -461,12 +461,15 @@ export interface BuildProfileParams {
   readonly documentVersion: number;
 }
 
-export interface BuildProfileLocation {
+/** Source selected by a project review. A null range identifies the whole file. */
+export interface ReviewLocation {
   readonly uri: string;
   readonly range: Range | null;
   readonly documentVersion: number | null;
   readonly contentRevision: string;
 }
+
+export type BuildProfileLocation = ReviewLocation;
 
 export interface BuildProfileReview {
   readonly command: "build" | "serve";

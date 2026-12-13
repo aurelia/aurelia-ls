@@ -1,17 +1,9 @@
-import type { SemanticBuildProfile } from "@aurelia-ls/semantic-runtime";
 import { DiagnosticSeverity, ErrorCodes, ResponseError, type Diagnostic } from "vscode-languageserver/node";
 import type { ServerContext } from "../context.js";
-import { semanticSourceRangeForDocument } from "../mapping/source-locations.js";
-import {
-  aureliaWorkspaceEditContentRevision,
-  type BuildProfileLocation,
-  type BuildProfileParams,
-  type BuildProfileResponse,
-  type BuildProfileReview,
-} from "../protocol.js";
+import type { BuildProfileParams, BuildProfileResponse, BuildProfileReview } from "../protocol.js";
 import type { SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-session.js";
-import type { SourceDocument } from "../runtime/source-document.js";
 import { stableDigest } from "../utils/stable-digest.js";
+import { reviewLocations } from "./review-locations.js";
 
 /** Project selection, both Vite defaults, and the source locations belong to one managed read. */
 export async function handleBuildProfile(
@@ -43,31 +35,7 @@ function readBuildProfiles(
   projectKey: string,
 ): readonly BuildProfileReview[] | null {
   const profiles: BuildProfileReview[] = [];
-  const files = new Map<string, { document: SourceDocument; contentRevision: string }>();
-  const location = (
-    source: SemanticBuildProfile["source"],
-    filePath = source?.filePath,
-  ): BuildProfileLocation | null => {
-    if (filePath == null) return null;
-    const uri = ctx.documentUris.uriForHostPath(filePath);
-    if (!ctx.ownsDocument(uri)) return null;
-    let file = files.get(uri);
-    if (file == null) {
-      const document = operation.documents.lookupReadableDocument(uri);
-      if (document == null) return null;
-      const editorText = document.getText({
-        start: { line: 0, character: 0 }, end: document.positionAt(document.snapshot.text.length),
-      });
-      file = { document, contentRevision: aureliaWorkspaceEditContentRevision(editorText) };
-      files.set(uri, file);
-    }
-    const { document, contentRevision } = file;
-    const range = source == null ? null : semanticSourceRangeForDocument({
-      kind: "build-configuration", label: filePath, path: filePath, start: source.start, end: source.end,
-    }, document);
-    if (source != null && range == null) return null;
-    return { uri, range, documentVersion: document.snapshot.version, contentRevision };
-  };
+  const location = reviewLocations(ctx, operation);
   for (const command of ["build", "serve"] as const) {
     const answer = operation.buildProfile(projectKey, command);
     const profile = answer.value;
