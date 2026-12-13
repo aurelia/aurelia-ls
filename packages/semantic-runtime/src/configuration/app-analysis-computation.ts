@@ -410,6 +410,8 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
     );
     const incumbent = (
       (committedIncumbent?.preTemplate.nominatedEntry?.identityKey ?? null) === nominatedEntryKey
+      && (this.support.buildCompilerTarget != null
+        || committedIncumbent?.preTemplate.framework.profile === (options.frameworkProfile ?? project.projectConfiguration.frameworkProfile))
       && resourceConventionTransformAdmissionsIdentityKey(
         committedIncumbent?.preTemplate.conventionTransformAdmissions ?? [],
       ) === conventionTransformAdmissionsKey

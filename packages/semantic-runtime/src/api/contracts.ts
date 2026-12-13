@@ -1,5 +1,6 @@
 import type { SemanticSupportState } from '../support-state.js';
 import type { SemanticBuildProfile } from './build-profile.js';
+import type { SemanticFrameworkProfile, SemanticFrameworkTarget } from '../framework/versions.js';
 import type { BootProjectDiscoveryMode, BootProjectInput } from '../boot/frames.js';
 import type { ProjectRootAdmissionOrigin } from '../boot/project-root-admission.js';
 import type {
@@ -741,6 +742,7 @@ export interface SemanticNativeProjectConfigurationRow {
   readonly filePath: string;
   /** Accepted native format version; null when the existing file's version is missing, ambiguous, or unsupported. */
   readonly acceptedVersion: AureliaProjectConfigurationVersion | null;
+  readonly frameworkProfile: SemanticFrameworkProfile;
   readonly applicationState: SemanticExistingProjectConfigurationApplicationState;
   /** Complete normalized native exclusions that survived validation and currently contribute to authored-source membership. */
   readonly appliedExcludedSourceRootDirs: readonly string[];
@@ -3770,6 +3772,7 @@ export interface SemanticRouteConfigComponentRow {
 }
 
 export interface SemanticRouterOptionsRow {
+  readonly activeProfile?: SemanticFrameworkTarget | null;
   readonly installedRouterVersion: string | null;
   readonly projectKey: string;
   readonly appRootComponentName: string | null;
@@ -5590,6 +5593,7 @@ export interface SemanticRouterLinkOutcome {
 }
 
 export interface SemanticRouterComparison {
+  readonly activeProfile?: SemanticFrameworkTarget | null;
   readonly target: 'redesign-2595';
   readonly installedVersion: string | null;
   readonly registration: SemanticSourceReference | null;

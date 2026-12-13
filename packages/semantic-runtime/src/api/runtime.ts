@@ -47,6 +47,16 @@ import {
 import { isSemanticRuntimeAnalysisCurrentnessError } from '../kernel/analysis-currentness.js';
 import { FrameworkSupportAuthority } from '../framework/framework-support-authority.js';
 import {
+  SEMANTIC_FRAMEWORK_TARGETS,
+  type SemanticFrameworkProfile,
+  type SemanticFrameworkSelection,
+} from '../framework/versions.js';
+import {
+  frameworkSelectionIsOpen, projectFrameworkReport,
+  type SemanticFrameworkReport, type SemanticFrameworkReportRequest,
+} from './framework-report.js';
+import { routerFrameworkObservations } from './router-comparison.js';
+import {
   normalizeResourceConventionTransformAdmissions,
   resourceConventionToolingEvaluationProfile,
   resourceConventionTransformAdmissionsIdentityKey,
@@ -533,6 +543,8 @@ export async function createSemanticRuntime(
 
 interface SemanticAppOpenPlan {
   readonly project: ProjectBootFrame;
+  /** Private to an isolated interpretation. Public opens always follow the project's active profile. */
+  readonly frameworkProfile?: SemanticFrameworkProfile;
   /** Exact shape/selection reads consumed before the reusable query-claim boundary opens. */
   readonly planningReads: readonly SemanticRuntimeProjectInputRead[];
   readonly analysisDepth: SemanticAppAnalysisDepth;
@@ -556,6 +568,7 @@ interface SemanticAppCachePreflight {
 
 interface SemanticRuntimeQueryClaimInput {
   readonly inquiryProfile: SemanticRuntimeInquiryProfile;
+  readonly signal?: AbortSignal;
   readonly queryKind: string;
   readonly queryKey: string;
   readonly responsePolicyKey: string;
@@ -776,6 +789,8 @@ export class SemanticRuntime {
         ],
         materializationPolicy: 'projection-only',
         projectInputGenerations: projects.map((project) => project.inputGeneration),
+        // Boot has already read these inputs. The answer's lazy read scope won't observe them again.
+        planningReads: projects.flatMap(project => project.projectConfiguration.readRegisteredInputs()),
       },
       () => this.readSummary(request, projects),
     );
@@ -860,6 +875,96 @@ export class SemanticRuntime {
     });
   }
 
+  /**
+   * Inspect actual lowering, not just package versions. The live app may already own the only committed
+   * generation at this project locus. Neither a deeper active read nor a proposal may replace that generation.
+   */
+  frameworkReport(request: SemanticFrameworkReportRequest): SemanticRuntimeAnswer<SemanticFrameworkReport> {
+    const { projectKey, compareTo = null, signal } = request;
+    signal?.throwIfAborted();
+    if (!projectKey) throw new Error('Framework inspection requires an explicit projectKey.');
+    if (compareTo != null && compareTo !== 'installed' && !SEMANTIC_FRAMEWORK_TARGETS.includes(compareTo)) {
+      throw new Error(`Unsupported framework comparison profile '${String(compareTo)}'.`);
+    }
+    const inquiryProfile = normalizeSemanticRuntimeInquiryProfile(request.inquiryProfile);
+    const plan = this.planOpenApp({
+      projectKey,
+      analysisDepth: SemanticAppAnalysisDepth.BindingObservation,
+      templateAnalysisBreadth: SemanticTemplateAnalysisBreadth.AppAggregate,
+      telemetry: { inquiryProfile },
+    });
+    const { project } = plan;
+    const queryKey = JSON.stringify([
+      'framework-report', projectKey, project.projectConfiguration.frameworkProfile, this.frameworkSupport.buildCompilerTarget, compareTo,
+    ]);
+    const result = this.answerRuntimeQuery({
+      inquiryProfile, signal,
+      queryKind: 'framework-report',
+      queryKey, locusKey: queryKey,
+      responsePolicyKey: semanticRuntimePagePolicyReuseKey(null),
+      epochKeys: [
+        semanticRuntimeWorkspaceEpochKey(this.workspace.workspaceKey),
+        semanticAppProjectEpochKey(projectKey),
+        semanticAppProjectInputEpochKey(projectKey, project.inputGeneration.revision),
+      ],
+      materializationPolicy: 'projection-only',
+      projectInputGenerations: [project.inputGeneration],
+      planningReads: [...plan.planningReads, ...project.projectConfiguration.readRegisteredInputs()],
+      kernelBoundary: 'observe-only',
+    }, (_transaction, receipt) => {
+      signal?.throwIfAborted();
+      const active = this.readFrameworkSelection(plan, receipt, signal);
+      signal?.throwIfAborted();
+      const proposed = compareTo == null ? null : compareTo === active.profile ? active
+        : this.readFrameworkSelection({ ...plan, frameworkProfile: compareTo }, receipt, signal);
+      const report = projectFrameworkReport(projectKey, project.rootDir, active, proposed);
+      const open = frameworkSelectionIsOpen(active) || (proposed != null && frameworkSelectionIsOpen(proposed));
+      return answer(SemanticRuntimeAnswerResult.Answered, report.summary, report, {
+        ...COMPLETE_COLLECTION_ANSWER_OPTIONS,
+        coverage: open ? SemanticRuntimeAnswerCoverage.Open : SemanticRuntimeAnswerCoverage.Complete,
+      });
+    });
+    // Neither a live selection nor a retained orientation answer may be mutated through a consumer's DTO.
+    return { ...result, value: structuredClone(result.value) };
+  }
+
+  private readFrameworkSelection(
+    plan: SemanticAppOpenPlan,
+    receipt: SemanticRuntimeAnalysisReceiptBuilder,
+    signal?: AbortSignal,
+  ): SemanticFrameworkSelection {
+    const project = plan.project;
+    const read = (app: SemanticApp): SemanticFrameworkSelection => {
+      signal?.throwIfAborted();
+      const emission = app.emission;
+      const framework = emission.framework;
+      const observations = routerFrameworkObservations(app.runtime.workspace.store, emission);
+      // Import only the portable reads while this world still owns its committed generation. A foreign
+      // answer lease or generation handle would stop working as soon as the comparison is retired.
+      receipt.observeCommittedGeneration(app.runtime.computationLifecycle, app.analysisGenerationReference);
+      return { ...framework, observations: [...framework.observations, ...observations] };
+    };
+    if (plan.frameworkProfile == null) {
+      const active = this.appsByCacheKey.get(appCacheKey(plan));
+      if (active?.isCurrent()) return read(active);
+    }
+    const sibling = new SemanticRuntime(bootWorkspaceFromSourceWorld(
+      this.workspace.sourceWorld, `${this.workspace.workspaceKey}:framework-report:${plan.frameworkProfile ?? 'active'}`,
+    ));
+    try {
+      if (plan.frameworkProfile == null && this.frameworkSupport.buildCompilerTarget != null) {
+        sibling.frameworkSupport.selectBuildCompilerTarget(this.frameworkSupport.buildCompilerTarget);
+      }
+      // Rebind boot addresses to the private store, never recapture input or substitute a fresh disk host.
+      const frame = selectProject(sibling.workspace.projects, project.projectKey).forInputGeneration(project.inputGeneration);
+      signal?.throwIfAborted();
+      return read(sibling.openPlannedApp({ ...plan, project: frame }));
+    } finally {
+      sibling.retireWorkspaceIncarnation();
+      sibling.sessionAnalysisCacheClear();
+    }
+  }
+
   nativeProjectConfigurations(
     request: SemanticNativeProjectConfigurationsRequest = {},
   ): SemanticRuntimeAnswer<SemanticNativeProjectConfigurationsResult> {
@@ -887,6 +992,7 @@ export class SemanticRuntime {
         epochKeys: projectConfigurationClaimEpochKeys(this.workspace.workspaceKey, projects),
         materializationPolicy: 'projection-only',
         projectInputGenerations: projects.map((project) => project.inputGeneration),
+        planningReads: projects.flatMap(project => project.projectConfiguration.readRegisteredInputs()),
       },
       () => {
         const rows = projects
@@ -896,6 +1002,7 @@ export class SemanticRuntime {
             projectRootDir: project.rootDir,
             filePath: project.projectConfiguration.filePath,
             acceptedVersion: project.projectConfiguration.acceptedVersion,
+            frameworkProfile: project.projectConfiguration.frameworkProfile,
             applicationState: project.projectConfiguration.requireExistingApplicationState(),
             appliedExcludedSourceRootDirs: project.projectConfiguration.excludedSourceRootDirs,
             effectiveFindingPolicies: project.projectConfiguration.effectiveFindingPolicies,
@@ -953,6 +1060,7 @@ export class SemanticRuntime {
         epochKeys: projectConfigurationClaimEpochKeys(this.workspace.workspaceKey, projects),
         materializationPolicy: 'projection-only',
         projectInputGenerations: projects.map((project) => project.inputGeneration),
+        planningReads: projects.flatMap(project => project.projectConfiguration.readRegisteredInputs()),
       },
       () => {
         const rows = projects
@@ -2077,7 +2185,10 @@ export class SemanticRuntime {
 
   private answerRuntimeQuery<TValue>(
     input: SemanticRuntimeQueryClaimInput,
-    materialize: (transaction: SemanticAnswerTransaction) => SemanticRuntimeAnswer<TValue>,
+    materialize: (
+      transaction: SemanticAnswerTransaction,
+      receipt: SemanticRuntimeAnalysisReceiptBuilder,
+    ) => SemanticRuntimeAnswer<TValue>,
     enclosingTransaction: SemanticAnswerTransaction | null = null,
   ): SemanticRuntimeAnswer<TValue> {
     const transaction = enclosingTransaction ?? new SemanticAnswerTransaction();
@@ -2139,11 +2250,13 @@ export class SemanticRuntime {
         transaction,
         receiptBuilder,
         input.projectInputGenerations ?? [],
-        () => materialize(transaction),
+        () => materialize(transaction, receiptBuilder),
       ), boundary);
       if (observedReceipt == null) {
         throw new Error(`Semantic runtime query '${input.queryKind}' returned without an exact analysis receipt.`);
       }
+      // Includes cancellation during the final host validation of a retained answer.
+      input.signal?.throwIfAborted();
       const projected = withSemanticRuntimeAnalysisReceipt(claimed, observedReceipt);
       if (ownsTransaction) {
         transaction.commit();
@@ -2637,6 +2750,7 @@ export class SemanticRuntime {
           );
         }
         return this.appAnalysisComputations.prepare(project, {
+          frameworkProfile: plan.frameworkProfile,
           analysisDepth,
           applicationEntrypointPolicy,
           templateAnalysisBreadth,
@@ -2681,6 +2795,7 @@ export class SemanticRuntime {
       result.committedGeneration,
       committedEmission,
       {
+        frameworkProfile: plan.frameworkProfile ?? project.projectConfiguration.frameworkProfile,
         analysisDepth,
         applicationEntrypointPolicy,
         templateAnalysisBreadth,
@@ -4084,6 +4199,7 @@ export class SemanticApp {
     if (
       this.project.projectKey !== plan.project.projectKey
       || this.project.inputGeneration.revision !== plan.project.inputGeneration.revision
+      || this.cacheRequest.frameworkProfile !== (plan.frameworkProfile ?? plan.project.projectConfiguration.frameworkProfile)
       || !semanticAppAnalysisDepthSatisfies(this.cacheRequest.analysisDepth, plan.analysisDepth)
       || this.cacheRequest.applicationEntrypointPolicy !== plan.applicationEntrypointPolicy
       || this.cacheRequest.templateAnalysisBreadth !== plan.templateAnalysisBreadth
@@ -6619,6 +6735,7 @@ export class SemanticApp {
 }
 
 interface SemanticAppCacheRequest {
+  readonly frameworkProfile: SemanticFrameworkProfile;
   readonly analysisDepth: SemanticAppAnalysisDepth;
   readonly applicationEntrypointPolicy: SemanticApplicationEntrypointPolicy;
   readonly templateAnalysisBreadth: SemanticTemplateAnalysisBreadth;
@@ -7458,6 +7575,7 @@ function appCacheKey(plan: SemanticAppOpenPlan): string {
   return JSON.stringify([
     plan.project.projectKey,
     plan.project.inputGeneration.revision,
+    plan.frameworkProfile ?? plan.project.projectConfiguration.frameworkProfile,
     plan.analysisDepth,
     plan.applicationEntrypointPolicy,
     plan.templateAnalysisBreadth,

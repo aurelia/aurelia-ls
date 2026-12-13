@@ -374,6 +374,7 @@ function routerOptionsRow(
     configurationValueSource: describeAddress(store, options.configurationValueSourceAddressHandle),
     basePath: options.basePath,
     installedRouterVersion: options.installedRouterVersion,
+    activeProfile: options.activeProfile,
     useUrlFragmentHash: options.useUrlFragmentHash,
     useHref: options.useHref,
     historyStrategy: options.historyStrategy,
