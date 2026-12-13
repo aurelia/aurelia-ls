@@ -177,6 +177,8 @@ export interface AuthoredScopeGuard {
   /** Zero-based index of the qualifier immediately before this `?.`. */
   readonly qualifierIndex: number;
   readonly span: SourceSpan;
+  /** RC parsers accept this syntax but drop the guard when lowering a named scope lookup. */
+  readonly lowered: boolean;
 }
 
 /** Exact parser-local source provenance for an authored `$this` or `$parent` path. */
@@ -200,10 +202,10 @@ export class AuthoredScopePath {
     return last?.qualifierIndex === this.qualifierSpans.length - 1 ? last.span : null;
   }
 
-  withOptionalAccess(span: SourceSpan): AuthoredScopePath {
+  withOptionalAccess(span: SourceSpan, lowered: boolean): AuthoredScopePath {
     return new AuthoredScopePath(this.pathKind, this.qualifierSpans, [
       ...this.optionalAccesses,
-      { qualifierIndex: this.qualifierSpans.length - 1, span },
+      { qualifierIndex: this.qualifierSpans.length - 1, span, lowered },
     ]);
   }
 }
@@ -282,6 +284,8 @@ export class NewExpression extends ExpressionNodeBase {
     span: SourceSpan,
     readonly func: IsLeftHandSide,
     readonly args: IsAssign[],
+    /** A nested bare constructor ends here; the delimiter belongs to its enclosing expression. */
+    readonly enclosingDelimiter: SourceSpan | null = null,
   ) {
     super(span);
   }
@@ -319,6 +323,7 @@ export function scopeOptionalAncestor(expression: AccessScopeExpression | CallSc
   if (!optional || expression.ancestor === 0) return undefined;
   const path = expression.authoredScopePath;
   const guard = path?.optionalAccesses.at(-1);
+  if (guard?.lowered === false) return undefined;
   return path == null || guard == null
     ? expression.ancestor
     : expression.ancestor - path.qualifierSpans.length + guard.qualifierIndex + 1;
@@ -529,6 +534,8 @@ export class ArrayBindingPattern extends ExpressionNodeBase {
     span: SourceSpan,
     readonly elements: BindingPattern[],
     readonly rest: BindingPattern | null = null,
+    /** Alternate iterator declaration when the RC parser's whitespace-sensitive of search misses. */
+    readonly unspacedOf?: 'array-binding' | 'array-destructuring',
   ) {
     super(span);
   }
@@ -616,29 +623,30 @@ export type IsLeftHandSide =
   | AccessKeyedExpression
   | TaggedTemplateExpression;
 
-/** Whether a left-hand-side tree contains an optional access or call segment. */
-export function expressionHasOptionalChain(expression: IsLeftHandSide): boolean {
+/** Grammar checks use the authored syntax even if a target drops an optional scope guard at runtime. */
+export function expressionHasOptionalChain(
+  expression: IsLeftHandSide,
+  view: 'authored' | 'runtime' = 'authored',
+): boolean {
   switch (expression.$kind) {
     case 'AccessThis':
-      return (expression.authoredScopePath?.optionalAccesses.length ?? 0) > 0;
+      return view === 'authored' && (expression.authoredScopePath?.optionalAccesses.length ?? 0) > 0;
     case 'AccessScope':
-      return expression.optional;
+      return view === 'authored' ? expression.optional : scopeOptionalAncestor(expression) != null;
     case 'AccessMember':
-      return expression.optional || expressionHasOptionalChain(expression.object);
     case 'AccessKeyed':
-      return expression.optional || expressionHasOptionalChain(expression.object);
+      return expression.optional || expressionHasOptionalChain(expression.object, view);
     case 'CallScope':
-      return expression.optionalAccess || expression.optional;
+      return expression.optional || (view === 'authored' ? expression.optionalAccess : scopeOptionalAncestor(expression) != null);
     case 'CallFunction':
-      return expression.optional || expressionHasOptionalChain(expression.func);
+      return expression.optional || expressionHasOptionalChain(expression.func, view);
     case 'CallMember':
       return expression.optionalMember
         || expression.optionalCall
-        || expressionHasOptionalChain(expression.object);
+        || expressionHasOptionalChain(expression.object, view);
     case 'TaggedTemplate':
-      return expressionHasOptionalChain(expression.func);
     case 'New':
-      return expressionHasOptionalChain(expression.func);
+      return expressionHasOptionalChain(expression.func, view);
     default:
       return false;
   }

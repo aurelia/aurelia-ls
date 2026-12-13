@@ -1,6 +1,7 @@
 import {
   AuthoredScopePathKind,
   scopeExpressionWasAuthoredFromCurrentBindingContext,
+  scopeOptionalAncestor,
   type ExpressionAstNode,
 } from '../expression/ast.js';
 import { DecodedExpressionSpan, type SourceSpan } from '../expression/source-span.js';
@@ -703,10 +704,7 @@ export class TemplateTypeSystemOverlayExpressionProjector {
       return TemplateTypeSystemOverlayExpressionProjection.missingSource();
     }
     return TemplateTypeSystemOverlayExpressionProjection.generated([
-      {
-        kind: 'text',
-        text: `${ancestorNamedLookupAlias(bindingContextAncestor)}${expression.optional ? '?.' : '.'}`,
-      },
+      { kind: 'text', text: ancestorLookupPrefix(expression, bindingContextAncestor) },
       { kind: 'source', source: name, label: `ancestor scope member ${expression.name.name}` },
     ]);
   }
@@ -753,10 +751,7 @@ export class TemplateTypeSystemOverlayExpressionProjector {
       ));
     }
     return TemplateTypeSystemOverlayExpressionProjection.generated([
-      {
-        kind: 'text',
-        text: `${ancestorNamedLookupAlias(bindingContextAncestor)}${expression.optionalAccess ? '?.' : '.'}`,
-      },
+      { kind: 'text', text: ancestorLookupPrefix(expression, bindingContextAncestor) },
       { kind: 'source', source: name, label: `ancestor scope call ${expression.name.name}` },
       { kind: 'text', text: nonStrict || expression.optional ? '?.(' : '(' },
       ...args,
@@ -997,6 +992,17 @@ function overlayBindingContextAncestor(
 
 function ancestorNamedLookupAlias(ancestor: number): string {
   return `${TEMPLATE_TYPE_SYSTEM_OVERLAY_PARENT_NAMED_LOOKUP_ALIAS}${'.$parent'.repeat(Math.max(0, ancestor - 1))}`;
+}
+
+/** Replayed aliases exclude arrow-local scopes. Preserve the guard at its actual depth, not the final property. */
+function ancestorLookupPrefix(
+  expression: Extract<ExpressionAstNode, { readonly $kind: 'AccessScope' | 'CallScope' }>,
+  ancestor: number,
+): string {
+  const guard = scopeOptionalAncestor(expression);
+  if (guard == null) return ancestorNamedLookupAlias(ancestor) + '.';
+  const remaining = expression.ancestor - guard;
+  return ancestorNamedLookupAlias(ancestor - remaining) + '?.' + '$parent.'.repeat(remaining);
 }
 
 function implicitNamedCallScopeLookupExpression(

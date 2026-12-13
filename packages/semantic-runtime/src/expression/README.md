@@ -179,8 +179,16 @@ state, with special corridors split out by ownership:
   qualifier determines `scopeOptionalAncestor` including the arrow offset. For
   `$parent?.$parent.title`, a missing first parent short-circuits the lookup;
   if only the second is absent, the first guard does not hide that failure.
-  The explicit post-RC preview projects that depth into `optionalAncestor`.
-  RC.2 cannot represent the guard and keeps the projection pending.
+  The selected parser records whether the guard survives named-lookup lowering.
+  RC.0–RC.2 accept `$parent?.label` but produce an unguarded `AccessScope`;
+  a missing scope can still fail, as can `$parent?.run()` in strict mode.
+  In the explicit master preview the runtime and checker spend the lowered
+  depth, the alias overlay emits the guard at that depth, and the optional
+  call guard remains independent. Authoring still sees the qualifier spans
+  (including for assignment rejection). This does not admit a new AOT target:
+  the RC.2 handoff stays pending, only the separately selected paired compiler
+  preview can project `optionalAncestor`. See the [upstream lookup and call
+  controls](https://github.com/aurelia/aurelia/blob/af62886741e5f4fbf6a7ca386565c163cd03e374/packages/__tests__/src/2-runtime/ast.optional.spec.ts).
 - `completed-input-left-hand-side-corridor.ts`
   `new`, member access, optional chaining, keyed access, calls, and tagged
   template handoff. It also owns Aurelia's optional-chain/tagged-template
@@ -193,6 +201,12 @@ state, with special corridors split out by ownership:
   tagged-template tails resume only after the `NewExpression` is closed. This
   keeps `new Foo()` from becoming a call-shaped constructor target and prevents
   runtime AST diagnostics from seeing class construction as an ordinary call.
+  The selected RC parser consumes an extra token after a bare constructor:
+  `entries.push(new Entry)` and `[new Map, label]` fail with AUR0167. The
+  parser retains the closed constructor for navigation. Master preserves
+  these delimiters; `entries.push(new Entry())` works on both. This rule
+  covers a matching close or a comma before an identifier, not arbitrary
+  operators or every way that a swallowed comma can change a parse.
   Call-scope lowering copies `AccessScope.authoredScopePath`, so grouping
   retains the selected receiver. `($parent?.method)()` ends the receiver guard,
   while `($parent?.method)?.()` retains it and separately guards the callee.

@@ -257,15 +257,18 @@ class RuntimeExpressionAstValueProjector {
       case 'AccessBoundary':
         return { $kind: 'AccessBoundary' };
       case 'AccessScope': {
-        if (expression.optional && this.target !== 'post-rc2-preview') {
+        const optionalAncestor = scopeOptionalAncestor(expression);
+        if (expression.optional && (this.target !== 'post-rc2-preview'
+          || (expression.ancestor > 0 && optionalAncestor == null))) {
           return this.pending(
             RuntimeExpressionAstProjectionReasonKind.OptionalScopeAccessUnsupported,
             expression,
             path,
-            'Semantic optional AccessScope intent has no RC2 runtime AST field.',
+            this.target === 'rc2'
+              ? 'Semantic optional AccessScope intent has no RC2 runtime AST field.'
+              : 'The selected parser did not lower this optional AccessScope for the paired preview.',
           );
         }
-        const optionalAncestor = scopeOptionalAncestor(expression);
         return {
           $kind: 'AccessScope',
           name: expression.name.name,
@@ -303,15 +306,18 @@ class RuntimeExpressionAstValueProjector {
       }
       case 'CallScope': {
         const args = this.projectAll(expression.args, [...path, 'args']);
-        if (expression.optionalAccess && this.target !== 'post-rc2-preview') {
+        const optionalAncestor = scopeOptionalAncestor(expression);
+        if (expression.optionalAccess && (this.target !== 'post-rc2-preview'
+          || (expression.ancestor > 0 && optionalAncestor == null))) {
           return this.pending(
             RuntimeExpressionAstProjectionReasonKind.OptionalAncestorCallAccessUnsupported,
             expression,
             path,
-            'Semantic optional ancestor CallScope access has no RC2 runtime AST field.',
+            this.target === 'rc2'
+              ? 'Semantic optional ancestor CallScope access has no RC2 runtime AST field.'
+              : 'The selected parser did not lower this optional CallScope for the paired preview.',
           );
         }
-        const optionalAncestor = scopeOptionalAncestor(expression);
         return args == null ? null : {
           $kind: 'CallScope',
           name: expression.name.name,
@@ -483,6 +489,15 @@ class RuntimeExpressionAstValueProjector {
     pattern: ArrayBindingPattern,
     path: RuntimeExpressionAstPath,
   ): RuntimeExpressionAstValue | null {
+    if (pattern.unspacedOf === 'array-binding'
+      || (pattern.unspacedOf === 'array-destructuring' && this.target !== 'post-rc2-preview')) {
+      return this.pending(
+        RuntimeExpressionAstProjectionReasonKind.BindingPatternRepresentationPending,
+        pattern,
+        path,
+        'This iterator parses as an unassigned ArrayBindingPattern. Add spaces around of for array destructuring.',
+      );
+    }
     const bindingContext: RuntimeExpressionAstValue = { $kind: 'AccessThis', ancestor: 0 };
     const list: RuntimeExpressionAstValue[] = [];
     let exact = true;

@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { scopeOptionalAncestor } from '../expression/ast.js';
 import type {
   BinaryExpression,
   ExpressionPrimitiveLiteralValue,
@@ -167,7 +168,8 @@ export class CheckerExpressionScopeNarrower {
     if (polarity !== CheckerExpressionScopeNarrowingPolarity.Truthy && polarity !== CheckerExpressionScopeNarrowingPolarity.Falsy) return null;
     const shortCircuit = expression.$kind === 'CallMember'
       ? expression.optionalMember || expression.optionalCall
-      : expression.$kind !== 'CallGlobal' && (expression.optional || (expression.$kind === 'CallScope' && expression.optionalAccess));
+      : expression.$kind !== 'CallGlobal'
+        && (expression.optional || (expression.$kind === 'CallScope' && scopeOptionalAncestor(expression) != null));
     if (shortCircuit && polarity === CheckerExpressionScopeNarrowingPolarity.Falsy) return null;
 
     const predicate = this.readCallPredicate?.(expression, context.child(expression, 'predicate'));

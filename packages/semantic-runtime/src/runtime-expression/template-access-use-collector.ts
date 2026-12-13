@@ -13,6 +13,7 @@ import { AureliaArrayCallbackParameterShape, aureliaArrayMethodSemanticsFor } fr
 import {
   AuthoredScopePathKind,
   expressionHasOptionalChain,
+  scopeOptionalAncestor,
 } from '../expression/ast.js';
 import {
   RuntimeExpressionAccessCoverage,
@@ -102,7 +103,10 @@ function collectAccessUses(
       });
       return;
     case 'AccessScope':
-      addScopeAccess(rows, expression, context, role, RuntimeExpressionAccessForm.Scope);
+      addScopeAccess(
+        rows, expression, optionalContext(context, scopeOptionalAncestor(expression) != null, expression),
+        role, RuntimeExpressionAccessForm.Scope,
+      );
       return;
     case 'AccessMember': {
       collectAccessUses(expression.object, rows, context);
@@ -211,14 +215,14 @@ function collectAccessUses(
       addScopeAccess(
         rows,
         expression,
-        optionalContext(context, expression.optionalAccess, expression),
+        optionalContext(context, scopeOptionalAncestor(expression) != null, expression),
         RuntimeExpressionAccessRole.Call,
         RuntimeExpressionAccessForm.ScopeCall,
       );
       expression.args.forEach((arg) => collectCallArgument(
         arg,
         rows,
-        callArgumentContext(context, expression.optional || expression.optionalAccess, expression),
+        callArgumentContext(context, expressionHasOptionalChain(expression, 'runtime'), expression),
         null,
       ));
       return;
@@ -287,7 +291,7 @@ function collectCallMemberAccessUses(
     expression,
     optionalContext(
       context,
-      expression.optionalMember || expressionHasOptionalChain(expression.object),
+      expression.optionalMember || expressionHasOptionalChain(expression.object, 'runtime'),
       expression,
     ),
     RuntimeExpressionAccessRole.Call,
@@ -457,7 +461,7 @@ function propertyAccessContext(
   expression: AccessMemberExpression | AccessKeyedExpression,
   role: RuntimeExpressionAccessRole,
 ): AccessCollectionContext {
-  if (expression.optional || expressionHasOptionalChain(expression.object)) {
+  if (expressionHasOptionalChain(expression, 'runtime')) {
     return optionalContext(context, true, expression);
   }
   // Even a non-optional access skips the observation and property read on a nullish receiver

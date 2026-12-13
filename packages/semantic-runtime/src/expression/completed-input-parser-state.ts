@@ -1,4 +1,5 @@
 import { Scanner, type Token } from './expression-scanner.js';
+import { frameworkRuleEnabled, type SemanticFrameworkRule } from '../framework/versions.js';
 import {
   absoluteTextSpan,
   DecodedExpressionSpan,
@@ -48,7 +49,12 @@ export class CompletedInputParserState {
   readonly failures: CompletedInputFailureTracker;
   private lastTokenEnd = 0;
 
-  constructor(source: string, baseSpan: SourceSpan | null = null, private currentScopeDepth = 0) {
+  constructor(
+    source: string,
+    baseSpan: SourceSpan | null = null,
+    private currentScopeDepth = 0,
+    readonly frameworkRules?: readonly SemanticFrameworkRule[],
+  ) {
     this.source = source;
     this.baseSpan = baseSpan ? normalizeSpan(baseSpan) : null;
     this.scanner = new Scanner(source);
@@ -59,6 +65,11 @@ export class CompletedInputParserState {
 
   get consumedEnd(): number {
     return this.lastTokenEnd;
+  }
+
+  /** Standalone parsing retains authored intent; an admitted compiler world selects actual guard semantics. */
+  get lowersOptionalAncestor(): boolean {
+    return frameworkRuleEnabled(this.frameworkRules, 'optional-ancestor', true);
   }
 
   /** Runtime Scope offset applied by the framework parser while parsing an Aurelia arrow callback body. */

@@ -300,7 +300,11 @@ export class CompletedInputPrimaryCorridor {
           this.state.restoreCheckpoint(optional);
           break;
         }
-        guards.push({ qualifierIndex: qualifierSpans.length - 1, span: this.state.spanFromToken(dot) });
+        guards.push({
+          qualifierIndex: qualifierSpans.length - 1,
+          span: this.state.spanFromToken(dot),
+          lowered: this.state.lowersOptionalAncestor,
+        });
       }
       if (maybeParent.type === TokenType.KeywordDollarParent) {
         this.state.nextToken();

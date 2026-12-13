@@ -59,6 +59,17 @@ import type {
  * convenience aliases that callers can derive from the classes directly.
  */
 export class ExpressionParseResultInspector {
+  /** Includes closed constructor witnesses retained when the enclosing call or collection failed. */
+  static nestedBareConstructors(result: ExpressionParseResult): readonly NewExpression[] {
+    const constructors: NewExpression[] = [];
+    for (const root of stableExpressionRoots(result)) {
+      visitExpressionAstNodes(root, node => {
+        if (node.$kind === 'New' && node.enclosingDelimiter != null) constructors.push(node);
+      });
+    }
+    return constructors;
+  }
+
   static isCompleted(
     result: ExpressionParseResult,
   ): result is CompletedExpressionParseResult {

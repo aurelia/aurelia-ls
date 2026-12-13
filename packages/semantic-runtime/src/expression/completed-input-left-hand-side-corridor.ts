@@ -1,4 +1,5 @@
 import { TokenType, type Token } from './expression-scanner.js';
+import { frameworkRuleEnabled } from '../framework/versions.js';
 import {
   AccessGlobalExpression,
   AccessKeyedExpression,
@@ -117,7 +118,9 @@ export class CompletedInputLeftHandSideCorridor {
     }
 
     let args: IsAssign[] = [];
-    if (this.state.peekToken().type === TokenType.OpenParen) {
+    const tail = this.state.peekToken();
+    const delimiter = this.enclosingConstructorDelimiter(tail);
+    if (tail.type === TokenType.OpenParen) {
       const parsedArgs = this.parseArguments();
       if (isParseFailure(parsedArgs)) {
         if (isParseCompanionFailure(parsedArgs)) {
@@ -136,8 +139,43 @@ export class CompletedInputLeftHandSideCorridor {
       this.state.span(newTok.start, this.state.consumedEnd),
       func,
       args,
+      delimiter,
     );
+    if (delimiter != null && !frameworkRuleEnabled(this.state.frameworkRules, 'constructor-terminator', true)) {
+      // RC parsers consume one extra token after a bare constructor. Keep the closed constructor for
+      // navigation while refusing to hand the enclosing call/collection to a runtime that rejects it.
+      return this.state.failures.frontierOnlyFailureAt(
+        expression.span,
+        'This parser consumes the enclosing delimiter after a bare constructor. Add () to the constructor.',
+        null,
+        ExpressionFrontierKind.AwaitingClosingDelimiter,
+        [ExpressionExpectedContinuationClass.OpenParen],
+        ExpressionCompanionFrameKind.NewExpression,
+        expression.span,
+        this.state.delimiters.snapshot(),
+        [this.state.prefixRefs.child(expression)],
+        ExpressionFrameworkErrorCode.ParseMissingExpectedToken,
+      );
+    }
     return this.parseLeftHandSideTail(expression, allowCalls);
+  }
+
+  private enclosingConstructorDelimiter(token: Token) {
+    if (token.type === TokenType.OpenParen || this.state.delimiters.depth === 0) return null;
+    const owner = this.state.delimiters.snapshot().at(-1)?.kind;
+    if ((token.type === TokenType.CloseParen && owner === MatchedDelimiterKind.Paren)
+      || (token.type === TokenType.CloseBracket && owner === MatchedDelimiterKind.Bracket)
+      || (token.type === TokenType.CloseBrace && owner === MatchedDelimiterKind.Brace)) {
+      return this.state.spanFromToken(token);
+    }
+    // A swallowed comma before an identifier breaks the list, as in [new Map, label]. A trailing
+    // comma or a following call/index/operator can instead change the parse; don't claim AUR0167.
+    if (token.type !== TokenType.Comma) return null;
+    const checkpoint = this.state.createCheckpoint(token.start);
+    this.state.nextToken();
+    const next = this.state.peekToken();
+    this.state.restoreCheckpoint(checkpoint);
+    return next.type === TokenType.Identifier ? this.state.spanFromToken(token) : null;
   }
 
   private parseMemberExpression(): ParsedLeftHandSide {
@@ -295,7 +333,9 @@ export class CompletedInputLeftHandSideCorridor {
         owner.ancestor,
         questionDot == null
           ? owner.authoredScopePath
-          : owner.authoredScopePath?.withOptionalAccess(this.state.spanFromToken(questionDot)) ?? null,
+          : owner.authoredScopePath?.withOptionalAccess(
+              this.state.spanFromToken(questionDot), this.state.lowersOptionalAncestor,
+            ) ?? null,
         questionDot != null,
       );
     }
