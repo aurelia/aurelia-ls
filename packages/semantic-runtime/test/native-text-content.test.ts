@@ -53,11 +53,18 @@ async function compile(source: string, target: TemplateCompilerTarget) {
         source: describeAddress(runtime.workspace.store, binding.sourceAddressHandle),
       }));
     const batch = materializeSemanticAppTemplateCompilerHandoffs({ app, templateSourcePaths: [file] });
+    const resultRefreshes = app.bindingObservedDependencies({ size: 100 }, 'handles').value.rows
+      .filter(row => row.occurrence.dependencyKind === 'binding-result-collection-read'
+        && row.occurrence.accessUse.phase === 'source-evaluation')
+      .map(row => ({
+        start: row.occurrence.accessUse.source?.start,
+        guards: row.occurrence.accessUse.executionQualifiers.map(q => q.kind),
+      }));
     const handoff = batch.resources.find(row => row.resourceName === 'my-app')!;
     expect(handoff.state, handoff.reasons.map(reason => reason.summary).join('\n'))
       .toBe(TemplateCompilerCompiledHandoffState.Exact);
     expect(handoff.value?.compilerTarget).toBe(target);
-    return { interpolations, content, definitions: handoff.value!.definitions,
+    return { interpolations, content, resultRefreshes, definitions: handoff.value!.definitions,
       targets: batch.runtimeRegistrationRequirements.nodeObserverLocator.targets };
   } finally {
     runtime.retireWorkspaceIncarnation();
@@ -75,7 +82,13 @@ describe('native textarea and title content', () => {
   });
 
   test('RC.2 keeps a text target for each expression inside the native element', async () => {
-    const { definitions, interpolations, content } = await compile(markup, 'rc2');
+    const { definitions, interpolations, content, resultRefreshes } = await compile(markup, 'rc2');
+    // The five text holes are ContentBindings. The attribute hole is an InterpolationPartBinding.
+    expect(resultRefreshes).toHaveLength(6);
+    for (const { start, guards } of resultRefreshes) {
+      expect(guards).toEqual(start === markup.lastIndexOf('message')
+        ? ['runtime-array-result-guard'] : ['runtime-array-result-guard', 'binding-result-changed-guard']);
+    }
     const { rows, tree } = definitions[0]!;
     expect(rows.map(row => row.map(item => item.value.type))).toEqual([[12], [30], [30], [30], [30], [30], [11]]);
     expect(interpolations).toHaveLength(1);
@@ -86,7 +99,9 @@ describe('native textarea and title content', () => {
   });
 
   test('preview targets the element after its own attributes but binds each decoded expression independently', async () => {
-    const { definitions, interpolations, content, targets } = await compile(markup, 'post-rc2-preview');
+    const { definitions, interpolations, content, targets, resultRefreshes } = await compile(markup, 'post-rc2-preview');
+    expect(resultRefreshes).toHaveLength(6);
+    for (const { guards } of resultRefreshes) expect(guards).toEqual(['runtime-array-result-guard']);
     const { rows, tree } = definitions[0]!;
     expect(rows.map(row => row.map(item => item.value.type))).toEqual([[12, 11], [11], [30], [30], [11]]);
     expect(rows[0]![1]!.value).toMatchObject({

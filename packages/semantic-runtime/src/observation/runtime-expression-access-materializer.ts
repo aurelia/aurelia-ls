@@ -1,3 +1,4 @@
+import type { TemplateCompilerTarget } from '../compiler-target.js';
 import type { BindingScope } from '../configuration/scope.js';
 import {
   expressionSourceName,
@@ -210,6 +211,7 @@ export class RuntimeExpressionAccessMaterializationRequest {
     readonly scopes: TemplateScopeConstructionEmission,
     readonly typeSystem: TypeSystemProject | null,
     readonly expressionWorld: CheckerExpressionTypeWorld,
+    readonly compilerTarget: TemplateCompilerTarget,
   ) {}
 }
 
@@ -499,6 +501,7 @@ export class RuntimeExpressionAccessMaterializer {
           });
           const resultObservations = this.resultObservationUsesForContext(
             accessContext,
+            input.compilerTarget,
             `${bindingLocal}:result-observation:${contextIndex}`,
             source,
           );
@@ -550,6 +553,7 @@ export class RuntimeExpressionAccessMaterializer {
 
   private resultObservationUsesForContext(
     context: RuntimeBindingExpressionAccessContext,
+    compilerTarget: TemplateCompilerTarget,
     local: string,
     source: RuntimeExpressionAccessUseSourceSet,
   ): {
@@ -567,7 +571,7 @@ export class RuntimeExpressionAccessMaterializer {
       context.expressionProductHandle,
       sourceOperation.operationIndex ?? 0,
     ) ?? context.expression;
-    const publications = bindingResultObservations(context.binding, expression).map((observation, index) =>
+    const publications = bindingResultObservations(context.binding, expression, compilerTarget).map((observation, index) =>
       publishRuntimeExpressionAccessUse({
         store: this.store,
         publication: this.publication,

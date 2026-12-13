@@ -767,6 +767,7 @@ class TemplateRuntimeAnalysisFrame {
       scopes,
       this.request.typeSystem,
       this.expressionWorld,
+      this.request.compilerWorld.compilerTarget,
     ));
   }
 

@@ -888,7 +888,8 @@ data-flow products as authored reads without fabricating an authored access toke
 dependencies are conditional on the runtime Array guard, including for `any` or declared primitive source types, and
 survive one-time AST evaluation because the framework observes the result outside its mode guard. Literal primitive
 expressions have no such effect. Bind, source refresh, and collection refresh retain distinct phases; the RC2 content
-source-refresh path additionally requires changed result identity after clearing stale dependencies. Neither the
+source-refresh path additionally requires changed result identity after clearing stale dependencies. The explicit
+post-RC2 preview reconnects Array results even when identity has not changed. Neither the
 three call-site rows nor ordinary authored dependency occurrence counts are simultaneous subscription capacities.
 Recursive rendering can expose one child binding through both its parent aggregate analysis and its own resource
 analysis. Project-wide observation producers therefore select `resourceLocalBindingObservedDependencies(...)` through
