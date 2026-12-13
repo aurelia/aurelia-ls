@@ -260,21 +260,108 @@ test('collects interpolation resources in raw translation keys and projected beh
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 30_000);
 
-test('keeps an unexecuted capture predicate and retained downstream spread out of exact handoff', async () => {
-  for (const kind of ['predicate', 'downstream'] as const) {
+test('links both composition partitions by original capture order and the actual receiving locator', async () => {
+  const overlay = new MutableProjectSourceOverlay();
+  const authority = new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(overlay));
+  const runtime = await createSemanticRuntime({ workspaceRoot: fixture, projectDiscovery: 'single-root',
+    storeKey: 'composition-spread:forward', projectInputAuthority: authority });
+  const chart = readFileSync(chartSource, 'utf8');
+  overlay.write(appTemplate, '<au-compose component="chart-widget" value.bind="message" message.bind="message" '
+    + 'placeholder="Name" class="hosted" title.bind="message | sanitize &amp; oneTime" change.trigger="replaceModel()"></au-compose>');
+  overlay.write(path.join(fixture, 'src/chart-widget.html'), '<input ...$attrs>');
+  try {
+    for (const phase of ['original', 'alias', 'repaired'] as const) {
+      // The named bindable bypasses the predicate; evaluating it would incorrectly reach mutable.
+      const source = 'let mutable = true;\n' + chart.replace("name: 'chart-widget', template",
+        "name: 'chart-widget', template, capture: (name: string) => name === 'message' ? mutable : !name.startsWith('cla')");
+      overlay.write(chartSource, phase === 'alias' ? source
+        .replace('bindable, customElement', 'bindable, customElement, valueConverter')
+        .replace('@customElement({', "@valueConverter({name:'local', aliases:['sanitize']}) class Local { toView(value: string) { return value; } }\n@customElement({ dependencies: [Local],")
+        : source);
+      authority.advance();
+      const app = await runtime.openApp(options);
+      const analysis = rootResource(app).runtimeAnalysis;
+      const { spreads, composedControllers } = analysis.runtimeComposition;
+      const [host, onward] = spreads.compilations;
+      if (host?.origin.kind !== 'composition-host' || onward?.origin.kind !== 'composition-template') {
+        throw new Error('Expected the composed host and its receiving template.');
+      }
+      expect(onward.origin.contextProductHandle).toBe(host.origin.contextProductHandle);
+      expect(onward.capturedSyntaxProductHandles).toEqual(host.origin.retainedCaptureSyntaxProductHandles);
+      expect(onward.requestorDefinitionProductHandle).toBe(host.targetDefinitionProductHandle);
+      expect(onward.capturedAttributeContextInstructionProductHandle).toBe(host.spreadInstructionProductHandle);
+      const child = composedControllers.find(frame => frame.productHandle === onward.capturedAttributeContextControllerProductHandle);
+      expect(child?.container.identityHandle).toBe(onward.origin.resourceScope.container.identityHandle);
+      expect(child?.container.identityHandle).not.toBe(host.origin.resourceScope.container.identityHandle);
+      const read = () => materializeSemanticAppTemplateCompilerHandoffs({ app });
+      const batch = read();
+      const root = batch.resources.find(resource => resource.resourceName === 'ce-composition-app')!;
+      expect(root.value?.spreadClosure.state).toBe('exact');
+      const cases = root.value!.definitions.flatMap(definition => definition.rows.flat().flatMap(({ value }) =>
+        value.type === TemplateCompilerFrameworkInstructionType.HydrateElement ? value.spreadPlan?.cases ?? [] : []));
+      expect(cases).toMatchObject([
+        { requestorName: 'au-compose', captureOrdinals: [1, 3], target: { localName: 'chart-widget', targetDefinitionMatch: 'explicit-definition' } },
+        { requestorName: 'chart-widget', requestorDefinitionIdentity: host.targetDefinitionIdentityHandle,
+          captureOrdinals: [0, 2, 4, 5], target: { localName: 'input', targetDefinitionMatch: 'structural' },
+          instructions: [
+            { type: TemplateCompilerFrameworkInstructionType.PropertyBinding, to: 'value', mode: 6 },
+            { type: TemplateCompilerFrameworkInstructionType.SetAttribute, to: 'placeholder', value: 'Name' },
+            { type: TemplateCompilerFrameworkInstructionType.PropertyBinding, to: 'title',
+              from: { $kind: 'BindingBehavior', name: 'oneTime', expression: { $kind: 'ValueConverter', name: 'sanitize' } } },
+            { type: TemplateCompilerFrameworkInstructionType.ListenerBinding, to: 'change' },
+          ] },
+      ]);
+      expect(batch.runtimeRegistrationRequirements.resources.leaves.map(leaf => leaf.exportName)).toEqual([
+        'OneTimeBindingBehavior', ...(phase === 'alias' ? [] : ['SanitizeValueConverter']), 'AuCompose', 'AuSlot',
+      ]);
+      if (phase === 'original') {
+        spreads.compilations.splice(1, 1);
+        try {
+          expect(read().resources.find(resource => resource.resourceName === root.resourceName)?.value?.spreadClosure)
+            .toMatchObject({ state: 'open', reasons: [{ reasonKind: 'composition-forwarded-capture-open' }] });
+        } finally { spreads.compilations.splice(1, 0, onward); }
+      }
+    }
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
+test('keeps the original runtime capture identity even when no attributes transfer to the composition host', async () => {
+  const overlay = new MutableProjectSourceOverlay();
+  overlay.write(appTemplate, '<au-compose component="chart-widget" title.bind="message"></au-compose>');
+  overlay.write(chartSource, readFileSync(chartSource, 'utf8').replace("name: 'chart-widget', template",
+    "name: 'chart-widget', template, capture: true"));
+  overlay.write(path.join(fixture, 'src/chart-widget.html'), '<div ...$attrs></div>');
+  const runtime = await openRuntime('all-forwarded', overlay);
+  try {
+    const app = await runtime.openApp(options);
+    const [host, onward] = rootResource(app).runtimeAnalysis.runtimeComposition.spreads.compilations;
+    expect(host?.state).toBe(RuntimeRendererSpreadCompileState.NoCapturedAttributes);
+    expect(onward?.state).toBe(RuntimeRendererSpreadCompileState.Compiled);
+    expect(onward?.capturedAttributeContextInstructionProductHandle).toBe(host?.spreadInstructionProductHandle);
+    const batch = materializeSemanticAppTemplateCompilerHandoffs({ app });
+    expect(batch.resources.every(resource => resource.value?.spreadClosure.state === 'exact')).toBe(true);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 30_000);
+
+test('refuses unstable predicates and forwarding without one root native site', async () => {
+  for (const kind of ['mutable', 'mutation', 'multiple', 'nested'] as const) {
     const overlay = new MutableProjectSourceOverlay();
-    overlay.write(appTemplate, '<au-compose component="chart-widget" message.bind="message" title.bind="message"></au-compose>');
-    overlay.write(chartSource, readFileSync(chartSource, 'utf8').replace("name: 'chart-widget', template",
-      kind === 'predicate' ? "name: 'chart-widget', template, capture: (name: string) => name !== 'message'"
-        : "name: 'chart-widget', template, capture: true"));
-    if (kind === 'downstream') overlay.write(path.join(fixture, 'src/chart-widget.html'), '<div ...$attrs></div>');
+    overlay.write(appTemplate, '<au-compose component="chart-widget" message.bind="message" title.bind="message" class="hosted"></au-compose>');
+    const predicate = kind === 'mutable' ? "(name: string) => name !== 'class' || enabled"
+      : kind === 'mutation' ? '(name: string) => { enabled = !enabled; return enabled; }' : 'true';
+    overlay.write(chartSource, 'let enabled = true;\n' + readFileSync(chartSource, 'utf8')
+      .replace("name: 'chart-widget', template", `name: 'chart-widget', template, capture: ${predicate}`));
+    overlay.write(path.join(fixture, 'src/chart-widget.html'), kind === 'multiple' ? '<input ...$attrs><input ...$attrs>'
+      : kind === 'nested' ? '<section if.bind="message"><input ...$attrs></section>' : '<div ...$attrs></div>');
     const runtime = await openRuntime(kind, overlay);
     try {
       const app = await runtime.openApp(options);
       const compilation = rootResource(app).runtimeAnalysis.runtimeComposition.spreads.compilations[0]!;
       const resource = materializeSemanticAppTemplateCompilerHandoffs({ app }).resources.find(row => row.resourceName === 'ce-composition-app')!;
-      if (kind === 'predicate') {
+      if (kind === 'mutable' || kind === 'mutation') {
         expect(compilation.state).toBe(RuntimeRendererSpreadCompileState.Open);
+        expect(compilation.summary).toContain('not proven stable');
+        expect(compilation.capturedSyntaxProductHandles).toEqual([]);
         expect(compilation.createdInstructionProductHandles).toEqual([]);
         expect(compilation.expressionParseProductHandles).toEqual([]);
         expect(resource.value?.spreadClosure.reasons.some(reason => reason.reasonKind === 'spread-compilation-open')).toBe(true);
@@ -284,6 +371,85 @@ test('keeps an unexecuted capture predicate and retained downstream spread out o
       }
     } finally { runtime.retireWorkspaceIncarnation(); }
   }
+}, 60_000);
+
+test('refuses both recursive AuCompose spread paths and admits their non-recursive neighbors', async () => {
+  const overlay = new MutableProjectSourceOverlay();
+  const authority = new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(overlay));
+  const runtime = await createSemanticRuntime({ workspaceRoot: fixture, projectDiscovery: 'single-root',
+    storeKey: 'composition-spread:ancestor', projectInputAuthority: authority });
+  try {
+    for (const phase of ['bound', 'literal', 'repaired'] as const) {
+      const card = phase === 'literal' ? 'component="card-a"' : `component.bind="flag ? 'card-a' : 'card-b'"`;
+      const field = phase === 'bound' ? `component.bind="flag ? 'field' : 'field'"` : 'component="field"';
+      const inner = `<au-compose ${card} ${phase === 'repaired' ? 'title="hello"' : '...$attrs'}></au-compose>`;
+      const receiver = phase === 'repaired' ? '<input ...$attrs>' : '<my-input ...$attrs></my-input>';
+      const source = [
+        "import { customElement } from '@aurelia/runtime-html';",
+        "import template from './ce-composition-app.html';",
+        "@customElement({name:'card-a',template:'<span>A</span>'}) class CardA {}",
+        "@customElement({name:'card-b',template:'<span>B</span>'}) class CardB {}",
+        `@customElement({name:'inner-el',dependencies:[CardA,CardB],template:${JSON.stringify(inner)}}) class InnerEl { flag=true; }`,
+        "@customElement({name:'outer-el',capture:true,dependencies:[InnerEl],template:'<inner-el></inner-el>'}) class OuterEl {}",
+        "@customElement({name:'my-input',capture:true,template:'<input ...$attrs>'}) class MyInput {}",
+        `@customElement({name:'field',capture:true,dependencies:[MyInput],template:${JSON.stringify(receiver)}}) class Field {}`,
+        "@customElement({name:'ce-composition-app',dependencies:[OuterEl, Field],template}) export class CeCompositionApp { flag=true; message='first'; }",
+      ].join('\n');
+      overlay.write(path.join(fixture, 'src/ce-composition-app.ts'), source);
+      overlay.write(appTemplate, `<outer-el title="hello"></outer-el><au-compose ${field} value.bind="message"></au-compose>`);
+      authority.advance();
+      const app = await runtime.openApp(options);
+      const batch = materializeSemanticAppTemplateCompilerHandoffs({ app });
+      for (const [name, reasonKind] of [
+        ['inner-el', 'composition-ancestor-spread-open'],
+        ['ce-composition-app', 'composition-recaptured-transfer-open'],
+      ] as const) {
+        const closure = batch.resources.find(resource => resource.resourceName === name)?.value?.spreadClosure;
+        if (phase === 'repaired') {
+          expect(closure?.state).toBe('exact');
+        } else {
+          expect(closure).toMatchObject({ state: 'open', reasons: [{ reasonKind }] });
+          const site = closure!.reasons[0]!.source!;
+          expect(source.slice(site.start, site.end)).toBe('...$attrs');
+        }
+      }
+    }
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
+test('checks spread binding defaults against the final attribute owner without changing explicit modes', async () => {
+  const overlay = new MutableProjectSourceOverlay();
+  const authority = new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(overlay));
+  const runtime = await createSemanticRuntime({ workspaceRoot: fixture, projectDiscovery: 'single-root',
+    storeKey: 'composition-spread:final-mapper', projectInputAuthority: authority });
+  try {
+    for (const [editable, command, expectedMode] of [
+      ['true', 'bind', 6], ['${editable}', 'bind', null], ['${editable}', 'to-view', 2],
+    ] as const) {
+      overlay.write(path.join(fixture, 'src/ce-composition-app.ts'), [
+        "import { customElement } from '@aurelia/runtime-html';",
+        "import template from './ce-composition-app.html';",
+        `@customElement({name:'field-shell',capture:true,template:'<div contenteditable="${editable}" ...$attrs></div>'})`,
+        'class FieldShell { editable = true; }',
+        "@customElement({name:'ce-composition-app',dependencies:[FieldShell],template}) export class CeCompositionApp { message='first'; }",
+      ].join('\n'));
+      overlay.write(appTemplate, `<field-shell textcontent.${command}="message"></field-shell>`);
+      authority.advance();
+      const app = await runtime.openApp(options);
+      const batch = materializeSemanticAppTemplateCompilerHandoffs({ app });
+      const root = batch.resources.find(resource => resource.resourceName === 'ce-composition-app')!.value!;
+      if (expectedMode === null) {
+        expect(root.spreadClosure).toMatchObject({
+          state: 'open', reasons: [{ reasonKind: 'spread-target-binding-mode-unproven' }],
+        });
+      } else {
+        expect(root.spreadClosure.state).toBe('exact');
+        expect(root.definitions[0]!.rows[0]![0]!.value).toMatchObject({
+          spreadPlan: { cases: [{ instructions: [{ to: 'textContent', mode: expectedMode }] }] },
+        });
+      }
+    }
+  } finally { runtime.retireWorkspaceIncarnation(); }
 }, 60_000);
 
 test('rejects a captured template controller atomically and retains its authored compiler diagnostic', async () => {

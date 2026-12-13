@@ -812,15 +812,18 @@ products; target JavaScript emission remains outside this substrate.
   consumers can use an exact static handoff when spread closure is open, while generated-compiler consumers must
   require exact closure. Recursive pass-through whose ultimate target belongs to a descendant resource family remains
   typed Open until target-family ownership is indexed independently from requestor ownership.
-- `runtime-composition-spread-compilation.ts` invokes that same compiler host for ready, single-CE `AuCompose`
-  contexts. It partitions original captures by the selected CE's bindable property keys and boolean capture policy,
+- `runtime-composition-spread-compilation.ts` invokes that same compiler host for each reachable named CE of an
+  `AuCompose` site. It partitions original captures by the selected CE's bindable property keys and capture policy,
   and creates an addressless host owned by the composition context. AuCompose is the compiler requestor; its own
   leaf/root container selects resources, not the enclosing component's dependencies or the composed CE's local scope.
   These are compiler products, not invented rendered bindings. Shared resource ownership joins their instruction,
   expression and diagnostic products back to the original attributes; ordinary spread's mirrored binding/compiler
   refusal is presented once. The detached plan retains ordered capture ordinals and exact selected-definition
   identity because native composition partitions captures into fresh arrays and scoped definitions can share names.
-  Capture predicates and onward transfer into the composed CE's own spread remain Open in this initial corridor.
+  For a statically selected CE, retained attributes can transfer again at a single root native `...$attrs` site.
+  This second invocation resolves the child's registered dependencies and carries its own capture ordinals.
+  A predicate needs proof that its result is stable across activations and has no external effects. Unproved
+  predicates and downstream transfers without an exact receiving controller remain Open.
 - `runtime-binding-issue.ts` owns binding-lifecycle diagnostics that are not binding-behavior or scope-effect
   diagnostics. `SpreadBinding` currently spends runtime-html `no_spread_scope_context_found` (`AUR9999`) when
   captured-attribute transfer cannot find the next hydration context, and `no_spread_template_controller` (`AUR9998`)
@@ -1716,11 +1719,15 @@ AOT compiler replacement or runtime resource/renderer selection.
 A selective template-source request is conservative unless it still covers the complete runtime resource cohort.
 Captured-spread interface demand is typed separately from general runtime template compilation: an exact AOT spread
 lookup can discharge the former. `runtime-composition-compiler-demand.ts` joins exact browser/authored instruction
-ownership to the shared composition inquiry for literal named-CE and null-template composition. Every selected CE must
-belong to the emitted compiler cohort in its actual DI context; bound component inputs, dynamic markup, reference
-escapes, and unclosed captured-attribute compilation retain compiler demand. Evaluated candidates and TypeScript union
-coverage are not lifetime closure. Compiler-only composition spread instructions use numeric ABI plus the active
-Rendering service, without invented rendered-instruction claims. Their resource requirements include every wrapper in
+ownership to the shared composition inquiry for named-CE and null-template composition. For a to-view or one-time
+component binding, `runtime-composition-names.ts` enumerates string literal results, including both arms of each
+conditional. The authored and final expressions must prove the same set. All names must resolve at the construction
+hydration container to emitted definitions. Aliases may share a definition, but each distinct target needs the
+correct capture partition. This proves future compiler demand without pretending all children are active now.
+Mutable result reads, converted results, dynamic markup, reference escapes and unclosed captures retain compiler
+demand. An evaluated value or a TypeScript union is not a lifetime bound. Compiler-only composition spread
+instructions use numeric ABI plus the active Rendering service, without invented rendered-instruction claims.
+Their resource requirements include every wrapper in
 the accepted capture expressions and known behavior-to-converter projections. The value comes from the declaring
 scope, but resource resolution uses the actual AuCompose invocation container. Raw i18n key interpolations also
 contribute demand despite having no ordinary expression product. This is a may-use set, not a lifecycle simulation:

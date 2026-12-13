@@ -10,7 +10,10 @@ import {
   type CompositionContext, type CompositionController,
 } from './runtime-composition.js';
 import { sameHydrateElementOwnership } from './runtime-hydrate-element-ownership.js';
+import { boundCompositionTargets, finiteCompositionNames } from './runtime-composition-names.js';
+import { RuntimeRendererSpreadCompileState } from './runtime-renderer.js';
 import { RuntimeSpreadCompilationHandoffState } from './runtime-spread-compilation-handoff.js';
+import { TemplateCompilerFrameworkBindingMode, TemplateCompilerFrameworkInstructionType } from './template-instruction-runtime-value.js';
 import {
   RuntimeRegistrationRequirementReasonKind, runtimeRegistrationRequirementReason,
   type RuntimeRegistrationRequirementCompilerInput, type RuntimeRegistrationRequirementReason,
@@ -38,7 +41,7 @@ interface CompositionOccurrence {
   readonly controller: CompositionController;
 }
 
-/** Compiler demand for the bounded authored literal composition envelope, over one current app generation. */
+/** Compiler demand for named composition over one current app generation, including all literal choice arms. */
 export class RuntimeCompositionCompilerDemand {
   private readonly occurrences = new Map<ProductHandle, CompositionOccurrence[]>();
   private readonly compiledTemplates = new Map<ProductHandle, Set<ProductHandle>>();
@@ -70,13 +73,15 @@ export class RuntimeCompositionCompilerDemand {
       RuntimeRegistrationRequirementReasonKind.RuntimeTemplateCompilationRequired,
       summary, [instruction.productHandle, AU_COMPOSE_TARGET_NAME, ...keys],
     );
-    if (instruction.captureSyntaxProductHandles.length > 0
-      && (input.spreadHandoff?.state !== RuntimeSpreadCompilationHandoffState.Exact
-        || !input.spreadHandoff.plansByInstruction.has(instruction))) {
-      return refuse('AuCompose captured attributes require an exact composition-host spread compilation handoff.');
-    }
     const literals = compositionLiteralInputs(input, instruction);
-    if (literals == null) return refuse('AuCompose component/template inputs are not confined to authored literal instructions.');
+    if (typeof literals === 'string') return refuse(literals);
+    const plan = input.spreadHandoff?.state === RuntimeSpreadCompilationHandoffState.Exact
+      ? input.spreadHandoff.plansByInstruction.get(instruction) : null;
+    const captures = instruction.captureSyntaxProductHandles.length > 0;
+    const captureFailure = () => refuse([
+      'AuCompose captured attributes require an exact composition-host spread compilation handoff.',
+      input.spreadHandoff?.reasons[0]?.summary,
+    ].filter(Boolean).join(' '));
     const authored = input.resource.compilation.compiledTemplate.instructions.filter(
       (candidate): candidate is HydrateElementInstruction => candidate instanceof HydrateElementInstruction
         && sameHydrateElementOwnership(instruction, candidate),
@@ -85,13 +90,50 @@ export class RuntimeCompositionCompilerDemand {
     const occurrences = this.occurrences.get(authored[0]!.productHandle) ?? [];
     if (occurrences.length === 0) return refuse('AuCompose compiler demand requires the shared runtime composition inquiry.');
     for (const { context, controller, resource } of occurrences) {
+      if (resource.runtimeAnalysis.controllerBind.sourceOperations.some((operation) =>
+        operation.targetControllerProductHandle === context.hostControllerProductHandle,
+      )) return refuse('AuCompose controller or component escapes through a runtime reference binding.', [context.productHandle]);
+      if (literals.boundNames != null) {
+        const analysis = resource.runtimeAnalysis;
+        const host = analysis.runtimeRendering.readController(context.hostControllerProductHandle);
+        const targets = host == null ? null : boundCompositionTargets(analysis.expressionWorld.projector.publication, analysis, host, context);
+        const names = literals.boundNames;
+        if (targets == null || targets.size !== names.size || [...targets.keys()].some(name => !names.has(name))) {
+          return refuse('AuCompose authored and compiler-final bindings do not prove the same finite resource names.', [context.productHandle]);
+        }
+        for (const [name, target] of targets) {
+          if (target == null) return refuse(`AuCompose component name '${name}' did not resolve to a visible custom-element definition.`,
+            [context.productHandle, name]);
+          if (!this.compiledTemplates.has(target)) return refuse(
+            `AuCompose component name '${name}' selected a definition outside the exact emitted compiler cohort.`,
+            [context.productHandle, target]);
+        }
+        if (!captures) continue;
+        if (plan == null) return captureFailure();
+        for (const [name, target] of targets) {
+          const observed = analysis.runtimeComposition.spreads.compilations.filter(compilation =>
+            compilation.origin.kind === 'composition-host' && compilation.origin.contextProductHandle === context.productHandle
+            && compilation.targetDefinitionProductHandle === target);
+          const invocation = observed.length === 1 ? observed[0] : null;
+          if (invocation?.state === RuntimeRendererSpreadCompileState.NoCapturedAttributes
+            && invocation.capturedSyntaxProductHandles.length === 0) continue;
+          if (invocation?.state !== RuntimeRendererSpreadCompileState.Compiled || invocation.targetDefinitionIdentityHandle == null
+            || !plan.cases.some(entry => entry.target.targetDefinitionMatch === 'explicit-definition'
+              && entry.target.definitionIdentity === invocation.targetDefinitionIdentityHandle
+              && entry.captureOrdinals.length === invocation.capturedSyntaxProductHandles.length
+              && entry.captureOrdinals.every((ordinal, index) =>
+                instruction.captureSyntaxProductHandles[ordinal] === invocation.capturedSyntaxProductHandles[index]))) {
+            return refuse(`AuCompose component name '${name}' has no exact capture plan in this invocation.`,
+              [context.productHandle, name]);
+          }
+        }
+        continue;
+      }
+      if (captures && plan == null) return captureFailure();
       if (context.componentBinding != null || context.templateBinding != null
         || context.staticComponent !== literals.component || context.staticTemplate !== literals.template) {
         return refuse('AuCompose authored and compiler-final component/template inputs do not share literal authority.', [context.productHandle]);
       }
-      if (resource.runtimeAnalysis.controllerBind.sourceOperations.some((operation) =>
-        operation.targetControllerProductHandle === context.hostControllerProductHandle,
-      )) return refuse('AuCompose controller or component escapes through a runtime reference binding.', [context.productHandle]);
       if (context.loadState !== CompositionLoadStateKind.Ready) {
         return refuse('AuCompose input loading is not closed for this composition occurrence.', [context.productHandle]);
       }
@@ -119,18 +161,32 @@ export class RuntimeCompositionCompilerDemand {
 function compositionLiteralInputs(
   input: RuntimeRegistrationRequirementCompilerInput,
   instruction: HydrateElementInstruction,
-): { component: string | null; template: string | null } | null {
+): { component: string | null; template: string | null; boundNames: ReadonlySet<string> | null } | string {
   const instructions = new Map(input.family?.instructions.map((entry) => [entry.productHandle, entry]));
   const literals: { component: string | null; template: string | null } = { component: null, template: null };
+  let boundNames: ReadonlySet<string> | null = null;
+  const unsupported = 'AuCompose component/template inputs are not confined to authored literal instructions.';
   for (const handle of instruction.bindableInstructionProductHandles) {
     const child = instructions.get(handle);
     if (child instanceof SetPropertyInstruction) {
-      if (child.targetProperty === 'component' || child.targetProperty === 'template') literals[child.targetProperty] = child.value;
+      if (child.targetProperty === 'component' || child.targetProperty === 'template') {
+        if (boundNames != null || literals[child.targetProperty] != null) return unsupported;
+        literals[child.targetProperty] = child.value;
+      }
     } else if (child instanceof PropertyBindingInstruction) {
-      if (child.targetProperty === 'component' || child.targetProperty === 'template') return null;
+      if (child.targetProperty === 'template') return unsupported;
+      if (child.targetProperty !== 'component') continue;
+      if (boundNames != null || literals.component != null || literals.template != null) return unsupported;
+      const wire = input.instructions?.valueForInstruction(child);
+      if (wire?.type !== TemplateCompilerFrameworkInstructionType.PropertyBinding
+        || (wire.mode !== TemplateCompilerFrameworkBindingMode.OneTime && wire.mode !== TemplateCompilerFrameworkBindingMode.ToView)) {
+        return 'AuCompose component binding must supply the component through a to-view or one-time binding.';
+      }
+      boundNames = finiteCompositionNames(wire.from);
+      if (boundNames == null) return 'AuCompose component binding must choose only literal resource names, including every conditional branch.';
     } else if (child instanceof InterpolationInstruction) {
-      if (child.target === 'component' || child.target === 'template') return null;
-    } else return null;
+      if (child.target === 'component' || child.target === 'template') return unsupported;
+    } else return unsupported;
   }
-  return literals;
+  return { ...literals, boundNames };
 }

@@ -7,6 +7,7 @@ import type { FieldProvenance } from '../kernel/provenance.js';
 import { auLink } from '../kernel/au-link.js';
 import type { StaticCallableSlot } from '../evaluation/function-execution.js';
 import type { BindableDefinition, BindableDefinitionContribution } from './bindable-definition.js';
+import type { HtmlTemplateDefinitionDeclaration } from './html-template-metadata.js';
 import { ResourceDefinitionKind } from './resource-kind.js';
 import type {
   ComponentResourceDefinitionContributionKind,
@@ -87,6 +88,8 @@ export class CustomElementTemplateDefinition {
     readonly sourceMap: TemplateSourceOffsetMap | null = null,
     /** Revision of the complete authored file from which markup and metadata were admitted. */
     readonly authoredSourceRevision: string | null = null,
+    /** A paired HTML declaration not yet folded into the resource definition used by its callers. */
+    readonly unrepresentedHtmlDeclaration: HtmlTemplateDefinitionDeclaration | null = null,
   ) {}
 }
 

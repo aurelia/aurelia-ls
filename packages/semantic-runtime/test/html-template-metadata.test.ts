@@ -21,3 +21,33 @@ test('extracts only enclosing template imports and preserves the positions of re
   expect(offsets[metadata.markup.indexOf(usage)]).toBe(source.indexOf(usage));
   expect(offsets.at(-1)).toBe(source.length);
 });
+
+test.each(['bindable', 'alias', 'containerless', 'capture', 'use-shadow-dom'])(
+  'retains the first enclosing %s header declaration in physical source coordinates',
+  name => {
+    const prefix = '<import from="./related"></import>\r\n<!-- before -->';
+    const tag = `<${name.toUpperCase()} name="customer">`;
+    const attribute = `${name}="customer"`;
+    for (const [markup, expected] of [
+      [`${tag}</${name}><capture></capture>`, tag],
+      [`<template id="host" ${attribute}><capture></capture></template>`, attribute],
+    ] as const) {
+      const source = prefix + markup;
+      const metadata = readHtmlTemplateMetadata(source);
+      const start = source.indexOf(expected);
+      expect(metadata.firstDefinitionDeclaration).toEqual({ name, start, end: start + expected.length });
+      expect(metadata.markup).toBe('\r\n<!-- before -->' + markup);
+    }
+  },
+);
+
+test('excludes class uses, local-element bindables, inert text and empty declarations', () => {
+  const source = [
+    '<!-- <bindable name="not-real"> -->',
+    '<textarea><alias name="not-real"></alias></textarea>',
+    '<my-widget containerless capture alias="real-attribute" bindable="yes"></my-widget>',
+    '<template as-custom-element="local-panel"><bindable name="title"></bindable></template>',
+    '<template bindable=", " alias=""><bindable></bindable><alias name=" "></alias></template>',
+  ].join('\n');
+  expect(readHtmlTemplateMetadata(source).firstDefinitionDeclaration).toBeNull();
+});

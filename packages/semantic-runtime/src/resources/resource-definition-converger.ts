@@ -1971,6 +1971,7 @@ function readAdmittedHtmlTemplate(
       source.addressHandle,
       source.sourceMap,
       authoredSource.contentRevision,
+      moduleRole === CustomElementTemplateModuleRole.DefinitionModule ? metadata.firstDefinitionDeclaration : null,
     ),
     source.records,
     readHtmlTemplateDependencies(context, admission.path, metadata.imports),

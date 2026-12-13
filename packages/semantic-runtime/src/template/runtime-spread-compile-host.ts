@@ -4,6 +4,7 @@ import type { ProductHandle } from '../kernel/handles.js';
 import { InstructionIdentity } from '../kernel/identity.js';
 import { MaterializedProduct } from '../kernel/materialization.js';
 import { OpenSeamReasonKind } from '../kernel/open-seam.js';
+import type { ProductDetailReadView } from '../kernel/product-details.js';
 import { KernelStoreBatch, type KernelStore, type KernelStoreRecord } from '../kernel/store.js';
 import { KernelPublicationPlan, publishProductDetails, type KernelPublicationContext } from '../kernel/publication.js';
 import { KernelVocabulary } from '../kernel/vocabulary.js';
@@ -138,12 +139,19 @@ export class RuntimeTemplateCompilerSpreadCompileHost implements TemplateCompile
       );
     }
 
-    const targetDefinition = this.targetDefinition(request, targetNode);
+    // HtmlElement carries only attribute references. AttrMapper needs the receiving element's values
+    // (notably INPUT.type), even when the binding syntax came from a different template.
+    const owner = readSpreadAttributeOwner(this.publication, targetNode);
+    if (owner == null) {
+      return TemplateCompilerSpreadCompileResult.open(request, 'Captured binding target lost its attribute values.',
+        [OpenSeamReasonKind.BindingTargetProductMissing]);
+    }
+    const targetDefinition = this.targetDefinition(request, owner);
     const attributeInstructions: HydrateAttributeInstruction[] = [];
     const rootInstructions: TemplateInstruction[] = [];
     const createdInstructions: TemplateInstruction[] = [];
     for (const syntax of request.capturedSyntaxes) {
-      const compiled = this.compileCapturedSyntax(request, syntax, targetNode, targetDefinition);
+      const compiled = this.compileCapturedSyntax(request, syntax, owner, targetDefinition);
       if (compiled instanceof TemplateCompilerSpreadCompileResult) {
         this.publishInlineBindingProducts(false);
         return compiled;
@@ -167,9 +175,10 @@ export class RuntimeTemplateCompilerSpreadCompileHost implements TemplateCompile
   private compileCapturedSyntax(
     request: TemplateCompilerSpreadCompileRequest,
     syntax: AttributeSyntax,
-    targetNode: HtmlElement,
+    owner: HtmlElementAttributeOwner,
     targetDefinition: CustomElementDefinition | null,
   ): SpreadCompileInstructionSet | TemplateCompilerSpreadCompileResult {
+    const targetNode = owner.element;
     const target = syntax.target;
     if (target === '...$attrs') {
       const instruction = this.createInstruction(request, syntax, TemplateInstructionKind.SpreadTransferedBinding, 'spread-transfered-binding',
@@ -201,7 +210,7 @@ export class RuntimeTemplateCompilerSpreadCompileHost implements TemplateCompile
         [OpenSeamReasonKind.BindingCommandExecutableBodyOpen]);
     }
     if (command != null && command.executable.ignoreAttr) {
-      return this.commandInstructions(request, syntax, targetNode, null, null, command);
+      return this.commandInstructions(request, syntax, owner, null, null, command);
     }
 
     if (targetDefinition != null) {
@@ -209,7 +218,7 @@ export class RuntimeTemplateCompilerSpreadCompileHost implements TemplateCompile
       if (bindable != null) {
         const inner = command == null
           ? instructionSet([this.bindableValueInstruction(request, syntax, targetNode, bindable.definition.name)])
-          : this.commandInstructions(request, syntax, targetNode, bindable, targetDefinition.productHandle, command);
+          : this.commandInstructions(request, syntax, owner, bindable, targetDefinition.productHandle, command);
         if (inner instanceof TemplateCompilerSpreadCompileResult) {
           return inner;
         }
@@ -230,7 +239,7 @@ export class RuntimeTemplateCompilerSpreadCompileHost implements TemplateCompile
           `SpreadBinding.addChild does not allow captured template controller '${target}' to be spread onto '${targetNode.tagName}'.`,
         );
       }
-      const props = this.customAttributeInstructions(request, syntax, targetNode, attributeDefinition, command);
+      const props = this.customAttributeInstructions(request, syntax, owner, attributeDefinition, command);
       if (props instanceof TemplateCompilerSpreadCompileResult) {
         return props;
       }
@@ -256,7 +265,7 @@ export class RuntimeTemplateCompilerSpreadCompileHost implements TemplateCompile
     }
 
     if (command != null) {
-      return this.commandInstructions(request, syntax, targetNode, null, null, command);
+      return this.commandInstructions(request, syntax, owner, null, null, command);
     }
 
     return instructionSet([this.plainAttributeInstruction(request, syntax, targetNode)]);
@@ -265,12 +274,13 @@ export class RuntimeTemplateCompilerSpreadCompileHost implements TemplateCompile
   private customAttributeInstructions(
     request: TemplateCompilerSpreadCompileRequest,
     syntax: AttributeSyntax,
-    target: HtmlElement,
+    owner: HtmlElementAttributeOwner,
     definition: CustomAttributeDefinition,
     command: SpreadCommandMatch | null,
   ): SpreadCompileInstructionSet | TemplateCompilerSpreadCompileResult {
+    const target = owner.element;
     const primary = this.world.resourceResolver.bindables(definition).primary;
-    if (command != null) return this.commandInstructions(request, syntax, target, primary, definition.productHandle, command);
+    if (command != null) return this.commandInstructions(request, syntax, owner, primary, definition.productHandle, command);
     const selection = selectTemplateAttributeValueSite({
       classificationKind: AttributeClassificationKind.CustomAttribute, resourceKind: definition.type, definition,
       rawValue: syntax.rawValue, target: syntax.target, hasBindingCommand: false,
@@ -289,7 +299,6 @@ export class RuntimeTemplateCompilerSpreadCompileHost implements TemplateCompile
     ));
     const attribute = syntax.attribute.productHandle == null ? null
       : this.publication.readProductDetail(TemplateProductDetails.HtmlAttribute, syntax.attribute.productHandle);
-    const owner = new HtmlElementAttributeOwner(target, target.toReference(), this.targetAttributes(target));
     const result = new BindingCommandLoweringMaterializer(this.publication).lowerMultiBindingSite(
       local, this.source, this.world, this.compilerReads(),
       captured.site, attribute, owner, owner, definition,
@@ -330,7 +339,7 @@ export class RuntimeTemplateCompilerSpreadCompileHost implements TemplateCompile
   private commandInstructions(
     request: TemplateCompilerSpreadCompileRequest,
     syntax: AttributeSyntax,
-    targetNode: HtmlElement,
+    owner: HtmlElementAttributeOwner,
     bindable: TemplateBindableReference | null,
     definitionProductHandle: ProductHandle | null,
     command: SpreadCommandMatch,
@@ -346,13 +355,13 @@ export class RuntimeTemplateCompilerSpreadCompileHost implements TemplateCompile
       this.world,
       request,
       syntax,
-      targetNode,
+      owner,
       command.executable,
       bindable,
       this,
     );
     const info = new BindingCommandBuildInfo(
-      targetNode.toReference(),
+      owner.reference,
       syntax.attribute,
       syntax,
       bindable?.definition ?? null,
@@ -761,7 +770,7 @@ export class RuntimeTemplateCompilerSpreadCompileHost implements TemplateCompile
 
   private targetDefinition(
     request: TemplateCompilerSpreadCompileRequest,
-    targetNode: HtmlElement,
+    owner: HtmlElementAttributeOwner,
   ): CustomElementDefinition | null {
     if (request.targetDefinitionProductHandle != null) {
       const definition = this.publication.readProductDetail(
@@ -770,23 +779,25 @@ export class RuntimeTemplateCompilerSpreadCompileHost implements TemplateCompile
       );
       return definition instanceof CustomElementDefinition ? definition : null;
     }
-    const resource = this.world.resourceResolver.el(this.elementLookupName(targetNode));
+    const resource = this.world.resourceResolver.el(
+      templateElementLookupNameFromAttributes(owner.tagName, owner.attributes, owner.namespace),
+    );
     const definition = readVisibleTemplateResourceDefinition(this.publication, resource);
     return definition instanceof CustomElementDefinition ? definition : null;
   }
 
-  private elementLookupName(targetNode: HtmlElement): string {
-    return templateElementLookupNameFromAttributes(targetNode.tagName, this.targetAttributes(targetNode), targetNode.namespace);
-  }
+}
 
-  private targetAttributes(targetNode: HtmlElement): HtmlAttribute[] {
-    return targetNode.attributes
-      .map((attribute) => attribute.productHandle == null
-        ? null
-        : this.publication.readProductDetail(TemplateProductDetails.HtmlAttribute, attribute.productHandle))
-      .filter((attribute): attribute is NonNullable<typeof attribute> => attribute != null);
+/** Rehydrate the receiving element's complete attribute surface before inferring or validating spread modes. */
+export function readSpreadAttributeOwner(store: ProductDetailReadView, targetNode: HtmlElement): HtmlElementAttributeOwner | null {
+  const attributes: HtmlAttribute[] = [];
+  for (const reference of targetNode.attributes) {
+    const attribute = reference.productHandle == null ? null
+      : store.readProductDetail(TemplateProductDetails.HtmlAttribute, reference.productHandle);
+    if (attribute == null) return null;
+    attributes.push(attribute);
   }
-
+  return new HtmlElementAttributeOwner(targetNode, targetNode.toReference(), attributes);
 }
 
 interface SpreadCommandMatch {
@@ -808,7 +819,7 @@ class RuntimeSpreadCommandBuildContext implements BindingCommandBuildContext {
     private readonly world: TemplateCompilerWorldEmission,
     private readonly request: TemplateCompilerSpreadCompileRequest,
     private readonly syntax: AttributeSyntax,
-    private readonly targetNode: HtmlElement,
+    private readonly owner: HtmlElementAttributeOwner,
     private readonly command: BindingCommandExecutable,
     private readonly bindable: TemplateBindableReference | null,
     private readonly host: RuntimeTemplateCompilerSpreadCompileHost,
@@ -823,15 +834,15 @@ class RuntimeSpreadCommandBuildContext implements BindingCommandBuildContext {
   }
 
   parsePropertyExpression(expression: string, _info: BindingCommandBuildInfo, _sourceSpan: SourceSpan | null): ProductHandle | null {
-    return this.host.publishExpressionParse(this.request, this.syntax, this.targetNode, expression, 'IsProperty', this.command, this.bindable).productHandle;
+    return this.host.publishExpressionParse(this.request, this.syntax, this.owner.element, expression, 'IsProperty', this.command, this.bindable).productHandle;
   }
 
   parseFunctionExpression(expression: string, _info: BindingCommandBuildInfo): ProductHandle | null {
-    return this.host.publishExpressionParse(this.request, this.syntax, this.targetNode, expression, 'IsFunction', this.command, this.bindable).productHandle;
+    return this.host.publishExpressionParse(this.request, this.syntax, this.owner.element, expression, 'IsFunction', this.command, this.bindable).productHandle;
   }
 
   parseIteratorExpression(expression: string, _info: BindingCommandBuildInfo): BindingCommandIteratorParse {
-    const parse = this.host.publishExpressionParse(this.request, this.syntax, this.targetNode, expression, 'IsIterator', this.command, this.bindable);
+    const parse = this.host.publishExpressionParse(this.request, this.syntax, this.owner.element, expression, 'IsIterator', this.command, this.bindable);
     return new BindingCommandIteratorParse(parse.productHandle, [], [], null, null);
   }
 
@@ -840,12 +851,12 @@ class RuntimeSpreadCommandBuildContext implements BindingCommandBuildContext {
   }
 
   mapAttribute(_node: HtmlNodeReference, attr: string): string | null {
-    return this.world.attributeMapper.map(this.targetNode, attr);
+    return this.world.attributeMapper.map(this.owner, attr);
   }
 
   isTwoWay(_node: HtmlNodeReference, attr: string): boolean | null {
     return this.world.attributeMapper.isTwoWay(
-      this.targetNode,
+      this.owner,
       attr,
       this.world.callableBindings,
     );

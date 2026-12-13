@@ -9,22 +9,27 @@ import {
 } from '../expression/runtime-ast-value.js';
 import { CustomElementDefinition } from '../resources/custom-element-definition.js';
 import { ResourceProductDetails } from '../resources/product-details.js';
+import { shouldDefaultToTwoWay } from './attribute-mapper.js';
+import { BuiltInBindingCommandName } from './built-in-syntax.js';
 import {
   HtmlElement,
 } from './html-ir.js';
 import {
   expressionProductHandlesForInstruction,
   HydrateElementInstruction,
+  PropertyBindingInstruction,
   SpreadTransferedBindingInstruction,
   SpreadValueBindingInstruction,
   type TemplateInstruction,
 } from './instruction-ir.js';
 import { TemplateProductDetails } from './product-details.js';
 import {
+  capturedAttributeSyntaxForDynamicInstruction,
   resourceLocalDynamicTemplateInstructions,
   resourceLocalRuntimeSpreadCompilations,
 } from './runtime-resource-ownership.js';
 import type { RuntimeSpreadCompilation } from './runtime-spread-compilation.js';
+import { readSpreadAttributeOwner } from './runtime-spread-compile-host.js';
 import { RuntimeRendererSpreadCompileState } from './runtime-renderer.js';
 import {
   projectTemplateCompilerCompiledHandoffInstructionValue,
@@ -138,7 +143,10 @@ export function projectRuntimeSpreadCompilationHandoffs(
   }
 
   const ownerByCompilation = new Map(coverage.ownerByCompilation);
-  for (const compilation of compilations.filter(value => value.origin.kind === 'composition-host')) {
+  const onward = compilations.filter(row => row.origin.kind === 'composition-template');
+  for (const compilation of compilations) {
+    const origin = compilation.origin;
+    if (origin.kind !== 'composition-host') continue;
     const sourceOwner = compilation.capturedAttributeContextInstructionProductHandle == null ? null
       : request.store.readProductDetail(TemplateProductDetails.Instruction, compilation.capturedAttributeContextInstructionProductHandle);
     const owners = sourceOwner instanceof HydrateElementInstruction
@@ -148,7 +156,46 @@ export function projectRuntimeSpreadCompilationHandoffs(
       'composition-spread-owner-unavailable', 'Composition spread has no unique browser-final capture owner.',
       [compilation.spreadInstructionProductHandle]);
     ownerByCompilation.set(compilation, owners[0]!);
+    if (origin.retainedCaptureSyntaxProductHandles.length === 0) continue;
+    const target = compilation.targetDefinitionProductHandle;
+    const family = target == null ? null : request.requestorFamiliesByDefinitionProduct.get(target);
+    if (family == null) continue; // Missing compiled targets are refused in browser-final reconciliation below.
+    // Capture precedes spread lowering. A nested capturing element can carry ...$attrs into a
+    // different view without leaving any spread instruction in this one.
+    for (const instruction of family.instructions) {
+      if (!(instruction instanceof HydrateElementInstruction)) continue;
+      for (const handle of instruction.captureSyntaxProductHandles) {
+        const syntax = request.store.readProductDetail(TemplateProductDetails.AttributeSyntax, handle);
+        if (syntax?.target === '...$attrs') return unavailable(
+          RuntimeSpreadCompilationHandoffState.Open, 'composition-recaptured-transfer-open',
+          'AuCompose cannot precompile ...$attrs recaptured by another component. '
+            + 'Forward directly to one native element in the composed view instead.',
+          [origin.contextProductHandle, instruction.productHandle, handle],
+          describeAddress(request.store, syntax.sourceAddressHandle),
+        );
+      }
+    }
+    const sites = family.instructions.filter(instruction => instruction instanceof SpreadTransferedBindingInstruction);
+    if (sites.length === 0) continue;
+    const matches = onward.filter(candidate => candidate.origin.kind === 'composition-template'
+      && candidate.origin.contextProductHandle === origin.contextProductHandle
+      && candidate.requestorDefinitionProductHandle === target);
+    const forwarded = matches[0];
+    if (sites.length !== 1 || matches.length !== 1 || forwarded == null
+      || forwarded.targetDefinitionExplicit || forwarded.targetDefinitionProductHandle != null
+      || forwarded.capturedAttributeContextInstructionProductHandle !== compilation.capturedAttributeContextInstructionProductHandle
+      || !sameHandles(forwarded.capturedSyntaxProductHandles, origin.retainedCaptureSyntaxProductHandles)) {
+      return unavailable(RuntimeSpreadCompilationHandoffState.Open, 'composition-forwarded-capture-open',
+        'Retained AuCompose attributes require one ...$attrs site on a native element in the selected static component view.',
+        [origin.contextProductHandle, ...sites.map(site => site.productHandle)]);
+    }
+    ownerByCompilation.set(forwarded, owners[0]!);
   }
+  if (onward.some(row => !ownerByCompilation.has(row))) return unavailable(
+    RuntimeSpreadCompilationHandoffState.Ineligible, 'composition-forwarded-capture-unowned',
+    'A composition spread has no matching retained partition on its browser-final capture owner.',
+    onward.map(row => row.spreadInstructionProductHandle),
+  );
 
   for (const compilation of compilations) {
     if (compilation.state === RuntimeRendererSpreadCompileState.NoCapturedAttributes && compilation.origin.kind === 'template') continue;
@@ -176,11 +223,13 @@ export function projectRuntimeSpreadCompilationHandoffs(
     const captureOrdinals = compilation.capturedSyntaxProductHandles.map(handle => owner.captureSyntaxProductHandles.indexOf(handle));
     const composition = compilation.origin.kind === 'composition-host' ? compilation.origin : null;
     const retainedOrdinals = composition?.retainedCaptureSyntaxProductHandles.map(handle => owner.captureSyntaxProductHandles.indexOf(handle)) ?? [];
-    const validPartition = composition == null
-      ? sameHandles(compilation.capturedSyntaxProductHandles, owner.captureSyntaxProductHandles)
-      : orderedCaptureOrdinals(captureOrdinals) && orderedCaptureOrdinals(retainedOrdinals)
+    const validPartition = composition != null
+      ? orderedCaptureOrdinals(captureOrdinals) && orderedCaptureOrdinals(retainedOrdinals)
         && new Set([...captureOrdinals, ...retainedOrdinals]).size === owner.captureSyntaxProductHandles.length
-        && captureOrdinals.length + retainedOrdinals.length === owner.captureSyntaxProductHandles.length;
+        && captureOrdinals.length + retainedOrdinals.length === owner.captureSyntaxProductHandles.length
+      : compilation.origin.kind === 'composition-template'
+        ? orderedCaptureOrdinals(captureOrdinals) // Exact equality with the host's retained partition was proved above.
+        : sameHandles(compilation.capturedSyntaxProductHandles, owner.captureSyntaxProductHandles);
     if (!validPartition) {
       return unavailable(
         RuntimeSpreadCompilationHandoffState.Ineligible,
@@ -189,7 +238,7 @@ export function projectRuntimeSpreadCompilationHandoffs(
         [owner.productHandle, ...compilation.capturedSyntaxProductHandles, ...owner.captureSyntaxProductHandles],
       );
     }
-    const finalTarget = reconcileBrowserFinalSpreadTarget(request, compilation);
+    const finalTarget = reconcileBrowserFinalSpreadTarget(request, compilation, dynamicInstructions);
     if (finalTarget instanceof RuntimeSpreadCompilationHandoffReason) {
       return new RuntimeSpreadCompilationHandoffResult(
         RuntimeSpreadCompilationHandoffState.Open,
@@ -212,6 +261,19 @@ export function projectRuntimeSpreadCompilationHandoffs(
         'spread-compilation-product-unavailable',
         'Runtime spread compilation lost an instruction or expression-parse product before detachment.',
         [compilation.spreadInstructionProductHandle],
+      );
+    }
+    // AuCompose's transfer context skips to its construction context's parent. SpreadBinding.create
+    // consumes this return value recursively, retaining the explicit target definition. Neither the
+    // composed host nor the single native forwarding site proves that ancestor's captures.
+    const recursive = composition == null ? null : roots.find(row => row instanceof SpreadTransferedBindingInstruction);
+    if (recursive != null) {
+      return unavailable(
+        RuntimeSpreadCompilationHandoffState.Open, 'composition-ancestor-spread-open',
+        'AuCompose cannot precompile ...$attrs transferred to the host without an exact ancestor capture plan. '
+          + 'Pass the individual attributes on <au-compose> instead.',
+        [compilation.spreadInstructionProductHandle, recursive.productHandle],
+        describeAddress(request.store, recursive.sourceAddressHandle),
       );
     }
     const parseMembership = new Set(parses.map((parse) => parse.productHandle));
@@ -546,9 +608,10 @@ interface BrowserFinalSpreadTarget {
 function reconcileBrowserFinalSpreadTarget(
   request: RuntimeSpreadCompilationHandoffRequest,
   compilation: RuntimeSpreadCompilation,
+  dynamicInstructions: ReadonlyMap<ProductHandle, TemplateInstruction>,
 ): BrowserFinalSpreadTarget | RuntimeSpreadCompilationHandoffReason {
   if (compilation.origin.kind === 'composition-host') {
-    const { host, contextProductHandle, retainedCaptureSyntaxProductHandles } = compilation.origin;
+    const { host, contextProductHandle } = compilation.origin;
     const context = request.store.readProductDetail(TemplateProductDetails.CompositionContext, contextProductHandle);
     const targetDefinition = readCustomElementDefinition(request.store, compilation.targetDefinitionProductHandle);
     const targetFamily = compilation.targetDefinitionProductHandle == null ? null
@@ -559,12 +622,6 @@ function reconcileBrowserFinalSpreadTarget(
       || runtimeLocalName(targetDefinition.name, host.namespace) !== host.tagName) {
       return spreadTargetReason('composition-spread-target-unavailable',
         'Composition spread lost its generated host, context or exact emitted target definition.', [contextProductHandle]);
-    }
-    if (retainedCaptureSyntaxProductHandles.length > 0
-      && targetFamily.instructions.some(instruction => instruction instanceof SpreadTransferedBindingInstruction)) {
-      return spreadTargetReason('composition-forwarded-capture-open',
-        'Composition captures forwarded through the selected component need a downstream spread invocation.',
-        [contextProductHandle, ...retainedCaptureSyntaxProductHandles]);
     }
     return { element: { tagName: host.tagName, namespace: host.namespace, namespaceUri: 'http://www.w3.org/1999/xhtml' },
       definitionProductHandle: targetDefinition.productHandle };
@@ -663,6 +720,34 @@ function reconcileBrowserFinalSpreadTarget(
         finalDefinitionProductHandle ?? '(none)',
       ],
     );
+  }
+  // Spread compilation happens at render time. A hook or a consumed interpolation can change
+  // the receiving element's mapper inputs before the forwarded .bind command sees it.
+  const defaults = compilation.rootInstructionProductHandles.map(handle => dynamicInstructions.get(handle))
+    .filter((instruction): instruction is PropertyBindingInstruction => instruction instanceof PropertyBindingInstruction
+      && instruction.command?.name === BuiltInBindingCommandName.Bind);
+  if (finalDefinitionProductHandle == null && defaults.length > 0) {
+    const authored = readSpreadAttributeOwner(request.store, authoredTarget);
+    const context = family.contexts.find(candidate => candidate.rows.includes(row))!;
+    const effective = {
+      tagName: logicalTarget.tagName,
+      namespace: logicalTarget.namespace,
+      attributes: context.attributes.filter(attribute => attribute.owner.productHandle === logicalTarget.productHandle)
+        .map(attribute => ({ rawName: attribute.name, value: attribute.value })),
+    };
+    for (const instruction of defaults) {
+      const syntax = capturedAttributeSyntaxForDynamicInstruction(request.resource, instruction);
+      if (authored == null || syntax == null
+        || shouldDefaultToTwoWay(authored, syntax.target) !== shouldDefaultToTwoWay(effective, syntax.target)) {
+        return new RuntimeSpreadCompilationHandoffReason(
+          'spread-target-binding-mode-unproven',
+          'Cannot guarantee the default spread binding mode on the final receiving element. '
+            + 'Use an explicit .two-way or .to-view binding instead.',
+          [compilation.spreadInstructionProductHandle, instruction.productHandle],
+          describeAddress(request.store, instruction.sourceAddressHandle),
+        );
+      }
+    }
   }
   return { element: logicalTarget, definitionProductHandle: finalDefinitionProductHandle };
 }
@@ -814,11 +899,12 @@ function unavailable(
   reasonKind: string,
   summary: string,
   stableKeys: readonly (string | number)[],
+  source: SemanticSourceReference | null = null,
 ): RuntimeSpreadCompilationHandoffResult {
   return new RuntimeSpreadCompilationHandoffResult(
     state,
     new Map(),
     [],
-    [new RuntimeSpreadCompilationHandoffReason(reasonKind, summary, stableKeys.map(String))],
+    [new RuntimeSpreadCompilationHandoffReason(reasonKind, summary, stableKeys.map(String), source)],
   );
 }

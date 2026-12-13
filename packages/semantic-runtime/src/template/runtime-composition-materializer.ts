@@ -1,4 +1,4 @@
-import ts from 'typescript';
+import type ts from 'typescript';
 import { ConfigurationProductDetails } from '../configuration/product-details.js';
 import {
   ContainerChildMaterializationRequest,
@@ -67,7 +67,7 @@ import type { ProductDetailReadView } from '../kernel/product-details.js';
 import {
   KernelVocabulary,
 } from '../kernel/vocabulary.js';
-import {
+import type {
   RuntimeBindingSourceValueEvaluator,
 } from '../observation/binding-source-value-evaluator.js';
 import {
@@ -118,7 +118,7 @@ import {
 import {
   CompositionComponentResolutionKind,
   CompositionComponentCandidateCoverageKind,
-  CompositionActivationModelHandoff,
+  type CompositionActivationModelHandoff,
   CompositionContext,
   CompositionController,
   CompositionInputConsumptionKind,
@@ -142,6 +142,7 @@ import {
   RuntimeControllerAssemblyStepKind,
 } from './runtime-controller.js';
 import { RuntimeControllerPublicationMaterializer } from './runtime-controller-publication.js';
+import { RuntimeControllerCreationMaterializer } from './runtime-controller-creation-materializer.js';
 import { RuntimeRenderingSourceSet } from './runtime-rendering-source.js';
 import {
   activationModelHandoff,
@@ -152,6 +153,7 @@ import type { RuntimeRenderingEmission } from './runtime-rendering-materializer.
 import type { RuntimeExpressionResourcePlan } from './runtime-expression-resource-plan.js';
 import { RuntimeCompositionSpreadCompiler, RuntimeCompositionSpreadEmission } from './runtime-composition-spread-compilation.js';
 import { isRuntimeAuComposeInstruction } from './runtime-composition-compiler-demand.js';
+import { boundCompositionTargets, compositionConstructionContainer } from './runtime-composition-names.js';
 import type { TemplateRuntimeAnalysisProjectContext } from './template-runtime-analysis-context.js';
 import type { TemplateScopeConstructionEmission } from './template-controller-scope-materializer.js';
 import {
@@ -173,16 +175,6 @@ export class RuntimeCompositionMaterializationRequest {
     readonly typeSystem: TypeSystemProject | null,
     readonly sourceValueEvaluator: RuntimeBindingSourceValueEvaluator | null,
   ) {}
-}
-
-function compositionConstructionContainer(
-  input: RuntimeCompositionMaterializationRequest,
-  controller: RuntimeControllerFrame,
-): Container | null {
-  const ownerProductHandle = controller.readConstructionHydrationContext()?.controller.productHandle ?? null;
-  return ownerProductHandle == null
-    ? null
-    : input.runtimeRendering.readController(ownerProductHandle)?.containerFrame ?? null;
 }
 
 export class RuntimeCompositionEmission {
@@ -317,6 +309,7 @@ interface ComposedChildControllerMaterializationFrame {
 export class RuntimeCompositionMaterializer {
   private readonly childContainerMaterializer: ContainerChildMaterializer;
   private readonly controllerPublication: RuntimeControllerPublicationMaterializer;
+  private readonly controllerCreation: RuntimeControllerCreationMaterializer;
   private readonly spreadCompiler: RuntimeCompositionSpreadCompiler;
 
   constructor(
@@ -325,6 +318,7 @@ export class RuntimeCompositionMaterializer {
   ) {
     this.childContainerMaterializer = new ContainerChildMaterializer(store, publication);
     this.controllerPublication = new RuntimeControllerPublicationMaterializer(store);
+    this.controllerCreation = new RuntimeControllerCreationMaterializer(store, publication);
     this.spreadCompiler = new RuntimeCompositionSpreadCompiler(store, publication);
   }
 
@@ -496,25 +490,41 @@ export class RuntimeCompositionMaterializer {
 
     for (const composition of controllers) {
       const context = contexts.find(candidate => candidate.productHandle === composition.context.productHandle)!;
-      if (context.loadState !== CompositionLoadStateKind.Ready || composition.resolvedComponents.length !== 1) continue;
-      const selected = composition.resolvedComponents[0]!;
-      if (selected.composedController == null) continue;
       const controller = input.runtimeRendering.readController(context.hostControllerProductHandle);
       const instruction = context.instructionProductHandle == null ? null
         : this.publication.readProductDetail(TemplateProductDetails.Instruction, context.instructionProductHandle);
       if (controller?.containerFrame == null || !(instruction instanceof HydrateElementInstruction)
         || !isRuntimeAuComposeInstruction(this.publication, instruction)
         || instruction.captureSyntaxProductHandles.length === 0) continue;
-      const definition = this.publication.readProductDetail(ResourceProductDetails.Definition, selected.definitionProductHandle);
+      // Compiler demand spans future switches; the evaluated controller still describes only this activation.
+      // Do not create fictitious live child controllers for unselected alternatives.
+      const targets = boundCompositionTargets(this.publication, input, controller, context);
+      let handles: readonly (ProductHandle | null)[];
+      let composedController: RuntimeControllerFrame | null = null;
+      if (targets != null) {
+        handles = [...new Set(targets.values())];
+      } else {
+        const selected = composition.resolvedComponents.length === 1 ? composition.resolvedComponents[0] : null;
+        if (context.loadState !== CompositionLoadStateKind.Ready || selected?.composedController == null) continue;
+        const selectedHandle = selected.composedController.productHandle;
+        composedController = composedControllers.find(frame => frame.productHandle === selectedHandle) ?? null;
+        handles = [selected.definitionProductHandle];
+      }
+      const definitions = handles.map(handle => handle == null ? null
+        : this.publication.readProductDetail(ResourceProductDetails.Definition, handle));
       const sourceResource = input.projectContext.readResourceForInstruction(instruction.productHandle);
-      if (!(definition instanceof CustomElementDefinition) || sourceResource == null) continue;
+      if (sourceResource == null || !definitions.every(definition => definition instanceof CustomElementDefinition)) continue;
       const localKey = `${input.localKey}:${context.productHandle}`;
       const world = input.projectContext.compilerWorldForRuntimeContainer(
         controller.containerFrame, sourceResource.compilerWorld, localKey, context.sourceAddressHandle,
       );
-      this.spreadCompiler.compile({ localKey, context, controller, instruction, definition, world,
-        compilerReadProjection: input.projectContext.compilerReadProjection,
-        source: new RuntimeRenderingSourceSet([], source.evidenceHandle, source.provenanceHandle) }, spreads);
+      for (const [index, definition] of definitions.entries()) {
+        this.spreadCompiler.compile({
+          localKey: targets == null ? localKey : `${localKey}:target:${index}`,
+          context, controller, instruction, definition, world, composedController, projectContext: input.projectContext,
+          source: new RuntimeRenderingSourceSet([], source.evidenceHandle, source.provenanceHandle),
+        }, spreads);
+      }
     }
     records.push(...spreads.records);
     return new RuntimeCompositionEmission(contexts, controllers, composedControllers, childContainers, openSeams, records, spreads);
@@ -788,6 +798,10 @@ export class RuntimeCompositionMaterializer {
       childContainer.container.productHandle,
       childContainer.container.sourceAddressHandle,
       'AuCompose.compose created a child container for a closed custom-element composition branch.',
+    );
+    this.controllerCreation.recordControllerResourceDependencies(
+      `${frame.local}:controller-dependencies`, controller, frame.definition, frame.input.resourceDefinitions,
+      frame.input.typeSystem?.project.projectKey ?? null, frame.source.provenanceHandle, frame.records,
     );
     this.controllerPublication.recordController(
       `${frame.local}:runtime-controller`,
@@ -1374,8 +1388,7 @@ function staticInputValue(
   targetProperty: AuComposeBindableName,
 ): string | null {
   const attribute = builtInResourceBindableAttribute(AU_COMPOSE_TARGET_NAME, targetProperty);
-  return valuesByTarget.get(targetProperty)
-    ?? (attribute === targetProperty ? null : valuesByTarget.get(attribute) ?? null);
+  return valuesByTarget.get(targetProperty) ?? valuesByTarget.get(attribute) ?? null;
 }
 
 function expressionProductHandle(binding: RuntimeBinding | null): ProductHandle | null {

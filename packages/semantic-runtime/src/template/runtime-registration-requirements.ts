@@ -230,9 +230,9 @@ function collectRuntimeHtmlResourceUses(
         )
       : [];
     const spreads = input.resource.runtimeAnalysis.runtimeComposition.spreads;
-    const compositionOwners = new Map<ProductHandle, CompositionHostOrigin>();
+    const compositionOwners = new Map<ProductHandle, CompositionSpreadOrigin>();
     for (const { origin, createdInstructionProductHandles } of spreads.compilations) {
-      if (origin.kind !== 'composition-host') continue;
+      if (origin.kind === 'template') continue;
       for (const handle of createdInstructionProductHandles) compositionOwners.set(handle, origin);
     }
     const parses = new Map(spreads.expressionParses.map((parse) => [parse.productHandle, parse]));
@@ -358,7 +358,7 @@ function collectRuntimeHtmlResourceUses(
   return [...uses.values()];
 }
 
-type CompositionHostOrigin = Extract<RuntimeSpreadCompilationOrigin, { kind: 'composition-host' }>;
+type CompositionSpreadOrigin = Exclude<RuntimeSpreadCompilationOrigin, { kind: 'template' }>;
 
 interface ExpressionResourceDemand {
   readonly store: ProductDetailReadView;
@@ -917,8 +917,10 @@ class ProviderAttributionIndex {
       );
       const { runtimeRendering, runtimeComposition } = input.resource.runtimeAnalysis;
       for (const { origin, capturedAttributeContextControllerProductHandle: handle } of runtimeComposition.spreads.compilations) {
-        if (origin.kind !== 'composition-host' || handle == null) continue;
-        const container = runtimeRendering.readController(handle)?.containerFrame;
+        if (origin.kind === 'template' || handle == null) continue;
+        const container = origin.kind === 'composition-host'
+          ? runtimeRendering.readController(handle)?.containerFrame
+          : runtimeComposition.composedControllers.find(controller => controller.productHandle === handle)?.containerFrame;
         if (container == null || container.identityHandle !== origin.resourceScope.container.identityHandle) continue;
         this.operationsByWorld.set(origin.compilerWorldProductHandle,
           registrationOperationsVisibleToContainer(container, appEmission.appWorld.diWorld, appEmission.containerChainFacts));

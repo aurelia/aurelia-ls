@@ -22,22 +22,29 @@ export function indexRuntimeSpreadInstructionOrigins(
   }
 }
 
-export type RuntimeSpreadCompilationOrigin = {
-  readonly kind: 'template';
+interface TemplateSpreadTarget {
   readonly targetRenderTargetProductHandle: ProductHandle;
   readonly targetRenderTargetIdentityHandle: IdentityHandle;
-} | {
-  readonly kind: 'composition-host';
+}
+
+interface CompositionSpreadContext {
   readonly contextProductHandle: ProductHandle;
   readonly contextIdentityHandle: IdentityHandle;
-  /** SpreadBinding renders through AuCompose's own locator, not the declaring or composed CE's. */
+  /** The controller whose container compiles the partition, not the owner of the source expression. */
   readonly compilerWorldProductHandle: ProductHandle;
   readonly resourceScope: TemplateResourceScope;
-  /** Addressless host created by AuCompose, rather than a target row in a compiled template. */
-  readonly host: HtmlElement;
-  /** Original captured attributes retained by the composed element, in native partition order. */
-  readonly retainedCaptureSyntaxProductHandles: readonly ProductHandle[];
-};
+}
+
+export type RuntimeSpreadCompilationOrigin =
+  | (TemplateSpreadTarget & { readonly kind: 'template' })
+  | (TemplateSpreadTarget & CompositionSpreadContext & { readonly kind: 'composition-template' })
+  | (CompositionSpreadContext & {
+      readonly kind: 'composition-host';
+      /** Addressless host created by AuCompose, rather than a target row in a compiled template. */
+      readonly host: HtmlElement;
+      /** Original captured attributes retained by the composed element, in native partition order. */
+      readonly retainedCaptureSyntaxProductHandles: readonly ProductHandle[];
+    });
 
 export interface RuntimeSpreadCompilationInput {
   readonly state: RuntimeRendererSpreadCompileState;

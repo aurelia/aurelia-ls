@@ -723,7 +723,8 @@ export class RuntimeControllerCreationMaterializer {
     }
   }
 
-  private recordControllerResourceDependencies(
+  /** Controller.$el installs dependencies on its child container before rendering either static or composed views. */
+  recordControllerResourceDependencies(
     local: string,
     frame: RuntimeControllerFrame,
     definition: CustomElementDefinition | CustomAttributeDefinition,

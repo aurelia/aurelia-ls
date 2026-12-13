@@ -10,6 +10,9 @@ import {
 import type { KernelStore } from '../kernel/store.js';
 import type { AddressHandle, IdentityHandle, ProductHandle } from '../kernel/handles.js';
 import { SourceFileRole } from '../kernel/address.js';
+import { ResourceProductDetails } from '../resources/product-details.js';
+import { ResourceDefinitionKind } from '../resources/resource-kind.js';
+import type { HtmlTemplateDefinitionDeclaration } from '../resources/html-template-metadata.js';
 import { sourceFileAddressForAddress } from '../kernel/source-address.js';
 import type { ComputationRun } from '../kernel/computation-lifecycle.js';
 import {
@@ -140,6 +143,12 @@ export class SemanticAppTemplateCompilerHandoffBatch {
     readonly runtimeRegistrationRequirements: SemanticAppRuntimeRegistrationRequirements,
     /** Authored scripts supplying this cohort's effective resource and syntax lookup tables. */
     readonly compilerResourceSourcePaths: readonly string[],
+    /** One effective application hook that unbounded runtime markup might invoke outside the analyzed calls. */
+    readonly potentialRuntimeContentHook: {
+      readonly resourceName: string;
+      readonly source: SemanticSourceReference | null;
+      readonly demand: string;
+    } | null,
   ) {}
 }
 
@@ -201,6 +210,7 @@ type SemanticAppTemplateCompilerHandoffOutcome =
 /** Keep the consuming definition address even when no compiled value can be detached. */
 export type SemanticAppTemplateCompilerHandoffResource = SemanticAppTemplateCompilerHandoffOutcome & {
   readonly resourceName: string;
+  readonly unrepresentedHtmlDeclaration: HtmlTemplateDefinitionDeclaration | null;
   readonly address: TemplateCompilerCompiledHandoffAddress | null;
   /** Runtime-compilation demand from a reached unsupported hook; this does not prove template-confined effects. */
   readonly runtimeFallback: 'process-content-unsupported' | null;
@@ -266,28 +276,32 @@ export function materializeSemanticAppTemplateCompilerHandoffs(
       ? finalizeResource(preparation, requestorFamiliesByDefinitionProduct, store)
       : preparation.materialization
     );
+    const requirements = projectSemanticAppRuntimeRegistrationRequirements(
+      emission,
+      materialized.flatMap((entry) => entry.requirementInputs),
+      selectedResources.length === candidates.length
+        ? []
+        : [{
+            reasonKind: RuntimeRegistrationRequirementReasonKind.CompilerCohortIncomplete,
+            summary: 'Selective template handoff materialization does not cover the complete app runtime cohort.',
+            stableKeys: candidates
+              .filter((candidate) => !selectedResources.includes(candidate))
+              .map((candidate) => candidate.compilation.localKey),
+          }],
+    );
+    const inputs = compilerResourceInputs(emission, selectedResources, store, requirements);
     const batch = new SemanticAppTemplateCompilerHandoffBatch(
       materialized.map((entry): SemanticAppTemplateCompilerHandoffResource => ({
         ...entry.handoff,
         resourceName: entry.resource.compilation.definition.name,
+        unrepresentedHtmlDeclaration: entry.resource.compilation.definition.template?.unrepresentedHtmlDeclaration ?? null,
         address: entry.handoff.value?.address ?? resourceAddress(emission, entry.resource),
         runtimeFallback: processContentRuntimeFallback(entry.handoff),
       })),
       requestedPaths.filter((filePath) => !matchedPaths.has(filePath)),
-      projectSemanticAppRuntimeRegistrationRequirements(
-        emission,
-        materialized.flatMap((entry) => entry.requirementInputs),
-        selectedResources.length === candidates.length
-          ? []
-          : [{
-              reasonKind: RuntimeRegistrationRequirementReasonKind.CompilerCohortIncomplete,
-              summary: 'Selective template handoff materialization does not cover the complete app runtime cohort.',
-              stableKeys: candidates
-                .filter((candidate) => !selectedResources.includes(candidate))
-                .map((candidate) => candidate.compilation.localKey),
-            }],
-      ),
-      compilerResourceSourcePaths(emission, selectedResources, store),
+      requirements,
+      inputs.sourcePaths,
+      inputs.potentialRuntimeContentHook,
     );
     app.requireCurrent();
     return batch;
@@ -301,11 +315,12 @@ export function materializeSemanticAppTemplateCompilerHandoffs(
  * even for negative reads: a registered attribute renamed to a formerly plain HTML attribute changes lowering.
  * Don't treat every script or every declaration discovered for standalone authoring as a compiler input.
  */
-function compilerResourceSourcePaths(
+function compilerResourceInputs(
   emission: AureliaAppWorldProjectEmission,
   resources: readonly TemplateResourceRuntimeAnalysisEmission[],
   store: KernelStore,
-): readonly string[] {
+  requirements: SemanticAppRuntimeRegistrationRequirements,
+) {
   const scopes = new Set<TemplateResourceScope>();
   const definitions = new Set<ProductHandle>();
   const headers = new Set<ProductHandle>();
@@ -317,7 +332,7 @@ function compilerResourceSourcePaths(
       scopes.add(context.resourceScope);
     }
     for (const { origin } of runtimeAnalysis.runtimeComposition.spreads.compilations) {
-      if (origin.kind === 'composition-host') scopes.add(origin.resourceScope);
+      if (origin.kind !== 'template') scopes.add(origin.resourceScope);
     }
   }
   for (const scope of scopes) {
@@ -337,14 +352,29 @@ function compilerResourceSourcePaths(
       paths.add(sourceFileAddressHostPath(emission.project.workspaceRootDir, source));
     }
   }
+  // A registered element with no template of its own can still run processContent. Look up
+  // visible application definitions, not just emitted handoffs or similarly named source methods.
+  const runtimeDemand = requirements.resources.reasons.find(reason =>
+    reason.reasonKind === RuntimeRegistrationRequirementReasonKind.RuntimeTemplateCompilationRequired);
+  let potentialRuntimeContentHook: SemanticAppTemplateCompilerHandoffBatch['potentialRuntimeContentHook'] = null;
   for (const attachment of emission.resources.readDefinitionSourceAttachments()) {
     if (!definitions.has(attachment.definitionProductHandle) && !headers.has(attachment.headerProductHandle)) continue;
+    if (runtimeDemand != null && potentialRuntimeContentHook == null) {
+      const definition = store.readProductDetail(ResourceProductDetails.Definition, attachment.definitionProductHandle);
+      if (definition?.type === ResourceDefinitionKind.CustomElement && definition.processContent != null) {
+        potentialRuntimeContentHook = {
+          resourceName: definition.name,
+          source: sourceReference(store, definition.processContent.addressHandle ?? definition.sourceAddressHandle),
+          demand: runtimeDemand.summary,
+        };
+      }
+    }
     for (const file of attachment.nameInputSourcePaths) paths.add(file);
     for (const span of [attachment.carrier, attachment.definitionExpression, attachment.target, attachment.targetDeclaration]) {
       if (span != null) paths.add(span.sourceFilePath);
     }
   }
-  return [...paths].sort();
+  return { sourcePaths: [...paths].sort(), potentialRuntimeContentHook };
 }
 
 function resourceAddress(

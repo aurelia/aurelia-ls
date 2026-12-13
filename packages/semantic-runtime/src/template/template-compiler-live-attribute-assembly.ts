@@ -736,9 +736,11 @@ class TemplateCompilerLiveAttributeOwnerAssembly {
       );
     }
     const precedent = this.semantics.singularAttributeBundle(attribute);
+    // AttributeSyntax was parsed from the DOM value. Entity decoding is not a hook rewrite;
+    // keep the lexical spelling and its offsets on the original HtmlAttribute.
     const exact = scalar.inputReference?.name === scalar.qualifiedName
       && scalar.qualifiedName === precedent?.syntax.runtimeRawName
-      && scalar.currentValue === authoredAttribute.rawValue;
+      && scalar.currentValue === authoredAttribute.value;
     return new TemplateCompilerLiveAttributeSource(
       exact
         ? TemplateCompilerLiveAttributeSourceKind.AuthoredExact

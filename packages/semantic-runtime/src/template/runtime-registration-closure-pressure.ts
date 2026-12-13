@@ -1111,7 +1111,7 @@ function relevantContainerIdentityHandles(
   for (const input of inputs) {
     includeChain(input.resource.compilation.compilerWorld.container.identityHandle);
     for (const { origin } of input.resource.runtimeAnalysis.runtimeComposition.spreads.compilations) {
-      if (origin.kind === 'composition-host') includeChain(origin.resourceScope.container.identityHandle);
+      if (origin.kind !== 'template') includeChain(origin.resourceScope.container.identityHandle);
     }
   }
   return identities;
