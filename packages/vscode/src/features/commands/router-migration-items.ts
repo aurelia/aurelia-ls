@@ -37,6 +37,10 @@ function totalsText(counts: Counts["sitesByStatus"]): string {
   return `${counts.changed} changed · ${counts.unchanged} unchanged · ${counts.unknown} unresolved · ${counts.notOurs} not ours · ${counts.gap} gap${counts.gap === 1 ? "" : "s"}`;
 }
 
+function countText(count: number, label: string): string {
+  return `${count} ${label}${count === 1 ? "" : "s"}`;
+}
+
 function scopeText(filter: MigrationFilter): string {
   return [
     filter.currentFile ? "Current file" : null, filter.siteId ? "One site" : null, filter.owner,
@@ -132,18 +136,20 @@ export function migrationItems(
 ): MigrationItem[] {
   const { totals, selected, rows, page, manualChecks, configuration } = review;
   const scope = scopeText(filter);
+  const active = review.activeProfile === review.target
+    ? "Proposal already active" : `Active: ${review.activeProfile}`;
   const items: MigrationItem[] = [
     {
-      action: "summary", label: `${totals.rows} placements at ${totals.sites} sites`,
-      description: `Active: ${review.activeProfile}${unsaved ? " · unsaved" : ""}`,
+      action: "summary", label: `${countText(totals.rows, "placement")} at ${countText(totals.sites, "site")}`,
+      description: [active, unsaved && "unsaved", configuration?.diagnosticCount && "check configuration"].filter(Boolean).join(" · "),
       detail: totalsText(totals),
       explanation: [
         `${review.projectKey} · Active: ${review.activeProfile} → router proposal #2595 at ${review.targetRevision}`,
         review.summary, `Distinct sites: ${totalsText(totals.sitesByStatus)}`,
         `${totals.template} template · ${totals.imperative} imperative · ${totals.guard} guard`,
-        `${scope}: ${selected.rows} placements at ${selected.sites} sites\n${totalsText(selected)}`,
-        `Page ${pageNumber} · ${rows.length} placements. A site may have different outcomes under different owners.`,
-        configuration && `aurelia.project.json: ${configuration.applicationState} · ${configuration.diagnosticCount} diagnostic(s)`,
+        `${scope}: ${countText(selected.rows, "placement")} at ${countText(selected.sites, "site")}\n${totalsText(selected)}`,
+        `Page ${pageNumber} · ${countText(rows.length, "placement")}. A site may have different outcomes under different owners.`,
+        configuration && `aurelia.project.json: ${configuration.applicationState} · ${countText(configuration.diagnosticCount, "diagnostic")}`,
         `Coverage: ${review.coverage}. Absence from the inventory does not establish compatibility. No edits or changes to Problems.`,
       ].filter(Boolean).join("\n\n"),
     },
@@ -151,7 +157,7 @@ export function migrationItems(
       explanation: [
         ...manualChecks, "Verify representative saved addresses and copied links in the browser, separately from clicks and reloads.",
       ].join("\n\n") },
-    { action: "filter", label: "Filter results…", description: scope, detail: `${selected.rows} placements in this view · ${rows.length} on page ${pageNumber}` },
+    { action: "filter", label: "Filter results…", description: scope, detail: `${countText(selected.rows, "placement")} in this view · ${rows.length} on page ${pageNumber}` },
     { action: "recheck", label: "Recheck project", description: "Start again with current inputs" },
   ];
   if (pageNumber > 1) items.push({ action: "previous", label: "Previous page" });

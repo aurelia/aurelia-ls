@@ -125,6 +125,7 @@ async function reviewRouterMigration(ctx: ClientContext, cancellation: Cancellat
       cursors = [null];
       continue;
     }
+    if (button.title !== open.title && button.title !== other.title) return false;
     const source = button.title === other.title
       ? (await vscode.window.showQuickPick(more, { title, placeHolder: "Open an owner, registration or declaration" }, token))?.source
       : item.source;

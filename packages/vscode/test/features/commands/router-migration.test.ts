@@ -216,6 +216,34 @@ test("all placements uses the site ID; filters and previous pages reuse the same
   expect(h.open).not.toHaveBeenCalled();
 });
 
+test("owner filtering stays project-wide and an empty view is not clearance", async () => {
+  const h = harness();
+  const empty = { ...counts, sites: 0, rows: 0, changed: 0, unchanged: 0, unknown: 0, gap: 0, notOurs: 0 };
+  h.getRouterMigration.mockResolvedValueOnce(review).mockResolvedValueOnce({
+    ...review, selected: empty, pageCounts: empty, rows: [], page: { ...review.page, nextCursor: null, exhausted: true, returnedRows: 0 },
+  });
+  h.pick.mockImplementationOnce(pickAction("filter"))
+    .mockImplementationOnce(items => items.find(item => item.filter?.owner === "Leaf"))
+    .mockImplementationOnce(pickAction("summary"));
+  await h.run();
+  expect(h.getRouterMigration.mock.calls[1]?.[0]).toMatchObject({ owner: "Leaf", reviewKey: "review", page: { cursor: null } });
+  const page = h.pick.mock.calls[2]![0];
+  expect(page.map(item => item.label)).toContain("No matching placements");
+  expect(page[0]?.detail).toContain("1 unresolved");
+  expect(h.message.mock.calls[0]?.[1]?.detail).toContain("does not establish compatibility");
+});
+
+test("an active proposal and a rejected configuration are visible before selecting a row", async () => {
+  const h = harness();
+  h.getRouterMigration.mockResolvedValueOnce({ ...review, activeProfile: target });
+  await h.run();
+  expect(h.pick.mock.calls[0]?.[0][0]?.description).toContain("already active");
+  h.getRouterMigration.mockResolvedValueOnce({ ...review,
+    configuration: { applicationState: "rejected", diagnosticCount: 1, source: configuration } });
+  await h.run();
+  expect(h.pick.mock.calls[1]?.[0][0]?.description).toContain("check configuration");
+  expect(h.open).not.toHaveBeenCalled();
+});
 test.each(["disk evidence", "stale cursor", "off-page script", "different editor", "config discarded",
   "Worker restart", "wrong opened content", "during open", "outside project", "cancel", "disposed"])(
   "vetoes obsolete or foreign navigation: %s", async outcome => {
