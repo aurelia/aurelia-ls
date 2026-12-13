@@ -12,6 +12,7 @@ import {
   type LanguageClientFactory,
 } from "./client-core.js";
 import { DefaultFeatures } from "./features/index.js";
+import { registerActivationRename } from "./features/rename/activation-rename.js";
 import { ClientLogger } from "./log.js";
 import {
   createWorkerCancellationStrategy,
@@ -45,7 +46,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     supportReport,
     features: DefaultFeatures,
   });
-  await app.activate();
+  const activationRename = registerActivationRename(vscode);
+  context.subscriptions.push(activationRename);
+  try {
+    await app.activate();
+    activationRename.finish(app.ctx);
+  } catch (error) {
+    activationRename.dispose();
+    throw error;
+  }
   workerRestartHostControl = createWorkerRestartHostControl(languageClient);
 }
 
