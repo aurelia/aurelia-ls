@@ -109,8 +109,9 @@ function constructorAssignment(write: ts.Expression): ts.Expression | null {
 export function createImperativeReceiverReader(
   app: AureliaAppWorldProjectEmission,
   signal?: AbortSignal,
+  sources = imperativeSources(app),
 ): (receiver: ts.Expression) => ImperativeReceiver | null {
-  const admittedSources = new Set(imperativeSources(app));
+  const admittedSources = new Set(sources);
   const imports = new NavigationImports(app.typeSystem, admittedSources);
   const roots = app.preTemplate.serviceRoots.sourceApiRoots;
   const dependencies = new Map<TypeSystemProject, DiClassDependencyProjectView>();

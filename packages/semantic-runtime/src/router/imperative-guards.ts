@@ -4,7 +4,7 @@ import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-
 import {
   hasModifier, hasStaticModifier, isNestedExecutionBoundary, readPropertyName, unwrapExpression,
 } from '../evaluation/ts-syntax.js';
-import type { ProductHandle } from '../kernel/handles.js';
+import type { IdentityHandle, ProductHandle } from '../kernel/handles.js';
 import type { KernelStore } from '../kernel/store.js';
 import { RegistrationAdmissionKind } from '../registration/registration-admission.js';
 import { ResourceDefinitionKind } from '../resources/resource-kind.js';
@@ -43,6 +43,8 @@ export function collectGuardNavigation(
   _store: KernelStore,
   app: AureliaAppWorldProjectEmission,
   signal?: AbortSignal,
+  guarded?: Map<IdentityHandle, Set<ProductHandle>>,
+  classes = imperativeOwnerClasses(app),
 ): readonly ImperativeNavigationInput[] {
   signal?.throwIfAborted();
   const inputs: ImperativeNavigationInput[] = [];
@@ -51,7 +53,6 @@ export function collectGuardNavigation(
     row.stage === RouteConfigStageKind.Applied && row.component?.resolvedIdentityHandle != null
       ? [row.component.resolvedIdentityHandle] : []));
   const roots = new Set(app.appWorld.configuration.appRoots.map(row => row.component?.identityHandle));
-  const classes = imperativeOwnerClasses(app);
   const authored = new Set(classes.map(declaration => canonicalTypeSystemPath(declaration.getSourceFile().fileName)));
   const imports = new NavigationImports(app.typeSystem);
   const hooks = new Map<string, LifecycleGuard>();
@@ -112,7 +113,18 @@ export function collectGuardNavigation(
       continue;
     }
 
-    appendGuard(inputs, app, authored, owner, declaration, false, null);
+    // Redirects are navigation sites. Boolean, undecided and opaque guards
+    // aren't sites, but they still prevent claiming a completed navigation.
+    const markGuarded = (subset?: readonly ProductHandle[]) => {
+      if (guarded == null || id == null) return;
+      const owners = guarded.get(id) ?? new Set<ProductHandle>();
+      for (const context of placements) {
+        const root = context.appRoot?.productHandle;
+        if (root != null && (subset == null || subset.includes(root))) owners.add(root);
+      }
+      if (owners.size) guarded.set(id, owners);
+    };
+    appendGuard(inputs, app, authored, owner, declaration, false, null, markGuarded);
     const definition = app.resourceIndex.lookupByTargetIdentity(id);
     if (hooks.size === 0 || definition?.type !== ResourceDefinitionKind.CustomElement) continue;
     const local = new Set(definition.dependencies.flatMap(dep => {
@@ -141,12 +153,12 @@ export function collectGuardNavigation(
       }
       if (verified.size) {
         const all = admitted.length === placements.length && !uncertain.size;
-        appendGuard(inputs, app, authored, owner, hook.declaration, true, null, all ? undefined : [...verified]);
+        appendGuard(inputs, app, authored, owner, hook.declaration, true, null, markGuarded, all ? undefined : [...verified]);
       }
       if (uncertain.size) {
         appendGuard(inputs, app, authored, owner, hook.declaration, true,
           hook.origin.reason ?? 'Cannot verify that the lifecycle hook and the app share a runtime-html instance.',
-          [...uncertain]);
+          markGuarded, [...uncertain]);
       }
     }
   }
@@ -197,6 +209,7 @@ function appendGuard(
   declaration: ts.ClassLikeDeclarationBase,
   lifecycle: boolean,
   gap: string | null,
+  markGuarded?: (subset?: readonly ProductHandle[]) => void,
   guardRoots?: readonly ProductHandle[],
 ): void {
   const types = app.typeSystem.forSourceFile(declaration.getSourceFile().fileName);
@@ -211,6 +224,7 @@ function appendGuard(
   const field = chain.map(instanceGuard).find(row => row != null);
   const member = field ?? prototype;
   if (member == null) return;
+  markGuarded?.(guardRoots);
   const file = member.getSourceFile();
   const initializer = field == null ? null : ts.isBinaryExpression(field)
     ? ts.isExpressionStatement(field.parent) && ts.isBlock(field.parent.parent)

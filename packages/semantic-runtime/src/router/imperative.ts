@@ -5,11 +5,12 @@ import { ContainerResolverSlot } from '../di/container-slot.js';
 import { ResolverStrategy } from '../di/resolver.js';
 import { RegistrationStrategy, ResolverRegistrationAdmission } from '../registration/registration-admission.js';
 import { NavigationImports } from './imperative-imports.js';
+import type { IdentityHandle, ProductHandle } from '../kernel/handles.js';
 import type { KernelStore } from '../kernel/store.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import { navigationCall, projectNavigationCall } from './imperative-calls.js';
 import { collectGuardNavigation } from './imperative-guards.js';
-import { createImperativeOwnerReader, imperativeSources } from './imperative-owners.js';
+import { createImperativeOwnerReader, imperativeOwnerClasses, imperativeSources } from './imperative-owners.js';
 import { createImperativeReceiverReader } from './imperative-receivers.js';
 import type { ImperativeNavigationInput } from './imperative-types.js';
 import type { RouterOptionsModel } from './model.js';
@@ -100,15 +101,18 @@ export function collectImperativeNavigation(
   store: KernelStore,
   app: AureliaAppWorldProjectEmission,
   signal?: AbortSignal,
+  guardOwners?: Map<IdentityHandle, Set<ProductHandle>>,
 ): readonly ImperativeNavigationInput[] {
   signal?.throwIfAborted();
-  const inputs = [...collectGuardNavigation(store, app, signal)];
-  const readReceiver = createImperativeReceiverReader(app, signal);
-  const owners = createImperativeOwnerReader(app);
+  const sources = imperativeSources(app);
+  const classes = imperativeOwnerClasses(app, sources, signal);
+  const inputs = [...collectGuardNavigation(store, app, signal, guardOwners, classes)];
+  const readReceiver = createImperativeReceiverReader(app, signal, sources);
+  const owners = createImperativeOwnerReader(app, classes);
   const imports = new Set(app.preTemplate.framework.packages
     .filter(row => row.role === 'router' && row.kind !== 'dependency')
     .map(row => canonicalTypeSystemPath(row.importer)));
-  for (const script of imperativeSources(app)) {
+  for (const script of sources) {
     signal?.throwIfAborted();
     const localRouterImport = imports.has(canonicalTypeSystemPath(script.fileName));
     const visit = (node: ts.Node): void => {

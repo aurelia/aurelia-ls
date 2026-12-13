@@ -4,6 +4,8 @@ import path from 'node:path';
 import { expect, test } from 'vitest';
 
 import { createSemanticRuntime } from '../src/api/runtime.js';
+import type { IdentityHandle, ProductHandle } from '../src/kernel/handles.js';
+import { collectImperativeNavigation } from '../src/router/imperative.js';
 import { collectGuardNavigation } from '../src/router/imperative-guards.js';
 import { canonicalTypeSystemPath } from '../src/type-system/source-file-path.js';
 
@@ -36,12 +38,19 @@ function setup() {
     'new Aurelia().register(StandardConfiguration,RouterConfiguration' + registration +
       ').app({host:document.body, component:Root}).start();',
   ].join('\r\n');
-  async function inspect(source: string) {
+  async function inspect(source: string, guarded?: Map<string, number>) {
     put('app.ts', source);
     const runtime = await createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root' });
     try {
       const app = await runtime.openApp({ analysisDepth: 'binding-observation', applicationEntrypointPolicy: 'aggregate-independent-graphs' });
-      return collectGuardNavigation(runtime.workspace.store, app.emission);
+      if (guarded == null) return collectGuardNavigation(runtime.workspace.store, app.emission);
+      const owners = new Map<IdentityHandle, Set<ProductHandle>>();
+      const inputs = collectImperativeNavigation(runtime.workspace.store, app.emission, undefined, owners);
+      for (const [identity, roots] of owners) {
+        const definition = app.emission.resourceIndex.lookupByTargetIdentity(identity)!;
+        guarded.set(definition.target.localName!, roots.size);
+      }
+      return inputs.filter(input => input.kind === 'guard');
     } finally { runtime.retireWorkspaceIncarnation(); }
   }
   return { root, put, main, inspect, dispose: () => rmSync(root, { recursive: true, force: true }) };
@@ -109,7 +118,10 @@ test('inherited guards stay attached to the routed owner, and an override shadow
       "}",
     ].join('\n');
     const file = put('views.js', script);
-    const rows = await inspect(main("import { Page, Other } from './views.js';"));
+    const guarded = new Map<string, number>();
+    const rows = await inspect(main("import { Page, Other } from './views.js';"), guarded);
+    // The boolean-only override can veto navigation but is not a redirect site.
+    expect(Object.fromEntries(guarded)).toEqual({ Page: 1, Other: 1 });
     expect(rows).toMatchObject([{
       ownerName: 'Page', ownership: 'router', operation: 'canLoad', context: 'root',
       source: { filePath: file, start: script.indexOf("'old-home'") }, text: "'old-home'",
@@ -156,7 +168,9 @@ test('one global hook registration does not leak to a second application mountin
       "@customElement({name:'second-app',template:'<au-viewport></au-viewport>'}) class Second {}",
       "new Aurelia().register(StandardConfiguration,RouterConfiguration).app({host:document.body, component:Second}).start();",
     ].join('\n'), ', Gate');
-    const rows = await inspect(source);
+    const guarded = new Map<string, number>();
+    const rows = await inspect(source, guarded);
+    expect(Object.fromEntries(guarded)).toEqual({ Page: 2, Other: 1 });
     expect(rows.filter(row => row.text === "'gate'")).toHaveLength(2);
     const global = rows.find(row => row.text === "'gate'" && row.ownerName === 'Page')!;
     expect(global.ownership).toBe('router');
@@ -178,7 +192,9 @@ test('assignment in a real constructor can supply an instance guard, but an opaq
       "  get canLoad() { throw Error('not executed'); }",
       "}",
     ].join('\n'));
-    const rows = await inspect(source);
+    const guarded = new Map<string, number>();
+    const rows = await inspect(source, guarded);
+    expect(Object.fromEntries(guarded)).toEqual({ Page: 1, Other: 1 });
     expect(rows).toMatchObject([
       { ownerName: 'Page', ownership: 'router', text: "'assigned'" },
       { ownerName: 'Other', ownership: 'gap', text: 'canLoad' },

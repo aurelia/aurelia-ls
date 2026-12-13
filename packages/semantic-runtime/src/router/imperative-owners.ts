@@ -49,13 +49,20 @@ export function imperativeSources(app: AureliaAppWorldProjectEmission): readonly
   return [...scripts.values()];
 }
 
-export function imperativeOwnerClasses(app: AureliaAppWorldProjectEmission): readonly ts.ClassLikeDeclarationBase[] {
+export function imperativeOwnerClasses(
+  app: AureliaAppWorldProjectEmission,
+  sources = imperativeSources(app),
+  signal?: AbortSignal,
+): readonly ts.ClassLikeDeclarationBase[] {
   const classes: ts.ClassLikeDeclarationBase[] = [];
   function visit(node: ts.Node): void {
     if (ts.isClassLike(node)) classes.push(node);
     ts.forEachChild(node, visit);
   }
-  for (const script of imperativeSources(app)) visit(script);
+  for (const script of sources) {
+    signal?.throwIfAborted();
+    visit(script);
+  }
   return classes;
 }
 
@@ -82,14 +89,17 @@ export function imperativeOwner(
 
 /** One inherited method can run with several component instances. Do not copy
  * the base call into a subclass that supplies a different implementation. */
-export function createImperativeOwnerReader(app: AureliaAppWorldProjectEmission) {
+export function createImperativeOwnerReader(
+  app: AureliaAppWorldProjectEmission,
+  classes = imperativeOwnerClasses(app),
+) {
   const fallback: ImperativeOwner = { ownerIdentity: null, ownerName: null, ownerSource: null };
   const owners = new Map<ts.ClassLikeDeclarationBase, ImperativeOwner>();
   const inherited = new Map<ts.ClassLikeDeclarationBase, Array<{
     owner: ImperativeOwner;
     overridden: Set<string>;
   }>>();
-  for (const component of imperativeOwnerClasses(app)) {
+  for (const component of classes) {
     const owner = imperativeOwner(app, component);
     owners.set(component, owner);
     if (owner.ownerIdentity == null || component.heritageClauses == null) continue;
