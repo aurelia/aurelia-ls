@@ -1,6 +1,8 @@
 import path from 'node:path';
 import ts from 'typescript';
 import { camelCase, kebabCase } from '../strings.js';
+import { hasStaticModifier } from '../evaluation/ts-syntax.js';
+import type { SemanticFrameworkObservation } from '../framework/versions.js';
 import type { SourceFileAdmission } from '../boot/frames.js';
 import {
   SourceFileRole,
@@ -8,7 +10,9 @@ import {
 } from '../kernel/address.js';
 import type { ResourceRecognitionContext } from './resource-recognition-context.js';
 import type { ResourceDefinitionHeaderEmission } from './resource-definition-header-emission.js';
-import { RESOURCE_DECORATOR_KIND } from './resource-field-readers.js';
+import { RESOURCE_DECORATOR_KIND, readStaticAuInitializer } from './resource-field-readers.js';
+import { CustomElementTemplateModuleRole } from './custom-element-definition.js';
+import type { FullResourceDefinition } from './resource-definition.js';
 import { resourceTargetClassLikeNode, type ResourceRecognitionObservation } from './resource-observation.js';
 import { ResourceDependencyReference } from './resource-reference.js';
 import {
@@ -81,16 +85,26 @@ export function readConventionalTemplateAdmission(
   if (classNode?.name == null || !conventionProcessesClass(context, classNode)) {
     return null;
   }
-  const convention = readResourceNameConvention(classNode.name.text);
-  if (
-    convention == null
-    || convention.resourceKind !== ResourceDefinitionKind.CustomElement
-    || !isConventionResourceNameCompatible(convention.name, conventionalResourceNameForFilePath(context.moduleKey))
-  ) {
-    return null;
-  }
+  if (!matchesConventionElement(context, classNode.name)) return null;
+  if (context.conventionStaticAu === 'disabled' && hasIncidentalAuText(classNode)) return null;
+  return conventionTemplatePair(context);
+}
 
-  return findTemplateAdmission(context, conventionalTemplateCandidates(context.moduleKey));
+function matchesConventionElement(context: ResourceRecognitionContext, name: ts.Identifier): boolean {
+  const convention = readResourceNameConvention(name.text);
+  return convention?.resourceKind === ResourceDefinitionKind.CustomElement
+    && isConventionResourceNameCompatible(convention.name, conventionalResourceNameForFilePath(context.moduleKey));
+}
+
+/**
+ * RC.0/1 preprocess-resource.modifyResource tests the whole class statement (including
+ * leading comments) for "$au". Its transformer only rewrites a real static identifier
+ * property. With incidental text it neither rewrites the object nor adds @customElement.
+ */
+function hasIncidentalAuText(declaration: ts.ClassLikeDeclarationBase): boolean {
+  return declaration.getFullText().includes('$au') && !declaration.members.some(member =>
+    ts.isPropertyDeclaration(member) && ts.isIdentifier(member.name) && member.name.text === '$au'
+    && hasStaticModifier(member));
 }
 
 export function hasConventionalTemplatePair(
@@ -158,6 +172,11 @@ export function conventionProcessesClass(
 ): boolean {
   if (!context.exportedClassesOnly) return true;
   if (!ts.isClassDeclaration(declaration) || declaration.parent !== context.sourceFile || declaration.name == null) return false;
+  return isExportedClass(declaration);
+}
+
+function isExportedClass(declaration: ts.ClassDeclaration): boolean {
+  if (declaration.name == null) return false;
   const name = declaration.name.text;
   if (ts.getModifiers(declaration)?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword)) return true;
   return declaration.getSourceFile().statements.some(statement => {
@@ -170,31 +189,104 @@ export function conventionProcessesClass(
   });
 }
 
-function conventionalTemplateCandidates(moduleKey: string): readonly string[] {
-  const normalized = normalizeProjectPath(moduleKey);
+/** Explain differences only at a proven transform site. Accepted local dependencies
+ * come from the converged paired definition, never a project-wide suffix search. */
+export function conventionVersionObservations(
+  context: ResourceRecognitionContext,
+  definitions: readonly FullResourceDefinition[],
+): SemanticFrameworkObservation[] {
+  const { conventionExport, conventionStaticAu, sourceFile } = context;
+  if (conventionExport === 'unknown' && conventionStaticAu === 'unknown') return [];
+  const classes = sourceFile.statements.filter(ts.isClassDeclaration).filter(declaration =>
+    !ts.getModifiers(declaration)?.some(modifier => modifier.kind === ts.SyntaxKind.DeclareKeyword));
+  const owners = classes.filter(declaration => declaration.name != null && matchesConventionElement(context, declaration.name));
+  const owner = owners[0];
+  if (owners.length !== 1 || owner?.name == null) return [];
+  const incidental = conventionStaticAu !== 'unknown' && hasIncidentalAuText(owner);
+  const privateClasses = conventionExport === 'unknown' ? [] : classes.filter(declaration => !isExportedClass(declaration));
+  if (!incidental && !privateClasses.length) return [];
+  const pair = conventionTemplatePair(context);
+  if (pair == null || !context.pairedConventionEvidence(pair).length) return [];
+  const filePath = path.resolve(context.projectRootDir ?? '', sourceFile.fileName);
+  const rows: SemanticFrameworkObservation[] = [];
+  const observe = (rule: 'conventions-export' | 'conventions-static-au', at: ts.Identifier, value: string, message: string) =>
+    rows.push({ rule, filePath, start: at.getStart(sourceFile), end: at.end, state: 'known', value, message });
+
+  const name = owner.name.text;
+  if (privateClasses.includes(owner)) {
+    if (context.exportedClassesOnly) {
+      observe('conventions-export', owner.name, 'missing-export',
+        `The conventions transform rejects the private paired component ${name}. Export ${name} from this file.`);
+      return rows;
+    }
+    observe('conventions-export', owner.name, 'private-accepted',
+      `The conventions transform accepts the private paired component ${name}.`);
+  }
+  // Neither an explicit object definition nor a static $au merge appends the in-file list.
+  if (readStaticAuInitializer(owner) != null) return rows;
+  const decorator = conventionDecorator(owner)?.expression;
+  if (decorator != null && !(ts.isCallExpression(decorator) && ts.isIdentifier(decorator.expression)
+    && decorator.expression.text === 'customElement' && decorator.arguments.length === 1
+    && ts.isStringLiteral(decorator.arguments[0]!))) return rows;
+  const paired = definitions.find(definition => definition.type === ResourceDefinitionKind.CustomElement
+    && definition.target.localName === name && definition.template?.moduleRole === CustomElementTemplateModuleRole.DefinitionModule);
+  if (incidental) {
+    if (conventionStaticAu === 'disabled') {
+      observe('conventions-static-au', owner.name, 'not-paired',
+        `The conventions transform mistakes $au text in ${name} for a static definition and does not attach ${path.basename(pair.path)}.`);
+    } else if (paired != null) {
+      observe('conventions-static-au', owner.name, 'paired',
+        `The conventions transform ignores incidental $au text and pairs ${name} with ${path.basename(pair.path)}.`);
+    }
+  }
+  if (paired?.type !== ResourceDefinitionKind.CustomElement || conventionExport === 'unknown') return rows;
+  for (const peer of privateClasses) {
+    if (peer.name == null || peer === owner) continue;
+    const convention = readResourceNameConvention(peer.name.text);
+    if (convention == null) continue;
+    const local = peer.name.text;
+    const decorated = conventionDecorator(peer) != null;
+    if (decorated) {
+      if (isConventionResourceNameCompatible(convention.name, conventionalResourceNameForFilePath(context.moduleKey))
+        || !definitions.some(definition => definition.target.localName === local
+          && definition.type !== ResourceDefinitionKind.CustomElement
+          && definition.type !== ResourceDefinitionKind.AttributePattern)) continue;
+    } else if (convention.resourceKind === ResourceDefinitionKind.CustomElement) continue;
+    if (context.exportedClassesOnly) {
+      observe('conventions-export', peer.name, 'skipped', decorated || readStaticAuInitializer(peer) != null
+        ? `${local} keeps its authored metadata, but the conventions transform does not add it to ${name}. Export ${local} to include it.`
+        : `The conventions transform skips private ${local}. Export it to keep "${convention.name}" as an in-file dependency of ${name}.`);
+    } else if (paired.dependencies.some(dep => dep.localName === local && dep.moduleKey === context.moduleKey)) {
+      observe('conventions-export', peer.name, 'included',
+        `The conventions transform adds private ${local} as an in-file dependency of ${name}.`);
+    }
+  }
+  return rows;
+}
+
+function conventionTemplatePair(context: ResourceRecognitionContext): SourceFileAdmission | null {
+  const normalized = normalizeProjectPath(context.moduleKey);
   const extension = path.posix.extname(normalized);
   const withoutExtension = extension.length === 0
     ? normalized
     : normalized.slice(0, -extension.length);
-  return [
-    `${withoutExtension}${htmlTemplateExtension}`,
-    `${withoutExtension}-view${htmlTemplateExtension}`,
-  ];
-}
-
-function findTemplateAdmission(
-  context: ResourceRecognitionContext,
-  candidates: readonly string[],
-): SourceFileAdmission | null {
-  const candidatePaths = new Set(candidates.map((candidate) => normalizedAbsoluteProjectPath(
-    context.projectRootDir,
-    candidate,
-  )));
-  return context.sourceFiles.find((source) =>
-    candidatePaths.has(normalizedAbsoluteProjectPath(context.projectRootDir, source.path))
-    && source.language === SourceLanguage.Html
-    && source.role === SourceFileRole.Template
-  ) ?? null;
+  const base = normalizedAbsoluteProjectPath(context.projectRootDir, `${withoutExtension}${htmlTemplateExtension}`);
+  const view = normalizedAbsoluteProjectPath(context.projectRootDir, `${withoutExtension}-view${htmlTemplateExtension}`);
+  const versioned = context.conventionExport !== 'unknown' || context.conventionStaticAu !== 'unknown';
+  let primary: SourceFileAdmission | null = null;
+  let override: SourceFileAdmission | null = null;
+  for (const source of context.sourceFiles) {
+    if (source.language !== SourceLanguage.Html || source.role !== SourceFileRole.Template) continue;
+    const candidate = normalizedAbsoluteProjectPath(context.projectRootDir, source.path);
+    if (candidate === base) primary = source;
+    else if (candidate === view) override = source;
+    else continue;
+    if (!versioned) return source;
+    if (primary != null && override != null) return override;
+  }
+  // preprocess() probes a base template before considering a -view override. A
+  // standalone -view admission is not enough to assert a native transform here.
+  return primary;
 }
 
 function normalizedAbsoluteProjectPath(projectRootDir: string | null, filePath: string): string {

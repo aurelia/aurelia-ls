@@ -1,5 +1,7 @@
 import path from 'node:path';
 import { isWebpackConfigPath } from '../kernel/source-classification.js';
+import { sameHostPath } from '../boot/host-files.js';
+import type { SemanticFrameworkRule, SemanticFrameworkSelection } from '../framework/versions.js';
 import { aureliaWebpackLoader, readWebpackConventionRules } from './webpack-convention-rules.js';
 
 import { createFilter } from '@rollup/pluginutils';
@@ -194,6 +196,7 @@ export class ResourceConventionTransformAdmission {
     private readonly filter: (sourcePath: string) => boolean,
     private readonly requirePairedTemplateTransform = false,
     readonly exportedClassesOnly = false,
+    readonly viteImporter: string | null = null,
   ) {}
 
   admits(source: SourceFileAdmission, pairedTemplate?: SourceFileAdmission): boolean {
@@ -205,13 +208,27 @@ export class ResourceConventionTransformAdmission {
 
 /** Project-local convention-transform evidence indexed by the authored sources it actually reaches. */
 export class ResourceConventionTransformAdmissionIndex {
+  private readonly rules: readonly SemanticFrameworkRule[];
+
   constructor(
     private readonly configuredGroups: readonly (readonly ResourceConventionTransformAdmission[])[],
     private readonly invocation: readonly ResourceConventionTransformAdmission[],
-  ) {}
+    framework?: Pick<SemanticFrameworkSelection, 'rules' | 'packages'>,
+  ) {
+    // Exactly one official provider under every command. An adapter invocation owns its policy.
+    const importer = configuredGroups[0]?.[0]?.viteImporter;
+    this.rules = framework != null && !invocation.length && importer != null
+      && configuredGroups.every(group => group.length === 1 && group[0]!.viteImporter === importer)
+      && selectedConventionProvider(framework, importer) ? framework.rules : [];
+  }
 
   exportedClassesOnly(source: SourceFileAdmission): boolean {
     return this.invocation.some(admission => admission.exportedClassesOnly && admission.admits(source));
+  }
+
+  rulesForSource(source: SourceFileAdmission): readonly SemanticFrameworkRule[] {
+    return this.rules.length > 0 && /\.[jt]sx?$/.test(source.path)
+      && this.configuredGroups.every(group => group[0]!.admits(source)) ? this.rules : [];
   }
 
   evidenceHandlesForSource(source: SourceFileAdmission, pairedTemplate?: SourceFileAdmission): readonly EvidenceHandle[] {
@@ -225,12 +242,27 @@ export class ResourceConventionTransformAdmissionIndex {
   }
 }
 
+// A local helper may supply the active factory. Its own package edges must fund the
+// installed rule; a second, dormant plugin import elsewhere cannot cover this call.
+function selectedConventionProvider(
+  framework: Pick<SemanticFrameworkSelection, 'rules' | 'packages'>,
+  importer: string,
+): boolean {
+  if (framework.rules.find(rule => rule.id === 'conventions-export')?.basis === 'explicit') return true;
+  const imports = framework.packages.filter(pkg => pkg.role === 'tooling' && pkg.status === 'resolved');
+  return imports.some(pkg => pkg.name === '@aurelia/vite-plugin' && pkg.kind === 'value'
+    && pkg.specifier === '@aurelia/vite-plugin' && sameHostPath(pkg.importer, importer)
+    && imports.some(dep => dep.name === '@aurelia/plugin-conventions' && dep.kind === 'dependency'
+      && pkg.runtimeFile != null && sameHostPath(pkg.runtimeFile, dep.importer)));
+}
+
 class ResourceConventionTransformRead {
   constructor(
     readonly sourceNode: ts.Node,
     readonly providerModuleSpecifier: string,
     readonly filter: (sourcePath: string) => boolean,
     readonly requirePairedTemplateTransform = false,
+    readonly viteImporter: string | null = null,
   ) {}
 }
 
@@ -648,6 +680,7 @@ export class ResourceConventionTransformAdmissionMaterializer {
     evaluationAccess: StaticProjectEvaluationAccess<ResourceConventionToolingEvaluationContext>,
     publication: KernelPublicationContext,
     providerAdmissions: readonly NormalizedResourceConventionTransformAdmission[] = [],
+    framework?: Pick<SemanticFrameworkSelection, 'rules' | 'packages'>,
   ): ResourceConventionTransformAdmissionIndex {
     if (!evaluationAccess.generation.belongsToProject(project)) {
       throw new Error(`Convention-tooling evaluation belongs to another project semantic frame.`);
@@ -713,6 +746,7 @@ export class ResourceConventionTransformAdmissionMaterializer {
     return new ResourceConventionTransformAdmissionIndex(
       groups.map(group => group.map(emission => emission.admission)),
       invocation.map(emission => emission.admission),
+      framework,
     );
   }
 }
@@ -778,6 +812,8 @@ function conventionTransformEmission(
       project.rootDir,
       read.filter,
       read.requirePairedTemplateTransform,
+      false,
+      read.viteImporter,
     ),
   );
 }
@@ -887,6 +923,12 @@ export function readVitePluginSelection(
   return { config, list: readConventionPluginList(pluginsValue, toolingHost), pluginsValue };
 }
 
+export function isProjectViteRoot(config: EvaluationObjectValue, projectRootDir: string): boolean {
+  const root = closedStaticValueMemberValue(readStaticValueProperty(config, 'root', config.node));
+  return root?.kind === EvaluationValueKind.Undefined
+    || root?.kind === EvaluationValueKind.String && path.resolve(projectRootDir, root.value) === projectRootDir;
+}
+
 function readConventionTransforms(
   calls: readonly ts.CallExpression[],
   exportedConfig: EvaluationValue | null,
@@ -908,6 +950,11 @@ function readConventionTransforms(
           plugin.call,
           plugin.providerModuleSpecifier,
           createFilter(options.include, options.exclude, { resolve: projectRootDir }),
+          false,
+          list.closed && list.plugins.length === 1 && plugin.providerModuleSpecifier === '@aurelia/vite-plugin'
+            && isProjectViteRoot(selection.config, projectRootDir)
+            ? path.resolve(projectRootDir, plugin.importedAt.getSourceFile().fileName)
+            : null,
         ));
         break;
       case ConventionPluginOptionsState.Disabled:
@@ -1072,6 +1119,9 @@ function readSourcePatterns(
     case EvaluationValueKind.String:
       return [value.value];
     case EvaluationValueKind.RegularExpression:
+      // The plugin calls RegExp.test on the same matcher across modules. Global and
+      // sticky expressions depend on lastIndex and build order, not just the file.
+      if (/[gy]/.test(value.flags)) return null;
       try {
         return [new RegExp(value.pattern, value.flags)];
       } catch {

@@ -1,4 +1,6 @@
 import { performance } from 'node:perf_hooks';
+import type { SemanticFrameworkObservation, SemanticFrameworkSelection } from '../framework/versions.js';
+import { conventionVersionObservations } from './resource-convention.js';
 
 import type { KernelStore } from '../kernel/store.js';
 import type { KernelPublicationContext } from '../kernel/publication.js';
@@ -116,6 +118,7 @@ export class ResourceRecognitionProjectResult {
     readonly sources: readonly ResourceRecognitionSourceResult[],
     /** Aggregate resource-recognition timings for app-world pressure. */
     readonly profile: ResourceRecognitionProjectProfile,
+    readonly frameworkObservations: readonly SemanticFrameworkObservation[] = [],
   ) {
     const sourceAttachments = new Map(
       sources.flatMap((source) => [...source.definitionSourceAttachments.entries()]),
@@ -287,6 +290,7 @@ export class ResourceRecognitionProjectPass {
     typeSystem: TypeSystemProject | null,
     publication: KernelPublicationContext,
     providerConventionTransforms: readonly NormalizedResourceConventionTransformAdmission[] = [],
+    framework?: Pick<SemanticFrameworkSelection, 'rules' | 'packages'>,
   ): ResourceRecognitionProjectResult {
     const started = performance.now();
     const phases: ResourceRecognitionProjectPhaseTiming[] = [];
@@ -303,6 +307,7 @@ export class ResourceRecognitionProjectPass {
         conventionToolingEvaluation,
         publication,
         providerConventionTransforms,
+        framework,
       );
     const contexts = evaluatedResourceRecognitionContexts(
       project,
@@ -311,6 +316,7 @@ export class ResourceRecognitionProjectPass {
       sourceFiles,
       conventionTransforms,
     );
+    const frameworkObservations: SemanticFrameworkObservation[] = [];
     const sources = evaluation.sources.map((source) => {
       const sourceStarted = performance.now();
       const result = this.recognizeSource(
@@ -327,6 +333,10 @@ export class ResourceRecognitionProjectPass {
         milliseconds: performance.now() - sourceStarted,
       });
       phases.push(...result.profile.phases);
+      const context = contexts.get(source.moduleKey);
+      if (context != null) {
+        frameworkObservations.push(...conventionVersionObservations(context, result.convergence.definitions));
+      }
       return result;
     });
     return new ResourceRecognitionProjectResult(
@@ -336,6 +346,7 @@ export class ResourceRecognitionProjectPass {
         totalMilliseconds: performance.now() - started,
         phases,
       },
+      frameworkObservations,
     );
   }
 
@@ -423,6 +434,7 @@ function evaluatedResourceRecognitionContexts(
       index,
       template => conventionTransforms.evidenceHandlesForSource(source.admission, template),
       conventionTransforms.exportedClassesOnly(source.admission),
+      conventionTransforms.rulesForSource(source.admission),
     );
     index.add(context);
     contexts.set(source.moduleKey, context);

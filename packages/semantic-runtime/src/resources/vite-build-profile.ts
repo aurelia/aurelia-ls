@@ -13,6 +13,7 @@ import {
   ConventionPluginOptionsState,
   defaultViteConfigs,
   exportedConfigValue,
+  isProjectViteRoot,
   readConventionPluginOptions,
   readToolingConfiguration,
   readVitePluginSelection,
@@ -108,9 +109,7 @@ export function projectViteBuildProfile(
       'The plugin call does not reach the exported plugins list for this command. Include its result to enable it.', call);
     return result('inactive', 'No active Aurelia provider in the exported plugins list.', call ?? site);
   }
-  const configuredRoot = member(resolved, 'root');
-  if (configuredRoot?.kind !== EvaluationValueKind.Undefined && (configuredRoot?.kind !== EvaluationValueKind.String
-    || path.resolve(root, configuredRoot.value) !== root)) {
+  if (!isProjectViteRoot(resolved, root)) {
     report('VITE_ROOT_UNRESOLVED', 'warning',
       'The effective Vite root is different or unknown. Select the matching project before relying on its build options.',
       resolved.properties.get('root')?.node ?? site);

@@ -65,6 +65,29 @@ global registrations or additional imports of its own carrier. An active transfo
 `exportedClassesOnly` (the paired post-RC preview); the RC.2 plugin also transforms private classes.
 An explicit dependency on a private class cannot create skipped convention metadata. Authored decorators
 and static definitions remain independent. This distinction belongs to convention admission and its cache identity.
+
+For version-aware editing, spend the selected official Vite factory's import (including a local
+helper), its own `@aurelia/plugin-conventions` edge and the shared release rules. The transform
+must reach the source in both commands under the same root. An explicit development target can
+select different rules but cannot supply a missing transform. Dormant calls, conflicting providers,
+other build tools and uncertain lists are not evidence for a version-specific site. Global or
+sticky RegExp filters depend on the plugin's call order and leave admission open. The adapter's
+explicit invocation remains independent of the editor profile. In all four verified versions the
+official preprocessor looks for the base HTML pair before preferring a `-view.html` override;
+a standalone override does not establish a pair for these checks.
+
+Two paired-element decisions come from `plugin-conventions/src/preprocess-resource.ts` and its
+framework tests in `packages-tooling/__tests__/src/plugin-conventions/preprocess-resource.spec.ts`:
+
+- Before #2450, incidental `$au` text anywhere in the class statement could select the static
+  transform without a static property to rewrite. RC.2 checks the actual class member instead.
+  Keep the class's own metadata even when convention-only template pairing fails.
+- In the pinned master profile (#2455), a private paired component is rejected; a private peer
+  is skipped, **not** itself a build error. Local named exports (including aliases) and default
+  assignments count. A decorator or static definition survives even when the transform stops
+  appending its class to the paired component's dependencies. A version report compares those
+  sites at the authored class names; it does not assert global registration or template usage.
+
 For a transformed non-element suffix, distinguish what the plugin sees from what the decorator resolves to.
 Its syntax pass recognizes direct decorator names. In the absence of one it prepends a resource decorator,
 even over a static `$au` or an aliased import such as `@attr(...)`. The prepended decorator initializes last;

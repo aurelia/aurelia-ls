@@ -5,6 +5,7 @@ import type { AddressHandle, EvidenceHandle } from '../kernel/handles.js';
 import type { StaticModuleEvaluationResult } from '../evaluation/module-evaluation-result.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import type { SourceFileAdmission } from '../boot/frames.js';
+import type { SemanticFrameworkRule } from '../framework/versions.js';
 
 /** Source-local recognition contexts for graph-linked modules inside one project pass. */
 export class ResourceRecognitionContextIndex {
@@ -37,6 +38,9 @@ export class ResourceRecognitionContextIndex {
 export class ResourceRecognitionContext {
   /** Generic TypeScript expression reader for this module evaluation. */
   readonly expressionReader: StaticEvaluationExpressionReader;
+  readonly exportedClassesOnly: boolean;
+  readonly conventionExport: SemanticFrameworkRule['state'];
+  readonly conventionStaticAu: SemanticFrameworkRule['state'];
 
   constructor(
     /** Parsed source file being inspected. */
@@ -61,8 +65,13 @@ export class ResourceRecognitionContext {
     readonly contextIndex: ResourceRecognitionContextIndex | null = null,
     /** Build providers can require both the component and its template to match a loader. */
     readonly pairedConventionEvidence: (template: SourceFileAdmission) => readonly EvidenceHandle[] = () => conventionTransformEvidenceHandles,
-    readonly exportedClassesOnly = false,
+    providerExportedClassesOnly = false,
+    /** Only rules reached through the selected conventions transform for this source. */
+    conventionRules: readonly SemanticFrameworkRule[] = [],
   ) {
+    this.conventionExport = conventionRules.find(rule => rule.id === 'conventions-export')?.state ?? 'unknown';
+    this.conventionStaticAu = conventionRules.find(rule => rule.id === 'conventions-static-au')?.state ?? 'unknown';
+    this.exportedClassesOnly = providerExportedClassesOnly || this.conventionExport === 'enabled';
     this.expressionReader = new StaticEvaluationExpressionReader(
       evaluation.environment,
       moduleKey,
