@@ -27,6 +27,16 @@ The hot-client DOM checks complement rather than replace the
 [installed Vite development scripts](../aot-vite/PRIVATE-INSTALL.md#editing-an-application).
 These controls do not change the production scenario list or benchmark workloads.
 
+The untimed [repeat read oracle](scripts/repeat-read-oracle.mjs) accepts a private
+consumer directory from the installation rehearsal. Run
+`node packages/aot-assurance/scripts/repeat-read-oracle.mjs <consumer>` from the
+repository root. It copies the unchanged simple and realistic repeat entries plus
+a separate nested-scope case into the installation. It verifies the fetched
+scripts and compares JIT and strict reduced AOT across alias writes, same-key
+replacement, collection and Node results, interaction, disconnection and
+reactivation. Optional counters instrument a separate exact RC.2 build; they
+measure calls, not elapsed time, memory or shipped bytes.
+
 The default package assurance runs nineteen complementary scenarios (seventeen strict and two explicit preservations):
 
 - `g0` is the deeply instrumented parser/teardown control and owns the runtime string-parse guard;
