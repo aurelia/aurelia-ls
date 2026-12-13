@@ -79,11 +79,13 @@ you are developing against the specific master revision below, opt in explicitly
 | `redesign-2595` | Use the separate router proposal at revision `1f1641b78b8b0eb275c96f7ff66f57f2c8d1e423` for the supported router checks only. It is not the master profile or a published release. |
 
 This setting changes live analysis. To inspect an alternative without changing
-that analysis, request a comparison instead. Comparing to `redesign-2595`
-keeps the active profile for non-router rules. Selecting it here uses installed
-packages for those rules. A profile is not evidence that a
-package is installed, a plugin ran, or a resource is registered. It does not
-install dependencies, select a build target, or enable AOT features.
+that analysis, [compare framework versions in VS Code or MCP](framework-versions.md).
+The editor sees unsaved changes; MCP reads saved files.
+
+Comparing to `redesign-2595` keeps the active profile for non-router rules.
+Selecting it in the file uses installed packages for those rules. A profile is
+not evidence that a package is installed, a plugin ran, or a resource is registered.
+It does not install dependencies, select a build target, or enable AOT features.
 
 To migrate, change `version` to `2` before adding the field. Version 1 rejects
 the whole file if `frameworkProfile` is present, as it does for other unknown
@@ -164,8 +166,8 @@ root fields reject the file's semantic contents.
 The accepted version is the authored `1` or `2` whenever the version field is unique and supported,
 even if an unrelated root error rejects the file. Otherwise it is unknown.
 
-The MCP `aurelia_project_configurations` tool exposes existing files only. Its
-default view reports the accepted version, application state, applied
+The default view of the MCP `aurelia_project_configurations` tool lists existing
+files only. It reports the accepted version, effective framework profile, application state, applied
 exclusions, and diagnostic count. Each effective finding policy says whether it
 came from the project or a default. Use `view=diagnostics` for exact messages
 and source spans. A project without a configuration still uses defaults

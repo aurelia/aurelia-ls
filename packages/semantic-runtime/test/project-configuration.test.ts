@@ -8,6 +8,7 @@ import {
   AURELIA_PROJECT_CONFIGURATION_SUPPORTED_VERSIONS,
   AURELIA_PROJECT_CONFIGURATION_VERSION,
   createSemanticRuntime,
+  ManagedSemanticWorkspaceSession,
   SEMANTIC_PROJECT_FINDING_DISPOSITIONS,
   SEMANTIC_PROJECT_FINDING_RULE_IDS,
   NodeSemanticRuntimeProjectInputHost,
@@ -16,6 +17,8 @@ import {
   SemanticProjectConfigurationApplicationState,
   SemanticProjectFindingRuleId,
   SemanticRuntimeProjectInputAuthority,
+  SemanticRuntimeProjectInputChange,
+  SemanticRuntimeProjectInputChangeKind,
   SemanticRuntimeProjectInputReadKind,
   type SemanticRuntimeProjectInputHost,
 } from '../src/index.js';
@@ -170,6 +173,76 @@ describe('native project configuration', () => {
       excludedSourceRootDirs: [],
       diagnostics: [{ diagnosticKind }],
     });
+  });
+
+  test('withdraws a dirty profile, invalidates config-dependent proofs and restores the saved selection', async () => {
+    const workspaceRoot = await createProjectWorkspace();
+    const sibling = path.join(workspaceRoot, 'sibling');
+    await writeWorkspaceFile(sibling, 'aurelia.project.json', '{"version":1}');
+    const configFile = await writeWorkspaceFile(workspaceRoot, 'aurelia.project.json',
+      '{"version":2,"frameworkProfile":"redesign-2595"}');
+    let overlay: string | undefined = '{"version":2,"frameworkProfile":"master-af62886741"}';
+    const authority = new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost({
+      fileExists: () => undefined,
+      readFile: (file) => path.resolve(file) === configFile ? overlay : undefined,
+    }));
+    const session = new ManagedSemanticWorkspaceSession({
+      workspaceRoot,
+      projects: [
+        { rootDir: workspaceRoot, projectKey: 'app', excludedSourceRoots: ['sibling'] },
+        { rootDir: sibling, projectKey: 'sibling' },
+      ],
+      projectInputAuthority: authority,
+    });
+    const update = (text: string | undefined) => {
+      overlay = text;
+      authority.advance([new SemanticRuntimeProjectInputChange(SemanticRuntimeProjectInputChangeKind.FileValue, configFile)]);
+    };
+    const app = { projectKey: 'app' };
+    const inventory = await session.runWithReceipt(({ runtime }) => runtime.nativeProjectConfigurations(app).value.rows);
+    const unaffected = await session.runWithReceipt(({ runtime }) =>
+      runtime.nativeProjectConfigurations({ projectKey: 'sibling' }).value.rows);
+    const summary = await session.runWithReceipt(({ runtime }) =>
+      runtime.summary().value.nativeProjectConfigurationDiagnosticCount);
+    const diagnostics = await session.runWithReceipt(({ runtime }) =>
+      runtime.projectConfigurationDiagnostics(app).value.rows);
+    const receipts = [inventory.receipt, summary.receipt, diagnostics.receipt];
+    try {
+      expect(inventory.value).toMatchObject([{
+        acceptedVersion: 2, applicationState: 'applied', frameworkProfile: 'master-af62886741',
+      }]);
+      expect(summary.value).toBe(0);
+      expect(diagnostics.value).toEqual([]);
+      expect(unaffected.receipt.observesProjectInput(authority.fileContentReadKey(configFile))).toBe(false);
+      for (const receipt of receipts) {
+        expect(receipt.observesProjectInput(authority.fileContentReadKey(configFile))).toBe(true);
+        expect(await session.run(context => context.tryAbsorbReceipt(receipt))).toBe(true);
+      }
+
+      update('{"version":2,"frameworkProfile":"master"}');
+      for (const receipt of receipts) {
+        expect(await session.run(context => context.tryAbsorbReceipt(receipt))).toBe(false);
+      }
+      expect(await session.run(context => context.tryAbsorbReceipt(unaffected.receipt))).toBe(true);
+      expect(await session.run(({ runtime }) => ({
+        rows: runtime.nativeProjectConfigurations(app).value.rows,
+        count: runtime.summary().value.nativeProjectConfigurationDiagnosticCount,
+        diagnostics: runtime.projectConfigurationDiagnostics().value.rows,
+      }))).toMatchObject({
+        count: 1,
+        rows: [{ acceptedVersion: 2, applicationState: 'partial', frameworkProfile: 'installed', diagnosticCount: 1 }],
+        diagnostics: [{ diagnosticKind: 'aurelia-project-config-invalid-framework-profile' }],
+      });
+
+      update(undefined);
+      expect(await session.run(({ runtime }) => runtime.nativeProjectConfigurations(app).value.rows)).toMatchObject([{
+        acceptedVersion: 2, applicationState: 'applied', frameworkProfile: 'redesign-2595', diagnosticCount: 0,
+      }]);
+    } finally {
+      for (const receipt of receipts) receipt.dispose();
+      unaffected.receipt.dispose();
+      await session.dispose();
+    }
   });
 
   test.each(SEMANTIC_PROJECT_FINDING_DISPOSITIONS)(
@@ -483,6 +556,7 @@ describe('native project configuration', () => {
       filePath: path.join(workspaceRoot, 'aurelia.project.json').replace(/\\/g, '/'),
       acceptedVersion: 1,
       applicationState: 'applied',
+      frameworkProfile: 'installed',
       appliedExcludedSourceRootDirs: [
         path.join(workspaceRoot, 'golden'),
         path.join(workspaceRoot, 'future-output'),
