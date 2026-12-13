@@ -55,7 +55,7 @@ a particular file, and a router dependency is not a router registration.
 | Preparing an RC.1 app for RC.2 | Installed | `2.0.0-rc.2` |
 | Checking an RC.2 app against a development snapshot | Installed | `master-af62886741` |
 | Editing against that snapshot while it still advertises RC.2 | `master-af62886741` | `installed` to see the difference in reverse |
-| Investigating the separate router proposal on that snapshot | `master-af62886741` | `redesign-2595` (router only) |
+| Investigating the separate router proposal on that snapshot | `master-af62886741` | `redesign-2595-a46dfd2565` (router only) |
 
 Only the last two rows need an override. In the app's own
 [`aurelia.project.json`](project-configuration.md#framework-profile):
@@ -77,7 +77,9 @@ Remove `frameworkProfile` or set it to `"installed"` to return to automatic
 selection. A pin identifies a reviewed revision, not a moving branch. It
 doesn't change the installed package facts, run the application, switch the
 Vite compiler target or grant AOT support. The router proposal is not part
-of the master profile. Neither is a prediction of the final 2.0 release.
+of the master profile. The original `redesign-2595` selector still points to
+`1f1641b78b`; it does not include the later `useHref: false` fix. None of
+these profiles is a prediction of the final 2.0 release.
 
 RC.0 is a historical control with limited coverage. Missing, mixed or
 unrecognized versions can leave individual rules unresolved. A review only
@@ -85,6 +87,9 @@ covers the behavior it identifies; zero confirmed changes is not a clean
 bill of health. Check dynamic routes and existing bookmarked URLs in a real
 browser. See the [compatibility matrix](../packages/semantic-runtime/FRAMEWORK-VERSIONS.md#verified-changes)
 for the verified differences and exclusions.
+
+For a project-wide review of router links, imperative calls and guard
+redirects, use the [router migration inventory](router-migration.md).
 
 ## Maintaining the next profile
 
