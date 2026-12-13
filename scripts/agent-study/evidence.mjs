@@ -61,7 +61,7 @@ export function evidence(item, arm) {
 }
 
 const blank = {
-  discovery: 'unknown', operation: null, evidence: null, followThrough: null,
+  discovery: 'unknown', operation: null, ordinary: null, analyzer: null, followThrough: null,
   damage: 'unknown', note: '',
 };
 
@@ -73,7 +73,7 @@ export function auditTemplate(cases) {
 // none witnessed. null means no determination. Neither implies non-exposure.
 export function audit({ trace, score }, audits) {
   const entry = audits?.[score.ticket] ?? blank;
-  const { discovery, operation, evidence: fact, followThrough, damage, note } = entry;
+  const { discovery, operation, ordinary, analyzer, followThrough, damage, note } = entry;
   assert(['unknown', 'search', 'visible', 'not-visible'].includes(discovery));
   assert(['unknown', 'observed', 'not-observed'].includes(damage));
   const observed = (line, predicate) => {
@@ -84,29 +84,37 @@ export function audit({ trace, score }, audits) {
   if (operation !== null && operation !== false) {
     observed(operation, row => ['mcp', 'cli-candidate'].includes(row.witness?.channel) && !row.witness.discoveryOnly);
   }
-  let source = null;
-  if (fact !== null && fact !== false) {
+  // A later tool result may only reconfirm what a file read already showed.
+  // Require independent witnesses rather than overwriting the first one.
+  function verify(fact, tool) {
+    if (fact === null || fact === false) return fact;
     const event = observed(fact.event, row => row.witness?.lines.includes(fact.hash)
       && !row.witness.discoveryOnly && row.witness.channel !== 'other-server');
-    source = event.witness.channel;
-    if (source !== 'shell') {
+    const source = event.witness.channel;
+    assert.equal(source !== 'shell', tool, 'Wrong evidence channel');
+    if (tool) {
       assert(Number.isInteger(operation) && operation <= fact.event, 'Evidence cannot precede analyzer use');
       assert(!event.isError && event.status !== 'failed' && (source !== 'cli-candidate' || event.exitCode === 0),
         'A failed analyzer command does not prove delivery');
     }
+    return fact.event;
   }
+  const firstOrdinary = verify(ordinary, false);
+  const firstAnalyzer = verify(analyzer, true);
   if (followThrough !== null && followThrough !== false) {
-    assert(source && fact.event < followThrough.event, 'Follow-through requires earlier witnessed evidence');
+    assert(['ordinary', 'analyzer'].includes(followThrough.via));
+    const first = followThrough.via === 'ordinary' ? firstOrdinary : firstAnalyzer;
+    assert(first && first < followThrough.event, 'Follow-through requires earlier witnessed evidence');
     assert(['edit', 'check'].includes(followThrough.kind));
     observed(followThrough.event, row => followThrough.kind === 'edit'
       ? row.type === 'source' && row.before !== undefined && row.hash !== row.before
       : (row.type === 'command_execution' || row.type === 'mcp_tool_call') && !row.witness?.discoveryOnly);
   }
-  if (operation || fact || discovery !== 'unknown' || damage !== 'unknown') {
+  if (operation || ordinary || analyzer || discovery !== 'unknown' || damage !== 'unknown') {
     assert(typeof note === 'string' && note.trim(), 'Document audit judgments in the private notes');
   }
   return {
-    discovery, operation, source, firstEvidence: fact ? fact.event : fact,
+    discovery, operation, firstOrdinary, firstAnalyzer,
     followThrough, damage, harmDisagreement: score.effect.harmful != null && damage !== 'unknown'
       && (damage === 'observed') !== score.effect.harmful,
   };

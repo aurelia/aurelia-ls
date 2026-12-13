@@ -90,22 +90,27 @@ test('only observed public responses can witness evidence, never help or a later
   const sample = {
     score: { ticket: 'one', effect: { harmful: true } },
     trace: [
-      { type: 'command_execution', exitCode: 0, witness: cli('check --help') },
+      { type: 'command_execution', exitCode: 0, witness: evidence({
+        type: 'command_execution', command: 'print source', aggregated_output: fact,
+      }, arms.f) },
       { type: 'command_execution', exitCode: 0, witness: cli('check') },
       { type: 'source', before: 'old', hash: 'new' },
+      { type: 'command_execution', exitCode: 0, witness: cli('check --help') },
     ],
   };
   const entry = auditTemplate([sample]);
   assert.equal(audit(sample, entry).operation, null);
   const review = changes => audit(sample, { one: {
-    ...entry.one, operation: 2, evidence: { event: 2, hash }, damage: 'not-observed',
-    followThrough: { event: 3, kind: 'edit' }, note: 'See the app diff.', ...changes,
+    ...entry.one, operation: 2, ordinary: { event: 1, hash }, analyzer: { event: 2, hash }, damage: 'not-observed',
+    followThrough: { event: 3, kind: 'edit', via: 'analyzer' }, note: 'See the app diff.', ...changes,
   } });
-  assert.equal(review().firstEvidence, 2);
+  assert.equal(review().firstOrdinary, 1);
+  assert.equal(review().firstAnalyzer, 2);
   assert.equal(review().harmDisagreement, true);
-  assert.throws(() => review({ operation: 1 }), /Invalid audit/u);
-  assert.throws(() => review({ evidence: { event: 2, hash: sha256('not present') } }), /Invalid audit/u);
-  assert.throws(() => review({ followThrough: { event: 1, kind: 'check' } }), /earlier/u);
+  assert.throws(() => review({ operation: 4 }), /Invalid audit/u);
+  assert.throws(() => review({ analyzer: { event: 1, hash } }), /Wrong evidence/u);
+  assert.throws(() => review({ analyzer: { event: 2, hash: sha256('not present') } }), /Invalid audit/u);
+  assert.throws(() => review({ followThrough: { event: 1, kind: 'check', via: 'analyzer' } }), /earlier/u);
   sample.trace[1].exitCode = 1;
   assert.throws(() => review(), /failed analyzer/u);
 });
