@@ -224,6 +224,11 @@ export class TemplateControllerFlowScopeMaterializer {
     }
     if (semantics?.flowKind === BuiltInTemplateControllerFlowKind.ConditionalElse && instruction.linked) {
       frame.flowState.forwardLinkedIf(parent, childScope, instruction);
+    } else if (semantics?.flowKind !== BuiltInTemplateControllerFlowKind.Conditional) {
+      // Only a sibling If or a linked Else can feed the next Else. A repeat can
+      // take the early scope-effect path, and a pass-through controller can leave
+      // a nested If in this very scope. Neither is a sibling branch.
+      frame.flowState.clearBranch(parent);
     }
   }
 

@@ -971,7 +971,12 @@ export class TemplateControllerScopeMaterializer {
       return assignmentScope;
     }
 
-    frame.flowState.clearBranch(currentScope);
+    // Else.link observes the previous *controller*, not the previous instruction.
+    // Text and property bindings alone cannot end the preceding branch. Hydrating
+    // an attribute or element (including projected content) does end it.
+    if (instruction instanceof HydrateAttributeInstruction || instruction instanceof HydrateElementInstruction) {
+      frame.flowState.clearBranch(currentScope);
+    }
     return currentScope;
   }
 
