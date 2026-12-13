@@ -1354,6 +1354,10 @@ surface because those are deliberate diagnostic reads.
 Public transport adapters should expose this projection as a caller choice instead of hiding it behind local defaults:
 summary/orientation flows can request `available-products`, while deeper repair, verification, or IDE-like flows can
 request `type-projection` and accept the measured CPU/memory cost.
+If an explicit depth override or an already-open app omits binding observation, ordinary app diagnostics and
+`observation-issues` retain the facts they have but do not claim complete coverage. Reopen at
+`binding-observation` for the omitted checks. An `available-products` diagnostic continuation uses its issuing
+generation's products; replay it before changing depth, since a replacement invalidates the old cursor.
 The policy for turning weak owner and binding assignment pressure into cursor/file diagnostic rows lives in
 `template-diagnostic-policy.ts`. Keep that boundary honest: cursor/template readers should locate source and semantic
 context, while the policy module owns severity, suggestion kind, action target, and product-policy wording. A definite

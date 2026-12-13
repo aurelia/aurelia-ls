@@ -3961,11 +3961,11 @@ function appDiagnosticsDisplayText(
   rows: readonly SemanticAppDiagnosticRow[],
   allRows: readonly SemanticAppDiagnosticRow[],
   typeScript: SemanticAppDiagnosticsResult['typeScript'],
-  coverage: SemanticRuntimeAnswerCoverage,
+  notice: string | null,
 ): string {
   const lines = [
     `Diagnostics: returned ${rows.length} of ${allRows.length} row(s).`,
-    ...appDiagnosticTotalsText(allRows, typeScript, coverage),
+    ...appDiagnosticTotalsText(allRows, typeScript, notice),
   ];
   if (rows.length > 0) {
     const frameworkCodes = runtimeUniqueValues(rows, (row) => row.frameworkErrorCode, RUNTIME_DISPLAY_LIST_LIMIT);
@@ -3985,12 +3985,11 @@ function appDiagnosticsDisplayText(
 function appDiagnosticTotalsText(
   rows: readonly SemanticAppDiagnosticRow[],
   typeScript: SemanticAppDiagnosticsResult['typeScript'],
-  coverage: SemanticRuntimeAnswerCoverage,
+  notice: string | null,
 ): string[] {
   const scope = typeScript == null
     ? 'Scope: available products only; excludes TypeScript diagnostics and query-time type projections.'
     : semanticTypeScriptEnvironmentDisplayText(typeScript);
-  const notice = diagnosticCoverageNotice(coverage);
   return rows.length === 0
     ? [scope, notice ?? 'Pressure: no app diagnostics in this projection.']
     : [
@@ -4009,12 +4008,12 @@ function appDiagnosticSummaryDisplayText(
   rows: readonly SemanticAppDiagnosticSummaryRow[],
   diagnostics: readonly SemanticAppDiagnosticRow[],
   typeScript: SemanticAppDiagnosticSummaryResult['typeScript'],
-  coverage: SemanticRuntimeAnswerCoverage,
+  notice: string | null,
 ): string {
   const covered = rows.reduce((count, row) => count + row.count, 0);
   const lines = [
     `Diagnostic clusters: ${rows.length} on this page, covering ${covered} of ${diagnostics.length} diagnostic row(s).`,
-    ...appDiagnosticTotalsText(diagnostics, typeScript, coverage),
+    ...appDiagnosticTotalsText(diagnostics, typeScript, notice),
   ];
   if (rows.length > 0) {
     lines.push(`Clusters: ${rows.slice(0, RUNTIME_DISPLAY_SAMPLE_LIMIT).map((row) =>
@@ -5423,7 +5422,7 @@ export class SemanticApp {
     const detail = appQuery.detail ?? SemanticRuntimeDetail.Compact;
     const rows = this.appDiagnosticRowsForQuery(appQuery, detail);
     const paged = pageRows(rows, appQuery.page);
-    const coverage = this.appDiagnosticCoverageForQuery(appQuery);
+    const { coverage, notice } = this.appDiagnosticScope(appQuery);
     const typeScript = includeTypeScriptDiagnostics(appQuery)
       ? semanticTypeScriptEnvironmentSummary(this.emission.typeSystem)
       : null;
@@ -5431,7 +5430,7 @@ export class SemanticApp {
       SemanticRuntimeAnswerResult.Answered,
       `Returned ${paged.rows.length} of ${rows.length} app diagnostic row(s).`,
       {
-        displayText: appDiagnosticsDisplayText(paged.rows, rows, typeScript, coverage),
+        displayText: appDiagnosticsDisplayText(paged.rows, rows, typeScript, notice),
         typeScript,
         rows: paged.rows,
         presentation: appDiagnosticPresentation(paged.rows, paged.rows.length === rows.length),
@@ -5455,7 +5454,7 @@ export class SemanticApp {
     const diagnosticRows = this.appDiagnosticRowsForQuery(appQuery, detail);
     const rows = appDiagnosticSummaryRows(diagnosticRows);
     const paged = pageRows(rows, appQuery.page);
-    const coverage = this.appDiagnosticCoverageForQuery(appQuery);
+    const { coverage, notice } = this.appDiagnosticScope(appQuery);
     const typeScript = includeTypeScriptDiagnostics(appQuery)
       ? semanticTypeScriptEnvironmentSummary(this.emission.typeSystem)
       : null;
@@ -5464,7 +5463,7 @@ export class SemanticApp {
       `Returned ${paged.rows.length} of ${rows.length} app diagnostic cluster(s); ${diagnosticRows.length} diagnostic row(s) in total.`,
       {
         totalDiagnosticRows: diagnosticRows.length,
-        displayText: appDiagnosticSummaryDisplayText(paged.rows, diagnosticRows, typeScript, coverage),
+        displayText: appDiagnosticSummaryDisplayText(paged.rows, diagnosticRows, typeScript, notice),
         typeScript,
         rows: paged.rows,
       },
@@ -5564,8 +5563,24 @@ export class SemanticApp {
     );
   }
 
-  private appDiagnosticCoverageForQuery(query: SemanticAppQuery): SemanticRuntimeAnswerCoverage {
-    return this.templateQueries.templateDiagnosticCoverage(query.sourceFile);
+  private appDiagnosticScope(query: SemanticAppQuery) {
+    const coverage = this.templateQueries.templateDiagnosticCoverage(query.sourceFile);
+    const notice = diagnosticCoverageNotice(coverage);
+    // Available-products explicitly asks only for the current tier. Ordinary diagnostics
+    // also promise binding observations, even if a caller forced a shallower app.
+    const omitted = query.diagnosticProjection === 'available-products' ? null : this.observationDepthNotice();
+    if (omitted == null) return { coverage, notice };
+    return {
+      coverage: coverage === SemanticRuntimeAnswerCoverage.Complete ? SemanticRuntimeAnswerCoverage.Open : coverage,
+      notice: notice == null ? omitted : `${notice} ${omitted}`,
+    };
+  }
+
+  private observationDepthNotice(): string | null {
+    const depth = this.emission.analysisDepth;
+    return semanticAppAnalysisDepthSatisfies(depth, SemanticAppAnalysisDepth.BindingObservation)
+      ? null
+      : `Binding observation was not checked at analysisDepth='${depth}'. Use analysisDepth='binding-observation' to include it.`;
   }
 
   evaluationIssues(
@@ -5648,11 +5663,16 @@ export class SemanticApp {
     }
     const rows = readObservationIssueRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
     const paged = pageRows(rows, page);
+    const notice = this.observationDepthNotice();
     return answer(
       SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} observation issue row(s).`,
+      `Returned ${paged.rows.length} of ${rows.length} observation issue row(s).` + (notice == null ? '' : ' ' + notice),
       { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+      {
+        ...COMPLETE_COLLECTION_ANSWER_OPTIONS,
+        coverage: notice == null ? SemanticRuntimeAnswerCoverage.Complete : SemanticRuntimeAnswerCoverage.Open,
+        page: paged.page,
+      },
     );
   }
 

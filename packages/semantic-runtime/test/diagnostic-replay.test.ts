@@ -10,6 +10,27 @@ import { routerReviewApp } from './support/router-review-app.js';
 const request = { inquiryProfile: 'mcp-orientation', appRetention: 'retain-app' } as const;
 const fixture = (name: string) => path.resolve(import.meta.dirname, '../fixtures/pressure', name);
 
+test('a deliberately shallow app cannot certify that no binding observation issues exist', async () => {
+  const runtime = await createSemanticRuntime({ workspaceRoot: fixture('app-pattern-routed-state-backed-form') });
+  try {
+    const app = await runtime.openApp({ analysisDepth: 'runtime-topology' });
+    const shallow = app.ask({ kind: 'observation-issues' });
+    expect(shallow).toMatchObject({ result: 'answered', coverage: 'open', page: { totalRows: 0 } });
+    expect(shallow.summary).toContain("Use analysisDepth='binding-observation'");
+    for (const kind of ['app-diagnostics', 'app-diagnostic-summary'] as const) {
+      expect(app.ask({ kind, page: { size: 0 } })).toMatchObject({
+        coverage: 'open', value: { displayText: expect.stringContaining('Binding observation was not checked') },
+      });
+      expect(app.ask({ kind, diagnosticProjection: 'available-products' }).coverage).toBe('complete');
+    }
+    const ordinary = await runtime.answerAppQuery({ ...request, kind: 'observation-issues' });
+    expect(ordinary).toMatchObject({
+      coverage: 'complete', analysisDepth: 'binding-observation',
+      value: { rows: [{ issueKind: 'non-trackable-template-method-call', source: { label: 'src/components/state-backed-form.html@25..36' } }] },
+    });
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
 test('overview diagnostic pages stay on the issuing projection in single and batch replays', async () => {
   const runtime = await createSemanticRuntime({ workspaceRoot: fixture('kernel-api-errors') });
   try {
