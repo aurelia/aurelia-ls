@@ -1,0 +1,12 @@
+<import from="./review-panel"></import>
+<let review_name.bind="message" review-title.bind="message"></let>
+<p id="names">${review_name}|${reviewName}|${reviewTitle}</p>
+<p id="row" repeat.for="{ name: label } of rows">${label}</p>
+<input id="edit" repeat.for="{ name: label } of rows" value.two-way="label">
+<p id="owner">${label}|${rows[0].name}</p>
+<button id="change" click.trigger="change()">Update</button>
+<review-panel></review-panel>
+<a load="reports">Bare</a>
+<a load="route: reports">Explicit</a>
+<a load="archive">Path</a>
+<au-viewport></au-viewport>
