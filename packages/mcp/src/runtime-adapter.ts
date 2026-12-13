@@ -390,7 +390,9 @@ export class AureliaMcpSemanticRuntimeAdapter {
         ...queryWithSelectors,
         projectKey: input.projectKey ?? undefined,
         sourceFilePath: input.sourceFilePath ?? undefined,
-        analysisDepth: queryWithSelectors.analysisDepth ?? input.analysisDepth ?? semanticAppQueryCatalogRow(queryWithSelectors.kind).minimumAnalysisDepth,
+        // The issuing projection can be shallower than the ordinary catalog
+        // minimum. Let SR choose the implicit depth, as it does for batches.
+        analysisDepth: queryWithSelectors.analysisDepth ?? input.analysisDepth ?? undefined,
         applicationEntrypointPolicy: input.applicationEntrypointPolicy ?? undefined,
         includeAuthoringTemplates: input.includeAuthoringTemplates ?? undefined,
         authoringTemplateSourceFiles: input.authoringTemplateSourceFiles ?? undefined,

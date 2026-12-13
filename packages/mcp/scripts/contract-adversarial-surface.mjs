@@ -779,11 +779,11 @@ async function verifyRoutedContinuationReplay() {
     return answer;
   };
   const next = answer => answer.continuations?.find(row => row.kind === 'next-page')?.targetQuery;
-  const replay = async (target, check) => {
+  const replay = async (target, check, scope = {}) => {
     expect(target != null && !('inquiryProfile' in target), 'A public target must omit runtime-only policy.');
     const { kind: queryKind, ...selectors } = target;
-    const single = await callAnswer('aurelia_app_query', { queryKind, ...selectors });
-    const batch = await callAnswer('aurelia_app_query_batch', { queries: [target] });
+    const single = await callAnswer('aurelia_app_query', { ...scope, queryKind, ...selectors });
+    const batch = await callAnswer('aurelia_app_query_batch', { ...scope, queries: [target] });
     for (const answer of [single, batch.value.rows[0].answer]) {
       expect(answer.result === 'answered', `Child ${queryKind} must also answer: ${answer.summary}`);
       check(answer);
@@ -804,6 +804,17 @@ async function verifyRoutedContinuationReplay() {
     queries: [{ kind: 'router-overview', rowPageSize: 1 }],
   });
   await replay(next(nested.value.rows[0].answer.value.routes), checkSecondRoute);
+
+  const kernel = { workspaceRoot: path.join(repoRoot, 'packages/semantic-runtime/fixtures/pressure/kernel-api-errors') };
+  const app = await callAnswer('aurelia_app_overview', { ...kernel, diagnosticPageSize: 1, appRetention: 'retain-app' });
+  const diagnosticSample = app.value.diagnostics;
+  expect(app.analysisDepth === 'runtime-topology' && diagnosticSample.page.totalRows > 1,
+    'The retained app overview must issue a shallow diagnostic cursor.');
+  await replay(next(diagnosticSample), answer => {
+    expect(answer.analysisDepth === app.analysisDepth && answer.page.cursor === diagnosticSample.page.nextCursor
+      && answer.page.totalRows === diagnosticSample.page.totalRows && answer.value.rows.length === 1,
+    'The embedded available-products page must retain its issuer, not replace it with a deeper analysis.');
+  }, kernel);
 
   for (const appRetention of ['retain-app', 'dispose-app']) {
     const sourceBatch = await callAnswer('aurelia_app_query_batch', { appRetention, queries: [
