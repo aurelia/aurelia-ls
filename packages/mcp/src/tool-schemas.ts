@@ -2,6 +2,7 @@ import { z } from 'zod/v4';
 import {
   SEMANTIC_APP_RETENTION_POLICIES,
   SEMANTIC_APP_ANALYSIS_DEPTHS,
+  SEMANTIC_TEMPLATE_ANALYSIS_BREADTHS,
   SEMANTIC_APPLICATION_ENTRYPOINT_POLICIES,
   SEMANTIC_DIAGNOSTIC_PROJECTION_POLICIES,
   INQUIRY_CONTINUATION_INTENTS,
@@ -52,7 +53,7 @@ const authoringTemplateLimitSchema = z.number().int().nonnegative().nullable().o
   .describe('Cap for standalone template compilation.');
 
 const appRetentionSchema = z.enum(SEMANTIC_APP_RETENTION_POLICIES).nullable().optional()
-  .describe('Omit for query policy; use retain-app to share an app epoch across follow-up calls.');
+  .describe('Explicit pages retain the app by default.');
 
 const continuationIntentSchema = z.array(z.enum(INQUIRY_CONTINUATION_INTENTS)).nullable().optional()
   .describe('Filter follow-up intents; omit for all.');
@@ -155,8 +156,20 @@ const diagnosticProjectionShape = {
   diagnosticProjection: diagnosticProjectionSchema,
 } as const;
 
+const routedSelectorShape = {
+  templateAnalysisBreadth: z.enum(SEMANTIC_TEMPLATE_ANALYSIS_BREADTHS).optional()
+    .describe('Omit unless replaying the supplied page scope.'),
+};
+
+const routerComparisonShape = {
+  routerComparison: z.literal('redesign-2595').optional()
+    .describe('Template cursor: RC.2 link, click and saved URL vs unpublished #2595 (not a typecheck).'),
+} as const;
+
 const semanticAppQuerySchema = z.object({
   kind: appQueryKindSchema,
+  ...routedSelectorShape,
+  ...routerComparisonShape,
   ...pageShape,
   ...detailShape,
   ...diagnosticProjectionShape,
@@ -272,6 +285,8 @@ export const docsFetchInputSchema = {
 
 export const appQueryInputSchema = {
   ...openAppShape,
+  ...routedSelectorShape,
+  ...routerComparisonShape,
   ...pageShape,
   ...detailShape,
   ...diagnosticProjectionShape,
@@ -385,7 +400,7 @@ const templateCursorShape = {
   authoringTemplateLimit: authoringTemplateLimitSchema,
 } as const;
 
-export const templateCursorInfoInputSchema = templateCursorShape;
+export const templateCursorInfoInputSchema = { ...templateCursorShape, ...routerComparisonShape } as const;
 
 export const templateCompletionsInputSchema = {
   ...templateCursorShape,

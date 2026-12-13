@@ -11019,9 +11019,9 @@
               "query": { "kind": "template-completions", "options": { "page": { "size": 50 } } },
               "equals": { "value.siteKind": "attribute-value" },
               "rows": [
-                { "rowPath": "value.candidates", "fields": { "candidateKind": "router-route", "name": "product-detail", "sourceKind": "router" } },
-                { "rowPath": "value.candidates", "fields": { "candidateKind": "router-route", "name": "products", "sourceKind": "router" } },
-                { "rowPath": "value.candidates", "fields": { "candidateKind": "router-route", "name": ":productId", "sourceKind": "router" } }
+                { "rowPath": "value.candidates", "fields": { "candidateKind": "router-route", "name": "product-detail", "sourceKind": "router", "edit.newText": "product-detail" }, "count": 1 },
+                { "rowPath": "value.candidates", "fields": { "candidateKind": "router-route", "name": "products", "sourceKind": "router" }, "absent": true },
+                { "rowPath": "value.candidates", "fields": { "candidateKind": "router-route", "name": ":productId", "sourceKind": "router" }, "absent": true }
               ]
             }
           ]

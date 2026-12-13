@@ -149,7 +149,7 @@ export const enum NavigationInstructionKind {
 export const enum RouterNavigationTargetKind {
   /** RouteExpression navigation resolves through an authored RouteConfig path. */
   RoutePath = 'route-path',
-  /** Eager load.route navigation resolves through an authored RouteConfig id. */
+  /** Navigation resolves through an effective RouteConfig id, including childless RC strings. */
   RouteId = 'route-id',
 }
 
@@ -754,6 +754,9 @@ export class RouterOptionsModel {
     /** Legacy contribution representative for row navigation; never used as field-level causal authority. */
     readonly sourceAddressHandle: AddressHandle | null,
     readonly fieldProvenance: readonly FieldProvenance<RouterOptionsField>[] = [],
+    readonly installedRouterVersion: string | null = null,
+    /** Whether defaults and configured values are sufficient for a static browser-address prediction. */
+    readonly linkOptionsClosed = false,
   ) {}
 
   toReference(): RouterOptionsReference {
@@ -1237,6 +1240,7 @@ export class RecognizedRouteModel {
     readonly redirectSourceRouteConfig: RouteConfigReference | null,
     readonly sourceAddressHandle: AddressHandle | null,
     readonly fieldProvenance: readonly FieldProvenance<RouteRecognizerField>[] = [],
+    readonly targetKind: RouterNavigationTargetKind = RouterNavigationTargetKind.RoutePath,
   ) {}
 
   toReference(): RouteRecognizerReference {
@@ -1424,7 +1428,7 @@ export class RouteConfigContributionModel {
     readonly nav: boolean | null,
     readonly fieldStates: readonly RouteConfigFieldState[],
     readonly sourceAddressHandle: AddressHandle | null,
-    /** Exact authored id field, or the path field from which the framework derives the id. */
+    /** Exact authored id field. Derived ids belong to the effective RouteConfig. */
     readonly idSourceAddressHandle: AddressHandle | null,
     readonly pathSourceAddressHandles: readonly (AddressHandle | null)[],
     readonly redirectToSourceAddressHandle: AddressHandle | null,
@@ -1484,6 +1488,7 @@ export class RouteConfigModel {
     readonly pathSourceAddressHandles: readonly (AddressHandle | null)[],
     readonly redirectToSourceAddressHandle: AddressHandle | null,
     readonly fieldProvenance: readonly FieldProvenance<RouteConfigField>[] = [],
+    readonly idOrigin: 'mount-id' | 'component-id' | 'component-path' | 'mount-path' | 'convention' | 'open' = 'open',
   ) {}
 
   toReference(): RouteConfigReference {
@@ -1642,6 +1647,9 @@ export class ViewportInstructionModel {
   }
 }
 
+/** The authored slot survives lowering, even when both load forms set the same route property. */
+export type RouterLinkSlot = 'primary' | 'route' | 'href';
+
 /** Runtime ViewportInstructionTree model. */
 @auLink('router:ViewportInstructionTree')
 export class ViewportInstructionTreeModel {
@@ -1662,6 +1670,14 @@ export class ViewportInstructionTreeModel {
     readonly fieldProvenance: readonly FieldProvenance<RouterInstructionField>[] = [],
     /** The parsed route is a parameter-shape sample; only positive recognition is evidence. */
     readonly parameterShapeOnly = false,
+    readonly attributeProductHandle: ProductHandle | null = null,
+    readonly authoredSlot: RouterLinkSlot | null = null,
+    /** Do not interpret an already generated endpoint as a second authored string. */
+    readonly generated: {
+      readonly endpoint: EndpointModel;
+      readonly path: string;
+      readonly consumed: ReadonlyMap<string, string>;
+    } | null = null,
   ) {}
 
   toReference(): RouterReference {

@@ -933,6 +933,7 @@ function semanticRuntimeHoverHasPotentialCard(value: SemanticTemplateCursorInfoR
     || value.selectedExpression != null
     || value.selectedBindable != null
     || value.selectedRouteTarget != null
+    || value.routerComparison != null
     || value.selectedDefinition != null
     || value.diagnosticPresentation != null
     || value.uncertainty != null;
@@ -978,11 +979,23 @@ function semanticRuntimeHoverCard(
     originDocument,
   );
   if (status.failures.length > 0) return { value: null, failures: status.failures };
-  if (selection.value == null && status.value == null) return { value: null, failures: [] };
+  // The result can explain why a target is unknown. Don't require a declaration, but do
+  // require the same authored attribute and current value before showing its comparison.
+  const review = value.routerComparison;
+  const reviewLines = review != null
+    && sameExactSourceReference(review.source, value.html.attributeSource, documentUris)
+    && semanticRuntimeExactSourceContains(value.html.attributeValueSource, activeSource, documentUris)
+    && semanticRuntimeHtmlAttributeValueIsCurrent(value, documentUris, originDocument)
+      ? review.hoverLines.map(prefix => ({ prefix }))
+      : [];
+  const identity = selection.value?.identity ?? (reviewLines.length > 0 && !/[\r\n]/u.test(activeText)
+    ? { language: "text" as const, authored: activeText }
+    : null);
+  if (identity == null && status.value == null) return { value: null, failures: [] };
   return {
     value: {
-      identity: selection.value?.identity ?? null,
-      context: selection.value?.context ?? [],
+      identity,
+      context: [...reviewLines, ...(selection.value?.context ?? [])],
       status: status.value,
     },
     failures: [],

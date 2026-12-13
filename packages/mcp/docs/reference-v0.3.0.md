@@ -179,6 +179,42 @@ selectors return `result=unsupported` with the accepted affordance.
 related queries. `includeAppProfile` and `includeAppQueryClaimProfiles` are
 profiling fields and are normally omitted.
 
+### Review a router link (development preview)
+
+On a saved template, put the cursor **inside the value** of a root link.
+For example, for `<a load="reports">Reports</a>` on line 1:
+
+```json
+{
+  "workspaceRoot": "/absolute/path/to/app",
+  "cursor": { "filePath": "src/app.html", "line": 0, "character": 10 },
+  "routerComparison": "redesign-2595"
+}
+```
+
+Pass this to `aurelia_template_cursor_info`, or add
+`"queryKind": "template-cursor-info"` for `aurelia_app_query`.
+For a batch use `kind`, not `queryKind`, on the child and keep
+`workspaceRoot` on the envelope. With no selector you get the installed
+answer. A route target can also carry a typed follow-up for this comparison.
+
+`value.routerComparison` on the semantic answer compares a resolved RC.2
+registration with the **unpublished** #2595 rules, not a second compilation.
+Inspect `installed`, `preview` and `withLegacyUrlSyntax`: compare `href`, `click`
+and its written `address`, opening `copiedHref`, opening the original RC href
+(`savedAddress`) and `reloadAfterClick`. The two declaration spans can differ
+even if the href is identical. A null click for a missing generated href
+does not predict a browser click. The alternatives explain trade-offs;
+the tool does not write files. Save any intended change and ask again.
+
+This covers a single unambiguous shell placement, simple static loads and
+managed hrefs, including a named viewport suffix captured as parameter data.
+It assumes a root base and ordinary intercepted clicks before guards. Hooks,
+uncertain contexts, changed binding lowering and unsupported installs can give
+`status: "unknown"`; absence of a comparison is not migration clearance.
+Check historical addresses and actual activation separately. Unsaved editor
+buffers may differ from this server's saved inputs.
+
 ## Paging And Continuations
 
 Paged queries accept:
@@ -194,6 +230,9 @@ page?: {
 summary. Large sizes clamp to the MCP row limit. A page can also stop at the
 estimated row-JSON byte target; `page.byteClamped=true` and `nextCursor` identify
 that case. Cursors are opaque and must be passed back unchanged.
+For a child page in a mixed batch, keep the emitted `templateAnalysisBreadth`
+if present: the same query by itself may otherwise request a narrower graph.
+Replay before changing project selection or replacing the retained app.
 
 Workspace project rows use `projectPage`. Router overview uses `rowPageSize`
 for samples from each router-owned collection. Template cursor info is a single
@@ -218,9 +257,16 @@ The session reconciles source membership, native project configuration, and
 analysis-basis changes before ordinary operations. Descriptor-distinct sessions
 retain and dispose their app generations independently.
 
-App calls use query-profile retention by default. `retain-app` keeps an app
-generation for related calls; handle-bearing answers retain their owning
+App calls use query-profile retention by default, except that an explicit
+page or overview sample request (including diagnostic overview's default page)
+keeps the app for cursor replay. Handle-bearing answers also retain their owning
 generation automatically. `dispose-app` is incompatible with `detail=handles`.
+An app-world answer that releases its generation with rows remaining reports
+`exhausted=false` without a next cursor. Restart with `appRetention: "retain-app"`
+to page it. Reuse the same workspace, project and app settings when replaying
+`targetQuery`: pass it unchanged in batch `queries`, or rename only `kind`
+to `queryKind` for `aurelia_app_query`. If an edit or another query replaces
+the app generation, restart instead of reusing a stale cursor.
 
 Cache tools use a nested selector:
 

@@ -2911,6 +2911,28 @@ describe("bounded semantic hover mapping", () => {
     expect(mapped.failures).toEqual([]);
   });
 
+  test("a router comparison can explain an unknown with no declaration, only on the current attribute", () => {
+    const text = '<a load="missing">Link</a>';
+    const test = harness(text, "missing");
+    const attribute = textSource(text, 'load="missing"');
+    const html = {
+      tagName: "a", attributeName: "load", attributeValue: "missing",
+      attributeSource: attribute, attributeValueSource: test.activeSource,
+    };
+    const routerComparison = {
+      source: attribute,
+      hoverLines: ["RC.2 → #2595 preview: [unknown](command:unsupported)"],
+    };
+    const value = { siteKind: "attribute-value", html, routerComparison };
+    const mapped = test.map(value);
+    expect(markdown(mapped)).toContain("#2595 preview");
+    expect(markdown(mapped)).not.toContain("[unknown](command:unsupported)");
+    expect(mapped.failures).toEqual([]);
+    expect(test.map({ ...value, html: { ...html, attributeValue: "another" } }).value).toBeNull();
+    expect(test.map({ ...value, routerComparison: { ...routerComparison, source: test.activeSource } }).value).toBeNull();
+    expect(test.map(value, { selection: "ambiguous" }).value).toBeNull();
+  });
+
   test("preserves unquoted and single-quoted exact route ids", () => {
     const cases = [
       {

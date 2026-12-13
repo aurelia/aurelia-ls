@@ -414,9 +414,12 @@ export function aureliaWorkspaceEditContentRevision(text: string): string {
 
 export type ProjectConfigurationParserDiagnosticsOwner = "semantic-runtime" | "client";
 export type TypeScriptProgramDiagnosticsOwner = "semantic-runtime" | "client";
+export type RouterComparison = NonNullable<SemanticAppQuery["routerComparison"]>;
 
 /** Client-owned workspace topology supplied before the server admits documents or projects. */
 export interface AureliaInitializeOptions {
+  /** Explicit hover preview for clients without resource-scoped workspace/configuration. */
+  readonly routerComparison?: RouterComparison;
   readonly excludedWorkspaceRootUris: readonly string[];
   /** Existing workspace project roots offered to semantic-runtime discovery as host evidence. */
   readonly projectRootHintUris: readonly string[];

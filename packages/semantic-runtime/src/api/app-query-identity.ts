@@ -212,6 +212,7 @@ export function semanticAppQueryKey(query: SemanticAppQuery): string {
     shapedQuery.kind,
     shapedQuery.detail ?? 'compact',
     shapedQuery.diagnosticProjection ?? 'default-diagnostics',
+    ...(shapedQuery.routerComparison == null ? [] : ['router-comparison', shapedQuery.routerComparison]),
     shapedQuery.includeTypeSurfaces === true ? 'type-surfaces' : 'no-type-surfaces',
     shapedQuery.diagnosticPageSize ?? 'default-diagnostic-page',
     shapedQuery.analysisLimitationPageSize ?? 'default-analysis-limitation-page',

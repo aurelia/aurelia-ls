@@ -20,7 +20,7 @@ import {
   semanticAppQueryCatalogShape,
   semanticAppQuerySourceFileLocus,
 } from './app-query-catalog.js';
-import { semanticAppQueryMaterializationPolicy } from './app-query-policy.js';
+import { isAppWorldFreeAppQuery, routedAppQueryTemplateAnalysisBreadth, semanticAppQueryMaterializationPolicy } from './app-query-policy.js';
 import {
   semanticContinuationSourceFacts,
   semanticExactSourceReference,
@@ -46,6 +46,7 @@ import {
   type SemanticRuntimePageInput,
   type SemanticRuntimeSourceFileInput,
   type SemanticTemplateDiagnosticRow,
+  type SemanticTemplateCursorInfoResult,
 } from './contracts.js';
 import {
   SemanticRuntimeAppBuilderQueryKind,
@@ -197,6 +198,9 @@ export function withSemanticAppQueryContinuations<TValue>(
 ): SemanticRuntimeAnswer<TValue> {
   const neutralQuery: SemanticAppQuery = {
     ...query,
+    // The profile budgets the *caller*, not the next page. Inherited and explicit
+    // uses of the same claim must not leave different next targets in the graph.
+    inquiryProfile: undefined,
     continuationIntents: undefined,
   };
   const continuations = semanticAppQueryContinuationRows(neutralQuery, result, catalogRow);
@@ -213,7 +217,11 @@ export function withSemanticAppQueryContinuations<TValue>(
 export function projectSemanticAppQueryContinuations<TValue>(
   query: Pick<SemanticAppQuery, 'continuationIntents' | 'diagnosticProjection'>,
   result: SemanticRuntimeAnswer<TValue>,
+  appDisposed = false,
 ): SemanticRuntimeAnswer<TValue> {
+  if (appDisposed) {
+    result = withoutDisposedAppPages(result);
+  }
   if (result.continuations == null || result.continuations.length === 0) {
     return result;
   }
@@ -232,6 +240,20 @@ export function projectSemanticAppQueryContinuations<TValue>(
         requestedIntents,
       ));
   }
+  // A mixed batch can require a wider template graph than the child would open alone.
+  // Project the exact breadth after selector filtering; the cursor is still checked against
+  // its retained generation and cannot be revived by merely asking for the same graph.
+  const breadth = result.templateAnalysisBreadth;
+  if (breadth != null && result.page?.nextCursor != null) {
+    rows = rows.map(row => {
+      const target = row.targetQuery;
+      if (row.kind !== InquiryContinuationKind.NextPage || target == null) return row;
+      const minimum = semanticAppQueryCatalogRow(target.kind).minimumTemplateAnalysisBreadth;
+      return routedAppQueryTemplateAnalysisBreadth(target, minimum) === breadth
+        ? row
+        : { ...row, targetQuery: { ...target, templateAnalysisBreadth: breadth } };
+    });
+  }
   return {
     ...result,
     continuations: rows,
@@ -240,8 +262,9 @@ export function projectSemanticAppQueryContinuations<TValue>(
 
 /** Project child response-envelope policy only after a reusable routed batch answer has been read. */
 export function projectSemanticAppQueryBatchContinuations(
-  queries: readonly Pick<SemanticAppQuery, 'continuationIntents' | 'diagnosticProjection'>[],
+  queries: readonly SemanticAppQuery[],
   result: SemanticRuntimeAnswer<SemanticRuntimeAppQueryBatchResult>,
+  appDisposed = false,
 ): SemanticRuntimeAnswer<SemanticRuntimeAppQueryBatchResult> {
   return {
     ...result,
@@ -253,11 +276,45 @@ export function projectSemanticAppQueryBatchContinuations(
           ? row
           : {
               ...row,
-              answer: projectSemanticAppQueryContinuations(query, row.answer),
+              answer: projectSemanticAppQueryContinuations(query, row.answer, appDisposed && !isAppWorldFreeAppQuery(query)),
             };
       }),
     },
   };
+}
+
+// Apply this only to app-world answers, after the last reusable claim. An
+// opaque cursor from a retired generation cannot be revived by the next call.
+function withoutDisposedAppPages<T>(answer: SemanticRuntimeAnswer<T>): SemanticRuntimeAnswer<T> {
+  const restart = 'For more rows, restart paging with appRetention=retain-app.';
+  if (answer.page?.nextCursor != null) {
+    return {
+      ...answer,
+      page: { ...answer.page, nextCursor: null },
+      summary: `${answer.summary} ${restart}`,
+      continuations: answer.continuations?.filter(row => row.kind !== InquiryContinuationKind.NextPage),
+    };
+  }
+  // App and router overviews embed child answers directly in the value.
+  if (answer.page != null || answer.value == null || typeof answer.value !== 'object') {
+    return answer;
+  }
+  const updates: Record<string, SemanticRuntimeAnswer<unknown>> = {};
+  for (const [key, child] of Object.entries(answer.value)) {
+    if (isEmbeddedAnswer(child, answer.schemaVersion) && child.page?.nextCursor != null) {
+      updates[key] = withoutDisposedAppPages(child);
+    }
+  }
+  return Object.keys(updates).length === 0
+    ? answer
+    : { ...answer, value: { ...answer.value, ...updates }, summary: `${answer.summary} ${restart}` };
+}
+
+function isEmbeddedAnswer(
+  value: unknown,
+  schemaVersion: SemanticRuntimeAnswer<unknown>['schemaVersion'],
+): value is SemanticRuntimeAnswer<unknown> {
+  return value != null && typeof value === 'object' && 'schemaVersion' in value && value.schemaVersion === schemaVersion;
 }
 
 function continuationWithDiagnosticProjection(
@@ -298,6 +355,15 @@ function semanticAppQueryContinuationRows(
   addDiagnosticContinuations(query, result, seeds, sourceFile, page);
   addDiagnosticValueContinuations(query, result, seeds, sourceFile, page);
   addBindingDiagnosticExplanationContinuations(query, result, seeds);
+  if (query.kind === SemanticAppQueryKind.TemplateCursorInfo && query.cursor != null && query.routerComparison == null) {
+    const site = result.value as SemanticTemplateCursorInfoResult | null;
+    if (site?.selectedRouteTarget != null) {
+      seeds.push(withSourceReferences(inspect(
+        'Compare this link with the unpublished #2595 preview, including click and copied address.',
+        { ...cursorQuery(SemanticAppQueryKind.TemplateCursorInfo, query), routerComparison: 'redesign-2595' },
+      ), [site.activeSource, site.selectedRouteTarget.targetSource]));
+    }
+  }
   addTemplateContinuations(query, seeds, sourceFile, page);
   addRouterContinuations(query, seeds, page);
   addResourceContinuations(query, result, seeds, page);

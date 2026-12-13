@@ -103,6 +103,9 @@ import { projectCheckerDomEventMapTypes } from '../type-system/dom-node-type.js'
 import {
   type ConfigurableRouteModel,
   type RecognizedRouteModel,
+  type RouteContextModel,
+  type RouteConfigContextModel,
+  type ViewportInstructionTreeModel,
   RouteConfigKind,
   type EndpointModel,
   type RouteConfigModel,
@@ -117,6 +120,7 @@ import {
   routerViewModelHookKindForName,
   RouterViewModelHookKind,
 } from '../router/route-view-model-hook.js';
+import { selectedRouterAttribute } from '../router/resource-selection.js';
 import { I18nProductDetails } from '../i18n/product-details.js';
 import type { I18nTranslationKey } from '../i18n/model.js';
 import {
@@ -488,6 +492,9 @@ export interface TemplateCompletionRouterContext {
   readonly routeParameterEndpointPlans: ReadonlyMap<ProductHandle, RouteParameterEndpointPlan>;
   readonly configurableRoutes: readonly ConfigurableRouteModel[];
   readonly recognizedRoutes: readonly RecognizedRouteModel[];
+  readonly instructionTrees: readonly ViewportInstructionTreeModel[];
+  readonly routeContexts: readonly RouteContextModel[];
+  readonly configContexts: readonly RouteConfigContextModel[];
 }
 
 /** One exact RouteConfig declaration selected through authored router navigation syntax. */
@@ -500,6 +507,8 @@ export class TemplateCompletionRouteTargetSelection {
     readonly configurableRouteProductHandle: ProductHandle | null,
     readonly endpointProductHandle: ProductHandle | null,
     readonly recognizedRouteProductHandle: ProductHandle | null,
+    /** Exact parser-owned token at this cursor, distinct from the target declaration. */
+    readonly authoredSpan: SourceSpan | null = null,
   ) {}
 }
 
@@ -924,7 +933,9 @@ class TemplateCompletionCursorContextBuilder {
         selectedMemberOwnerType.productHandle,
         semanticValueSite?.productHandle ?? null,
         this.projection,
-        this.input.router.routeConfigProductHandles,
+        semanticValueSite != null && isRouterResourcePrimaryValueSite(this.store, semanticValueSite)
+          ? this.routeChoices(htmlAttribute)
+          : this.input.router.routeConfigProductHandles,
         routeParameterEndpointProductHandles,
         this.input.i18nTranslationKeyProductHandles ?? [],
         completionDomain,
@@ -1068,6 +1079,17 @@ class TemplateCompletionCursorContextBuilder {
     return plan.endpointProductHandles;
   }
 
+  private routeChoices(attribute: HtmlAttribute | null): readonly ProductHandle[] {
+    const router = this.input.router;
+    const owners = new Set(router.instructionTrees
+      .filter(tree => tree.attributeProductHandle === attribute?.productHandle)
+      .map(tree => tree.routeContext?.identityHandle));
+    if (owners.size !== 1) return [];
+    const owner = router.routeContexts.find(context => owners.has(context.identityHandle));
+    const table = router.configContexts.find(context => context.identityHandle === owner?.routeConfigContext?.identityHandle);
+    return table?.childRoutes.flatMap(child => child.productHandle == null ? [] : [child.productHandle]) ?? [];
+  }
+
   private selectedRouteTargetForCursor(
     offset: number,
     attribute: HtmlAttribute | null,
@@ -1083,35 +1105,28 @@ class TemplateCompletionCursorContextBuilder {
       return null;
     }
     if (segment != null) {
-      return this.eagerRouteIdTarget(attribute.productHandle, segment, offset, missingInputs);
-    }
-    const valueSourceAddressHandle = valueSite.sourceAddressHandle;
-    if (
-      valueSourceAddressHandle == null
-      || templateRouteExpressionPathSpanForCursor(this.store, valueSite, offset) == null
-    ) {
+      if (segment.bindable?.reference.name !== 'route'
+        || !cursorTouchesSpan(sourceSpanFor(this.store, segment.sourceAddressHandle), offset)) return null;
+    } else if (valueSite.siteKind !== TemplateValueSiteKind.CustomAttributeValue) {
       return null;
     }
-    return recognizedRoutePathTarget(
-      this.store,
-      this.input.router,
-      valueSourceAddressHandle,
-      missingInputs,
-    );
+    const trees = this.input.router.instructionTrees.filter(tree => tree.attributeProductHandle === attribute.productHandle);
+    // Eager parameter completion may have a definite id even before the parameter values close.
+    const target = trees.length === 0 && segment != null
+      ? this.eagerRouteIdTarget(attribute.productHandle, missingInputs)
+      : recognizedRouteTarget(this.store, this.input.router, trees, segment == null, missingInputs);
+    // Bound expressions have their own token grammar. A literal in an explicit route: slot
+    // still uses the RC string parser, just like a primary string.
+    if (target == null || valueSite.siteKind !== TemplateValueSiteKind.CustomAttributeValue) return target;
+    const id = target.targetKind === RouterNavigationTargetKind.RouteId ? target.matchedName : null;
+    const authoredSpan = templateRouteExpressionPathSpanForCursor(this.store, valueSite, offset, id);
+    return authoredSpan == null ? null : { ...target, authoredSpan };
   }
 
   private eagerRouteIdTarget(
     attributeProductHandle: ProductHandle,
-    segment: MultiBindingSegment,
-    offset: number,
     missingInputs: string[],
   ): TemplateCompletionRouteTargetSelection | null {
-    if (
-      segment.bindable?.reference.name !== 'route'
-      || !cursorTouchesSpan(sourceSpanFor(this.store, segment.sourceAddressHandle), offset)
-    ) {
-      return null;
-    }
     const plan = this.input.router.routeParameterEndpointPlans.get(attributeProductHandle) ?? null;
     if (plan == null) {
       missingInputs.push('router-navigation-target');
@@ -2747,12 +2762,37 @@ function routerResourceRouteCandidates(
   if (!isRouterResourcePrimaryValueSite(store, site)) {
     return [];
   }
-  return uniqueRouteConfigCandidates(
-    routeConfigProductHandles
-      .map((handle) => store.productDetails.read(RouterProductDetails.RouteConfig, handle))
-      .filter((routeConfig): routeConfig is RouteConfigModel => routeConfig != null)
-      .flatMap(routeConfigRouteCandidates),
-  );
+  const configs = routeConfigProductHandles
+    .map(handle => store.productDetails.read(RouterProductDetails.RouteConfig, handle))
+    .filter((config): config is RouteConfigModel => config != null && config.routeKind !== RouteConfigKind.Open
+      && !config.openFields.some(field => field === 'id' || field === 'path'));
+  // A concrete childless insertion will try the local id first. Never offer the losing
+  // declaration a second time, or insert a parameter pattern as an actual destination.
+  const attribute = site.attribute?.productHandle == null ? null
+    : store.readProductDetail(TemplateProductDetails.HtmlAttribute, site.attribute.productHandle);
+  const explicit = site.bindable?.reference.name === 'route' && site.sourceAddressHandle !== attribute?.valueAddressHandle;
+  const choices = new Map<string, TemplateCompletionCandidate>();
+  const offer = (route: RouteConfigModel, value: string, address: AddressHandle | null, kind: 'id' | 'path') => {
+    if (choices.has(value)) return;
+    const needsParams = kind === 'id' && route.paths.every(path => /[:*]/u.test(path));
+    if (needsParams && !explicit) return;
+    choices.set(value, new TemplateCompletionCandidate(
+      TemplateCompletionCandidateKind.RouterRoute, value, TemplateCompletionCandidateSourceKind.Router,
+      route.productHandle, route.identityHandle, address,
+      `Local route ${kind} for ${route.component?.localName ?? route.id ?? value}.${needsParams ? ' Supply route parameters.' : ''}`,
+    ));
+  };
+  for (const route of configs) {
+    if (route.id && /^[\w-]+$/u.test(route.id)) {
+      offer(route, route.id, route.idSourceAddressHandle, 'id');
+    }
+  }
+  for (const route of configs) {
+    route.paths.forEach((value, index) => {
+      if (value && !/[:*]/u.test(value)) offer(route, value, route.pathSourceAddressHandles[index] ?? null, 'path');
+    });
+  }
+  return [...choices.values()];
 }
 
 function routerRouteParameterCandidates(
@@ -2813,19 +2853,15 @@ function isRouterResourcePrimaryValueSite(store: KernelStore, site: TemplateValu
 }
 
 function isRouterResourceValueSite(store: KernelStore, site: TemplateValueSite): boolean {
-  const definition = valueSiteResourceDefinition(store, site);
-  return definition?.type === ResourceDefinitionKind.CustomAttribute
-    && (
-      (definition.name === 'load' && definition.target.localName === 'LoadCustomAttribute')
-      || (definition.name === 'href' && definition.target.localName === 'HrefCustomAttribute')
-    );
+  return selectedRouterAttribute(store, site.classification?.resource ?? null) != null;
 }
 
-/** Exact authored path portion of a router string value, excluding context prefixes, query, and fragment syntax. */
+/** Authored path (or selected component id), excluding context prefixes, query and fragment. */
 export function templateRouteExpressionPathSpanForCursor(
   store: KernelStore,
   site: TemplateValueSite,
   offset: number,
+  matchedId: string | null = null,
 ): SourceSpan | null {
   if (
     site.siteKind !== TemplateValueSiteKind.CustomAttributeValue
@@ -2834,14 +2870,25 @@ export function templateRouteExpressionPathSpanForCursor(
     return null;
   }
   const span = sourceSpanFor(store, site.sourceAddressHandle);
-  if (span == null) {
+  if (span == null || span.end - span.start !== site.rawValue.length) {
     return null;
+  }
+  if (site.rawValue === matchedId) {
+    return offset >= span.start && offset < span.end ? { start: span.start, end: span.end } : null;
   }
   try {
     const parsed = parseRouterStringNavigationInstruction(site.rawValue);
     const pathStart = site.rawValue.length - parsed.routeExpressionInput.length;
     const start = span.start + pathStart;
-    const end = start + parsed.routeExpression.pathLength;
+    // A selected id proves only the component token, not its @viewport or a sibling's
+    // spelling. Without a unique literal segment we have no safe definition locus.
+    if (matchedId != null) {
+      const root = parsed.routeExpression.root;
+      if (root.kind !== 'Segment' || root.component !== matchedId || !parsed.routeExpressionInput.startsWith(matchedId)) {
+        return null;
+      }
+    }
+    const end = start + (matchedId?.length ?? parsed.routeExpression.pathLength);
     return parsed.routeExpression.pathLength > 0 && offset >= start && offset < end
       ? { start, end }
       : null;
@@ -2853,25 +2900,24 @@ export function templateRouteExpressionPathSpanForCursor(
   }
 }
 
-function recognizedRoutePathTarget(
+function recognizedRouteTarget(
   store: KernelStore,
   router: TemplateCompletionRouterContext,
-  valueSourceAddressHandle: AddressHandle,
+  trees: readonly ViewportInstructionTreeModel[],
+  primary: boolean,
   missingInputs: string[],
 ): TemplateCompletionRouteTargetSelection | null {
+  const owners = new Set(trees.map(tree => tree.identityHandle));
   const routesByInstructionTree = new Map<IdentityHandle, RecognizedRouteModel[]>();
   for (const route of router.recognizedRoutes) {
     if (
       route.redirectDepth !== 0
-      || route.sourceAddressHandle !== valueSourceAddressHandle
+      || route.viewportInstructionTree.identityHandle == null
+      || !owners.has(route.viewportInstructionTree.identityHandle)
     ) {
       continue;
     }
     const key = route.viewportInstructionTree.identityHandle;
-    if (key == null) {
-      missingInputs.push('router-navigation-target-products');
-      continue;
-    }
     const routes = routesByInstructionTree.get(key);
     if (routes == null) {
       routesByInstructionTree.set(key, [route]);
@@ -2895,12 +2941,23 @@ function recognizedRoutePathTarget(
       store,
       router,
       endpointProductHandle,
-      RouterNavigationTargetKind.RoutePath,
+      leaf.targetKind,
       leaf.productHandle,
       missingInputs,
     );
+    // Both lanes name the same declaration. Preserve primary path navigation in that case.
+    if (primary && target?.targetKind === RouterNavigationTargetKind.RouteId && target.matchedName === leaf.path) {
+      const pathTarget = routeTargetForEndpoint(
+        store, router, endpointProductHandle, RouterNavigationTargetKind.RoutePath, leaf.productHandle, missingInputs,
+      );
+      if (pathTarget != null) return [pathTarget];
+    }
     return target == null ? [] : [target];
   });
+  if (targets.length !== trees.length && trees.length > 1) {
+    missingInputs.push('router-navigation-target-ambiguous');
+    return null;
+  }
   return soleRouteTarget(targets, missingInputs);
 }
 
@@ -2988,52 +3045,6 @@ function soleRouteTarget(
     missingInputs.push('router-navigation-target-ambiguous');
   }
   return null;
-}
-
-function routeConfigRouteCandidates(
-  routeConfig: RouteConfigModel,
-): readonly TemplateCompletionCandidate[] {
-  if (routeConfig.routeKind === RouteConfigKind.Open) {
-    return [];
-  }
-  const entries = [
-    ...(routeConfig.id == null || routeConfig.id.length === 0
-      ? []
-      : [{ value: routeConfig.id, sourceAddressHandle: routeConfig.idSourceAddressHandle }]),
-    ...routeConfig.paths.flatMap((value, index) => value.length === 0
-      ? []
-      : [{ value, sourceAddressHandle: routeConfig.pathSourceAddressHandles[index] ?? routeConfig.sourceAddressHandle }]),
-  ];
-  const seen = new Set<string>();
-  return entries.filter((entry) => {
-    if (seen.has(entry.value)) return false;
-    seen.add(entry.value);
-    return true;
-  }).map((entry) => new TemplateCompletionCandidate(
-    TemplateCompletionCandidateKind.RouterRoute,
-    entry.value,
-    TemplateCompletionCandidateSourceKind.Router,
-    routeConfig.productHandle,
-    routeConfig.identityHandle,
-    entry.sourceAddressHandle,
-    'Router route id or path accepted by a router resource primary value.',
-  ));
-}
-
-function uniqueRouteConfigCandidates(
-  candidates: readonly TemplateCompletionCandidate[],
-): readonly TemplateCompletionCandidate[] {
-  const seen = new Set<string>();
-  const unique: TemplateCompletionCandidate[] = [];
-  for (const candidate of candidates) {
-    const key = `${candidate.name}:${candidate.productHandle ?? ''}`;
-    if (seen.has(key)) {
-      continue;
-    }
-    seen.add(key);
-    unique.push(candidate);
-  }
-  return unique;
 }
 
 function inlineMultiBindingTargetCandidates(

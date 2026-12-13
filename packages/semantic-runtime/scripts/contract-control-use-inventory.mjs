@@ -98,14 +98,25 @@ assert.ok(
   'Expected authored control-use inventory to include static submit buttons backed by the containing form submit listener.',
 );
 
+// The gallery has the spelling but does not register RouterConfiguration.
+assert.ok(!rows.some(row => row.actionChannelKind === AppBuilderControlUseActionChannelKind.RouterLoadNavigation));
+const routed = await createSemanticRuntime({
+  workspaceRoot: path.resolve(scriptDir, '../fixtures/pressure/app-builder-source-lowering-router-backed-list-detail'),
+  projectDiscovery: 'single-root',
+});
+const routedRows = await collectRuntimeAppQueryRows(routed, {
+  kind: SemanticAppQueryKind.ControlUseInventory,
+  analysisDepth: SemanticAppAnalysisDepth.BindingObservation,
+  detail: SemanticRuntimeDetail.Handles,
+}, 100);
 assert.ok(
-  rows.some((row) =>
+  routedRows.some((row) =>
     row.controlPatternId === AppBuilderControlPatternId.NativeLinkNavigation
     && row.classificationKind === SemanticControlUseClassificationKind.NativeLinkNavigation
     && row.sourceKind === SemanticControlUseInventorySourceKind.AuthoredStaticTemplate
     && row.actionChannelKind === AppBuilderControlUseActionChannelKind.RouterLoadNavigation
-    && row.routeInstruction === 'route: gallery-item-detail; params.bind: { itemId: items[0].id }'
-    && row.linkText === 'Open item'
+    && row.routeInstruction === 'route: gallery-item-detail; params.bind: { itemId: galleryItem.id }'
+    && row.linkText === '${galleryItem.title}'
     && row.bindingKind === null
     && row.valueChannelKind === null
     && row.handles?.valueChannelProductHandle === null

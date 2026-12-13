@@ -219,6 +219,24 @@ Optional inline hints show whether `.bind` resolves to two-way or to-view for a
 given target. They are disabled by default and can be enabled per workspace folder with
 `aurelia.inlayHints.bindingMode`.
 
+### Review a router link
+
+For an app using `@aurelia/router@2.0.0-rc.2`, set
+`"aurelia.routerComparison": "redesign-2595"` for its workspace folder.
+Hover the value in a root template link such as `<a load="reports">`.
+If one route has id `reports` and path `archive` and another has path
+`reports`, both versions can render `/reports` but open different pages.
+Try hovering `load="route: reports"` too: preserving the click can change the
+address a user copies. Change the route declaration and hover again to recheck.
+
+The comparison is a read-only preview of proposal #2595, not a released version
+or a second typecheck. It compares supported static links, not guard outcomes
+or live page state. Check saved URLs separately: `LegacyUrlSyntax` can change
+how an address opens without restoring old link syntax. Problems and Go to
+Definition still use the installed router. Set the option to `"off"` to hide
+the preview. LSP clients without `workspace/configuration` can pass
+`"routerComparison": "redesign-2595"` in `initializationOptions`.
+
 ## What Aurelia constructs are supported
 
 - Custom elements (decorator, convention, `static $au`, and `.define()` forms)
@@ -291,6 +309,7 @@ unsupported, and remote development is outside the release-tested host envelope.
 |---------|---------|-------|---------|
 | `aurelia.activationMode` | `auto` | Workspace folder | Use project-shape-confirmed automatic activation, explicit `on`, or hard subtree exclusion with `off` |
 | `aurelia.inlayHints.bindingMode` | `false` | Workspace folder | Show the resolved mode of implicit `.bind` bindings |
+| `aurelia.routerComparison` | `off` | Workspace folder | [Compare a link with the unpublished router redesign](#review-a-router-link) on hover |
 | `aurelia.templateDiagnostics.suppressNative` | `false` | Workspace folder | Disable embedded CSS and JavaScript Problems in proved templates. |
 
 ## Getting Started

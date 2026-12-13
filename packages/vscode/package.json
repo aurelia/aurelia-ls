@@ -429,6 +429,18 @@
           "order": 20,
           "description": "Show the resolved binding mode for implicit .bind commands."
         },
+        "aurelia.routerComparison": {
+          "type": "string",
+          "enum": ["off", "redesign-2595"],
+          "enumDescriptions": [
+            "Show only the installed router's interpretation.",
+            "Compare supported RC.2 links with the unpublished router redesign (#2595) on hover. This does not change Problems or Go to Definition."
+          ],
+          "default": "off",
+          "scope": "resource",
+          "order": 25,
+          "description": "Review how a router upgrade could change a link's destination, rendered href or parameters."
+        },
         "aurelia.templateDiagnostics.suppressNative": {
           "type": "boolean",
           "default": false,

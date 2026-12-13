@@ -380,6 +380,7 @@ import type {
   RouterIssueSeverity,
   RouterModelKind,
   RouterNavigationTargetKind,
+  RouterLinkSlot,
   RouterRealizationStageKind,
   ViewportAgentCandidateResolutionKind,
   ViewportFieldStateKind,
@@ -895,6 +896,10 @@ export type SemanticObservedDependencyLocus =
   };
 
 export interface SemanticAppQuery {
+  /** Routed open policy, also carried by a batch child when replaying a page with a non-default breadth. */
+  readonly templateAnalysisBreadth?: SemanticTemplateAnalysisBreadth | `${SemanticTemplateAnalysisBreadth}` | null;
+  /** Explicit rule-only target for one template cursor. Never changes the installed app. */
+  readonly routerComparison?: 'redesign-2595';
   readonly kind: SemanticAppQueryKind | `${SemanticAppQueryKind}`;
   readonly page?: SemanticRuntimePageInput;
   readonly detail?: SemanticRuntimeDetail | `${SemanticRuntimeDetail}`;
@@ -960,8 +965,6 @@ export interface SemanticRuntimeAppQueryRequest extends SemanticAppQuery {
     | SemanticApplicationEntrypointPolicy
     | `${SemanticApplicationEntrypointPolicy}`
     | null;
-  /** Override the template runtime breadth selected from the query catalog. */
-  readonly templateAnalysisBreadth?: SemanticTemplateAnalysisBreadth | `${SemanticTemplateAnalysisBreadth}` | null;
   /** Override authoring-template inclusion selected from cursor/file locus. */
   readonly includeAuthoringTemplates?: boolean | null;
   /** Optional source-file selection for standalone authoring template compilation. */
@@ -1141,6 +1144,7 @@ export interface SemanticAppQueryCatalogResult {
 }
 
 export interface SemanticTemplateCursorQuery {
+  readonly routerComparison?: SemanticAppQuery['routerComparison'];
   /** Source cursor for template authoring queries. */
   readonly cursor: SemanticRuntimeSourceCursorInput;
   /** Project key selected from the booted workspace. Omit to select from the cursor file path. */
@@ -3764,6 +3768,7 @@ export interface SemanticRouteConfigComponentRow {
 }
 
 export interface SemanticRouterOptionsRow {
+  readonly installedRouterVersion: string | null;
   readonly projectKey: string;
   readonly appRootComponentName: string | null;
   readonly appRootSource: SemanticSourceReference | null;
@@ -3798,6 +3803,7 @@ export interface SemanticRouterOptionsResult {
 }
 
 export interface SemanticRouteConfigRow {
+  readonly idOrigin: 'mount-id' | 'component-id' | 'component-path' | 'mount-path' | 'convention' | 'open';
   readonly projectKey: string;
   /** Contribution/source-form facts for this one authored route-config input. */
   readonly routeKind: RouteConfigKind | `${RouteConfigKind}`;
@@ -4095,6 +4101,7 @@ export interface SemanticViewportInstructionsResult {
 }
 
 export interface SemanticViewportInstructionTreeRow {
+  readonly authoredSlot: RouterLinkSlot | null;
   readonly projectKey: string;
   readonly closure: RouterClosureKind | `${RouterClosureKind}`;
   readonly routeContext: {
@@ -4442,6 +4449,7 @@ export interface SemanticRouterIssuesResult {
 }
 
 export interface SemanticRecognizedRouteRow {
+  readonly targetKind: RouterNavigationTargetKind;
   readonly projectKey: string;
   readonly path: string;
   readonly residue: string | null;
@@ -5558,7 +5566,50 @@ export interface SemanticTemplateCursorOwnerContext extends Pick<SemanticTemplat
   readonly ownerSource: SemanticSourceReference | null;
 }
 
+/** Proposed route before guards and activation. Address values assume a root document base. */
+export interface SemanticRouterDestination {
+  readonly component: string;
+  readonly id: string | null;
+  readonly match: 'id' | 'path';
+  readonly declaration: SemanticSourceReference;
+  readonly parameters: Readonly<Record<string, string>>;
+  readonly viewport: string;
+  readonly address: string;
+}
+
+export interface SemanticRouterLinkOutcome {
+  readonly href: string | null;
+  /** A missing href does not establish a click outcome. */
+  readonly click: SemanticRouterDestination | null;
+  readonly copiedHref: SemanticRouterDestination | null;
+  /** Opening the original RC address, not necessarily the newly rendered href. */
+  readonly savedAddress: SemanticRouterDestination;
+  readonly reloadAfterClick: SemanticRouterDestination | null;
+}
+
+export interface SemanticRouterComparison {
+  readonly target: 'redesign-2595';
+  readonly installedVersion: string | null;
+  readonly registration: SemanticSourceReference | null;
+  readonly owner: SemanticSourceReference | null;
+  readonly source: SemanticSourceReference;
+  readonly slot: RouterLinkSlot;
+  readonly status: 'changed' | 'unchanged' | 'unknown';
+  readonly installed: SemanticRouterLinkOutcome | null;
+  readonly preview: SemanticRouterLinkOutcome | null;
+  readonly withLegacyUrlSyntax: SemanticRouterLinkOutcome | null;
+  readonly reason: string;
+  readonly alternatives: readonly {
+    readonly value: string;
+    readonly href: string;
+    readonly preserves: string;
+  }[];
+  readonly hoverLines: readonly string[];
+  readonly displayText: string;
+}
+
 export interface SemanticTemplateCursorInfoResult {
+  readonly routerComparison?: SemanticRouterComparison;
   /** All equally specific owners when one authored position has more than one compilation context. */
   readonly sharedOwnerContexts?: readonly SemanticTemplateCursorOwnerContext[];
   readonly displayText: string;

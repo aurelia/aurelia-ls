@@ -258,8 +258,13 @@ non-redirect recognized routes. Recognized route nodes can also materialize the 
   materialization. This mirrors `RouteTree.createAndAppendNodes(...)`: the parent `RouteNode` still sees residual child
   instructions, but nested route configs also publish their own `RecognizedRoute`, `RouteNode`, and `ComponentAgent`
   products instead of disappearing behind the parent residual parameter.
+  RC.2 tries to generate a direct child by id for a childless string before walking paths, and retries
+  a first-segment id on a miss or full residue. A generated endpoint is not another authored id.
+  The winning endpoint and target kind are retained on the occurrence. Applied configs distinguish written
+  component and mount ids from path-derived ids and conventions; use their exact token sources, not the
+  first source-grouped inventory row with the same id.
   A closed static instruction path that reaches the recognizer, matches no configured route, and has no fallback on the
-  owning route config publishes `instrNoFallback` / `AUR3401` as a route-recognition issue. Dynamic/open instructions
+  owning route config or eligible viewport publishes `instrNoFallback` / `AUR3401` as a route-recognition issue. Dynamic/open instructions
   and contexts without a materialized recognizer remain open seams instead of spending this framework code.
   If a recognized redirect route migrates to a closed target path and that target does not match the owning recognizer,
   semantic-runtime publishes `instrUnknownRedirect` / `AUR3402` against the redirect route config. The framework throws

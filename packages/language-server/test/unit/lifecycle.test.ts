@@ -130,6 +130,7 @@ function createLifecycleHarness() {
     clientSupportsCodeActionResolveEdit: false,
     projectConfigurationParserDiagnostics: "semantic-runtime",
     typeScriptProgramDiagnostics: "semantic-runtime",
+    routerComparison: undefined,
     get workspaceRoot() { return documentUris.workspaceRoot; },
     configureWorkspace: vi.fn((
       rootUri: string,
@@ -218,6 +219,7 @@ describe("initialization", () => {
     expect(harness.ctx.configureWorkspace).toHaveBeenCalledWith(fallbackRootUri, [], []);
     expect(harness.ctx.projectConfigurationParserDiagnostics).toBe("semantic-runtime");
     expect(harness.ctx.typeScriptProgramDiagnostics).toBe("semantic-runtime");
+    expect(harness.ctx.routerComparison).toBeUndefined();
     expect(harness.clientSupport).toEqual({
       configurationPull: true,
       configurationChangeRegistration: true,
@@ -259,6 +261,7 @@ describe("initialization", () => {
         projectRootHintUris: [projectRootHintUri],
         projectConfigurationParserDiagnostics: "client",
         typeScriptProgramDiagnostics: "client",
+        routerComparison: "redesign-2595",
       },
       capabilities: {},
     } as never);
@@ -269,6 +272,13 @@ describe("initialization", () => {
     );
     expect(harness.ctx.projectConfigurationParserDiagnostics).toBe("client");
     expect(harness.ctx.typeScriptProgramDiagnostics).toBe("client");
+    expect(harness.ctx.routerComparison).toBe("redesign-2595");
+
+    expect(() => handleInitialize(harness.ctx as never, {
+      rootUri: workspaceUri,
+      initializationOptions: { routerComparison: "ga" },
+      capabilities: {},
+    } as never)).toThrowError(expect.objectContaining({ code: ErrorCodes.InvalidParams }));
 
     expect(() => handleInitialize(harness.ctx as never, {
       rootUri: workspaceUri,

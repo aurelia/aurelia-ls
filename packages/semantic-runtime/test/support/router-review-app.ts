@@ -1,0 +1,54 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const links = [
+  '<a load="reports">link</a>',
+  '<a load="route: reports">id</a>',
+  '<a load="archive">archive</a>',
+  '<au-viewport></au-viewport>',
+].join('\n');
+
+export const parameterLinks = [
+  '<a load="items/42@main">item</a>',
+  '<a href="items/42@main">address</a>',
+  '<a load="items/42">plain</a>',
+  '<au-viewport name="main"></au-viewport>',
+].join('\n');
+
+export const declarations = `import { route, RouterConfiguration } from '@aurelia/router';
+import { Aurelia, StandardConfiguration, customAttribute, customElement } from '@aurelia/runtime-html';
+import template from './app.html';
+@customElement({name:'archive-route',template:'Archive'}) export class Archive {}
+@customElement({name:'report-route',template:'Report'}) export class Report {}
+@customElement({name:'item-route',template:'Item'}) export class Item {}
+@route({routes:[
+  {id:'reports',path:'archive',component:Archive},
+  {id:'report-list',path:'reports',component:Report},
+  {id:'item',path:'items/:id',component:Item}
+]})
+@customElement({name:'router-app', template}) export class App {}
+new Aurelia().register(StandardConfiguration,RouterConfiguration).app({host:document.body, component:App}).start();
+`;
+
+export const renamed = declarations.replace("id:'reports'", "id:'records'");
+export const chained = declarations
+  .replace('@route(', "@customElement({name:'further-route',template:'Further'}) export class Further {}\n@route(")
+  .replace('routes:[', "routes:[{id:'archive',path:'more',component:Further},");
+
+export function routerReviewApp() {
+  const root = mkdtempSync(path.join(tmpdir(), 'router-review-'));
+  const save = (file: string, value: string) => writeFileSync(path.join(root, file), value);
+  const dependency = fileURLToPath(new URL('../../node_modules/@aurelia/', import.meta.url)).replaceAll('\\', '/');
+  save('tsconfig.json', JSON.stringify({
+    compilerOptions: {
+      target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', types: [], strict: true, skipLibCheck: true,
+      paths: { '@aurelia/*': [dependency + '*/dist/types/index.d.ts'] },
+    },
+  }));
+  save('typings.d.ts', "declare module '*.html' { const value:string; export default value; }");
+  save('app.ts', declarations);
+  save('app.html', links);
+  return { root, save, dispose: () => rmSync(root, { recursive: true, force: true }) };
+}

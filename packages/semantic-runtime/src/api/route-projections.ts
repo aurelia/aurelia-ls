@@ -373,6 +373,7 @@ function routerOptionsRow(
     registrationSource: describeAddress(store, options.registrationSourceAddressHandle),
     configurationValueSource: describeAddress(store, options.configurationValueSourceAddressHandle),
     basePath: options.basePath,
+    installedRouterVersion: options.installedRouterVersion,
     useUrlFragmentHash: options.useUrlFragmentHash,
     useHref: options.useHref,
     historyStrategy: options.historyStrategy,
@@ -420,6 +421,7 @@ function routeConfigRow(
     closure: routeConfig.closure,
     id: routeConfig.id,
     idSource: describeAddress(store, routeConfig.idSourceAddressHandle),
+    idOrigin: routeConfig.idOrigin,
     paths: routeConfig.paths,
     pathSources: routeConfig.pathSourceAddressHandles.map((handle) => describeAddress(store, handle)),
     title: routeConfig.title,
@@ -472,6 +474,7 @@ function routeConfigEffectiveVariantKey(routeConfig: RouteConfigModel): string {
     routeConfig.closure,
     routeConfig.routeKind,
     routeConfig.id,
+    routeConfig.idOrigin,
     routeConfig.paths,
     routeConfig.title,
     routeConfig.component?.resolvedIdentityHandle ?? routeConfig.component?.localName ?? null,
@@ -556,6 +559,7 @@ function viewportInstructionTreeRow(
   return {
     projectKey: emission.project.projectKey,
     closure: instructionTree.closure,
+    authoredSlot: instructionTree.authoredSlot,
     routeContext: instructionTree.routeContext == null
       ? null
       : {
@@ -1178,6 +1182,7 @@ function recognizedRouteRow(
   return {
     projectKey: emission.project.projectKey,
     path: recognizedRoute.path,
+    targetKind: recognizedRoute.targetKind,
     residue: recognizedRoute.residue,
     hasResidue: recognizedRoute.residue != null,
     parameterCount: recognizedRoute.parameterCount,

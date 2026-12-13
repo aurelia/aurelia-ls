@@ -118,8 +118,9 @@ function semanticAppOverviewDisplayText(value: Omit<SemanticAppOverviewResult, '
       : bindingProjectionDepthText(app),
   ];
   if (app.routeConfigs > 0 || app.typedNavigationInstructions > 0) {
-    lines.push(`Routing: ${app.routeConfigs} config(s), ${app.routeContexts} potential context(s), ${app.typedNavigationInstructions} typed navigation instruction(s), ${app.componentAgents} planned component agent(s).`);
+    lines.push(`Routing: ${app.routeConfigs} route config model(s), ${app.routeContexts} potential context(s), ${app.typedNavigationInstructions} typed navigation instruction(s), ${app.componentAgents} planned component agent(s).`);
   }
+  lines.push(`Diagnostics: available products at ${app.analysisDepth} only. Use app-diagnostics for binding observation and TypeScript diagnostics.`);
   if (diagnosticRows === 0 && configuredLimitations === 0) {
     lines.push('Pressure: no diagnostic rows or configured analysis limitations.');
   } else {

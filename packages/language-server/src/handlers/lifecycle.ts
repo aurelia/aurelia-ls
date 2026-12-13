@@ -274,6 +274,7 @@ export function handleInitialize(ctx: ServerContext, params: InitializeParams): 
     && params.capabilities.textDocument.codeAction.resolveSupport?.properties.includes("edit") === true;
   ctx.projectConfigurationParserDiagnostics = options.projectConfigurationParserDiagnostics ?? "semantic-runtime";
   ctx.typeScriptProgramDiagnostics = options.typeScriptProgramDiagnostics ?? "semantic-runtime";
+  ctx.routerComparison = options.routerComparison;
   ctx.clientSupport.configurationPull = params.capabilities.workspace?.configuration === true;
   ctx.clientSupport.configurationChangeRegistration =
     params.capabilities.workspace?.didChangeConfiguration?.dynamicRegistration === true;
@@ -327,7 +328,12 @@ function initializeOptions(value: unknown): AureliaInitializeOptions {
     throw new ResponseError(ErrorCodes.InvalidParams, "Aurelia initialization options must be an object.");
   }
   const options = value as Record<string, unknown>;
+  const routerComparison = options["routerComparison"];
+  if (routerComparison != null && routerComparison !== "off" && routerComparison !== "redesign-2595") {
+    throw new ResponseError(ErrorCodes.InvalidParams, "Aurelia routerComparison must be 'off' or 'redesign-2595'.");
+  }
   return {
+    routerComparison: routerComparison === "redesign-2595" ? routerComparison : undefined,
     excludedWorkspaceRootUris: initializeUriArrayOption(options, "excludedWorkspaceRootUris"),
     projectRootHintUris: initializeUriArrayOption(options, "projectRootHintUris"),
     projectConfigurationParserDiagnostics: initializeProjectConfigurationParserDiagnosticsOption(options),

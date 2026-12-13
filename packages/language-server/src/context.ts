@@ -14,6 +14,7 @@ import {
 } from "./utils/document-uri.js";
 import type {
   ProjectConfigurationParserDiagnosticsOwner,
+  RouterComparison,
   TypeScriptProgramDiagnosticsOwner,
 } from "./protocol.js";
 import { LanguageServerSupportLedger } from "./support-snapshot.js";
@@ -38,6 +39,8 @@ export interface ServerContext {
   projectConfigurationParserDiagnostics: ProjectConfigurationParserDiagnosticsOwner;
   /** Owner of ordinary TypeScript Program diagnostics for this transport. */
   typeScriptProgramDiagnostics: TypeScriptProgramDiagnosticsOwner;
+  /** Hover policy only. Never change the installed app's semantic rules or diagnostics. */
+  routerComparison?: RouterComparison;
 
   configureWorkspace(
     rootUri: DocumentUri,

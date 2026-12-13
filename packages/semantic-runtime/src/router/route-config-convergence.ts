@@ -115,6 +115,9 @@ interface RouteConfigSeed {
   readonly stage: RouteConfigStageKind;
   readonly routeKind: RouteConfigKind;
   readonly id: string | null;
+  readonly idOrigin: RouteConfigModel['idOrigin'];
+  /** Empty path arrays reset the effective paths to the component's name and aliases. */
+  readonly convention: Pick<RouteConfigModel, 'paths' | 'pathSourceAddressHandles'> | null;
   readonly paths: readonly string[];
   readonly title: string | null;
   readonly component: RouteableComponentReference | null;
@@ -322,13 +325,17 @@ class RouteConfigConvergenceFrame {
   ): RouteConfigSeed {
     const explicit = selection.explicit;
     const statics = selection.statics;
-    const paths = readContributionValue(explicit, 'path', (entry) => entry.paths)
-      ?? readContributionValue(statics, 'path', (entry) => entry.paths)
-      ?? [definition.name, ...definition.aliases.map((alias) => alias.name)];
-    const id = readContributionValue(explicit, 'id', (entry) => entry.id)
-      ?? readContributionValue(statics, 'id', (entry) => entry.id)
-      ?? paths[0]
-      ?? definition.name;
+    const idContribution = fieldContribution(explicit, statics, 'id');
+    const pathContribution = fieldContribution(explicit, statics, 'path');
+    const convention = {
+      paths: [definition.name, ...definition.aliases.map((alias) => alias.name)],
+      pathSourceAddressHandles: [
+        definition.nameSourceAddressHandle ?? definition.sourceAddressHandle,
+        ...definition.aliases.map((alias) => alias.addressHandle),
+      ],
+    };
+    const { paths, pathSourceAddressHandles } = pathContribution?.paths.length ? pathContribution : convention;
+    const id = idContribution?.id ?? paths[0] ?? definition.name;
     const component = readContributionValue(explicit, 'component', (entry) => entry.component)
       ?? readContributionValue(statics, 'component', (entry) => entry.component)
       ?? routeableReferenceForDefinition(definition);
@@ -342,7 +349,7 @@ class RouteConfigConvergenceFrame {
         openFields.add(field);
       }
     }
-    if (fieldContribution(explicit, statics, 'id') == null && openFields.has('path')) {
+    if (idContribution == null && openFields.has('path')) {
       openFields.add('id');
     }
     for (const contribution of selection.unproven) {
@@ -363,6 +370,11 @@ class RouteConfigConvergenceFrame {
         fieldProvenance.set(field, unique(handles));
       }
     }
+    if (!pathContribution?.paths.length && !openFields.has('path')) {
+      const name = readFieldProvenance(definition.fieldProvenance, 'name')
+        ?? (definition.productHandle == null ? null : readProductProvenance(this.publication, definition.productHandle));
+      if (name != null) fieldProvenance.set('path', [name]);
+    }
     if (!fieldProvenance.has('id') && fieldProvenance.has('path')) {
       fieldProvenance.set('id', fieldProvenance.get('path')!);
     }
@@ -377,8 +389,6 @@ class RouteConfigConvergenceFrame {
       }
     }
     const sourceContribution = explicit ?? statics;
-    const idContribution = fieldContribution(explicit, statics, 'id');
-    const pathContribution = fieldContribution(explicit, statics, 'path');
     const redirectContribution = fieldContribution(explicit, statics, 'redirectTo');
     const openReasonKinds = [
       ...(selection.hooks.length > 0 ? [OpenSeamReasonKind.RouterRouteConfigDynamicHook] : []),
@@ -397,6 +407,11 @@ class RouteConfigConvergenceFrame {
       stage: RouteConfigStageKind.Definition,
       routeKind: effectiveRouteKind(explicit?.routeKind ?? statics?.routeKind ?? RouteConfigKind.Route, component, readContributionValue(explicit, 'redirectTo', (entry) => entry.redirectTo) ?? readContributionValue(statics, 'redirectTo', (entry) => entry.redirectTo)),
       id,
+      idOrigin: openFields.has('id') ? 'open'
+        : idContribution != null ? 'component-id'
+        : pathContribution?.paths.length ? 'component-path'
+        : 'convention',
+      convention,
       paths,
       title: selectedValue(explicit, statics, 'title', (entry) => entry.title, null),
       component,
@@ -412,14 +427,8 @@ class RouteConfigConvergenceFrame {
       openFields,
       sourceContribution,
       sourceAddressHandle: sourceContribution?.sourceAddressHandle ?? definition.sourceAddressHandle,
-      idSourceAddressHandle: idContribution?.idSourceAddressHandle
-        ?? definition.nameSourceAddressHandle
-        ?? definition.sourceAddressHandle,
-      pathSourceAddressHandles: pathContribution?.pathSourceAddressHandles
-        ?? [
-          definition.nameSourceAddressHandle ?? definition.sourceAddressHandle,
-          ...definition.aliases.map((alias) => alias.addressHandle),
-        ],
+      idSourceAddressHandle: idContribution?.idSourceAddressHandle ?? pathSourceAddressHandles[0] ?? null,
+      pathSourceAddressHandles,
       redirectToSourceAddressHandle: redirectContribution?.redirectToSourceAddressHandle ?? null,
       fieldProvenance,
       productProvenance: unique(productProvenance),
@@ -476,12 +485,16 @@ class RouteConfigConvergenceFrame {
     parent: RouteConfigSeed | null,
     ownerIdentityHandle: IdentityHandle,
   ): RouteConfigSeed {
-    const paths = contributionProvidesField(contribution, 'path')
-      ? contribution.paths
-      : base?.paths ?? [];
-    const id = contributionProvidesField(contribution, 'id')
-      ? contribution.id
-      : base?.id ?? paths[0] ?? null;
+    const pathSource = contributionProvidesField(contribution, 'path')
+      ? contribution.paths.length > 0 ? contribution : base?.convention
+      : base;
+    const paths = pathSource?.paths ?? [];
+    // RC.2 _applyChildRouteConfig re-derives a convention-only id when a mount
+    // supplies a path. An id derived from @route('own') is *not* conventional.
+    const writtenId = contributionProvidesField(contribution, 'id');
+    const useMountPath = !writtenId && (base == null || base.idOrigin === 'convention')
+      && (pathSource === contribution || contributionState(contribution, 'path') === RouteConfigFieldStateKind.Open);
+    const id = writtenId ? contribution.id : useMountPath ? paths[0] ?? null : base?.id ?? null;
     const childContributions = contributionProvidesField(contribution, 'children')
       ? contributionChildren(contribution, this.contributionByIdentity)
       : base?.childContributions ?? [];
@@ -489,10 +502,16 @@ class RouteConfigConvergenceFrame {
     const transition = appliedInheritedField(contribution, base, parent, 'transitionPlan', (entry) => entry.transitionPlan);
     const fallback = appliedInheritedField(contribution, base, parent, 'fallback', (entry) => entry.fallback);
     const openFields = appliedOpenFields(contribution, base, parent);
+    if (useMountPath && openFields.has('path')) openFields.add('id');
     const fieldProvenance = new Map<RouteConfigValueField, readonly ProvenanceHandle[]>();
     for (const field of ROUTE_CONFIG_VALUE_FIELDS) {
       let handles: readonly ProvenanceHandle[];
-      if (contributionProvidesField(contribution, field)) {
+      if (field === 'id' && useMountPath) {
+        handles = [
+          ...contributionFieldProvenance(contribution, 'id'),
+          ...contributionFieldProvenance(contribution, 'path'),
+        ];
+      } else if (contributionProvidesField(contribution, field)) {
         handles = contributionFieldProvenance(contribution, field);
       } else if (contributionState(contribution, field) === RouteConfigFieldStateKind.Open) {
         handles = [
@@ -522,6 +541,11 @@ class RouteConfigConvergenceFrame {
       stage: RouteConfigStageKind.Applied,
       routeKind: effectiveRouteKind(contribution.routeKind, component, contribution.redirectTo ?? base?.redirectTo ?? null),
       id,
+      idOrigin: openFields.has('id') ? 'open'
+        : writtenId ? 'mount-id'
+        : useMountPath ? 'mount-path'
+        : base?.idOrigin ?? 'open',
+      convention: base?.convention ?? null,
       paths,
       title: appliedValue(contribution, base, 'title', (entry) => entry.title, (entry) => entry.title, null),
       component,
@@ -537,15 +561,10 @@ class RouteConfigConvergenceFrame {
       openFields,
       sourceContribution: contribution,
       sourceAddressHandle: contribution.sourceAddressHandle,
-      idSourceAddressHandle: contributionProvidesField(contribution, 'id')
-        ? contribution.idSourceAddressHandle
-        : base?.idSourceAddressHandle
-          ?? (contributionProvidesField(contribution, 'path')
-            ? contribution.pathSourceAddressHandles[0] ?? contribution.sourceAddressHandle
-            : null),
-      pathSourceAddressHandles: contributionProvidesField(contribution, 'path')
-        ? contribution.pathSourceAddressHandles
-        : base?.pathSourceAddressHandles ?? paths.map(() => contribution.sourceAddressHandle),
+      idSourceAddressHandle: writtenId ? contribution.idSourceAddressHandle
+        : useMountPath ? contribution.pathSourceAddressHandles[0] ?? null
+        : base?.idSourceAddressHandle ?? null,
+      pathSourceAddressHandles: pathSource?.pathSourceAddressHandles ?? [],
       redirectToSourceAddressHandle: contributionProvidesField(contribution, 'redirectTo')
         ? contribution.redirectToSourceAddressHandle
         : base?.redirectToSourceAddressHandle ?? null,
@@ -625,6 +644,7 @@ class RouteConfigConvergenceFrame {
       seed.pathSourceAddressHandles,
       seed.redirectToSourceAddressHandle,
       fieldProvenance,
+      seed.idOrigin,
     );
     const claimRecords = [...effects].map(([contribution], index) => new SemanticClaim(
       this.publication.handles.claim(`${local}:contribution:${index}:converges`),

@@ -66,6 +66,7 @@ import { mapBindingUncertaintyExplanationCodeAction } from "../mapping/binding-u
 import { mapAttributeInterpretationExplanationCodeAction } from "../mapping/attribute-interpretation-explanation.js";
 import {
   templateCodeActionResolveRefusal,
+  type RouterComparison,
   type RenameCandidateRefusalData,
   type TemplateCodeActionResolveRefusalKind,
 } from "../protocol.js";
@@ -74,7 +75,7 @@ import {
   runSemanticRuntimeDocumentRequest,
   runSemanticRuntimeRequest,
 } from "./request-guard.js";
-import type { SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-session.js";
+import { SemanticRuntimeLspRequestAbortedError, type SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-session.js";
 import { isScriptDocument, isTemplateDocument } from "../utils/document-kind.js";
 
 // ============================================================================
@@ -125,15 +126,15 @@ export async function handleHover(
   ctx: ServerContext,
   params: TextDocumentPositionParams,
   operation: SemanticRuntimeLspOperation,
+  routerComparison?: RouterComparison,
 ): Promise<Hover | null> {
   const doc = operation.documents.ensureProgramDocument(params.textDocument.uri);
   if (!doc) return null;
   if (!isTemplateDocument(doc)) return null;
 
-  const response = await operation.templateCursorInfo(
-    doc.uri,
-    params.position,
-  );
+  const response = routerComparison == null
+    ? await operation.templateCursorInfo(doc.uri, params.position)
+    : await operation.templateCursorInfo(doc.uri, params.position, routerComparison);
   const mapping = mapSemanticRuntimeTemplateHover(response, {
     documentUris: ctx.documentUris,
     originDocument: doc,
@@ -145,6 +146,27 @@ export async function handleHover(
     );
   }
   return mapping.value;
+}
+
+/** Pull per-resource presentation policy outside the managed semantic operation. */
+async function hoverRouterComparison(
+  ctx: ServerContext,
+  uri: string,
+  token: CancellationToken,
+): Promise<RouterComparison | undefined> {
+  if (!ctx.clientSupport.configurationPull) return ctx.routerComparison;
+  if (!ctx.ownsDocument(uri) || !isTemplateDocument({ uri }) || token.isCancellationRequested) return;
+  try {
+    // A Worker receives a poll-only SharedArrayBuffer token. Passing it to an
+    // outgoing request subscribes to unsupported cancellation events. Check it
+    // here and at documentRequest admission instead, as for other scoped policy.
+    const value: unknown = await ctx.connection.workspace.getConfiguration({
+      scopeUri: uri, section: "aurelia.routerComparison",
+    });
+    if (!token.isCancellationRequested && value === "redesign-2595") return value;
+  } catch {
+    if (!token.isCancellationRequested) ctx.logger.warn("[hover] Router comparison setting unavailable; using installed rules.");
+  }
 }
 
 // ============================================================================
@@ -560,9 +582,19 @@ export function registerFeatureHandlers(ctx: ServerContext): void {
   ctx.connection.onCompletion((params, token) => documentRequest(ctx, "completion", token, params.textDocument.uri,
     (): CompletionList => ({ isIncomplete: false, items: [] }),
     (guard) => handleCompletion(ctx, params, guard)));
-  ctx.connection.onHover((params, token) => documentRequest(ctx, "hover", token, params.textDocument.uri,
-    () => null,
-    (guard) => handleHover(ctx, params, guard)));
+  ctx.connection.onHover(async (params, token) => {
+    const uri = params.textDocument.uri;
+    const document = ctx.documents.get(uri);
+    const version = ctx.openWorkspaceDocument(uri)?.version;
+    const target = await hoverRouterComparison(ctx, uri, token);
+    return documentRequest(ctx, "hover", token, uri, () => null, (guard) => {
+      // A late configuration response must not rebind the original position to new text.
+      if (ctx.documents.get(uri) !== document || ctx.openWorkspaceDocument(uri)?.version !== version) {
+        throw new SemanticRuntimeLspRequestAbortedError("stale");
+      }
+      return handleHover(ctx, params, guard, target);
+    });
+  });
   ctx.connection.onDefinition((params, token) => documentRequest(ctx, "definition", token, params.textDocument.uri,
     () => null,
     (guard) => handleDefinition(ctx, params, guard)));

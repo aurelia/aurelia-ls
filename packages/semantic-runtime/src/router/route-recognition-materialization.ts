@@ -21,9 +21,11 @@ import {
   RouterIssueModel,
   RouterIssuePhase,
   RouterClosureKind,
+  RouterNavigationTargetKind,
   RouteParameterValueModel,
   RouteRecognizerStateKind,
   ViewportAgentCandidateResolutionKind,
+  ViewportFieldStateKind,
   ViewportRequestModel,
   resolvedRouteableComponentName,
   type ConfigurableRouteModel,
@@ -38,6 +40,7 @@ import {
   type ViewportInstructionTreeModel,
 } from './model.js';
 import { RouterFrameworkErrorCode } from './framework-error-code.js';
+import { EagerRouteComponentKind, RouteEagerPathGenerationIndex } from './route-eager-path-generation.js';
 import type { RouteConfigContextMaterializationProjectResult } from './route-context-materialization.js';
 import type { RouteInstructionMaterializationProjectResult } from './route-instruction-materialization.js';
 import type { RouteRecognizerMaterializationProjectResult } from './route-recognizer-materialization.js';
@@ -65,6 +68,7 @@ interface RecognizerGraph {
 }
 
 interface RecognizedRouteDraft {
+  readonly targetKind?: RouterNavigationTargetKind;
   readonly endpoint: EndpointModel;
   readonly path: string;
   readonly residue: string | null;
@@ -87,6 +91,7 @@ interface RedirectExpansionIssueDraft {
 }
 
 interface RouteRecognitionIndexes {
+  readonly generation: RouteEagerPathGenerationIndex;
   readonly routeRuntime: RouteRuntimeTopologyProjectResult;
   readonly routeContextsByIdentity: ReadonlyMap<RouteContextModel['identityHandle'], RouteContextModel>;
   readonly routeConfigContextsByIdentity: ReadonlyMap<RouteConfigContextModel['identityHandle'], RouteConfigContextModel>;
@@ -114,7 +119,23 @@ export class RouteRecognitionMaterializationProjectResult {
   constructor(
     readonly recognizedRoutes: readonly RecognizedRouteModel[],
     readonly issues: readonly RouterIssueModel[],
+    private readonly graphs: ReadonlyMap<string, RecognizerGraph>,
   ) {}
+
+  /** Look up a literal address on this generation's graph without publishing another instruction. */
+  matchPath(context: RouteConfigContextModel, path: string) {
+    const key = context.recognizer.identityHandle;
+    const graph = key == null ? null : this.graphs.get(key);
+    if (graph == null) return null;
+    const routes = recognizePath(graph, path);
+    if (routes?.length !== 1 || routes[0]!.residue != null) return null;
+    const route = routes[0]!;
+    return {
+      config: routeConfigIdentityForEndpoint(route.endpoint, graph),
+      endpoint: route.endpoint,
+      parameters: routeParameterValues(route.parameters),
+    };
+  }
 
   readRecognizedRoutes(): readonly RecognizedRouteModel[] {
     return this.recognizedRoutes;
@@ -140,13 +161,18 @@ export class RouteRecognitionMaterializationProjectPass {
     const emissions = routeInstructions.readViewportInstructionTrees().flatMap((tree) =>
       this.materializeInstructionTreeRecognitions(publication, tree, indexes)
     );
-    const records = emissions.flatMap((emission) => emission.records);
+    const fallbackIssues = unresolvedFallbacks(indexes);
+    const records = [
+      ...emissions.flatMap(emission => emission.records),
+      ...fallbackIssues.flatMap(check => routerIssueProductRecords(publication, check)),
+    ];
     publication.publish(new KernelPublicationPlan(
       new KernelStoreBatch(records, `router-recognition:${project.projectKey}`),
     ));
     return new RouteRecognitionMaterializationProjectResult(
       emissions.flatMap((emission) => emission.recognizedRoutes),
-      emissions.flatMap((emission) => emission.issues),
+      [...emissions.flatMap(emission => emission.issues), ...fallbackIssues.map(check => check.issue)],
+      indexes.recognizerGraphs,
     );
   }
 
@@ -208,9 +234,66 @@ export class RouteRecognitionMaterializationProjectPass {
     if (path == null) {
       return [];
     }
-    const recognizedRoutes = recognizePath(graph, path);
+    // RC.2 createAndAppendNodes: a generated instruction is already recognized. Otherwise a
+    // childless string can be an id; a chain is a path first (not one id lookup per segment).
+    const component = stringComponent(site.instruction, indexes.typedInstructionsByIdentity)!;
+    const canGenerate = !tree.parameterShapeOnly && site.instruction.parameterCount === 0;
+    const generate = () => canGenerate
+      ? indexes.generation.generate(routeConfigContext, {
+        component: { kind: EagerRouteComponentKind.String, value: component, localName: component },
+        params: { values: new Map(), mayHaveUnknownProperties: false },
+        viewport: site.instruction.viewport,
+        children: [],
+      })
+      : null;
+    const leaf = site.instruction.children.length === 0;
+    const eager = tree.generated == null && leaf ? generate() : null;
+    if (eager?.kind === 'open') return [];
+    const generated = tree.generated ?? (eager?.kind === 'generated' ? eager : null);
+    let recognizedRoutes = generated != null ? [generatedMatch(generated)] : recognizePath(graph, path);
+    const fullResidue = path.length > 0 && recognizedRoutes?.[0]?.residue === path;
+    if (recognizedRoutes == null || fullResidue) {
+      const retry = !leaf ? generate() : null;
+      if (retry?.kind === 'open') return [];
+      if (retry?.kind === 'generated') {
+        // RC preserves the remaining instructions when retrying the head as an id.
+        // Never publish the parent alone if a child is missing or unresolved.
+        const head = generatedMatch(retry);
+        const child = childRecognitionContextFor(indexes, routeContext, graph, site.instruction, head);
+        if (child?.routeContext == null) return [];
+        const children = site.instruction.children.map((ref, index) => {
+          const instruction = ref.identityHandle == null ? null : indexes.viewportInstructionsByIdentity.get(ref.identityHandle);
+          if (instruction == null) return [];
+          return this.materializeViewportInstructionRecognitions(
+            store, tree, indexes, child.routeContext, child.routeConfigContext, child.routeConfig, child.graph,
+            { instruction, instructionIndexPath: `${site.instructionIndexPath}.child:${index}` },
+          );
+        });
+        if (children.some(group => !group.some(emission => emission.recognizedRoutes.length > 0))) {
+          return children.flat().filter(emission => emission.recognizedRoutes.length === 0);
+        }
+        return [
+          this.materializeRecognizedRoutes(
+            store, graph, tree, site.instruction, [head], [], site.instructionIndexPath, routeContext,
+          ),
+          ...children.flat(),
+        ];
+      } else if (fullResidue) {
+        const empty = routeConfigForEndpoint(recognizedRoutes![0]!.endpoint, graph, indexes.routeConfigsByIdentity);
+        if (empty == null || empty.openFields.includes('children')) return [];
+        if (empty.childRoutes.length === 0) recognizedRoutes = null;
+      }
+    }
     if (recognizedRoutes == null) {
-      if (tree.parameterShapeOnly) return [];
+      if (tree.parameterShapeOnly || routeContext == null || site.instruction.parameterCount > 0
+        || !closedRouteTable(routeConfig, routeConfigContext, indexes.routeConfigsByIdentity)
+        || routeConfig.openFields.includes('fallback')
+        || indexes.routeRuntime.readViewports().some(viewport =>
+          viewport.routeContext?.identityHandle === routeContext.identityHandle
+          && (viewport.fallback != null || viewport.fieldStates.some(field =>
+            field.field === 'fallback' && field.stateKind === ViewportFieldStateKind.Open
+          ))
+        )) return [];
       return this.noFallbackEmission(store, routeConfigContext, routeConfig, site.instruction, path, site.instructionIndexPath);
     }
     const expanded = expandRedirectTargets(graph, recognizedRoutes, indexes.routeConfigsByIdentity);
@@ -346,6 +429,7 @@ export class RouteRecognitionMaterializationProjectPass {
       'router-recognition-issue',
       'no-fallback',
       routeConfigContext.identityHandle,
+      viewportInstruction.identityHandle,
       instructionIndexPath,
       localKeyPart(path),
     ].join(':');
@@ -382,6 +466,62 @@ export class RouteRecognitionMaterializationProjectPass {
       issues: [issue],
     }];
   }
+}
+
+/** RC.2 createFallbackNode tries a local child id and path before custom-element lookup.
+ * A failed string lookup is actionable only if every use also fails both route lanes. */
+function unresolvedFallbacks(indexes: RouteRecognitionIndexes) {
+  const routes = indexes.routeConfigContexts.routes;
+  return routes.recognition.sources.flatMap(source => source.unresolvedStringFallbacks).filter(check => {
+    const uses = routes.readLinks().filter(({ contribution, routeConfig }) =>
+      contribution.identityHandle === check.ownerHandle && routeConfig.fallback === contribution.fallback
+    );
+    return uses.length > 0 && uses.every(({ routeConfig: owner }) => {
+      const value = owner.fallback?.localName;
+      if (!value || owner.openFields.includes('children') || owner.openFields.includes('fallback')) return false;
+      if (owner.childRoutes.length === 0) return true;
+      const contexts = indexes.routeConfigContexts.readRouteConfigContexts()
+        .filter(context => context.config.identityHandle === owner.identityHandle);
+      return contexts.length > 0 && contexts.every(context => {
+        if (!closedRouteTable(owner, context, indexes.routeConfigsByIdentity)
+          || context.childRoutes.some(child => child.identityHandle != null
+            && indexes.routeConfigsByIdentity.get(child.identityHandle)?.id === value)) return false;
+        const key = context.recognizer.identityHandle;
+        const graph = key == null ? null : indexes.recognizerGraphs.get(key);
+        if (graph == null || (context.parent != null && indexes.routeConfigContexts.usesEagerLoading(context))) return false;
+        const match = recognizePath(graph, value)?.[0];
+        return match == null || match.residue === value;
+      });
+    });
+  });
+}
+
+function generatedMatch(generated: NonNullable<ViewportInstructionTreeModel['generated']>): RecognizedRouteDraft {
+  return {
+    targetKind: RouterNavigationTargetKind.RouteId,
+    endpoint: generated.endpoint,
+    path: generated.path,
+    residue: null,
+    // Eager generation already has decoded values. The shared parameter carrier decodes once.
+    parameters: new Map([...generated.consumed].map(([key, value]) => [key, encodeURIComponent(value)])),
+    parameterCount: generated.consumed.size,
+    redirectDepth: 0,
+    redirectSourceRouteConfig: null,
+  };
+}
+
+export function closedRouteTable(
+  owner: RouteConfigModel,
+  context: RouteConfigContextModel,
+  configs: ReadonlyMap<IdentityHandle, RouteConfigModel>,
+): boolean {
+  return !owner.openFields.includes('children')
+    && owner.childRoutes.length === context.childRoutes.length
+    && context.childRoutes.every(reference => {
+      const child = reference.identityHandle == null ? null : configs.get(reference.identityHandle);
+      return child != null && child.routeKind !== RouteConfigKind.Open
+        && !child.openFields.some(field => field === 'id' || field === 'path' || field === 'component');
+    });
 }
 
 function unknownRedirectIssueRecords(
@@ -464,6 +604,7 @@ function routeRecognitionIndexes(
   routeInstructions: RouteInstructionMaterializationProjectResult,
 ): RouteRecognitionIndexes {
   return {
+    generation: new RouteEagerPathGenerationIndex(routeConfigContexts, routeRecognizer),
     routeRuntime,
     routeContextsByIdentity: new Map(
       routeRuntime.readRouteContexts().map((routeContext) => [routeContext.identityHandle, routeContext] as const),
@@ -1231,6 +1372,8 @@ function recognizedRouteModel(
     route.redirectDepth,
     route.redirectSourceRouteConfig?.toReference() ?? null,
     viewportInstruction.sourceAddressHandle,
+    [],
+    route.targetKind,
   );
 }
 
@@ -1272,7 +1415,9 @@ function recognizedRouteRecords(
     localName: route.path,
     evidenceKind: EvidenceKind.SemanticObservation,
     evidenceRoles: [EvidenceRole.TransformInput, EvidenceRole.TransformOutput],
-    evidenceSummary: 'RouteRecognizer.recognize walked a static ViewportInstruction path into a RecognizedRoute.',
+    evidenceSummary: route.targetKind === RouterNavigationTargetKind.RouteId
+      ? 'RouteConfigContext generated the selected endpoint by identity before path recognition.'
+      : 'RouteRecognizer.recognize walked a static ViewportInstruction path into a RecognizedRoute.',
   });
 }
 

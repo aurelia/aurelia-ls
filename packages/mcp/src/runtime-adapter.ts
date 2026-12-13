@@ -8,6 +8,7 @@ import {
   type SemanticRuntimeAppQueryRequest,
   type SemanticRuntimeAnalysisCacheClearRequest,
   type SemanticRuntimeAnswer,
+  type SemanticRuntimeContinuationRow,
   type SemanticNativeProjectConfigurationsResult,
   type SemanticProjectConfigurationDiagnosticsResult,
   type SemanticRuntimePagePolicy,
@@ -54,11 +55,25 @@ export type AureliaMcpResponseProjector<TValue, TResult> = (
 export function projectDetachedAureliaMcpResponse<TValue>(
   response: AureliaMcpResponse<TValue>,
 ): AureliaMcpResponse<TValue> {
-  const serialized = JSON.stringify(response);
+  const serialized = JSON.stringify(response, publicContinuationFields);
   if (serialized === undefined) {
     throw new TypeError('Aurelia MCP responses must be JSON-serializable values.');
   }
   return JSON.parse(serialized) as AureliaMcpResponse<TValue>;
+}
+
+// Project every answer envelope at detachment, including overview children
+// and batch rows. Keep query selectors and evidence; never loosen the strict
+// public single/batch input schemas to accept runtime-only policy.
+function publicContinuationFields(key: string, value: unknown): unknown {
+  if (key !== 'continuations' || !Array.isArray(value)) return value;
+  return value
+    .filter((row: SemanticRuntimeContinuationRow) => row.targetAppBuilderQuery == null)
+    .map((row: SemanticRuntimeContinuationRow) => {
+      if (row.targetQuery == null) return row;
+      const { inquiryProfile: _profile, ...targetQuery } = row.targetQuery;
+      return { ...row, targetQuery };
+    });
 }
 
 export class AureliaMcpSemanticRuntimeAdapter {
@@ -144,6 +159,8 @@ export class AureliaMcpSemanticRuntimeAdapter {
   ): Promise<TResult> {
     return this.answerAppQuery(aureliaMcpToolNames.appQuery, input, {
       kind: input.queryKind,
+      templateAnalysisBreadth: input.templateAnalysisBreadth,
+      routerComparison: input.routerComparison,
       page: input.page ?? undefined,
       detail: input.detail ?? undefined,
       cursor: input.cursor ?? undefined,
@@ -183,7 +200,7 @@ export class AureliaMcpSemanticRuntimeAdapter {
         includeAuthoringTemplates: input.includeAuthoringTemplates ?? undefined,
         authoringTemplateSourceFiles: input.authoringTemplateSourceFiles ?? undefined,
         authoringTemplateLimit: input.authoringTemplateLimit ?? undefined,
-        ...(input.appRetention == null ? {} : { appRetention: input.appRetention }),
+        appRetention: input.appRetention ?? pagingRetention(input.queries),
         includeAppProfile: input.includeAppProfile ?? undefined,
         includeAppQueryClaimProfiles: input.includeAppQueryClaimProfiles ?? undefined,
         pagePolicy: MCP_PAGE_POLICY,
@@ -192,13 +209,7 @@ export class AureliaMcpSemanticRuntimeAdapter {
           continuationFilteredQueries(input.queries, input.continuationIntents),
           input.sourceFilePath,
         ),
-      }).then(answer => ({
-        ...answer,
-        value: {
-          ...answer.value,
-          rows: answer.value.rows.map(row => ({ ...row, answer: publicAppQueryAnswer(row.answer) })),
-        },
-      })),
+      }),
       project,
     );
   }
@@ -275,6 +286,7 @@ export class AureliaMcpSemanticRuntimeAdapter {
   ): Promise<TResult> {
     return this.answerAppQuery(aureliaMcpToolNames.templateCursorInfo, input, {
       kind: SemanticAppQueryKind.TemplateCursorInfo,
+      routerComparison: input.routerComparison,
       cursor: input.cursor,
       analysisDepth: input.analysisDepth ?? semanticAppQueryCatalogRow(SemanticAppQueryKind.TemplateCursorInfo).minimumAnalysisDepth,
       detail: input.detail ?? undefined,
@@ -331,9 +343,9 @@ export class AureliaMcpSemanticRuntimeAdapter {
         authoringTemplateLimit: input.authoringTemplateLimit ?? undefined,
         continuationIntents: queryWithSelectors.continuationIntents ?? input.continuationIntents ?? undefined,
         inquiryProfile: 'mcp-orientation',
-        ...(input.appRetention == null ? {} : { appRetention: input.appRetention }),
+        appRetention: input.appRetention ?? pagingRetention([queryWithSelectors]),
         pagePolicy: MCP_PAGE_POLICY,
-      }).then(publicAppQueryAnswer);
+      });
     }, project);
   }
 
@@ -352,10 +364,12 @@ export class AureliaMcpSemanticRuntimeAdapter {
   }
 }
 
-/** App-builder queries remain available to internal consumers; MCP only registers app queries. */
-function publicAppQueryAnswer<T>(answer: SemanticRuntimeAnswer<T>): SemanticRuntimeAnswer<T> {
-  if (!answer.continuations?.some(row => row.targetAppBuilderQuery != null)) return answer;
-  return { ...answer, continuations: answer.continuations.filter(row => row.targetAppBuilderQuery == null) };
+/** An explicit page request needs its generation for the next opaque cursor. */
+function pagingRetention(queries: readonly SemanticAppQuery[]): 'retain-app' | undefined {
+  return queries.some(query => query.page != null || query.rowPageSize != null
+    || query.diagnosticPageSize != null || query.analysisLimitationPageSize != null || query.openSeamPageSize != null)
+    ? 'retain-app'
+    : undefined;
 }
 
 function continuationFilteredQueries(

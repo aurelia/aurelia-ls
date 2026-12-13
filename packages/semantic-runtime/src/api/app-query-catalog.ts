@@ -61,7 +61,7 @@ const semanticAppQueryCatalogRows = [
   queryRow(SemanticAppQueryKind.EvaluationIssues, 'evaluation', 'Static evaluator issues and unsupported runtime-dependent seams.', 'row-table', { pagingKind: 'offset-cursor', supportsDetail: true, ...globallyResourceLocalTemplateAnalysis }),
   queryRow(SemanticAppQueryKind.ConfigurationIssues, 'configuration', 'Aurelia configuration and app-root issues projected from source and modeled registrations.', 'row-table', { pagingKind: 'offset-cursor', supportsDetail: true, ...globallyResourceLocalTemplateAnalysis }),
   queryRow(SemanticAppQueryKind.DiIssues, 'di', 'Dependency-injection issues from the modeled container and registration world.', 'row-table', { pagingKind: 'offset-cursor', supportsDetail: true, ...globallyResourceLocalTemplateAnalysis }),
-  queryRow(SemanticAppQueryKind.ObservationIssues, 'observation', 'Observer/accessor and binding-observation issues from runtime binding setup.', 'row-table', { pagingKind: 'offset-cursor', supportsDetail: true, ...resourceLocalTemplateAnalysis }),
+  queryRow(SemanticAppQueryKind.ObservationIssues, 'observation', 'Observer/accessor and binding-observation issues from runtime binding setup.', 'row-table', { pagingKind: 'offset-cursor', supportsDetail: true, minimumAnalysisDepth: SemanticAppAnalysisDepth.BindingObservation, ...resourceLocalTemplateAnalysis }),
   queryRow(SemanticAppQueryKind.ComputedObservationDefinitions, 'observation', 'Valid @computed getter/method dependency declarations and their proxy/explicit observation mode.', 'row-table', { pagingKind: 'offset-cursor', supportsDetail: true, ...globallyResourceLocalTemplateAnalysis }),
   queryRow(SemanticAppQueryKind.ComputedObserverSources, 'observation', 'Source-backed ComputedObserver and ControlledComputedObserver projection rows for authored getters.', 'row-table', { pagingKind: 'offset-cursor', supportsDetail: true, ...globallyResourceLocalTemplateAnalysis }),
   queryRow(SemanticAppQueryKind.ComputedObserverObservedDependencies, 'observation', 'Getter-body and explicit-dependency reads collected by computed-observer source execution.', 'row-table', { pagingKind: 'offset-cursor', supportsDetail: true, observedDependencyLocusKinds: observedDependencyRowLocusKinds, ...globallyResourceLocalTemplateAnalysis }),
@@ -98,7 +98,7 @@ const semanticAppQueryCatalogRows = [
   queryRow(SemanticAppQueryKind.TemplateCompilations, 'template', 'Compiled app-runtime and source-selected authoring template rows.', 'row-table', { pagingKind: 'offset-cursor', supportsDetail: true, ...globallyResourceLocalTemplateAnalysis }),
   queryRow(SemanticAppQueryKind.AttributeInterpretationExplanation, 'template', 'Engine-authored explanation of how Aurelia interpreted one exact top-level authored HTML attribute name, projected from compiler products without inferring omitted work.', 'cursor-locus', { requiresCursor: true, ...resourceLocalTemplateAnalysis }),
   queryRow(SemanticAppQueryKind.TemplateCompletions, 'template', 'Template completion candidates at a source cursor.', 'cursor-locus', { pagingKind: 'continuation-cursor', supportsDetail: true, requiresCursor: true, materializationPolicy: 'query-type-projection', minimumAnalysisDepth: SemanticAppAnalysisDepth.BindingObservation, ...resourceLocalTemplateAnalysis }),
-  queryRow(SemanticAppQueryKind.TemplateCursorInfo, 'template', 'Semantic template site, resource, bindable, member, and diagnostic context at a source cursor.', 'cursor-locus', { supportsDetail: true, requiresCursor: true, supportsDiagnosticProjection: true, materializationPolicy: 'query-type-projection', minimumAnalysisDepth: SemanticAppAnalysisDepth.BindingObservation, ...resourceLocalTemplateAnalysis }),
+  queryRow(SemanticAppQueryKind.TemplateCursorInfo, 'template', 'Semantic site, resource, member, diagnostics and optional routerComparison (redesign-2595) for one link.', 'cursor-locus', { supportsDetail: true, requiresCursor: true, supportsDiagnosticProjection: true, materializationPolicy: 'query-type-projection', minimumAnalysisDepth: SemanticAppAnalysisDepth.BindingObservation, ...resourceLocalTemplateAnalysis }),
   queryRow(SemanticAppQueryKind.TemplateReferences, 'template', 'Source-linked template references for the selected member at a source cursor.', 'row-table', { pagingKind: 'offset-cursor', supportsDetail: true, requiresCursor: true, materializationPolicy: 'query-type-projection', minimumAnalysisDepth: SemanticAppAnalysisDepth.BindingObservation, ...resourceLocalTemplateAnalysis }),
   queryRow(SemanticAppQueryKind.TemplateRename, 'template', 'Conservative edit plan for renaming a source-backed template member, local, bindable, or resource name.', 'cursor-locus', { supportsDetail: true, requiresCursor: true, materializationPolicy: 'query-type-projection', minimumAnalysisDepth: SemanticAppAnalysisDepth.BindingObservation, ...resourceLocalTemplateAnalysis }),
   queryRow(SemanticAppQueryKind.TemplateRenameFromTypeScript, 'template', 'Template-side edit plan for a TypeScript member rename initiated at a source cursor.', 'cursor-locus', { supportsDetail: true, requiresCursor: true, materializationPolicy: 'query-type-projection', minimumAnalysisDepth: SemanticAppAnalysisDepth.BindingObservation, ...resourceLocalTemplateAnalysis }),
@@ -227,6 +227,8 @@ export function semanticAppQueryCatalogShape(
     ...(query.inquiryProfile == null ? {} : { inquiryProfile: query.inquiryProfile }),
     ...(query.continuationIntents == null ? {} : { continuationIntents: query.continuationIntents }),
     ...(query.page == null || !row.supportsPaging ? {} : { page: query.page }),
+    ...(query.kind === SemanticAppQueryKind.TemplateCursorInfo && query.routerComparison != null
+      ? { routerComparison: query.routerComparison } : {}),
     ...(query.detail == null || !row.supportsDetail ? {} : { detail: query.detail }),
     ...(query.diagnosticProjection == null || !row.supportsDiagnosticProjection ? {} : { diagnosticProjection: query.diagnosticProjection }),
     ...(query.includeTypeSurfaces == null || !row.supportsTypeSurfaces ? {} : { includeTypeSurfaces: query.includeTypeSurfaces }),
@@ -284,6 +286,8 @@ export function unsupportedSemanticAppQuerySelectorFields(
 ): readonly string[] {
   const row = semanticAppQueryCatalogRow(query.kind);
   const unsupportedFields: string[] = [];
+  if (query.routerComparison != null && (query.kind !== SemanticAppQueryKind.TemplateCursorInfo
+    || query.routerComparison !== 'redesign-2595')) unsupportedFields.push('routerComparison');
   if (query.page != null && !row.supportsPaging) {
     unsupportedFields.push('page');
   }

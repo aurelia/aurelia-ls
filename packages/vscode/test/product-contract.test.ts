@@ -562,6 +562,7 @@ describe("VS Code product contract", () => {
     expect(Object.keys(properties).sort()).toEqual([
       "aurelia.activationMode",
       "aurelia.inlayHints.bindingMode",
+      "aurelia.routerComparison",
       "aurelia.templateDiagnostics.suppressNative",
     ]);
     expect(properties["aurelia.activationMode"]).toEqual(expect.objectContaining({
@@ -573,6 +574,11 @@ describe("VS Code product contract", () => {
     );
     expect(properties["aurelia.inlayHints.bindingMode"]).toEqual(expect.objectContaining({
       default: false,
+      scope: "resource",
+    }));
+    expect(properties["aurelia.routerComparison"]).toEqual(expect.objectContaining({
+      default: "off",
+      enum: ["off", "redesign-2595"],
       scope: "resource",
     }));
     expect(properties["aurelia.templateDiagnostics.suppressNative"]).toEqual(expect.objectContaining({

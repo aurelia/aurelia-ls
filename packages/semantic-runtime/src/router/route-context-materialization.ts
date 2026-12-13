@@ -111,7 +111,7 @@ export class RouteConfigContextMaterializationProjectResult {
   private readonly configsByRecognizer = new Map<IdentityHandle, Map<IdentityHandle, RouteConfigContextModel>>();
   constructor(
     readonly project: ProjectBootFrame,
-    readonly routeConfigs: readonly RouteConfigModel[],
+    readonly routes: RouteConfigConvergenceProjectResult,
     readonly routeConfigContexts: readonly RouteConfigContextModel[],
     readonly routeRecognizers: readonly RouteRecognizerModel[],
     readonly routerOptions: RouterOptionsMaterializationProjectResult,
@@ -138,7 +138,7 @@ export class RouteConfigContextMaterializationProjectResult {
   }
 
   readRouteConfigs(): readonly RouteConfigModel[] {
-    return this.routeConfigs;
+    return this.routes.readRouteConfigs();
   }
 
   readRouteConfigContexts(): readonly RouteConfigContextModel[] {
@@ -172,7 +172,7 @@ export class RouteConfigContextMaterializationProjectPass {
     ));
     return new RouteConfigContextMaterializationProjectResult(
       project,
-      graph.routeConfigs,
+      routes,
       emissions.map((emission) => emission.context),
       emissions.flatMap((emission) => emission.recognizer == null ? [] : [emission.recognizer]),
       routerOptions,

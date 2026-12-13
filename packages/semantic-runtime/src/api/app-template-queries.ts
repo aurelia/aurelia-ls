@@ -273,6 +273,7 @@ export class SemanticAppTemplateQueries {
       query.cursor,
       query.detail ?? SemanticRuntimeDetail.Compact,
       query.diagnosticProjection,
+      query.routerComparison,
     );
   }
 

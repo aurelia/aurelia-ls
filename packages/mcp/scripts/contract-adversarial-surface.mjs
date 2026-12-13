@@ -72,6 +72,7 @@ try {
   await verifyBindingUncertaintyExplanation();
   await verifyAttributeInterpretationExplanation();
   await verifyWorkspaceOverviewContinuations();
+  await verifyRoutedContinuationReplay();
   await verifyAnalysisDepthEnvelope();
   await verifyProfileDrivenRetention();
   await verifySourceFilePathUnsupportedPreflight();
@@ -767,6 +768,100 @@ async function verifyWorkspaceOverviewContinuations() {
   expect(Array.isArray(answer?.continuations), 'Workspace overview should expose structured continuations.');
   expect(answer.continuations.some((row) => row.targetQueryKind === 'app-overview'), 'Workspace overview continuations should include app-overview.');
   expect(answer.continuations.some((row) => row.targetQueryKind === 'app-diagnostic-summary'), 'Workspace overview continuations should include diagnostic summary.');
+}
+
+async function verifyRoutedContinuationReplay() {
+  const workspaceRoot = path.join(repoRoot, 'packages/semantic-runtime/fixtures/pressure/app-pattern-routed-state-backed-form');
+  const callAnswer = async (name, args) => {
+    const response = await callTool(name, { workspaceRoot, ...args });
+    const answer = response.result?.structuredContent?.value;
+    expect(answer?.result === 'answered', `${name} must answer over stdio: ${resultText(response)}`);
+    return answer;
+  };
+  const next = answer => answer.continuations?.find(row => row.kind === 'next-page')?.targetQuery;
+  const replay = async (target, check) => {
+    expect(target != null && !('inquiryProfile' in target), 'A public target must omit runtime-only policy.');
+    const { kind: queryKind, ...selectors } = target;
+    const single = await callAnswer('aurelia_app_query', { queryKind, ...selectors });
+    const batch = await callAnswer('aurelia_app_query_batch', { queries: [target] });
+    for (const answer of [single, batch.value.rows[0].answer]) {
+      expect(answer.result === 'answered', `Child ${queryKind} must also answer: ${answer.summary}`);
+      check(answer);
+    }
+  };
+
+  const routes = { queryKind: 'routes', page: { size: 1 } };
+  const first = await callAnswer('aurelia_app_query', routes);
+  expect(first.value.rows[0]?.id === 'form', 'The first cold route should be form.');
+  const checkSecondRoute = answer => {
+    expect(answer.page.cursor === first.page.nextCursor && answer.value.rows[0]?.id === 'summary'
+      && answer.value.rows[0]?.source?.path === 'src/app.ts', 'The emitted page must reach the second route declaration.');
+  };
+  await replay(next(first), checkSecondRoute);
+  const overview = await callAnswer('aurelia_router_overview', { rowPageSize: 1 });
+  await replay(next(overview.value.routes), checkSecondRoute);
+  const nested = await callAnswer('aurelia_app_query_batch', {
+    queries: [{ kind: 'router-overview', rowPageSize: 1 }],
+  });
+  await replay(next(nested.value.rows[0].answer.value.routes), checkSecondRoute);
+
+  for (const appRetention of ['retain-app', 'dispose-app']) {
+    const sourceBatch = await callAnswer('aurelia_app_query_batch', { appRetention, queries: [
+      { kind: 'routes', page: { size: 0 } },
+      { kind: 'source-files', page: { size: 0 } },
+    ] });
+    const files = sourceBatch.value.rows[1].answer;
+    await replay(next(files), answer => {
+      expect(answer.page.cursor === files.page.nextCursor && answer.value.rows.some(row => row.path === 'src/app.ts'),
+        'A project-frame child retains a project-frame cursor, independently of app disposal.');
+    });
+  }
+
+  const mixedBreadth = await callAnswer('aurelia_app_query_batch', { queries: [
+    { kind: 'runtime-watchers' },
+    { kind: 'template-compilations', page: { size: 0 } },
+  ] });
+  const sample = mixedBreadth.value.rows[1].answer;
+  const target = next(sample);
+  expect(target?.templateAnalysisBreadth === 'app-aggregate', 'A mixed-batch page must carry its wider application graph.');
+  await replay(target, answer => {
+    expect(answer.templateAnalysisBreadth === 'app-aggregate' && answer.value.rows.length > 0
+      && answer.page.cursor === sample.page.nextCursor, 'A child replay must reopen the issuing graph, not resource-local.');
+  });
+
+  const released = await callAnswer('aurelia_app_query', { ...routes, appRetention: 'dispose-app' });
+  expect(released.page.nextCursor == null && !released.page.exhausted && next(released) == null
+    && released.summary.includes('retain-app'), 'Disposal must not advertise a dead route cursor.');
+  const zero = await callAnswer('aurelia_diagnostic_overview', { page: { size: 0 } });
+  expect(zero.value.totalDiagnosticRows === 1 && zero.value.rows.length === 0
+    && zero.value.displayText.includes('covering 0 of 1') && zero.value.displayText.includes('warning=1')
+    && !zero.value.displayText.includes('Clusters: .'), 'Empty samples must still report the full warning total.');
+  const site = 'src/components/state-backed-form.html@25..36';
+  await replay(next(zero), answer => {
+    expect(answer.value.rows[0]?.sampleSources?.[0]?.label === site, 'The summary target must recover the cited warning.');
+  });
+  for (const appRetention of ['dispose-app', 'retain-app']) {
+    const diagnostics = await callAnswer('aurelia_app_diagnostics', { appRetention });
+    const issue = diagnostics.continuations.find(row => row.targetQueryKind === 'observation-issues');
+    expect(issue?.evidence.sourceFacts.some(fact => fact.source.label === site), 'The continuation should identify the warning source.');
+    await replay(issue.targetQuery, answer => {
+      expect(answer.analysisDepth === 'binding-observation' && answer.value.rows.some(row =>
+        row.issueKind === 'non-trackable-template-method-call' && row.source?.label === site
+      ), 'A fresh or retained observation query must find the warning, not just validate.');
+    });
+  }
+  const mixed = await callTool('aurelia_app_query_batch', {
+    workspaceRoot, queries: [{ kind: 'routes' }, { kind: 'routes', sourceFile: { filePath: 'src/app.html' } }],
+  });
+  expect(resultText(mixed).includes('#2 routes result=unsupported'), 'Batch text must report unsupported children.');
+  for (const [tool, args] of [
+    ['aurelia_app_query', { ...routes, inquiryProfile: 'mcp-orientation' }],
+    ['aurelia_app_query_batch', { queries: [{ kind: 'routes', inquiryProfile: 'mcp-orientation' }] }],
+  ]) {
+    const rejected = await callTool(tool, { workspaceRoot, ...args });
+    expect(rejected.result?.isError === true && resultText(rejected).includes('inquiryProfile'),
+      `${tool} must still reject internal fields on input.`);
+  }
 }
 
 async function verifyAnalysisDepthEnvelope() {

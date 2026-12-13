@@ -13,6 +13,7 @@ import {
   EvaluationValueKind,
   type EvaluationValue,
 } from '../evaluation/values.js';
+import { propertyValueExpression } from '../evaluation/enumerable-own-properties.js';
 import { EvaluationValueEvidence } from '../evaluation/value-pressure.js';
 import {
   readStaticValueProperty,
@@ -29,7 +30,6 @@ import {
 } from '../evaluation/invocation.js';
 import {
   hasStaticModifier,
-  readObjectPropertyExpression,
   readPropertyName,
   readReferenceName,
   unwrapExpression,
@@ -91,7 +91,7 @@ import {
 } from './model.js';
 import { RouterProductDetails } from './product-details.js';
 import { routerIdentityProductRecords } from './router-product-records.js';
-import { routerIssueProductRecords } from './router-issue-publication.js';
+import { routerIssueProductRecords, type RouterIssuePublicationInput } from './router-issue-publication.js';
 
 const ROUTER_MODULES = new Set([
   '@aurelia/router',
@@ -238,6 +238,8 @@ interface RouteObjectPropertyExpressions {
 }
 
 interface RouteConfigValidationIssueObservation {
+  /** String fallback resolution has route-id and path lanes before the custom element lane. */
+  readonly deferForRouteMatching?: boolean;
   readonly phase: RouterIssuePhase;
   readonly issueKind:
     | RouterIssueKind.InvalidRouteConfig
@@ -339,6 +341,7 @@ export class RouteConfigRecognitionSourceResult {
     readonly moduleKey: string,
     readonly contributions: readonly RouteConfigContributionModel[],
     readonly issues: readonly RouterIssueModel[] = [],
+    readonly unresolvedStringFallbacks: readonly RouterIssuePublicationInput[] = [],
   ) {}
 }
 
@@ -397,17 +400,21 @@ export class RouteConfigRecognitionProjectPass {
       new StaticSourceLiteralExpressionReader(),
     );
     const observations = recognizeRouteConfigs(context);
-    const emittedSubtrees = new RouteConfigKernelEmitter(publication).emit(context, observations);
+    const emitter = new RouteConfigKernelEmitter(publication);
+    const emittedSubtrees = emitter.emit(context, observations);
     return new RouteConfigRecognitionSourceResult(
       source.admission,
       source.moduleKey,
       emittedSubtrees.flatMap((subtree) => subtree.subtreeContributions),
       emittedSubtrees.flatMap((subtree) => subtree.issues),
+      emitter.unresolvedStringFallbacks,
     );
   }
 }
 
 class RouteConfigKernelEmitter {
+  readonly unresolvedStringFallbacks: RouterIssuePublicationInput[] = [];
+
   constructor(
     readonly publication: KernelPublicationContext,
   ) {}
@@ -554,18 +561,21 @@ class RouteConfigKernelEmitter {
         sourceAddressHandle,
         [],
       );
-      models.push(model);
-      records.push(
-        ...issueSource.records,
-        ...routerIssueProductRecords(this.publication, {
-          local: issueLocal,
-          issue: model,
-          ownerHandle: contribution.identityHandle,
-          sourceAddressHandle,
-          localName: observed.property ?? contribution.id ?? contribution.paths[0] ?? observed.issueKind,
-          evidenceSummary: observed.message,
-        }),
-      );
+      const input = {
+        local: issueLocal,
+        issue: model,
+        ownerHandle: contribution.identityHandle,
+        sourceAddressHandle,
+        localName: observed.property ?? contribution.id ?? contribution.paths[0] ?? observed.issueKind,
+        evidenceSummary: observed.message,
+      };
+      records.push(...issueSource.records);
+      if (observed.deferForRouteMatching) {
+        this.unresolvedStringFallbacks.push(input);
+      } else {
+        models.push(model);
+        records.push(...routerIssueProductRecords(this.publication, input));
+      }
     }
     return new RouteConfigValidationIssueEmission(records, models);
   }
@@ -1016,16 +1026,16 @@ function routeConfigFromPathExpression(
   sourceNode: ts.Node,
 ): RouteConfigObservation {
   const paths = readStringArrayValue(context, expression) ?? [];
-  const pathSourceNode = paths.length === 0 ? null : expression;
   return {
     routeKind,
     originKind,
     valueKind: RouteConfigValueKind.PathExpression,
     executionKind: executionKindForOrigin(originKind),
     executionOrder: null,
-    id: paths[0] ?? null,
+    // Convergence derives implicit ids after combining the component and the mount.
+    id: null,
     paths,
-    pathSourceNode,
+    pathSourceNode: expression,
     title: null,
     component: fallbackComponent,
     redirectTo: null,
@@ -1038,8 +1048,7 @@ function routeConfigFromPathExpression(
     nav: null,
     sourceNode,
     fieldSourceNodes: routeConfigFieldSourceNodes([
-      ['id', pathSourceNode],
-      ['path', pathSourceNode],
+      ['path', expression],
       fallbackComponent == null ? null : ['component', fallbackComponent.sourceNode],
     ]),
     validationIssues: [],
@@ -1099,7 +1108,6 @@ function readRouteObjectConfig(
   const redirectTo = readStringValueOrNull(context, expressions.redirectTo);
   const childRoutes = readRouteObjectChildRoutes(context, object, propertyPath(parentPath, 'routes'), component);
   const objectId = readStringValueOrNull(context, expressions.id);
-  const id = objectId ?? path.paths[0] ?? null;
 
   const validationIssues = [
     ...routeObjectValidationIssues(context, object, routeKind, expressions, parentPath),
@@ -1107,10 +1115,11 @@ function readRouteObjectConfig(
     ...invalidLazyImportIssues(propertyPath(parentPath, 'component'), component),
     ...invalidLazyImportIssues(propertyPath(parentPath, 'fallback'), fallback),
     ...unresolvedStringRouteableIssues(propertyPath(parentPath, 'component'), component),
-    ...unresolvedStringRouteableIssues(propertyPath(parentPath, 'fallback'), fallback),
+    ...unresolvedStringRouteableIssues(propertyPath(parentPath, 'fallback'), fallback)
+      .map((issue) => ({ ...issue, deferForRouteMatching: true })),
   ];
   return {
-    id,
+    id: objectId,
     paths: path.paths,
     pathSourceNode: path.pathSourceNode,
     title: readStringValueOrNull(context, expressions.title),
@@ -1129,22 +1138,31 @@ function readRouteObjectConfig(
   };
 }
 
+// The value of { id } is the identifier itself. Read its invocation-local evidence
+// just as for { id: expression }; never substitute a coincidentally equal path.
+function routePropertyExpression(object: ts.ObjectLiteralExpression, name: string): ts.Expression | null {
+  const property = object.properties.findLast(entry =>
+    (ts.isPropertyAssignment(entry) || ts.isShorthandPropertyAssignment(entry)) && readPropertyName(entry.name) === name
+  );
+  return propertyValueExpression(property ?? null);
+}
+
 function readRouteObjectPropertyExpressions(
   object: ts.ObjectLiteralExpression,
 ): RouteObjectPropertyExpressions {
   return {
-    id: readObjectPropertyExpression(object, 'id'),
-    path: readObjectPropertyExpression(object, 'path'),
-    title: readObjectPropertyExpression(object, 'title'),
-    component: readObjectPropertyExpression(object, 'component'),
-    redirectTo: readObjectPropertyExpression(object, 'redirectTo'),
-    caseSensitive: readObjectPropertyExpression(object, 'caseSensitive'),
-    transitionPlan: readObjectPropertyExpression(object, 'transitionPlan'),
-    viewport: readObjectPropertyExpression(object, 'viewport'),
-    data: readObjectPropertyExpression(object, 'data'),
-    routes: readObjectPropertyExpression(object, 'routes'),
-    fallback: readObjectPropertyExpression(object, 'fallback'),
-    nav: readObjectPropertyExpression(object, 'nav'),
+    id: routePropertyExpression(object, 'id'),
+    path: routePropertyExpression(object, 'path'),
+    title: routePropertyExpression(object, 'title'),
+    component: routePropertyExpression(object, 'component'),
+    redirectTo: routePropertyExpression(object, 'redirectTo'),
+    caseSensitive: routePropertyExpression(object, 'caseSensitive'),
+    transitionPlan: routePropertyExpression(object, 'transitionPlan'),
+    viewport: routePropertyExpression(object, 'viewport'),
+    data: routePropertyExpression(object, 'data'),
+    routes: routePropertyExpression(object, 'routes'),
+    fallback: routePropertyExpression(object, 'fallback'),
+    nav: routePropertyExpression(object, 'nav'),
   };
 }
 
@@ -1525,7 +1543,7 @@ function routeObjectConfigFieldSourceNodes(
   childRoutes: readonly RouteConfigObservation[],
 ): RouteConfigFieldSourceNodes {
   return routeConfigFieldSourceNodes([
-    ['id', expressions.id ?? path.pathSourceNode],
+    ['id', expressions.id],
     ['path', path.pathSourceNode],
     ['title', expressions.title],
     component == null ? null : ['component', expressions.component ?? component.sourceNode],
@@ -1544,11 +1562,11 @@ function readRouteObjectPaths(
   context: RouteConfigRecognitionContext,
   object: ts.ObjectLiteralExpression,
 ): RouteObjectPathRead {
-  const pathExpression = readObjectPropertyExpression(object, 'path');
+  const pathExpression = routePropertyExpression(object, 'path');
   const objectPaths = pathExpression == null ? null : readStringArrayValue(context, pathExpression);
   return {
     paths: objectPaths ?? [],
-    pathSourceNode: objectPaths == null ? null : pathExpression,
+    pathSourceNode: pathExpression,
   };
 }
 
@@ -1558,7 +1576,7 @@ function readRouteObjectComponent(
   fallbackComponent: RouteableComponentObservation | null,
   routeContextComponent: RouteableComponentObservation | null,
 ): RouteableComponentObservation | null {
-  const componentExpression = readObjectPropertyExpression(object, 'component');
+  const componentExpression = routePropertyExpression(object, 'component');
   return componentExpression == null
     ? fallbackComponent
     : routeableComponentForExpression(context, componentExpression, routeContextComponent);
@@ -1570,7 +1588,7 @@ function readRouteObjectChildRoutes(
   parentPath: string,
   routeContextComponent: RouteableComponentObservation | null,
 ): readonly RouteConfigObservation[] {
-  return readChildRouteObservations(context, readObjectPropertyExpression(object, 'routes'), parentPath, routeContextComponent);
+  return readChildRouteObservations(context, routePropertyExpression(object, 'routes'), parentPath, routeContextComponent);
 }
 
 function readRouteObjectFallback(
@@ -1578,7 +1596,7 @@ function readRouteObjectFallback(
   object: ts.ObjectLiteralExpression,
   routeContextComponent: RouteableComponentObservation | null,
 ): RouteableComponentObservation | null {
-  return routeableComponentForExpression(context, readObjectPropertyExpression(object, 'fallback'), routeContextComponent);
+  return routeableComponentForExpression(context, routePropertyExpression(object, 'fallback'), routeContextComponent);
 }
 
 function routeObjectKind(
@@ -1604,7 +1622,7 @@ function routeConfigFromTypeDefaults(
     valueKind: RouteConfigValueKind.ClassStaticDefaults,
     executionKind: RouteConfigExecutionKind.Declarative,
     executionOrder: null,
-    id: typeDefaults.id ?? paths[0] ?? null,
+    id: typeDefaults.id,
     paths,
     pathSourceNode: typeDefaults.pathSourceNode,
     title: typeDefaults.title,
@@ -1696,7 +1714,7 @@ function readChildRouteElementObservation(
   }
   const expression = unwrapExpression(element);
   if (ts.isObjectLiteralExpression(expression)) {
-    const redirectTo = readStringValueOrNull(context, readObjectPropertyExpression(expression, 'redirectTo'));
+    const redirectTo = readStringValueOrNull(context, routePropertyExpression(expression, 'redirectTo'));
     return routeConfigFromObject(
       context,
       expression,
@@ -2487,6 +2505,9 @@ function routeConfigFieldState(
       : RouteConfigFieldStateKind.Absent;
   }
   const value = context.expressionReader.evaluateExpression(sourceNode).value;
+  if (field === 'path' && value?.kind === EvaluationValueKind.Array && readStaticStringArrayValue(value) == null) {
+    return RouteConfigFieldStateKind.Open;
+  }
   switch (value?.kind) {
     case EvaluationValueKind.Function:
     case EvaluationValueKind.Class:

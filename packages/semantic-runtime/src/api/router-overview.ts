@@ -77,7 +77,7 @@ export function readSemanticRouterOverview(
     SemanticRuntimeAnswerResult.Answered,
     [
       'Read router overview:',
-      `${value.counts.routes} route config(s),`,
+      `${value.counts.routes} grouped route config source row(s),`,
       `${value.counts.routeContextParameterReads} route-context parameter read(s),`,
       `${value.counts.routerViewports} router viewport(s),`,
       `${value.counts.viewportAgents} viewport agent(s),`,
@@ -110,7 +110,7 @@ function semanticRouterOverviewDisplayText(
   rowPageSize: number,
 ): string {
   const lines = [
-    `Router: ${counts.routes} route config(s), ${counts.routeContexts} route context(s), ${counts.routeContextParameterReads} route-context parameter read(s), ${counts.recognizedRoutes} recognized route row(s), ${counts.typedNavigationInstructions} typed navigation instruction(s).`,
+    `Router: ${counts.routes} grouped route config source row(s), ${counts.routeContexts} route context(s), ${counts.routeContextParameterReads} route-context parameter read(s), ${counts.recognizedRoutes} recognized route row(s), ${counts.typedNavigationInstructions} typed navigation instruction(s).`,
     `Static realization: ${counts.routerViewports} potential viewport(s), ${counts.viewportAgents} viewport-agent candidate(s), ${counts.componentAgents} planned component agent(s), ${counts.routeTrees} potential/planned route tree(s), ${counts.routeNodes} potential/planned route node(s).`,
   ];
   if (counts.routerIssues === 0) {

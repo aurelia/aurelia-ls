@@ -18,6 +18,8 @@ import {
   type RuntimeBindingDataFlow,
   type RuntimeBindingValueChannel,
 } from '../observation/runtime-binding-observation.js';
+import { HydrateAttributeInstruction } from '../template/instruction-ir.js';
+import { RouterResourceInstructionKind, selectedRouterAttribute } from '../router/resource-selection.js';
 import { camelCaseAttributeName } from '../template/attribute-mapper.js';
 import { readTemplateExpressionParse } from '../template/expression-parse-product.js';
 import {
@@ -52,6 +54,7 @@ import {
   resourceLocalBindingTargetAccesses,
   resourceLocalBindingTargetOperations,
   resourceLocalBindingValueChannels,
+  resourceLocalTemplateInstructions,
 } from '../template/runtime-resource-ownership.js';
 import { describeAddress } from './source-reference.js';
 
@@ -147,6 +150,11 @@ export function readControlUseInventoryRows(
           handles,
         }),
         ...staticRouterLoadNavigationRows({
+          selectedLoads: new Set(resourceLocalTemplateInstructions(resource).flatMap(instruction =>
+            instruction instanceof HydrateAttributeInstruction
+            && selectedRouterAttribute(store, instruction.resource) === RouterResourceInstructionKind.Load
+            && instruction.attribute.productHandle != null ? [instruction.attribute.productHandle] : []
+          )),
           definitionName: resource.compilation.definition.name,
           store,
           rootNodes: resource.compilation.html.document.rootNodes,
@@ -272,6 +280,7 @@ function nativeButtonActionRow(input: ControlUseInventoryRowInputWithoutDescript
 }
 
 interface StaticRouterLoadNavigationRowsInput {
+  readonly selectedLoads: ReadonlySet<ProductHandle>;
   readonly definitionName: string;
   readonly store: KernelStore;
   readonly rootNodes: readonly HtmlNodeReference[];
@@ -287,7 +296,9 @@ function staticRouterLoadNavigationRows(
         return [];
       }
       const attributes = readElementAttributes(input.store, element);
-      const routeInstruction = staticAttributeValue(attributes, 'load');
+      const routeInstruction = staticAttributeValue(attributes.filter(attribute =>
+        input.selectedLoads.has(attribute.productHandle)
+      ), 'load');
       if (routeInstruction == null) {
         return [];
       }

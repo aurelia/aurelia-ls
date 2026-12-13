@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -59,6 +60,7 @@ await verifyDiagnosticRelatedQueryContinuations();
 verifyMixedRelatedDiagnosticRepairBlockers();
 await verifyAppDiagnosticRelatedFamilyCoverage();
 await verifyTemplateAndRouterContinuations();
+await verifyRoutedContinuationOwnership();
 await verifyTemplateRepairPrecisionContinuations();
 await verifyFamilySpecificContinuationCanaries();
 await verifyContinuationTargetQueriesEnterClaimGraph();
@@ -913,6 +915,76 @@ async function verifyTemplateAndRouterContinuations() {
     SemanticAppQueryKind.ResourceVisibility,
     SemanticAppQueryKind.TemplateCompilations,
   ]);
+}
+
+async function verifyRoutedContinuationOwnership() {
+  const workspaceRoot = path.join(packageRoot, 'fixtures/pressure/app-pattern-routed-state-backed-form');
+  const pageTarget = answer => answer.continuations?.find(row => row.kind === 'next-page')?.targetQuery;
+  for (const nestedFirst of [true, false]) {
+    const runtime = await createSemanticRuntime({ workspaceRoot });
+    const app = await runtime.openApp({ analysisDepth: 'binding-observation' });
+    for (const inquiryProfile of ['mcp-orientation', 'exploration']) {
+      for (const size of [1, 0]) {
+        const routes = { kind: 'routes', page: { size }, inquiryProfile };
+        const overview = { kind: 'router-overview', rowPageSize: size, inquiryProfile };
+        const first = nestedFirst ? app.ask(overview).value.routes : app.ask(routes);
+        const second = nestedFirst ? app.ask(routes) : app.ask(overview).value.routes;
+        const target = pageTarget(first);
+        assert.ok(target?.page?.cursor);
+        assert.equal(target.inquiryProfile, undefined, 'Consumer policy is not a next-page selector.');
+        assert.deepEqual(pageTarget(second), target);
+        assert.deepEqual(second.value.rows, first.value.rows);
+        const direct = app.ask(target);
+        assert.equal(direct.value.rows[0]?.id, size === 0 ? 'form' : 'summary');
+        const batch = await runtime.answerAppQueries({
+          inquiryProfile, appRetention: 'retain-app', queries: [routes, overview, target],
+        });
+        const [routeRow, overviewRow, replayRow] = batch.value.rows;
+        assert.deepEqual(pageTarget(routeRow.answer), target);
+        assert.deepEqual(pageTarget(overviewRow.answer.value.routes), target);
+        assert.deepEqual(replayRow.answer.value.rows, direct.value.rows);
+      }
+    }
+    runtime.clearAnalysisCache();
+  }
+
+  const runtime = await createSemanticRuntime({ workspaceRoot });
+  const routes = { kind: 'routes', page: { size: 1 }, inquiryProfile: 'mcp-orientation' };
+  const detached = await runtime.answerAppQuery(routes);
+  assert.equal(pageTarget(detached), undefined);
+  assert.equal(detached.page.nextCursor, null);
+  assert.equal(detached.page.exhausted, false);
+  assert.match(detached.summary, /retain-app/);
+
+  // An old facade claim may have the same valid source receipt as a new
+  // app. It must not donate the cursor of the previous, retired generation.
+  const retained = { appRetention: 'retain-app', inquiryProfile: 'mcp-orientation' };
+  const overview = await runtime.answerAppQuery({ ...retained, kind: 'router-overview', rowPageSize: 1 });
+  const warm = await runtime.answerAppQuery({ ...retained, ...routes });
+  const target = pageTarget(warm);
+  assert.ok(target?.page?.cursor);
+  assert.deepEqual(target, pageTarget(overview.value.routes));
+  assert.equal((await runtime.answerAppQuery({ ...retained, ...target })).value.rows[0].id, 'summary');
+  const released = await runtime.answerAppQueries({
+    appRetention: 'dispose-app', queries: [routes, { kind: 'router-overview', rowPageSize: 1 }],
+  });
+  assert.equal(pageTarget(released.value.rows[0].answer), undefined);
+  assert.equal(pageTarget(released.value.rows[1].answer.value.routes), undefined);
+  assert.equal((await runtime.answerAppQuery({ ...retained, ...target })).page.cursorProblem?.kind, 'stale');
+
+  for (const appRetention of ['dispose-app', 'retain-app']) {
+    const options = { appRetention, inquiryProfile: 'mcp-orientation' };
+    const rows = await runtime.answerAppQuery({ ...options, kind: 'app-diagnostics' });
+    const issue = rows.value.rows.find(row => row.diagnosticKind === 'non-trackable-template-method-call');
+    assert.equal(issue?.source?.label, 'src/components/state-backed-form.html@25..36');
+    const related = rows.continuations.find(row => row.targetQueryKind === 'observation-issues').targetQuery;
+    const followed = await runtime.answerAppQuery({ ...options, ...related });
+    assert.equal(followed.analysisDepth, 'binding-observation');
+    assert.ok(followed.value.rows.some(row =>
+      row.issueKind === issue.diagnosticKind && row.source?.label === issue.source.label
+    ));
+  }
+  runtime.clearAnalysisCache();
 }
 
 async function verifyTemplateRepairPrecisionContinuations() {

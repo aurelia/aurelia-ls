@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { compareRouterLink } from './router-comparison.js';
 
 import {
   answerTemplateCompletion,
@@ -347,6 +348,9 @@ function templateCompletionRouterContext(
   return {
     routeConfigProductHandles: emission.routes.readRouteConfigs().map((routeConfig) => routeConfig.productHandle),
     routeParameterEndpointPlans: emission.routeInstructions.readRouteParameterEndpointPlans(),
+    instructionTrees: emission.routeInstructions.readViewportInstructionTrees(),
+    routeContexts: emission.routeRuntimeTopology.readRouteContexts(),
+    configContexts: emission.routeContexts.readRouteConfigContexts(),
     configurableRoutes: emission.routeRecognizer.readConfigurableRoutes(),
     recognizedRoutes: emission.routeRecognition.readRecognizedRoutes(),
   };
@@ -443,6 +447,7 @@ export function readSemanticTemplateCursorInfo(
   cursor: SemanticRuntimeSourceCursorInput | null | undefined,
   detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}`,
   diagnosticProjection: SemanticDiagnosticProjectionPolicy | `${SemanticDiagnosticProjectionPolicy}` | null | undefined = SemanticDiagnosticProjectionPolicy.TypeProjection,
+  routerComparison?: 'redesign-2595',
 ): SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult> {
   const readContext = readContextForCursor(store, workspaceRootDir, projectRootDir, emission, cursor, new InquiryPageRequest(1, null));
   if ('result' in readContext) {
@@ -457,19 +462,27 @@ export function readSemanticTemplateCursorInfo(
     readContext,
     includeHandles,
     diagnosticProjection,
+    routerComparison,
   );
   const sharedOwnerContexts = readContext.selections.length === 1 ? undefined : readContext.selections.map(selection =>
     selection === readContext.selection
       ? ownerContext(store, selection, read.value)
       : readTemplateCursorOwnerContext(store, emission, readContext.locus.cursor, selection, includeHandles),
   );
+  // A shared template has no privileged "first" router. Preserve each declaration in its
+  // owner context; a local namesake in one app must not hide another app's comparison.
+  const ambiguous = sharedOwnerContexts?.some(owner => owner.selectedRouteTarget != null) === true;
+  const value = sharedOwnerContexts == null ? read.value : {
+    ...read.value, sharedOwnerContexts,
+    ...(ambiguous ? { selectedRouteTarget: null } : {}),
+  };
   return publicAnswer(
     SemanticRuntimeAnswerResult.Answered,
     `Resolved template cursor as ${read.value.siteKind}.`,
-    sharedOwnerContexts == null ? read.value : { ...read.value, sharedOwnerContexts },
+    ambiguous ? { ...value, displayText: semanticTemplateCursorInfoDisplayText(value) } : value,
     {
       selection: SemanticRuntimeAnswerSelection.Exact,
-      coverage: read.missingInputs.length === 0
+      coverage: !ambiguous && read.missingInputs.length === 0 && read.value.routerComparison?.status !== 'unknown'
         ? SemanticRuntimeAnswerCoverage.Complete
         : SemanticRuntimeAnswerCoverage.Open,
     },
@@ -532,6 +545,7 @@ function readTemplateCursorInfoValue(
   readContext: TemplateCompletionReadContext,
   includeHandles: boolean,
   diagnosticProjection: SemanticDiagnosticProjectionPolicy | `${SemanticDiagnosticProjectionPolicy}` | null | undefined,
+  routerComparison?: 'redesign-2595',
 ): {
   readonly value: SemanticTemplateCursorInfoResult;
   readonly missingInputs: readonly string[];
@@ -568,6 +582,11 @@ function readTemplateCursorInfoValue(
     ...templateResourceRegistrationMissingInputs(emission, readContext.selection, cursorContext),
   ])];
   const cursorOffset = readContext.locus.cursor.offset;
+  const comparison = routerComparison == null ? null : readContext.selections.map(selection =>
+    compareRouterLink(store, emission, selection.resource,
+      selection === readContext.selection ? cursorContext : queryForOwnerCursor(store, emission, readContext.locus, selection),
+      readContext.selections.length !== 1, routerComparison)
+  ).find(result => result != null);
   const baseValue = templateCursorInfoResult(
     store,
     readContext.selection,
@@ -592,7 +611,7 @@ function readTemplateCursorInfoValue(
   return {
     missingInputs,
     value: withCursorDiagnosticPresentation(
-      baseValue,
+      comparison == null ? baseValue : { ...baseValue, routerComparison: comparison },
       diagnostics,
       emission.project.projectKey,
       cursorOffset,
@@ -1133,6 +1152,7 @@ function semanticTemplateCursorInfoDisplayText(
   if (value.selectedRouteTarget != null) {
     lines.push(`Selected route target: ${value.selectedRouteTarget.targetKind} ${value.selectedRouteTarget.matchedName}.`);
   }
+  if (value.routerComparison != null) lines.push(value.routerComparison.displayText);
   if (value.selectedExpression != null) {
     lines.push(
       `Selected expression: ${value.selectedExpression.expressionKind}; type=${value.selectedExpression.typeDisplay ?? 'unknown'}; open=${value.selectedExpression.openKind ?? 'none'}.`,
@@ -3835,7 +3855,12 @@ function cursorRouteActiveSource(
   if (site == null) {
     return activeSource;
   }
-  if (cursorContext.selectedRouteTarget?.targetKind === RouterNavigationTargetKind.RouteId) {
+  const target = cursorContext.selectedRouteTarget;
+  const token = target?.authoredSpan;
+  if (target != null && token != null && (token.start !== exactValueSource.start || token.end !== exactValueSource.end)) {
+    return sourceReferenceForParserSpan(exactValueSource.path, token, target.targetKind, exactValueSource);
+  }
+  if (target?.targetKind === RouterNavigationTargetKind.RouteId) {
     return exactValueSource;
   }
   const attribute = readHtmlAttribute(store, cursorContext.htmlAttributeProductHandle);
@@ -3854,7 +3879,7 @@ function cursorRouteActiveSource(
   ) {
     return activeSource;
   }
-  const pathSpan = templateRouteExpressionPathSpanForCursor(
+  const pathSpan = token ?? templateRouteExpressionPathSpanForCursor(
     store,
     site,
     locus.cursor.offset,

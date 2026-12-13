@@ -56,7 +56,7 @@ import type { DocumentUri, WorkspaceDocumentUris } from "../utils/document-uri.j
 import { languageIdForSource } from "../utils/document-kind.js";
 import { stableDigest } from "../utils/stable-digest.js";
 import { loadExtensionHostTestSemanticWorkspaceDescriptor } from "./extension-host-test-topology.js";
-import type { AureliaSupportSemanticSessionSnapshot } from "../protocol.js";
+import type { AureliaSupportSemanticSessionSnapshot, RouterComparison } from "../protocol.js";
 import { SourceDocument } from "./source-document.js";
 
 export interface SemanticRuntimeLspOpenDocumentMetadata {
@@ -120,7 +120,7 @@ export interface SemanticRuntimeLspOperation {
   projectConfigurationDiagnostics(uri: DocumentUri): Promise<SemanticRuntimeAnswer<SemanticProjectConfigurationDiagnosticsResult>>;
   templateCompletions(uri: DocumentUri, position: Position): Promise<SemanticRuntimeAnswer<SemanticTemplateCompletionResult>>;
   appDiagnostics(document: TextDocument): Promise<SemanticRuntimeAnswer<SemanticAppDiagnosticsResult>>;
-  templateCursorInfo(uri: DocumentUri, position: Position): Promise<SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>>;
+  templateCursorInfo(uri: DocumentUri, position: Position, routerComparison?: RouterComparison): Promise<SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>>;
   templateReferences(uri: DocumentUri, position: Position, includeDeclaration: boolean): Promise<SemanticRuntimeAnswer<SemanticTemplateReferencesResult>>;
   templateRename(uri: DocumentUri, position: Position, newName?: string | null): Promise<SemanticRuntimeAnswer<SemanticTemplateRenameResult>>;
   templateRenameFromTypeScript(uri: DocumentUri, position: Position, newName?: string | null): Promise<SemanticRuntimeAnswer<SemanticTemplateRenameResult>>;
@@ -956,7 +956,7 @@ export class SemanticRuntimeLspSession {
       projectConfigurationDiagnostics: (uri) => this.projectConfigurationDiagnostics(uri, token),
       templateCompletions: (uri, position) => this.templateCompletions(uri, position, token),
       appDiagnostics: (document) => this.appDiagnostics(document, token),
-      templateCursorInfo: (uri, position) => this.templateCursorInfo(uri, position, token),
+      templateCursorInfo: (uri, position, routerComparison) => this.templateCursorInfo(uri, position, token, routerComparison),
       templateReferences: (uri, position, includeDeclaration) =>
         this.templateReferences(uri, position, includeDeclaration, token),
       templateRename: (uri, position, newName) => this.templateRename(uri, position, token, newName),
@@ -1199,11 +1199,13 @@ export class SemanticRuntimeLspSession {
     uri: DocumentUri,
     position: Position,
     token: SemanticRuntimeLspRequestToken,
+    routerComparison?: RouterComparison,
   ): Promise<SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>> {
     const runtime = this.runtimeForOperation(token);
     const cursorInput = this.operationSourceCursor(uri, position, token);
     const answer = await runtime.answerAppQuery({
       kind: SemanticAppQueryKind.TemplateCursorInfo,
+      ...(routerComparison == null ? {} : { routerComparison }),
       sourceFilePath: cursorInput.filePath,
       cursor: cursorInput,
       inquiryProfile: "lsp-cursor",

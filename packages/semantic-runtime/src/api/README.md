@@ -985,6 +985,14 @@ An `unknown` repeat source is different: the TypeChecker can represent the slot 
 should report an explicit weak owner with `expression-member-owner-type:no-members` rather than
 `expression-member-owner-type:missing-slot-type`. That keeps the public API aligned with overlay TS18046 rows while
 preserving `missing-slot-type` for genuinely unmaterialized scope slots.
+For one router link, `TemplateCursorInfo` accepts `routerComparison: "redesign-2595"`. This is a query
+selector, not an app setting: the ordinary and preview calls share the same installed project, generation
+and captured inputs but not the same response identity. The optional detached `routerComparison` result
+is grounded in the selected built-in, resolved RC.2 importer, authored binding segment, planned root
+placement, and route graph. It evaluates a bounded proposed rule change, not a candidate typecheck.
+Check its status and source before using it. Dynamic or compound inputs, uncertain placements and
+unsupported versions are not certified. Requery after edits, including edits outside the template.
+
 When `TemplateCursorInfo` is requested with `diagnosticProjection: "type-projection"`, the cursor answer also consults
 the same template overlay diagnostic lane used by template diagnostics and keeps only overlay TypeScript diagnostics
 whose mapped authored span contains the active cursor. Missing-member overlay rows stay suppressed when the semantic

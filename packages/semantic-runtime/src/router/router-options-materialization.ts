@@ -53,6 +53,8 @@ import {
   type RouterOptionsValueField,
 } from './model.js';
 import { RouterFrameworkErrorCode } from './framework-error-code.js';
+import type { TypeSystemProject } from '../type-system/project.js';
+import { installedRouterVersion, linkOptionKeys } from './router-package.js';
 import { routerIssueProductRecords } from './router-issue-publication.js';
 import { RouterProductDetails } from './product-details.js';
 import { routerProductRecords } from './router-product-records.js';
@@ -63,6 +65,8 @@ interface RouterOptionsEmission {
 }
 
 interface RouterOptionsSeed {
+  readonly installedRouterVersion: string | null;
+  readonly linkOptionKeys: readonly RouterOptionsValueField[] | null;
   readonly appRoot: AppRoot;
   readonly operation: ContainerRegistrationOperation;
   readonly contributions: readonly ConfigurationOptionContribution[];
@@ -159,9 +163,10 @@ export class RouterOptionsMaterializationProjectPass {
     project: ProjectBootFrame,
     configuration: ConfigurationRecognitionProjectResult,
     diWorld: DiWorldConstructionEmission,
+    typeSystem: TypeSystemProject,
   ): RouterOptionsMaterializationProjectResult {
     const kernel = configuration.readConfiguration();
-    const seedSet = routerOptionsSeeds(publication, kernel, diWorld);
+    const seedSet = routerOptionsSeeds(typeSystem, kernel, diWorld);
     const emissions = seedSet.seeds.map((seed, index) =>
       this.materializeRouterOptions(publication, project, seed, index)
     );
@@ -306,6 +311,8 @@ function routerOptionsModel(
     routerOptionsFieldStates(draft),
     sourceAddressHandle,
     routerOptionsFieldProvenance(store, seed, draft),
+    seed.installedRouterVersion,
+    seed.linkOptionKeys != null && seed.linkOptionKeys.every(field => draft.winningContributions.has(field)),
   );
 }
 
@@ -335,7 +342,7 @@ function routerOptionsRecords(
 }
 
 function routerOptionsSeeds(
-  store: KernelStoreReadView,
+  typeSystem: TypeSystemProject,
   configuration: ConfigurationKernelEmission,
   diWorld: DiWorldConstructionEmission,
 ): RouterOptionsSeedSet {
@@ -378,8 +385,11 @@ function routerOptionsSeeds(
     const configurationValueSourceAddressHandle = configurationValueSourceAddressHandleForAdmission(
       use.operation.admission,
     );
+    const source = configuration.evaluationBindings.runtimeValueSourceNodeForProduct(use.operation.admission.productHandle);
     seeds.push({
       ...use,
+      installedRouterVersion: installedRouterVersion(typeSystem, source),
+      linkOptionKeys: linkOptionKeys(source),
       contributions: configurationOptionContributionsForAdmission(configuration, use.operation.admission)
         .filter((contribution) =>
           contribution.configurationKind === FrameworkRegistrationKind.RouterConfiguration

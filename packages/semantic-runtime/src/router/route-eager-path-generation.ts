@@ -137,7 +137,7 @@ export class RouteEagerPathGenerationIndex {
     }
     const errors = [...selection.errors];
     let result: PathGenerationCandidateResult | null = null;
-    let maxScore = 0;
+    let initialScore = 0;
     for (const candidate of selection.candidates) {
       const generated = this.generateForEndpoint(
         candidate,
@@ -154,9 +154,12 @@ export class RouteEagerPathGenerationIndex {
       if (generated.kind === 'failed') {
         continue;
       }
-      if (result == null || generated.consumed.size > maxScore) {
+      // RC.2 compares subsequent aliases to the first successful score, not a running maximum.
+      if (result == null) {
         result = generated;
-        maxScore = generated.consumed.size;
+        initialScore = generated.consumed.size;
+      } else if (generated.consumed.size > initialScore) {
+        result = generated;
       }
     }
 

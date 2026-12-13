@@ -79,6 +79,7 @@ import {
   ViewportInstructionTreeModel,
   type RouteConfigContextModel,
   type RouteContextModel,
+  type RouterLinkSlot,
 } from './model.js';
 import type { ArrayLiteralExpression, ExpressionAstNode, ObjectLiteralExpression } from '../expression/ast.js';
 import { ResourceDefinitionIndex } from '../resources/resource-definition-index.js';
@@ -108,11 +109,7 @@ import { routeRuntimeContextsByComponentDefinition } from './route-topology-inde
 import { routerIssueProductRecords } from './router-issue-publication.js';
 import { routerOpenSeamRecords, routerProductRecords } from './router-product-records.js';
 import type { RouterOptionsMaterializationProjectResult } from './router-options-materialization.js';
-
-export const enum RouterResourceInstructionKind {
-  Load = 'load',
-  Href = 'href',
-}
+import { RouterResourceInstructionKind, selectedRouterAttribute } from './resource-selection.js';
 
 const enum RouterLoadBindableName {
   /** Load custom attribute route/component bindable consumed before ViewportInstructionTree creation. */
@@ -129,6 +126,7 @@ const enum RouterHrefBindableName {
 }
 
 interface RouterResourceInstructionSite {
+  readonly authoredSlot: RouterLinkSlot;
   readonly kind: RouterResourceInstructionKind;
   readonly routeContext: RouteContextModel | null;
   readonly controller: RuntimeControllerFrame;
@@ -144,6 +142,7 @@ interface ClosedRouteExpressionInstruction {
   readonly site: RouterResourceInstructionSite;
   readonly value: string;
   readonly hasDynamicParts?: boolean;
+  readonly generated?: ViewportInstructionTreeModel['generated'];
   readonly valueSourceAddressHandle: AddressHandle | null;
   readonly openSeamHandles: readonly OpenSeamHandle[];
 }
@@ -188,7 +187,7 @@ interface RouteInstructionMaterializationState {
   readonly rootRouteContextsByParentContainerIdentity: ReadonlyMap<IdentityHandle, readonly RouteContextModel[]>;
   readonly routeContextsByIdentity: ReadonlyMap<IdentityHandle, RouteContextModel>;
   readonly routeConfigContextsByIdentity: ReadonlyMap<IdentityHandle, RouteConfigContextModel>;
-  readonly routeConfigContextsByRouteConfigIdentity: ReadonlyMap<IdentityHandle, RouteConfigContextModel>;
+  readonly routeConfigContexts: RouteConfigContextMaterializationProjectResult;
   readonly routeParameterEndpointPlans: Map<ProductHandle, MutableRouteParameterEndpointPlan>;
   readonly emissions: RouteInstructionEmission[];
   readonly issues: RouterIssueModel[];
@@ -306,6 +305,9 @@ export class RouteInstructionMaterializationProjectPass {
       : state.routeContextsByDefinition.get(definitionIdentity) ?? null;
     for (const controller of resource.runtimeAnalysis.runtimeRendering.controllers) {
       for (const routeContext of routeContextCandidatesForController(controller, routeContexts, state)) {
+        const owner = routeContext?.routeConfigContext?.identityHandle;
+        if (owner == null || (state.routeConfigContextsByIdentity.get(owner)?.appRoot?.productHandle ?? null)
+          !== (resource.compilation.compilerWorld.world.appRoot?.productHandle ?? null)) continue;
         this.collectControllerInstructionEmission(store, resource, controller, routeContext, routerOptions, state);
       }
     }
@@ -382,12 +384,7 @@ function createRouteInstructionMaterializationState(
     routeConfigContextsByIdentity: new Map(
       routeConfigContexts.readRouteConfigContexts().map((routeConfigContext) => [routeConfigContext.identityHandle, routeConfigContext] as const),
     ),
-    routeConfigContextsByRouteConfigIdentity: new Map(
-      routeConfigContexts.readRouteConfigContexts().flatMap((routeConfigContext) => {
-        const identityHandle = routeConfigContext.config.identityHandle;
-        return identityHandle == null ? [] : [[identityHandle, routeConfigContext] as const];
-      }),
-    ),
+    routeConfigContexts,
     routeParameterEndpointPlans: new Map(),
     emissions: [],
     issues: [],
@@ -501,22 +498,25 @@ function routerResourceInstructionSite(
   if (controller.creationKind !== RuntimeControllerCreationKind.CustomAttribute) {
     return null;
   }
-  const kind = controller.name === RouterResourceInstructionKind.Load
-    ? RouterResourceInstructionKind.Load
-    : controller.name === RouterResourceInstructionKind.Href
-      ? RouterResourceInstructionKind.Href
-      : null;
-  if (kind == null || controller.instructionProductHandle == null) {
+  if (controller.instructionProductHandle == null) {
     return null;
   }
   const instruction = store.readProductDetail(TemplateProductDetails.Instruction, controller.instructionProductHandle);
   if (!(instruction instanceof HydrateAttributeInstruction)) {
     return null;
   }
+  const kind = selectedRouterAttribute(store, instruction.resource);
+  if (kind == null) return null;
+  const authoredSlot = kind === RouterResourceInstructionKind.Href ? 'href'
+    : resource.compilation.bindingCommandLowering.multiBindingSegments.some(segment =>
+      segment.attribute.productHandle === instruction.attribute.productHandle
+      && segment.bindable?.reference.name === RouterLoadBindableName.Route
+    ) ? 'route' : 'primary';
   const instructionScopes = instructionScopeLookup(runtimeAnalysis.scopes.instructionScopes);
   const host = htmlElementForInstruction(store, instruction);
   return {
     kind,
+    authoredSlot,
     routeContext,
     controller,
     instruction,
@@ -809,6 +809,7 @@ function materializeInstructionTree(
     site,
     routerInstructionClosure(closed.openSeamHandles, closed.hasDynamicParts),
     closed.hasDynamicParts === true && closed.openSeamHandles.length === 0,
+    closed.generated ?? null,
   );
   return {
     records: viewportInstructionTreeRecords(
@@ -883,6 +884,9 @@ function materializeEagerInstructionTree(
           kind: 'route-expression',
           site,
           value,
+          generated: closed.instruction.children.length === 0
+            ? { path: result.path, endpoint: result.endpoint, consumed: result.consumed }
+            : null,
           valueSourceAddressHandle: generated.sourceAddressHandle ?? closed.sourceAddressHandle,
           openSeamHandles: closed.openSeamHandles,
         },
@@ -953,9 +957,9 @@ function generatedEagerRouteExpression(
   routeConfigContext: RouteConfigContextModel,
   result: Extract<EagerPathGenerationResult, { readonly kind: 'generated' }>,
 ): GeneratedEagerRouteExpression | null {
-  const childRouteContext = result.routeConfig.identityHandle == null
-    ? null
-    : state.routeConfigContextsByRouteConfigIdentity.get(result.routeConfig.identityHandle) ?? null;
+  const childRouteContext = state.routeConfigContexts.readConfigForRecognizer(
+    routeConfigContext.recognizer.identityHandle, result.routeConfig.identityHandle,
+  );
   const childPaths: string[] = [];
   let query = result.query;
   for (const child of closed.instruction.children) {
@@ -1187,6 +1191,7 @@ function viewportInstructionTreeModel(
   site: RouterResourceInstructionSite,
   closure: RouterClosureKind,
   parameterShapeOnly: boolean,
+  generated: ViewportInstructionTreeModel['generated'],
 ): ViewportInstructionTreeModel {
   const effectiveOptions = routerOptions.readRouterOptionsForReference(parsed.routeContext.options);
   return new ViewportInstructionTreeModel(
@@ -1203,6 +1208,9 @@ function viewportInstructionTreeModel(
     site.sourceAddressHandle,
     [],
     parameterShapeOnly,
+    site.instruction.attribute.productHandle,
+    site.authoredSlot,
+    generated,
   );
 }
 

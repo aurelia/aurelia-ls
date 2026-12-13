@@ -353,7 +353,9 @@ import {
 } from './source-reference.js';
 import {
   SemanticAppQueryKind,
+  SemanticRuntimeAnswerCoverage,
   SemanticRuntimeAnswerResult,
+  SemanticRuntimeAnswerSelection,
   SemanticRuntimeDetail,
   SEMANTIC_TYPE_SYSTEM_DEPENDENCY_CACHE_CLEAR_POLICIES,
   type OpenSemanticAppOptions,
@@ -445,7 +447,6 @@ import {
   type SemanticRouterOverviewRequest,
   type SemanticRouterOverviewResult,
   type SemanticRuntimeAnswer,
-  type SemanticRuntimeAnswerCoverage,
   type SemanticRuntimeContinuationRow,
   type SemanticRuntimeCompositionResult,
   type SemanticTemplateContentProjectionResult,
@@ -598,6 +599,7 @@ function answerUnsupportedSemanticAppQuerySelectors(
       unsupportedFields,
       catalogRow,
       acceptedQueryKinds: {
+        routerComparison: [SemanticAppQueryKind.TemplateCursorInfo],
         sourceFile: catalogRows.filter((row) => row.supportsSourceFile).map((row) => row.queryKind),
         paging: catalogRows.filter((row) => row.supportsPaging).map((row) => row.queryKind),
         detail: catalogRows.filter((row) => row.supportsDetail).map((row) => row.queryKind),
@@ -1374,10 +1376,7 @@ export class SemanticRuntime {
         this.answerAppWorldFreeQuery(request, catalogRow, inquiryProfile),
       );
     }
-    return projectSemanticAppQueryContinuations(
-      request,
-      this.answerAppWorldQuery(request, catalogRow, inquiryProfile),
-    );
+    return this.answerAppWorldQuery(request, catalogRow, inquiryProfile);
   }
 
   private answerRuntimeStaticAppQuery(
@@ -1511,6 +1510,8 @@ export class SemanticRuntime {
     }, cachePreflightValidationScope, appQuerySourceFilePaths(request));
     const cachePreflight = this.readAppCachePreflight(plan, cachePreflightValidationScope);
     const cachedBefore = cachePreflight.cachedApp;
+    const disposeApp = shouldDisposeAppAfterRoutedQuery(request, inquiryProfile)
+      && (cachedBefore == null || request.appRetention === 'dispose-app');
     const canonicalRequest = bindProjectQueryPage(
       plan.project,
       canonicalizeRuntimeAppQueryRequest(plan.project, request),
@@ -1523,8 +1524,10 @@ export class SemanticRuntime {
         inquiryProfile,
         queryKind: canonicalRequest.kind,
         queryKey: semanticRuntimeRoutedAppQueryKey(canonicalRequest, plan),
-        responsePolicyKey: semanticRuntimePagePolicyReuseKey(
+        responsePolicyKey: routedPagePolicyReuseKey(
           catalogRow.supportsPaging ? request.pagePolicy : null,
+          cachedBefore,
+          [canonicalRequest],
         ),
         locusKey: semanticAppQueryLocusKey(plan.project.projectKey, canonicalRequest),
         epochKeys: semanticRuntimeRoutedAppQueryEpochKeys(
@@ -1544,8 +1547,7 @@ export class SemanticRuntime {
           shouldDisposeAppAfterRoutedQuery(request, inquiryProfile) || cachedBefore != null,
         disposeAnswerSideEffects: (transaction) => {
           return this.disposeRoutedAppAnswerSideEffects(
-            shouldDisposeAppAfterRoutedQuery(request, inquiryProfile)
-              && (cachedBefore == null || request.appRetention === 'dispose-app') ? openedApp ?? cachedBefore : null,
+            disposeApp ? openedApp ?? cachedBefore : null,
             typeSystemDependencyCacheClearPolicy,
             transaction.token,
           );
@@ -1560,13 +1562,14 @@ export class SemanticRuntime {
         }, request.pagePolicy ?? null, transaction);
       },
     );
-    return routedAnswerStartedAt == null || routedPreflightCompletedAt == null
+    const profiled = routedAnswerStartedAt == null || routedPreflightCompletedAt == null
       ? result
       : withRoutedAnswerProfile(
           result,
           routedAnswerStartedAt,
           routedPreflightCompletedAt,
         );
+    return projectSemanticAppQueryContinuations(request, profiled, disposeApp);
   }
 
   async answerAppQueries(
@@ -1633,6 +1636,8 @@ export class SemanticRuntime {
     }
     const cachePreflight = this.readAppCachePreflight(plan, cachePreflightValidationScope);
     const routedPreflightCompletedAt = routedAnswerStartedAt == null ? null : performance.now();
+    const disposeApp = shouldDisposeAppAfterRoutedQuery(request, inquiryProfile)
+      && (cachePreflight.cachedApp == null || request.appRetention === 'dispose-app');
     const result = this.answerAppWorldQueryBatch(
       request,
       plan,
@@ -1640,6 +1645,7 @@ export class SemanticRuntime {
       inquiryProfile,
       cachePreflight,
       typeSystemDependencyCacheClearPolicy,
+      disposeApp,
     );
     const profiledResult = routedAnswerStartedAt == null || routedPreflightCompletedAt == null
       ? result
@@ -1648,7 +1654,7 @@ export class SemanticRuntime {
           routedAnswerStartedAt,
           routedPreflightCompletedAt,
         );
-    return projectSemanticAppQueryBatchContinuations(canonicalQueries, profiledResult);
+    return projectSemanticAppQueryBatchContinuations(canonicalQueries, profiledResult, disposeApp);
   }
 
   private answerPreAppWorldQueryBatch(
@@ -1907,6 +1913,7 @@ export class SemanticRuntime {
     inquiryProfile: SemanticRuntimeInquiryProfile,
     cachePreflight: SemanticAppCachePreflight,
     typeSystemDependencyCacheClearPolicy: SemanticTypeSystemDependencyCacheClearPolicy,
+    disposeApp: boolean,
   ): SemanticRuntimeAnswer<SemanticRuntimeAppQueryBatchResult> {
     assertCompatibleRoutedAppRetention({ ...request, queries: canonicalQueries });
     const cachedBefore = cachePreflight.cachedApp;
@@ -1916,7 +1923,7 @@ export class SemanticRuntime {
         inquiryProfile,
         queryKind: 'app-query-batch',
         queryKey: semanticRuntimeRoutedAppQueryBatchKey({ ...request, queries: canonicalQueries }, plan),
-        responsePolicyKey: semanticRuntimePagePolicyReuseKey(request.pagePolicy),
+        responsePolicyKey: routedPagePolicyReuseKey(request.pagePolicy, cachedBefore, canonicalQueries),
         locusKey: semanticRuntimeRoutedAppQueryBatchLocusKey(plan.project.projectKey, canonicalQueries),
         epochKeys: semanticRuntimeRoutedAppQueryBatchEpochKeys(
           this.workspace.workspaceKey,
@@ -1937,8 +1944,7 @@ export class SemanticRuntime {
           && (shouldDisposeAppAfterRoutedQuery(request, inquiryProfile) || cachedBefore != null),
         disposeAnswerSideEffects: (transaction) => {
           return this.disposeRoutedAppAnswerSideEffects(
-            shouldDisposeAppAfterRoutedQuery(request, inquiryProfile)
-              && (cachedBefore == null || request.appRetention === 'dispose-app') ? openedApp ?? cachedBefore : null,
+            disposeApp ? openedApp ?? cachedBefore : null,
             typeSystemDependencyCacheClearPolicy,
             transaction.token,
           );
@@ -1948,7 +1954,7 @@ export class SemanticRuntime {
         const app = this.openPlannedApp(plan, transaction, cachePreflight);
         openedApp = app;
         const rows = canonicalQueries.map((query, index) =>
-          this.appWorldBatchRow(app, query, index, inquiryProfile, request.pagePolicy ?? null, transaction)
+          this.appWorldBatchRow(plan, app, query, index, inquiryProfile, request.pagePolicy ?? null, transaction)
         );
         const includeAppProfile = request.includeAppProfile === true;
         const includeAppQueryClaimProfiles = request.includeAppQueryClaimProfiles === true;
@@ -1997,6 +2003,7 @@ export class SemanticRuntime {
   }
 
   private appWorldBatchRow(
+    plan: SemanticAppOpenPlan,
     app: SemanticApp,
     query: SemanticAppQuery,
     index: number,
@@ -2004,6 +2011,21 @@ export class SemanticRuntime {
     pagePolicy: SemanticRuntimePagePolicy | null,
     transaction: SemanticAnswerTransaction,
   ): SemanticRuntimeAppQueryBatchResult['rows'][number] {
+    // A project-frame page in a mixed batch is still a project-frame page. Reuse
+    // the same producer and exact input proof as the standalone request instead
+    // of minting an app-generation cursor that its advertised target cannot read.
+    if (isAppWorldFreeAppQuery(query)) {
+      let evaluation: StaticProjectEvaluationAccess<null> | null = null;
+      return this.appWorldFreeBatchRow(
+        plan, query, index, inquiryProfile,
+        () => {
+          evaluation ??= this.projectEvaluations.acquire(plan.project, aureliaAppProjectEvaluationProfile);
+          return evaluation.readBaseline();
+        },
+        () => evaluation == null ? [] : [evaluation.generation.computationAuthority],
+        pagePolicy, transaction,
+      );
+    }
     const childQuery = {
       ...query,
       inquiryProfile: query.inquiryProfile ?? inquiryProfile,
@@ -2539,6 +2561,7 @@ export class SemanticRuntime {
       cursor: query.cursor,
       detail: query.detail,
       diagnosticProjection: query.diagnosticProjection,
+      routerComparison: query.routerComparison,
     }) as Promise<SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>>;
   }
 
@@ -3332,7 +3355,7 @@ function semanticRuntimeAnalysisCacheOverviewDisplayText(
   if (value.typeSystemDependencyCache.entries > 0) {
     lines.push('Next: clear app epochs with aurelia_clear_analysis_cache; set typeSystemDependencyCacheClearPolicy only after the dependency-cache bucket above explains the CPU-vs-memory trade-off.');
   } else {
-    lines.push('Next: inspect retained sessions after appRetention=retain-app, or leave default dispose-app for one-off MCP app-building calls.');
+    lines.push('Next: inspect retained sessions after appRetention=retain-app, or use dispose-app for one-off compact calls.');
   }
   return lines.join('\n');
 }
@@ -3403,7 +3426,7 @@ function semanticRuntimeAnalysisCacheClearDisplayText(
   if (value.remainingCachedApps > 0) {
     lines.push('Next: run analysis-cache overview with kernel breakdowns if retained epochs remain unexpectedly.');
   } else {
-    lines.push('Next: reopen app tools as needed; default MCP app calls dispose app epochs unless appRetention=retain-app was requested.');
+    lines.push('Next: reopen app tools as needed; use appRetention=retain-app when follow-ups need the same app generation.');
   }
   return lines.join('\n');
 }
@@ -3435,6 +3458,16 @@ function appQueryBatchDisplayText(input: AppQueryBatchDisplayInput): string {
   ];
   if (input.includeAuthoringTemplates) {
     lines.push(`Authoring templates: included ${input.authoringTemplateSourceFileCount} selected source file(s).`);
+  }
+  const exceptions = input.rows.filter(({ answer }) => answer.result !== SemanticRuntimeAnswerResult.Answered
+    || answer.coverage !== SemanticRuntimeAnswerCoverage.Complete
+    || (answer.selection !== SemanticRuntimeAnswerSelection.Exact
+      && answer.selection !== SemanticRuntimeAnswerSelection.NotApplicable));
+  if (exceptions.length > 0) {
+    const samples = exceptions.slice(0, APP_QUERY_BATCH_DISPLAY_ROW_LIMIT).map(({ index, queryKind, answer }) =>
+      `#${index + 1} ${queryKind} result=${answer.result}, selection=${answer.selection}, coverage=${answer.coverage}`
+    );
+    lines.push(`Child exceptions (${exceptions.length}): ${samples.join('; ')}.`);
   }
   for (const row of input.rows.slice(0, APP_QUERY_BATCH_DISPLAY_ROW_LIMIT)) {
     lines.push(`${row.index + 1}. ${row.queryKind} [${row.materializationPolicy}]: ${row.answer.summary}`);
@@ -3768,21 +3801,17 @@ function semanticSourceReferenceRangeDisplay(
 
 function appDiagnosticsDisplayText(
   rows: readonly SemanticAppDiagnosticRow[],
-  totalRows: number,
+  allRows: readonly SemanticAppDiagnosticRow[],
   typeScript: SemanticAppDiagnosticsResult['typeScript'],
 ): string {
-  const lines = [`Diagnostics: returned ${rows.length} of ${totalRows} row(s).`];
-  if (typeScript != null) {
-    lines.push(semanticTypeScriptEnvironmentDisplayText(typeScript));
-  }
-  if (totalRows === 0) {
-    lines.push('Pressure: no app diagnostics in this locus.');
-  } else {
-    lines.push(`Severity: ${runtimeCountMapDisplay(runtimeCountValues(rows, (row) => row.severity))}.`);
-    lines.push(`Domains: ${runtimeCountMapDisplay(runtimeCountValues(rows, (row) => row.diagnosticDomain))}.`);
+  const lines = [
+    `Diagnostics: returned ${rows.length} of ${allRows.length} row(s).`,
+    ...appDiagnosticTotalsText(allRows, typeScript),
+  ];
+  if (rows.length > 0) {
     const frameworkCodes = runtimeUniqueValues(rows, (row) => row.frameworkErrorCode, RUNTIME_DISPLAY_LIST_LIMIT);
     if (frameworkCodes.length > 0) {
-      lines.push(`Framework codes: ${frameworkCodes.join(', ')}.`);
+      lines.push(`Framework codes on this page: ${frameworkCodes.join(', ')}.`);
     }
     lines.push(`Samples: ${rows.slice(0, RUNTIME_DISPLAY_SAMPLE_LIMIT).map((row) =>
       `${row.diagnosticDomain}/${row.diagnosticKind}: ${trimDisplayLine(row.summary)}`
@@ -3792,24 +3821,39 @@ function appDiagnosticsDisplayText(
   return lines.join('\n');
 }
 
+// Count the selected diagnostics, not the returned clusters: a cluster can
+// represent several rows and a size-zero page deliberately contains none.
+function appDiagnosticTotalsText(
+  rows: readonly SemanticAppDiagnosticRow[],
+  typeScript: SemanticAppDiagnosticsResult['typeScript'],
+): string[] {
+  const scope = typeScript == null
+    ? 'Scope: available products only; excludes TypeScript diagnostics and query-time type projections.'
+    : semanticTypeScriptEnvironmentDisplayText(typeScript);
+  return rows.length === 0
+    ? [scope, 'Pressure: no app diagnostics in this projection.']
+    : [
+        scope,
+        `Severity (all diagnostic rows): ${runtimeCountMapDisplay(runtimeCountValues(rows, (row) => row.severity))}.`,
+        `Domains (all diagnostic rows): ${runtimeCountMapDisplay(runtimeCountValues(rows, (row) => row.diagnosticDomain))}.`,
+      ];
+}
+
 function includeTypeScriptDiagnostics(query: Pick<SemanticAppQuery, 'diagnosticProjection'>): boolean {
   return query.diagnosticProjection !== 'available-products';
 }
 
 function appDiagnosticSummaryDisplayText(
   rows: readonly SemanticAppDiagnosticSummaryRow[],
-  totalDiagnosticRows: number,
+  diagnostics: readonly SemanticAppDiagnosticRow[],
   typeScript: SemanticAppDiagnosticSummaryResult['typeScript'],
 ): string {
-  const lines = [`Diagnostic clusters: returned ${rows.length} cluster(s) covering ${totalDiagnosticRows} diagnostic row(s).`];
-  if (typeScript != null) {
-    lines.push(semanticTypeScriptEnvironmentDisplayText(typeScript));
-  }
-  if (totalDiagnosticRows === 0) {
-    lines.push('Pressure: no app diagnostics in this locus.');
-  } else {
-    lines.push(`Severity: ${runtimeCountMapDisplay(runtimeCountValues(rows, (row) => row.severity))}.`);
-    lines.push(`Domains: ${runtimeCountMapDisplay(runtimeCountValues(rows, (row) => row.diagnosticDomain))}.`);
+  const covered = rows.reduce((count, row) => count + row.count, 0);
+  const lines = [
+    `Diagnostic clusters: ${rows.length} on this page, covering ${covered} of ${diagnostics.length} diagnostic row(s).`,
+    ...appDiagnosticTotalsText(diagnostics, typeScript),
+  ];
+  if (rows.length > 0) {
     lines.push(`Clusters: ${rows.slice(0, RUNTIME_DISPLAY_SAMPLE_LIMIT).map((row) =>
       `${row.diagnosticDomain}/${row.diagnosticKind} ${row.severity} x${row.count} -> ${row.relatedQueryKind}`
     ).join(' | ')}.`);
@@ -5237,7 +5281,7 @@ export class SemanticApp {
       SemanticRuntimeAnswerResult.Answered,
       `Returned ${paged.rows.length} of ${rows.length} app diagnostic row(s).`,
       {
-        displayText: appDiagnosticsDisplayText(paged.rows, rows.length, typeScript),
+        displayText: appDiagnosticsDisplayText(paged.rows, rows, typeScript),
         typeScript,
         rows: paged.rows,
         presentation: appDiagnosticPresentation(paged.rows, paged.rows.length === rows.length),
@@ -5267,10 +5311,10 @@ export class SemanticApp {
       : null;
     return answer(
       SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} app diagnostic cluster(s) covering ${diagnosticRows.length} diagnostic row(s).`,
+      `Returned ${paged.rows.length} of ${rows.length} app diagnostic cluster(s); ${diagnosticRows.length} diagnostic row(s) in total.`,
       {
         totalDiagnosticRows: diagnosticRows.length,
-        displayText: appDiagnosticSummaryDisplayText(paged.rows, diagnosticRows.length, typeScript),
+        displayText: appDiagnosticSummaryDisplayText(paged.rows, diagnosticRows, typeScript),
         typeScript,
         rows: paged.rows,
       },
@@ -7565,6 +7609,22 @@ function canonicalizeRuntimeAppQueryRequest(
       ? {}
       : { sourceFilePath: canonicalProjectSourceFilePath(project, request.sourceFilePath) }),
   };
+}
+
+// A detached runtime claim can outlive its app even with an unchanged source
+// proof. Its direct or nested cursors, unlike its facts, belong to one run.
+function routedPagePolicyReuseKey(
+  policy: SemanticRuntimePagePolicy | null | undefined,
+  cached: SemanticApp | null,
+  queries: readonly SemanticAppQuery[],
+): string {
+  const key = semanticRuntimePagePolicyReuseKey(policy);
+  if (!queries.some(query => query.kind === SemanticAppQueryKind.AppOverview
+    || semanticAppQueryCatalogRow(query.kind).supportsPaging)) {
+    return key;
+  }
+  const owner = cached?.analysisGenerationReference;
+  return JSON.stringify([key, owner?.computationId, owner?.runSequence]);
 }
 
 function bindProjectQueryPage(

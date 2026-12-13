@@ -128,6 +128,8 @@ export interface AureliaMcpDocsFetchInput {
 
 export interface AureliaMcpAppQueryInput extends AureliaMcpOpenAppInput, AureliaMcpPageInput, AureliaMcpDetailInput {
   readonly queryKind: SemanticAppQuery['kind'];
+  readonly templateAnalysisBreadth?: SemanticAppQuery['templateAnalysisBreadth'];
+  readonly routerComparison?: SemanticAppQuery['routerComparison'];
   readonly cursor?: SemanticRuntimeSourceCursorInput | null;
   readonly resourceIdentityKey?: SemanticAppQuery['resourceIdentityKey'];
   readonly templateResourceScopeIdentityKey?: SemanticAppQuery['templateResourceScopeIdentityKey'];
@@ -183,6 +185,7 @@ export interface AureliaMcpOpenSeamOverviewInput extends AureliaMcpOpenAppInput,
 }
 
 export interface AureliaMcpTemplateCursorInput extends AureliaMcpWorkspaceInput, AureliaMcpDetailInput {
+  readonly routerComparison?: SemanticAppQuery['routerComparison'];
   readonly cursor: SemanticRuntimeSourceCursorInput;
   readonly projectKey?: string | null;
   readonly analysisDepth?: OpenSemanticAppOptions['analysisDepth'] | null;

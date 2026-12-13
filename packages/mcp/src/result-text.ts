@@ -467,11 +467,13 @@ function compactContinuationText(row: Record<string, unknown>): string {
   const intents = Array.isArray(row.intents)
     ? row.intents.filter((value): value is string => typeof value === 'string').join(',')
     : '';
+  const comparison = isRecord(row.targetQuery) && row.targetQuery.routerComparison === 'redesign-2595'
+    ? ' routerComparison=redesign-2595 (unpublished preview)' : '';
   const evidence = compactContinuationEvidenceText(row.evidence);
   const blockers = Array.isArray(row.blockers) && row.blockers.length > 0
     ? ` blocked=${row.blockers.length}`
     : '';
-  return `${target}${intents.length > 0 ? ` [${intents}]` : ''}${evidence.length > 0 ? ` (${evidence})` : ''}${blockers}`;
+  return `${target}${comparison}${intents.length > 0 ? ` [${intents}]` : ''}${evidence.length > 0 ? ` (${evidence})` : ''}${blockers}`;
 }
 
 function compactContinuationEvidenceText(value: unknown): string {

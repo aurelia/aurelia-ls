@@ -231,6 +231,43 @@ export class ProjectModuleResolver {
   }
 
   /**
+   * Recover the package behind this specific import, not the declaration chosen after checker package merging.
+   * A paths mapping can select a declaration without a TypeScript packageId. Only its actual owning manifest
+   * can supply a version; do not retry an unrelated node_modules package from the workspace root.
+   */
+  resolveImportPackage(specifier: ts.StringLiteralLike): ResolvedPackageInstance | null {
+    const source = specifier.getSourceFile();
+    const options = this.optionsForFile(source.fileName);
+    const resolution = this.resolveModuleName(
+      specifier.text,
+      source.fileName,
+      undefined,
+      ts.getModeForUsageLocation(source, specifier, options),
+    );
+    if (resolution.sourceLink != null) return resolution.sourceLink.packageInstance;
+    const resolved = resolution.resolvedModule;
+    if (resolved == null) return null;
+
+    const locator = 'originalPath' in resolved && typeof resolved.originalPath === 'string'
+      ? resolved.originalPath
+      : resolved.resolvedFileName;
+    let root = externalPackageRootForPath(locator) ?? path.dirname(locator);
+    while (!this.inputHost.fileExists(path.join(root, 'package.json'))) {
+      const parent = path.dirname(root);
+      if (parent === root || path.basename(parent) === 'node_modules') return null;
+      root = parent;
+    }
+    const physicalRoot = this.inputHost.realpath(root);
+    if (!isHostPathWithin(this.inputHost.realpath(resolved.resolvedFileName), physicalRoot)) return null;
+    const manifest = readPackageManifest(this.inputHost, root);
+    if (typeof manifest?.name !== 'string'
+      || !sameLinkedPackageManifestIdentity(manifest, readPackageManifest(this.inputHost, physicalRoot), manifest.name)) {
+      return null;
+    }
+    return createResolvedPackageInstance(manifest, resolved.packageId ?? null, physicalRoot, root, options.preserveSymlinks === true);
+  }
+
+  /**
    * Resolve the condition-selected JavaScript package target independently from the declaration/source lane.
    *
    * Declaration files under the already-selected package instance are hidden only for this second resolution. A

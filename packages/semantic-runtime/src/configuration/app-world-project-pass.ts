@@ -1178,6 +1178,7 @@ class AureliaAppWorldProjectConstructionFrame {
         this.project,
         configuration,
         appWorld.diWorld,
+        this.typeSystem,
       )
     );
   }
