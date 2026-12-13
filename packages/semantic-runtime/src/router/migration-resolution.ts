@@ -1,0 +1,238 @@
+import type { SemanticRouterMigrationDestination as Destination } from '../api/router-migration.js';
+import type { IdentityHandle } from '../kernel/handles.js';
+import {
+  RouteableComponentKind, RouteConfigKind, ViewportAgentCandidateResolutionKind, ViewportFieldStateKind,
+  ViewportRequestModel, resolvedRouteableComponentName, type RouteConfigModel,
+} from './model.js';
+import { previewId } from './link-comparison.js';
+import { routerInterpretation } from './interpretation.js';
+import { EagerRouteComponentKind } from './route-eager-path-generation.js';
+import { joinRoutePath, type MigrationContexts, type Placement } from './migration-context.js';
+
+export interface Match {
+  readonly kind: 'match';
+  readonly scope: Placement;
+  readonly selected: Placement;
+  readonly config: RouteConfigModel;
+  readonly destination: Destination;
+  /** Generated or matched local path, not necessarily the rendered href. */
+  readonly path: string;
+  readonly query: string;
+  readonly guarded?: boolean;
+}
+
+export interface Miss {
+  readonly kind: 'unknown' | 'no-path' | 'no-id' | 'ambiguous' | 'parameters' | 'invalid';
+  readonly reason: string;
+}
+export type Attempt = Match | Miss;
+
+export function open(reason: string): Miss {
+  return { kind: 'unknown', reason };
+}
+
+function deferred(route: RouteConfigModel): boolean {
+  return route.component?.componentKind === RouteableComponentKind.Factory
+    || route.component?.componentKind === RouteableComponentKind.Promise;
+}
+
+function sourceForMatch(
+  index: MigrationContexts, route: RouteConfigModel, match: Destination['match'], pattern: string,
+  preview: boolean,
+) {
+  if (match === 'component') return index.source(route.component?.sourceAddressHandle);
+  if (match === 'id') {
+    return index.source(preview && route.idOrigin === 'component-path'
+      ? route.pathSourceAddressHandles[0] : route.idSourceAddressHandle);
+  }
+  return index.source(route.pathSourceAddressHandles[route.paths.indexOf(pattern)] ?? route.sourceAddressHandle);
+}
+
+/** Resolve in one placement, against the existing config, endpoint and viewport
+ * products. No additional application, checker, DI registration or parser execution. */
+export class NavigationResolver {
+  constructor(readonly index: MigrationContexts) {}
+
+  guarded(match: Match): boolean {
+    const identity = match.config.component?.resolvedIdentityHandle;
+    const root = match.scope.options.appRoot.productHandle;
+    return match.guarded === true || (identity != null && root != null &&
+      this.index.guardOwners.get(identity)?.has(root) === true);
+  }
+
+  private select(
+    scope: Placement, config: RouteConfigModel, match: Destination['match'], pattern: string,
+    path: string, parameters: Readonly<Record<string, string>>, viewport: string | null, preview: boolean,
+    query = '',
+  ): Attempt {
+    if (deferred(config)) return open('The route is lazy. Recheck after module discovery and after a cold start.');
+    if (config.routeKind === RouteConfigKind.Redirect) return open('A redirect must be followed in its owning route table.');
+    const component = config.component?.localName;
+    const name = resolvedRouteableComponentName(config.component);
+    if (!name || !component || config.openFields.some(field =>
+      field === 'component' || field === 'viewport' || field === 'path' || field === 'id')) {
+      return open('The destination, route hook or viewport request is not closed.');
+    }
+    const selected = this.index.app.routeRuntimeTopology.resolveViewportAgentCandidates(
+      scope.context.identityHandle, new ViewportRequestModel(viewport ?? config.viewport ?? 'default', name));
+    if (selected.resolutionKind !== ViewportAgentCandidateResolutionKind.Sole) {
+      return open('An available viewport cannot be selected uniquely. Verify the shown layout and viewport constraints.');
+    }
+    const actual = scope.viewports.find(row => row.identityHandle === selected.candidate?.viewport.identityHandle);
+    if (actual?.name == null) return open('The receiving viewport name is dynamic.');
+    const declaration = sourceForMatch(this.index, config, match, pattern, preview);
+    return {
+      kind: 'match', scope, selected: scope, config, path, query,
+      destination: { component, id: preview ? previewId(config) : config.id, match, parameters,
+        viewport: actual.name, declaration },
+    };
+  }
+
+  child(match: Match): Placement | null {
+    const matches = [...this.index.placements.values()].filter(item =>
+      item.parent === match.scope && item.owner === match.config
+      && (item.context.hostingViewportAgentCandidate == null || this.index.app.routeRuntimeTopology.readViewportAgents()
+        .some(agent => agent.identityHandle === item.context.hostingViewportAgentCandidate?.identityHandle
+          && match.scope.viewports.some(view => view.identityHandle === agent.viewport.identityHandle
+            && view.name === match.destination.viewport))));
+    return matches.length === 1 ? matches[0]! : null;
+  }
+
+  /** RC tries the first local id. The proposal searches the first identity
+   * upward, resolving written ids before derived ids in each individual table. */
+  identity(
+    start: Placement,
+    token: string | IdentityHandle,
+    params: Readonly<Record<string, string>>,
+    viewport: string | null,
+    preview: boolean,
+    component = false,
+    ancestors = preview,
+  ): Attempt {
+    for (let scope: Placement | null = start; scope != null; scope = ancestors ? scope.parent : null) {
+      if (!scope.closed) return open('An open or conflicting route table can change identity lookup.');
+      const matches = scope.children.filter(child => component
+        ? child.component?.resolvedIdentityHandle === token
+        : (preview ? previewId(child) : child.id) === token);
+      if (matches.length === 0) {
+        if (scope.children.some(deferred)) return open('A lazy component could supply a nearer id after discovery.');
+        continue;
+      }
+      const written = matches.filter(route => route.idOrigin === 'component-id' || route.idOrigin === 'mount-id');
+      const candidates = preview && !component && written.length > 0 ? written : matches;
+      if (preview && !component && written.length > 1 && !written.every(route =>
+        route.idOrigin === 'component-id' && route.component?.resolvedIdentityHandle != null
+        && route.component.resolvedIdentityHandle === written[0]?.component?.resolvedIdentityHandle)) {
+        return { kind: 'ambiguous', reason: `Several written route ids "${token}" compete in ${scope.label} (AUR3406).` };
+      }
+      if (!component && preview && written.length === 0 && candidates.length > 1) {
+        return open('More than one implicit id is applicable; verify the mount order.');
+      }
+      if (component && matches.length > 1) return open('This component has more than one local mount; check alias and parameter selection.');
+      let best: Match | null = null;
+      for (const route of candidates) {
+        if (deferred(route)) return open('The identity depends on a lazy component or module.');
+        const result = this.index.generation.generate(scope.table, {
+          component: { kind: EagerRouteComponentKind.RouteConfig, routeConfigIdentityHandle: route.identityHandle,
+            localName: route.component?.localName ?? null },
+          params: { values: new Map(Object.entries(params).map(([key, value]) => [key, { kind: 'closed', value }])),
+            mayHaveUnknownProperties: false }, viewport, children: [],
+        }, null, preview);
+        if (result.kind === 'open') return open(result.reason);
+        if (result.kind === 'generated') {
+          if (result.endpoint.path.includes('{{')) {
+            return open('The route has a parameter constraint. Compare the generated URL: older generators can leave pattern text in the path.');
+          }
+          for (const raw of result.consumed.values()) {
+            if (raw === '.' || raw === '..') return open('A dot segment can be normalized by the browser or rejected by path generation.');
+            if (raw.includes('%')) return open('A percent-encoded parameter may be decoded again or fail URI decoding in the original router.');
+          }
+          const picked = this.select(scope, route, component ? 'component' : 'id', result.endpoint.path,
+            result.path, Object.fromEntries(result.consumed), viewport, preview,
+            new URLSearchParams([...result.query]).toString());
+          if (picked.kind !== 'match') return picked;
+          if (!best || result.consumed.size > Object.keys(best.destination.parameters).length) best = picked;
+        }
+        if (!preview) break;
+      }
+      return best ?? { kind: 'parameters', reason: 'A matching identity cannot generate a path with the supplied parameters (AUR3166).' };
+    }
+    return { kind: 'no-id', reason: component ? 'No mount was found for this component.'
+      : `No route id "${token}" in the applicable context (AUR3405).` };
+  }
+
+  /** Reuse recognizer ranking, parameter decoding and residue. Do not retry
+   * every slash segment as an id: only a childless RC instruction gets priority. */
+  path(
+    scope: Placement, text: string, viewport: string | null, preview: boolean,
+    oldGrammar: boolean, allowFallback = true, depth = 0,
+  ): Attempt {
+    this.index.signal?.throwIfAborted();
+    if (depth > 32) return open('Nested path or fallback resolution exceeds the static route depth.');
+    if (!scope.closed) return open('The active route table is incomplete, dynamic or conflicting.');
+    const slash = text.indexOf('/');
+    if (oldGrammar && slash < 0) {
+      const byId = this.identity(scope, text, {}, viewport, preview, false, false);
+      if (byId.kind !== 'no-id' && byId.kind !== 'parameters') return byId;
+    }
+    const hit = this.index.app.routeRecognition.matchPrefix(scope.table, text);
+    const allResidue = text.length > 0 && hit?.residue === text;
+    if (oldGrammar && slash >= 0 && (hit == null || allResidue)) {
+      const first = this.identity(scope, text.slice(0, slash), {}, viewport, preview, false, false);
+      if (first.kind === 'match') return this.descend(first, text.slice(slash + 1), viewport, preview, oldGrammar, allowFallback, depth);
+      if (first.kind !== 'no-id' && first.kind !== 'parameters') return first;
+    }
+    if (hit != null) {
+      const route = this.index.configs.get(hit.config);
+      if (route == null) return open('The selected recognizer endpoint has no configuration.');
+      if (allResidue && route.openFields.includes('children')) return open('An empty parent may gain children at runtime.');
+      if (!allResidue || (route.childRoutes.length > 0
+        && (preview || routerInterpretation(scope.options.activeProfile)?.fullResidueChildren === true))) {
+        const params = Object.fromEntries(hit.parameters.flatMap(param =>
+          param.isResidue || param.value == null ? [] : [[param.name, param.value]]));
+        const first = this.select(scope, route, 'path', hit.endpoint.path, hit.path, params,
+          hit.residue ? null : viewport, preview);
+        if (first.kind !== 'match' || !hit.residue) return first;
+        return this.descend(first, hit.residue, viewport, preview, oldGrammar, allowFallback, depth);
+      }
+    }
+    if (scope.children.some(deferred)) return open('Lazy registration may change lookup; recheck after discovery.');
+    if (allowFallback) {
+      const fallback = this.fallback(scope, text, viewport, preview, depth);
+      if (fallback != null) return fallback;
+    }
+    return { kind: 'no-path', reason: `No path "${text}" matches in ${scope.label}.` };
+  }
+
+  private descend(
+    parent: Match, rest: string, viewport: string | null, preview: boolean, oldGrammar: boolean,
+    allowFallback: boolean, depth: number,
+  ): Attempt {
+    const child = this.child(parent);
+    if (child == null) return open('Nested routing needs a known child viewport and route context.');
+    const result = this.path(child, rest, viewport, preview, oldGrammar, allowFallback, depth + 1);
+    return result.kind === 'match'
+      ? { ...result, scope: parent.scope, guarded: this.guarded(parent) || this.guarded(result), path: joinRoutePath(parent.path, result.path) } : result;
+  }
+
+  private fallback(
+    scope: Placement, text: string, viewport: string | null, preview: boolean, depth: number,
+  ): Attempt | null {
+    const agents = scope.viewports.filter(view => view.name === (viewport ?? 'default'));
+    if (agents.length > 1 || agents.some(view => view.fieldStates.some(field =>
+      field.field === 'fallback' && field.stateKind === ViewportFieldStateKind.Open))
+      || scope.owner.openFields.includes('fallback')) return open('The fallback viewport or callback is dynamic.');
+    const value = agents[0]?.fallback ?? scope.owner.fallback?.localName;
+    if (value == null) return scope.owner.fallback == null ? null : open('The fallback needs runtime evaluation.');
+    let candidate = this.identity(scope, value, {}, viewport, preview, false, false);
+    if (candidate.kind === 'no-id') candidate = this.path(scope, value, viewport, preview, false, false, depth + 1);
+    if (candidate.kind !== 'match') return open('Fallback requires an ancestor lookup, component or callback at runtime.');
+    // RC createFallbackNode clears vi.children for an identity fallback.
+    // The redesign gives fallback the unmatched path as a whole instead.
+    if (!preview && text.includes('/') && candidate.destination.match !== 'id') {
+      return open('Check the unmatched segments retained by a path fallback.');
+    }
+    const path = preview ? text : text.split('/')[0]!;
+    return { ...candidate, path, destination: { ...candidate.destination, match: 'fallback' } };
+  }
+}

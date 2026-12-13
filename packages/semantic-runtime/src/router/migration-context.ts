@@ -1,0 +1,135 @@
+import type { SemanticRouterMigrationSource } from '../api/router-migration.js';
+import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
+import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
+import type { SemanticRouterMigrationTarget } from '../framework/versions.js';
+import type { AddressHandle, IdentityHandle, ProductHandle } from '../kernel/handles.js';
+import { sourceFileAddressForAddress, sourceSpanAddressForAddress } from '../kernel/source-address.js';
+import type { KernelStore } from '../kernel/store.js';
+import { RuntimeControllerCreationKind } from '../template/runtime-controller.js';
+import {
+  type RouteConfigContextModel,
+  type RouteConfigModel,
+  type RouteContextModel,
+  type RouterOptionsModel,
+  type ViewportCustomElementModel,
+} from './model.js';
+import { RouteEagerPathGenerationIndex } from './route-eager-path-generation.js';
+import type { RouteInstructionOccurrence } from './route-instruction-materialization.js';
+import { closedRouteTable } from './route-recognition-materialization.js';
+import { routeConfigContextIndex, routeConfigIndex } from './route-topology-index.js';
+
+export interface Placement {
+  readonly context: RouteContextModel;
+  readonly table: RouteConfigContextModel;
+  readonly owner: RouteConfigModel;
+  readonly options: RouterOptionsModel;
+  readonly parent: Placement | null;
+  readonly children: readonly RouteConfigModel[];
+  readonly viewports: readonly ViewportCustomElementModel[];
+  readonly label: string;
+  /** Null when the actual alias or parent parameter requires a live navigation. */
+  readonly prefix: string | null;
+  readonly closed: boolean;
+}
+
+export function rootOf(placement: Placement): Placement {
+  while (placement.parent != null) placement = placement.parent;
+  return placement;
+}
+
+export function joinRoutePath(parent: string, child: string): string {
+  return parent && child ? parent + '/' + child : parent || child;
+}
+
+/** All indexes are scoped to this answer. Handles are consumed, never returned as portable evidence. */
+export class MigrationContexts {
+  readonly generation: RouteEagerPathGenerationIndex;
+  readonly configs: ReadonlyMap<IdentityHandle, RouteConfigModel>;
+  readonly placements = new Map<IdentityHandle, Placement>();
+  readonly owners = new Map<IdentityHandle, Set<Placement>>();
+  readonly occurrences = new Map<ProductHandle, RouteInstructionOccurrence[]>();
+  readonly guardOwners = new Map<IdentityHandle, Set<ProductHandle>>();
+  readonly roots: Placement[] = [];
+
+  constructor(
+    readonly store: KernelStore, readonly app: AureliaAppWorldProjectEmission,
+    readonly target: SemanticRouterMigrationTarget, readonly signal?: AbortSignal,
+  ) {
+    this.configs = routeConfigIndex(app.routeContexts);
+    this.generation = new RouteEagerPathGenerationIndex(app.routeContexts, app.routeRecognizer);
+    const tables = routeConfigContextIndex(app.routeContexts);
+    const byContext = new Map<IdentityHandle, ViewportCustomElementModel[]>();
+    for (const viewport of app.routeRuntimeTopology.readViewports()) {
+      const key = viewport.routeContext?.identityHandle;
+      if (key != null) append(byContext, key, viewport);
+    }
+    const conflicts = new Set(app.routeRecognizer.readIssues().map(issue => issue.recognizer.identityHandle));
+    const depth = (context: RouteContextModel) => context.routeConfigContext?.identityHandle == null ? 0
+      : tables.get(context.routeConfigContext.identityHandle)?.depth ?? 0;
+    const contexts = [...app.routeRuntimeTopology.readRouteContexts()].sort((a, b) => depth(a) - depth(b));
+    for (const context of contexts) {
+      signal?.throwIfAborted();
+      const id = context.routeConfigContext?.identityHandle;
+      const table = id == null ? null : tables.get(id);
+      const owner = table?.config.identityHandle == null ? null : this.configs.get(table.config.identityHandle);
+      const options = app.routerOptions.readRouterOptionsForReference(context.options);
+      if (table == null || owner == null || options == null) continue;
+      const parent = context.parent?.identityHandle == null ? null : this.placements.get(context.parent.identityHandle);
+      if (context.parent != null && (parent == null || parent.options !== options)) continue;
+      const mountPath = owner.paths[0];
+      const prefix = parent == null ? '' : parent.prefix == null || owner.paths.length !== 1 || mountPath == null
+        || /[:*]/u.test(mountPath) ? null : joinRoutePath(parent.prefix, mountPath);
+      const label = parent == null ? (owner.component?.localName ?? table.friendlyPath) + ' /'
+        : parent.label + (parent.parent == null ? '' : '/') + (owner.paths.join('|') || '(empty)');
+      const placement: Placement = {
+        context, table, owner, options, parent: parent ?? null, prefix, label,
+        children: table.childRoutes.flatMap(child => {
+          const value = child.identityHandle == null ? null : this.configs.get(child.identityHandle);
+          return value == null ? [] : [value];
+        }),
+        viewports: byContext.get(context.identityHandle) ?? [],
+        closed: closedRouteTable(owner, table, this.configs) && !conflicts.has(table.recognizer.identityHandle),
+      };
+      this.placements.set(context.identityHandle, placement);
+      if (parent == null) this.roots.push(placement);
+      this.addOwner(owner.component?.resolvedIdentityHandle, placement);
+    }
+    // A component rendered in a layout inherits that routed context. Merely
+    // being visible in its compiler world is not evidence that it is hosted there.
+    for (const resource of app.templates.resources) {
+      const definition = resource.compilation.definition.target.identityHandle;
+      const root = resource.compilation.compilerWorld.world.appRoot?.productHandle;
+      if (definition == null || root == null) continue;
+      const hosts = [...(this.owners.get(definition) ?? [])].filter(placement =>
+        placement.options.appRoot.productHandle === root && placement.owner.component?.resolvedIdentityHandle === definition);
+      for (const controller of resource.runtimeAnalysis.runtimeRendering.controllers) {
+        if (controller.creationKind !== RuntimeControllerCreationKind.CustomElement) continue;
+        for (const host of hosts) this.addOwner(controller.viewModel?.identityHandle, host);
+      }
+    }
+    for (const occurrence of app.routeInstructions.occurrences) append(this.occurrences, occurrence.attribute, occurrence);
+  }
+
+  private addOwner(identity: IdentityHandle | null | undefined, placement: Placement): void {
+    if (identity == null) return;
+    const entries = this.owners.get(identity) ?? new Set<Placement>();
+    entries.add(placement);
+    this.owners.set(identity, entries);
+  }
+
+  source(address: AddressHandle | null | undefined): SemanticRouterMigrationSource | null {
+    if (address == null) return null;
+    const span = sourceSpanAddressForAddress(this.store, address);
+    const file = sourceFileAddressForAddress(this.store, address);
+    if (span == null || file == null) return null;
+    const filePath = sourceFileAddressHostPath(this.app.project.workspaceRootDir, file);
+    if (this.app.project.sourceOwnership.admissionForHostPath(filePath) == null) return null;
+    return { filePath, start: span.start, end: span.end };
+  }
+}
+
+function append<K, T>(map: Map<K, T[]>, key: K, value: T): void {
+  const values = map.get(key);
+  if (values == null) map.set(key, [value]);
+  else values.push(value);
+}

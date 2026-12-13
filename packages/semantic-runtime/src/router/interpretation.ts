@@ -15,6 +15,8 @@ export interface RouterInterpretation {
   readonly eagerLoading: boolean;
   readonly deferredFactory: boolean;
   readonly splitPathAndIdentity: boolean;
+  readonly disabledHrefLiteral: boolean;
+  readonly nestedIdentityWithoutParams: boolean;
 }
 
 function interpretationForTarget(target: SemanticFrameworkTarget): RouterInterpretation | null {
@@ -36,6 +38,9 @@ function interpretationForTarget(target: SemanticFrameworkTarget): RouterInterpr
     eagerLoading: !first, // #2355
     deferredFactory: factories,
     splitPathAndIdentity: links,
+    disabledHrefLiteral: frameworkTargetRule(target, 'router.disabled-href-literal') === true,
+    // RC RouteContext.isEagerInstruction requires params within arrays and children.
+    nestedIdentityWithoutParams: links || target === 'master-af62886741',
   });
 }
 

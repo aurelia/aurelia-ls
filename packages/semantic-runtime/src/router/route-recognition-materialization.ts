@@ -125,15 +125,23 @@ export class RouteRecognitionMaterializationProjectResult {
 
   /** Look up a literal address on this generation's graph without publishing another instruction. */
   matchPath(context: RouteConfigContextModel, path: string) {
+    const match = this.matchPrefix(context, path);
+    return match?.residue == null ? match : null;
+  }
+
+  /** One local endpoint including its remaining path, for contextual child resolution. */
+  matchPrefix(context: RouteConfigContextModel, path: string) {
     const key = context.recognizer.identityHandle;
     const graph = key == null ? null : this.graphs.get(key);
     if (graph == null) return null;
     const routes = recognizePath(graph, path);
-    if (routes?.length !== 1 || routes[0]!.residue != null) return null;
+    if (routes?.length !== 1) return null;
     const route = routes[0]!;
     return {
       config: routeConfigIdentityForEndpoint(route.endpoint, graph),
       endpoint: route.endpoint,
+      path: route.path,
+      residue: route.residue,
       parameters: routeParameterValues(route.parameters),
     };
   }

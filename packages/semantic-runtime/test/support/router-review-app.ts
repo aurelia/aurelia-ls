@@ -37,14 +37,17 @@ export const chained = declarations
   .replace('@route(', "@customElement({name:'further-route',template:'Further'}) export class Further {}\n@route(")
   .replace('routes:[', "routes:[{id:'archive',path:'more',component:Further},");
 
-export function routerReviewApp() {
-  const root = mkdtempSync(path.join(tmpdir(), 'router-review-'));
+export function routerReviewApp(resolution: 'declarations' | 'installed' = 'declarations') {
+  // Imperative receiver proof requires a physical runtime, not a declaration alias.
+  const root = mkdtempSync(resolution === 'installed'
+    ? fileURLToPath(new URL('../../.tmp-router-review-', import.meta.url))
+    : path.join(tmpdir(), 'router-review-'));
   const save = (file: string, value: string) => writeFileSync(path.join(root, file), value);
   const dependency = fileURLToPath(new URL('../../node_modules/@aurelia/', import.meta.url)).replaceAll('\\', '/');
   save('tsconfig.json', JSON.stringify({
     compilerOptions: {
       target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', types: [], strict: true, skipLibCheck: true,
-      paths: { '@aurelia/*': [dependency + '*/dist/types/index.d.ts'] },
+      paths: resolution === 'installed' ? undefined : { '@aurelia/*': [dependency + '*/dist/types/index.d.ts'] },
     },
   }));
   save('typings.d.ts', "declare module '*.html' { const value:string; export default value; }");

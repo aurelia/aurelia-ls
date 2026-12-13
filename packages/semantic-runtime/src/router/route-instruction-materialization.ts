@@ -181,6 +181,8 @@ interface MaterializedViewportInstructionEmission {
 }
 
 interface RouteInstructionMaterializationState {
+  readonly occurrences: RouteInstructionOccurrence[];
+  readonly explicitRoutes: ReadonlySet<ProductHandle>;
   readonly sourceValueEvaluator: RuntimeBindingSourceValueEvaluator;
   readonly resourceIndex: ResourceDefinitionIndex;
   readonly eagerPathGeneration: RouteEagerPathGenerationIndex;
@@ -210,6 +212,15 @@ interface MutableRouteParameterEndpointPlan {
   isOpen: boolean;
 }
 
+/** Retain the selected binding at its hosting placement before prefix traversal,
+ * eager generation or a failed parse can erase the authored navigation. */
+export interface RouteInstructionOccurrence {
+  readonly attribute: ProductHandle;
+  readonly context: IdentityHandle;
+  readonly slot: RouterLinkSlot;
+  readonly value: string | EagerPathGenerationInstruction | null;
+}
+
 /** Router instruction products created before route-tree transition compilation. */
 export class RouteInstructionMaterializationProjectResult {
   constructor(
@@ -219,6 +230,7 @@ export class RouteInstructionMaterializationProjectResult {
     readonly issues: readonly RouterIssueModel[],
     readonly openSeams: readonly OpenSeam[],
     readonly routeParameterEndpointPlans: ReadonlyMap<ProductHandle, RouteParameterEndpointPlan>,
+    readonly occurrences: readonly RouteInstructionOccurrence[] = [],
   ) {}
 
   readTypedNavigationInstructions(): readonly TypedNavigationInstructionModel[] {
@@ -281,6 +293,7 @@ export class RouteInstructionMaterializationProjectPass {
       state.issues,
       state.openSeams,
       routeParameterEndpointPlans(state.routeParameterEndpointPlans),
+      state.occurrences,
     );
   }
 
@@ -328,6 +341,7 @@ export class RouteInstructionMaterializationProjectPass {
       controller,
       routeContext,
       resource,
+      state.explicitRoutes,
     );
     if (site == null) {
       return;
@@ -338,6 +352,15 @@ export class RouteInstructionMaterializationProjectPass {
       state,
       routerOptions,
     );
+    const attribute = site.instruction.attribute.productHandle;
+    if (attribute != null && routeContext != null) {
+      state.occurrences.push({
+        attribute, context: routeContext.identityHandle, slot: site.authoredSlot,
+        value: closed == null || closed.openSeamHandles.length > 0 ? null
+          : closed.kind === 'eager-instruction' ? closed.instruction
+          : closed.hasDynamicParts ? null : closed.value,
+      });
+    }
     if (closed == null) {
       return;
     }
@@ -375,6 +398,13 @@ function createRouteInstructionMaterializationState(
 ): RouteInstructionMaterializationState {
   return {
     sourceValueEvaluator,
+    occurrences: [],
+    // Aggregate rendering can place a menu under several routed hosts. The
+    // secondary syntax belongs to the menu's own compilation, not the host.
+    explicitRoutes: new Set(templates.resources.flatMap(resource =>
+      resource.compilation.bindingCommandLowering.multiBindingSegments.flatMap(segment =>
+        segment.attribute.productHandle != null && segment.bindable?.reference.name === RouterLoadBindableName.Route
+          ? [segment.attribute.productHandle] : []))),
     resourceIndex,
     eagerPathGeneration: new RouteEagerPathGenerationIndex(routeConfigContexts, routeRecognizer),
     routeContextsByDefinition: routeRuntimeContextsByComponentDefinition(routeConfigContexts, routeRuntime),
@@ -495,6 +525,7 @@ function routerResourceInstructionSite(
   controller: RuntimeControllerFrame,
   routeContext: RouteContextModel | null,
   resource: RouteInstructionTemplateResource,
+  explicitRoutes: ReadonlySet<ProductHandle>,
 ): RouterResourceInstructionSite | null {
   const runtimeAnalysis = resource.runtimeAnalysis;
   if (controller.creationKind !== RuntimeControllerCreationKind.CustomAttribute) {
@@ -510,10 +541,7 @@ function routerResourceInstructionSite(
   const kind = selectedRouterAttribute(store, instruction.resource);
   if (kind == null) return null;
   const authoredSlot = kind === RouterResourceInstructionKind.Href ? 'href'
-    : resource.compilation.bindingCommandLowering.multiBindingSegments.some(segment =>
-      segment.attribute.productHandle === instruction.attribute.productHandle
-      && segment.bindable?.reference.name === RouterLoadBindableName.Route
-    ) ? 'route' : 'primary';
+    : instruction.attribute.productHandle != null && explicitRoutes.has(instruction.attribute.productHandle) ? 'route' : 'primary';
   const instructionScopes = instructionScopeLookup(runtimeAnalysis.scopes.instructionScopes);
   const host = htmlElementForInstruction(store, instruction);
   return {
@@ -613,7 +641,10 @@ function closeRouterResourceInstruction(
       [], state.openSeams, state.openRecords);
     return null;
   }
-  const split = routerInterpretation(options?.activeProfile)?.splitPathAndIdentity === true;
+  const interpretation = routerInterpretation(options?.activeProfile);
+  if (site.kind === RouterResourceInstructionKind.Href && options?.useHref === false
+    && interpretation?.disabledHrefLiteral) return null;
+  const split = interpretation?.splitPathAndIdentity === true;
   if (split) {
     // Both RC literals lower to SetProperty(route). Only reuse that lowering for
     // a proved static value; no claim about a new checker, binds or object inputs.
@@ -2880,6 +2911,7 @@ function eagerRouteParameterValueFromEvaluation(
 function dynamicRouteParameterValue(index: number): EagerRouteParameterValue {
   return {
     kind: 'closed',
+    placeholder: true,
     value: `__au_dynamic_${index}__`,
   };
 }

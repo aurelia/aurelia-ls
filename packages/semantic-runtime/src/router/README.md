@@ -31,7 +31,7 @@ ordinary analysis. Use [the shared release cells](../framework/release-rules.ts)
 | Deployment base plus hash links | RC.0 excludes the deployment base from rendered `load` and managed `href`; RC.1 applies it to managed `href`; RC.2 applies it to both (#2391, #2443). A copied href is not necessarily the address written after a click. |
 | Empty path parent with configured children | After local id attempts, RC.0/.1 take fallback on full residue; RC.2 can delegate the whole path to the parent layout's child table (#2418). Fallback strings search local ids, then recognized paths (including ancestor paths), before custom elements. |
 | Non-eager, path-backed child component factory | Master at `af62886741` registers parent metadata before invoking the factory (#2556). The factory is deferred until navigation or discovery; its resulting component and hooks may still be unknown. A direct `import()` promise isn't such a factory. |
-| Bare and explicit link strings | Master keeps the RC priority. Only the pinned `redesign-2595` proposal (`1f1641b78b`) treats the primary literal as a path and `route:` as identity. An unresolved identity cannot retry as a path. |
+| Bare and explicit link strings | Master keeps the RC priority. Only the pinned #2595 proposals (`redesign-2595` at `1f1641b78b` and `redesign-2595-a46dfd2565` at `a46dfd2565`) treat the primary literal as a path and `route:` as identity. An unresolved identity cannot retry as a path. |
 
 `router.link`, `router.convention-id` and `router.lazy-factory` observations use source ranges, not
 handles from another interpretation. A different physical runtime-html instance at the router and
@@ -41,6 +41,31 @@ every factory, alias, redirect, application base, guard, page-history policy or 
 The proposal interprets supported literal slots at the router instruction boundary. It does not
 claim a replacement typecheck or compiler bindable surface; compound and bound inputs requiring
 different lowering remain open. No change to a project's AOT ABI is implied.
+
+## Project migration review
+
+The [read-only inventory](migration.ts) works over the committed application, not a second
+installation or a clone with edited sources. A request selects a **particular** #2595 pin; the
+later one additionally leaves disabled `href` values to the browser. Neither is master or a GA
+forecast. See the [migration guide](../../../../docs/router-migration.md) and
+[public result](../api/router-migration.ts). Keep the smaller cursor comparison separate.
+
+- The [template walk](migration-templates.ts) starts with compiled attribute syntax (including
+  negatives), selected built-in identity, and occurrence evidence captured before context traversal
+  and recognition. A mutable binding's initial value is not proof of its eventual click.
+- The [imperative walk](imperative.ts) proves TS/JS receivers, calls and guard return sites without
+  executing them. One physical site may occur in multiple [placements](migration-context.ts);
+  these are distinct even when owners, friendly labels or source text are identical.
+- [Resolution](migration-resolution.ts) reuses the actual route tables, recognizer, eager generator
+  and viewport selection. [Effects](migration-effect.ts) distinguish dispatch, generation and
+  browser entry. A one-element instruction array need not behave like its contained scalar.
+  Reopening a generated URL is a **new lookup**, not a copy of the destination. Legacy URL
+  interpretation applies on entry, not to the authored proposal click. Compare route mounts,
+  not just the component name: the same class can serve different pages with different data.
+- A planned destination is conditional on successful activation. Guarded, open, composite or
+  runtime-dependent cases keep a manual obligation rather than clearing the site. Never infer
+  page-relative behavior from an unmerged successor. Review alternatives only after checking
+  every placement of that source, before filtering and paging. No edit is applied.
 
 ## Responsibilities
 

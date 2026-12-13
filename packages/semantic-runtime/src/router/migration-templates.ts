@@ -1,0 +1,190 @@
+import type { ExpressionAstNode } from '../expression/ast.js';
+import type { ProductHandle } from '../kernel/handles.js';
+import { AttributeClassificationKind } from '../template/attribute-syntax.js';
+import { bindingExpressionAstForProduct } from '../template/expression-parse-product.js';
+import { htmlElementAttributeOwnersByAttributeProduct, type HtmlElementAttributeOwner } from '../template/html-ir.js';
+import {
+  HydrateAttributeInstruction, MultiAttrInstruction, PropertyBindingInstruction, SetPropertyInstruction,
+} from '../template/instruction-ir.js';
+import { TemplateProductDetails } from '../template/product-details.js';
+import {
+  resourceLocalCompilerReachableHtmlAttributeProductHandles, resourceLocalTemplateInstructions,
+} from '../template/runtime-resource-ownership.js';
+import type { ImperativeNavigationValue } from './imperative-types.js';
+import { openValue, type MigrationInput } from './migration-input.js';
+import type { MigrationContexts, Placement } from './migration-context.js';
+import { RouterResourceInstructionKind, selectedRouterAttribute } from './resource-selection.js';
+import { EagerRouteComponentKind, type EagerPathGenerationInstruction } from './route-eager-path-generation.js';
+import type { RouteInstructionOccurrence } from './route-instruction-materialization.js';
+
+// A field initializer or an observed binding value does not prove what will
+// be supplied on the next change notification or interaction.
+function literalTree(node: ExpressionAstNode | null): boolean {
+  switch (node?.$kind) {
+    case 'PrimitiveLiteral': return true;
+    case 'ArrayLiteral': return node.elements.every(literalTree);
+    case 'ObjectLiteral': return node.values.every(literalTree);
+    default: return false;
+  }
+}
+
+function eagerValue(instruction: EagerPathGenerationInstruction): ImperativeNavigationValue {
+  const values: [string, string][] = [];
+  if (instruction.params.mayHaveUnknownProperties) return openValue('Route parameters have unknown keys.');
+  for (const [key, element] of instruction.params.values) {
+    if (element.kind !== 'closed' || element.placeholder || element.value == null) {
+      return openValue(`The value of route parameter "${key}" is not known at navigation time.`);
+    }
+    values.push([key, element.value]);
+  }
+  const fields = {
+    params: Object.fromEntries(values), viewport: instruction.viewport, children: instruction.children.map(eagerValue),
+  };
+  const component = instruction.component;
+  if (component.kind === EagerRouteComponentKind.String) {
+    return { kind: 'object', slot: 'component', value: component.value, ...fields };
+  }
+  if (component.kind === EagerRouteComponentKind.RouteableComponent && component.localName != null) {
+    return { kind: 'component', name: component.localName, identity: component.resolvedIdentityHandle, ...fields };
+  }
+  return openValue('No single authored routeable component was established.');
+}
+
+function inputValue(
+  occurrences: readonly RouteInstructionOccurrence[],
+  literal: string | null,
+): ImperativeNavigationValue {
+  if (literal != null) return { kind: 'string', value: literal };
+  const values = occurrences.map(({ value }) => value == null
+    ? openValue('A live binding, parameter or context is required. Check the value when the link is used.')
+    : typeof value === 'string' ? { kind: 'string' as const, value } : eagerValue(value));
+  const first = values[0];
+  if (!first) return openValue('No static binding result for this placement.');
+  return values.some(value => JSON.stringify(value) !== JSON.stringify(first))
+    ? openValue('Different renderings in this placement do not agree on the link value.') : first;
+}
+
+function hostBehavior(
+  host: HtmlElementAttributeOwner, kind: RouterResourceInstructionKind, useHref: boolean | null,
+): Pick<MigrationInput, 'native' | 'reason' | 'excluded'> {
+  const has = (name: string) => host.attributes.some(attr => attr.rawName.toLowerCase() === name);
+  if (host.attributes.some(attr => /^(?:target|download|external|data-external)\./iu.test(attr.rawName))) {
+    return { excluded: 'unknown', reason: 'Link interception depends on a bound target, download or external marker.' };
+  }
+  if (kind === RouterResourceInstructionKind.Href && (has('external') || has('data-external'))) {
+    return { excluded: 'not-ours', reason: 'External href is left to the browser.' };
+  }
+  if (kind === RouterResourceInstructionKind.Href && host.attributes.some(attr => /^load(?:\.|$)/iu.test(attr.rawName))) {
+    return { excluded: 'unknown', reason: 'A load resource may own the click while href can still write the address.' };
+  }
+  if (host.tagName !== 'a') return { native: 'non-anchor' };
+  if (kind === RouterResourceInstructionKind.Href && useHref === false) return { native: 'disabled-href' };
+  if (has('external') || has('data-external')) return { native: 'browser' };
+  if (has('download')) return { native: 'download' };
+  const target = host.attributes.find(attr => attr.rawName === 'target')?.value;
+  if (target === '_blank') return { native: 'new-window' };
+  if (target != null && target !== '_self') return { excluded: 'unknown', reason: 'The current browsing context determines target handling.' };
+  return {};
+}
+
+/** Start at the authored compiler syntax. Neither a missing instruction nor
+ * the resource name alone proves a working router link. */
+export function* templateMigrationInputs(index: MigrationContexts): Iterable<MigrationInput> {
+  const { app, store } = index;
+  for (const resource of [...app.templates.resources, ...app.templates.authoringResources]) {
+    index.signal?.throwIfAborted();
+    const c = resource.compilation;
+    const root = c.compilerWorld.world.appRoot;
+    const options = root == null ? null : app.routerOptions.readRouterOptionsForAppRoot(root);
+    const target = c.definition.target;
+    const owner = target.localName ?? c.definition.name;
+    const ownerSource = index.source(target.declarationSourceAddressHandle);
+    const owners = htmlElementAttributeOwnersByAttributeProduct(c.html.nodes, c.html.attributes);
+    const reachable = resourceLocalCompilerReachableHtmlAttributeProductHandles(resource);
+    const classifications = new Map(c.attributeClassification.classifications.map(row => [row.syntaxProductHandle, row]));
+    const selected = new Map<ProductHandle, HydrateAttributeInstruction>();
+    for (const instruction of resourceLocalTemplateInstructions(resource)) {
+      if (instruction instanceof HydrateAttributeInstruction && instruction.attribute.productHandle != null) {
+        selected.set(instruction.attribute.productHandle, instruction);
+      }
+    }
+    for (const syntax of c.attributeSyntax.syntaxes) {
+      const handle = syntax.attribute.productHandle;
+      if (handle == null) continue;
+      const instruction = selected.get(handle);
+      const kind = instruction == null ? null : selectedRouterAttribute(store, instruction.resource);
+      if (kind == null && syntax.target !== 'load' && syntax.target !== 'href') continue;
+      const host = owners.get(handle);
+      const attribute = host?.attributes.find(attr => attr.productHandle === handle);
+      const source = index.source(attribute?.sourceAddressHandle);
+      if (source == null || attribute == null || host == null) continue;
+      const text = attribute.rawName + '="' + attribute.rawValue + '"';
+      const operation = kind ?? syntax.target;
+      const base = { source, owner, ownerSource, options, operation, kind: 'template' as const, text };
+      const classification = classifications.get(syntax.productHandle);
+      const open = !reachable.has(handle) || classification?.classificationKind === AttributeClassificationKind.Captured
+        || classification?.classificationKind === AttributeClassificationKind.Open;
+      if (instruction == null || kind == null || open) {
+        const reason = open ? 'Captured, unreachable or recovered attribute; check the receiving template.'
+          : instruction != null || classification?.bindable != null ? 'A local resource or bindable owns this attribute.'
+          : 'No router resource was selected for this attribute in the active compiler scope.';
+        yield { ...base, placement: null, slot: null, value: openValue(reason), context: 'unknown',
+          excluded: open ? 'gap' : 'not-ours', reason };
+        continue;
+      }
+      const segments = c.bindingCommandLowering.multiBindingSegments.filter(row => row.attribute.productHandle === handle);
+      const slot = kind === RouterResourceInstructionKind.Href ? 'href'
+        : segments.some(row => row.bindable?.reference.name === 'route') ? 'route' : 'primary';
+      const companionParams = segments.some(row => row.bindable?.reference.name === 'params');
+      let context: MigrationInput['context'] = 'owner';
+      let literal: string | null = null;
+      let bound = false;
+      let dynamic = false;
+      const compound = segments.length > 1;
+      const customAttribute = segments.some(row => row.bindable?.reference.name === 'attribute');
+      for (const product of instruction.bindingInstructionProductHandles) {
+        const binding = store.readProductDetail(TemplateProductDetails.Instruction, product);
+        if (!(binding instanceof SetPropertyInstruction || binding instanceof PropertyBindingInstruction
+          || binding instanceof MultiAttrInstruction)) continue;
+        const field = binding instanceof MultiAttrInstruction ? binding.target : binding.targetProperty;
+        const expression = binding instanceof SetPropertyInstruction || binding.expressionProductHandle == null ? null
+          : bindingExpressionAstForProduct(store, binding.expressionProductHandle);
+        if (field === 'context') {
+          context = expression?.$kind === 'PrimitiveLiteral' && expression.value === null ? 'root' : 'unknown';
+        } else if (field === 'params') {
+          dynamic ||= !literalTree(expression);
+        } else if (field === (slot === 'href' ? 'value' : 'route')) {
+          if (binding instanceof SetPropertyInstruction) literal = binding.value;
+          else {
+            bound = true;
+            dynamic ||= !literalTree(expression);
+            if (expression?.$kind === 'PrimitiveLiteral' && typeof expression.value === 'string') literal = expression.value;
+          }
+        }
+      }
+      const grouped = new Map<Placement, RouteInstructionOccurrence[]>();
+      for (const occurrence of index.occurrences.get(handle) ?? []) {
+        const placement = index.placements.get(occurrence.context);
+        if (placement == null || placement.options !== options) continue;
+        const group = grouped.get(placement) ?? [];
+        group.push(occurrence);
+        grouped.set(placement, group);
+      }
+      const behavior = hostBehavior(host, kind, options?.useHref ?? null);
+      if (slot === 'href' && literal != null && /^(?:[a-z][a-z0-9+.-]*:|\/\/)/iu.test(literal.trim())) {
+        const reason = 'Absolute or external href, not an Aurelia navigation.';
+        yield { ...base, slot, context, placement: null, value: openValue(reason), excluded: 'not-ours', reason };
+        continue;
+      }
+      if (grouped.size === 0) {
+        const reason = options?.registrationProblem ?? 'No registered routing placement could be established for this template.';
+        yield { ...base, slot, context, placement: null, value: openValue(reason), excluded: 'gap', reason, ...behavior };
+      }
+      for (const [placement, occurrences] of grouped) {
+        const value = dynamic ? openValue('The bound value may change before navigation. Check the live target and parameters.')
+          : inputValue(occurrences, companionParams ? null : literal);
+        yield { ...base, slot, context, placement, value, bound, companionParams, compound, customAttribute, ...behavior };
+      }
+    }
+  }
+}

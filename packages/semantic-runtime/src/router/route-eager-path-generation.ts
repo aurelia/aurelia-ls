@@ -37,6 +37,8 @@ export type EagerRouteParameterValue =
   | {
       readonly kind: 'closed';
       readonly value: string | null;
+      /** A sample for shape recognition only; never use as a migration value. */
+      readonly placeholder?: true;
     }
   | {
       readonly kind: 'open';
@@ -131,13 +133,13 @@ export class RouteEagerPathGenerationIndex {
     routeConfigContext: RouteConfigContextModel,
     instruction: EagerPathGenerationInstruction,
     parentRoutePath: string | null = null,
+    split = this.splitPathAndIdentity(routeConfigContext),
   ): EagerPathGenerationResult {
     const selection = this.selectEndpointCandidates(routeConfigContext, instruction.component, parentRoutePath);
     if (selection.kind !== 'selected') {
       return selection;
     }
     const errors = [...selection.errors];
-    const split = this.splitPathAndIdentity(routeConfigContext);
     let result: PathGenerationCandidateResult | null = null;
     let initialScore = 0;
     for (const candidate of selection.candidates) {

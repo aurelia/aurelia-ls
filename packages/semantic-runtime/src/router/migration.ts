@@ -1,0 +1,245 @@
+import type {
+  SemanticRouterMigrationAlternative, SemanticRouterMigrationDestination as Destination,
+  SemanticRouterMigrationRow,
+} from '../api/router-migration.js';
+import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
+import type { SemanticRouterMigrationTarget } from '../framework/versions.js';
+import type { KernelStore } from '../kernel/store.js';
+import { collectImperativeNavigation, imperativeRegistrationProblem, routerProviderProblem } from './imperative.js';
+import { MigrationContexts } from './migration-context.js';
+import { evaluate, generator, type Effect } from './migration-effect.js';
+import type { MigrationInput } from './migration-input.js';
+import { NavigationResolver } from './migration-resolution.js';
+import { templateMigrationInputs } from './migration-templates.js';
+
+function* imperativeInputs(index: MigrationContexts): Iterable<MigrationInput> {
+  for (const input of collectImperativeNavigation(index.store, index.app, index.signal, index.guardOwners)) {
+    const base = {
+      kind: input.kind, operation: input.operation, text: input.text, source: input.source,
+      owner: input.ownerName, ownerSource: input.ownerSource, value: input.value, slot: null,
+      context: input.context, contract: input.contract,
+    };
+    if (input.ownership !== 'router') {
+      yield { ...base, options: null, placement: null, excluded: input.ownership, reason: input.reason };
+      continue;
+    }
+    const placements = input.ownerIdentity == null ? [] : [...(index.owners.get(input.ownerIdentity) ?? [])];
+    if (placements.length === 0 && input.kind !== 'guard' && input.receiver === 'IRouter'
+      && input.context === 'root' && index.roots.length === 1 && index.app.appWorld.configuration.appRoots.length === 1) {
+      placements.push(index.roots[0]!);
+    }
+    if (placements.length === 0) {
+      yield { ...base, options: null, placement: null, excluded: 'gap',
+        reason: input.reason ?? 'Cannot associate this receiver with a registered app or hosting route.' };
+      continue;
+    }
+    for (const placement of placements) {
+      const options = placement.options;
+      if (input.kind === 'guard' && (placement.parent == null
+        || placement.owner.component?.resolvedIdentityHandle !== input.ownerIdentity
+        || (input.guardRoots != null && !input.guardRoots.some(root => root === options.appRoot.productHandle)))) continue;
+      const reason = input.reason ?? imperativeRegistrationProblem(index.app, input, options);
+      yield { ...base, placement, options, ...(reason == null ? {} : { reason, excluded: 'unknown' as const }) };
+    }
+  }
+}
+
+interface Review {
+  readonly input: MigrationInput;
+  readonly row: SemanticRouterMigrationRow;
+  readonly before?: Effect;
+}
+
+function common(input: MigrationInput, index: MigrationContexts) {
+  const { source, kind, operation, text, owner, ownerSource, placement, options } = input;
+  return {
+    source, kind, operation, text, owner, ownerSource,
+    placement: placement?.label ?? null,
+    placementSource: index.source(placement?.owner.sourceAddressHandle),
+    registration: index.source(options?.registrationSourceAddressHandle),
+    installedVersion: options?.installedRouterVersion ?? null,
+    activeProfile: options?.activeProfile ?? null,
+  };
+}
+
+function destinationKey(destination: Destination | null | undefined): string {
+  return destination == null ? '' : JSON.stringify([destination.component, destination.viewport,
+    Object.entries(destination.parameters).sort(([a], [b]) => a.localeCompare(b))]);
+}
+
+function sameDestination(a: Effect, b: Effect): boolean {
+  return a.attempt.kind === 'match' && b.attempt.kind === 'match'
+    && a.attempt.config.identityHandle === b.attempt.config.identityHandle
+    && destinationKey(a.outcome.destination) === destinationKey(b.outcome.destination);
+}
+
+function comparable(effect: Effect): string {
+  const { outcome, reentry } = effect;
+  return JSON.stringify([reentry, outcome.disposition, outcome.href, outcome.address,
+    destinationKey(outcome.destination), destinationKey(outcome.copied), destinationKey(outcome.reload)]);
+}
+
+function reasonFor(input: MigrationInput, before: Effect, after: Effect, changed: boolean): string {
+  if (before.uncertain || after.uncertain) return before.uncertain ?? after.uncertain!;
+  if (generator(input) && changed) return input.value.kind === 'string'
+    ? 'Generation tries a route id first in the original context. The proposal generates the path as written after context traversal.'
+    : 'Explicit generation now requires a resolvable identity in the requested context or an ancestor.';
+  if (input.native === 'disabled-href') return changed
+    ? 'With useHref disabled this proposal stops rewriting href. The browser, not the router, owns the click.'
+    : 'This target retains href rewriting even with router interception disabled.';
+  if (!changed) return before.outcome.disposition === 'no-match'
+    ? 'Neither interpretation finds a path or fallback. This is a pre-existing miss.'
+    : 'The evaluated outcome is the same in this placement.';
+  if (after.attempt.kind !== 'match') return after.outcome.summary;
+  if (before.attempt.kind !== 'match') return before.outcome.summary + ' The proposed target resolves.';
+  const old = before.attempt;
+  const next = after.attempt;
+  if (old.destination.match === 'id' && next.destination.match === 'path') {
+    return old.config === next.config
+      ? 'A string now follows the literal path instead of generating the route id’s preferred alias.'
+      : `The id in ${old.selected.label} selects ${old.destination.component}; the proposal reads the same string as a path to ${next.destination.component}.`;
+  }
+  if (next.destination.match === 'id' && old.destination.match !== 'id') {
+    return `The explicit identity now selects ${next.destination.component} in ${next.selected.label} instead of the former path.`;
+  }
+  if (old.destination.match === 'fallback') return 'The original path reaches a fallback; explicit identities cannot use that fallback.';
+  if (old.config !== next.config) return 'The selected route changes in this placement.';
+  if (destinationKey(old.destination) !== destinationKey(next.destination)) {
+    return 'The route still matches, but its parameters or viewport change. Old viewport syntax can become parameter data.';
+  }
+  if (before.outcome.href !== after.outcome.href) return 'The click is preserved, but generating the explicit identity changes the href.';
+  if (before.outcome.address === after.outcome.address) {
+    const a = before.outcome.reload ?? before.outcome.copied;
+    const b = after.outcome.reload ?? after.outcome.copied;
+    if (a != null && b != null && a.id !== b.id) {
+      return `The direct destination is preserved. Reopening the URL selects route “${b.id ?? b.component}” instead of “${a.id ?? a.component}”.`;
+    }
+    return 'The direct destination is preserved but reopening the address changes the route.';
+  }
+  return 'The generated path, query or written address changes.';
+}
+
+function assess(resolver: NavigationResolver, input: MigrationInput): Review {
+  const base = common(input, resolver.index);
+  const provider = input.options == null ? null : routerProviderProblem(resolver.index.app, input.options);
+  if (input.excluded != null || provider != null) {
+    const status = input.excluded ?? 'unknown';
+    const reason = input.reason ?? provider ?? 'This source is not proved to be a router instruction.';
+    return { input, row: { ...base, status, before: null, after: null, legacy: null, reason,
+      alternatives: [], manualChecks: status === 'not-ours' ? [] : [reason] } };
+  }
+  const before = evaluate(resolver, input, false);
+  const saved = generator(input) ? null : before.outcome.href ?? before.outcome.address;
+  const after = evaluate(resolver, input, true, false, saved);
+  const legacy = evaluate(resolver, input, true, true, saved);
+  const open = before.uncertain != null || after.uncertain != null;
+  const changed = comparable(before) !== comparable(after)
+    || (before.attempt.kind === 'match' && after.attempt.kind === 'match'
+      && before.outcome.destination != null && !sameDestination(before, after));
+  const reason = reasonFor(input, before, after, changed);
+  const manualChecks: string[] = [];
+  if (open) manualChecks.push(reason);
+  if (generator(input)) manualChecks.push('Check synchronous vs asynchronous return and failure. Resolve the generated value as its caller does before testing navigation and bookmarks.');
+  if (input.customAttribute) manualChecks.push('Inspect the named attribute and its consumer. No anchor href is inferred.');
+  if (input.compound) manualChecks.push('Retain every companion option, including context and active bindings, when reviewing the target.');
+  if (input.contract) manualChecks.push('Assumes the caller supplies this app’s registered IRouter, as declared.');
+  if (input.kind === 'guard') manualChecks.push('Check the guard branch, cancellation and redirected navigation at runtime.');
+  if (saved != null && (changed || destinationKey(legacy.outcome.saved) !== destinationKey(after.outcome.saved))) {
+    manualChecks.push(`Open ${saved} directly with and without LegacyUrlSyntax. Check real bookmarks, reload and Back separately.`);
+  }
+  if (input.native != null) manualChecks.push('Test a native or modified click and inspect the rendered attribute in the deployed document.');
+  if (input.placement?.parent != null && input.placement.children.length === 0) {
+    manualChecks.push('Check the displayed page in the intended build. No implicit sibling or host-relative page rule is assumed.');
+  }
+  return { input, before, row: { ...base, status: open ? 'unknown' : changed ? 'changed' : 'unchanged',
+    before: before.outcome, after: after.outcome, legacy: legacy.outcome, reason, alternatives: [], manualChecks } };
+}
+
+interface Proposal {
+  readonly value: string;
+  readonly apply: (input: MigrationInput) => MigrationInput;
+}
+
+function proposal(review: Review): Proposal | null {
+  const { input, before } = review;
+  if (review.row.status !== 'changed' || before?.attempt.kind !== 'match' || input.value.kind !== 'string'
+    || input.native != null || input.bound || input.companionParams || input.compound || generator(input)) return null;
+  const token = input.value.value;
+  if (!/^[\w-]+(?:\/[\w-]+)*(?:@[\w-]+)?$/u.test(token)) return null;
+  if (before.attempt.destination.match === 'id' && input.slot !== 'route' && input.slot !== 'href') {
+    return input.kind === 'template'
+      ? { value: 'route: ' + token, apply: current => ({ ...current, slot: 'route' }) }
+      : { value: input.kind === 'guard' ? `({ component: '${token}' })` : `{ component: '${token}' }`, apply: current => ({ ...current,
+          value: { kind: 'object', slot: 'component', value: token, params: {}, viewport: null, children: [] } }) };
+  }
+  if (input.slot === 'route' || token.includes('@')) {
+    const path = before.attempt.path;
+    if (!path || !/^[\w-]+(?:\/[\w-]+)*$/u.test(path)) return null;
+    return { value: input.kind === 'template' ? path : `'${path}'`, apply: current => ({
+      ...current, slot: current.slot === 'route' ? 'primary' : current.slot, value: { kind: 'string', value: path },
+    }) };
+  }
+  return null;
+}
+
+/** Never recommend a replacement for one mount based only on what it preserves there. */
+function alternatives(resolver: NavigationResolver, group: readonly Review[]): readonly SemanticRouterMigrationRow[] {
+  const candidates = group.map(proposal).filter((value): value is Proposal => value != null);
+  const accepted: SemanticRouterMigrationAlternative[] = [];
+  let conflict: string | null = null;
+  for (const candidate of new Map(candidates.map(value => [value.value, value])).values()) {
+    let changesHref = false;
+    const valid = group.every(({ input, before, row }) => {
+      if (before == null || row.status === 'unknown' || before.outcome.destination == null) return false;
+      const replacement = evaluate(resolver, candidate.apply(input), true);
+      if (!sameDestination(before, replacement) || before.outcome.address !== replacement.outcome.address
+        || replacement.uncertain != null) {
+        const next = replacement.outcome.destination;
+        if (next != null && replacement.uncertain == null && next.component !== before.outcome.destination.component) {
+          conflict = `In ${row.placement ?? 'another placement'}, “${candidate.value}” selects ${next.component} instead of ${before.outcome.destination.component}.`;
+        }
+        return false;
+      }
+      changesHref ||= before.outcome.href !== replacement.outcome.href;
+      return true;
+    });
+    if (valid) accepted.push({ value: candidate.value,
+      preserves: 'Keeps the planned destination, parameters and written address in every evaluated placement.',
+      tradeoff: changesHref ? 'Changes the rendered href. It does not repair previously shared URLs.'
+        : 'Review only. Verify activation and historical URLs separately.' });
+  }
+  return group.map(({ row }) => {
+    if (row.status !== 'changed') return row;
+    if (candidates.length > 0 && accepted.length === 0 && group.length > 1) {
+      const mounts = [...new Set(group.map(item => item.row.placement ?? item.row.owner ?? 'unknown'))];
+      return { ...row, reason: row.reason + ' No shared alternative is proved across ' + mounts.join(', ') + '.',
+        manualChecks: [...row.manualChecks, conflict ?? 'Review each mount before changing this shared source.'] };
+    }
+    return { ...row, alternatives: accepted };
+  });
+}
+
+/** Read-only, on one committed analysis. The target changes routing rules,
+ * never the live registration, installed graph or ordinary diagnostics. */
+export function collectRouterMigrationRows(
+  store: KernelStore,
+  app: AureliaAppWorldProjectEmission,
+  signal: AbortSignal | undefined,
+  target: SemanticRouterMigrationTarget,
+): readonly SemanticRouterMigrationRow[] {
+  const index = new MigrationContexts(store, app, target, signal);
+  const resolver = new NavigationResolver(index);
+  const groups = new Map<string, Review[]>();
+  // The imperative pass indexes guard declarations for both kinds of site.
+  for (const inputs of [imperativeInputs(index), templateMigrationInputs(index)]) {
+    for (const input of inputs) {
+      signal?.throwIfAborted();
+      const { source } = input;
+      const key = JSON.stringify([source.filePath, source.start, source.end, input.kind, input.operation]);
+      const group = groups.get(key) ?? [];
+      group.push(assess(resolver, input));
+      groups.set(key, group);
+    }
+  }
+  return [...groups.values()].flatMap(group => alternatives(resolver, group));
+}

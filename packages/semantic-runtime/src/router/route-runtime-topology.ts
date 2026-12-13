@@ -35,6 +35,8 @@ import type {
   KernelStoreRecord,
 } from '../kernel/store.js';
 import { KernelVocabulary } from '../kernel/vocabulary.js';
+import { RouterViewportCustomElementResource } from '../resources/built-in-resources.js';
+import { readBuiltInVisibleTemplateResource } from '../template/compiler-resource-lookup.js';
 import {
   HydrateElementInstruction,
   InterpolationInstruction,
@@ -749,7 +751,8 @@ function viewportDraftsByOwnerContext(
     if (ownerRouteConfigContext == null || ownerRouteConfigContext.length === 0) {
       continue;
     }
-    const controllers = resource.runtimeAnalysis.runtimeRendering.controllers.filter(isViewportController);
+    const controllers = resource.runtimeAnalysis.runtimeRendering.controllers.filter(controller =>
+      isViewportController(publication, controller));
     for (const owner of ownerRouteConfigContext.filter((candidate) =>
       templateResourceBelongsToAppRoot(resource, candidate)
     )) {
@@ -945,9 +948,13 @@ function viewportFieldIsOpen(state: ViewportFieldState): boolean {
     || state.stateKind === ViewportFieldStateKind.Open;
 }
 
-function isViewportController(controller: RuntimeControllerFrame): boolean {
-  return controller.creationKind === RuntimeControllerCreationKind.CustomElement
-    && controller.name === 'au-viewport';
+function isViewportController(publication: KernelPublicationContext, controller: RuntimeControllerFrame): boolean {
+  if (controller.creationKind !== RuntimeControllerCreationKind.CustomElement || controller.instructionProductHandle == null) {
+    return false;
+  }
+  const instruction = publication.readProductDetail(TemplateProductDetails.Instruction, controller.instructionProductHandle);
+  return instruction instanceof HydrateElementInstruction
+    && readBuiltInVisibleTemplateResource(publication, instruction.resource) instanceof RouterViewportCustomElementResource;
 }
 
 function viewportPropertiesFromController(
