@@ -9,6 +9,7 @@ import { chromium } from 'playwright';
 import { getTask } from '../agent-eval/tasks.mjs';
 import { score } from '../agent-eval/score.mjs';
 import { read, sha256, treeDigest } from './design.mjs';
+import { checkAssignment } from './screen.mjs';
 
 const { values, positionals: [file, ...jobs] } = parseArgs({
   allowPositionals: true, options: { recheck: { type: 'boolean' } },
@@ -25,6 +26,7 @@ try {
     const previous = existsSync(at('score.json')) ? read(at('score.json')) : undefined;
     if (previous && !values.recheck) continue;
     const run = read(at('input.json'));
+    checkAssignment(plan, run);
     if (!Object.hasOwn(plan.arms, run.name)) continue;
     const outcome = read(at('outcome.json'));
     assert.equal(run.job, job);
@@ -51,7 +53,7 @@ try {
       result.verdict = 'fail';
     }
     if (previous) {
-      for (const key of ['verdict', 'blockers', 'sourceDigest', 'answerDigest', 'review', 'changed', 'submittedDigest']) {
+      for (const key of ['verdict', 'blockers', 'sourceDigest', 'answerDigest', 'review', 'changed', 'submittedDigest', 'effect']) {
         if (key in previous) assert.deepEqual(result[key], previous[key], job + ': score drift for ' + key);
       }
       console.log(job, 'verified', result.verdict);

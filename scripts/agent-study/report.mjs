@@ -8,7 +8,7 @@ const { positionals: [plan, output], values } = parseArgs({
 });
 const study = read(plan);
 const data = rows(study);
-const matched = blocks(data, Object.keys(study.arms));
+const matched = blocks(data, Object.keys(study.arms), study.screen?.jobs);
 const result = values.blind
   ? data.map(packet).filter(p => p.criteria.length).sort((a, b) => a.id.localeCompare(b.id))
   : { blocks: matched, ...report(data, values.decisions ? read(values.decisions) : {}) };

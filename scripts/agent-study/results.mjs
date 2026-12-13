@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { instructions, read, sha256 } from './design.mjs';
+import { checkAssignment } from './screen.mjs';
 
 export function rows(plan) {
   const cases = [];
@@ -13,6 +14,7 @@ export function rows(plan) {
       throw new Error('Unfinished trial or score: ' + job);
     }
     const input = read(at('input.json'));
+    checkAssignment(plan, input);
     if (!Object.hasOwn(plan.arms, input.name)) throw new Error('Unexpected condition: ' + job);
     const arm = plan.arms[input.name];
     if (!input.runAgent || input.job !== job || input.prompt !== instructions(input.definition, arm)
@@ -40,8 +42,14 @@ export function rows(plan) {
 }
 
 // Do not compare unequal task mixes, or a variant with a different set of
-// documents under one arm. The operator still needs to check intended blocks.
-export function blocks(cases, arms) {
+// documents under one arm. A fixed schedule also catches a whole missing block.
+export function blocks(cases, arms, jobs) {
+  if (jobs) {
+    const observed = new Set(cases.map(row => row.input.job));
+    if (cases.length !== jobs.length || !jobs.every(job => observed.has(job))) {
+      throw new Error('Assigned screen incomplete or contains unassigned trials');
+    }
+  }
   const groups = new Map();
   for (const { input } of cases) {
     const key = [input.task, input.variant, input.rep].join('.');

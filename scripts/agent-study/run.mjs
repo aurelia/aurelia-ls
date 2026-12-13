@@ -8,6 +8,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { advice, instructions, read, sha256, treeDigest } from './design.mjs';
 import { attempt, clientArgs, clientEnv } from './client.mjs';
+import { checkAssignment, checkPlan } from './screen.mjs';
 
 const { positionals, values } = parseArgs({
   allowPositionals: true, options: { 'run-agent': { type: 'boolean' } },
@@ -26,6 +27,7 @@ const kit = realpathSync(plan.kit);
 const dir = realpathSync(plan.records);
 const docs = realpathSync(plan.docs);
 const job = [task, variant, rep, name].join('.');
+checkPlan(plan, job);
 const authorized = Boolean(values['run-agent']);
 const output = path.join(dir, (authorized ? '' : 'stage-') + job);
 
@@ -76,12 +78,14 @@ const protectedState = () => ({
 const initial = protectedState();
 const data = {
   job, name, rep: Number(rep), variant, task, root, definition, initial,
-  prompt, toolHash, client: execFileSync(client, ['--version'], { ...exec, env: clientEnv() }).trim(),
+  prompt, toolHash, client: authorized ? execFileSync(client, ['--version'], { ...exec, env: clientEnv() }).trim() : null,
+  planHash: sha256(JSON.stringify(plan)),
   stack: plan.stack, kitHash: sha256(readFileSync(path.join(kit, 'kit.json'))),
   clientHash: sha256(readFileSync(client)), args: clientArgs(root, arm),
   condition: sha256(JSON.stringify(arm)),
   runAgent: authorized, timeout: plan.timeout, started: new Date().toISOString(),
 };
+checkAssignment(plan, data);
 json('input.json', data);
 console.log(job, root, definition.sourceDigest);
 if (authorized) {

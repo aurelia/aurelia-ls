@@ -7,6 +7,10 @@ part of the application being evaluated. Use only material fit for submission
 to the selected agent. Never give the agent this checkout, the kit, the
 judge, outcomes, neighboring sessions or study records.
 
+The [second study](screen.md) has a fixed six-condition edit screen.
+Its preview does not invoke a client, stage a case or call a model. The
+custom plans below remain available for reproducing the first study.
+
 ## Freeze the inputs
 
 1. Prepare and qualify a kit as described in the judge. Install the exact
