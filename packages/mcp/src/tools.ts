@@ -11,7 +11,7 @@ import {
   type AureliaDocsFetchResult,
   type AureliaDocsSearchResult,
 } from '@aurelia-ls/patterns';
-import { readAureliaDocsCorpusForMcp } from './docs-runtime.js';
+import { docsSourceText, readAureliaDocsForMcp } from './docs-runtime.js';
 import { AureliaMcpSemanticRuntimeAdapter } from './runtime-adapter.js';
 import { aureliaMcpErrorResult } from './tool-errors.js';
 import {
@@ -283,22 +283,37 @@ function patternExample(input: AureliaMcpPatternExampleInput): AureliaMcpRespons
     const supported = aureliaPatternExamples.map((candidate) => candidate.patternId).join(', ');
     throw new Error(`Unknown Aurelia patternId '${input.patternId}'. Use aurelia_pattern_menu first. Available patternId values: ${supported}`);
   }
-  return localToolResponse(aureliaMcpToolNames.patternExample, pattern);
-}
-
-function docsSearch(input: AureliaMcpDocsSearchInput): AureliaMcpResponse<AureliaDocsSearchResult & { readonly displayText: string }> {
-  const result = searchAureliaDocs(readAureliaDocsCorpusForMcp(), input);
-  return localToolResponse(aureliaMcpToolNames.docsSearch, {
-    ...result,
-    displayText: docsSearchDisplayText(result),
+  return localToolResponse(aureliaMcpToolNames.patternExample, {
+    ...pattern,
+    applicability: 'Offline example. Verify the assumptions and installed framework before adapting; no project was checked.',
   });
 }
 
-function docsFetch(input: AureliaMcpDocsFetchInput): AureliaMcpResponse<AureliaDocsFetchResult & { readonly displayText: string }> {
-  const result = fetchAureliaDocs(readAureliaDocsCorpusForMcp(), input);
+function docsSearch(input: AureliaMcpDocsSearchInput) {
+  const { corpus, source } = readAureliaDocsForMcp();
+  const result = searchAureliaDocs(corpus, input);
+  const { page } = result;
+  const nextCall = page.nextCursor == null ? null : {
+    name: aureliaMcpToolNames.docsSearch,
+    arguments: {
+      query: result.query,
+      documentPathPrefix: input.documentPathPrefix,
+      page: { size: page.size || undefined, cursor: page.nextCursor },
+    },
+  };
+  return localToolResponse(aureliaMcpToolNames.docsSearch, {
+    ...result, source, nextCall,
+    displayText: [docsSearchDisplayText(result), docsSourceText(source),
+      ...(nextCall ? ['Next call: ' + JSON.stringify(nextCall)] : [])].join('\n'),
+  });
+}
+
+function docsFetch(input: AureliaMcpDocsFetchInput) {
+  const { corpus, source } = readAureliaDocsForMcp();
+  const result = fetchAureliaDocs(corpus, input);
   return localToolResponse(aureliaMcpToolNames.docsFetch, {
-    ...result,
-    displayText: docsFetchDisplayText(result),
+    ...result, source,
+    displayText: docsFetchDisplayText(result) + '\n' + docsSourceText(source),
   });
 }
 
@@ -314,16 +329,17 @@ function localToolResponse<TValue>(tool: string, value: TValue): AureliaMcpRespo
 
 function docsSearchDisplayText(result: AureliaDocsSearchResult): string {
   if (result.items.length === 0 && result.page.size === 0) {
-    return `Docs search for "${result.query}" returned no rows because page.size=0.`;
+    return `Docs search for ${JSON.stringify(result.query)} requested no rows (page.size=0). Use a positive page size to read results.`;
   }
   if (result.items.length === 0) {
-    return `No bundled Aurelia docs results for "${result.query}".`;
+    return `No docs results on this page for ${JSON.stringify(result.query)}.`;
   }
-  const rows = result.items
-    .slice(0, 5)
-    .map((item) => `${item.documentPath}${item.sectionAnchor === undefined ? '' : `#${item.sectionAnchor}`}: ${item.heading ?? item.title}`);
-  const next = result.page.nextCursor === undefined ? '' : ` nextCursor=${result.page.nextCursor}.`;
-  return `Docs results for "${result.query}": ${rows.join(' | ')}.${next}`;
+  // Every item advanced over by the cursor must be selectable from text.
+  return [
+    `Docs results for ${JSON.stringify(result.query)}: ${result.items.length} on this page. Fetch with ${aureliaMcpToolNames.docsFetch}:`,
+    ...result.items.map(({ documentPath, sectionAnchor, headingPath, title }) =>
+      `${headingPath.join(' / ') || title}: ${JSON.stringify({ documentPath, sectionAnchor })}`),
+  ].join('\n');
 }
 
 function docsFetchDisplayText(result: AureliaDocsFetchResult): string {

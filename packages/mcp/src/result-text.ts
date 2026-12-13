@@ -1,3 +1,4 @@
+import type { AureliaDocsFetchResult, AureliaPatternExample, AureliaPatternMenuItem } from '@aurelia-ls/patterns';
 import { frameworkReviewText, isFrameworkReviewPage } from './framework-review.js';
 import { isRouterMigration, routerMigrationText } from './router-migration.js';
 
@@ -13,9 +14,9 @@ export function aureliaMcpResultText(value: unknown): string {
       return `${tool}: ${payload.summary}`;
     }
     if (isRecord(payload)) {
-      const patternText = patternPayloadDisplayText(payload);
-      if (patternText != null) {
-        return `${tool}: ${patternText}`;
+      const guidance = guidanceText(payload);
+      if (guidance != null) {
+        return `${tool}: ${guidance}`;
       }
       const displayText = topLevelDisplayText(payload);
       const semanticChildren: { key: string; child: { readonly summary: string } }[] = [];
@@ -41,65 +42,82 @@ export function aureliaMcpResultText(value: unknown): string {
   return 'Aurelia MCP returned structured content.';
 }
 
-function patternPayloadDisplayText(payload: Record<string, unknown>): string | null {
+// Use a fence longer than any run in the sample, including documentation
+// about Markdown itself. Never re-open source files to construct the text.
+function codeBlock(language: string, code: string): string {
+  const marker = '`'.repeat(Math.max(3, ...[...code.matchAll(/`+/gu)].map(match => match[0].length + 1)));
+  return marker + language + '\n' + code + (code.endsWith('\n') ? '' : '\n') + marker;
+}
+
+function guidanceText(payload: Record<string, unknown>): string | null {
   if (Array.isArray(payload.items) && !('query' in payload) && payload.items.every(isPatternMenuItem)) {
-    if (payload.items.length === 0) {
-      return 'Pattern menu returned no results.';
-    }
-    const rows = payload.items
-      .slice(0, 8)
-      .map((item) => `${item.patternId}: ${item.title}`);
-    const remaining = payload.items.length - rows.length;
-    return `Pattern menu returned ${payload.items.length} result(s): ${rows.join(' | ')}${remaining > 0 ? ` | +${remaining} more` : ''}.`;
+    if (payload.items.length === 0) return 'Pattern menu returned no results.';
+    return [
+      `Pattern menu returned ${payload.items.length} result(s). Use aurelia_pattern_example with patternId:`,
+      ...payload.items.map(item => `${item.patternId}: ${item.title}`),
+    ].join('\n');
   }
   if (isPatternExample(payload)) {
-    const filePaths = payload.source.files
-      .slice(0, 4)
-      .map((file) => file.path);
-    const remainingFiles = payload.source.files.length - filePaths.length;
-    const followUp = Array.isArray(payload.support.followUp)
-      ? payload.support.followUp
-        .filter(isPatternFollowUp)
-        .map((row) => row.queryKind == null ? row.tool : `${row.tool}:${row.queryKind}`)
-      : [];
+    const { patternId, title, source, guidance, adaptation, support } = payload;
+    const followUp = support.followUp?.map(row => row.queryKind == null ? row.tool : `${row.tool}:${row.queryKind}`);
     return [
-      `Pattern ${payload.patternId}: ${payload.title}.`,
-      payload.guidance.summary,
-      `Files: ${filePaths.join(', ')}${remainingFiles > 0 ? `, +${remainingFiles} more` : ''}.`,
-      followUp.length === 0 ? '' : `Follow-up: ${followUp.join(', ')}.`,
-    ].filter((part) => part.length > 0).join(' ');
+      `Pattern ${patternId}: ${title}.`,
+      guidance.summary,
+      payload.applicability,
+      ...adaptation.assumptions.map(item => 'Assumes: ' + item.summary),
+      ...guidance.whenNotToUse.map(item => 'Not for: ' + item),
+      ...source.files.map(file => file.path + '\n' + codeBlock(file.language, file.contents)),
+      ...adaptation.handoffNotes.map(item => item.summary + ' ' + item.action),
+      followUp?.length ? 'Follow-up: ' + followUp.join(', ') + '. Use the target workspace after saving.' : '',
+      ...(support.refs ?? []).map(ref => ref.title + ': ' + ref.url),
+    ].filter(Boolean).join('\n');
+  }
+  if (isDocsFetch(payload)) {
+    const lines = [payload.displayText];
+    for (const section of payload.sections) {
+      const label = section.headingPath.join(' / ') || payload.title;
+      lines.push(`${label} (lines ${section.startLine}–${section.endLine})`);
+      if (section.prose) lines.push(section.prose);
+      for (const fence of section.codeFences) {
+        if (!fence.code) continue;
+        lines.push(`Example at line ${fence.startLine}${fence.truncated ? ' (truncated)' : ''}:`, codeBlock(fence.language, fence.code));
+      }
+    }
+    const empty = payload.sections.every(section => !section.prose && !section.codeFences.length);
+    if (empty || payload.truncated) {
+      if (empty) lines.push('Heading only; inspect a subsection.');
+      if (payload.truncated) lines.push('Partial excerpt. Fetch a specific section or increase maxChars (up to 12000).');
+      const current = payload.sections.at(-1)?.sectionAnchor;
+      const start = payload.availableSections.findIndex(item => item.sectionAnchor === current) + 1;
+      const next = payload.availableSections.slice(start, start + 5).flatMap(item =>
+        item.sectionAnchor == null ? [] : [item.sectionAnchor]);
+      if (next.length) lines.push('Following sectionAnchor values: ' + next.join(', '));
+    }
+    return lines.join('\n');
   }
   return null;
 }
 
-function isPatternMenuItem(value: unknown): value is { patternId: string; title: string; summary: string } {
+function isPatternMenuItem(value: unknown): value is AureliaPatternMenuItem {
   return isRecord(value)
     && typeof value.patternId === 'string'
     && typeof value.title === 'string'
     && typeof value.summary === 'string';
 }
 
-function isPatternExample(value: Record<string, unknown>): value is {
-  patternId: string;
-  title: string;
-  guidance: { summary: string };
-  source: { files: readonly { path: string }[] };
-  support: { followUp?: readonly unknown[] };
-} {
-  return typeof value.patternId === 'string'
-    && typeof value.title === 'string'
-    && isRecord(value.guidance)
-    && typeof value.guidance.summary === 'string'
-    && isRecord(value.source)
-    && Array.isArray(value.source.files)
-    && value.source.files.every((file) => isRecord(file) && typeof file.path === 'string')
-    && isRecord(value.support);
+function isPatternExample(value: Record<string, unknown>): value is Record<string, unknown>
+  & AureliaPatternExample & { applicability?: string } {
+  return typeof value.patternId === 'string' && typeof value.title === 'string'
+    && isRecord(value.guidance) && Array.isArray(value.guidance.whenNotToUse)
+    && isRecord(value.source) && Array.isArray(value.source.files)
+    && isRecord(value.adaptation) && Array.isArray(value.adaptation.assumptions)
+    && Array.isArray(value.adaptation.handoffNotes) && isRecord(value.support);
 }
 
-function isPatternFollowUp(value: unknown): value is { tool: string; queryKind?: string } {
-  return isRecord(value)
-    && typeof value.tool === 'string'
-    && (value.queryKind == null || typeof value.queryKind === 'string');
+function isDocsFetch(value: Record<string, unknown>): value is Record<string, unknown>
+  & AureliaDocsFetchResult & { displayText: string } {
+  return typeof value.documentPath === 'string' && typeof value.displayText === 'string'
+    && Array.isArray(value.sections) && Array.isArray(value.availableSections);
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
