@@ -105,3 +105,33 @@ test('ordinary and composed input spreads use the receiving type for checked and
   });
   assert.deepEqual(aot, jit);
 });
+
+test('a descendant named append cannot shadow form construction before later siblings', async t => {
+  const fixtureRoot = await stage(t);
+  await writeFile(resolve(fixtureRoot, 'src/name-editor.html'),
+    '<form><fieldset><input name="append" value.bind="text"></fieldset>tail <strong>${text}</strong><!--end--></form>');
+  const batch = await ProductionBuildBatch.create({
+    fixtureRoot, adapterSpecifier: resolve(import.meta.dirname, '../out/aot-adapter.js'),
+    compilationMode: 'strict', keepOutput: false,
+  });
+  t.after(() => batch.close());
+  assertAotBuildEvidence(batch.aotEvidence);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const dir of [batch.jitOutDir, batch.aotOutDir]) {
+    const server = new StaticBuildServer(dir);
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    try {
+      await page.goto(await server.start());
+      assert.deepEqual(errors, []);
+      assert.equal(await page.evaluate(() => document.querySelector('form').append === document.querySelector('input')), true);
+      assert.equal(await page.locator('form').textContent(), 'tail alpha');
+      await page.locator('input').fill('bravo');
+      assert.equal(await page.locator('form').textContent(), 'tail bravo');
+      await page.evaluate(() => window.stopEditor());
+      assert.deepEqual(errors, []);
+    } finally { await page.close(); await server.close(); }
+  }
+});

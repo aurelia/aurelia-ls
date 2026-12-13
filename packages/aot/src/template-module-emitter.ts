@@ -778,7 +778,7 @@ function emitTemplateNodeValue(
     "  const $document = $platformDocument.createElement('template').content.ownerDocument;",
   ];
 
-  const emitNode = (nodeId: string, parent: string | null): void => {
+  const emitNode = (nodeId: string, appendToParent: string | null): void => {
     if (emitted.has(nodeId)) {
       throw invalidHandoff(request, `Compiled tree node '${nodeId}' has more than one structural owner.`);
     }
@@ -789,7 +789,7 @@ function emitTemplateNodeValue(
     switch (node.nodeKind) {
       case 'fragment':
         lines.push(`  const ${variable} = $document.createDocumentFragment();`);
-        for (const childId of node.children) emitNode(childId, variable);
+        for (const childId of node.children) emitNode(childId, `${variable}.append`);
         break;
       case 'element': {
         if (node.customElementIs !== null && typeof node.customElementIs !== 'string') {
@@ -822,27 +822,33 @@ function emitTemplateNodeValue(
         }
         emitAttributes(node, variable, attributes, request, lines);
         emitNativeRangeInitialization(node, variable, request, lines);
-        if (node.templateContentNodeId == null) {
-          for (const childId of node.children) emitNode(childId, variable);
+        if (node.templateContentNodeId != null) {
+          emitNode(node.templateContentNodeId, `${variable}.content.append`);
         } else {
-          emitNode(node.templateContentNodeId, `${variable}.content`);
+          let append = `${variable}.append`;
+          if (node.namespaceUri === htmlNamespace && node.tagName === 'form' && node.children.length > 1) {
+            // A descendant control named "append" can hide the method as soon as its subtree is inserted.
+            append = `${variable}Append`;
+            lines.push(`  const ${append} = ${variable}.append.bind(${variable});`);
+          }
+          for (const childId of node.children) emitNode(childId, append);
         }
         break;
       }
       case 'text':
       case 'comment': {
-        if (parent == null || typeof node.text !== 'string') {
+        if (appendToParent == null || typeof node.text !== 'string') {
           throw invalidHandoff(request, 'Compiled text or comment requires a parent and literal data.');
         }
         // append(string) creates one Text in the parent's document, even for an empty
         // string. Keep one write per leaf: adjacent nodes and markers address distinct targets.
         const data = emitJavaScriptValue(node.text, request);
         const leaf = node.nodeKind === 'text' ? data : `$document.createComment(${data})`;
-        lines.push({ code: `  ${parent}.append(${leaf});`, source: node.source });
+        lines.push({ code: `  ${appendToParent}(${leaf});`, source: node.source });
         return;
       }
     }
-    if (parent != null) lines.push(`  ${parent}.append(${variable});`);
+    if (appendToParent != null) lines.push(`  ${appendToParent}(${variable});`);
   };
 
   emitNode(tree.compilerCarrierNodeId, null);
