@@ -162,6 +162,7 @@ test('stdio: discover, page and re-read exact migration evidence, then save, rec
     const detail = await review({ rowId: link.id });
     expect(detail.value.rows).toEqual([link]);
     expect(detail.value.selected.rows).toBe(1);
+    expect(detail.text).toContain('Selected: 1 row, 1 site.');
     expect(detail.text).toContain('Archive');
     expect(detail.text).toContain('Report');
     expect(link.alternatives.length).toBeGreaterThan(0);
@@ -193,6 +194,7 @@ test('stdio: discover, page and re-read exact migration evidence, then save, rec
     expect(outside.value.totals).toEqual(totals);
     expect(outside.value.manualChecks).toEqual(summary.value.manualChecks);
     expect(outside.text).toContain('Selected: 0 rows, 0 sites');
+    expect(outside.text).toContain('Remove the filters');
     expect(outside.text).not.toContain('Next call:');
     for (const check of outside.value.manualChecks) expect(outside.text).toContain(check);
     const foreign = await read<unknown>(projectTool, {
@@ -227,6 +229,7 @@ new Aurelia().register(StandardConfiguration,RouterConfiguration.customize({useU
     expect(owners.value.selected).toMatchObject({
       sites: 1, rows: 2, changed: 1, unchanged: 1, sitesByStatus: { changed: 1, unchanged: 1 },
     });
+    expect(owners.text).toContain('Selected: 2 rows, 1 site.');
     const [a, b] = owners.value.rows;
     expect(a!.id).not.toBe(b!.id);
     expect(a!.siteId).toBe(b!.siteId);
@@ -295,7 +298,7 @@ test('a queued migration preserves its selectors and vetoes route edits during p
     const projectKey = (map.value.value as SemanticRuntimeSummary).projects[0]!.projectKey;
     const request = {
       workspaceRoot, projectKey, ...proposal, kind: 'template' as 'template' | 'imperative',
-      source: { filePath: path.join(workspaceRoot, 'app.html') }, page: { size: 1 },
+      source: { filePath: path.join(workspaceRoot, 'app.html'), start: 3, end: 17 }, page: { size: 1 },
     };
     const pending = adapter.projectConfigurations(request, projectDetachedAureliaMcpResponse);
     request.kind = 'imperative';
@@ -303,7 +306,8 @@ test('a queued migration preserves its selectors and vetoes route edits during p
     const page = (await pending).value.value as AureliaMcpRouterMigration;
     expect(page.rows[0]!.kind).toBe('template');
     const follow = page.nextCall!.arguments;
-    expect(follow).toMatchObject({ kind: 'template', source: { filePath: path.join(workspaceRoot, 'app.html') } });
+    expect(follow.kind).toBe('template');
+    expect(follow.source).toEqual({ filePath: path.join(workspaceRoot, 'app.html') });
     const next = await adapter.projectConfigurations(follow, projectDetachedAureliaMcpResponse);
     expect(next.value).toMatchObject({ result: 'answered', value: { rows: [{ kind: 'template' }] } });
     await expect(adapter.projectConfigurations({ workspaceRoot, projectKey, ...proposal }, () => {

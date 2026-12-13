@@ -26,7 +26,12 @@ export interface AureliaMcpRouterMigration extends SemanticRouterMigrationResult
 }
 
 function filters({ kind, status, owner, source, rowId, siteId }: AureliaMcpProjectConfigurationsInput) {
-  return { kind, status, owner, source, rowId, siteId };
+  // Direct TypeScript callers can supply a structurally compatible source
+  // with extra range fields. Neither start nor end is a public selector.
+  return {
+    kind, status, owner, rowId, siteId,
+    source: source == null ? undefined : { filePath: source.filePath, offset: source.offset },
+  };
 }
 
 /** Keep migration selectors out of every other project view, including the default inventory. */
@@ -87,14 +92,21 @@ export function projectRouterMigration(
       ...value,
       view: 'router-migration',
       nextCall,
-      guidance: valid
-        ? 'For this project and target, use rowId=rows[].id for one placement or siteId=rows[].siteId for all placements. '
-          + 'Start that lookup without other filters or a cursor; follow nextCall for more. '
-          + 'Inspect every owner before acting on an alternative. '
-          + 'After saving, restart without IDs or cursor. An empty result does not verify compatibility.'
-        : null,
+      guidance: valid ? migrationGuidance(value, nextCall != null) : null,
     },
   };
+}
+
+function migrationGuidance(value: SemanticRouterMigrationResult, hasNext: boolean): string {
+  const restart = 'After saving, restart without IDs or cursor. An empty result does not verify compatibility.';
+  if (value.totals.rows === 0) return restart;
+  if (value.selected.rows === 0) return 'No matches. Remove the filters to see other sites. ' + restart;
+  if (value.pageCounts.rows === 0) return (hasNext
+    ? 'Follow nextCall to inspect the selected rows. '
+    : 'End of selected rows. ') + restart;
+  return 'For this project and target, use rowId=rows[].id for one placement or siteId=rows[].siteId for all placements. '
+    + 'Start that lookup without other filters or a cursor. '
+    + 'Inspect every owner before acting on an alternative. ' + restart;
 }
 
 export function isRouterMigration(value: unknown): value is AureliaMcpRouterMigration {
@@ -104,7 +116,8 @@ export function isRouterMigration(value: unknown): value is AureliaMcpRouterMigr
 
 function counts(label: string, c: SemanticRouterMigrationCounts): string {
   const s = c.sitesByStatus;
-  return `${label}: ${c.rows} rows, ${c.sites} sites (template ${c.template}, imperative ${c.imperative}, guard ${c.guard} rows). `
+  return `${label}: ${c.rows} ${c.rows === 1 ? 'row' : 'rows'}, ${c.sites} ${c.sites === 1 ? 'site' : 'sites'}. `
+    + `By kind: template ${c.template}, imperative ${c.imperative}, guard ${c.guard}. `
     + `Rows/sites: changed ${c.changed}/${s.changed}, unchanged ${c.unchanged}/${s.unchanged}, `
     + `unknown ${c.unknown}/${s.unknown}, not-ours ${c.notOurs}/${s.notOurs}, gap ${c.gap}/${s.gap}.`;
 }
