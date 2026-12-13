@@ -2,6 +2,7 @@ import type {
   OpenSemanticAppOptions,
   SemanticAppQuery,
   SemanticBuildProfileRequest,
+  SemanticFrameworkProfile,
   SemanticRuntimeAppQueryBatchRequest,
   SemanticRuntimeAppQueryRequest,
   SemanticRuntimeAnalysisCacheClearRequest,
@@ -69,8 +70,10 @@ export interface AureliaMcpWorkspaceOverviewInput extends AureliaMcpWorkspaceInp
 }
 
 export interface AureliaMcpProjectConfigurationsInput extends AureliaMcpWorkspaceInput {
-  /** Native configuration inventory (default), native diagnostics, or one project's static Vite command profile. */
-  readonly view?: 'configurations' | 'diagnostics' | SemanticBuildProfileRequest['command'] | null;
+  /** Native files, one static Vite command profile, or one saved project's semantic framework review. */
+  readonly view?: 'configurations' | 'diagnostics' | 'framework' | SemanticBuildProfileRequest['command'] | null;
+  /** A proposal never changes the active profile. Admitted only for view=framework. */
+  readonly compareTo?: SemanticFrameworkProfile;
   readonly projectKey?: SemanticNativeProjectConfigurationsRequest['projectKey'];
   readonly sourceFilePaths?: SemanticNativeProjectConfigurationsRequest['sourceFilePaths'];
   readonly page?: SemanticNativeProjectConfigurationsRequest['page'];

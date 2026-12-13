@@ -30,6 +30,12 @@ When authoring new Aurelia code:
   semantic-runtime verification steps, not autofixes.
 - Run semantic-runtime diagnostics, template diagnostics, router overview, or
   compact app queries before declaring adapted code clean.
+- If `aurelia_project_configurations` lists `view=framework`, use the matching
+  project key from `aurelia_workspace_overview` with `projectPage: {"size": 10}`.
+  Check resolved package versions and the active profile before relying on
+  examples or bundled docs. Optional `compareTo` reviews a target without
+  changing the app. Distinguish changed, unchanged and unknown sites; after
+  saving, recheck without a cursor.
 - For Vite integration, if `aurelia_project_configurations` lists `build` and
   `serve` views, compare both for the same `projectKey` and check their
   diagnostics after saving. Do not infer compilation or fallback from

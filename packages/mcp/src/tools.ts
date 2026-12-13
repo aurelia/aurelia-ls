@@ -100,7 +100,7 @@ export function registerAureliaSemanticRuntimeTools(
     aureliaMcpToolNames.projectConfigurations,
     {
       title: 'Aurelia Project Configurations',
-      description: 'Inspect aurelia.project.json policy or diagnostics, or compare Vite build/serve profiles (AOT/JIT provider, options, conflicts). No app world or config execution.',
+      description: 'Inspect aurelia.project.json policy or diagnostics, Vite build/serve (AOT/JIT), or Aurelia versions (view=framework): installed packages, active rules and optional compareTo impact at source sites. No project execution.',
       inputSchema: strictInputSchema(projectConfigurationsInputSchema),
       outputSchema: aureliaMcpResponseOutputSchema,
       annotations: readOnlyClosedWorldToolAnnotations,

@@ -5,6 +5,7 @@ import {
   SEMANTIC_TEMPLATE_ANALYSIS_BREADTHS,
   SEMANTIC_APPLICATION_ENTRYPOINT_POLICIES,
   SEMANTIC_DIAGNOSTIC_PROJECTION_POLICIES,
+  SEMANTIC_FRAMEWORK_TARGETS,
   INQUIRY_CONTINUATION_INTENTS,
   SEMANTIC_RUNTIME_DETAIL_VALUES,
   SEMANTIC_TYPE_SYSTEM_DEPENDENCY_CACHE_CLEAR_POLICIES,
@@ -17,19 +18,19 @@ const appQueryKindSchema = z.string()
 
 const pageSchema = z.object({
   size: z.number().int().nonnegative().optional()
-    .describe('Rows per page; omit for default, use 0 for summary only. Large values clamp.'),
+    .describe('Rows per page; 0 for summary. Large values clamp.'),
   cursor: z.string().nullable().optional()
-    .describe('Prior page cursor; omit first, then pass back unchanged.'),
-}).strict().describe('Paging envelope for row and summary-row queries.');
+    .describe('Omit first, then reuse nextCursor unchanged.'),
+}).strict().describe('Row or summary page.');
 
 const workspaceRootSchema = z.string()
-  .describe('Absolute workspace root to boot.');
+  .describe('Absolute workspace root.');
 
 const projectRootHintsSchema = z.array(z.string()).nullable().optional()
-  .describe('Known project-root paths to merge into project-marker discovery.');
+  .describe('Known roots to add to project discovery.');
 
 const excludedWorkspaceRootsSchema = z.array(z.string()).nullable().optional()
-  .describe('Descendant workspace roots to exclude from project and source ownership.');
+  .describe('Subtrees excluded from project and source ownership.');
 
 const projectKeySchema = z.string().nullable().optional()
   .describe('Key from aurelia_workspace_overview; omit for default app.');
@@ -38,10 +39,10 @@ const sourceFilePathSchema = z.string().nullable().optional()
   .describe('File selector; queries that cannot scope by file return result=unsupported.');
 
 const analysisDepthSchema = z.enum(SEMANTIC_APP_ANALYSIS_DEPTHS).nullable().optional()
-  .describe('Analysis depth; omit for automatic selection.');
+  .describe('Omit for automatic depth.');
 
 const applicationEntrypointPolicySchema = z.enum(SEMANTIC_APPLICATION_ENTRYPOINT_POLICIES).nullable().optional()
-  .describe('Aggregate independent app graphs only for intentional cross-entrypoint analysis.');
+  .describe('Aggregate only to analyze independent entrypoints together.');
 
 const includeAuthoringTemplatesSchema = z.boolean().nullable().optional()
   .describe('Include standalone resource-library templates; omit normally.');
@@ -59,7 +60,7 @@ const continuationIntentSchema = z.array(z.enum(INQUIRY_CONTINUATION_INTENTS)).n
   .describe('Filter follow-up intents; omit for all.');
 
 const detailSchema = z.enum(SEMANTIC_RUNTIME_DETAIL_VALUES).nullable().optional()
-  .describe('Detail level; omit for compact, use handles for kernel handles.');
+  .describe('Compact by default; use handles for kernel handles.');
 
 const diagnosticProjectionSchema = z.enum(SEMANTIC_DIAGNOSTIC_PROJECTION_POLICIES).nullable().optional()
   .describe('Diagnostic projection; use type-projection when TypeChecker cost is wanted.');
@@ -163,7 +164,7 @@ const routedSelectorShape = {
 
 const routerComparisonShape = {
   routerComparison: z.literal('redesign-2595').optional()
-    .describe('Template cursor: RC.2 link, click and saved URL vs unpublished #2595 (not a typecheck).'),
+    .describe('Template cursor: active link, click and saved URL vs unpublished #2595 (not a typecheck).'),
 } as const;
 
 const semanticAppQuerySchema = z.object({
@@ -219,12 +220,14 @@ export const workspaceOverviewInputSchema = {
 
 export const projectConfigurationsInputSchema = {
   ...workspaceShape,
-  view: z.enum(['configurations', 'diagnostics', 'build', 'serve']).nullable().optional()
-    .describe('Native file state (default) or diagnostics; build/serve read one static Vite profile without page or sourceFilePaths.'),
+  view: z.enum(['configurations', 'diagnostics', 'build', 'serve', 'framework']).nullable().optional()
+    .describe('Native state (default) or diagnostics; build/serve read static Vite settings (no page); framework analyzes saved sources.'),
   projectKey: z.string().nullable().optional()
-    .describe('From aurelia_workspace_overview. Required for build/serve; omit for all native configurations.'),
+    .describe('From aurelia_workspace_overview projectPage. Required for build/serve and framework.'),
+  compareTo: z.enum(['installed', ...SEMANTIC_FRAMEWORK_TARGETS]).optional()
+    .describe('Only for view=framework: compare the active interpretation to this target without switching. Omit for active only.'),
   sourceFilePaths: z.array(z.string()).nullable().optional()
-    .describe('Exact absolute or workspace-relative aurelia.project.json paths. Omit for all existing configurations; an empty list selects none.'),
+    .describe('Native views only: exact absolute or workspace-relative aurelia.project.json paths. Omit for all; [] selects none.'),
   ...pageShape,
 } as const;
 

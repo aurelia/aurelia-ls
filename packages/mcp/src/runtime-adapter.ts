@@ -22,6 +22,7 @@ import {
   type SemanticRuntimeSessionRegistryClearResult,
   type SemanticRuntimeSessionRegistryOverview,
 } from './session-registry.js';
+import { pageFrameworkReport, type AureliaMcpFrameworkReview } from './framework-review.js';
 import {
   aureliaMcpToolNames,
   type AureliaMcpAnalysisCacheOverviewInput,
@@ -95,13 +96,30 @@ export class AureliaMcpSemanticRuntimeAdapter {
   async projectConfigurations<TResult>(
     input: AureliaMcpProjectConfigurationsInput,
     project: AureliaMcpResponseProjector<SemanticRuntimeAnswer<
-      SemanticNativeProjectConfigurationsResult | SemanticProjectConfigurationDiagnosticsResult | SemanticBuildProfile
+      SemanticNativeProjectConfigurationsResult | SemanticProjectConfigurationDiagnosticsResult
+      | SemanticBuildProfile | AureliaMcpFrameworkReview
     >, TResult>,
   ): Promise<TResult> {
-    const { view, projectKey } = input;
-    if (view === 'build' || view === 'serve') {
+    const { view, projectKey, compareTo } = input;
+    if (compareTo != null && view !== 'framework') {
+      throw new TypeError('compareTo is only valid for view=framework.');
+    }
+    if (view === 'build' || view === 'serve' || view === 'framework') {
       if (projectKey == null || projectKey.trim() === '') {
         throw new TypeError(`view=${view} requires a projectKey from aurelia_workspace_overview.`);
+      }
+      if (view === 'framework') {
+        if (input.sourceFilePaths != null) {
+          throw new TypeError('view=framework reviews one project. Omit sourceFilePaths.');
+        }
+        return this.answerWorkspace(
+          aureliaMcpToolNames.projectConfigurations,
+          input,
+          context => pageFrameworkReport(context.runtime.frameworkReport({
+            projectKey, compareTo, inquiryProfile: 'mcp-orientation',
+          }), input.page, MCP_PAGE_POLICY),
+          project,
+        );
       }
       if (input.sourceFilePaths != null || input.page != null) {
         throw new TypeError(`view=${view} reads one project. Omit sourceFilePaths and page.`);

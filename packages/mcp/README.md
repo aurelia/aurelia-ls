@@ -93,6 +93,10 @@ inspection, and feature authoring.
   absent/ambiguous/rerouted selections, and open/truncated coverage.
 - Paged answers return opaque cursors. Follow `nextCursor` when a row or byte
   limit stops the current page.
+- In the **unreleased** build, [review framework versions](./docs/reference-v0.3.0.md#review-framework-versions-development-preview)
+  with `aurelia_project_configurations`, `view: "framework"` and the selected
+  `projectKey`. Inspect installed packages and active policy first. Add
+  `compareTo` for a source-level comparison without changing diagnostics.
 - In the development preview, compare Vite `build` and `serve` settings with
   [two project configuration views](./docs/reference-v0.3.0.md#inspect-vite-build-and-development-settings-development-preview).
   They report saved AOT/JIT options and conflicts, not what actually ran.

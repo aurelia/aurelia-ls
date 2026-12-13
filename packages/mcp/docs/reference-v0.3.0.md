@@ -142,10 +142,109 @@ using defaults without a native file have no inventory row.
 Project Configuration V1 is documented in
 [`docs/project-configuration.md`](../../../docs/project-configuration.md).
 
+### Review framework versions (development preview)
+
+Use the **unreleased** server. Check `tools/list` for `view: "framework"`
+on `aurelia_project_configurations`; this is not in the published 0.3.4 archive.
+Unlike the native inventory and Vite settings, a review analyzes an app.
+It reads saved files, not editor buffers. It never runs project configuration,
+installs packages or writes source.
+
+1. Select the root by path, not by the default app. Call
+   `aurelia_workspace_overview`:
+
+   ```json
+   { "workspaceRoot": "/work/shop", "projectPage": { "size": 10 } }
+   ```
+
+   Match `structuredContent.value.value.projects[].rootDir` or the text
+   `Project:` lines. Copy only its `projectKey`. If needed, put
+   `structuredContent.value.page.nextCursor` in `projectPage.cursor`.
+   Keep the same workspace root, hints and exclusions throughout.
+
+2. Read the current project with `aurelia_project_configurations`:
+
+   ```json
+   { "workspaceRoot": "/work/shop", "projectKey": "review-alpha", "view": "framework" }
+   ```
+
+   Replace the example key with the exact returned key. No default project
+   or `sourceFilePaths` selector is used. Inspect `active.packages`: which
+   importer resolved each specifier, package role, requested range, actual
+   manifest and version, and status. A range is not an installation. A
+   dependency can use a nested compiler, not the one at the workspace root.
+   Resolution alone does not establish registration or execution.
+
+   `active.profile` is the current **interpretation**. Normally it is
+   `installed`, using supported published versions. An explicit development
+   profile can be active even when the installed manifest still says RC.2.
+   Check `active.rules` for states and reasons, `active.observations` for sites
+   and `targets[].profile` (text: `compareTo=…`) for supported comparisons.
+
+3. Repeat with **one** `compareTo` from the list:
+
+   ```json
+   {
+     "workspaceRoot": "/work/shop",
+     "projectKey": "review-alpha",
+     "view": "framework",
+     "compareTo": "2.0.0-rc.2",
+     "page": { "size": 10 }
+   }
+   ```
+
+   On an RC.1 app with `<let review_name.bind="message" review-title.bind="message"></let>`,
+   look for a `let-underscores` change from `reviewName` to `review_name`.
+   Check the later reads of that local. The hyphenated `review-title` is a
+   control: the target remains `reviewTitle`. If camel case is intended
+   across both versions, test `review-name.bind` with reads of `reviewName`.
+   In another root on RC.2, try `"compareTo": "master-af62886741"` and
+   inspect native text binding sites such as `<textarea>Hello ${message}</textarea>`
+   and convention-discovered classes. Verify the intended displayed value
+   and which classes should be exported before editing.
+
+   Both interpretations read the **same captured sources**. The comparison
+   is `proposed`, not a profile change. A target's `revision` identifies the
+   modeled framework source, not a fingerprint of installed bytes.
+   `redesign-2595` is a separate router proposal at `1f1641b78b`, **not**
+   master or GA. For a specific link use the [cursor review](#review-a-router-link-development-preview).
+   RC.0 is a historical control with limited coverage. No result certifies a
+   full upgrade, arbitrary package combinations, build output or AOT support.
+
+4. Read `structuredContent.value` as the answer. Check `result`, `selection`,
+   `coverage` and `analysisBasis.revision`. Under its `value`, inspect:
+
+   - `changes` for observed differences, `unchanged` for confirmed equal
+     observations, and each side's `observations` for unknowns. A missing
+     difference is **not** a match. Site paths are absolute; `start` and
+     `end` are zero-based, half-open UTF-16 offsets. Check package ownership
+     at the importer when a rule is unknown.
+   - `totals` for whole-report counts. **One** `answer.page` covers the
+     variable arrays: changes, unknown observations, unchanged sites,
+     active packages, other observations and proposed-side package evidence.
+     The default page has up to ten rows. Both package lists describe
+     installed evidence; the proposed view is not a second installation.
+     Empty arrays on one page do not imply absence. `page.size: 0` keeps
+     counts, profile and rule information without selecting evidence rows.
+     For more, send the same selectors with a positive size and the previous
+     `nextCursor` as `page.cursor`. A stale, foreign or malformed cursor gives
+     `result=invalid` and `page.cursorProblem`, not fresh site advice.
+
+5. After a client edit, **save and restart without the cursor**. Rerun
+   `aurelia_diagnostic_overview` with the same workspace and project key;
+   diagnostics reflect the active interpretation only. To withdraw a
+   comparison omit `compareTo`. To review an intentionally linked master
+   checkout as active, the project owner can set
+   `{"version":2,"frameworkProfile":"master-af62886741"}` in
+   [`aurelia.project.json`](../../../docs/project-configuration.md),
+   preserving other settings. Use `"compareTo": "installed"` to compare back;
+   remove the override or set `"frameworkProfile": "installed"` to restore
+   automatic selection. Invalid configuration? Check `view: "diagnostics"`.
+
 ### Inspect Vite build and development settings (development preview)
 
 In the unreleased MCP build, `aurelia_project_configurations` also accepts
-two **single-project** views. This is separate from the native
+two **single-project** Vite views. This is separate from the native
 file inventory above. Use `aurelia_workspace_overview` with
 `"projectPage": {"size": 10}` to find the intended root and copy its
 `projectKey`. Keep the same workspace hints and exclusions. For example:
@@ -244,11 +343,16 @@ For example, for `<a load="reports">Reports</a>` on line 1:
 Pass this to `aurelia_template_cursor_info`, or add
 `"queryKind": "template-cursor-info"` for `aurelia_app_query`.
 For a batch use `kind`, not `queryKind`, on the child and keep
-`workspaceRoot` on the envelope. With no selector you get the installed
-answer. A route target can also carry a typed follow-up for this comparison.
+`workspaceRoot` on the envelope. With no selector you get the **active**
+answer (normally installed). A route target can also carry a typed
+follow-up for this comparison.
 
-`value.routerComparison` on the semantic answer compares a resolved RC.2
+`value.routerComparison` on the semantic answer compares a supported active
 registration with the **unpublished** #2595 rules, not a second compilation.
+Check `installedVersion` separately from `activeProfile`. The legacy
+`installed` outcome names the baseline under that profile. If the redesign
+is already active, compare back with `view: "framework", compareTo: "installed"`
+on `aurelia_project_configurations`.
 Inspect `installed`, `preview` and `withLegacyUrlSyntax`: compare `href`, `click`
 and its written `address`, opening `copiedHref`, opening the original RC href
 (`savedAddress`) and `reloadAfterClick`. The two declaration spans can differ

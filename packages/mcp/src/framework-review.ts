@@ -1,0 +1,174 @@
+import {
+  SEMANTIC_FRAMEWORK_TARGETS,
+  SemanticRuntimeAnswerCoverage,
+  SemanticRuntimeAnswerResult,
+  SemanticRuntimeAnswerSelection,
+  bindSemanticRuntimePageInput,
+  pageSemanticRuntimeRows,
+  semanticFrameworkProfileLabel,
+  type SemanticFrameworkObservation,
+  type SemanticFrameworkProfile,
+  type SemanticFrameworkReport,
+  type SemanticRuntimeAnswer,
+  type SemanticRuntimePageInput,
+  type SemanticRuntimePagePolicy,
+} from '@aurelia-ls/semantic-runtime';
+
+const targets = (['installed', ...SEMANTIC_FRAMEWORK_TARGETS] as const)
+  .map(profile => ({ profile, label: semanticFrameworkProfileLabel(profile) }));
+
+interface FrameworkReviewPage extends SemanticFrameworkReport {
+  readonly view: 'framework';
+  readonly targets: readonly { readonly profile: SemanticFrameworkProfile; readonly label: string }[];
+  readonly totals: {
+    readonly changes: number;
+    readonly unchanged: number;
+    readonly activePackages: number;
+    readonly proposedPackages: number;
+    readonly activeObservations: number;
+    readonly proposedObservations: number;
+    readonly unknownObservations: number;
+  };
+  readonly guidance: string;
+}
+
+export type AureliaMcpFrameworkReview = FrameworkReviewPage
+  | Pick<FrameworkReviewPage, 'view' | 'projectKey' | 'projectRoot'>;
+
+function group<K extends string, T>(key: K, rows: readonly T[]) {
+  return rows.map(row => ({ key, row }));
+}
+
+/** One window, not a row and byte budget per side. Keep the SR fields and
+ * multiplicity, including unknown sites and each package's actual importer. */
+export function pageFrameworkReport(
+  answer: SemanticRuntimeAnswer<SemanticFrameworkReport>,
+  request: SemanticRuntimePageInput | null | undefined,
+  policy: SemanticRuntimePagePolicy,
+): SemanticRuntimeAnswer<AureliaMcpFrameworkReview> {
+  const report = answer.value;
+  const { active, proposed, projectKey, projectRoot, changes, unchanged } = report;
+  const identity = { view: 'framework', projectKey, projectRoot } as const;
+  if (answer.result !== 'answered') return { ...answer, value: identity };
+  if (answer.analysisBasis == null) throw new Error('Framework review is missing its source revision.');
+  const observations = [
+    ...group('activeObservation', active.observations),
+    ...group('proposedObservation', proposed?.observations ?? []),
+  ];
+  const unknown = observations.filter(item => item.row.state === 'unknown');
+  const evidence = [
+    ...group('change', changes),
+    ...unknown,
+    ...group('unchanged', unchanged),
+    ...group('activePackage', active.packages),
+    ...observations.filter(item => item.row.state !== 'unknown'),
+    ...group('proposedPackage', proposed?.packages ?? []),
+  ];
+  // Keep the first read small: both the text and the structured response
+  // contain every selected site, not just a three-row preview.
+  const input = { size: request?.size ?? 10, cursor: request?.cursor };
+  const { rows, page } = pageSemanticRuntimeRows(evidence, bindSemanticRuntimePageInput(input, {
+    queryKey: JSON.stringify(['framework', answer.analysisBasis.semanticWorkspaceKey, projectRoot, projectKey, proposed?.profile]),
+    epochKey: JSON.stringify([answer.analysisBasis.revision, report]),
+    orderingKey: 'framework-review-v1',
+  }, policy));
+  if (page.cursorProblem != null) {
+    return {
+      ...answer,
+      result: SemanticRuntimeAnswerResult.Invalid,
+      selection: SemanticRuntimeAnswerSelection.NotApplicable,
+      coverage: SemanticRuntimeAnswerCoverage.NotApplicable,
+      summary: page.cursorProblem.message,
+      page,
+      value: identity,
+    };
+  }
+  return {
+    ...answer,
+    page,
+    value: {
+      ...report,
+      ...identity,
+      targets,
+      guidance: 'Check the intended behavior at each changed site. Verify unknowns at the importing package; silence is not clearance. '
+        + 'After saving, repeat without page.cursor and run aurelia_diagnostic_overview with the same workspace and projectKey. '
+        + 'Diagnostics use the active profile, never a proposal.',
+      totals: {
+        changes: changes.length,
+        unchanged: unchanged.length,
+        activePackages: active.packages.length,
+        proposedPackages: proposed?.packages.length ?? 0,
+        activeObservations: active.observations.length,
+        proposedObservations: proposed?.observations.length ?? 0,
+        unknownObservations: unknown.length,
+      },
+      active: {
+        ...active,
+        packages: rows.filter(item => item.key === 'activePackage').map(item => item.row),
+        observations: rows.filter(item => item.key === 'activeObservation').map(item => item.row),
+      },
+      proposed: proposed == null ? null : {
+        ...proposed,
+        packages: rows.filter(item => item.key === 'proposedPackage').map(item => item.row),
+        observations: rows.filter(item => item.key === 'proposedObservation').map(item => item.row),
+      },
+      changes: rows.filter(item => item.key === 'change').map(item => item.row),
+      unchanged: rows.filter(item => item.key === 'unchanged').map(item => item.row),
+    },
+  };
+}
+
+function site(row: Pick<SemanticFrameworkObservation, 'filePath' | 'start' | 'end' | 'rule'>) {
+  return `${row.filePath}@${row.start}..${row.end} [${row.rule}]`;
+}
+
+export function isFrameworkReviewPage(value: unknown): value is FrameworkReviewPage {
+  return value != null && typeof value === 'object' && 'view' in value && value.view === 'framework'
+    && 'active' in value && 'targets' in value && Array.isArray(value.targets);
+}
+
+export function frameworkReviewText(value: FrameworkReviewPage, revision: string, first: boolean): string {
+  const { projectRoot, projectKey, active, proposed, totals } = value;
+  const selectors = { view: value.view, projectKey, compareTo: proposed?.profile };
+  const lines = [
+    `Saved root: ${projectRoot}; analysisBasis.revision=${revision}.`,
+    `Selectors for this workspace: ${JSON.stringify(selectors)}`,
+    `Active: ${active.profile}${active.revision == null ? '' : ' at ' + active.revision}.`
+      + (proposed == null ? ' No comparison requested.' : ' ' + active.summary),
+  ];
+  if (proposed != null) {
+    const revision = proposed.revision == null ? '' : ' at ' + proposed.revision;
+    lines.push(`Proposed only: ${proposed.profile}${revision}. ${proposed.summary}`);
+  }
+  if (first) {
+    lines.push('Available compareTo targets:');
+    for (const { profile, label } of value.targets) lines.push(`compareTo=${profile} — ${label}`);
+  }
+  lines.push(`Totals: ${JSON.stringify(totals)}. Locations use half-open UTF-16 offsets.`);
+  const cited = new Set([
+    ...value.changes, ...value.unchanged, ...active.observations, ...(proposed?.observations ?? []),
+  ].map(row => row.rule));
+  for (const row of value.changes) {
+    lines.push(`Change (${row.kind}) ${site(row)}: ${row.message}`);
+  }
+  for (const row of value.unchanged) lines.push(`Unchanged ${site(row)}: ${row.message}`);
+  const sharedPackages = proposed != null && JSON.stringify(active.packages) === JSON.stringify(proposed.packages);
+  for (const [label, selection] of [['Active', active], ['Proposed', proposed]] as const) {
+    if (selection == null) continue;
+    if (selection.packages.length > 0 && (!sharedPackages || selection === active)) {
+      lines.push(sharedPackages ? 'Installed packages (both views):' : `Installed packages (${label} view):`);
+      for (const row of selection.packages) {
+        lines.push(`[${row.role}, ${row.kind}, ${row.mode ?? 'unspecified'}] ${row.importer} → ${row.specifier} (requested ${row.requested ?? 'unknown'})`
+          + ` → ${row.name ?? '?'}@${row.version ?? '?'} [${row.status}${row.linked ? ', linked' : ''}] ${row.manifest ?? 'no manifest'}`);
+      }
+    }
+    for (const row of selection.observations) {
+      lines.push(`${label} ${row.state} ${site(row)}: ${row.message}`);
+    }
+    for (const row of selection.rules) {
+      if (first || cited.has(row.id)) lines.push(`${label} rule ${row.id} [${row.state}]: ${row.explanation}`);
+    }
+  }
+  lines.push(value.guidance);
+  return lines.join('\n');
+}

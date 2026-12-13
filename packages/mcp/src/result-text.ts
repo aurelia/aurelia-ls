@@ -1,3 +1,5 @@
+import { frameworkReviewText, isFrameworkReviewPage } from './framework-review.js';
+
 export function aureliaMcpResultText(value: unknown): string {
   if (isRecord(value)) {
     const tool = typeof value.tool === 'string' ? value.tool : 'aurelia';
@@ -116,7 +118,14 @@ function semanticAnswerDisplayText(value: unknown): string | null {
   if (answerState != null) {
     lines.push(answerState);
   }
-  if (isRecord(value.value) && typeof value.value.displayText === 'string') {
+  if (isFrameworkReviewPage(value.value)) {
+    const revision = isRecord(value.analysisBasis) ? value.analysisBasis.revision : null;
+    lines.push(frameworkReviewText(value.value, typeof revision === 'string' ? revision : 'unavailable',
+      !isRecord(value.page) || value.page.cursor == null));
+    if (isRecord(value.page) && value.page.nextCursor != null) {
+      lines.push('More evidence: repeat these selectors with nextCursor as page.cursor and a positive page.size.');
+    }
+  } else if (isRecord(value.value) && typeof value.value.displayText === 'string') {
     lines.push(value.value.displayText);
   } else {
     const displayText = topLevelDisplayText(value);
@@ -314,6 +323,10 @@ const ROW_PREVIEW_KEYS = [
   'route',
   'path',
   'filePath',
+  'frameworkProfile',
+  'acceptedVersion',
+  'applicationState',
+  'diagnosticCount',
   'rawRowCount',
   'variantCount',
   'boundaryKinds',

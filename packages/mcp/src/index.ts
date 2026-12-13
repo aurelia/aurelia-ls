@@ -1,4 +1,5 @@
 export * from './runtime-adapter.js';
+export type { AureliaMcpFrameworkReview } from './framework-review.js';
 export * from './prompts.js';
 export * from './resources.js';
 export * from './session-registry.js';
