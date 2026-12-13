@@ -455,6 +455,9 @@ export class RuntimeExpressionAccessMaterializer {
                 reachability: operation.reachability,
                 draft,
                 resolution,
+                receiverOccurrence: draft.expression.$kind === 'AccessMember' || draft.expression.$kind === 'AccessKeyed'
+                  ? occurrencesByExpressionProduct.get(resolution.expressionProductHandle)?.get(draft.expression.object)?.detail
+                  : undefined,
                 carrierSourceAddressHandle: binding.sourceAddressHandle,
                 provenanceHandle: source.provenanceHandle,
               });

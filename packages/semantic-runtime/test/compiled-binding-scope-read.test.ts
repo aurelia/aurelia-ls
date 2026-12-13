@@ -3,6 +3,7 @@ import path from 'node:path';
 import { expect, test } from 'vitest';
 
 import { createSemanticRuntime } from '../src/api/runtime.js';
+import type { SemanticRuntimeExpressionAccessUseResult } from '../src/api/contracts.js';
 import type { SemanticSourceReference } from '../src/api/source-reference.js';
 import { SemanticRuntimeAnalysisCurrentnessError } from '../src/kernel/analysis-currentness.js';
 import {
@@ -109,6 +110,13 @@ test('ordinary retained and disposed inquiries preserve the member guard separat
       const options = { appRetention, page: { size: 100 }, detail: appRetention === 'retain-app' ? 'handles' : 'compact' } as const;
       const answer = await runtime.answerAppQuery({ ...options, kind: 'runtime-expression-access-uses' });
       expect(answer.value).toMatchObject({ rows: expect.arrayContaining([expect.objectContaining(use)]) });
+      if (appRetention === 'retain-app') {
+        const { rows } = answer.value as SemanticRuntimeExpressionAccessUseResult;
+        const member = rows.find(row => row.nameSource?.start === markup.indexOf('message'))!;
+        const receiver = rows.find(row => row.nameSource?.start === markup.indexOf('i.message'))!;
+        expect(receiver.handles?.sourceAddressHandle).toBeTruthy();
+        expect(member.executionQualifiers[0]?.sourceAddressHandle).toBe(receiver.handles?.sourceAddressHandle);
+      }
       const effects = await runtime.answerAppQuery({ ...options, kind: 'binding-observed-dependencies' });
       expect(effects.value).toMatchObject({ rows: expect.arrayContaining([
         expect.objectContaining({ occurrence: expect.objectContaining({ accessUse: expect.objectContaining(use) }) }),

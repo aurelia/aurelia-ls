@@ -37,6 +37,7 @@ import {
   RuntimeExpressionAccessOwnerKind,
   RuntimeExpressionAccessUse,
   RuntimeExpressionExecutionQualifier,
+  RuntimeExpressionExecutionQualifierKind,
   type RuntimeExpressionAccessPhase,
   type RuntimeExpressionAccessTargetLink,
   type RuntimeExpressionAccessTargetResolution,
@@ -162,6 +163,7 @@ interface RuntimeExpressionAccessPublicationBase {
 /** An operation spending an existing authored binding-context resolution. */
 export interface RuntimeExpressionResolvedAccessPublicationInput extends RuntimeExpressionAccessPublicationBase {
   readonly resolution: RuntimeBindingExpressionAccessResolution;
+  readonly receiverOccurrence?: TemplateExpressionAccessOccurrence;
 }
 
 /** A generated or TypeScript-backed operation with no authored binding-context resolution. */
@@ -357,10 +359,19 @@ function publishAccessSources(
 }
 
 function publishAccessQualifierSources(
-  input: RuntimeExpressionAccessPublicationInput,
+  input: RuntimeExpressionResolvedAccessPublicationInput,
 ): RuntimeExpressionAccessSourcePublication {
   const records: KernelStoreRecord[] = [];
   const qualifierSourceAddressHandles = input.draft.executionQualifiers.map((qualifier, index) => {
+    // The guard is a use of the receiver's parsed range, not a new locus for every render or phase.
+    // Parenthesized and computed receivers need not have an access occurrence of their own.
+    const receiver = input.receiverOccurrence;
+    if (qualifier.kind === RuntimeExpressionExecutionQualifierKind.RuntimeReceiverGuard
+      && receiver?.sourceAddressHandle != null
+      && receiver.expressionProductHandle === input.resolution.expressionProductHandle
+      && qualifier.sourceSpan === receiver.expression.span) {
+      return receiver.sourceAddressHandle;
+    }
     const qualifierSource = publishAccessSourceSpan(
       input,
       qualifier.sourceSpan,
