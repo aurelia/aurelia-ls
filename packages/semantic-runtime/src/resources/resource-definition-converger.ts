@@ -29,6 +29,7 @@ import {
   MaterializedProduct,
 } from '../kernel/materialization.js';
 import {
+  FieldProvenance,
   ProvenanceRecord,
 } from '../kernel/provenance.js';
 import {
@@ -1281,6 +1282,17 @@ export class ResourceDefinitionConverger {
       : null;
     const noMultiBindings = noMultiBindingsRead.value ?? false;
     const defaultProperty = defaultPropertyRead.value ?? 'value';
+    // A computed option can identify the primary binding without supplying a
+    // locally editable token. Never rewrite a shared config, spread or branch.
+    const option = defaultPropertyRead.sourceNode;
+    const literal = defaultPropertyRead.open.length === 0 && definitionExpression != null && option != null
+      && ts.isPropertyAssignment(option) && option.parent === unwrapExpression(definitionExpression)
+      ? unwrapExpression(option.initializer) : null;
+    const primarySource = literal != null && ts.isStringLiteralLike(literal) && literal.text === defaultPropertyRead.value
+      ? sourceSpanEvidenceForNode(this.store, context, literal,
+          `resource-definition-converged:${header.localKey}:defaultProperty`, SourceSpanRole.Name)
+      : null;
+    const primaryProvenance = primarySource == null ? [] : [new FieldProvenance('defaultProperty', primarySource.provenanceHandle)];
     const containerStrategy = containerStrategyRead.value ?? CustomAttributeContainerStrategy.Reuse;
     const dependencies = readResourceDependencies(context, definitionExpression, targetClass);
     const open = [
@@ -1325,17 +1337,19 @@ export class ResourceDefinitionConverger {
             dependencies.dependencies,
             containerStrategy,
             defaultProperty,
-            [],
+            primaryProvenance,
             linkTargetRead?.value ?? null,
           ),
         ],
-        [],
+        primaryProvenance,
         nameSource?.addressHandle ?? null,
         linkTargetRead?.value ?? null,
         (linkTargetRead?.open.length ?? 0) > 0,
+        primarySource?.addressHandle ?? null,
+        defaultPropertyRead.open.length > 0,
       ),
       open,
-      [...(nameSource?.records ?? []), ...aliases.records, ...bindables.records, ...watches.records],
+      [...(nameSource?.records ?? []), ...(primarySource?.records ?? []), ...aliases.records, ...bindables.records, ...watches.records],
       [...bindables.issues, ...watches.issues],
     );
   }

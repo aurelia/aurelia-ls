@@ -2534,6 +2534,7 @@
               "equals": { "value.selectedMemberName": "message" },
               "rows": [
                 { "fields": { "referenceKind": "declaration" }, "source": { "sourceFile": "src/display-hint.ts", "marker": "@bindable message", "token": "message" }, "count": 1 },
+                { "fields": { "referenceKind": "declaration", "bindableDeclarationKind": "property-name" }, "source": { "sourceFile": "src/display-hint.ts", "marker": "defaultProperty: 'message'", "token": "message" }, "count": 1 },
                 { "fields": { "referenceKind": "bindable-attribute" }, "source": { "marker": "display-hint=\"message.bind: statusMessage", "token": "message" }, "count": 1 },
                 { "fields": { "referenceKind": "bindable-attribute" }, "source": { "marker": "display-hint=\"message.one-time: statusMessage", "token": "message" }, "count": 1 },
                 { "fields": { "referenceKind": "bindable-attribute" }, "source": { "marker": "display-hint=\"message: Literal status", "token": "message" }, "count": 1 }
@@ -2545,6 +2546,7 @@
               "equals": { "value.status": "available" },
               "rows": [
                 { "rowPath": "value.edits", "fields": { "editKind": "typescript-reference", "oldText": "message", "newText": "content" }, "source": { "sourceFile": "src/display-hint.ts", "marker": "@bindable message", "token": "message" }, "oldTextMatchesSource": true },
+                { "rowPath": "value.edits", "fields": { "editKind": "bindable-property-declaration", "oldText": "message", "newText": "content" }, "source": { "sourceFile": "src/display-hint.ts", "marker": "defaultProperty: 'message'", "token": "message" }, "oldTextMatchesSource": true },
                 { "rowPath": "value.edits", "fields": { "editKind": "bindable-attribute", "oldText": "message", "newText": "content" }, "source": { "marker": "display-hint=\"message.bind: statusMessage", "token": "message" }, "oldTextMatchesSource": true },
                 { "rowPath": "value.edits", "fields": { "editKind": "bindable-attribute", "oldText": "message", "newText": "content" }, "source": { "marker": "display-hint=\"message.one-time: statusMessage", "token": "message" }, "oldTextMatchesSource": true },
                 { "rowPath": "value.edits", "fields": { "editKind": "bindable-attribute", "oldText": "message", "newText": "content" }, "source": { "marker": "display-hint=\"message: Literal status", "token": "message" }, "oldTextMatchesSource": true }

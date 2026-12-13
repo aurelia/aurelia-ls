@@ -840,6 +840,8 @@ function attributeResourceResultParts(result: TemplateResolvedResource | null): 
         scalarPart(definition.linkTargetOpen),
         scalarPart(definition.noMultiBindings),
         definition.defaultProperty,
+        scalarPart(definition.defaultPropertyOpen),
+        definition.defaultPropertySourceAddressHandle ?? '',
       ]
       : ['no-custom-attribute-definition']),
   ];

@@ -30,9 +30,13 @@ export function bindableAttributeConflict(
         if (bindable.name !== oldName) continue;
         const target = bindable.propertyTarget?.addressHandle ?? bindable.nameSourceAddressHandle ?? bindable.sourceAddressHandle;
         if (!isChanged(describeAddress(store, target))) continue;
-        if (definition instanceof CustomAttributeDefinition
-          && (definition.defaultProperty === oldName || definition.defaultProperty === newName)) {
-          return `'${definition.name}' uses '${definition.defaultProperty}' as its primary property. Renaming '${oldName}' to '${newName}' would change that binding.`;
+        if (definition instanceof CustomAttributeDefinition) {
+          const primaryMoves = definition.defaultProperty === oldName
+            && isChanged(describeAddress(store, definition.defaultPropertySourceAddressHandle));
+          if (definition.defaultPropertyOpen || definition.defaultProperty === newName
+            || (definition.defaultProperty === oldName && !primaryMoves)) {
+            return `'${definition.name}' uses '${definition.defaultProperty}' as its primary property. Renaming '${oldName}' to '${newName}' would change that binding.`;
+          }
         }
         if (bindable.attributeOrigin !== 'default') continue;
       }

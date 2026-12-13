@@ -84,5 +84,8 @@ export class CustomAttributeDefinition {
     /** Canonical name of an immediately nested controller, spent only by compilers supporting link provenance. */
     readonly linkTarget: string | null = null,
     readonly linkTargetOpen: boolean = false,
+    /** Exact directly authored literal selecting the primary property, never an inferred fallback. */
+    readonly defaultPropertySourceAddressHandle: AddressHandle | null = null,
+    readonly defaultPropertyOpen: boolean = false,
   ) {}
 }

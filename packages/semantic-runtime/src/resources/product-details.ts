@@ -250,6 +250,7 @@ function customAttributeReferences(
     definition.dependencies.flatMap(resourceDependencyReferences),
     definition.contributions.flatMap(customAttributeContributionReferences),
     kernelRecordReferences(definition.nameSourceAddressHandle),
+    kernelRecordReferences(definition.defaultPropertySourceAddressHandle),
     kernelFieldProvenanceReferences(definition.fieldProvenance),
   );
 }
@@ -477,6 +478,7 @@ function resourceDefinitionWitnessReferences(
         definition.watches.flatMap(watchWitnessReferences),
         definition.contributions.flatMap(customAttributeContributionWitnessReferences),
         kernelRecordReferences(definition.nameSourceAddressHandle),
+        kernelRecordReferences(definition.defaultPropertySourceAddressHandle),
       );
     case ResourceDefinitionKind.ValueConverter:
     case ResourceDefinitionKind.BindingBehavior:
@@ -689,6 +691,7 @@ function resourceDefinitionComparisonProjection(
           definition.dependencies.map(dependencySemanticValue),
           definition.containerStrategy,
           definition.defaultProperty,
+          definition.defaultPropertyOpen,
           definition.contributions.map(customAttributeContributionSemanticValue),
         ],
         [
@@ -698,6 +701,7 @@ function resourceDefinitionComparisonProjection(
           definition.watches.map(watchWitnessValue),
           definition.contributions.map(customAttributeContributionWitnessValue),
           definition.nameSourceAddressHandle,
+          definition.defaultPropertySourceAddressHandle,
         ],
         references.semantic,
         references.witness,

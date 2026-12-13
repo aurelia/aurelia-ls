@@ -180,13 +180,29 @@ test('renaming an attribute cannot silently rename its implicit source expressio
   } finally { f.dispose(); }
 }, 60_000);
 
-test('a custom attribute primary and its outer resource token are not property-derived public keys', async () => {
+test('a custom attribute primary requires an editable literal; the outer resource token never follows the member', async () => {
   const f = await fixture();
   try {
     const original = f.read(control);
     f.write(app, f.read(app) + '<section display-hint.bind="accentTone"></section>');
-    f.write(control, original.replace("name: 'display-hint'", "name: 'display-hint', defaultProperty: 'tone'"));
-    expect(await f.plan(control, 'tone =', 'hue')).toMatchObject(refused);
+    const config = (value: string) => original.replace("name: 'display-hint'", `name: 'display-hint', defaultProperty: ${value}`);
+    f.write(control, config("'tone'"));
+    const primary = await f.plan(control, 'tone =', 'hue');
+    expect(primary.value).toMatchObject({ status: 'available', edits: [
+      { editKind: 'bindable-attribute', oldText: 'tone', newText: 'hue' },
+      { editKind: 'bindable-property-declaration', oldText: 'tone', newText: 'hue' },
+      { editKind: 'typescript-reference', oldText: 'tone', newText: 'hue' },
+    ] });
+    for (const source of [
+      config("'to' + 'ne'"), "const primary = 'tone';\n" + config('primary'),
+      config("true ? 'tone' : 'labelText'"), "declare function choose(): string;\n" + config('choose()'),
+      config("'tone'").replace("defaultProperty: 'tone'", "...{defaultProperty:'tone'}"),
+    ]) {
+      f.write(control, source);
+      expect(receipt(primary)!.isCurrent()).toBe(false);
+      expect(await f.plan(control, 'tone =', 'hue')).toMatchObject(refused);
+      expect(await f.plan(app, 'tone.bind: accentTone', 'hue')).toMatchObject(refused);
+    }
     f.write(control, original);
     expect(await f.plan(control, 'tone =', 'value')).toMatchObject(conflict);
     expect((await f.edits(control, 'tone =', 'hue')).filter(row => row.source?.path === app)).toMatchObject([
@@ -194,3 +210,32 @@ test('a custom attribute primary and its outer resource token are not property-d
     ]);
   } finally { f.dispose(); }
 }, 60_000);
+
+test('DisplayHint primary rename updates all five authored targets, including defaultProperty, then restores', async () => {
+  const f = await fixture(path.resolve(import.meta.dirname, '../fixtures/pressure/bindable-contracts-lab'));
+  const view = 'src/bindable-lab-app.html';
+  const before = new Map([control, view].map(file => [file, f.read(file)]));
+  try {
+    const edits = await f.edits(view, 'message.bind:', 'content');
+    const tsEdits = await f.edits(control, 'message =', 'content');
+    const positions = (rows: typeof edits) => rows.map(row => [row.source?.path, row.source?.start, row.source?.end, row.editKind]);
+    expect(positions(edits)).toEqual([
+      [view, 510, 517, 'bindable-attribute'], [view, 630, 637, 'bindable-attribute'], [view, 699, 706, 'bindable-attribute'],
+      [control, 117, 124, 'bindable-property-declaration'], [control, 169, 176, 'typescript-reference'],
+    ]);
+    expect(positions(tsEdits)).toEqual(positions(edits));
+    for (const edit of [...edits].reverse()) {
+      const { path: file, start, end } = edit.source!;
+      const text = f.read(file!);
+      expect(text.slice(start!, end!)).toBe('message');
+      expect(edit).toMatchObject({ oldText: 'message', newText: 'content' });
+      f.write(file!, text.slice(0, start!) + edit.newText + text.slice(end!));
+    }
+    expect(f.read(view).match(/display-hint\.bind=/gu)).toHaveLength(2);
+    for (const token of ['content.bind:', 'display-hint.bind=']) {
+      expect((await f.inspect(view, token)).value).toMatchObject({ selectedBindable: { name: 'content' } });
+    }
+    for (const [file, text] of before) f.write(file, text);
+    expect(await f.edits(view, 'message.bind:', 'content')).toEqual(edits);
+  } finally { f.dispose(); }
+}, 90_000);

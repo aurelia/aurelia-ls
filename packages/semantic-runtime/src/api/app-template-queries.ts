@@ -160,6 +160,7 @@ import { AttributeClassificationKind } from '../template/attribute-syntax.js';
 import type { BindingCommandExecutable } from '../template/binding-command-execution.js';
 import { isAureliaExpressionIdentifier } from '../expression/expression-scanner.js';
 import { bindableAttributeNameForProperty } from '../resources/bindable-attribute.js';
+import { CustomAttributeDefinition } from '../resources/custom-attribute-definition.js';
 import type { BindableDefinitionReference } from '../resources/bindable-definition.js';
 import type { TemplateBindableReference } from '../template/compiler-world-reference.js';
 import {
@@ -1710,6 +1711,24 @@ export class SemanticAppTemplateQueries {
             summary: `The bindable ${option} name for '${definition.name}.${propertyName}' is unresolved. Check its configuration before editing.`,
             coverage: SemanticRuntimeAnswerCoverage.Open,
           };
+        }
+        if (definition instanceof CustomAttributeDefinition
+          && (definition.defaultPropertyOpen || definition.defaultProperty === propertyName)) {
+          const handle = definition.defaultPropertySourceAddressHandle;
+          const primary = semanticExactSourceReference(describeAddress(this.store, handle));
+          if (definition.defaultPropertyOpen || primary == null || this.authoredTextForSource(primary) !== propertyName) {
+            blocker = {
+              reason: SemanticTemplateRenameUnavailableReason.UnresolvedCandidates,
+              summary: `The primary property of '${definition.name}' has no exact editable defaultProperty literal. Renaming '${propertyName}' could disconnect its primary binding.`,
+              coverage: SemanticRuntimeAnswerCoverage.Open,
+            };
+          } else {
+            metadataDeclarationRows.push(templateReferenceDeclarationRow(
+              primary, propertyName, propertyTargetSource, handle, handles,
+              null, SemanticTemplateBindableDeclarationKind.PropertyName,
+              bindable.propertyTarget?.addressHandle ?? metadataSourceAddressHandle,
+            ));
+          }
         }
         if (!sourceReferencesMatchExactSpan(metadataSource, propertyTargetSource)) {
           metadataDeclarationRows.push(templateReferenceDeclarationRow(

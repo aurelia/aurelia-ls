@@ -918,6 +918,9 @@ alone, even when their evaluated text matches convention spelling. A handler sha
 conventional callback owners cannot be renamed independently. A public key change can also capture a
 different existing attribute on another instance of the same element. Resolve the conflict first; for
 an empty binding whose source is inferred from its target, write the intended source expression explicitly.
+For a custom attribute's primary member, a direct `defaultProperty` literal participates as a
+`bindable-property-declaration` edit. This keeps shorthand bindings on the renamed property without changing the
+outer resource name. An implicit or computed primary is not an editable literal; no partial plan is offered.
 
 Lexical and member references join parse-owned occurrences through the binding-context resolution and materialized
 `BindingScope`; they do not require a runtime use or observed-dependency row. That distinction keeps listener, dispatch,
