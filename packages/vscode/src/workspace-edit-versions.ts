@@ -10,7 +10,7 @@ import {
   type ProtocolWorkspaceEdit,
 } from "@aurelia-ls/language-server/protocol";
 import type { VscodeApi } from "./vscode-api.js";
-import type { TextDocument, Uri } from "vscode";
+import type { TextDocument, Uri, WorkspaceEdit } from "vscode";
 import {
   canonicalWorkspaceHostPath,
   documentUriIdentityKey,
@@ -99,7 +99,7 @@ export async function workspaceEditTransactionMismatches(
   for (const document of vscode.workspace.textDocuments) {
     const key = documentUriIdentityKey(vscode, document.uri);
     if (key == null || !targets.has(key)) continue;
-    if (initial.has(key)) mismatches.push(`${document.uri} has multiple open editors for the same document identity`);
+    if (initial.has(key)) mismatches.push(`${document.uri.toString()} has multiple open editors for the same document identity`);
     initial.set(key, document);
   }
 
@@ -135,7 +135,7 @@ export async function workspaceEditTransactionMismatches(
       mismatches.push("the open document set changed while checking physical aliases");
     }
     if (targets.has(key) && current.has(key)) {
-      mismatches.push(`${document.uri} has multiple open editors for the same document identity`);
+      mismatches.push(`${document.uri.toString()} has multiple open editors for the same document identity`);
     }
     current.set(key, document);
     const physical = physicalPaths.get(key);
@@ -151,7 +151,7 @@ export async function workspaceEditTransactionMismatches(
       continue;
     }
     if (open != null && open.version !== expected.version) {
-      mismatches.push(`${expected.uri} expected version ${expected.version} but editor has ${open.version}`);
+      mismatches.push(`${expected.uri} expected version ${String(expected.version)} but editor has ${open.version}`);
     }
     const text = open?.getText() ?? closedText.get(key);
     if (text != null && aureliaWorkspaceEditContentRevision(text) !== expected.contentRevision) {
@@ -178,13 +178,40 @@ export async function assertWorkspaceEditTransactionCurrent(
   vscode: Pick<VscodeApi, "workspace" | "Uri">,
   workspaceEdit: ProtocolWorkspaceEdit,
   messagePrefix: string,
+  converted?: WorkspaceEdit,
 ): Promise<ReadonlyMap<string, string>> {
   const editorText = new Map<string, string>();
   const mismatches = await workspaceEditTransactionMismatches(vscode, workspaceEdit, editorText);
   if (mismatches.length > 0) {
     throw new Error(`${messagePrefix}: ${mismatches.join("; ")}`);
   }
+  if (converted && !sameTextEdits(vscode, workspaceEdit, converted)) {
+    throw new Error("The editor did not preserve the complete Aurelia rename. No changes were applied.");
+  }
   return editorText;
+}
+
+/** A valid protocol snapshot cannot authorize a subset, duplicate or shifted replacement after conversion. */
+function sameTextEdits(
+  vscode: Pick<VscodeApi, "Uri">, planned: ProtocolWorkspaceEdit, converted: WorkspaceEdit,
+): boolean {
+  const entries = converted.entries();
+  const actual = new Map(entries.map(([uri, edits]) => [documentUriIdentityKey(vscode, uri), edits]));
+  if (actual.size !== entries.length) return false;
+  for (const change of planned.documentChanges ?? []) {
+    if (!("textDocument" in change)) return false;
+    const key = documentUriIdentityKey(vscode, change.textDocument.uri);
+    const rows = actual.get(key);
+    if (!rows || rows.length !== change.edits.length) return false;
+    for (const [index, edit] of change.edits.entries()) {
+      const current = rows[index]!;
+      if (!("newText" in edit) || current.newText !== edit.newText
+        || current.range.start.line !== edit.range.start.line || current.range.start.character !== edit.range.start.character
+        || current.range.end.line !== edit.range.end.line || current.range.end.character !== edit.range.end.character) return false;
+    }
+    actual.delete(key);
+  }
+  return actual.size === 0;
 }
 
 function isAureliaWorkspaceEditTransaction(value: unknown): value is AureliaWorkspaceEditTransaction {

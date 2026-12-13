@@ -58,7 +58,10 @@ function harness(origin = script) {
   const renameFromTs = vi.fn(async (_uri: string, _position: unknown, name?: string) =>
     name == null ? prepared : { status: "success", workspaceEdit: await readPlan(), candidateCount: 0 });
   const prepareTemplateRename = vi.fn(async () => prepared);
-  const converted = { entries: () => [] };
+  const converted = { entries: () => plan().documentChanges!.map(change => {
+    if (!("textDocument" in change)) throw new Error("Expected text edit");
+    return [vscode.Uri.parse(change.textDocument.uri), change.edits];
+  }) };
   const convertWorkspaceEdit = vi.fn(async () => converted);
   const apply = vi.fn(async () => true);
   const pick = vi.fn((items: Item[]) => items.find(item => item.action === "apply"));
@@ -154,5 +157,21 @@ test.each(["cancel name", "decline", "new evidence", "changed target", "discarde
     if (["new evidence", "changed target", "discarded origin", "changed session"].includes(outcome)) {
       expect(h.warn.mock.calls.at(-1)?.[0]).toContain("changed");
     }
+  },
+);
+
+test.each(["omitted file", "duplicate edit", "shifted range", "changed text"])(
+  "never applies a different native edit after conversion: %s", async outcome => {
+    const h = harness();
+    const entries = h.converted.entries();
+    const changes = entries[1]![1] as unknown as { range: { start: { character: number } }; newText: string }[];
+    if (outcome === "omitted file") entries.pop();
+    if (outcome === "duplicate edit") changes.push(changes[0]!);
+    if (outcome === "shifted range") changes[0]!.range.start.character++;
+    if (outcome === "changed text") changes[0]!.newText = "other";
+    h.converted.entries = () => entries;
+    await h.run();
+    expect(h.warn.mock.calls.at(-1)?.[0]).toContain("did not preserve");
+    expect(h.apply).not.toHaveBeenCalled();
   },
 );

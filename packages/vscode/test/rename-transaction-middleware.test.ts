@@ -232,7 +232,12 @@ function renameHarness(options: {
       ],
     },
   };
-  const convertedEdit = { entries: () => [[new StubUri(originUri), []], [new StubUri(targetUri), []]] };
+  const convertedEdit = {
+    entries: () => protocolEdit.documentChanges!.map(change => {
+      if (!("textDocument" in change)) throw new Error("Expected text edit");
+      return [new StubUri(change.textDocument.uri), change.edits];
+    }),
+  };
   const harness = {
     afterConversion: options.afterConversion ?? (() => {}),
     targetPath,

@@ -34,7 +34,7 @@ export function assertRenamePlan(
 export function nativeRenameBoundary(vscode: VscodeApi) {
   const claims = new WeakMap<TextDocument, Claim>();
   const warn = (document: TextDocument, message: string, newName?: string) => {
-    const file = document.uri.path.split("/").at(-1);
+    const file = document.uri.path.split("/").at(-1) || document.uri.toString();
     const to = newName == null ? "" : ` to “${newName}”`;
     void vscode.window.showWarningMessage(`Aurelia rename blocked${to} in ${file}: ${message}`);
   };

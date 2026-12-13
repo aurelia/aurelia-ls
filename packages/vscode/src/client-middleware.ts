@@ -204,6 +204,7 @@ export function createMiddleware(
           vscode,
           protocolEdit,
           "Aurelia rename was blocked because target documents changed",
+          converted,
         );
         assertMiddlewareIncarnationCurrent(client, rawClient, sourceUri, originatingIncarnation, "Aurelia rename");
         logger.debug?.(`[Rename] validated atomic transaction for ${converted.entries().length} files`);

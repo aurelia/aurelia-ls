@@ -111,6 +111,7 @@ export function createTsRenameProvider(ctx: ClientContext): RenameProvider {
         ctx.vscode,
         aureliaRename.workspaceEdit,
         "Aurelia cross-domain rename was blocked because target documents changed",
+        edit,
       );
       assertSessionCurrent(ctx, document, originatingSession, originatingIncarnation);
 

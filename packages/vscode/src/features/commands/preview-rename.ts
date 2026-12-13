@@ -202,7 +202,7 @@ async function previewRename(
     if (!converted || !stillCurrent()) throw new Error(changed);
     const replay = await session.read(readPlan);
     assertRenamePlan(initial.selectionKey, edit, replay);
-    await assertWorkspaceEditTransactionCurrent(vscode, edit, changed);
+    await assertWorkspaceEditTransactionCurrent(vscode, edit, changed, converted);
     if (!stillCurrent()) throw new Error(changed);
     if (!await vscode.workspace.applyEdit(converted)) throw new Error(cancelled);
     return true;
