@@ -39,6 +39,7 @@ import {
   type ViewportInstructionModel,
   type ViewportInstructionTreeModel,
 } from './model.js';
+import { routerInterpretation } from './interpretation.js';
 import { RouterFrameworkErrorCode } from './framework-error-code.js';
 import { EagerRouteComponentKind, RouteEagerPathGenerationIndex } from './route-eager-path-generation.js';
 import type { RouteConfigContextMaterializationProjectResult } from './route-context-materialization.js';
@@ -237,7 +238,10 @@ export class RouteRecognitionMaterializationProjectPass {
     // RC.2 createAndAppendNodes: a generated instruction is already recognized. Otherwise a
     // childless string can be an id; a chain is a path first (not one id lookup per segment).
     const component = stringComponent(site.instruction, indexes.typedInstructionsByIdentity)!;
-    const canGenerate = !tree.parameterShapeOnly && site.instruction.parameterCount === 0;
+    const options = indexes.routeConfigContexts.routerOptions.readRouterOptionsForReference(tree.options);
+    const rules = routerInterpretation(options?.activeProfile);
+    const pathOnly = rules?.splitPathAndIdentity === true && tree.authoredSlot !== 'route';
+    const canGenerate = !pathOnly && !tree.parameterShapeOnly && site.instruction.parameterCount === 0;
     const generate = () => canGenerate
       ? indexes.generation.generate(routeConfigContext, {
         component: { kind: EagerRouteComponentKind.String, value: component, localName: component },
@@ -250,6 +254,8 @@ export class RouteRecognitionMaterializationProjectPass {
     const eager = tree.generated == null && leaf ? generate() : null;
     if (eager?.kind === 'open') return [];
     const generated = tree.generated ?? (eager?.kind === 'generated' ? eager : null);
+    // An unresolved explicit identity does not retry as a path or enter fallback on #2595.
+    if (rules?.splitPathAndIdentity && !pathOnly && generated == null) return [];
     let recognizedRoutes = generated != null ? [generatedMatch(generated)] : recognizePath(graph, path);
     const fullResidue = path.length > 0 && recognizedRoutes?.[0]?.residue === path;
     if (recognizedRoutes == null || fullResidue) {
@@ -281,11 +287,11 @@ export class RouteRecognitionMaterializationProjectPass {
       } else if (fullResidue) {
         const empty = routeConfigForEndpoint(recognizedRoutes![0]!.endpoint, graph, indexes.routeConfigsByIdentity);
         if (empty == null || empty.openFields.includes('children')) return [];
-        if (empty.childRoutes.length === 0) recognizedRoutes = null;
+        if (empty.childRoutes.length === 0 || rules?.fullResidueChildren === false) recognizedRoutes = null;
       }
     }
     if (recognizedRoutes == null) {
-      if (tree.parameterShapeOnly || routeContext == null || site.instruction.parameterCount > 0
+      if (rules?.splitPathAndIdentity || tree.parameterShapeOnly || routeContext == null || site.instruction.parameterCount > 0
         || !closedRouteTable(routeConfig, routeConfigContext, indexes.routeConfigsByIdentity)
         || routeConfig.openFields.includes('fallback')
         || indexes.routeRuntime.readViewports().some(viewport =>

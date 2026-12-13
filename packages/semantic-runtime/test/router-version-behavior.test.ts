@@ -1,0 +1,184 @@
+import { mkdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { afterEach, expect, test } from 'vitest';
+import { routerInterpretation } from '../src/router/interpretation.js';
+import { SEMANTIC_FRAMEWORK_TARGETS } from '../src/framework/versions.js';
+import { frameworkRules } from '../src/framework/release-rules.js';
+import { createSemanticRuntime } from '../src/api/runtime.js';
+import {
+  SemanticAppQueryKind as Q, type SemanticRouterOptionsResult, type SemanticTemplateCursorInfoResult,
+} from '../src/api/contracts.js';
+import { ManagedSemanticWorkspaceSession } from '../src/index.js';
+import { routerFrameworkObservations } from '../src/api/router-comparison.js';
+import { declarations, links, parameterLinks, renamed, routerReviewApp } from './support/router-review-app.js';
+
+const rc0 = '2.0.0-rc.0';
+const rc1 = '2.0.0-rc.1';
+const rc2 = '2.0.0-rc.2';
+const master = 'master-af62886741';
+const proposal = 'redesign-2595';
+test('router owners and release reports use the same three cells on every supported target', () => {
+  for (const target of SEMANTIC_FRAMEWORK_TARGETS) {
+    const rules = new Map(frameworkRules(target, []).map(row => [row.id, row.state]));
+    const active = routerInterpretation(target)!;
+    expect(rules.get('router.convention-id')).toBe(active.conventionId ? 'enabled' : 'disabled');
+    expect(rules.get('router.lazy-factory')).toBe(active.deferredFactory ? 'enabled' : 'disabled');
+    expect(rules.get('router.link')).toBe(active.splitPathAndIdentity ? 'enabled' : 'disabled');
+  }
+  expect(routerInterpretation(null)).toBeNull();
+});
+
+const cleanups: (() => void)[] = [];
+afterEach(() => { for (const dispose of cleanups.splice(0).reverse()) dispose(); });
+
+// Install just a local declaration fixture for resolution and replacement tests.
+// No executable router is loaded; expected config values are from native RC controls.
+function fixture() {
+  const app = routerReviewApp();
+  cleanups.push(app.dispose);
+  const local = 'node_modules/@aurelia/router';
+  mkdirSync(path.join(app.root, local), { recursive: true });
+  const tsconfig = JSON.parse(readFileSync(path.join(app.root, 'tsconfig.json'), 'utf8'));
+  tsconfig.compilerOptions.paths['@aurelia/router'] = ['./' + local + '/index.d.ts'];
+  app.save('tsconfig.json', JSON.stringify(tsconfig));
+  app.save(local + '/index.d.ts', `
+    export declare const RouterConfiguration: { customize(config: object): object };
+    export declare function route(config: unknown): ClassDecorator;
+  `);
+  const install = (version: string, name = '@aurelia/router') =>
+    app.save(local + '/package.json', JSON.stringify({ name, version, types: 'index.d.ts' }));
+  const select = (frameworkProfile: string) =>
+    app.save('aurelia.project.json', JSON.stringify({ version: 2, frameworkProfile }));
+  install(rc2);
+  const open = async () => {
+    const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
+    cleanups.push(() => runtime.retireWorkspaceIncarnation());
+    const opened = await runtime.openApp({ analysisDepth: 'binding-observation' });
+    const options = (opened.ask({ kind: Q.RouterOptions }).value as SemanticRouterOptionsResult).rows[0];
+    const observations = routerFrameworkObservations(runtime.workspace.store, opened.emission);
+    const cursor = (line: number) => opened.ask({
+      kind: Q.TemplateCursorInfo, cursor: { filePath: 'app.html', line, character: line === 1 ? 17 : 10 },
+      routerComparison: proposal,
+    }).value as SemanticTemplateCursorInfoResult;
+    return { runtime, opened, cursor, options, observations };
+  };
+  return { ...app, install, select, open };
+}
+
+const convention = declarations.replace('@route({routes:[', `
+@customElement({name:'plain-child',template:'Child'}) class PlainChild { static nav = false; }
+@route({path:'named'})
+@customElement({name:'named-child',template:'Named'}) class NamedChild { static nav = false; }
+@route('short')
+@customElement({name:'short-child',template:'Short'}) class ShortChild { static nav = false; }
+@route({routes:[PlainChild, NamedChild, ShortChild, { path:'mount', component:PlainChild },`);
+
+test('RC.0/1 bare children differ from mounts, RC.2 derives the convention id and respects static nav', async () => {
+  const app = fixture();
+  app.save('app.ts', convention);
+  for (const version of [rc0, rc1, rc2]) {
+    app.install(version);
+    const { opened, options, cursor, observations } = await app.open();
+    expect(options).toMatchObject({ installedRouterVersion: version, activeProfile: version });
+    const applied = opened.emission.routes.readRouteConfigs().filter(row => row.stage === 'applied');
+    const config = (value: string) => applied.find(row => row.paths[0] === value)!;
+    expect(config('plain-child')).toMatchObject({ id: version === rc2 ? 'plain-child' : null, nav: version !== rc2 });
+    expect(config('plain-child').idSourceAddressHandle == null).toBe(version !== rc2);
+    expect(config('named')).toMatchObject({ id: 'named', nav: version !== rc2 });
+    expect(config('short')).toMatchObject({ id: 'short', nav: false });
+    expect(config('mount').id).toBe('mount');
+    expect(observations.some(row => row.rule === 'router.convention-id' && row.value.includes('PlainChild'))).toBe(true);
+    expect(cursor(0).selectedRouteTarget?.routeConfigId).toBe('reports');
+    expect(cursor(0).routerComparison).toMatchObject({
+      activeProfile: version, installedVersion: version, status: 'changed',
+      installed: { click: { component: 'Archive' } }, preview: { click: { component: 'Report' } },
+    });
+  }
+}, 90_000);
+
+test('managed href and load adopted the deployment base in different releases', async () => {
+  const app = fixture();
+  app.save('app.ts', declarations.replace(',RouterConfiguration)', ",RouterConfiguration.customize({basePath:'/app/',useUrlFragmentHash:true}))"));
+  const text = links.replace('load="route: reports"', 'href="reports"');
+  app.save('app.html', text);
+  for (const version of [rc0, rc1, rc2]) {
+    app.install(version);
+    const { observations } = await app.open();
+    const rows = observations.filter(row => row.rule === 'router.link');
+    const find = (attribute: string) => rows.find(row => text.slice(row.start, row.end) === attribute)!;
+    const load = find('load="reports"');
+    const href = find('href="reports"');
+    expect(load.value).toContain(version === rc2 ? 'href /app/#/reports' : 'href /#/reports');
+    expect(href.value).toContain(version === rc0 ? 'href /#/reports' : 'href /app/#/reports');
+    expect(load.value).toContain('writes /app/#/archive');
+    expect(load.filePath).toBe(path.join(app.root, 'app.html'));
+  }
+}, 90_000);
+
+test('master defers a path-backed factory but keeps RC link priority; proposal alone splits id and path', async () => {
+  const app = fixture();
+  app.save('app.ts', declarations.replace('routes:[', "routes:[{path:'later',component:()=>import('./later')},"));
+  app.save('later.ts', "throw new Error('never execute user code'); export class Later {}");
+  for (const profile of ['installed', master, proposal]) {
+    app.select(profile);
+    const { options, cursor, observations } = await app.open();
+    expect(options).toMatchObject({ installedRouterVersion: rc2, activeProfile: profile === 'installed' ? rc2 : profile });
+    const lazy = observations.filter(row => row.rule === 'router.lazy-factory');
+    expect(lazy).toHaveLength(1);
+    expect(lazy[0]?.message).toContain(profile === 'installed' ? 'during route table setup' : 'deferred until');
+    expect(cursor(0).selectedRouteTarget?.routeConfigId).toBe(profile === proposal ? 'report-list' : 'reports');
+    expect(cursor(1).selectedRouteTarget?.routeConfigId).toBe('reports');
+  }
+}, 90_000);
+
+test('persistent redesign is not master: explicit identity misses and @main data do not use RC fallback', async () => {
+  const app = fixture();
+  app.select(proposal);
+  app.save('app.ts', renamed);
+  const missing = await app.open();
+  expect(missing.cursor(1).selectedRouteTarget).toBeNull();
+  expect(missing.observations.find(row => row.rule === 'router.link' && row.start === links.indexOf('load="route:'))?.value).toContain('no generated href');
+  expect(missing.opened.emission.routeRecognition.readIssues()).toHaveLength(0);
+  app.save('app.html', parameterLinks);
+  const param = await app.open();
+  expect(param.opened.emission.routeRecognition.readRecognizedRoutes()[0]?.parameters[0]?.value).toBe('42@main');
+  expect(param.observations.filter(row => row.rule === 'router.link')[0]?.value).toContain('id=42@main');
+}, 90_000);
+
+test('profile and package changes invalidate old report receipts without changing HTML or TS', async () => {
+  const app = fixture();
+  const session = new ManagedSemanticWorkspaceSession({ workspaceRoot: app.root });
+  const read = () => session.runWithReceipt(({ runtime }) => {
+    const projectKey = runtime.summary({ projectPage: { size: 1 } }).value.projects[0]!.projectKey;
+    return runtime.frameworkReport({ projectKey, compareTo: proposal }).value;
+  });
+  const first = await read();
+  try {
+    expect(first.value.changes.some(change => change.rule === 'router.link' && change.before?.includes('Archive'))).toBe(true);
+    expect(first.value.unchanged.some(row => row.rule === 'router.link' && row.value.includes('/archive'))).toBe(true);
+    app.select(proposal);
+    expect(await session.run(({ tryAbsorbReceipt }) => tryAbsorbReceipt(first.receipt))).toBe(false);
+    const changed = await read();
+    try {
+      expect(changed.value.active.observations.some(row => row.rule === 'router.link' && row.value.includes('click Report'))).toBe(true);
+      expect(changed.value.changes).toHaveLength(0);
+    } finally { changed.receipt.dispose(); }
+    app.select('installed');
+    app.install('99.0.0');
+    const unknown = await read();
+    try {
+      expect(unknown.value.active.observations.filter(row => row.rule === 'router.link').map(row => row.state))
+        .toEqual(['unknown', 'unknown', 'unknown']);
+      app.install(rc2);
+      expect(await session.run(({ tryAbsorbReceipt }) => tryAbsorbReceipt(unknown.receipt))).toBe(false);
+    } finally { unknown.receipt.dispose(); }
+    const restored = await read();
+    try {
+      expect(restored.value.changes.filter(change => change.rule.startsWith('router.')))
+        .toEqual(first.value.changes.filter(change => change.rule.startsWith('router.')));
+    } finally { restored.receipt.dispose(); }
+  } finally {
+    first.receipt.dispose();
+    await session.dispose();
+  }
+}, 120_000);

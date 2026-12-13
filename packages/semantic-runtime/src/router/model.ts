@@ -1,3 +1,4 @@
+import type { SemanticFrameworkTarget } from '../framework/versions.js';
 import { auLink } from '../kernel/au-link.js';
 import type {
   AddressHandle,
@@ -158,6 +159,7 @@ export const enum RouteableComponentKind {
   ClassReference = 'class-reference',
   ResourceDefinition = 'resource-definition',
   Promise = 'promise',
+  Factory = 'factory',
   NavigationStrategy = 'navigation-strategy',
   Open = 'open',
 }
@@ -757,6 +759,8 @@ export class RouterOptionsModel {
     readonly installedRouterVersion: string | null = null,
     /** Whether defaults and configured values are sufficient for a static browser-address prediction. */
     readonly linkOptionsClosed = false,
+    /** Selected at the registration's actual importer, independent of any cursor proposal. */
+    readonly activeProfile: SemanticFrameworkTarget | null = null,
   ) {}
 
   toReference(): RouterOptionsReference {

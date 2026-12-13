@@ -1950,9 +1950,11 @@ function evaluatedRouteableComponent(
     ?? (localName == null ? null : context.resourceIndex.lookupByModuleLocal(context.moduleKey, localName));
   const componentKind = resourceDefinition != null
     ? RouteableComponentKind.ResourceDefinition
-    : value?.kind === EvaluationValueKind.Class || value?.kind === EvaluationValueKind.Function
-      ? RouteableComponentKind.ClassReference
-      : RouteableComponentKind.Open;
+    : ts.isArrowFunction(expression) || ts.isFunctionExpression(expression) || value?.kind === EvaluationValueKind.Function
+      ? RouteableComponentKind.Factory
+      : value?.kind === EvaluationValueKind.Class
+        ? RouteableComponentKind.ClassReference
+        : RouteableComponentKind.Open;
   return {
     componentKind,
     localName,

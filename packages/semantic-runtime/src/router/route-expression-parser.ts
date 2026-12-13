@@ -162,6 +162,23 @@ interface ParsedUrlParts {
   readonly fragment: string | null;
 }
 
+/** #2595: path strings no longer carry the RC viewport/parameter DSL.
+ * The explicit identity slot is a single token (a slash can be part of an id). */
+export function parseLiteralNavigation(value: string, identity: boolean): ParsedRouteExpression {
+  const url = identity ? { path: value, queryParamCount: 0, queryParams: [], fragment: null } : parseRouteUrl(value);
+  const parts = identity ? [url.path] : url.path.split('/');
+  const segment = (component: string): ParsedSegmentExpression => ({
+    kind: 'Segment', component, viewport: null, scoped: true, parameterCount: 0,
+  });
+  let root: ParsedScopedSegmentExpressionOrHigher = segment(parts.pop()!);
+  while (parts.length > 0) root = { kind: 'ScopedSegment', left: segment(parts.pop()!), right: root };
+  return {
+    root, isAbsolute: false, pathLength: url.path.length,
+    instructions: instructionsForRouteExpression(root),
+    queryParamCount: url.queryParamCount, queryParams: url.queryParams, fragment: url.fragment,
+  };
+}
+
 export function parseRouteExpression(value: string): ParsedRouteExpression {
   const url = parseRouteUrl(value);
   if (url.path.length === 0) {

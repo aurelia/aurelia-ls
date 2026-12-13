@@ -1,7 +1,11 @@
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import type { TemplateCompletionCursorContext } from '../inquiry/template-completion.js';
 import type { KernelStore } from '../kernel/store.js';
-import { previewId, reviewRootLink, type LinkMatch, type LinkReview } from '../router/link-comparison.js';
+import type { SemanticFrameworkObservation } from '../framework/versions.js';
+import type { AddressHandle } from '../kernel/handles.js';
+import { RouteableComponentKind, type RouterOptionsModel } from '../router/model.js';
+import { routerInterpretation } from '../router/interpretation.js';
+import { activeRootLink, previewId, reviewRootLink, type LinkMatch, type LinkReview } from '../router/link-comparison.js';
 import { RouterResourceInstructionKind, selectedRouterAttribute } from '../router/resource-selection.js';
 import { HtmlElement } from '../template/html-ir.js';
 import { HydrateAttributeInstruction, MultiAttrInstruction, SetPropertyInstruction } from '../template/instruction-ir.js';
@@ -9,9 +13,9 @@ import { TemplateProductDetails } from '../template/product-details.js';
 import { resourceLocalTemplateInstructions } from '../template/runtime-resource-ownership.js';
 import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
 import type { SemanticRouterComparison, SemanticRouterDestination, SemanticRouterLinkOutcome } from './contracts.js';
-import { describeAddress } from './source-reference.js';
+import { describeAddress, semanticExactSourceReference } from './source-reference.js';
 
-type Basis = Pick<SemanticRouterComparison, 'source' | 'slot' | 'registration' | 'owner' | 'target' | 'installedVersion'>;
+type Basis = Pick<SemanticRouterComparison, 'source' | 'slot' | 'registration' | 'owner' | 'target' | 'installedVersion' | 'activeProfile'>;
 
 /** Ask at the selected attribute, never at the first public route row with a matching string. */
 export function compareRouterLink(
@@ -53,6 +57,7 @@ export function compareRouterLink(
     owner: describeAddress(store, options?.appRoot.addressHandle ?? null),
     registration: describeAddress(store, options?.registrationSourceAddressHandle ?? null),
     installedVersion: options?.installedRouterVersion ?? null,
+    activeProfile: options?.activeProfile ?? null,
   };
   if (shared || treeOwners.length > 1) return unknown(basis, 'Multiple template owners or placements. Select one app and check each placement.');
   if (host.tagName !== 'a' || host.attributes.some(other => other.productHandle !== handle
@@ -84,6 +89,7 @@ function unknown(basis: Basis, reason: string): SemanticRouterComparison {
 function projectReview(
   store: KernelStore, basis: Basis, text: string, review: LinkReview,
 ): SemanticRouterComparison {
+  const sourceLabel = routerInterpretation(basis.activeProfile)!.label;
   const { installed: rc, path, identity, viewport, suffix, prefix } = review;
   const explicit = basis.slot === 'route';
   const choice = explicit ? identity : path;
@@ -126,19 +132,19 @@ function projectReview(
   const alternatives: SemanticRouterComparison['alternatives'][number][] = [];
   let reason: string;
   if (choice == null) {
-    reason = `No id "${text}". RC.2 falls back to the path; explicit route: in the preview requires an id. No click inferred.`;
+    reason = `No id "${text}". ${sourceLabel} falls back to the path; explicit route: in the preview requires an id. No click inferred.`;
     if (!absorbedViewport && path.config === rc.config) {
       alternatives.push({ value: text, href: authored, preserves: 'Use the bare path to keep the RC click and href.' });
     }
   } else if (absorbedViewport && !explicit) {
-    reason = `RC.2 targets viewport ${viewport}; the preview consumes ${suffix} as parameter text. LegacyUrlSyntax affects URLs, not clicks.`;
+    reason = `${sourceLabel} targets viewport ${viewport}; the preview consumes ${suffix} as parameter text. LegacyUrlSyntax affects URLs, not clicks.`;
   } else if (explicit && choice.config !== rc.config) {
-    reason = 'RC.2 matches the slash-separated path; explicit route: in the preview selects the entire id and generates a different href.';
+    reason = `${sourceLabel} matches the slash-separated path; explicit route: in the preview selects the entire id and generates a different href.`;
     if (!absorbedViewport && path.config === rc.config) {
       alternatives.push({ value: text, href: authored, preserves: 'Keep the RC path, parameters and href by using a bare path.' });
     }
   } else if (choice.config !== rc.config) {
-    reason = `RC.2 tries the local id before the competing path; the preview uses the path. Same href, different click.`;
+    reason = `${sourceLabel} tries the local id before the competing path; the preview uses the path. Same href, different click.`;
     if (!shadow && identity?.config === rc.config && basis.slot === 'primary') {
       alternatives.push({ value: 'route: ' + text, href: prefix + identity.path, preserves: 'Keep the RC click, not the original href.' });
     }
@@ -154,22 +160,22 @@ function projectReview(
     alternatives.push({ value: rc.path, href: prefix + rc.path, preserves: 'Keep the parameter on the sole viewport; the copied href changes.' });
   }
   const short = (value: string) => value.length > 158 ? value.slice(0, 157) + '…' : value;
-  const summary = `RC.2: ${describe(original)} (href ${authored}) → #2595 preview: ${click == null ? 'no href; click unknown' : describe(click) + ' (href ' + rendered + ')'}.`;
+  const summary = `${sourceLabel}: ${describe(original)} (href ${authored}) → #2595 preview: ${click == null ? 'no href; click unknown' : describe(click) + ' (href ' + rendered + ')'}.`;
   const alternative = alternatives[0];
   let detail = reason;
   if (shadow && legacyCopy != null && rendered != null) {
-    detail = `RC reload: ${reload.component}. LegacyUrlSyntax: opening ${rendered} selects ${legacyCopy.component}. Review competing ids.`;
+    detail = `${sourceLabel} reload: ${reload.component}. LegacyUrlSyntax: opening ${rendered} selects ${legacyCopy.component}. Review competing ids.`;
   } else if (alternative != null && absorbedViewport && explicit && choice != null) {
     detail = `The preview uses the entire id, not a parameter. Use ${alternative.value} to keep RC params; href changes.`;
   } else if (alternative != null && absorbedViewport) {
     const effect = escaped == null ? 'no id, no generated href' : `click writes ${escaped.address}`;
     detail = `LegacyUrlSyntax: saved ${describe(legacyRead)}, ${effect}. Use ${alternative.value} to keep RC params; href changes.`;
   } else if (alternative != null) {
-    const cause = choice == null ? 'Missing id' : explicit ? 'Preview uses the whole id, not the RC path' : 'Id wins before path on RC.2';
+    const cause = choice == null ? 'Missing id' : explicit ? 'Preview uses the whole id, not the RC path' : `Id wins before path on ${sourceLabel}`;
     detail = `${cause}; use "${alternative.value}" to keep the RC click (href ${alternative.href}).`;
   }
   const displayText = [
-    summary, reason, `RC.2 reload: ${describe(reload)}. Preview copied href: ${describe(generated)}. With LegacyUrlSyntax: ${describe(legacyCopy)}.`,
+    summary, reason, `${sourceLabel} reload: ${describe(reload)}. Preview copied href: ${describe(generated)}. With LegacyUrlSyntax: ${describe(legacyCopy)}.`,
     `Preview saved ${authored}: ${describe(literal)}. With LegacyUrlSyntax: ${describe(legacyRead)}; click ${describe(escaped)}; reload ${describe(legacy.reloadAfterClick)}.`,
     ...alternatives.map(item => `Alternative: "${item.value}" → ${item.href}. ${item.preserves}`),
     `RC declaration: ${original.declaration.label}. Path: ${literal.declaration.label}. Check existing bookmarks separately.`,
@@ -185,4 +191,83 @@ function describe(destination: SemanticRouterDestination | null): string {
   if (destination == null) return 'unknown';
   const params = Object.entries(destination.parameters).map(([name, value]) => ` ${name}=${value}`).join('');
   return `${destination.component}${params} at ${destination.address}`;
+}
+
+/** Detached, source-addressed facts for one committed profile. No global
+ * package lookup: only a reached registration and its own router products. */
+export function routerFrameworkObservations(
+  store: KernelStore,
+  app: AureliaAppWorldProjectEmission,
+): readonly SemanticFrameworkObservation[] {
+  const observations: SemanticFrameworkObservation[] = [];
+  const record = (
+    rule: string,
+    handle: AddressHandle | null,
+    options: RouterOptionsModel,
+    fact: { value: string } | string,
+  ) => {
+    const source = semanticExactSourceReference(describeAddress(store, handle));
+    if (source?.path == null || source.start == null || source.end == null) return;
+    const location = app.project.sourceOwnership.resolveWorkspacePath(source.path);
+    if (location.kind !== 'resolved') return;
+    const label = routerInterpretation(options.activeProfile)?.label;
+    const state = label != null && typeof fact !== 'string' ? 'known' : 'unknown';
+    const value = label == null ? 'No supported router version at this registration.'
+      : typeof fact === 'string' ? fact : fact.value;
+    observations.push({
+      rule, filePath: location.source.hostPath, start: source.start, end: source.end, state, value,
+      message: `${label ?? 'Unresolved router'}: ${value}`,
+    });
+  };
+
+  const configs = new Map(app.routes.readRouteConfigs().map(config => [config.identityHandle, config]));
+  for (const context of app.routeContexts.readRouteConfigContexts()) {
+    const options = app.routerOptions.readRouterOptionsForReference(context.options);
+    if (options == null || context.parent == null || context.config.identityHandle == null) continue;
+    const config = configs.get(context.config.identityHandle);
+    if (config == null) continue;
+    const component = config.component;
+    if (component?.componentKind === RouteableComponentKind.Factory) {
+      const rules = routerInterpretation(options.activeProfile);
+      const deferred = rules?.deferredFactory && options.useEagerLoading === false && config.paths.length > 0;
+      record('router.lazy-factory', component.sourceAddressHandle, options,
+        !options.linkOptionsClosed || config.openFields.includes('path') || config.openFields.includes('redirectTo')
+          ? 'Factory timing depends on the active path, redirect and eager loading options.'
+          : { value: deferred
+            ? 'Lazy route: parent metadata registered at setup; factory deferred until navigation or discovery.'
+            : 'Route factory resolved during route table setup, not deferred until navigation.' });
+    } else if (component?.resolvedIdentityHandle != null) {
+      record('router.convention-id', config.sourceAddressHandle, options,
+        config.openFields.some(field => field === 'id' || field === 'path' || field === 'nav')
+          ? 'The effective route id or navigation setting depends on a runtime value.'
+          : { value: `${component.localName ?? 'Component'} path ${JSON.stringify(config.paths)}: id ${JSON.stringify(config.id) ?? 'null'}, nav ${String(config.nav)}.` });
+    }
+  }
+
+  const trees = app.routeInstructions.readViewportInstructionTrees();
+  for (const resource of app.templates.resources) {
+    const root = resource.compilation.compilerWorld.world.appRoot;
+    const options = root == null ? null : app.routerOptions.readRouterOptionsForAppRoot(root);
+    if (options == null) continue;
+    for (const instruction of resourceLocalTemplateInstructions(resource)) {
+      if (!(instruction instanceof HydrateAttributeInstruction)
+        || selectedRouterAttribute(store, instruction.resource) == null) continue;
+      const handle = instruction.attribute.productHandle;
+      const attribute = handle == null ? null : store.readProductDetail(TemplateProductDetails.HtmlAttribute, handle);
+      if (attribute == null || instruction.node.productHandle == null) continue;
+      const host = store.readProductDetail(TemplateProductDetails.HtmlNode, instruction.node.productHandle);
+      const placements = trees.filter(tree => tree.attributeProductHandle === handle);
+      const [bindingHandle] = instruction.bindingInstructionProductHandles;
+      const binding = bindingHandle == null ? null : store.readProductDetail(TemplateProductDetails.Instruction, bindingHandle);
+      if (!(host instanceof HtmlElement) || host.tagName !== 'a') continue;
+      const fact = placements.length === 1 && instruction.bindingInstructionProductHandles.length === 1
+        && attribute.value === attribute.rawValue && binding instanceof SetPropertyInstruction
+        && !host.attributes.some(other => other.productHandle !== handle
+          && /^(?:href|load|external|data-external|target|download)(?:\.|$)/iu.test(other.rawName ?? ''))
+        ? activeRootLink(app, placements[0]!, binding.value)
+        : 'No single static route link. Check active ownership, live bindings, host attributes and lowering.';
+      record('router.link', attribute.sourceAddressHandle, options, fact);
+    }
+  }
+  return observations;
 }

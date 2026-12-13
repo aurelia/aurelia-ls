@@ -1,4 +1,5 @@
 import type { IdentityHandle } from '../kernel/handles.js';
+import { routerInterpretation } from './interpretation.js';
 import {
   RouteConfigKind,
   type EndpointModel,
@@ -136,6 +137,7 @@ export class RouteEagerPathGenerationIndex {
       return selection;
     }
     const errors = [...selection.errors];
+    const split = this.splitPathAndIdentity(routeConfigContext);
     let result: PathGenerationCandidateResult | null = null;
     let initialScore = 0;
     for (const candidate of selection.candidates) {
@@ -160,6 +162,7 @@ export class RouteEagerPathGenerationIndex {
         initialScore = generated.consumed.size;
       } else if (generated.consumed.size > initialScore) {
         result = generated;
+        if (split) initialScore = generated.consumed.size;
       }
     }
 
@@ -269,7 +272,11 @@ export class RouteEagerPathGenerationIndex {
             };
       }
       case EagerRouteComponentKind.String: {
-        const routeConfig = this.childRouteConfigs(routeConfigContext).find((child) => child.id === component.value) ?? null;
+        const matches = this.childRouteConfigs(routeConfigContext).filter(child => child.id === component.value);
+        const split = this.splitPathAndIdentity(routeConfigContext);
+        const written = split ? matches.filter(child => child.idOrigin === 'component-id' || child.idOrigin === 'mount-id') : [];
+        const candidates = written.length === 0 ? matches : written;
+        const routeConfig = split && candidates.length > 1 ? null : candidates[0] ?? null;
         return routeConfig == null
           ? null
           : {
@@ -296,6 +303,11 @@ export class RouteEagerPathGenerationIndex {
             };
       }
     }
+  }
+
+  private splitPathAndIdentity(context: RouteConfigContextModel): boolean {
+    const options = this.routeContexts.routerOptions.readRouterOptionsForReference(context.options);
+    return routerInterpretation(options?.activeProfile)?.splitPathAndIdentity === true;
   }
 
   private childRouteConfigs(

@@ -84,6 +84,7 @@ import {
 import type { ArrayLiteralExpression, ExpressionAstNode, ObjectLiteralExpression } from '../expression/ast.js';
 import { ResourceDefinitionIndex } from '../resources/resource-definition-index.js';
 import { RouterFrameworkErrorCode } from './framework-error-code.js';
+import { routerInterpretation } from './interpretation.js';
 import {
   EagerRouteComponentKind,
   RouteEagerPathGenerationIndex,
@@ -95,6 +96,7 @@ import {
 import type { RouteConfigContextMaterializationProjectResult } from './route-context-materialization.js';
 import {
   parseRouteExpression,
+  parseLiteralNavigation,
   RouteExpressionParseFailure,
   type ParsedRouteExpression,
   type ParsedViewportInstruction,
@@ -600,9 +602,23 @@ function closeRouterResourceInstruction(
     );
     return null;
   }
-  const property = site.kind === RouterResourceInstructionKind.Load
+  const property: string = site.kind === RouterResourceInstructionKind.Load
     ? RouterLoadBindableName.Route
     : RouterHrefBindableName.Value;
+  const options = routerOptions.readRouterOptionsForReference(site.routeContext.options);
+  const split = routerInterpretation(options?.activeProfile)?.splitPathAndIdentity === true;
+  if (split) {
+    // Both RC literals lower to SetProperty(route). Only reuse that lowering for
+    // a proved static value; no claim about a new checker, binds or object inputs.
+    const [handle] = site.instruction.bindingInstructionProductHandles;
+    const binding = handle == null ? null : store.readProductDetail(TemplateProductDetails.Instruction, handle);
+    if (site.instruction.bindingInstructionProductHandles.length !== 1
+      || !(binding instanceof SetPropertyInstruction) || binding.targetProperty !== property) {
+      recordOpenSeam(store, site, 'The selected router requires separate target lowering for bound or compound inputs.',
+        [OpenSeamReasonKind.RouterInstructionNeedsStaticValue], [], state.openSeams, state.openRecords);
+      return null;
+    }
+  }
   if (site.kind === RouterResourceInstructionKind.Load) {
     const contextOverrideSourceAddressHandle = routerInstructionBindableSourceAddressHandle(
       store,
@@ -637,7 +653,7 @@ function closeRouterResourceInstruction(
       state.sourceValueEvaluator,
       state.resourceIndex,
     );
-    recordRouteParameterEndpointPlan(site, routeValue, state);
+    if (!split || site.authoredSlot === 'route') recordRouteParameterEndpointPlan(site, routeValue, state);
     value = staticLoadRouterResourceValue(
       store,
       site,
@@ -792,7 +808,9 @@ function materializeInstructionTree(
 ): RouteInstructionEmission | null {
   const site = closed.site;
   const local = viewportInstructionTreeLocal(site, closed.value);
-  const parsed = parseClosedRouteExpression(store, closed, routeContextsByIdentity, openSeams, openRecords, issues, issueRecords);
+  const options = routerOptions.readRouterOptionsForReference(site.routeContext?.options ?? null);
+  const split = routerInterpretation(options?.activeProfile)?.splitPathAndIdentity === true;
+  const parsed = parseClosedRouteExpression(store, closed, routeContextsByIdentity, openSeams, openRecords, issues, issueRecords, split);
   if (parsed == null) {
     return null;
   }
@@ -1257,12 +1275,15 @@ function parseClosedRouteExpression(
   records: KernelStoreRecord[],
   issues: RouterIssueModel[],
   issueRecords: KernelStoreRecord[],
+  split: boolean,
 ): RouterResourceExpression | null {
   try {
     const normalized = normalizeRouteExpressionInput(closed, routeContextsByIdentity);
     return {
       routeContext: normalized.routeContext,
-      expression: parseRouteExpression(normalized.value),
+      expression: split
+        ? parseLiteralNavigation(normalized.value, closed.site.authoredSlot === 'route')
+        : parseRouteExpression(normalized.value),
     };
   } catch (error) {
     if (error instanceof RouteExpressionParseFailure) {

@@ -55,6 +55,8 @@ import {
 import { RouterFrameworkErrorCode } from './framework-error-code.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import { installedRouterVersion, linkOptionKeys } from './router-package.js';
+import { selectRouterTarget, type SemanticFrameworkProfile, type SemanticFrameworkTarget } from '../framework/versions.js';
+import { routerInterpretation } from './interpretation.js';
 import { routerIssueProductRecords } from './router-issue-publication.js';
 import { RouterProductDetails } from './product-details.js';
 import { routerProductRecords } from './router-product-records.js';
@@ -66,6 +68,7 @@ interface RouterOptionsEmission {
 
 interface RouterOptionsSeed {
   readonly installedRouterVersion: string | null;
+  readonly activeProfile: SemanticFrameworkTarget | null;
   readonly linkOptionKeys: readonly RouterOptionsValueField[] | null;
   readonly appRoot: AppRoot;
   readonly operation: ContainerRegistrationOperation;
@@ -164,9 +167,10 @@ export class RouterOptionsMaterializationProjectPass {
     configuration: ConfigurationRecognitionProjectResult,
     diWorld: DiWorldConstructionEmission,
     typeSystem: TypeSystemProject,
+    frameworkProfile: SemanticFrameworkProfile = 'installed',
   ): RouterOptionsMaterializationProjectResult {
     const kernel = configuration.readConfiguration();
-    const seedSet = routerOptionsSeeds(typeSystem, kernel, diWorld);
+    const seedSet = routerOptionsSeeds(typeSystem, kernel, diWorld, frameworkProfile);
     const emissions = seedSet.seeds.map((seed, index) =>
       this.materializeRouterOptions(publication, project, seed, index)
     );
@@ -197,7 +201,9 @@ export class RouterOptionsMaterializationProjectPass {
     seed: RouterOptionsSeed,
     index: number,
   ): RouterOptionsEmission {
-    const draft = foldRouterOptions(seed.contributions);
+    const draft = foldRouterOptions(routerInterpretation(seed.activeProfile)?.eagerLoading === false
+      ? seed.contributions.filter(option => option.optionPath[0] !== 'useEagerLoading')
+      : seed.contributions);
     const local = `router-options:${project.projectKey}:${seed.appRoot.identityHandle}:${seed.operation.identityHandle}:${index}`;
     // Preserve the legacy row-navigation representative. Exact field causality is owned by winningContributions.
     const sourceAddressHandle = seed.contributions.at(-1)?.sourceAddressHandle
@@ -313,6 +319,7 @@ function routerOptionsModel(
     routerOptionsFieldProvenance(store, seed, draft),
     seed.installedRouterVersion,
     seed.linkOptionKeys != null && seed.linkOptionKeys.every(field => draft.winningContributions.has(field)),
+    seed.activeProfile,
   );
 }
 
@@ -345,6 +352,7 @@ function routerOptionsSeeds(
   typeSystem: TypeSystemProject,
   configuration: ConfigurationKernelEmission,
   diWorld: DiWorldConstructionEmission,
+  profile: SemanticFrameworkProfile,
 ): RouterOptionsSeedSet {
   const appRootsByContainer = new Map(
     configuration.appRoots.flatMap((appRoot) =>
@@ -386,9 +394,11 @@ function routerOptionsSeeds(
       use.operation.admission,
     );
     const source = configuration.evaluationBindings.runtimeValueSourceNodeForProduct(use.operation.admission.productHandle);
+    const version = installedRouterVersion(typeSystem, source);
     seeds.push({
       ...use,
-      installedRouterVersion: installedRouterVersion(typeSystem, source),
+      installedRouterVersion: version,
+      activeProfile: version == null ? null : selectRouterTarget(version, profile),
       linkOptionKeys: linkOptionKeys(source),
       contributions: configurationOptionContributionsForAdmission(configuration, use.operation.admission)
         .filter((contribution) =>

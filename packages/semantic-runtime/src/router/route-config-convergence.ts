@@ -31,11 +31,14 @@ import {
   RouteConfigModel,
   RouteConfigOriginKind,
   RouteConfigStageKind,
+  RouteConfigValueKind,
   type RouteConfigValueField,
   type RouterIssueModel,
 } from './model.js';
 import { RouterProductDetails } from './product-details.js';
 import type { RouteConfigRecognitionProjectResult } from './route-config-recognition.js';
+import type { RouterOptionsMaterializationProjectResult } from './router-options-materialization.js';
+import { routerInterpretation, type RouterInterpretation } from './interpretation.js';
 import { routerIdentityProductRecords, routerOpenSeamRecords } from './router-product-records.js';
 
 const ROUTE_CONFIG_VALUE_FIELDS = [
@@ -97,6 +100,7 @@ export class RouteConfigConvergenceProjectPass {
     recognition: RouteConfigRecognitionProjectResult,
     resourceIndex: ResourceDefinitionIndex,
     configuration: ConfigurationRecognitionProjectResult,
+    routerOptions?: RouterOptionsMaterializationProjectResult,
   ): RouteConfigConvergenceProjectResult {
     return new RouteConfigConvergenceFrame(
       publication,
@@ -104,11 +108,13 @@ export class RouteConfigConvergenceProjectPass {
       recognition,
       resourceIndex,
       configuration,
+      routerOptions,
     ).convergeAndEmit();
   }
 }
 
 interface RouteConfigSeed {
+  readonly interpretation: RouterInterpretation | null;
   readonly productHandle: ProductHandle;
   readonly identityHandle: IdentityHandle;
   readonly ownerIdentityHandle: IdentityHandle;
@@ -153,10 +159,11 @@ interface RouteConfigDefinitionSelection {
 }
 
 class RouteConfigConvergenceFrame {
+  private readonly rootInterpretations = new Map<IdentityHandle, RouterInterpretation | null>();
   private readonly contributions: readonly RouteConfigContributionModel[];
   private readonly contributionByIdentity = new Map<IdentityHandle, RouteConfigContributionModel>();
   private readonly definitionContributionsByTarget = new Map<IdentityHandle, readonly RouteConfigContributionModel[]>();
-  private readonly definitionSeedsByTarget = new Map<IdentityHandle, RouteConfigSeed>();
+  private readonly definitionSeedsByTarget = new Map<IdentityHandle, Map<RouterInterpretation | null, RouteConfigSeed>>();
   private readonly definitionLinksByTarget = new Map<IdentityHandle, ReadonlyMap<RouteConfigContributionModel, RouteConfigContributionEffectKind>>();
   private readonly modelsByIdentity = new Map<IdentityHandle, RouteConfigModel>();
   private readonly records: KernelStoreRecord[] = [];
@@ -169,7 +176,15 @@ class RouteConfigConvergenceFrame {
     readonly recognition: RouteConfigRecognitionProjectResult,
     readonly resourceIndex: ResourceDefinitionIndex,
     readonly configuration: ConfigurationRecognitionProjectResult,
+    routerOptions?: RouterOptionsMaterializationProjectResult,
   ) {
+    for (const root of configuration.readConfiguration().appRoots) {
+      const target = root.component?.identityHandle;
+      if (target == null) continue;
+      const rules = routerInterpretation(routerOptions?.readRouterOptionsForAppRoot(root)?.activeProfile);
+      this.rootInterpretations.set(target,
+        this.rootInterpretations.has(target) && this.rootInterpretations.get(target) !== rules ? null : rules);
+    }
     this.contributions = recognition.readContributions();
     for (const contribution of this.contributions) {
       this.contributionByIdentity.set(contribution.identityHandle, contribution);
@@ -239,8 +254,14 @@ class RouteConfigConvergenceFrame {
     return this.materializeSeed(seed, effects, new Set());
   }
 
-  private definitionSeedForTarget(targetIdentityHandle: IdentityHandle): RouteConfigSeed | null {
-    const cached = this.definitionSeedsByTarget.get(targetIdentityHandle);
+  private definitionSeedForTarget(
+    targetIdentityHandle: IdentityHandle,
+    interpretation: RouterInterpretation | null = this.rootInterpretations.has(targetIdentityHandle)
+      ? this.rootInterpretations.get(targetIdentityHandle) ?? null
+      : this.rootInterpretations.size === 1 ? [...this.rootInterpretations.values()][0]! : null,
+  ): RouteConfigSeed | null {
+    const seeds = this.definitionSeedsByTarget.get(targetIdentityHandle) ?? new Map<RouterInterpretation | null, RouteConfigSeed>();
+    const cached = seeds.get(interpretation);
     if (cached != null) {
       return cached;
     }
@@ -252,8 +273,12 @@ class RouteConfigConvergenceFrame {
       this.definitionContributionsByTarget.get(targetIdentityHandle) ?? [],
     );
     const local = `router-route-config-definition:${targetIdentityHandle}`;
-    const seed = this.definitionSeed(local, definition, selection);
-    this.definitionSeedsByTarget.set(targetIdentityHandle, seed);
+    const seed = this.definitionSeed(local, definition, selection, interpretation);
+    // A component shared by multiple app roots can have different effective
+    // defaults. Only the applied seed belongs to this parent, never replace
+    // another root's definition or publish a duplicate definition product.
+    seeds.set(interpretation, seed);
+    this.definitionSeedsByTarget.set(targetIdentityHandle, seeds);
     this.definitionLinksByTarget.set(targetIdentityHandle, selection.effects);
     return seed;
   }
@@ -322,6 +347,7 @@ class RouteConfigConvergenceFrame {
     local: string,
     definition: Extract<FullResourceDefinition, { readonly type: ResourceDefinitionKind.CustomElement }>,
     selection: RouteConfigDefinitionSelection,
+    interpretation: RouterInterpretation | null,
   ): RouteConfigSeed {
     const explicit = selection.explicit;
     const statics = selection.statics;
@@ -335,7 +361,12 @@ class RouteConfigConvergenceFrame {
       ],
     };
     const { paths, pathSourceAddressHandles } = pathContribution?.paths.length ? pathContribution : convention;
-    const id = idContribution?.id ?? paths[0] ?? definition.name;
+    // RC.0/1 establish convention paths lazily without updating the id.
+    // The string/array overload already honored Type.nav before #2441.
+    const conventionId = !pathContribution?.paths.length && interpretation?.conventionId === false;
+    const id = idContribution?.id ?? (conventionId ? null : paths[0] ?? definition.name);
+    const navStatics = interpretation?.staticNavFromObject === false && explicit?.valueKind !== RouteConfigValueKind.PathExpression
+      ? null : statics;
     const component = readContributionValue(explicit, 'component', (entry) => entry.component)
       ?? readContributionValue(statics, 'component', (entry) => entry.component)
       ?? routeableReferenceForDefinition(definition);
@@ -345,7 +376,7 @@ class RouteConfigConvergenceFrame {
     ];
     const openFields = new Set<RouteConfigValueField>();
     for (const field of ROUTE_CONFIG_VALUE_FIELDS) {
-      if (definitionFieldIsOpen(explicit, statics, field)) {
+      if (definitionFieldIsOpen(explicit, field === 'nav' ? navStatics : statics, field)) {
         openFields.add(field);
       }
     }
@@ -364,7 +395,7 @@ class RouteConfigConvergenceFrame {
 
     const fieldProvenance = new Map<RouteConfigValueField, readonly ProvenanceHandle[]>();
     for (const field of ROUTE_CONFIG_VALUE_FIELDS) {
-      const fieldContributions = definitionFieldContributions(explicit, statics, field);
+      const fieldContributions = definitionFieldContributions(explicit, field === 'nav' ? navStatics : statics, field);
       const handles = fieldContributions.flatMap((contribution) => contributionFieldProvenance(contribution, field));
       if (handles.length > 0) {
         fieldProvenance.set(field, unique(handles));
@@ -375,7 +406,7 @@ class RouteConfigConvergenceFrame {
         ?? (definition.productHandle == null ? null : readProductProvenance(this.publication, definition.productHandle));
       if (name != null) fieldProvenance.set('path', [name]);
     }
-    if (!fieldProvenance.has('id') && fieldProvenance.has('path')) {
+    if (id != null && !fieldProvenance.has('id') && fieldProvenance.has('path')) {
       fieldProvenance.set('id', fieldProvenance.get('path')!);
     }
 
@@ -405,6 +436,7 @@ class RouteConfigConvergenceFrame {
       identityHandle: this.publication.handles.identity(local),
       ownerIdentityHandle: definition.target.identityHandle!,
       stage: RouteConfigStageKind.Definition,
+      interpretation,
       routeKind: effectiveRouteKind(explicit?.routeKind ?? statics?.routeKind ?? RouteConfigKind.Route, component, readContributionValue(explicit, 'redirectTo', (entry) => entry.redirectTo) ?? readContributionValue(statics, 'redirectTo', (entry) => entry.redirectTo)),
       id,
       idOrigin: openFields.has('id') ? 'open'
@@ -422,12 +454,12 @@ class RouteConfigConvergenceFrame {
       hasData: contributionProvidesField(explicit, 'data') || contributionProvidesField(statics, 'data'),
       childContributions,
       fallback: selectedValue(explicit, statics, 'fallback', (entry) => entry.fallback, null),
-      nav: selectedValue(explicit, statics, 'nav', (entry) => entry.nav, true),
-      fieldStates: definitionFieldStates(explicit, statics),
+      nav: selectedValue(explicit, navStatics, 'nav', (entry) => entry.nav, true),
+      fieldStates: definitionFieldStates(explicit, statics, navStatics),
       openFields,
       sourceContribution,
       sourceAddressHandle: sourceContribution?.sourceAddressHandle ?? definition.sourceAddressHandle,
-      idSourceAddressHandle: idContribution?.idSourceAddressHandle ?? pathSourceAddressHandles[0] ?? null,
+      idSourceAddressHandle: id == null ? null : idContribution?.idSourceAddressHandle ?? pathSourceAddressHandles[0] ?? null,
       pathSourceAddressHandles,
       redirectToSourceAddressHandle: redirectContribution?.redirectToSourceAddressHandle ?? null,
       fieldProvenance,
@@ -469,7 +501,7 @@ class RouteConfigConvergenceFrame {
     const identityHandle = this.publication.handles.identity(local);
     const base = contribution.component?.resolvedIdentityHandle == null
       ? null
-      : this.definitionSeedForTarget(contribution.component.resolvedIdentityHandle);
+      : this.definitionSeedForTarget(contribution.component.resolvedIdentityHandle, parent.interpretation);
     const seed = this.appliedSeed(local, contribution, base, parent, parent.identityHandle);
     return this.materializeSeed(
       seed,
@@ -492,9 +524,16 @@ class RouteConfigConvergenceFrame {
     // RC.2 _applyChildRouteConfig re-derives a convention-only id when a mount
     // supplies a path. An id derived from @route('own') is *not* conventional.
     const writtenId = contributionProvidesField(contribution, 'id');
-    const useMountPath = !writtenId && (base == null || base.idOrigin === 'convention')
+    const interpretation = parent?.interpretation ?? null;
+    const rederive = base == null || base.idOrigin === 'convention'
+      || (base.idOrigin === 'component-path' && interpretation?.splitPathAndIdentity === true);
+    const useMountPath = !writtenId && rederive
       && (pathSource === contribution || contributionState(contribution, 'path') === RouteConfigFieldStateKind.Open);
-    const id = writtenId ? contribution.id : useMountPath ? paths[0] ?? null : base?.id ?? null;
+    // { component: Child } applies the child's already finalized paths even
+    // on RC.0/1. Bare Child clones its original (possibly absent) id.
+    const useChildPath = !writtenId && base?.id == null && base?.idOrigin === 'convention'
+      && pathSource === base && contribution.valueKind === RouteConfigValueKind.ObjectLiteral;
+    const id = writtenId ? contribution.id : useMountPath || useChildPath ? paths[0] ?? null : base?.id ?? null;
     const childContributions = contributionProvidesField(contribution, 'children')
       ? contributionChildren(contribution, this.contributionByIdentity)
       : base?.childContributions ?? [];
@@ -506,7 +545,9 @@ class RouteConfigConvergenceFrame {
     const fieldProvenance = new Map<RouteConfigValueField, readonly ProvenanceHandle[]>();
     for (const field of ROUTE_CONFIG_VALUE_FIELDS) {
       let handles: readonly ProvenanceHandle[];
-      if (field === 'id' && useMountPath) {
+      if (field === 'id' && useChildPath) {
+        handles = base?.fieldProvenance.get('path') ?? [];
+      } else if (field === 'id' && useMountPath) {
         handles = [
           ...contributionFieldProvenance(contribution, 'id'),
           ...contributionFieldProvenance(contribution, 'path'),
@@ -539,6 +580,7 @@ class RouteConfigConvergenceFrame {
       identityHandle: this.publication.handles.identity(local),
       ownerIdentityHandle,
       stage: RouteConfigStageKind.Applied,
+      interpretation,
       routeKind: effectiveRouteKind(contribution.routeKind, component, contribution.redirectTo ?? base?.redirectTo ?? null),
       id,
       idOrigin: openFields.has('id') ? 'open'
@@ -562,6 +604,7 @@ class RouteConfigConvergenceFrame {
       sourceContribution: contribution,
       sourceAddressHandle: contribution.sourceAddressHandle,
       idSourceAddressHandle: writtenId ? contribution.idSourceAddressHandle
+        : useChildPath ? base?.pathSourceAddressHandles[0] ?? null
         : useMountPath ? contribution.pathSourceAddressHandles[0] ?? null
         : base?.idSourceAddressHandle ?? null,
       pathSourceAddressHandles: pathSource?.pathSourceAddressHandles ?? [],
@@ -930,6 +973,7 @@ function provenanceEvidenceHandles(
 function definitionFieldStates(
   explicit: RouteConfigContributionModel | null,
   statics: RouteConfigContributionModel | null,
+  navStatics: RouteConfigContributionModel | null,
 ): ReadonlyMap<RouteConfigValueField, RouteConfigFieldStateKind> {
   const states = new Map<RouteConfigValueField, RouteConfigFieldStateKind>();
   for (const field of ROUTE_CONFIG_VALUE_FIELDS) {
@@ -937,7 +981,7 @@ function definitionFieldStates(
       states.set(field, RouteConfigFieldStateKind.Referential);
       continue;
     }
-    const source = fieldContribution(explicit, statics, field);
+    const source = fieldContribution(explicit, field === 'nav' ? navStatics : statics, field);
     states.set(field, source == null ? RouteConfigFieldStateKind.Closed : contributionState(source, field));
   }
   return states;
