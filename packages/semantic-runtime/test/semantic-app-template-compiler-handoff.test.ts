@@ -6,6 +6,7 @@ import { describe, expect, test, vi } from 'vitest';
 
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { SemanticRuntimeAnalysisCurrentnessError } from '../src/kernel/analysis-currentness.js';
+import { OpenSeamReasonKind } from '../src/kernel/open-seam.js';
 import {
   NodeSemanticRuntimeProjectInputHost,
   SemanticRuntimeProjectInputAuthority,
@@ -23,6 +24,7 @@ import {
   type TemplateCompilerCompiledHandoffInstructionValue,
 } from '../src/template/browser-template.js';
 import { MutableProjectSourceOverlay } from './support/incremental-conformance.js';
+import { HtmlNamespaceKind } from '../src/template/html-ir.js';
 import {
   runtimeSpreadCompilationHandoffCaseKey,
   runtimeSpreadCompilationHandoffCasesEquivalent,
@@ -234,6 +236,7 @@ describe('semantic app template compiler handoff', () => {
       });
       expect(batch.resources).toEqual([]);
       expect(batch.unmatchedTemplateSourcePaths).toEqual(['src/not-a-template.html']);
+      expect(batch.runtimeRegistrationRequirements.nodeObserverLocator.state).toBe('open');
       expect(batch.runtimeRegistrationRequirements.resources.selectionKind)
         .toBe(RuntimeRegistrationRequirementSelectionKind.ConservativeGroup);
       expect(batch.runtimeRegistrationRequirements.resources.reasons.map((reason) => reason.reasonKind)).toContain(
@@ -318,7 +321,10 @@ describe('semantic app template compiler handoff', () => {
       }
       expect(templateController.props).toHaveLength(1);
       const iterator = values.find((value) => value.type === TemplateCompilerFrameworkInstructionType.IteratorBinding);
-      expect(iterator?.props).toEqual([
+      if (iterator?.type !== TemplateCompilerFrameworkInstructionType.IteratorBinding) {
+        throw new Error('Expected the repeat iterator binding.');
+      }
+      expect(iterator.props).toEqual([
         expect.objectContaining({
           type: TemplateCompilerFrameworkInstructionType.MultiAttr,
           to: 'key',
@@ -624,7 +630,7 @@ describe('semantic app template compiler handoff', () => {
         includeAuthoringResources: true,
       });
       const resource = batch.resources.find((candidate) =>
-        candidate.source?.path.replaceAll('\\', '/').endsWith('src/components/state-backed-form.html') === true
+        candidate.source?.path?.replaceAll('\\', '/').endsWith('src/components/state-backed-form.html') === true
       );
       if (resource?.state !== TemplateCompilerCompiledHandoffState.Exact) {
         throw new Error(resource?.reasons.map((reason) => reason.summary).join(' ') ?? 'No state-backed form handoff.');
@@ -722,12 +728,12 @@ describe('semantic app template compiler handoff', () => {
       expect(runtimeSpreadCompilationHandoffCaseKey(structuralA)).toBe(
         runtimeSpreadCompilationHandoffCaseKey({
           ...structuralA,
-          target: { ...structuralA.target, namespaceKind: 'svg' },
+          target: { ...structuralA.target, namespaceKind: HtmlNamespaceKind.Svg },
         }),
       );
       expect(runtimeSpreadCompilationHandoffCasesEquivalent(structuralA, {
         ...structuralA,
-        target: { ...structuralA.target, namespaceKind: 'svg' },
+        target: { ...structuralA.target, namespaceKind: HtmlNamespaceKind.Svg },
       })).toBe(true);
       expect(runtimeSpreadCompilationHandoffCaseKey(structuralA)).not.toBe(
         runtimeSpreadCompilationHandoffCaseKey({ ...structuralA, requestorName: 'other-field-shell' }),
@@ -933,7 +939,7 @@ function openSpreadCompilation(original: RuntimeSpreadCompilation): RuntimeSprea
     createdInstructionProductHandles: [],
     expressionParseProductHandles: [],
     summary: 'Preserved runtime compiler must handle this spread invocation.',
-    reasonKinds: ['feature-not-yet-modeled'],
+    reasonKinds: [OpenSeamReasonKind.FeatureNotYetModeled],
   });
 }
 
@@ -941,7 +947,7 @@ function stateBackedFormHandoff(
   resources: ReturnType<typeof materializeSemanticAppTemplateCompilerHandoffs>['resources'],
 ): Extract<(typeof resources)[number], { readonly state: TemplateCompilerCompiledHandoffState.Exact }> {
   const resource = resources.find((candidate) =>
-    candidate.source?.path.replaceAll('\\', '/').endsWith('src/components/state-backed-form.html') === true
+    candidate.source?.path?.replaceAll('\\', '/').endsWith('src/components/state-backed-form.html') === true
   );
   if (resource?.state !== TemplateCompilerCompiledHandoffState.Exact) {
     throw new Error(resource?.reasons.map((reason) => reason.summary).join(' ') ?? 'No state-backed form handoff.');

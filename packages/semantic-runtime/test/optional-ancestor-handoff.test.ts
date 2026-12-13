@@ -38,6 +38,9 @@ test.each(['rc2', 'post-rc2-preview'] as const)('optional ancestor through a rea
 
     expect(row.state, JSON.stringify(row.reasons)).toBe('exact');
     expect(row.value?.compilerTarget).toBe(target);
+    expect(row.value!.definitions.flatMap(d => d.rows.flat().flatMap(i => i.scopeReads ?? []))).toMatchObject([
+      { scope: { name: 'message', ancestor: 2, optionalAncestor: 1 }, iteratorLocal: false },
+    ]);
     const instructions = row.value!.definitions.flatMap(d => d.rows.flat().map(i => i.value));
     expect(instructions).toContainEqual(expect.objectContaining({
       from: { $kind: 'AccessScope', name: 'message', ancestor: 2, optionalAncestor: 1 },

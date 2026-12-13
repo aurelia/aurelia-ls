@@ -109,7 +109,7 @@ test('compiles owned DOM effects and distinguishes unsupported and abrupt hooks 
     expect(unsupported.state).toBe(TemplateCompilerCompiledHandoffState.Open);
     expect(unsupported.runtimeFallback).toBe('process-content-unsupported');
     expect(unsupported.reasons.some(reason => reason.summary.includes('getBoundingClientRect'))).toBe(true);
-    expect(unsupported.address.sourceAttachment?.templateSource?.oldText).toContain('<span>${message}</span>');
+    expect(unsupported.address?.sourceAttachment?.templateSource?.oldText).toContain('<span>${message}</span>');
     expect(resource('temporal-view').runtimeFallback).toBe('process-content-unsupported');
     expect(resource('abrupt-view').state).toBe(TemplateCompilerCompiledHandoffState.Abrupt);
     expect(resource('abrupt-view').runtimeFallback).toBeNull();
