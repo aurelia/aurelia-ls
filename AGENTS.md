@@ -14,6 +14,7 @@ Do not edit the external submodules `aurelia` or `aurelia2-plugins` unless the u
 
 ## Commit Style
 
+- When you change code in this repository, automatically commit your own work in coherent, verified increments unless the user asks otherwise. Leave unrelated changes out of the commits.
 - Draft an imperative single-line message such as `Add X`, `Fix X`, `Remove X`, or `Refactor X`.
 - Prefer naming the concrete capability or behavior that changed.
 - Do not overcompress the subject just to keep it short. If you land several coequal changes and there is no single honest unifying capability, name more than one of them in the subject. Commas and `and` are fine.
