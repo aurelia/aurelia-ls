@@ -83,7 +83,8 @@ RC.0 is a historical control with limited coverage. Missing, mixed or
 unrecognized versions can leave individual rules unresolved. A review only
 covers the behavior it identifies; zero confirmed changes is not a clean
 bill of health. Check dynamic routes and existing bookmarked URLs in a real
-browser.
+browser. See the [compatibility matrix](../packages/semantic-runtime/FRAMEWORK-VERSIONS.md#verified-changes)
+for the verified differences and exclusions.
 
 ## Maintaining the next profile
 
