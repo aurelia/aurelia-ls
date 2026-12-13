@@ -78,6 +78,7 @@ export {
   type SemanticAotVirtualModuleRequest,
 } from './semantic-artifact-provider.js';
 export type { AotHotTemplate } from './hot-template.js';
+export type { AotGeneratedBindingRead } from './template-source-map.js';
 export {
   AOT_RUNTIME_MODULE_SPECIFIER,
   AotSourceTransformEmitter,

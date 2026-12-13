@@ -1,14 +1,27 @@
 import path from 'node:path';
 
 import type { SemanticSourceReference } from '@aurelia-ls/semantic-runtime';
+import type { TemplateCompilerCompiledHandoffScopeRead } from '@aurelia-ls/semantic-runtime/browser-template';
 import { SourceMap, type SourceMapSegment } from 'magic-string';
 
 import type { AotRawSourceMap, AotTemplateModuleEmissionRequest } from './template-module-emitter.js';
 
+/** UTF-16 range of one emitted instruction literal, before bundling, paired with its actual compiler read. */
+export interface AotGeneratedBindingRead {
+  readonly start: number;
+  readonly end: number;
+  readonly read: TemplateCompilerCompiledHandoffScopeRead;
+  readonly targetProperty: string | null;
+}
+
 /** Plain strings are generated scaffolding. Keep operation boundaries through nested literals. */
 export type TemplateCode =
   | string
-  | { readonly code: string; readonly source: SemanticSourceReference | null }
+  | {
+      readonly code: string;
+      readonly source: SemanticSourceReference | null;
+      readonly binding?: Pick<AotGeneratedBindingRead, 'read' | 'targetProperty'>;
+    }
   | readonly TemplateCode[];
 
 export function joinTemplateCode(parts: readonly TemplateCode[], separator: string): TemplateCode {
@@ -39,13 +52,15 @@ export function emitTemplateModule(
   lines: readonly TemplateCode[],
   request: AotTemplateModuleEmissionRequest,
   suffix: string,
-): { code: string; map: AotRawSourceMap } {
+): { code: string; map: AotRawSourceMap; bindingReads: readonly AotGeneratedBindingRead[] } {
   const starts = [0];
   for (const match of request.sourceText.matchAll(/\r\n|[\r\n\u2028\u2029]/gu)) {
     starts.push(match.index + match[0].length);
   }
   const sourcePath = path.resolve(request.sourcePath);
   const chunks: string[] = [];
+  const bindingReads: AotGeneratedBindingRead[] = [];
+  let offset = 0;
   let column = 0;
   let line: SourceMapSegment[] = [[0]];
   const mappings = [line];
@@ -72,8 +87,12 @@ export function emitTemplateModule(
       }
       if (line.at(-1)?.[0] === column) line.pop();
       line.push([column, 0, low, source.start - starts[low]!]);
+      if (typeof part !== 'string' && part.binding != null) {
+        bindingReads.push({ start: offset, end: offset + text.length, ...part.binding });
+      }
     }
     chunks.push(text);
+    offset += text.length;
     let start = 0;
     for (const match of text.matchAll(/\r\n|[\r\n\u2028\u2029]/gu)) {
       // Explicit unmapped segments survive line folding in Vite; empty lines can inherit
@@ -88,5 +107,5 @@ export function emitTemplateModule(
   }
 
   write(joinTemplateCode(lines, '\n'));
-  return { code: chunks.join(''), map: createAotRawSourceMap(request, suffix, mappings) };
+  return { code: chunks.join(''), map: createAotRawSourceMap(request, suffix, mappings), bindingReads };
 }

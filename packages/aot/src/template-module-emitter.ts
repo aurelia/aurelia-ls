@@ -21,7 +21,7 @@ import {
 import { pascalCase } from '@aurelia/kernel';
 import { visitCompiledHandoffInstructions } from './compiled-instructions.js';
 import type { TemplateAssetPlan } from './template-assets.js';
-import { emitTemplateModule, joinTemplateCode, type TemplateCode } from './template-source-map.js';
+import { emitTemplateModule, joinTemplateCode, type AotGeneratedBindingRead, type TemplateCode } from './template-source-map.js';
 
 import {
   AOT_COMPILED_DEFINITION_IDENTITY_PROTOCOL,
@@ -70,6 +70,7 @@ export interface AotRawSourceMap {
 }
 
 export interface AotTemplateModuleArtifact {
+  readonly bindingReads: readonly AotGeneratedBindingRead[];
   readonly sourcePath: string;
   readonly definitionName: string;
   readonly needsCompile: false;
@@ -381,13 +382,14 @@ export class AotTemplateModuleEmitter {
       '',
     );
 
-    const { code, map } = emitTemplateModule(lines, request, '?aurelia-aot');
+    const { code, map, bindingReads } = emitTemplateModule(lines, request, '?aurelia-aot');
     return {
       sourcePath: request.sourcePath,
       definitionName: request.handoff.resourceName,
       needsCompile: false,
       code,
       map,
+      bindingReads,
       digest: digestAotArtifact(code, map),
     };
   }
@@ -567,11 +569,48 @@ function instructionOperations(
   request: AotTemplateModuleEmissionRequest,
   variableByDefinitionId: ReadonlyMap<string, string>,
 ): TemplateCode {
-  const operations = entries.map(({ value, source }) => ({
-    code: instructionValue(value, request, variableByDefinitionId),
-    source,
-  }));
+  const operations = entries.map(({ value, source, scopeReads }): TemplateCode => {
+    if (scopeReads?.length && value.type === TemplateCompilerFrameworkInstructionType.HydrateElement) {
+      // The parent operation maps to the element. A nested bindable transfer has a
+      // different authored expression, even when multiple transfers read the same name.
+      const byIndex = new Map(scopeReads.map(read => [read.propIndex, read]));
+      const { before, after } = elementInstruction(value, request, variableByDefinitionId);
+      const props = value.props.map((prop, index) => {
+        const code = instructionValue(prop, request, variableByDefinitionId);
+        const read = byIndex.get(index);
+        if (read == null || prop.type !== TemplateCompilerFrameworkInstructionType.PropertyBinding) return { code, source };
+        return { code, source: read.source, binding: { read, targetProperty: prop.to } };
+      });
+      return [{ code: before, source }, '[', joinTemplateCode(props, ', '), ']', { code: after, source }];
+    }
+    const code = instructionValue(value, request, variableByDefinitionId);
+    const read = scopeReads?.[0];
+    return read?.target === 'text' && value.type === TemplateCompilerFrameworkInstructionType.TextBinding
+      ? { code, source: read.source, binding: { read, targetProperty: null } }
+      : { code, source };
+  });
   return ['[', joinTemplateCode(operations, ', '), ']'];
+}
+
+function elementInstruction(
+  value: Extract<TemplateCompilerCompiledHandoffInstructionValue, { type: TemplateCompilerFrameworkInstructionType.HydrateElement }>,
+  request: AotTemplateModuleEmissionRequest,
+  variableByDefinitionId: ReadonlyMap<string, string>,
+) {
+  const projections = value.projections == null
+    ? 'null'
+    : objectLiteral(Object.fromEntries(value.projections.map((projection) => [
+        projection.slotName,
+        requireMap(variableByDefinitionId, projection.definition.definitionId, request),
+      ])));
+  const captures = spreadCapturesValue(value.captures, value.spreadPlan, request, variableByDefinitionId);
+  const data = value.data.dataKind === TemplateCompilerRuntimeElementDataKind.None
+    ? '{}'
+    : objectLiteral({ name: emitJavaScriptValue(value.data.name, request) });
+  return {
+    before: `{ "type": ${value.type}, "res": ${emitJavaScriptValue(value.res, request)}, "props": `,
+    after: `, "projections": ${projections}, "containerless": ${value.containerless}, "captures": ${captures}, "data": ${data} }`,
+  };
 }
 
 function instructionList(
@@ -614,24 +653,8 @@ function instructionValue(
     });
   }
   if (value.type === TemplateCompilerFrameworkInstructionType.HydrateElement) {
-    const projections = value.projections == null
-      ? 'null'
-      : objectLiteral(Object.fromEntries(value.projections.map((projection) => [
-          projection.slotName,
-          requireMap(variableByDefinitionId, projection.definition.definitionId, request),
-        ])));
-    const data = value.data.dataKind === TemplateCompilerRuntimeElementDataKind.None
-      ? '{}'
-      : objectLiteral({ name: emitJavaScriptValue(value.data.name, request) });
-    return objectLiteral({
-      type: emitJavaScriptValue(value.type, request),
-      res: emitJavaScriptValue(value.res, request),
-      props: instructionList(value.props, request, variableByDefinitionId),
-      projections,
-      containerless: emitJavaScriptValue(value.containerless, request),
-      captures: spreadCapturesValue(value.captures, value.spreadPlan, request, variableByDefinitionId),
-      data,
-    });
+    const { before, after } = elementInstruction(value, request, variableByDefinitionId);
+    return before + instructionList(value.props, request, variableByDefinitionId) + after;
   }
   if (value.type === TemplateCompilerFrameworkInstructionType.HydrateLetElement) {
     return objectLiteral({

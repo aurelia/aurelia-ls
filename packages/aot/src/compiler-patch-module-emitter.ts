@@ -12,9 +12,10 @@ import {
   type AotRawSourceMap,
   type AotTemplateModuleEmissionRequest,
 } from './template-module-emitter.js';
-import { emitTemplateModule, type TemplateCode } from './template-source-map.js';
+import { emitTemplateModule, type AotGeneratedBindingRead, type TemplateCode } from './template-source-map.js';
 
 export interface AotCompilerPatchModuleArtifact {
+  readonly bindingReads: readonly AotGeneratedBindingRead[];
   readonly sourcePath: string;
   readonly definitionName: string;
   readonly address: TemplateCompilerCompiledHandoffAddress;
@@ -81,7 +82,7 @@ export class AotCompilerPatchModuleEmitter {
       '',
     );
 
-    const { code, map } = emitTemplateModule(lines, request, '?aurelia-aot-compiler-patch');
+    const { code, map, bindingReads } = emitTemplateModule(lines, request, '?aurelia-aot-compiler-patch');
     return {
       sourcePath: request.sourcePath,
       definitionName: request.handoff.resourceName,
@@ -89,6 +90,7 @@ export class AotCompilerPatchModuleEmitter {
       needsCompile: false,
       code,
       map,
+      bindingReads,
       digest: digestAotArtifact(code, map),
     };
   }

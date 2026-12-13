@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { SourceMap } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -75,6 +76,52 @@ afterEach(async () => {
 });
 
 describe('semantic AOT artifact provider', () => {
+  it('maps each generated child transfer to its actual expression, not a same-spelled sibling', async () => {
+    const root = await mkdtemp(path.resolve(import.meta.dirname, '../.tmp-aot-reads-'));
+    temporaryDirectories.push(root);
+    const entry = path.join(root, 'index.js');
+    const code = [
+      "import { Aurelia, CustomElement, StandardConfiguration } from '@aurelia/runtime-html';",
+      "const Row = CustomElement.define({ name:'task-row', bindables:['label','extra'],",
+      "  template:'<h2>${label}</h2><i>${extra}</i>' }, class {});",
+      "const App = CustomElement.define({ name:'test-app', dependencies:[Row],",
+      '  template: `<p>🌊</p><task-row repeat.for="item of items"',
+      '    label.bind="item.label" extra.bind="item.label"></task-row>` }, class { items = [] });',
+      'new Aurelia().register(StandardConfiguration).app({ component: App, host: document.body }).start();',
+    ].join('\r\n');
+    await writeFile(entry, code);
+    await writeFile(path.join(root, 'tsconfig.json'), '{"compilerOptions":{"allowJs":true}}');
+    const build = await new SemanticAotArtifactProvider().openBuild({
+      root, mode: 'production', environmentName: 'client', sourcemap: true, runtimeConfiguration: 'require-replaceable',
+    });
+    const transformed = await build.transformSource({ sourcePath: entry, code });
+    expect(transformed?.resources).toHaveLength(2);
+    for (const resource of transformed!.resources) {
+      const payload = (await build.virtualModuleFor({ specifier: resource.payloadSpecifier }))!;
+      const evidence = build.evidence().artifacts.find(item => item.payloadSpecifier === resource.payloadSpecifier)!;
+      const map = new SourceMap({ ...evidence.map, sourceRoot: '' });
+      expect(evidence.bindingReads).toHaveLength(2);
+      for (const { start, end, read, targetProperty } of evidence.bindingReads) {
+        const wire = JSON.parse(payload.code.slice(start, end));
+        const prefix = payload.code.slice(0, start).split('\n');
+        const mapped = map.findEntry(prefix.length - 1, prefix.at(-1)!.length);
+        const expression = read.member ? 'item.label' : read.scope.name;
+        const offset = targetProperty === 'extra' ? code.lastIndexOf(expression)
+          : targetProperty === 'label' ? code.indexOf(expression) : code.indexOf('${' + expression) + 2;
+        expect(read.source.start).toBe(offset);
+        const lines = code.slice(0, offset).split('\r\n');
+        expect(mapped).toMatchObject({ originalLine: lines.length - 1, originalColumn: lines.at(-1)!.length });
+        if (targetProperty == null) expect(wire).toMatchObject({ type: 30, from: { name: read.scope.name } });
+        else expect(wire).toMatchObject({ type: 12, mode: 2, to: targetProperty, from: { name: 'label' } });
+      }
+      const first = evidence.bindingReads[0]!;
+      (first.read.scope as {name: string}).name = 'tampered';
+      expect(build.evidence().artifacts.find(item => item.payloadSpecifier === resource.payloadSpecifier)!
+        .bindingReads[0]!.read.scope.name).not.toBe('tampered');
+    }
+    expect(build.evidence().runtimeConfiguration.nodeObserverLocator.state).toBe('no-static-demand');
+  });
+
   it('distinguishes preview variants and declines even a valid RC.2 rewrite without losing AOT', async () => {
     const request = {
       root: fixtureRoot, mode: 'production', environmentName: 'client', sourcemap: true,
@@ -1199,6 +1246,7 @@ function runtimeRequirements(
 ): SemanticAppRuntimeRegistrationRequirements {
   return {
     schemaVersion: SEMANTIC_APP_RUNTIME_REGISTRATION_REQUIREMENTS_VERSION,
+    nodeObserverLocator: { state: 'open', targets: [], reasons: [] },
     resources: runtimeRequirementSelection(
       RuntimeRegistrationRequirementGroupKind.RuntimeHtmlDefaultResources,
       'DefaultResources',
@@ -1230,6 +1278,7 @@ function exactRuntimeRequirements(): SemanticAppRuntimeRegistrationRequirements 
   });
   return {
     schemaVersion: SEMANTIC_APP_RUNTIME_REGISTRATION_REQUIREMENTS_VERSION,
+    nodeObserverLocator: { state: 'open', targets: [], reasons: [] },
     resources: exactSelection(
       RuntimeRegistrationRequirementGroupKind.RuntimeHtmlDefaultResources,
       'DefaultResources',

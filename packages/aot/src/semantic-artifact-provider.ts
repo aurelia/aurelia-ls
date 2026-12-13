@@ -209,6 +209,7 @@ export interface SemanticAotArtifactEvidence {
     readonly needsCompile: false;
     readonly digest: string;
     readonly map: AotRawSourceMap;
+    readonly bindingReads: AotTemplateModuleArtifact['bindingReads'];
   }[];
   readonly runtimeConfiguration: SemanticAotRuntimeConfigurationEvidence;
 }
@@ -220,6 +221,8 @@ export interface SemanticAotAnalysisEvidence {
 
 export interface SemanticAotRuntimeConfigurationEvidence {
   readonly mode: SemanticAotRuntimeConfigurationMode;
+  /** Static target demand only. Source receivers and programmatic callers can still require the real service. */
+  readonly nodeObserverLocator: SemanticAppRuntimeRegistrationRequirements['nodeObserverLocator'];
   readonly occurrences: readonly SemanticAotRuntimeConfigurationOccurrenceEvidence[];
   readonly modules: readonly {
     readonly moduleSpecifier: string;
@@ -468,6 +471,7 @@ export class SemanticAotBuildSession {
           needsCompile: false,
           code,
           map,
+          bindingReads: [],
           digest: digestAotArtifact(code, map),
         };
       } else {
@@ -630,7 +634,7 @@ export class SemanticAotBuildSession {
 
   #recordEvidence(
     pending: PendingResourceArtifact,
-    artifact: Pick<AotTemplateModuleArtifact, 'sourcePath' | 'definitionName' | 'needsCompile' | 'digest' | 'map'>,
+    artifact: Pick<AotTemplateModuleArtifact, 'sourcePath' | 'definitionName' | 'needsCompile' | 'digest' | 'map' | 'bindingReads'>,
     payloadSpecifier: string | null,
   ): void {
     this.#evidenceByVariant.set(pending.compilerVariantKey, {
@@ -643,6 +647,7 @@ export class SemanticAotBuildSession {
       needsCompile: artifact.needsCompile,
       digest: artifact.digest,
       map: copyRawSourceMap(artifact.map),
+      bindingReads: artifact.bindingReads,
     });
   }
 
@@ -652,8 +657,13 @@ export class SemanticAotBuildSession {
       analysisCount: this.analysisCount,
       analysis: this.#analysisEvidence,
       compilation: { ...this.#compilationEvidence },
-      artifacts: [...this.#evidenceByVariant.values()].map(entry => ({ ...entry, map: copyRawSourceMap(entry.map) })),
-      runtimeConfiguration: this.#runtimeConfigurationEvidence,
+      artifacts: [...this.#evidenceByVariant.values()].map(entry => ({
+        ...entry, map: copyRawSourceMap(entry.map), bindingReads: structuredClone(entry.bindingReads),
+      })),
+      runtimeConfiguration: {
+        ...this.#runtimeConfigurationEvidence,
+        nodeObserverLocator: structuredClone(this.#runtimeConfigurationEvidence.nodeObserverLocator),
+      },
     };
   }
 }
@@ -1262,6 +1272,7 @@ function runtimeConfigurationBuildPlan(
     artifacts,
     evidence: {
       mode,
+      nodeObserverLocator: requirements.nodeObserverLocator,
       occurrences: occurrences.map((occurrence) => ({
         operationProductHandle: occurrence.attachment.operationProductHandle,
         operationOrdinal: occurrence.attachment.operationOrdinal,
