@@ -344,7 +344,7 @@ function normalizedPositiveLimit(value: number | null | undefined): number | nul
   return value;
 }
 
-function assertSemanticRuntimePageInput(
+export function assertSemanticRuntimePageInput(
   page: SemanticRuntimePageInput | null | undefined,
 ): void {
   const size = page?.size;

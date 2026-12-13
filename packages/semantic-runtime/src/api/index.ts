@@ -21,6 +21,7 @@ export * from './managed-workspace-session.js';
 export * from './runtime.js';
 export * from './workspace-descriptor.js';
 export * from './router-overview.js';
+export * from './router-migration.js';
 export * from './source-reference.js';
 export * from './state-projections.js';
 export * from './typescript-environment.js';

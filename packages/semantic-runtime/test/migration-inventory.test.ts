@@ -1,0 +1,142 @@
+import path from 'node:path';
+import { expect, test } from 'vitest';
+
+import { LATEST_ROUTER_MIGRATION_TARGET } from '../src/framework/versions.js';
+import { migrationSelectorKey, RouterMigrationInventory } from '../src/api/router-migration-inventory.js';
+import type { SemanticRouterMigrationRequest, SemanticRouterMigrationRow } from '../src/api/router-migration.js';
+
+const root = path.resolve(import.meta.dirname, 'project');
+const file = path.join(root, 'shared.html');
+const at = (start: number) => ({ filePath: file, start, end: start + 7 });
+const base: SemanticRouterMigrationRow = {
+  source: at(1), kind: 'template', operation: 'load', text: 'reports',
+  status: 'changed', owner: 'shared', ownerSource: at(42), registration: at(56),
+  placement: 'root/shell', placementSource: at(70),
+  installedVersion: '2.0.0-rc.2', activeProfile: '2.0.0-rc.2',
+  before: null, after: null, legacy: null,
+  reason: 'Click changes destination', alternatives: [], manualChecks: ['Verify copied URLs'],
+};
+const request = { projectKey: 'alpha', target: 'redesign-2595' } as const;
+const rows: SemanticRouterMigrationRow[] = [
+  base, { ...base, status: 'unchanged', placementSource: at(90) }, { ...base, source: at(10) },
+  { ...base, source: at(20), kind: 'imperative', status: 'not-ours' },
+  { ...base, source: at(30), kind: 'guard', status: 'unknown' },
+  { ...base, source: at(40), kind: 'imperative', status: 'gap' },
+];
+const build = (candidates = rows, basis = 'first') =>
+  new RouterMigrationInventory('alpha', root, 'installed', request.target, basis, candidates);
+const ask = (inventory: RouterMigrationInventory, options: Partial<SemanticRouterMigrationRequest> = {}) => {
+  const query = { ...request, ...options };
+  return inventory.page(query, migrationSelectorKey(query, 'workspace'));
+};
+
+test('one authored site can be changed and unchanged in separate placements, without merging repeated text', () => {
+  const inventory = build();
+  const full = ask(inventory);
+  expect(full.value.totals).toEqual({
+    rows: 6, sites: 5, changed: 2, unchanged: 1, notOurs: 1, unknown: 1, gap: 1,
+    template: 3, imperative: 2, guard: 1,
+    sitesByStatus: { changed: 2, unchanged: 1, notOurs: 1, unknown: 1, gap: 1 },
+  });
+  expect(full.value.rows).toEqual(ask(build([...rows].reverse())).value.rows);
+  const [first, second, repeated] = full.value.rows;
+  expect(first!.siteId).toBe(second!.siteId);
+  expect(first!.siteId).not.toBe(repeated!.siteId);
+  expect(first!.placementSource).not.toEqual(second!.placementSource);
+  expect(new Set(full.value.rows.map(row => row.id)).size).toBe(6);
+  expect(ask(inventory, { rowId: second!.id }).value.rows).toEqual([second]);
+  expect(ask(inventory, { siteId: first!.siteId }).value.rows).toEqual([first, second]);
+  expect(ask(inventory, { source: { filePath: file, offset: 1 } }).value.rows).toEqual([first, second]);
+  expect(ask(inventory, { source: { filePath: file, offset: 8 } }).value.rows).toEqual([]);
+  const filtered = ask(inventory, { status: 'changed', kind: 'template', owner: 'shared', page: { size: 1 } });
+  expect(filtered.coverage).toBe('open');
+  expect(filtered.value.totals).toEqual(full.value.totals);
+  expect(filtered.value.selected).toMatchObject({ rows: 2, sites: 2, changed: 2, unknown: 0 });
+  expect(filtered.value.pageCounts).toMatchObject({ rows: 1, sites: 1, changed: 1 });
+  expect(filtered.page).toMatchObject({ totalRows: 2, returnedRows: 1, exhausted: false });
+  expect(filtered.value.manualChecks.length).toBeGreaterThan(0);
+});
+
+test('size zero keeps counts; one-byte steps progress and replay through a fresh ordering with no lost lookahead', () => {
+  const inventory = build();
+  const first = ask(inventory, { page: { size: 0 } });
+  expect(first.value.pageCounts.rows).toBe(0);
+  expect(first.value.rows).toEqual([]);
+  expect(first.value.manualChecks.length).toBeGreaterThan(0);
+  expect(first.page?.totalRows).toBe(6);
+  let cursor = first.page!.nextCursor;
+  const traversed: string[] = [];
+  for (let i = 0; i < 6; i++) {
+    expect(cursor).toBeTruthy();
+    const step = ask(build([...rows].reverse()), { page: { size: 20, cursor }, pagePolicy: { maxRowsJsonBytes: 1, maxSize: 4 } });
+    expect(step.page).toMatchObject({ returnedRows: 1, totalRows: 6, clamped: true, size: 4 });
+    expect(step.page!.estimatedRowsJsonBytes).toBe(Buffer.byteLength(JSON.stringify(step.value.rows)));
+    traversed.push(step.value.rows[0]!.id);
+    cursor = step.page!.nextCursor;
+  }
+  expect(cursor).toBeNull();
+  expect(traversed).toEqual(ask(inventory).value.rows.map(r => r.id));
+});
+
+test('invalid, foreign and stale cursors or identifiers cannot authorize site advice', () => {
+  const inventory = build();
+  const first = ask(inventory, { page: { size: 1 } });
+  const page = { cursor: first.page!.nextCursor };
+  const newer = build(rows, 'changed declaration, unchanged sites');
+  for (const [result, reason] of [
+    [ask(newer, { page }), 'stale'],
+    [ask(inventory, { page, owner: 'shared' }), 'query-mismatch'],
+    [ask(inventory, { page, projectKey: 'other' }), 'query-mismatch'],
+    [ask(inventory, { page, status: 'unknown' }), 'query-mismatch'],
+    [ask(inventory, { page: { cursor: 'bad' } }), 'malformed'],
+    [ask(inventory, { page: { cursor: page.cursor!.replace(/\.1$/, '.77') } }), 'offset-out-of-range'],
+  ] as const) {
+    expect(result.result).toBe('invalid');
+    expect(result.page?.cursorProblem?.kind).toBe(reason);
+    expect(result.value).toMatchObject({ rows: [], manualChecks: [] });
+  }
+  for (const selection of [{ siteId: first.value.rows[0]!.siteId }, { rowId: first.value.rows[0]!.id }]) {
+    expect(ask(newer, selection)).toMatchObject({ result: 'invalid', value: { rows: [], manualChecks: [] } });
+  }
+  expect(ask(newer).result).toBe('answered');
+  expect(() => ask(inventory, { target: 'master-af62886741' as never })).toThrow(/redesign-2595/);
+  expect(() => ask(inventory, { page: { cursor: 'x'.repeat(513) } })).toThrow(RangeError);
+});
+
+test('bounded fields name omissions and never pass abbreviated values off as exact owner keys, fixes or outcomes', () => {
+  const huge = '🚲'.repeat(9000);
+  const large = {
+    ...base, text: huge, installedVersion: huge, reason: huge, manualChecks: [huge],
+    alternatives: [{ value: huge, preserves: 'click', tradeoff: 'URL changes' }],
+    after: { address: huge, destination: null, href: null, reload: null, copied: null, disposition: 'open', summary: huge },
+  };
+  const inventory = build([{ ...large, owner: huge + 'A' }, { ...large, owner: huge + 'B' }]);
+  const full = ask(inventory);
+  expect(full.coverage).toBe('truncated');
+  const first = full.value.rows[0]!;
+  expect(first).toMatchObject({ after: null, installedVersion: null, alternatives: [] });
+  expect(first.omissions).toEqual(expect.arrayContaining(['owner', 'reason', 'text', 'manualChecks', 'after', 'alternatives', 'installedVersion']));
+  expect(first.text.endsWith('…')).toBe(true);
+  expect(ask(inventory, { owner: first.owner! }).value.rows).toEqual([]);
+  expect(ask(inventory, { owner: huge + 'B' }).value.rows).toHaveLength(1);
+  expect(ask(inventory, { rowId: first.id }).value.rows).toEqual([first]);
+  expect(ask(build(Array.from({ length: 205 }, () => base)), { page: { size: 10000 } }).page?.returnedRows).toBeLessThanOrEqual(200);
+});
+
+test('empty scans and an already active proposal do not claim compatibility', () => {
+  expect(ask(build([]))).toMatchObject({ coverage: 'open', value: { totals: { sites: 0 }, manualChecks: expect.any(Array) } });
+  const current = new RouterMigrationInventory('alpha', root, 'redesign-2595', request.target, 'current', [base]);
+  expect(ask(current).value.manualChecks.join(' ')).toContain('already active');
+});
+
+test('a later proposal tip never reuses ids, cursors or revision of the prior target on identical evidence', () => {
+  const prior = ask(build(), { page: { size: 1 } });
+  const target = LATEST_ROUTER_MIGRATION_TARGET;
+  const current = new RouterMigrationInventory('alpha', root, 'installed', target, 'first', rows);
+  expect(prior.value.targetRevision).toMatch(/^1f1641b78b/);
+  expect(ask(current, { target }).value.targetRevision).toMatch(/^a46dfd2565/);
+  expect(ask(current, { target }).value.revision).not.toBe(prior.value.revision);
+  expect(ask(current, { target, page: { cursor: prior.page!.nextCursor } }).page?.cursorProblem?.kind).toBe('query-mismatch');
+  expect(ask(current, { target, rowId: prior.value.rows[0]!.id }).value.selectionProblem).toBe('row-not-found');
+  for (const size of [NaN, Infinity, -1]) expect(() => ask(current, { target, page: { size } })).toThrow(RangeError);
+});
