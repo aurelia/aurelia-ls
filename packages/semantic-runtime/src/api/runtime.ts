@@ -227,7 +227,9 @@ import {
 } from '../inquiry/continuation-intent.js';
 import {
   queryClaimDisposalPolicy,
+  queryClaimRetentionPolicyForProfile,
   QueryClaimDisposalReason,
+  QueryClaimRetentionKind,
   type QueryClaimDisposalPolicy,
   type SemanticQueryMaterializationPolicy,
 } from '../inquiry/query-claim-policy.js';
@@ -569,6 +571,8 @@ interface SemanticAppCachePreflight {
 interface SemanticRuntimeQueryClaimInput {
   readonly inquiryProfile: SemanticRuntimeInquiryProfile;
   readonly signal?: AbortSignal;
+  /** This query borrows temporary app generations, not an epoch owned by the live runtime. */
+  readonly isolatedAppEpoch?: boolean;
   readonly queryKind: string;
   readonly queryKey: string;
   readonly responsePolicyKey: string;
@@ -899,6 +903,7 @@ export class SemanticRuntime {
     ]);
     const result = this.answerRuntimeQuery({
       inquiryProfile, signal,
+      isolatedAppEpoch: true,
       queryKind: 'framework-report',
       queryKey, locusKey: queryKey,
       responsePolicyKey: semanticRuntimePagePolicyReuseKey(null),
@@ -2194,7 +2199,13 @@ export class SemanticRuntime {
     const transaction = enclosingTransaction ?? new SemanticAnswerTransaction();
     const ownsTransaction = enclosingTransaction == null;
     const savepoint = transaction.savepoint();
-    const queryClaims = this.runtimeQueryClaimsForProfile(input.inquiryProfile);
+    // App-epoch profiles retain unbounded claim metadata until the owner retires. A comparison's
+    // private epoch retires inside this transaction, so its graph must not outlive the operation.
+    // Session profiles keep the usual bounded retention and exact retained-answer validation.
+    const queryClaims = input.isolatedAppEpoch
+      && queryClaimRetentionPolicyForProfile(input.inquiryProfile).retentionKind === QueryClaimRetentionKind.RetainForAppEpoch
+      ? new QueryClaimGraph(input.inquiryProfile)
+      : this.runtimeQueryClaimsForProfile(input.inquiryProfile);
     const receiptBuilder = this.createAnalysisReceiptBuilder(transaction);
     receiptBuilder.observeProjectInputReads(input.planningReads ?? []);
     let observedReceipt: SemanticRuntimeAnalysisReceipt | null = null;

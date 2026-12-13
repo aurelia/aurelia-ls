@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 
-import { semanticRuntimeAnalysisReceiptFor } from '../src/api/analysis-receipt.js';
+import { SemanticRuntimeAnalysisReceipt, semanticRuntimeAnalysisReceiptFor } from '../src/api/analysis-receipt.js';
 import { projectFrameworkReport } from '../src/api/framework-report.js';
 import { ManagedSemanticWorkspaceSession } from '../src/api/managed-workspace-session.js';
 import { createSemanticRuntime, SemanticRuntime } from '../src/api/runtime.js';
@@ -157,6 +157,39 @@ test('a late edit after candidate lowering invalidates the combined proof, inclu
     expect(semanticRuntimeAnalysisReceiptFor(next)?.isCurrent()).toBe(true);
     overlay.write(file, markup);
     expect(semanticRuntimeAnalysisReceiptFor(next)?.isCurrent()).toBe(false);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
+test('a late cancellation vetoes a retained answer and temporary app epochs do not accumulate claim history', async () => {
+  const { options } = inputs();
+  const runtime = await createSemanticRuntime(options);
+  const active = await runtime.openApp({ projectKey, analysisDepth: 'binding-observation' });
+  const request = { projectKey, inquiryProfile: 'mcp-orientation' } as const;
+  try {
+    const first = runtime.frameworkReport(request);
+    const abort = new AbortController();
+    const cancelled = new Error('Review cancelled at publication');
+    const validate = SemanticRuntimeAnalysisReceipt.prototype.assertCurrent;
+    vi.spyOn(SemanticRuntimeAnalysisReceipt.prototype, 'assertCurrent').mockImplementationOnce(function (
+      this: SemanticRuntimeAnalysisReceipt,
+    ) {
+      validate.call(this);
+      abort.abort(cancelled);
+    });
+    expect(() => runtime.frameworkReport({ ...request, signal: abort.signal })).toThrow(cancelled);
+    expect(runtime.frameworkReport(request).value).toEqual(first.value);
+    for (const inquiryProfile of ['fixture', 'mcp-authoring', 'aot'] as const) {
+      for (let i = 0; i < 2; i++) {
+        expect(runtime.frameworkReport({ projectKey, inquiryProfile }).analysisBasis).toEqual(first.analysisBasis);
+      }
+    }
+    const rows = runtime.sessionAnalysisCacheOverview().value.runtimeQueryClaimProfiles;
+    expect(rows.find(row => row.inquiryProfile === 'mcp-orientation')?.queryClaims.retainedAnswerHits)
+      .toBeGreaterThan(0);
+    for (const row of rows.filter(row => row.inquiryProfile !== 'mcp-orientation')) {
+      expect(row.queryClaims.retainedRecords, row.inquiryProfile).toBe(0);
+    }
+    expect(active.isCurrent()).toBe(true);
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 60_000);
 
