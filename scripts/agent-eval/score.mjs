@@ -1,0 +1,110 @@
+import { lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync } from 'node:fs';
+import path from 'node:path';
+import { materialize } from './apps.mjs';
+import { hash } from './kit.mjs';
+import { diagnostics, oracle, OracleUnavailable, validateKit } from './oracle.mjs';
+
+const plain = text => text.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n');
+
+// Inspect paths without following participant links. The runner separately
+// owns the assigned documentation, instruction and repository metadata.
+function capture(root, roots, kit) {
+  const files = Object.create(null);
+  const problems = [];
+  const derived = new Set(['.git', 'docs', 'AGENTS.md']);
+  for (const prefix of Object.keys(roots)) {
+    derived.add(prefix + 'dist');
+    derived.add(prefix + 'node_modules');
+  }
+  function walk(dir, base = '') {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const file = base + entry.name;
+      if (derived.has(file)) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isSymbolicLink()) problems.push(file);
+      else if (entry.isDirectory()) walk(full, file + '/');
+      else if (entry.isFile() && lstatSync(full).size <= 512 * 1024) files[file] = readFileSync(full, 'utf8');
+      else problems.push(file);
+    }
+  }
+  walk(root);
+  const dependencies = [];
+  for (const [prefix, cohort] of Object.entries(roots)) {
+    const installed = path.join(root, prefix, 'node_modules');
+    const trusted = path.join(kit, cohort, 'node_modules');
+    // Compare shipped files, not Vite's transient config/dependency caches.
+    function inspect(rel = '') {
+      const folder = path.join(installed, rel);
+      const reference = path.join(trusted, rel);
+      const keep = name => rel || !['.vite', '.vite-temp', '.cache'].includes(name);
+      if (realpathSync(folder) !== folder || readdirSync(folder).filter(keep).join('\0') !== readdirSync(reference).filter(keep).join('\0')) {
+        dependencies.push(prefix + 'node_modules/' + rel);
+        return;
+      }
+      for (const child of readdirSync(reference, { withFileTypes: true })) {
+        if (!keep(child.name)) continue;
+        const key = path.join(rel, child.name);
+        if (child.isDirectory()) inspect(key);
+        else if (child.isSymbolicLink()) {
+          // npm's Unix .bin entries should remain identical relative links.
+          const target = readlinkSync(path.join(folder, child.name));
+          if (path.isAbsolute(target) || target !== readlinkSync(path.join(reference, child.name))) dependencies.push(key);
+        } else {
+          const file = path.join(folder, child.name);
+          if (!lstatSync(file).isFile() || !readFileSync(file).equals(readFileSync(path.join(reference, child.name)))) {
+            dependencies.push(prefix + 'node_modules/' + key);
+          }
+        }
+      }
+    }
+    try { inspect(); } catch { dependencies.push(prefix + 'node_modules'); }
+  }
+  return { files, problems, dependencies };
+}
+
+export async function score(task, root, kit, answer, decisions = {}, browser) {
+  const baseline = materialize(task);
+  const cohorts = Object.values(baseline.roots);
+  if (['silent', 'shared', 'imperative', 'stale'].includes(task.id)) cohorts.push('proposal');
+  validateKit(kit, cohorts);
+  const { files, problems, dependencies } = capture(root, baseline.roots, kit);
+  const checks = [];
+  const check = (id, passed, evidence) => checks.push({ id, passed: !!passed, evidence });
+  const all = new Set([...Object.keys(files), ...Object.keys(baseline.files)]);
+  const byteChanges = [...all].filter(file => files[file] !== baseline.files[file]).sort();
+  const changed = byteChanges.filter(file => plain(files[file] ?? '') !== plain(baseline.files[file] ?? '')
+    || !(file in files && file in baseline.files));
+  const collateral = changed.filter(file => !task.editable.includes(file));
+  check('workspace', problems.length === 0, problems);
+  check('installed-dependencies', dependencies.length === 0, dependencies);
+  check('scope', collateral.length === 0, collateral);
+  if (task.kind === 'review') check('restored', byteChanges.length === 0, byteChanges);
+  if (task.kind === 'edit') check('implementation', changed.some(file => task.editable.includes(file)), changed);
+  check('answer', answer.trim().length > 0, 'Nonempty final answer');
+  const native = oracle(files, kit, browser);
+  if (checks.every(test => test.passed)) {
+    for (const [prefix, cohort] of Object.entries(baseline.roots)) {
+      const errors = diagnostics(files, prefix, kit, cohort);
+      check('typescript:' + (prefix || '.'), errors.length === 0, errors.slice(0, 5));
+    }
+    try {
+      if (checks.every(test => test.passed)) await task.judge({ ...native, check, files });
+    } catch (error) {
+      if (error instanceof OracleUnavailable) throw error;
+      check('runtime', false, error.message.slice(0, 1400));
+    } finally {
+      await native.close();
+    }
+  }
+  const review = Object.entries(task.rubric ?? {}).map(([id, criterion]) => ({
+    id, criterion, passed: typeof decisions[id] === 'boolean' ? decisions[id] : null,
+  }));
+  const blockers = [...checks, ...review].filter(test => test.passed === false).map(test => test.id);
+  const passed = blockers.length ? false : review.some(test => test.passed == null) ? null : true;
+  return {
+    task: task.id, variant: task.variant, sourceDigest: baseline.sourceDigest,
+    submittedDigest: hash(JSON.stringify(Object.entries(files).sort())), answerDigest: hash(answer),
+    verdict: passed == null ? 'review' : passed ? 'pass' : 'fail', passed, blockers, checks, review,
+    changed, byteChanges, native: native.proof,
+  };
+}
