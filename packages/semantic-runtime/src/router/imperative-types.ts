@@ -1,0 +1,72 @@
+import type { IdentityHandle, ProductHandle } from '../kernel/handles.js';
+
+/** Source for the authored argument or guard result (absolute path, UTF-16, half-open).
+ * Decoded values and declaration locations are never substituted for the caller's range. */
+export interface ImperativeNavigationSource {
+  readonly filePath: string;
+  readonly start: number;
+  readonly end: number;
+}
+
+export interface ImperativeOwner {
+  readonly ownerIdentity: IdentityHandle | null;
+  readonly ownerName: string | null;
+  readonly ownerSource: ImperativeNavigationSource | null;
+}
+
+export interface ImperativeReceiver {
+  readonly receiver: 'IRouter' | 'IContextRouter' | 'IRouteContext';
+  readonly context?: 'root' | 'parent';
+  readonly deferred?: true;
+  readonly contract?: true;
+  /** Actual physical package, not the declaration chosen after checker package merging. */
+  readonly routerManifest: string | null;
+  readonly kernelManifest?: string;
+  /** A non-null reason is a limitation on receiver proof, not a confirmed router call. */
+  readonly reason: string | null;
+}
+
+interface StructuredTarget {
+  readonly params: Readonly<Record<string, string>>;
+  readonly viewport: string | null;
+  readonly children: readonly ImperativeNavigationValue[];
+  readonly hasParams?: boolean;
+  readonly hasChildren?: boolean;
+}
+
+/** Preserve the distinct forms, including the slot in which a string occurs. */
+export type ImperativeNavigationValue =
+  | { readonly kind: 'string'; readonly value: string }
+  | (StructuredTarget & {
+    readonly kind: 'object';
+    readonly slot: 'route' | 'component' | 'path';
+    readonly value: string;
+  })
+  | (Partial<StructuredTarget> & {
+    readonly kind: 'component';
+    readonly name: string;
+    readonly identity: IdentityHandle | null;
+    readonly slot?: 'route' | 'component';
+  })
+  | { readonly kind: 'array'; readonly items: readonly ImperativeNavigationValue[] }
+  | { readonly kind: 'unknown'; readonly reason: string };
+
+export interface ImperativeNavigationInput extends ImperativeOwner {
+  readonly source: ImperativeNavigationSource;
+  readonly text: string;
+  readonly kind: 'imperative' | 'guard';
+  /** App roots providing this global lifecycle hook, if not every placement. */
+  readonly guardRoots?: readonly ProductHandle[];
+  /** Immediate context injection requires a context to exist before the owner is constructed. */
+  readonly needsHydratedContext?: true;
+  /** Declared receiver contract (not a claim that the caller supplies the registered service). */
+  readonly contract?: true;
+  readonly operation: string;
+  readonly ownership: 'router' | 'not-ours' | 'gap';
+  readonly reason: string | null;
+  readonly receiver: ImperativeReceiver['receiver'] | 'guard' | null;
+  readonly context: 'root' | 'owner' | 'parent' | 'unknown';
+  readonly value: ImperativeNavigationValue;
+  readonly routerManifest: string | null;
+  readonly kernelManifest?: string;
+}

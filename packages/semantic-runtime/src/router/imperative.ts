@@ -1,0 +1,129 @@
+import ts from 'typescript';
+import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
+import { AppTaskSlot } from '../configuration/app-task.js';
+import { ContainerResolverSlot } from '../di/container-slot.js';
+import { ResolverStrategy } from '../di/resolver.js';
+import { RegistrationStrategy, ResolverRegistrationAdmission } from '../registration/registration-admission.js';
+import { NavigationImports } from './imperative-imports.js';
+import type { KernelStore } from '../kernel/store.js';
+import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
+import { navigationCall, projectNavigationCall } from './imperative-calls.js';
+import { collectGuardNavigation } from './imperative-guards.js';
+import { createImperativeOwnerReader, imperativeSources } from './imperative-owners.js';
+import { createImperativeReceiverReader } from './imperative-receivers.js';
+import type { ImperativeNavigationInput } from './imperative-types.js';
+import type { RouterOptionsModel } from './model.js';
+import { registeredRouterEdge } from './router-package.js';
+
+export type * from './imperative-types.js';
+
+/**
+ * RouterConfiguration spends a keyed creating task and installs the default
+ * singleton. Compare resolver *identity*, not the local spelling of IRouter:
+ * an earlier Registration.instance(Alias, ...) can win even on this exact package.
+ */
+export function routerProviderProblem(
+  app: AureliaAppWorldProjectEmission,
+  options: RouterOptionsModel,
+): string | null {
+  const world = app.appWorld.diWorld;
+  const container = world.containers.find(row => row.productHandle === options.container.productHandle);
+  const key = world.registeredAppTasks.find(({ operation, task }) =>
+    operation.productHandle === options.registrationProductHandle && task.slot === AppTaskSlot.Creating
+  )?.task.key?.identityHandle;
+  if (key == null || container == null) return 'Cannot establish the router service used by this application.';
+  const resolvers = container.readResolverSlots(key);
+  if (resolvers.length !== 1 || !(resolvers[0] instanceof ContainerResolverSlot)
+    || resolvers[0].strategy !== ResolverStrategy.singleton) {
+    return 'The registered router does not have a unique default IRouter provider. Check custom DI registrations.';
+  }
+  // An app-root context registered ahead of RouteContext.setRoot prevents startup.
+  const bindings = app.appWorld.configuration.evaluationBindings;
+  let imports: NavigationImports | undefined;
+  for (const operation of world.registrationOperations) {
+    if (operation.container.productHandle !== options.container.productHandle
+      || !(operation.admission instanceof ResolverRegistrationAdmission)) continue;
+    const source = bindings.sourceNodeForProduct(operation.admission.productHandle);
+    if (source == null || !ts.isCallExpression(source)) continue;
+    const target = source.arguments[operation.admission.strategy === RegistrationStrategy.AliasTo ? 1 : 0];
+    if (target == null) continue;
+    const token = (imports ??= new NavigationImports(app.typeSystem)).value(target);
+    if (token?.name === 'IRouteContext' || token?.name === 'IContextRouter') {
+      return 'Check the application’s explicit ' + token.name + ' provider against the context installed by RouterConfiguration.';
+    }
+  }
+  return null;
+}
+
+/** The same routed declaration can be mounted under different registration histories.
+ * Check the selected instance *after* placement, even for equal version strings. */
+export function imperativeRegistrationProblem(
+  app: AureliaAppWorldProjectEmission,
+  input: ImperativeNavigationInput,
+  options: RouterOptionsModel | null,
+): string | null {
+  if (options == null) return 'No single active RouterConfiguration registration was established for this app.';
+  if (options.registrationProblem != null) return options.registrationProblem;
+  const provider = routerProviderProblem(app, options);
+  if (provider != null || input.kind === 'guard') return provider;
+  const root = app.appWorld.configuration.appRoots.find(row => row.productHandle === options.appRoot.productHandle);
+  if (input.needsHydratedContext && input.ownerIdentity != null && root?.component?.identityHandle === input.ownerIdentity) {
+    return 'The root routing context is installed after root construction. Check immediate context injection; use a deferred lookup.';
+  }
+  if (input.receiver === 'IContextRouter' && options.activeProfile === '2.0.0-rc.0') {
+    return 'The registered RC.0 router does not supply IContextRouter.';
+  }
+  // resolve() consults a module-local current container. A second kernel,
+  // even with the same version, cannot share the activating app's ambient state.
+  if (root != null && input.kernelManifest != null) {
+    for (const edge of app.appWorld.framework?.packagesByRoot.get(root) ?? []) {
+      if (edge.role !== 'compiler' || edge.name !== '@aurelia/runtime-html' || edge.runtimeFile == null) continue;
+      const kernel = app.typeSystem.readImplementationPackageEdge(edge.runtimeFile, '@aurelia/kernel');
+      if (kernel.manifest != null && canonicalTypeSystemPath(kernel.manifest) !== canonicalTypeSystemPath(input.kernelManifest)) {
+        return 'The resolve helper and the app’s runtime-html use different kernel instances. Check the dependency graph.';
+      }
+    }
+  }
+  const operation = app.appWorld.diWorld.registrationOperations.find(row =>
+    row.productHandle === options.registrationProductHandle);
+  const source = operation == null ? null
+    : app.appWorld.configuration.evaluationBindings.runtimeValueSourceNodeForProduct(operation.admission.productHandle);
+  const registration = registeredRouterEdge(app.typeSystem, source);
+  if (input.routerManifest == null || registration?.manifest == null) {
+    return 'Cannot verify that the injected router comes from the registered package instance.';
+  }
+  return canonicalTypeSystemPath(input.routerManifest) === canonicalTypeSystemPath(registration.manifest) ? null
+    : 'The injected router and RouterConfiguration resolve to different package instances. Check the dependency graph.';
+}
+
+export function collectImperativeNavigation(
+  store: KernelStore,
+  app: AureliaAppWorldProjectEmission,
+  signal?: AbortSignal,
+): readonly ImperativeNavigationInput[] {
+  signal?.throwIfAborted();
+  const inputs = [...collectGuardNavigation(store, app, signal)];
+  const readReceiver = createImperativeReceiverReader(app, signal);
+  const owners = createImperativeOwnerReader(app);
+  const imports = new Set(app.preTemplate.framework.packages
+    .filter(row => row.role === 'router' && row.kind !== 'dependency')
+    .map(row => canonicalTypeSystemPath(row.importer)));
+  for (const script of imperativeSources(app)) {
+    signal?.throwIfAborted();
+    const localRouterImport = imports.has(canonicalTypeSystemPath(script.fileName));
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node)) {
+        signal?.throwIfAborted();
+        const candidates = owners(node);
+        const shape = navigationCall(app, node, readReceiver,
+          localRouterImport || candidates.some(owner => owner.ownerIdentity != null));
+        if (shape != null) {
+          for (const owner of candidates) inputs.push(projectNavigationCall(app, node, shape, owner, readReceiver));
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(script);
+  }
+  return inputs;
+}
