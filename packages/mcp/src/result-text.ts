@@ -138,6 +138,16 @@ function semanticAnswerDisplayText(value: unknown): string | null {
   if (answerState != null) {
     lines.push(answerState);
   }
+  const body = value.value;
+  if (isRecord(body)) {
+    const catalog = isRecord(body.catalogRow) ? body.catalogRow
+      : body.totalRows != null && body.returnedRows === 1 && Array.isArray(body.rows) && isRecord(body.rows[0])
+        ? body.rows[0] : null;
+    if (catalog?.requiresCursor === true) {
+      lines.push('Use cursor: {filePath, line, character} with a zero-based UTF-16 position.'
+        + (catalog.supportsSourceFile === false ? ' Omit sourceFile and sourceFilePath; use projectKey for project selection.' : ''));
+    }
+  }
   if (value.result === 'invalid' && !isRouterMigration(value.value)) {
     // The top-level summary carries the refusal. Stale nested evidence or
     // old selectors are not a way forward.
@@ -153,7 +163,7 @@ function semanticAnswerDisplayText(value: unknown): string | null {
       lines.push('More evidence: repeat these selectors with nextCursor as page.cursor and a positive page.size.');
     }
   } else if (isRecord(value.value) && typeof value.value.displayText === 'string') {
-    lines.push(value.value.displayText);
+    if (value.value.displayText !== value.summary && !Array.isArray(value.value.edits)) lines.push(value.value.displayText);
   } else {
     const displayText = topLevelDisplayText(value);
     if (displayText != null) {
@@ -218,18 +228,35 @@ function semanticAnswerDisplayText(value: unknown): string | null {
   if (nestedContinuations != null) {
     lines.push(nestedContinuations);
   }
+  if (isRecord(body)) lines.push(...nestedPageHints(body));
   return lines.length === 0 ? null : lines.join('\n');
+}
+
+// Named overview samples have their own cursors, not a cursor on the
+// enclosing request. Preserve the issuing projection and public selectors.
+function nestedPageHints(body: Record<string, unknown>): string[] {
+  const lines: string[] = [];
+  for (const [label, child] of Object.entries(body)) {
+    if (!isRecord(child) || child.result !== 'answered' || !isRecord(child.page)
+      || child.page.nextCursor == null || !Array.isArray(child.continuations)) continue;
+    const next: unknown = child.continuations.find(item => isRecord(item) && item.kind === 'next-page'
+      && isRecord(item.targetQuery) && (!Array.isArray(item.blockers) || !item.blockers.length));
+    if (!isRecord(next) || !isRecord(next.targetQuery)) continue;
+    const { kind: queryKind, ...selectors } = next.targetQuery;
+    lines.push(`${label}: ${JSON.stringify({ queryKind, ...selectors })}`);
+  }
+  return lines.length === 0 ? [] : ['Next pages: aurelia_app_query on the same workspace and project, before other app queries:', ...lines];
 }
 
 function editFollowUp(answer: Record<string, unknown>): string[] {
   if (!Array.isArray(answer.continuations)) return [];
-  const next = answer.continuations.find(item => isRecord(item) && isRecord(item.targetQuery)
+  const next: unknown = answer.continuations.find(item => isRecord(item) && isRecord(item.targetQuery)
     && ['template-rename-from-typescript', 'template-rename', 'template-references'].includes(String(item.targetQuery.kind))
     && item.targetQuery.cursor != null && (!Array.isArray(item.blockers) || item.blockers.length === 0));
   if (!isRecord(next) || !isRecord(next.targetQuery)) return [];
   const { kind: queryKind, ...selectors } = next.targetQuery;
-  const hint = queryKind === 'template-references' ? '' : ' Add newName for an edit plan.';
-  return [`aurelia_app_query selectors (same workspace/project; no sourceFilePath): ${JSON.stringify({ queryKind, ...selectors })}${hint}`];
+  const hint = queryKind === 'template-references' ? '' : '; add newName for an edit plan';
+  return [`aurelia_app_query selectors (same workspace/project; no sourceFilePath${hint}): ${JSON.stringify({ queryKind, ...selectors })}`];
 }
 
 /** A batch has one selected project. Show its overview once, even if several rows requested it. */
@@ -576,9 +603,9 @@ function compactContinuationText(row: Record<string, unknown>): string {
   const comparison = isRecord(row.targetQuery) && row.targetQuery.routerComparison === 'redesign-2595'
     ? ' routerComparison=redesign-2595 (unpublished preview)' : '';
   const evidence = compactContinuationEvidenceText(row.evidence);
-  const blockers = Array.isArray(row.blockers) && row.blockers.length > 0
-    ? ` blocked=${row.blockers.length}`
-    : '';
+  const reasons = Array.isArray(row.blockers) ? row.blockers.filter((part): part is string => typeof part === 'string') : [];
+  const blockers = reasons.length > 0
+    ? ` blocked=${reasons.length}: ${compactRenderedRowField('message', reasons.join('; '))}` : '';
   return `${target}${comparison}${intents.length > 0 ? ` [${intents}]` : ''}${evidence.length > 0 ? ` (${evidence})` : ''}${blockers}`;
 }
 

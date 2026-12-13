@@ -44,7 +44,16 @@ test('text exposes exact changes and preserved aliases, including inside mixed b
     expect(await ask({ ...plan, newName: 'not an identifier' })).toContain('No edit plan.');
     const invalid = await ask({ queryKind: plan.queryKind });
     expect(invalid).toContain('result=invalid');
+    expect(invalid).toContain('cursor: {filePath, line, character}');
+    expect(invalid).toContain('Omit sourceFile and sourceFilePath');
     expect(invalid).not.toContain('Proposed edits');
+    const kernel = fileURLToPath(new URL('../../semantic-runtime/fixtures/pressure/kernel-api-errors/', import.meta.url));
+    const overview = await ask({ workspaceRoot: kernel, queryKind: 'app-overview', diagnosticPageSize: 1, appRetention: 'retain-app' });
+    const diagnosticPage = JSON.parse(overview.match(/^diagnostics: (\{.+\})$/m)![1]!);
+    expect(diagnosticPage).toMatchObject({ queryKind: 'app-diagnostic-summary', diagnosticProjection: 'available-products' });
+    const followed = await ask({ workspaceRoot: kernel, ...diagnosticPage });
+    expect(followed).toContain('Analysis depth used: runtime-topology');
+    expect(followed).toContain('Page: returned 1 of 3');
   } finally {
     await client.close();
   }
