@@ -11,7 +11,7 @@ import { verifyMigration } from './release-migration-check.mjs';
 const digest = value => createHash('sha256').update(value).digest('hex');
 const origin = 'https://navigation.test';
 
-async function bundle({ root, workspace, packages }, scenario, legacy = false) {
+async function bundle({ root, workspace, packages, example }, scenario, legacy = false) {
   const control = fileURLToPath(new URL('../fixtures/release-migration/pressure.ts', import.meta.url));
   const source = scenario ? 'const scenario = ' + JSON.stringify(scenario) + ';\n' +
     (legacy ? "import { LegacyUrlSyntax as compatibility } from '@aurelia/router';\n" : 'const compatibility = null;\n') +
@@ -21,6 +21,15 @@ async function bundle({ root, workspace, packages }, scenario, legacy = false) {
       : null;
   const result = await build({
     absWorkingDir: root, bundle: true, write: false, metafile: true,
+    plugins: example ? [{
+      name: 'fixture-only-control',
+      setup(builder) {
+        builder.onLoad({ filter: /\.(ts|js|html)$/ }, args => {
+          if (args.path !== example.file) return;
+          return { contents: example.text, loader: args.path.endsWith('.html') ? 'text' : path.extname(args.path).slice(1) };
+        });
+      },
+    }] : [],
     ...(source ? { stdin: { contents: source, resolveDir: scenario ? root : path.join(root, 'src'), loader: 'ts' } }
       : { entryPoints: ['src/main.ts'] }),
     format: 'esm', target: 'es2022', loader: { '.html': 'text' },
@@ -30,7 +39,7 @@ async function bundle({ root, workspace, packages }, scenario, legacy = false) {
   for (const id of Object.keys(result.metafile.inputs)) {
     if (id === '<stdin>') { inputs[id] = digest(source); continue; }
     const file = realpathSync(path.resolve(root, id));
-    const hash = digest(readFileSync(file));
+    const hash = digest(example?.file === file ? example.text : readFileSync(file));
     if (id.startsWith('src/')) inputs[id] = hash;
     else {
       const key = path.relative(workspace, file).split(path.sep).join('/').split('/dist/')[0];
@@ -192,6 +201,12 @@ async function measure(browser, app, requests, scenario, legacy, historical) {
     await driver.close();
   }
   return { proof, rows, inbound };
+}
+
+// Only the pre-authored alternatives test uses this. No selection text from
+// the migration API is ever compiled, executed or written to an app file.
+export function measureExample(browser, app, example, requests) {
+  return measure(browser, { ...app, example }, requests);
 }
 
 async function pressure(browser, app, run, historical) {

@@ -47,3 +47,23 @@ These are ordinary history-mode examples at a root base. An observed outcome
 is conditional on this registration, placement, data and navigation. It is
 not proof that an arbitrary guard will pass, that all bookmarks were tested,
 or that the proposal is a release.
+
+## Test one alternative at a time
+
+With one or both proposal pins staged, use the directory containing the new
+`migration.json` and verified `browser.json`:
+
+```sh
+node scripts/release-migration-examples.mjs <migration-directory>
+```
+
+The test bundles fixed, hand-authored variations **in memory**. It never
+reads suggestions from an LS result, writes application files or evaluates
+user source. `examples.json` records each variation, its source and bundle
+digests and the actual click or call. It also checks changing only the
+registration to `useHref: false`.
+
+In the repeated leaf, compare `../reports` with `route: ../reports` or
+`{ component: '../reports' }`. Both identity alternatives keep North on
+`/north/archive` but send South to root `/archive` instead of
+`/south/reports`. A working example in one placement is not a shared fix.
