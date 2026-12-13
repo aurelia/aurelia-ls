@@ -1,0 +1,68 @@
+import type {
+  SemanticSourceReference,
+  SemanticTemplateReferenceRow,
+  SemanticTemplateReferencesResult,
+  SemanticTemplateRenameResult,
+} from '@aurelia-ls/semantic-runtime';
+import { oneLine } from './router-migration.js';
+
+export function sourceLocation(source: SemanticSourceReference | null): string {
+  if (!source) return 'location not established';
+  return oneLine(source.path && source.start != null && source.end != null
+    ? `${source.path}@${source.start}..${source.end}` : source.label);
+}
+
+export function referenceLine(row: SemanticTemplateReferenceRow): string {
+  const alias = row.bindableAttributeSource == null ? '' : ' declared at ' + sourceLocation(row.bindableAttributeSource);
+  const form = row.bindableAttributeSourceKind == null ? '' : ' (' + row.bindableAttributeSourceKind + alias + ')';
+  const caveat = row.candidateReason == null ? '' : ': ' + row.candidateReason;
+  return `${sourceLocation(row.source)} ${row.referenceKind} ${JSON.stringify(row.name)}${form}${caveat}`;
+}
+
+export function renameLines(result: SemanticTemplateRenameResult, maxEdits = 20): string[] {
+  const { status, reason, targetSource, edits, preservedAliases, candidateRows } = result;
+  const lines = [
+    `Rename: ${status}${reason ? ' (' + reason + ')' : ''}${targetSource ? '; target ' + sourceLocation(targetSource) : ''}.`,
+  ];
+  if (status !== 'available') lines.push('No edit plan. Do not treat unresolved candidates as references.');
+  else if (edits.length === 0) lines.push('No edits returned. Supply newName for an edit plan.');
+  else {
+    lines.push('Proposed edits (half-open UTF-16 offsets; no writes):');
+    for (const edit of edits.slice(0, maxEdits)) {
+      lines.push(`  ${sourceLocation(edit.source)} [${edit.editKind}] ${JSON.stringify(edit.oldText)} → ${JSON.stringify(edit.newText)}`);
+    }
+    if (edits.length > maxEdits) lines.push(`Partial preview; read all ${edits.length} edits in structuredContent before editing.`);
+  }
+  if (preservedAliases?.total) {
+    lines.push(`Preserve explicit public aliases (${preservedAliases.total} ${preservedAliases.total === 1 ? 'usage' : 'usages'}, not edits):`);
+    for (const row of preservedAliases.rows) lines.push('  ' + referenceLine(row));
+    if (preservedAliases.total > preservedAliases.rows.length) lines.push('More preserved usages: page references at the same cursor.');
+  }
+  return [...lines, ...candidateLines(candidateRows)];
+}
+
+function candidateLines(rows: readonly SemanticTemplateReferenceRow[]): string[] {
+  if (!rows.length) return [];
+  return [
+    `Unproven candidates: ${rows.length}.`,
+    ...rows.slice(0, 5).map(row => '  ' + referenceLine(row)),
+    ...(rows.length > 5 ? ['Additional candidates in structuredContent.'] : []),
+  ];
+}
+
+export function referenceLines(value: SemanticTemplateReferencesResult): string[] {
+  return [
+    ...(value.targetSource == null ? [] : ['Target: ' + sourceLocation(value.targetSource)]),
+    ...value.rows.map(row => 'Reference: ' + referenceLine(row)),
+    ...candidateLines(value.candidateRows),
+  ];
+}
+
+/** Do not reconstruct alias semantics or edit candidates from names. */
+export function editEvidence(value: unknown): string[] | null {
+  if (value == null || typeof value !== 'object' || !('candidateRows' in value)
+    || !Array.isArray(value.candidateRows) || !('selectedMemberName' in value)) return null;
+  if ('edits' in value && Array.isArray(value.edits)) return renameLines(value as SemanticTemplateRenameResult);
+  if ('rows' in value && Array.isArray(value.rows)) return referenceLines(value as SemanticTemplateReferencesResult);
+  return null;
+}

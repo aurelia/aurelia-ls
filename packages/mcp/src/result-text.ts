@@ -1,5 +1,6 @@
 import type { AureliaDocsFetchResult, AureliaPatternExample, AureliaPatternMenuItem } from '@aurelia-ls/patterns';
 import { frameworkReviewText, isFrameworkReviewPage } from './framework-review.js';
+import { editEvidence } from './edit-text.js';
 import { isRouterMigration, routerMigrationText } from './router-migration.js';
 
 export function aureliaMcpResultText(value: unknown): string {
@@ -137,6 +138,11 @@ function semanticAnswerDisplayText(value: unknown): string | null {
   if (answerState != null) {
     lines.push(answerState);
   }
+  if (value.result === 'invalid' && !isRouterMigration(value.value)) {
+    // The top-level summary carries the refusal. Stale nested evidence or
+    // old selectors are not a way forward.
+    return lines.join('\n') || null;
+  }
   if (isRouterMigration(value.value)) {
     lines.push(routerMigrationText(value.value));
   } else if (isFrameworkReviewPage(value.value)) {
@@ -188,9 +194,21 @@ function semanticAnswerDisplayText(value: unknown): string | null {
       lines.push('For more project keys, pass nextCursor as projectPage.cursor with a positive projectPage.size.');
     }
   }
-  const rowPreview = isRouterMigration(value.value) ? null : semanticAnswerRowPreview(value.value);
+  const edits = value.result === 'answered' ? editEvidence(value.value) : null;
+  if (edits) lines.push(...edits, ...editFollowUp(value));
+  const rowPreview = edits || isRouterMigration(value.value) ? null : semanticAnswerRowPreview(value.value);
   if (rowPreview != null) {
     lines.push(rowPreview);
+  }
+  if (isRecord(value.value) && Array.isArray(value.value.rows) && typeof value.value.queryCount === 'number') {
+    for (const [index, child] of value.value.rows.entries()) {
+      if (!isRecord(child) || !isRecord(child.answer) || child.answer.result !== 'answered') continue;
+      const evidence = editEvidence(child.answer.value);
+      if (evidence == null) continue;
+      lines.push(`#${index + 1} ${String(child.queryKind)}:`, ...evidence, ...editFollowUp(child.answer));
+      const childPage = semanticAnswerPageText(child.answer.page);
+      if (childPage) lines.push(childPage);
+    }
   }
   const continuations = semanticAnswerContinuationText(value);
   if (continuations != null) {
@@ -201,6 +219,17 @@ function semanticAnswerDisplayText(value: unknown): string | null {
     lines.push(nestedContinuations);
   }
   return lines.length === 0 ? null : lines.join('\n');
+}
+
+function editFollowUp(answer: Record<string, unknown>): string[] {
+  if (!Array.isArray(answer.continuations)) return [];
+  const next = answer.continuations.find(item => isRecord(item) && isRecord(item.targetQuery)
+    && ['template-rename-from-typescript', 'template-rename', 'template-references'].includes(String(item.targetQuery.kind))
+    && item.targetQuery.cursor != null && (!Array.isArray(item.blockers) || item.blockers.length === 0));
+  if (!isRecord(next) || !isRecord(next.targetQuery)) return [];
+  const { kind: queryKind, ...selectors } = next.targetQuery;
+  const hint = queryKind === 'template-references' ? '' : ' Add newName for an edit plan.';
+  return [`aurelia_app_query selectors (same workspace/project; no sourceFilePath): ${JSON.stringify({ queryKind, ...selectors })}${hint}`];
 }
 
 /** A batch has one selected project. Show its overview once, even if several rows requested it. */

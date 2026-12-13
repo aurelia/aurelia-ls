@@ -136,7 +136,7 @@ function destination(value: SemanticRouterMigrationDestination): string {
     + (declaration == null ? '' : ` at ${location(declaration)}`);
 }
 
-function outcomeLines(label: string, value: SemanticRouterMigrationOutcome): string[] {
+export function outcomeLines(label: string, value: SemanticRouterMigrationOutcome): string[] {
   const lines = [`${label} [${value.disposition}]: ${value.summary}`];
   const addresses = [];
   if (value.href != null) addresses.push('rendered href=' + JSON.stringify(value.href));
@@ -182,7 +182,7 @@ function entryLines(row: SemanticRouterMigrationEntry): string[] {
 
 // Project text must not introduce a second rowId or Next call line. JSON
 // also permits literal U+2028/U+2029, so escape those even in the call.
-function oneLine(line: string): string {
+export function oneLine(line: string): string {
   return line.replace(/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/gu,
     char => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'));
 }
