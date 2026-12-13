@@ -74,7 +74,7 @@ describe('importer-scoped package edges', () => {
         expect(types.readProgramNode(plugin)).toBeNull();
         expect(types.readImportPackageEdge(plugin)).toMatchObject({ mode: 'import', manifest: edge.manifest });
         expect(tooling.impliedNodeFormat).toBeUndefined();
-        const nested = types.readPackageEdge(edge.runtimeFile!, compiler);
+        const nested = types.readImplementationPackageEdge(edge.runtimeFile!, compiler);
         expect(nested).toMatchObject({
           importerManifest: edge.manifest, name: compiler, version: app === 'alpha' ? rc1 : rc2,
           requested: app === 'alpha' ? rc1 : rc2,
@@ -174,6 +174,45 @@ describe('importer-scoped package edges', () => {
     });
   });
 
+  test.each([ts.ModuleResolutionKind.Bundler, ts.ModuleResolutionKind.NodeNext])(
+    'does not apply an application TS paths alias to prebuilt package dependencies (resolution=%s)', moduleResolution => {
+      const root = temporaryRoot();
+      const owner = path.join(root, 'node_modules', runtimeHtml);
+      const shipped = path.join(root, 'node_modules', compiler);
+      const mapped = path.join(root, 'vendor', compiler);
+      install(owner, runtimeHtml, rc2, { [compiler]: rc2 });
+      install(shipped, compiler, rc2);
+      write(path.join(mapped, 'package.json'), { name: compiler, version: rc1 });
+      const target = path.join(mapped, 'src/index.ts');
+      write(target, 'export {};');
+      const importer = path.join(owner, 'dist/esm/index.mjs');
+      write(importer, "import '@aurelia/template-compiler';");
+      const options = {
+        moduleResolution,
+        module: moduleResolution === ts.ModuleResolutionKind.Bundler ? ts.ModuleKind.ESNext : ts.ModuleKind.NodeNext,
+        paths: { [compiler]: [target] },
+      };
+      const { resolver, generation } = capture(root, options);
+      const checkerEdge = resolver.resolvePackageEdge(importer, compiler, ts.ModuleKind.ESNext);
+      expect(checkerEdge).toMatchObject({ name: compiler, requested: rc2, version: rc1, resolvedFile: target });
+      const dependency = resolver.resolveImplementationPackageEdge(importer, compiler, ts.ModuleKind.CommonJS);
+      expect(dependency).toMatchObject({
+        name: compiler, version: rc2, requested: rc2, importer, mode: 'import', opening: null,
+        manifest: path.join(shipped, 'package.json'), runtimeFile: path.join(shipped, 'index.js'),
+      });
+      expect(resolver.resolvePackageEdge(importer, compiler, ts.ModuleKind.ESNext)).toEqual(checkerEdge);
+      // TS source builds still consult the source-resolution authority.
+      expect(resolver.resolveImplementationPackageEdge(path.join(root, 'src/index.ts'), compiler, ts.ModuleKind.ESNext))
+        .toMatchObject({ name: compiler, version: rc1, resolvedFile: target });
+      expect(generation.validateRegisteredInputValues().isCurrent).toBe(true);
+      unlinkSync(dependency.runtimeFile!);
+      expect(generation.validateRegisteredInputValues().isCurrent).toBe(false);
+      expect(capture(root, options).resolver.resolveImplementationPackageEdge(importer, compiler)).toMatchObject({
+        name: compiler, version: rc2, runtimeFile: null, opening: 'runtime-unavailable',
+      });
+    },
+  );
+
   test('captures missing, manifest-less, installed and removed edges independently of the dependency key', () => {
     const root = temporaryRoot();
     const file = path.join(root, 'main.ts');
@@ -199,6 +238,27 @@ describe('importer-scoped package edges', () => {
     rmSync(owner, { recursive: true });
     expect(installed.generation.validateRegisteredInputValues().isCurrent).toBe(false);
     expect(probe().edge).toEqual(missing.edge);
+  });
+
+  test.each([false, true])('distinguishes the project alias from its own linked packages (preserveSymlinks=%s)', preserveSymlinks => {
+    const root = temporaryRoot();
+    const app = path.join(root, 'physical');
+    const alias = path.join(root, 'alias');
+    const ordinary = path.join(app, 'node_modules', compiler);
+    const linked = path.join(app, 'packages', 'local-runtime');
+    install(ordinary, compiler, rc2);
+    install(linked, runtimeHtml, rc2);
+    const linkKind = process.platform === 'win32' ? 'junction' : 'dir';
+    symlinkSync(linked, path.join(app, 'node_modules', runtimeHtml), linkKind);
+    symlinkSync(app, alias, linkKind);
+    const { resolver } = capture(alias, { preserveSymlinks });
+    const file = path.join(alias, 'main.ts');
+    expect(resolver.resolvePackageEdge(file, compiler, ts.ModuleKind.ESNext)).toMatchObject({
+      locator: path.join(alias, 'node_modules', compiler), manifest: path.join(ordinary, 'package.json'), linked: false,
+    });
+    expect(resolver.resolvePackageEdge(file, runtimeHtml, ts.ModuleKind.ESNext)).toMatchObject({
+      locator: path.join(alias, 'node_modules', runtimeHtml), manifest: path.join(linked, 'package.json'), linked: true,
+    });
   });
 
   test.each([false, true])('tracks linked source, built owner and same-version retarget (preserveSymlinks=%s)', preserveSymlinks => {

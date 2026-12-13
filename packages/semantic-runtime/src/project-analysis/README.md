@@ -35,6 +35,12 @@ candidate. A different owner leaves a `runtime-owner-mismatch` opening rather th
 declaration. No candidate means the JS target is unproved; even a matching one proves neither registration nor
 execution. This probe does not alter evaluator admission or run project code.
 
+For dependencies of a shipped implementation, `readImplementationPackageEdge` keeps the importing package's
+location, JS format, package conditions and symlink policy but does not apply the application's TypeScript
+`paths`, `baseUrl` or suffixes. A prebuilt JS importer with only a declaration target has a
+`runtime-unavailable` opening. Actual TS source builds retain source resolution. Bundler-specific rewrites
+are not inferred from checker configuration.
+
 Resolver instances are receipt-local. Evaluator and TypeSystem computations each construct an instance over their own
 captured project-input read scope, so a cache hit cannot hide manifest, negative-existence, config, source, or realpath
 reads from a consumer receipt. Deterministic package keys and source-link revisions let those instances publish the same

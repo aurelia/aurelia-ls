@@ -725,6 +725,11 @@ export class TypeSystemProject {
     return resolver.resolvePackageEdge(fileName, specifier, mode ?? resolver.getImpliedNodeFormatForFile(fileName));
   }
 
+  /** Follow an installed implementation's own package dependency, isolated from consumer-only TS aliases. */
+  readImplementationPackageEdge(importer: string, specifier: string, mode?: ts.ResolutionMode): ProjectPackageEdge {
+    return this.moduleResolver.resolveImplementationPackageEdge(importer, specifier, mode);
+  }
+
   /** Resolve a package export visible from the project-root module context into its canonical symbol. */
   readProgramExportedSymbol(
     moduleSpecifier: string,

@@ -5,6 +5,7 @@ import ts from 'typescript';
 import {
   isHostPathWithin,
   readPackageManifest,
+  sameHostPath,
   type BootPackageManifest,
 } from '../boot/host-files.js';
 import { stableKernelLocalHash } from '../kernel/handles.js';
@@ -115,12 +116,14 @@ export interface ProjectPackageEdge {
   /** One unambiguous declaration in the importing package, not the selected version. */
   readonly requested: string | null;
   readonly resolution: ProjectModuleResolutionKind;
-  readonly opening: ProjectModuleResolutionOpeningKind | 'manifest-unavailable' | 'runtime-owner-mismatch' | null;
+  readonly opening: ProjectModuleResolutionOpeningKind | 'manifest-unavailable'
+    | 'runtime-owner-mismatch' | 'runtime-unavailable' | null;
   readonly resolvedFile: string | null;
   /** Independent JS target in this package under the same conditions, not proof it ran. */
   readonly runtimeFile: string | null;
   /** Logical root retained for provenance even when preserveSymlinks is off. */
   readonly locator: string | null;
+  /** The package crosses a link, discounting the booted project's own locator alias. */
   readonly linked: boolean;
   /** Physical manifest of the verified package owner. */
   readonly manifest: string | null;
@@ -177,6 +180,7 @@ export class ProjectModuleResolver {
   private readonly resolutions = new Map<string, ProjectModuleResolution>();
   private readonly knownLinkedPackages = new Map<string, KnownLinkedPackage>();
   private readonly runtimeResolutionCaches = new Map<string, ts.ModuleResolutionCache>();
+  private readonly implementationResolvers = new Map<ts.CompilerOptions, ProjectModuleResolver>();
 
   constructor(
     private readonly rootDir: string,
@@ -283,6 +287,43 @@ export class ProjectModuleResolver {
     );
   }
 
+  /**
+   * Probe a dependency of the selected implementation, not another import in the user's program.
+   * Consumer paths/baseUrl can describe the checker surface but cannot rewrite a shipped JS import.
+   * Keep source builds on their own TS lane and never grant this probe evaluator admission.
+   */
+  resolveImplementationPackageEdge(
+    containingFile: string,
+    specifier: string,
+    inheritedMode?: ts.ResolutionMode,
+  ): ProjectPackageEdge {
+    const importer = path.resolve(this.rootDir, containingFile);
+    const javascript = runtimeJavaScriptExtensions.has(path.extname(importer).toLowerCase());
+    if (!javascript && !isDeclarationFilePath(importer)) {
+      return this.resolvePackageEdge(importer, specifier, inheritedMode ?? this.getImpliedNodeFormatForFile(importer));
+    }
+
+    const options = this.optionsForFile(importer);
+    let resolver = this.implementationResolvers.get(options);
+    if (resolver == null) {
+      const bundler = options.moduleResolution === ts.ModuleResolutionKind.Bundler;
+      resolver = new ProjectModuleResolver(this.rootDir, {
+        allowJs: true,
+        module: bundler ? ts.ModuleKind.ESNext : ts.ModuleKind.NodeNext,
+        moduleResolution: bundler ? ts.ModuleResolutionKind.Bundler : ts.ModuleResolutionKind.NodeNext,
+        customConditions: options.customConditions,
+        preserveSymlinks: options.preserveSymlinks,
+      }, this.inputHost);
+      this.implementationResolvers.set(options, resolver);
+    }
+    // A selected .mjs/.cjs implementation has its own format; declarations can only inherit a mode.
+    const mode = javascript ? resolver.getImpliedNodeFormatForFile(importer) ?? inheritedMode : inheritedMode;
+    const edge = resolver.resolvePackageEdge(importer, specifier, mode);
+    return javascript && edge.instance != null && edge.runtimeFile == null && edge.opening == null
+      ? { ...edge, opening: 'runtime-unavailable' }
+      : edge;
+  }
+
   /** Resolve from this importer, including non-syntax probes such as a package's own dependencies. */
   resolvePackageEdge(
     containingFile: string,
@@ -304,6 +345,9 @@ export class ProjectModuleResolver {
         ? null : this.selectedPackageInstance(resolved, locator, physicalRoot, options));
     const runtime = instance == null ? null : this.runtimeCandidate(specifier, importer, resolutionMode);
     const runtimeMismatch = runtime != null && instance != null && !this.matchesPackage(runtime, instance, options);
+    // Opening a project through a junction must not turn every ordinary install below it into a linked build.
+    const linked = resolution.sourceLink != null || (locator != null && physicalRoot != null
+      && !sameHostPath(locator, physicalRoot) && !sameHostPath(locator, this.moduleIdentityPath(locator)));
     return {
       importer,
       specifier,
@@ -319,8 +363,7 @@ export class ProjectModuleResolver {
       resolvedFile: resolved == null ? null : path.resolve(resolved.resolvedFileName),
       runtimeFile: runtime == null || runtimeMismatch ? null : path.resolve(runtime.resolvedFileName),
       locator,
-      linked: resolution.sourceLink != null || (locator != null && physicalRoot != null
-        && projectModuleHostPathKey(locator) !== projectModuleHostPathKey(physicalRoot)),
+      linked,
       manifest: instance == null ? null : path.join(instance.physicalRootDir, 'package.json'),
       instance,
       name: instance?.name ?? null,
