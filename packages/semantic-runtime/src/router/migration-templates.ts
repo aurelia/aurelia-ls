@@ -1,6 +1,7 @@
 import type { ExpressionAstNode } from '../expression/ast.js';
 import { AuthoredSourceTextCache } from '../kernel/authored-source-text.js';
 import type { ProductHandle } from '../kernel/handles.js';
+import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
 import { AttributeClassificationKind } from '../template/attribute-syntax.js';
 import { bindingExpressionAstForProduct } from '../template/expression-parse-product.js';
 import { htmlElementAttributeOwnersByAttributeProduct, type HtmlElementAttributeOwner } from '../template/html-ir.js';
@@ -90,10 +91,13 @@ function hostBehavior(
 
 /** Start at the authored compiler syntax. Neither a missing instruction nor
  * the resource name alone proves a working router link. */
-export function* templateMigrationInputs(index: MigrationContexts): Iterable<MigrationInput> {
+export function* templateMigrationInputs(
+  index: MigrationContexts,
+  locus?: { readonly resource: TemplateResourceRuntimeAnalysisEmission; readonly attribute: ProductHandle },
+): Iterable<MigrationInput> {
   const { app, store } = index;
   const texts = new AuthoredSourceTextCache('', app.project.inputGeneration.host);
-  for (const resource of [...app.templates.resources, ...app.templates.authoringResources]) {
+  for (const resource of locus == null ? [...app.templates.resources, ...app.templates.authoringResources] : [locus.resource]) {
     index.signal?.throwIfAborted();
     const c = resource.compilation;
     const root = c.compilerWorld.world.appRoot;
@@ -112,7 +116,7 @@ export function* templateMigrationInputs(index: MigrationContexts): Iterable<Mig
     }
     for (const syntax of c.attributeSyntax.syntaxes) {
       const handle = syntax.attribute.productHandle;
-      if (handle == null) continue;
+      if (handle == null || (locus != null && handle !== locus.attribute)) continue;
       const instruction = selected.get(handle);
       const kind = instruction == null ? null : selectedRouterAttribute(store, instruction.resource);
       if (kind == null && syntax.target !== 'load' && syntax.target !== 'href') continue;

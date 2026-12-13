@@ -1,5 +1,6 @@
 import ts from 'typescript';
 import { compareRouterLink } from './router-comparison.js';
+import type { SemanticRouterMigrationTarget } from '../framework/versions.js';
 
 import {
   answerTemplateCompletion,
@@ -448,7 +449,7 @@ export function readSemanticTemplateCursorInfo(
   cursor: SemanticRuntimeSourceCursorInput | null | undefined,
   detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}`,
   diagnosticProjection: SemanticDiagnosticProjectionPolicy | `${SemanticDiagnosticProjectionPolicy}` | null | undefined = SemanticDiagnosticProjectionPolicy.TypeProjection,
-  routerComparison?: 'redesign-2595',
+  routerComparison?: SemanticRouterMigrationTarget,
 ): SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult> {
   const readContext = readContextForCursor(store, workspaceRootDir, projectRootDir, emission, cursor, new InquiryPageRequest(1, null));
   if ('result' in readContext) {
@@ -546,7 +547,7 @@ function readTemplateCursorInfoValue(
   readContext: TemplateCompletionReadContext,
   includeHandles: boolean,
   diagnosticProjection: SemanticDiagnosticProjectionPolicy | `${SemanticDiagnosticProjectionPolicy}` | null | undefined,
-  routerComparison?: 'redesign-2595',
+  routerComparison?: SemanticRouterMigrationTarget,
 ): {
   readonly value: SemanticTemplateCursorInfoResult;
   readonly missingInputs: readonly string[];
@@ -1277,7 +1278,7 @@ function readTemplateCompletion(
     typeSystem: emission.typeSystem,
     frameworkCapabilityDemands: emission.capabilityDemands.readDemands(),
     page: new InquiryPageRequest(Number.MAX_SAFE_INTEGER, null),
-    router: templateCompletionRouterContext(emission),
+    router: { ...templateCompletionRouterContext(emission), ambiguousOwner: readContext.selections.length !== 1 },
     i18nTranslationKeyProductHandles: emission.i18n.readTranslationKeys().map((translationKey) => translationKey.productHandle),
   });
   const answer = answerTemplateCompletion(store, cursorContext);

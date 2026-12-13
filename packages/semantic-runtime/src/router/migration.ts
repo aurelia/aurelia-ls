@@ -5,6 +5,9 @@ import type {
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import type { SemanticRouterMigrationTarget } from '../framework/versions.js';
 import type { KernelStore } from '../kernel/store.js';
+import type { ProductHandle } from '../kernel/handles.js';
+import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
+import { collectGuardNavigation } from './imperative-guards.js';
 import { collectImperativeNavigation, imperativeRegistrationProblem, routerProviderProblem } from './imperative.js';
 import { MigrationContexts } from './migration-context.js';
 import { evaluate, generator, type Effect } from './migration-effect.js';
@@ -238,6 +241,19 @@ function alternatives(resolver: NavigationResolver, group: readonly Review[]): r
     }
     return { ...row, alternatives: accepted };
   });
+}
+
+/** One selected compiler attribute, not a workspace inventory. Do not select a
+ * preferred placement or compute alternatives without the whole authored group. */
+export function assessRouterAttribute(
+  store: KernelStore, app: AureliaAppWorldProjectEmission, resource: TemplateResourceRuntimeAnalysisEmission,
+  attribute: ProductHandle, target: SemanticRouterMigrationTarget,
+): SemanticRouterMigrationRow | null {
+  const index = new MigrationContexts(store, app, target);
+  const inputs = [...templateMigrationInputs(index, { resource, attribute })];
+  if (inputs.length !== 1) return null;
+  collectGuardNavigation(store, app, undefined, index.guardOwners);
+  return assess(new NavigationResolver(index), inputs[0]!).row;
 }
 
 /** Read-only, on one committed analysis. The target changes routing rules,

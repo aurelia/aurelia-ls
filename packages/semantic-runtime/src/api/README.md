@@ -1044,11 +1044,15 @@ An `unknown` repeat source is different: the TypeChecker can represent the slot 
 should report an explicit weak owner with `expression-member-owner-type:no-members` rather than
 `expression-member-owner-type:missing-slot-type`. That keeps the public API aligned with overlay TS18046 rows while
 preserving `missing-slot-type` for genuinely unmaterialized scope slots.
-For one router link, `TemplateCursorInfo` accepts `routerComparison: "redesign-2595"`. This is a query
+For one router link, `TemplateCursorInfo` accepts either explicit `routerComparison` pin from
+`SEMANTIC_ROUTER_MIGRATION_TARGETS`. This is a query
 selector, not an app setting: the ordinary and preview calls share the same installed project, generation
 and captured inputs but not the same response identity. The optional detached `routerComparison` result
-is grounded in the selected built-in, resolved RC.2 importer, authored binding segment, planned root
-placement, and route graph. It evaluates a bounded proposed rule change, not a candidate typecheck.
+is grounded in the selected built-in, resolved registration, authored binding segment and placement.
+The historical `redesign-2595` selector retains its narrower root-link outcomes. For
+`redesign-2595-a46dfd2565`, `assessment` carries the project review's before, after and legacy outcomes at
+the selected placement, including native clicks with a changed href. Only a project review can establish
+alternatives across all placements. Neither hover comparison changes the active completion choices or definitions.
 Check its status and source before using it. Dynamic or compound inputs, uncertain placements and
 unsupported versions are not certified. Requery after edits, including edits outside the template.
 

@@ -111,6 +111,8 @@ import {
   RouterNavigationTargetKind,
 } from '../router/model.js';
 import { RouterProductDetails } from '../router/product-details.js';
+import { routerInterpretation } from '../router/interpretation.js';
+import { selectLocalRouteId } from '../router/route-eager-path-generation.js';
 import type { RouteParameterEndpointPlan } from '../router/route-instruction-materialization.js';
 import { RouteExpressionParseFailure } from '../router/route-expression-parser.js';
 import { parseRouterStringNavigationInstruction } from '../router/router-string-navigation-instruction.js';
@@ -423,6 +425,8 @@ export class TemplateCompletionQuery {
     readonly i18nTranslationKeyProductHandles: readonly ProductHandle[] = [],
     /** Exact authoring domain selected from lowered instructions or declaration metadata. */
     readonly completionDomain: TemplateCompletionDomain | null = null,
+    /** Selected by the active registration and authored slot, never by a comparison request. */
+    readonly routeChoiceMode: 'id-first' | 'path-only' | 'id-only' = 'id-first',
   ) {}
 
   withPage(page: InquiryPageRequest): TemplateCompletionQuery {
@@ -441,6 +445,7 @@ export class TemplateCompletionQuery {
       this.routeParameterEndpointProductHandles,
       this.i18nTranslationKeyProductHandles,
       this.completionDomain,
+      this.routeChoiceMode,
     );
   }
 
@@ -460,6 +465,7 @@ export class TemplateCompletionQuery {
       this.routeParameterEndpointProductHandles,
       this.i18nTranslationKeyProductHandles,
       this.completionDomain,
+      this.routeChoiceMode,
     );
   }
 }
@@ -487,6 +493,7 @@ export interface TemplateCompletionCursorContextRequest {
 
 /** Existing router products required to answer one template cursor inquiry without reconstructing route semantics. */
 export interface TemplateCompletionRouterContext {
+  readonly ambiguousOwner?: boolean;
   readonly routeConfigProductHandles: readonly ProductHandle[];
   readonly routeParameterEndpointPlans: ReadonlyMap<ProductHandle, RouteParameterEndpointPlan>;
   readonly configurableRoutes: readonly ConfigurableRouteModel[];
@@ -917,6 +924,9 @@ class TemplateCompletionCursorContextBuilder {
     const completionSiteKind = completionDomain?.domainKind === TemplateCompletionDomainKind.BindableMode
       ? TemplateCompletionSiteKind.AttributeValue
       : siteKind;
+    const routeChoices = semanticValueSite != null && isRouterResourcePrimaryValueSite(this.store, semanticValueSite)
+      ? this.routeChoices(htmlAttribute, missingInputs)
+      : null;
 
     return new TemplateCompletionCursorContext(
       new TemplateCompletionQuery(
@@ -932,12 +942,11 @@ class TemplateCompletionCursorContextBuilder {
         selectedMemberOwnerType.productHandle,
         semanticValueSite?.productHandle ?? null,
         this.projection,
-        semanticValueSite != null && isRouterResourcePrimaryValueSite(this.store, semanticValueSite)
-          ? this.routeChoices(htmlAttribute)
-          : this.input.router.routeConfigProductHandles,
+        routeChoices?.handles ?? this.input.router.routeConfigProductHandles,
         routeParameterEndpointProductHandles,
         this.input.i18nTranslationKeyProductHandles ?? [],
         completionDomain,
+        routeChoices?.mode,
       ),
       this.expressionWorld,
       htmlNode?.productHandle ?? null,
@@ -1078,15 +1087,29 @@ class TemplateCompletionCursorContextBuilder {
     return plan.endpointProductHandles;
   }
 
-  private routeChoices(attribute: HtmlAttribute | null): readonly ProductHandle[] {
+  private routeChoices(attribute: HtmlAttribute | null, missingInputs: string[]): {
+    handles: readonly ProductHandle[]; mode?: TemplateCompletionQuery['routeChoiceMode'];
+  } {
     const router = this.input.router;
-    const owners = new Set(router.instructionTrees
-      .filter(tree => tree.attributeProductHandle === attribute?.productHandle)
-      .map(tree => tree.routeContext?.identityHandle));
-    if (owners.size !== 1) return [];
-    const owner = router.routeContexts.find(context => owners.has(context.identityHandle));
+    const trees = router.instructionTrees.filter(tree => tree.attributeProductHandle === attribute?.productHandle);
+    const first = trees[0];
+    if (router.ambiguousOwner || trees.some(tree => tree.routeContext?.identityHandle !== first?.routeContext?.identityHandle
+      || tree.options?.productHandle !== first?.options?.productHandle || tree.authoredSlot !== first?.authoredSlot)) {
+      missingInputs.push('router-navigation-target-ambiguous');
+      return { handles: [] };
+    }
+    if (first?.routeContext?.identityHandle == null || first.options?.productHandle == null) return { handles: [] };
+    const options = this.store.readProductDetail(RouterProductDetails.RouterOptions, first.options.productHandle);
+    const rules = routerInterpretation(options?.activeProfile);
+    if (rules == null || options?.registrationProblem != null || (first.authoredSlot === 'href' && options?.useHref !== true)) {
+      return { handles: [] };
+    }
+    const owner = router.routeContexts.find(context => context.identityHandle === first.routeContext?.identityHandle);
     const table = router.configContexts.find(context => context.identityHandle === owner?.routeConfigContext?.identityHandle);
-    return table?.childRoutes.flatMap(child => child.productHandle == null ? [] : [child.productHandle]) ?? [];
+    return {
+      handles: table?.childRoutes.flatMap(child => child.productHandle == null ? [] : [child.productHandle]) ?? [],
+      mode: !rules.splitPathAndIdentity ? 'id-first' : first.authoredSlot === 'route' ? 'id-only' : 'path-only',
+    };
   }
 
   private selectedRouteTargetForCursor(
@@ -2317,6 +2340,7 @@ function collectAttributeValueDomainCandidates(
     site,
     frame.query.routeConfigProductHandles,
     frame.query.i18nTranslationKeyProductHandles,
+    frame.query.routeChoiceMode,
   );
   if (candidates.length > 0) {
     frame.candidates.push(...candidates);
@@ -2690,9 +2714,10 @@ function attributeValueDomainCandidates(
   site: TemplateValueSite,
   routeConfigProductHandles: readonly ProductHandle[],
   i18nTranslationKeyProductHandles: readonly ProductHandle[],
+  routeChoiceMode: TemplateCompletionQuery['routeChoiceMode'],
 ): readonly TemplateCompletionCandidate[] {
   return [
-    ...routerResourceRouteCandidates(store, site, routeConfigProductHandles),
+    ...routerResourceRouteCandidates(store, site, routeConfigProductHandles, routeChoiceMode),
     ...i18nTranslationKeyCandidates(store, site, i18nTranslationKeyProductHandles),
     ...inlineMultiBindingTargetCandidates(store, site),
     ...(site.bindable == null ? [] : bindableAttributeValueCandidates(store, projector, site)),
@@ -2762,6 +2787,7 @@ function routerResourceRouteCandidates(
   store: KernelStore,
   site: TemplateValueSite,
   routeConfigProductHandles: readonly ProductHandle[],
+  mode: TemplateCompletionQuery['routeChoiceMode'],
 ): readonly TemplateCompletionCandidate[] {
   if (!isRouterResourcePrimaryValueSite(store, site)) {
     return [];
@@ -2770,8 +2796,7 @@ function routerResourceRouteCandidates(
     .map(handle => store.productDetails.read(RouterProductDetails.RouteConfig, handle))
     .filter((config): config is RouteConfigModel => config != null && config.routeKind !== RouteConfigKind.Open
       && !config.openFields.some(field => field === 'id' || field === 'path'));
-  // A concrete childless insertion will try the local id first. Never offer the losing
-  // declaration a second time, or insert a parameter pattern as an actual destination.
+  // Never offer a losing declaration or insert a parameter pattern as a destination.
   const attribute = site.attribute?.productHandle == null ? null
     : store.readProductDetail(TemplateProductDetails.HtmlAttribute, site.attribute.productHandle);
   const explicit = site.bindable?.reference.name === 'route' && site.sourceAddressHandle !== attribute?.valueAddressHandle;
@@ -2786,11 +2811,20 @@ function routerResourceRouteCandidates(
       `Local route ${kind} for ${route.component?.localName ?? route.id ?? value}.${needsParams ? ' Supply route parameters.' : ''}`,
     ));
   };
-  for (const route of configs) {
-    if (route.id && /^[\w-]+$/u.test(route.id)) {
-      offer(route, route.id, route.idSourceAddressHandle, 'id');
+  if (mode !== 'path-only') {
+    const byId = new Map<string, RouteConfigModel[]>();
+    for (const route of configs) {
+      if (!route.id || !/^[\w-]+(?:\/[\w-]+)*$/u.test(route.id) || (mode === 'id-first' && route.id.includes('/'))) continue;
+      const matches = byId.get(route.id) ?? [];
+      matches.push(route);
+      byId.set(route.id, matches);
+    }
+    for (const [id, matches] of byId) {
+      const route = selectLocalRouteId(matches, mode === 'id-only');
+      if (route != null) offer(route, id, route.idSourceAddressHandle, 'id');
     }
   }
+  if (mode === 'id-only') return [...choices.values()];
   for (const route of configs) {
     route.paths.forEach((value, index) => {
       if (value && !/[:*]/u.test(value)) offer(route, value, route.pathSourceAddressHandles[index] ?? null, 'path');

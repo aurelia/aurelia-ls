@@ -10,6 +10,13 @@ import {
 import type { RouteConfigContextMaterializationProjectResult } from './route-context-materialization.js';
 import type { RouteRecognizerMaterializationProjectResult } from './route-recognizer-materialization.js';
 
+/** For one local spelling, explicit identities outrank derived ones only on split schemes. */
+export function selectLocalRouteId(matches: readonly RouteConfigModel[], split: boolean): RouteConfigModel | null {
+  const written = split ? matches.filter(child => child.idOrigin === 'component-id' || child.idOrigin === 'mount-id') : [];
+  const candidates = written.length === 0 ? matches : written;
+  return split && candidates.length > 1 ? null : candidates[0] ?? null;
+}
+
 export const enum EagerRouteComponentKind {
   String = 'string',
   RouteConfig = 'route-config',
@@ -276,9 +283,7 @@ export class RouteEagerPathGenerationIndex {
       case EagerRouteComponentKind.String: {
         const matches = this.childRouteConfigs(routeConfigContext).filter(child => child.id === component.value);
         const split = this.splitPathAndIdentity(routeConfigContext);
-        const written = split ? matches.filter(child => child.idOrigin === 'component-id' || child.idOrigin === 'mount-id') : [];
-        const candidates = written.length === 0 ? matches : written;
-        const routeConfig = split && candidates.length > 1 ? null : candidates[0] ?? null;
+        const routeConfig = selectLocalRouteId(matches, split);
         return routeConfig == null
           ? null
           : {

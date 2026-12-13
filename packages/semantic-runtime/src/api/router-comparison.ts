@@ -1,7 +1,9 @@
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import type { TemplateCompletionCursorContext } from '../inquiry/template-completion.js';
 import type { KernelStore } from '../kernel/store.js';
-import type { SemanticFrameworkObservation } from '../framework/versions.js';
+import { frameworkRevision, type SemanticFrameworkObservation } from '../framework/versions.js';
+import { assessRouterAttribute } from '../router/migration.js';
+import type { SemanticRouterMigrationOutcome, SemanticRouterMigrationRow } from './router-migration.js';
 import type { AddressHandle } from '../kernel/handles.js';
 import { RouteableComponentKind, type RouterOptionsModel } from '../router/model.js';
 import { routerInterpretation } from '../router/interpretation.js';
@@ -61,6 +63,12 @@ export function compareRouterLink(
   };
   if (shared || treeOwners.length > 1) return unknown(basis, 'Multiple template owners or placements. Select one app and check each placement.');
   if (options?.registrationProblem != null) return unknown(basis, options.registrationProblem);
+  if (target !== 'redesign-2595') {
+    const row = assessRouterAttribute(store, app, resource, handle, target);
+    if (row == null) return unknown(basis, 'No single authored routing placement. Review all placements in the project.');
+    if (row.status === 'not-ours') return null;
+    return projectMigrationLink(basis, row);
+  }
   if (host.tagName !== 'a' || host.attributes.some(other => other.productHandle !== handle
     && /^(?:href|load|external|data-external|target|download)(?:\.|$)/iu.test(other.rawName ?? ''))) {
     return unknown(basis, 'Click handling depends on the host, competing attributes or browser behavior.');
@@ -80,10 +88,41 @@ export function compareRouterLink(
 }
 
 function unknown(basis: Basis, reason: string): SemanticRouterComparison {
-  const hoverLines = [`#2595 preview: unknown (installed: ${basis.installedVersion ?? 'unresolved'}).`, reason];
+  const hoverLines = [previewHeading(basis, 'unknown'), hoverLine(reason)];
   return {
     ...basis, status: 'unknown', reason, alternatives: [], installed: null, preview: null, withLegacyUrlSyntax: null,
     hoverLines, displayText: hoverLines.join('\n'),
+  };
+}
+
+function hoverLine(text: string): string {
+  const line = text.replace(/[\r\n]+/gu, ' ');
+  return line.length <= 160 ? line : line.slice(0, 159).replace(/[\uD800-\uDBFF]$/u, '') + '…';
+}
+
+function previewHeading(basis: Basis, status: SemanticRouterComparison['status']): string {
+  const label = routerInterpretation(basis.activeProfile)?.label ?? 'unresolved';
+  return hoverLine(`Active ${label} → #2595 preview ${frameworkRevision(basis.target)?.slice(0, 10)}: ${status}.`);
+}
+
+function projectMigrationLink(basis: Basis, row: SemanticRouterMigrationRow): SemanticRouterComparison {
+  const { before, after, legacy, status, reason } = row;
+  if (before == null || after == null || (status !== 'changed' && status !== 'unchanged')) {
+    return unknown(basis, reason);
+  }
+  const describeClick = ({ destination, disposition }: SemanticRouterMigrationOutcome) =>
+    destination == null ? disposition : `${destination.component} (${destination.match})`;
+  const href = before.href === after.href ? before.href : `${before.href ?? 'none'} → ${after.href ?? 'none'}`;
+  const detail = after.disposition === 'native-literal' || after.disposition === 'native-rewritten'
+    ? `useHref: false. Browser click, no router interception. Href: ${href}.`
+    : `Before guards: ${describeClick(before)} → ${describeClick(after)}.`
+      + (href == null ? '' : ` Href: ${href}.`)
+      + (after.reload == null ? '' : ` Reload: ${after.reload.component}.`);
+  const hoverLines = [previewHeading(basis, status), hoverLine(detail)];
+  return {
+    ...basis, status, reason, assessment: { before, after, legacy },
+    installed: null, preview: null, withLegacyUrlSyntax: null, alternatives: [], hoverLines,
+    displayText: [...hoverLines, reason, before.summary, after.summary, ...row.manualChecks].join('\n'),
   };
 }
 
@@ -160,8 +199,7 @@ function projectReview(
     // The suffix-free path was independently recognized when checking RC address re-entry.
     alternatives.push({ value: rc.path, href: prefix + rc.path, preserves: 'Keep the parameter on the sole viewport; the copied href changes.' });
   }
-  const short = (value: string) => value.length > 158 ? value.slice(0, 157) + '…' : value;
-  const summary = `${sourceLabel}: ${describe(original)} (href ${authored}) → #2595 preview: ${click == null ? 'no href; click unknown' : describe(click) + ' (href ' + rendered + ')'}.`;
+  const summary = `${sourceLabel}: ${describe(original)} (href ${authored}) → #2595 preview ${frameworkRevision(basis.target)?.slice(0, 10)}: ${click == null ? 'no href; click unknown' : describe(click) + ' (href ' + rendered + ')'}.`;
   const alternative = alternatives[0];
   let detail = reason;
   if (shadow && legacyCopy != null && rendered != null) {
@@ -184,7 +222,7 @@ function projectReview(
   ].join('\n');
   return {
     ...basis, status: changed ? 'changed' : 'unchanged', reason, installed, preview, withLegacyUrlSyntax: legacy,
-    alternatives, hoverLines: [short(summary), short(detail)], displayText,
+    alternatives, hoverLines: [hoverLine(summary), hoverLine(detail)], displayText,
   };
 }
 

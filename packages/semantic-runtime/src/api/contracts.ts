@@ -1,6 +1,7 @@
 import type { SemanticSupportState } from '../support-state.js';
 import type { SemanticBuildProfile } from './build-profile.js';
-import type { SemanticFrameworkProfile, SemanticFrameworkTarget } from '../framework/versions.js';
+import type { SemanticFrameworkProfile, SemanticFrameworkTarget, SemanticRouterMigrationTarget } from '../framework/versions.js';
+import type { SemanticRouterMigrationRow } from './router-migration.js';
 import type { BootProjectDiscoveryMode, BootProjectInput } from '../boot/frames.js';
 import type { ProjectRootAdmissionOrigin } from '../boot/project-root-admission.js';
 import type {
@@ -902,7 +903,7 @@ export interface SemanticAppQuery {
   /** Routed open policy, also carried by a batch child when replaying a page with a non-default breadth. */
   readonly templateAnalysisBreadth?: SemanticTemplateAnalysisBreadth | `${SemanticTemplateAnalysisBreadth}` | null;
   /** Explicit rule-only target for one template cursor. Never changes the installed app. */
-  readonly routerComparison?: 'redesign-2595';
+  readonly routerComparison?: SemanticRouterMigrationTarget;
   readonly kind: SemanticAppQueryKind | `${SemanticAppQueryKind}`;
   readonly page?: SemanticRuntimePageInput;
   readonly detail?: SemanticRuntimeDetail | `${SemanticRuntimeDetail}`;
@@ -5604,13 +5605,16 @@ export interface SemanticRouterLinkOutcome {
 
 export interface SemanticRouterComparison {
   readonly activeProfile?: SemanticFrameworkTarget | null;
-  readonly target: 'redesign-2595';
+  readonly target: SemanticRouterMigrationTarget;
   readonly installedVersion: string | null;
   readonly registration: SemanticSourceReference | null;
   readonly owner: SemanticSourceReference | null;
   readonly source: SemanticSourceReference;
   readonly slot: RouterLinkSlot;
   readonly status: 'changed' | 'unchanged' | 'unknown';
+  /** Current proposal: the same placement outcomes as project review, including native links without a router click. */
+  readonly assessment?: Pick<SemanticRouterMigrationRow, 'before' | 'after' | 'legacy'>;
+  /** Historical pin's narrower root-link outcomes. */
   readonly installed: SemanticRouterLinkOutcome | null;
   readonly preview: SemanticRouterLinkOutcome | null;
   readonly withLegacyUrlSyntax: SemanticRouterLinkOutcome | null;
