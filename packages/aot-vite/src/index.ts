@@ -238,7 +238,7 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
     configureServer(host) {
       server = host;
       const client = host.environments.client;
-      development = new Development(host, client, watch => {
+      development = new Development(host, client, (watch, removed) => {
         const state = registry.for(client);
         state.devIds = new Map();
         state.watchFile = file => { if (!state.closed) watch(file); };
@@ -259,7 +259,7 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
             throw developmentError(host, error);
           }
           return session;
-        }, error => { throw developmentError(host, error); });
+        }, error => { throw developmentError(host, error, removed); });
       }, () => registry.discard(client));
     },
     hotUpdate(event) {

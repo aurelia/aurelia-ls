@@ -114,9 +114,13 @@ During development, the compiler runs on the server. No endpoint exposes the
 input inventory or calls a compiler API from the page. A changed compiler
 input opens a new generation and invalidates generated modules and importers.
 An analysis error keeps the previous page visible with a Vite error; fix the
-source to reload. Class, registration and structural template changes use a
+source to reload. Deleting a watched project input identifies that file first
+if reanalysis fails. Class, registration and structural template changes use a
 page reload. Vite still owns its config restart, ordinary CSS changes and
-independent self-accepting scripts. Preview serves disk output without analysis.
+independent self-accepting scripts. The generated development configuration
+retains Aurelia's event-modifier handler even for plain listeners, which the
+development runtime checks. Production still uses the proved registration
+subset. Preview serves disk output without analysis.
 
 The bounded state-preserving path is **static text** in a single external
 root view, e.g. `<h1 id="heading">Hello</h1>` in the

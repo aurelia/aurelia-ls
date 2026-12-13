@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -63,6 +63,9 @@ async function development() {
   const messages = [];
   const errors = [];
   let documents = 0;
+  page.on('console', message => {
+    if (message.text().includes('No event modifier handler registered')) errors.push(message.text());
+  });
   page.on('pageerror', error => errors.push(error.message));
   page.on('framenavigated', frame => { if (frame === page.mainFrame()) documents++; });
   page.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
@@ -224,8 +227,17 @@ async function decoratedRoot() {
     assert.equal(documents, initial + 1);
     const ids = [...server.environments.client.moduleGraph.idToModuleMap.keys()];
     assert.equal(ids.filter(id => id.includes('aurelia-aot:development/payload/')).length, 1);
-    await stop(page);
     console.log(JSON.stringify({ label: 'hot-decorator-and-stale-reload', documents, updates: hot.length, ...receipt }));
+    unlinkSync(view);
+    const hint = "Removed 'src/my-app.html'. Restore it or update the reference.";
+    await page.waitForFunction(text =>
+      document.querySelector('vite-error-overlay')?.shadowRoot?.textContent?.includes(text), hint);
+    assert.equal(documents, initial + 1);
+    writeFileSync(view, original);
+    await ready(page, 'Hello', 'first');
+    assert.ok(documents > initial + 1);
+    await stop(page);
+    console.log(JSON.stringify({ label: 'deleted-view-and-repair', documents, hint }));
   } finally {
     await page.close();
     await server.close();

@@ -50,6 +50,8 @@ describe('compiled root hot text', () => {
     const html = source + '<span class="plain" id="status">Ready</span>';
     async function consume(text: string) {
       const session = await open(text);
+      expect(session.evidence().runtimeConfiguration.modules[0]?.registrations.eventModifier?.exportName)
+        .toBe('EventModifierRegistration');
       expect(session.ownsSource({ sourcePath })).toBe(true);
       expect(session.ownsSource({ sourcePath: script })).toBe(true);
       expect(session.ownsSource({ sourcePath: path.join(path.dirname(script), 'main.ts') })).toBe(true);
@@ -84,6 +86,7 @@ describe('compiled root hot text', () => {
   it('distinguishes other generated operations, sibling text, configuration, and app code from hot fields', async () => {
     const { open, source, sourcePath, script } = await application();
     const cold = await open(source, false);
+    expect(cold.evidence().runtimeConfiguration.modules[0]?.registrations.eventModifier).toBeNull();
     expect(cold.hotTemplateFor({ sourcePath })).toBeUndefined();
     expect((await cold.artifactFor({ sourcePath })).hotTemplate).toBeUndefined();
     const shape = async (html: string) => (await open(html)).hotTemplateFor({ sourcePath })?.signature;

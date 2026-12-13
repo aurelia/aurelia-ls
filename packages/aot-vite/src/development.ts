@@ -5,15 +5,18 @@ import { AotViteError } from "./aot-vite-error.js";
 import type { AotBuildSession } from "./contracts.js";
 import { sourcePathKey } from "./framework-links.js";
 
-type Open = (watch: (file: string) => void) => Promise<AotBuildSession>;
+type Open = (watch: (file: string) => void, removed?: string) => Promise<AotBuildSession>;
 type Change = Pick<HotUpdateOptions, "file" | "type" | "modules">;
 
 /** Project-relative diagnostics, not the compiler's internal call stack or input inventory. */
-export function developmentError(server: ViteDevServer, error: unknown): Error {
+export function developmentError(server: ViteDevServer, error: unknown, removed?: string): Error {
   const root = server.config.root;
   const detail = (error instanceof Error ? error.message : String(error))
     .replaceAll(root + "/", "").replaceAll(root.replaceAll("/", "\\") + "\\", "");
-  const result = new Error(detail);
+  const prefix = removed && local(root, removed)
+    ? `Removed '${relative(root, removed).replaceAll("\\", "/")}'. Restore it or update the reference.\n`
+    : "";
+  const result = new Error(prefix + detail);
   result.stack = "";
   return result;
 }
@@ -75,7 +78,7 @@ export class Development {
     return opening;
   }
 
-  async #compile(): Promise<AotBuildSession> {
+  async #compile(removed?: string): Promise<AotBuildSession> {
     this.discard();
     const next = new Set<string>();
     const external = new Set<string>();
@@ -93,7 +96,7 @@ export class Development {
       }
     };
     try {
-      const session = await this.open(watch);
+      const session = await this.open(watch, removed);
       for (const file of session.watchFiles ?? []) watch(file);
       return session;
     } finally {
@@ -126,7 +129,8 @@ export class Development {
       this.#active = undefined;
       this.environment.moduleGraph.invalidateAll();
       try {
-        const session = await this.#compile();
+        const removed = type === "delete" && this.#files.has(sourcePathKey(file)) ? file : undefined;
+        const session = await this.#compile(removed);
         if (this.#closed || epoch !== this.#epoch) return [];
         const updated = session.hotTemplateFor?.({ sourcePath: file });
         // All generated ids and their importers must be fresh before either a hot message

@@ -773,6 +773,7 @@ export class SemanticAotArtifactProvider {
         compilerReplacementRefusal != null && spreadClosureRefusal != null
           ? { ...compilerReplacementRefusal, summary: compilerReplacementRefusal.summary + ' ' + spreadClosureRefusal.summary }
           : compilerReplacementRefusal ?? spreadClosureRefusal,
+        request.development === true,
       );
       const frameworkLinkAdmission = frameworkLinkSessionAdmission({
         compilerTarget: runtime.frameworkSupport.compilerTarget,
@@ -1104,9 +1105,10 @@ function runtimeConfigurationBuildPlan(
   requirements: SemanticAppRuntimeRegistrationRequirements,
   lookups: AotRuntimeLookupDemand,
   compilerReplacementRefusal: RuntimeConfigurationRefusal | null,
+  development: boolean,
 ): RuntimeConfigurationBuildPlan {
   const emitter = new AotRuntimeConfigurationModuleEmitter();
-  const registrations = aotRuntimeRegistrationPlan(requirements);
+  const registrations = aotRuntimeRegistrationPlan(requirements, development);
   const occurrences = attachments.map((attachment): RuntimeConfigurationOccurrencePlan => {
     const carrier = attachment.carrier;
     const locus = carrier.carrierKind === StandardConfigurationSourceCarrierKind.ExplicitRegistrationValue
@@ -1458,10 +1460,15 @@ export function collectAotRuntimeLookups(
 
 function aotRuntimeRegistrationPlan(
   requirements: SemanticAppRuntimeRegistrationRequirements,
+  development: boolean,
 ): AotRuntimeRegistrationPlan {
   return {
     resources: aotRuntimeRegistrationSelection(requirements.resources),
-    eventModifier: aotEventModifierRegistration(requirements.eventModifier),
+    // Dev ListenerBinding asks for the handler and warns even on an unmodified click.
+    // Retain the real registration when serving, without changing production pruning.
+    eventModifier: development
+      ? aotRuntimeRegistrationReference(requirements.eventModifier.conservativeGroup)
+      : aotEventModifierRegistration(requirements.eventModifier),
     renderers: aotRuntimeRegistrationSelection(requirements.renderers),
   };
 }
