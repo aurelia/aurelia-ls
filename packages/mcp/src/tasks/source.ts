@@ -69,6 +69,7 @@ export async function renameTask(
   if (newName == null || refs.selection !== Selection.Exact || !refs.value.origin) {
     const value = refs.value;
     const lines = [
+      ...(refs.coverage === Coverage.Open && value.displayText !== refs.summary ? [value.displayText] : []),
       'References only; no edits. Locations are half-open UTF-16 offsets.',
       ...referenceLines(value),
       ...(newName == null && refs.selection === Selection.Exact ? ['Add newName to request a plan.'] : []),
@@ -103,7 +104,7 @@ export async function renameTask(
   const lines = window.rows.length || !edits.length
     ? renameLines({ ...value, candidateRows })
     : ['No edits shown on this page.'];
-  if (plan.value.reason) lines.push(plan.value.displayText);
+  if (plan.value.reason && plan.value.displayText !== plan.summary) lines.push(plan.value.displayText);
   if (edits.length > window.rows.length) lines.push('Partial page. Inspect all edits before changing source.');
   if (edits.length) lines.push('After saving, run aurelia_check for the active project.');
   return finish(name, input, projectKey, { ...plan, page: window.page }, value, lines);

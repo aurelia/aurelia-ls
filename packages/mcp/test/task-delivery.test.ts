@@ -106,6 +106,26 @@ test('project tasks refuse ambiguous and foreign owners, and an old edit page ca
     const stale = await ask(client, next.name, next.arguments);
     expect(stale.data.value).toMatchObject({ result: 'invalid' });
     expect(stale.text).not.toContain('Proposed edits');
+
+    // Unknown public mapping can produce many candidates, or none at all.
+    // The compact task response must not promise rows it has not included.
+    const original = readFileSync(path.join(root, position.filePath), 'utf8');
+    writeFileSync(file, original.replace("'display-label'", 'getAttribute() ') + '\ndeclare function getAttribute(): string;');
+    const { newName, ...reference } = args;
+    const open = await ask(client, rename.name, reference);
+    expect(open.data.value).toMatchObject({ coverage: 'open', value: { candidateCount: 0 } });
+    expect(open.text).toContain('public bindable attribute name is unresolved');
+    writeFileSync(path.join(workspaceRoot, 'second/src/app.html'),
+      '<product-card label-text.bind="aliasLabel"></product-card>\n'.repeat(7));
+    const refused = await ask(client, rename.name, { ...reference, newName });
+    const result = refused.data.value as { summary: string; value: { candidateRows: unknown[] } };
+    expect(result).toMatchObject({ coverage: 'open', value: { candidateCount: 7, edits: [] } });
+    expect(result.value.candidateRows).toHaveLength(5);
+    expect(refused.text).toContain('No edit plan.');
+    expect(refused.text).toContain('Unproven candidates: 7');
+    expect(refused.text).toContain('Only the first 5 candidates shown.');
+    expect(refused.text).not.toContain('Additional candidates in structuredContent');
+    expect(refused.text.split(result.summary)).toHaveLength(2);
   } finally {
     await client.close();
     rmSync(workspaceRoot, { recursive: true, force: true });

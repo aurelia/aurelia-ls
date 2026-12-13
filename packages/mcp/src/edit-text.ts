@@ -46,7 +46,7 @@ function candidateLines(rows: readonly SemanticTemplateReferenceRow[]): string[]
   return [
     `Unproven candidates: ${rows.length}.`,
     ...rows.slice(0, 5).map(row => '  ' + referenceLine(row)),
-    ...(rows.length > 5 ? ['Additional candidates in structuredContent.'] : []),
+    ...(rows.length > 5 ? ['Only the first 5 candidates shown.'] : []),
   ];
 }
 
