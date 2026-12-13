@@ -16,6 +16,7 @@ import {
   type LocationLink,
 } from "vscode-languageserver/node";
 import { declarations, links as shell, routerReviewApp } from "../../../semantic-runtime/test/support/router-review-app.js";
+import { AureliaProtocolRequest, type RouterMigrationResponse } from "../../src/protocol.js";
 import {
   changeDocument,
   decodeHover,
@@ -29,7 +30,7 @@ import {
   waitForExit,
 } from "./helpers/lsp-harness.js";
 
-test("Worker hover pulls router settings with a poll-only SharedArrayBuffer cancellation token", async () => {
+test("Worker polls shared cancellation for migration and preserves independent router hover settings", async () => {
   const app = routerReviewApp();
   const worker = new Worker(new URL("../../out/main.js", import.meta.url));
   const connection = createMessageConnection(new PortMessageReader(worker), new PortMessageWriter(worker), undefined, {
@@ -52,6 +53,15 @@ test("Worker hover pulls router settings with a poll-only SharedArrayBuffer canc
     }, token.token));
     expect(await hover()).toMatch(/#2595.*Report at \/reports/i);
     setting = "off";
+    expect(await hover()).not.toContain("#2595");
+    const migration = { uri, documentVersion: 1, target: "redesign-2595-a46dfd2565", page: { size: 1 } };
+    const cancelled = new CancellationTokenSource();
+    const pending = connection.sendRequest(AureliaProtocolRequest.RouterMigration, migration, cancelled.token);
+    cancelled.cancel();
+    await expect(pending).rejects.toMatchObject({ code: LSPErrorCodes.RequestCancelled });
+    cancelled.dispose();
+    const recovered = await connection.sendRequest<RouterMigrationResponse>(AureliaProtocolRequest.RouterMigration, migration, token.token);
+    expect(recovered).toMatchObject({ status: "review", page: { returnedRows: 1 } });
     expect(await hover()).not.toContain("#2595");
   } finally {
     token.dispose();

@@ -106,7 +106,7 @@ export interface SemanticRuntimeLspOperation {
   authoredSourceOwnership(uri: DocumentUri): Promise<SemanticRuntimeAnswer<SemanticAuthoredSourceOwnershipResult>>;
   buildProfile(projectKey: string, command: "build" | "serve"): SemanticRuntimeAnswer<SemanticBuildProfile>;
   frameworkReport(projectKey: string, compareTo: SemanticFrameworkProfile | null): SemanticRuntimeAnswer<SemanticFrameworkReport>;
-  routerMigration(request: SemanticRouterMigrationRequest): SemanticRuntimeAnswer<SemanticRouterMigrationResult>;
+  routerMigration(request: Omit<SemanticRouterMigrationRequest, "inquiryProfile" | "signal">): SemanticRuntimeAnswer<SemanticRouterMigrationResult>;
   nativeProjectConfigurations(sourceUris: readonly DocumentUri[]): Promise<SemanticRuntimeAnswer<SemanticNativeProjectConfigurationsResult>>;
   analysisLimitations(projectKey: string): Promise<SemanticRuntimeAnswer<SemanticAnalysisLimitationsResult>>;
   frameworkCapabilityExplanation(
@@ -271,6 +271,23 @@ export function checkpointSemanticRuntimeLspOperation(): void {
   if (scope?.active === true) {
     scope.assertActive();
   }
+}
+
+/** A Worker token can change during synchronous CPU work but cannot accept event subscriptions.
+ * Poll it at the runtime's traversal and publication checkpoints, not during shared workspace boot. */
+function reviewSignal(): AbortSignal {
+  const controller = new AbortController();
+  const { signal } = controller;
+  signal.throwIfAborted = () => {
+    if (signal.aborted) throw signal.reason;
+    try {
+      checkpointSemanticRuntimeLspOperation();
+    } catch (error) {
+      controller.abort(error);
+      throw error;
+    }
+  };
+  return signal;
 }
 
 interface SemanticRuntimePageDrainOptions<
@@ -966,10 +983,10 @@ export class SemanticRuntimeLspSession {
         projectKey, command, inquiryProfile: "lsp-cursor",
       }),
       frameworkReport: (projectKey, compareTo) => this.runtimeForOperation(token).frameworkReport({
-        projectKey, compareTo, inquiryProfile: "lsp-cursor",
+        projectKey, compareTo, inquiryProfile: "lsp-cursor", signal: reviewSignal(),
       }),
       routerMigration: (request) => this.runtimeForOperation(token).routerMigration({
-        ...request, inquiryProfile: "lsp-cursor",
+        ...request, inquiryProfile: "lsp-cursor", signal: reviewSignal(),
       }),
       nativeProjectConfigurations: (sourceUris) => this.nativeProjectConfigurations(sourceUris, token),
       analysisLimitations: (projectKey) => this.analysisLimitations(projectKey, token),
