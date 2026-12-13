@@ -102,7 +102,7 @@ async function native(browser, app, mode) {
   if (mode === 'active') names.push('route', 'lazy', 'parser', 'bareNew', 'explicitNew', 'compose', 'invalid', 'reserved', 'compact',
     'simple', 'linked', 'ancestor', 'present', 'text', 'array');
   for (const name of names) {
-    results[name] = await visit(browser, output, page => page.evaluate(test => window.probe(test), name));
+    results[name] = await visit(browser, output, page => page.evaluate(test => globalThis.probe(test), name));
   }
   return results;
 }
@@ -148,10 +148,10 @@ async function routed(browser, app, label, edit) {
   const rendered = await visit(browser, output, async page => {
     await page.locator('home-route').waitFor();
     const snapshot = () => page.evaluate(() => [
-      document.querySelector('#names').textContent,
-      document.querySelector('#row').textContent,
-      document.querySelector('#owner').textContent,
-      document.querySelector('#edit').value,
+      globalThis.document.querySelector('#names').textContent,
+      globalThis.document.querySelector('#row').textContent,
+      globalThis.document.querySelector('#owner').textContent,
+      globalThis.document.querySelector('#edit').value,
     ]);
     const panel = [await page.locator('#panel').textContent(), await page.title()];
     const stamp = edit === 'export' || !(label === 'master' || redesign);
