@@ -1,0 +1,154 @@
+import path from 'node:path';
+import { afterEach, expect, test, vi } from 'vitest';
+
+import { SemanticRuntimeAnalysisReceipt, semanticRuntimeAnalysisReceiptFor as receipt } from '../src/api/analysis-receipt.js';
+import { ManagedSemanticWorkspaceSession } from '../src/api/managed-workspace-session.js';
+import { createSemanticRuntime, SemanticRuntime } from '../src/api/runtime.js';
+import type { SemanticRouterMigrationRow } from '../src/api/router-migration.js';
+import { LATEST_ROUTER_MIGRATION_TARGET } from '../src/framework/versions.js';
+import { SemanticRuntimeAnalysisCurrentnessError } from '../src/kernel/analysis-currentness.js';
+import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
+import * as migration from '../src/router/migration.js';
+import { MutableProjectSourceOverlay } from './support/incremental-conformance.js';
+import { routerReviewApp } from './support/router-review-app.js';
+
+const request = { projectKey: 'one', target: 'redesign-2595', inquiryProfile: 'mcp-orientation' } as const;
+const exact = {
+  projectKey: request.projectKey, applicationEntrypointPolicy: 'aggregate-independent-graphs',
+  analysisDepth: 'binding-observation', templateAnalysisBreadth: 'app-aggregate', includeAuthoringTemplates: true,
+} as const;
+
+afterEach(() => { vi.restoreAllMocks(); });
+
+/** Hold visible rows constant to distinguish read invalidation from comparing two different serialized arrays. */
+function controlled() {
+  const project = routerReviewApp();
+  const file = path.join(project.root, 'app.html');
+  const lateProbe = path.join(project.root, 'comparison-only.txt');
+  const overlay = new MutableProjectSourceOverlay();
+  const authority = new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(overlay));
+  const options = {
+    workspaceRoot: project.root, projects: [{ rootDir: project.root, projectKey: request.projectKey }],
+    projectInputAuthority: authority,
+  };
+  const rows: SemanticRouterMigrationRow[] = [1, 32, 63].map(start => ({
+    source: { filePath: file, start, end: start + 1 },
+    kind: 'template', operation: 'load', status: 'unknown', text: 'reports',
+    owner: 'App', ownerSource: null, registration: null, installedVersion: null, activeProfile: null,
+    before: null, after: null, legacy: null, reason: 'control', alternatives: [], manualChecks: ['verify'],
+  }));
+  const collect = vi.spyOn(migration, 'collectRouterMigrationRows').mockImplementation((_store, emission) => {
+    emission.project.inputGeneration.host.readFile(lateProbe);
+    return rows;
+  });
+  return { ...project, file, lateProbe, overlay, options, collect };
+}
+
+test('diagnostics and unrelated lazy resolutions cannot change the router revision, even on a nonretained miss', async () => {
+  const { options, file, collect, dispose } = controlled();
+  const runtime = await createSemanticRuntime(options);
+  try {
+    const first = runtime.routerMigration({ ...request, page: { size: 1 } });
+    const cursor = first.page!.nextCursor!;
+    const { id } = first.value.rows[0]!;
+    expect(collect).toHaveBeenCalledTimes(1);
+    const live = await runtime.openApp(exact);
+    const original = live.analysisGenerationReference;
+    live.ask({ kind: 'app-diagnostics', page: { size: 100 } });
+    live.emission.typeSystem.readPackageEdge(path.join(live.project.rootDir, 'app.ts'), 'unrelated-lazy-probe');
+    const fresh = runtime.routerMigration({ ...request, inquiryProfile: 'fixture', page: { size: 1, cursor } });
+    expect(fresh.result).toBe('answered');
+    expect(fresh.value.revision).toBe(first.value.revision);
+    expect(fresh.analysisBasis).toEqual(first.analysisBasis);
+    expect(fresh.value.rows[0]!.source.start).toBe(32);
+    expect(collect).toHaveBeenCalledTimes(2);
+    // The returned page and its nested objects are not owned by either retained cache.
+    (first.value.rows[0]!.source as { start: number }).start = 999;
+    const point = runtime.routerMigration({ ...request, source: { filePath: file, offset: 1 }, inquiryProfile: 'lsp-cursor' });
+    expect(point.value.rows).toMatchObject([{ id, source: { start: 1 } }]);
+    expect(runtime.routerMigration({ ...request, rowId: id }).value.rows[0]!.source.start).toBe(1);
+    expect(collect).toHaveBeenCalledTimes(2);
+    expect(await runtime.openApp(exact)).toBe(live);
+    expect(live.analysisGenerationReference).toEqual(original);
+    runtime.routerMigration(request);
+    for (const size of [NaN, Infinity, -1]) {
+      expect(() => runtime.routerMigration({ ...request, page: { size } })).toThrow(RangeError);
+    }
+    runtime.sessionAnalysisCacheClear();
+    expect(receipt(first)?.isCurrent()).toBe(false);
+    const again = runtime.routerMigration({ ...request, rowId: id });
+    expect(again.result).toBe('answered');
+    expect(collect).toHaveBeenCalledTimes(3);
+    expect(runtime.sessionAnalysisCacheOverview().value.cachedAppCount).toBe(0);
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 90_000);
+
+test('a managed result and its next page independently validate newly appearing dependencies, selectors and targets', async () => {
+  const { options, collect, overlay, lateProbe, dispose } = controlled();
+  const session = new ManagedSemanticWorkspaceSession(options);
+  try {
+    const first = await session.runWithReceipt(({ runtime }) => runtime.routerMigration({ ...request, page: { size: 1 } }));
+    try {
+      const { id, siteId } = first.value.value.rows[0]!;
+      const page = { size: 1, cursor: first.value.page!.nextCursor! };
+      expect(first.receipt.observesProjectInput(options.projectInputAuthority.fileContentReadKey(lateProbe))).toBe(true);
+      const next = await session.run(({ runtime }) => runtime.routerMigration({ ...request, page }));
+      expect(next.value.rows[0]!.id).not.toBe(id);
+      expect(collect).toHaveBeenCalledTimes(1);
+      const other = await session.run(({ runtime }) => runtime.routerMigration({
+        ...request, target: LATEST_ROUTER_MIGRATION_TARGET, page,
+      }));
+      expect(other.page?.cursorProblem?.kind).toBe('query-mismatch');
+      expect(other.value.rows).toEqual([]);
+      expect(collect.mock.calls.at(-1)?.[3]).toBe(LATEST_ROUTER_MIGRATION_TARGET);
+      overlay.write(lateProbe, 'now present');
+      expect(await session.run(({ tryAbsorbReceipt }) => tryAbsorbReceipt(first.receipt))).toBe(false);
+      const stale = await session.run(({ runtime }) => runtime.routerMigration({ ...request, page }));
+      expect(stale.page?.cursorProblem?.kind).toBe('stale');
+      expect(stale.value).toMatchObject({ rows: [], manualChecks: [] });
+      const replacement = await session.run(({ runtime }) => runtime.routerMigration(request));
+      expect(replacement.value.revision).not.toBe(first.value.value.revision);
+      for (const selector of [{ rowId: id }, { siteId }]) {
+        const answer = await session.run(({ runtime }) => runtime.routerMigration({ ...request, ...selector }));
+        expect(answer).toMatchObject({ result: 'invalid', value: { rows: [], manualChecks: [] } });
+      }
+    } finally { first.receipt.dispose(); }
+  } finally { await session.dispose(); dispose(); }
+}, 90_000);
+
+test('cancelled, failed and stale attempts cannot publish a scan, consume the live app or leak a temporary epoch', async () => {
+  const { options, collect, overlay, file, dispose } = controlled();
+  const runtime = await createSemanticRuntime(options);
+  const live = await runtime.openApp({ projectKey: request.projectKey });
+  const releases = vi.spyOn(SemanticRuntime.prototype, 'sessionAnalysisCacheClear');
+  try {
+    const signal = new AbortController();
+    const cancelled = new Error('Review cancelled');
+    expect(() => runtime.routerMigration({ ...request, signal: AbortSignal.abort(cancelled) })).toThrow(cancelled);
+    collect.mockImplementationOnce(() => { throw new Error('Analysis unavailable'); });
+    expect(() => runtime.routerMigration(request)).toThrow('Analysis unavailable');
+    const validate = SemanticRuntimeAnalysisReceipt.prototype.assertCurrent;
+    vi.spyOn(SemanticRuntimeAnalysisReceipt.prototype, 'assertCurrent').mockImplementationOnce(function (
+      this: SemanticRuntimeAnalysisReceipt,
+    ) {
+      validate.call(this);
+      signal.abort(cancelled);
+    });
+    expect(() => runtime.routerMigration({ ...request, signal: signal.signal })).toThrow(cancelled);
+    expect(collect).toHaveBeenCalledTimes(2);
+    const success = runtime.routerMigration(request);
+    expect(success.value.rows).toHaveLength(3);
+    expect(collect).toHaveBeenCalledTimes(3);
+    expect(live.isCurrent()).toBe(true);
+    collect.mockImplementationOnce(() => {
+      overlay.write(file, '<p>newer</p>');
+      return [];
+    });
+    expect(() => runtime.routerMigration({ ...request, inquiryProfile: 'fixture' })).toThrow(SemanticRuntimeAnalysisCurrentnessError);
+    expect(receipt(success)?.isCurrent()).toBe(false);
+    expect(releases).toHaveBeenCalledTimes(4);
+    for (const result of releases.mock.results) expect(result.value.value).toMatchObject({
+      disposedCachedApps: 1, remainingCachedApps: 0, remainingTypeSystemProjects: 0, remainingStaticProjectEvaluations: 0,
+    });
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 90_000);

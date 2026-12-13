@@ -50,6 +50,7 @@ export type ManagedSemanticWorkspaceRuntimeReadFacade = Pick<
   | 'authoredSourceOwnership'
   | 'buildProfile'
   | 'frameworkReport'
+  | 'routerMigration'
   | 'nativeProjectConfigurations'
   | 'projectConfigurationDiagnostics'
   | 'appQueryCatalog'
@@ -1222,6 +1223,7 @@ const MANAGED_RUNTIME_READ_PROPERTIES = [
   'authoredSourceOwnership',
   'buildProfile',
   'frameworkReport',
+  'routerMigration',
   'nativeProjectConfigurations',
   'projectConfigurationDiagnostics',
   'appQueryCatalog',
