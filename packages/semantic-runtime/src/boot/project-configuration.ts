@@ -1,6 +1,7 @@
 import path from 'node:path';
 import ts from 'typescript';
 
+import { SEMANTIC_FRAMEWORK_ACTIVE_PROFILES } from '../framework/versions.js';
 import type { ComputationRead } from '../kernel/computation-lifecycle.js';
 import { stableKernelLocalHash } from '../kernel/handles.js';
 import {
@@ -23,6 +24,7 @@ import { AuthoredSourceBoundary } from './source-boundary.js';
 const AURELIA_PROJECT_CONFIGURATION_ROOT_FIELDS = Object.freeze([
   '$schema',
   'version',
+  'frameworkProfile',
   'authoredSources',
   'findings',
 ] as const);
@@ -34,11 +36,15 @@ const AURELIA_PROJECT_CONFIGURATION_AUTHORED_SOURCE_FIELDS = Object.freeze(['exc
  */
 export const AURELIA_PROJECT_CONFIGURATION_CATALOG = Object.freeze({
   fileName: 'aurelia.project.json',
-  version: 1,
-  supportedVersions: Object.freeze([1] as const),
+  version: 2,
+  supportedVersions: Object.freeze([1, 2] as const),
   fields: Object.freeze({
     root: AURELIA_PROJECT_CONFIGURATION_ROOT_FIELDS,
     authoredSources: AURELIA_PROJECT_CONFIGURATION_AUTHORED_SOURCE_FIELDS,
+  }),
+  frameworkProfile: Object.freeze({
+    values: SEMANTIC_FRAMEWORK_ACTIVE_PROFILES,
+    default: 'installed' as const,
   }),
   findings: Object.freeze({
     knownRuleIds: SEMANTIC_PROJECT_FINDING_RULE_IDS,
@@ -62,6 +68,7 @@ export const enum SemanticProjectConfigurationDiagnosticKind {
   UnsupportedVersion = 'aurelia-project-config-unsupported-version',
   Unreadable = 'aurelia-project-config-unreadable',
   InvalidSchema = 'aurelia-project-config-invalid-schema',
+  InvalidFrameworkProfile = 'aurelia-project-config-invalid-framework-profile',
   InvalidAuthoredSources = 'aurelia-project-config-invalid-authored-sources',
   InvalidExcludedRoots = 'aurelia-project-config-invalid-excluded-roots',
   InvalidExcludedRoot = 'aurelia-project-config-invalid-excluded-root',
@@ -94,6 +101,8 @@ export type SemanticExistingProjectConfigurationApplicationState =
 
 export type AureliaProjectConfigurationVersion =
   (typeof AURELIA_PROJECT_CONFIGURATION_SUPPORTED_VERSIONS)[number];
+
+type ActiveFrameworkProfile = (typeof SEMANTIC_FRAMEWORK_ACTIVE_PROFILES)[number];
 
 export interface SemanticProjectConfigurationSourcePosition {
   readonly line: number;
@@ -136,6 +145,7 @@ export class ProjectConfigurationResult {
     readonly findingPolicy: SemanticProjectFindingPolicy,
     readonly diagnostics: readonly SemanticProjectConfigurationDiagnostic[],
     private readonly inputReadScope: SemanticRuntimeProjectInputReadScope,
+    readonly frameworkProfile: ActiveFrameworkProfile = AURELIA_PROJECT_CONFIGURATION_CATALOG.frameworkProfile.default,
   ) {
     if (exists === (applicationState === SemanticProjectConfigurationApplicationState.Absent)) {
       throw new Error(
@@ -151,6 +161,7 @@ export class ProjectConfigurationResult {
       exists,
       acceptedVersion,
       applicationState,
+      frameworkProfile,
       excludedSourceRootDirs,
       findingPolicy,
       effectiveFindingPolicies: this.effectiveFindingPolicies,
@@ -180,6 +191,7 @@ interface JsonSourceFileWithParseDiagnostics extends ts.JsonSourceFile {
 interface ParsedProjectConfiguration {
   readonly acceptedVersion: AureliaProjectConfigurationVersion | null;
   readonly applicationState: SemanticProjectConfigurationApplicationState;
+  readonly frameworkProfile?: ActiveFrameworkProfile;
   readonly excludedSourceRootDirs: readonly string[];
   readonly findingPolicy: SemanticProjectFindingPolicy;
   readonly diagnostics: readonly SemanticProjectConfigurationDiagnostic[];
@@ -209,7 +221,7 @@ export function buildProjectConfigurationResult(
   if (!exists && text != null) {
     throw new Error(`Project-input host returned text for absent Aurelia project configuration '${filePath}'.`);
   }
-  const parsed = !exists
+  const parsed: ParsedProjectConfiguration = !exists
     ? {
         acceptedVersion: null,
         applicationState: SemanticProjectConfigurationApplicationState.Absent,
@@ -237,6 +249,7 @@ export function buildProjectConfigurationResult(
     parsed.findingPolicy,
     parsed.diagnostics,
     inputReadScope,
+    parsed.frameworkProfile,
   );
 }
 
@@ -311,7 +324,7 @@ function parseProjectConfiguration(
       projectKey,
       sourceFile,
       SemanticProjectConfigurationDiagnosticKind.MissingVersion,
-      `Aurelia project configuration requires version ${AURELIA_PROJECT_CONFIGURATION_VERSION}.`,
+      `Aurelia project configuration requires version ${AURELIA_PROJECT_CONFIGURATION_SUPPORTED_VERSIONS.join(' or ')}.`,
       root,
     ));
   } else if (
@@ -322,11 +335,39 @@ function parseProjectConfiguration(
       projectKey,
       sourceFile,
       SemanticProjectConfigurationDiagnosticKind.UnsupportedVersion,
-      `Only Aurelia project configuration version ${AURELIA_PROJECT_CONFIGURATION_VERSION} is supported.`,
+      `Supported Aurelia project configuration versions: ${AURELIA_PROJECT_CONFIGURATION_SUPPORTED_VERSIONS.join(', ')}.`,
       version.initializer,
     ));
   } else if (!rootIndex.duplicateNames.has('version')) {
     acceptedVersion = Number(version.initializer.text) as AureliaProjectConfigurationVersion;
+  }
+
+  const profile = rootIndex.properties.get('frameworkProfile');
+  const profileDiagnostics: SemanticProjectConfigurationDiagnostic[] = [];
+  let frameworkProfile: ActiveFrameworkProfile | undefined;
+  if (profile != null && acceptedVersion === 1) {
+    // V1 rejects unknown root fields as a unit, including a V2 field with an otherwise valid value.
+    rootDiagnostics.push(projectConfigurationDiagnosticForNode(
+      projectKey,
+      sourceFile,
+      SemanticProjectConfigurationDiagnosticKind.UnknownProperty,
+      "'frameworkProfile' requires Aurelia project configuration version 2. Change 'version' to 2 or remove this field.",
+      profile.name,
+    ));
+  } else if (profile != null && acceptedVersion === 2) {
+    const value = profile.initializer;
+    if (ts.isStringLiteral(value)) {
+      frameworkProfile = SEMANTIC_FRAMEWORK_ACTIVE_PROFILES.find((candidate) => candidate === value.text);
+    }
+    if (frameworkProfile == null) {
+      profileDiagnostics.push(projectConfigurationDiagnosticForNode(
+        projectKey,
+        sourceFile,
+        SemanticProjectConfigurationDiagnosticKind.InvalidFrameworkProfile,
+        `'frameworkProfile' must be one of ${SEMANTIC_FRAMEWORK_ACTIVE_PROFILES.map((id) => `'${id}'`).join(', ')}. Using installed packages.`,
+        value,
+      ));
+    }
   }
 
   const authoredSources = rootIndex.properties.get('authoredSources');
@@ -458,6 +499,7 @@ function parseProjectConfiguration(
 
   const diagnostics = sortProjectConfigurationDiagnostics([
     ...rootDiagnostics,
+    ...profileDiagnostics,
     ...authoredSourceDiagnostics,
     ...excludedRootDiagnostics,
     ...findingDiagnostics,
@@ -478,6 +520,7 @@ function parseProjectConfiguration(
     applicationState: diagnostics.length === 0
       ? SemanticProjectConfigurationApplicationState.Applied
       : SemanticProjectConfigurationApplicationState.Partial,
+    frameworkProfile,
     excludedSourceRootDirs: boundary.excludedRootDirs,
     findingPolicy: Object.freeze({
       rules: Object.freeze([...acceptedFindingRules].sort((left, right) => left.ruleId.localeCompare(right.ruleId))),

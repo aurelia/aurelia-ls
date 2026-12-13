@@ -3,8 +3,10 @@
 `aurelia.project.json` is the optional, durable project-semantics file shared by Aurelia tooling. Put it at the exact
 root of the project it describes. In a workspace with nested projects, each project root may have its own file.
 
-The current contract is **version 1**. It includes authored-source boundaries
-and finding presentation policy. There is no supported V2.
+**Version 1** sets authored-source boundaries and finding presentation.
+**Version 2** adds an optional framework profile. Keep version 1 for projects
+using older tooling that does not understand version 2. Both versions use the
+installed packages by default.
 
 ## Minimal and complete examples
 
@@ -21,7 +23,8 @@ A configuration using every current semantic section is:
 ```jsonc
 {
   // Comments and trailing commas are allowed.
-  "version": 1,
+  "version": 2,
+  "frameworkProfile": "installed",
   "authoredSources": {
     "excludedRoots": [
       "generated",
@@ -41,7 +44,8 @@ unquoted property names, hexadecimal numbers, single-quoted strings, or expressi
 
 | Field | Required | Default | Meaning |
 | --- | --- | --- | --- |
-| `version` | Yes | None | The persisted format version. It must be the unique numeric literal `1`. |
+| `version` | Yes | None | The persisted format version. Supply the number `1` or `2` exactly once. |
+| `frameworkProfile` | No (version 2 only) | `"installed"` | Selects the active Aurelia interpretation for analysis in this project. |
 | `authoredSources` | No | No native exclusions | Controls which descendant directories count as authored project source. |
 | `authoredSources.excludedRoots` | No | `[]` | Project-relative descendant directory roots excluded from authored-source membership. |
 | `findings` | No | Every known rule uses its deterministic default | Maps stable semantic finding rule IDs to presentation dispositions. |
@@ -53,6 +57,40 @@ Finding keys use namespaced rule IDs; their handling is described below.
 The VS Code extension recognizes the exact filename and provides bundled editing
 assistance without a `$schema` field. There is no stable public schema URL to
 add today.
+
+## Framework profile
+
+For ordinary projects, omit `frameworkProfile`. Tooling uses the installed
+package versions resolved from the relevant importers, not requested dependency
+ranges. A linked checkout can still advertise the last published version. If
+you are developing against the specific master revision below, opt in explicitly:
+
+```jsonc
+{
+  "version": 2,
+  "frameworkProfile": "master-af62886741"
+}
+```
+
+| Value | Active interpretation |
+| --- | --- |
+| `installed` | Use the resolved packages. Missing, unsupported or incompatible versions can leave specific rules unknown. |
+| `master-af62886741` | Use the modeled development changes at Aurelia revision `af62886741e5f4fbf6a7ca386565c163cd03e374`, even when packages still advertise RC.2. This does not track a moving branch. |
+| `redesign-2595` | Use the separate router proposal at revision `1f1641b78b8b0eb275c96f7ff66f57f2c8d1e423` for the supported router checks only. It is not the master profile or a published release. |
+
+This setting changes live analysis. To inspect an alternative without changing
+that analysis, request a comparison instead. Comparing to `redesign-2595`
+keeps the active profile for non-router rules. Selecting it here uses installed
+packages for those rules. A profile is not evidence that a
+package is installed, a plugin ran, or a resource is registered. It does not
+install dependencies, select a build target, or enable AOT features.
+
+To migrate, change `version` to `2` before adding the field. Version 1 rejects
+the whole file if `frameworkProfile` is present, as it does for other unknown
+root fields. In version 2 an unrecognized value (including a version number or
+an unpinned `"master"`) reports an error and falls back to `installed` while
+retaining valid sibling settings. To return to installed behavior, remove the
+field or set it to `"installed"`. Remove it before reverting to version 1.
 
 ## Authored-source exclusions
 
@@ -110,10 +148,10 @@ Tooling retains the normalized result and exact diagnostics even when part of a 
 
 | State | Meaning | Effective result |
 | --- | --- | --- |
-| `absent` | No exact-root file exists. | No native source exclusions; every finding uses its default. |
+| `absent` | No exact-root file exists. | Installed framework profile, no native source exclusions, and default finding policy. |
 | `applied` | The file has a unique supported version and no configuration diagnostics. | Every authored value is accepted. |
 | `partial` | The root and version are accepted, but a section or entry has diagnostics. | Valid sibling sections survive. Structurally invalid sections fall back as a unit; supported list or map entries can be retained independently. |
-| `rejected` | The file is unreadable, invalid JSONC, not an object, or has a root/version contract error. | No native exclusions or finding overrides are applied; deterministic defaults remain effective. |
+| `rejected` | The file is unreadable, invalid JSONC, not an object, or has a root/version contract error. | Installed framework profile, no native source exclusions, and default finding policy. |
 
 Failures remain local to a section where possible. A valid `authoredSources`
 section still applies when `findings` is invalid, and a valid known finding rule
@@ -123,7 +161,7 @@ non-array `excludedRoots` value also reject the section. Valid entries in a
 structurally valid list or map survive invalid siblings. Unknown or duplicate
 root fields reject the file's semantic contents.
 
-The accepted version is `1` whenever the version field is unique and supported,
+The accepted version is the authored `1` or `2` whenever the version field is unique and supported,
 even if an unrelated root error rejects the file. Otherwise it is unknown.
 
 The MCP `aurelia_project_configurations` tool exposes existing files only. Its
@@ -140,13 +178,13 @@ in VS Code settings:
 
 | Surface | Owns |
 | --- | --- |
-| `aurelia.project.json` | Authored-source membership and semantic finding presentation shared by semantic-runtime, the language server, and MCP. |
+| `aurelia.project.json` | Framework profile, authored-source membership, and semantic finding presentation shared by semantic-runtime, the language server, and MCP. |
 | `aurelia.activationMode` | Whether the VS Code extension automatically admits, forcibly enables, or excludes a workspace folder. |
 | `aurelia.inlayHints.bindingMode` | VS Code presentation for binding-mode inlay hints. |
 | `aurelia.templateDiagnostics.suppressNative` | Disable embedded CSS and JavaScript diagnostics in proved Aurelia templates. The default validates interpolation-aware regions. |
 
 Extension activation, snippets, UI preferences, and logging stay in VS Code
-settings. Shared `authoredSources` and `findings` policy stays in
+settings. Shared `frameworkProfile`, `authoredSources` and `findings` policy stays in
 `aurelia.project.json`.
 
 With the default setting, an owned template uses Aurelia HTML mode when an
@@ -166,12 +204,9 @@ filesystem checks, and the effective configuration applied across consumers.
 
 ## Current boundary and future versions
 
-Version 1 covers source boundaries and finding presentation. Other framework,
-build, and editor concerns stay with their existing owners.
-
-New known finding rule IDs may extend V1 through the namespaced `findings` map;
-older tooling warns about and ignores well-formed unknown IDs. Because V1
-rejects unknown root fields, new root structure or section grammar requires a
+New known finding rule IDs may extend both versions through the namespaced `findings` map;
+older tooling warns about and ignores well-formed unknown IDs. Because both versions
+reject unknown root fields, new root structure or section grammar requires a
 new format version.
 
 Future AOT or convention settings belong here only when IDE, MCP, and build

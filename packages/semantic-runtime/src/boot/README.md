@@ -20,8 +20,10 @@ materializers that consume admitted sources and emit their own evidence, claims,
 - Merge `projectRootHints` supplied by a host into that automatic topology. Hints identify existing project boundaries;
   they do not choose project keys, imply Aurelia shape, or override configuration semantics.
 - Parse exact-root `aurelia.project.json` through the captured project-input generation before source admission. The
-  clean-slate version `1` contract owns both the strict `authoredSources.excludedRoots` boundary and projection-only
+  version `1` contract owns both the strict `authoredSources.excludedRoots` boundary and projection-only
   `findings` policy with stable semantic rule IDs and `off` / `information` / `warning` / `error` presentation.
+  Version `2` also admits the `frameworkProfile` selection. Boot records the effective profile (default `installed`);
+  the app analysis owns package evidence and the resulting rule selection.
   Accepted version, application state, effective defaults, syntax/schema diagnostics, applied normalized roots, and
   policy provenance remain first-class project-frame facts even when no app world can open. Finding policy never
   deletes the underlying seam or changes source admission. See

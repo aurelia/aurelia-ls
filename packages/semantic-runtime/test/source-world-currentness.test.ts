@@ -288,6 +288,38 @@ describe('semantic source-world currentness', () => {
     expect(policyRebound.projects[0]?.projectConfiguration).toBe(changedConfiguration);
   });
 
+  test('rebinds V2 profile changes and removal only on the configured project without replacing source topology', async () => {
+    const workspaceRoot = await createWorkspace();
+    const sibling = path.join(workspaceRoot, 'sibling');
+    await writeWorkspaceFile(workspaceRoot, 'src/main.ts', 'export const main = true;\n');
+    await writeWorkspaceFile(sibling, 'src/peer.ts', 'export const peer = true;\n');
+    const file = await writeWorkspaceFile(workspaceRoot, 'aurelia.project.json', '{"version":2}');
+    const authority = new SemanticRuntimeProjectInputAuthority();
+    let world = resolveSemanticSourceWorld({
+      rootDir: workspaceRoot,
+      projects: [
+        { rootDir: workspaceRoot, excludedSourceRoots: ['sibling'] },
+        { rootDir: sibling },
+      ],
+      projectInputAuthority: authority,
+    });
+    let boot = bootWorkspaceFromSourceWorld(world, 'source-world-framework-profile-rebind');
+    for (const profile of ['master-af62886741', 'redesign-2595', undefined]) {
+      await writeFile(file, JSON.stringify({ version: 2, frameworkProfile: profile }));
+      authority.advance([new SemanticRuntimeProjectInputChange(SemanticRuntimeProjectInputChangeKind.FileValue, file)]);
+      const current = world.resolveCurrent();
+      expect(current.kind).toBe(SemanticSourceWorldCurrentnessKind.EquivalentPlan);
+      const rebound = boot.forEquivalentSourceWorld(current.sourceWorld);
+      expect(rebound.store).toBe(boot.store);
+      expect(rebound.projects[0]!.projectConfiguration.frameworkProfile).toBe(profile ?? 'installed');
+      expect(rebound.projects[0]!.projectConfiguration.revision).not.toBe(boot.projects[0]!.projectConfiguration.revision);
+      expect(rebound.projects[1]!.projectConfiguration.frameworkProfile).toBe('installed');
+      expect(rebound.projects[1]!.projectConfiguration.revision).toBe(boot.projects[1]!.projectConfiguration.revision);
+      world = current.sourceWorld;
+      boot = rebound;
+    }
+  });
+
   test('rebinds rejected configuration as applied when host exclusions keep topology unchanged', async () => {
     const workspaceRoot = await createWorkspace();
     await writeWorkspaceFile(workspaceRoot, 'src/main.ts', 'export const main = true;\n');
@@ -295,7 +327,7 @@ describe('semantic source-world currentness', () => {
     const configurationFile = await writeWorkspaceFile(
       workspaceRoot,
       'aurelia.project.json',
-      '{"version":2,"authoredSources":{"excludedRoots":["golden"]}}',
+      '{"version":3,"authoredSources":{"excludedRoots":["golden"]}}',
     );
     const authority = new SemanticRuntimeProjectInputAuthority();
     const baseline = resolveSemanticSourceWorld({

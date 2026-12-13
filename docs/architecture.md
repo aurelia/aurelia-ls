@@ -77,9 +77,10 @@ requires the first MCP call to receive the same root hints and exclusions. The
 client must then carry the returned normalized hints and exclusions on related
 workspace/app calls. Live unsaved buffers need a future explicit handoff.
 
-Within the selected roots, semantic-runtime reads exact-root Project
-Configuration V1 as project semantic input. `aurelia.project.json` defines
-durable source exclusions and finding presentation. Semantic-runtime's schema
+Within the selected roots, semantic-runtime reads the exact-root
+`aurelia.project.json` as project semantic input. Both supported versions define
+durable source exclusions and finding presentation. Version 2 also supports an
+explicit framework profile for development builds. Semantic-runtime's schema
 and parser own its meaning. VS Code's separate schema provides editing
 assistance only.
 
@@ -313,7 +314,7 @@ Changelogs record release history.
 ## Related documentation
 
 - [Getting Started](./getting-started.md)
-- [Project Configuration V1](./project-configuration.md)
+- [Project Configuration](./project-configuration.md)
 - [VS Code extension reference](../packages/vscode/README.md)
 - [MCP package and protocol reference](../packages/mcp/README.md)
 - [Semantic-runtime source map](../packages/semantic-runtime/src/README.md)

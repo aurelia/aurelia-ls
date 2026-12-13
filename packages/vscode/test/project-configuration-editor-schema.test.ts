@@ -75,11 +75,13 @@ describe("Aurelia project editor schema", () => {
       .not.toThrow();
   });
 
-  test("suggests the V1 root, nested, and known finding vocabulary", async () => {
+  test("suggests supported versions, V2 profiles, nested exclusions and known findings", async () => {
     await expect(completionLabels("{|}"))
-      .resolves.toEqual(expect.arrayContaining(["version", "authoredSources", "findings"]));
+      .resolves.toEqual(expect.arrayContaining(["version", "frameworkProfile", "authoredSources", "findings"]));
     await expect(completionLabels('{"version": |}'))
-      .resolves.toContain("1");
+      .resolves.toEqual(expect.arrayContaining(["1", "2"]));
+    await expect(completionLabels('{"version":2,"frameworkProfile": |}'))
+      .resolves.toEqual(expect.arrayContaining(["installed", "master-af62886741", "redesign-2595"]));
     await expect(completionLabels('{"authoredSources": {|}}'))
       .resolves.toContain("excludedRoots");
     await expect(completionLabels('{"findings": {|}}'))
@@ -97,7 +99,9 @@ describe("Aurelia project editor schema", () => {
   test.each([
     ["missing version", "{}"],
     ["non-object root", "42"],
-    ["unsupported version", '{"version":2}'],
+    ["unsupported version", '{"version":3}'],
+    ["unknown framework profile", '{"version":2,"frameworkProfile":"master"}'],
+    ["framework profile in V1", '{"version":1,"frameworkProfile":"installed"}'],
     ["wrong version shape", '{"version":"1"}'],
     ["unknown root field", '{"version":1,"unknown":true}'],
     ["unknown authored-sources field", '{"version":1,"authoredSources":{"unknown":true}}'],

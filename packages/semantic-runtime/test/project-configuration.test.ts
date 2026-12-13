@@ -36,6 +36,7 @@ describe('native project configuration', () => {
 
     const project = runtime.workspace.projects[0]!;
     expect(project.projectConfiguration.exists).toBe(false);
+    expect(project.projectConfiguration.frameworkProfile).toBe('installed');
     expect(project.projectConfiguration.acceptedVersion).toBeNull();
     expect(project.projectConfiguration.applicationState)
       .toBe(SemanticProjectConfigurationApplicationState.Absent);
@@ -88,6 +89,7 @@ describe('native project configuration', () => {
       const configuration = runtime.workspace.projects[0]!.projectConfiguration;
 
       expect(configuration.acceptedVersion).toBe(version);
+      expect(configuration.frameworkProfile).toBe('installed');
       expect(configuration.applicationState).toBe(SemanticProjectConfigurationApplicationState.Applied);
       expect(policy.rules).toEqual([]);
       expect(resolveSemanticProjectFindingRulePolicy(
@@ -101,6 +103,74 @@ describe('native project configuration', () => {
       });
     },
   );
+
+  test.each(AURELIA_PROJECT_CONFIGURATION_CATALOG.frameworkProfile.values)(
+    'retains V2 framework profile %s independently of a malformed finding',
+    async (frameworkProfile) => {
+      const workspaceRoot = await createProjectWorkspace();
+      await writeWorkspaceFile(workspaceRoot, 'aurelia.project.json', JSON.stringify({
+        version: 2,
+        frameworkProfile,
+        findings: { 'aurelia.analysis.dynamic-registration-spread': 'fatal' },
+      }));
+      const runtime = await createSemanticRuntime({ workspaceRoot, projects: [{ rootDir: workspaceRoot }] });
+      expect(runtime.workspace.projects[0]!.projectConfiguration).toMatchObject({
+        acceptedVersion: 2,
+        applicationState: 'partial',
+        frameworkProfile,
+      });
+      expect(runtime.projectConfigurationDiagnostics().value.rows).toMatchObject([{
+        diagnosticKind: 'aurelia-project-config-invalid-finding-rule-disposition',
+      }]);
+    },
+  );
+
+  test.each(['"master"', '"2.0.0-rc.2"', 'null', '{"preview":true}'])(
+    'ignores V2 profile %s with an exact error without losing authored-source and finding settings',
+    async (invalid) => {
+      const workspaceRoot = await createProjectWorkspace();
+      const config = `{
+        "version": 2,
+        "frameworkProfile": ${invalid},
+        "authoredSources": { "excludedRoots": ["golden"] },
+        "findings": { "aurelia.analysis.dynamic-registration-spread": "warning" },
+      }`;
+      await writeWorkspaceFile(workspaceRoot, 'aurelia.project.json', config);
+      const runtime = await createSemanticRuntime({ workspaceRoot, projects: [{ rootDir: workspaceRoot }] });
+      const diagnostics = runtime.projectConfigurationDiagnostics().value.rows;
+      expect(diagnostics).toMatchObject([{
+        diagnosticKind: 'aurelia-project-config-invalid-framework-profile',
+        severity: 'error',
+      }]);
+      const { start, end } = diagnostics[0]!.source;
+      expect(config.slice(start, end)).toBe(invalid);
+      expect(runtime.workspace.projects[0]!.projectConfiguration).toMatchObject({
+        acceptedVersion: 2,
+        applicationState: 'partial',
+        frameworkProfile: 'installed',
+        excludedSourceRootDirs: [path.resolve(workspaceRoot, 'golden')],
+        effectiveFindingPolicies: [{ disposition: 'warning' }],
+      });
+    },
+  );
+
+  test.each([
+    [1, '"frameworkProfile":"master-af62886741"', 'aurelia-project-config-unknown-property'],
+    [2, '"frameworkProfile":"master-af62886741","frameworkProfile":"installed"', 'aurelia-project-config-duplicate-property'],
+    [2, '"frameworkProfile":"master-af62886741","unexpected":true', 'aurelia-project-config-unknown-property'],
+  ] as const)('does not activate a preview after V%s root rejection (%s)', async (version, fields, diagnosticKind) => {
+    const workspaceRoot = await createProjectWorkspace();
+    const config = `{"version":${version},${fields},"authoredSources":{"excludedRoots":["golden"]}}`;
+    await writeWorkspaceFile(workspaceRoot, 'aurelia.project.json', config);
+    const runtime = await createSemanticRuntime({ workspaceRoot, projects: [{ rootDir: workspaceRoot }] });
+    expect(runtime.workspace.projects[0]!.projectConfiguration).toMatchObject({
+      acceptedVersion: version,
+      applicationState: 'rejected',
+      frameworkProfile: 'installed',
+      excludedSourceRootDirs: [],
+      diagnostics: [{ diagnosticKind }],
+    });
+  });
 
   test.each(SEMANTIC_PROJECT_FINDING_DISPOSITIONS)(
     'accepts the V1 dynamic-registration-spread disposition %s with an exact immutable config trace',
@@ -343,11 +413,18 @@ describe('native project configuration', () => {
       await readFile(new URL('../schema/aurelia.project.schema.json', import.meta.url), 'utf8'),
     ) as AureliaProjectConfigurationSchema;
 
-    expect(AURELIA_PROJECT_CONFIGURATION_VERSION).toBe(1);
-    expect(AURELIA_PROJECT_CONFIGURATION_SUPPORTED_VERSIONS).toEqual([1]);
+    expect(AURELIA_PROJECT_CONFIGURATION_VERSION).toBe(2);
+    expect(AURELIA_PROJECT_CONFIGURATION_SUPPORTED_VERSIONS).toEqual([1, 2]);
     expect(schema.required).toEqual(['version']);
     expect(schema.additionalProperties).toBe(false);
-    expect(schema.properties.version.const).toBe(AURELIA_PROJECT_CONFIGURATION_CATALOG.version);
+    expect(schema.properties.version.enum).toEqual(AURELIA_PROJECT_CONFIGURATION_CATALOG.supportedVersions);
+    expect(schema.properties.version.default).toBe(AURELIA_PROJECT_CONFIGURATION_CATALOG.version);
+    expect(schema.dependentSchemas.frameworkProfile.properties.version.const).toBe(2);
+    expect(schema.properties.frameworkProfile).toMatchObject({
+      type: 'string',
+      enum: AURELIA_PROJECT_CONFIGURATION_CATALOG.frameworkProfile.values,
+      default: AURELIA_PROJECT_CONFIGURATION_CATALOG.frameworkProfile.default,
+    });
     expect(Object.keys(schema.properties)).toEqual([...AURELIA_PROJECT_CONFIGURATION_CATALOG.fields.root]);
     expect(Object.keys(schema.properties.authoredSources.properties))
       .toEqual([...AURELIA_PROJECT_CONFIGURATION_CATALOG.fields.authoredSources]);
@@ -590,7 +667,7 @@ describe('native project configuration', () => {
     const configFile = await writeWorkspaceFile(
       workspaceRoot,
       'aurelia.project.json',
-      '{"version":2,"authoredSources":{"excludedRoots":["golden"]}}',
+      '{"version":3,"authoredSources":{"excludedRoots":["golden"]}}',
     );
 
     let runtime = await createSemanticRuntime({
@@ -820,9 +897,13 @@ describe('native project configuration', () => {
 interface AureliaProjectConfigurationSchema {
   readonly additionalProperties: boolean;
   readonly required: readonly string[];
+  readonly dependentSchemas: {
+    readonly frameworkProfile: { readonly properties: { readonly version: { readonly const: number } } };
+  };
   readonly properties: {
     readonly $schema: { readonly type: string };
-    readonly version: { readonly const: number };
+    readonly version: { readonly enum: readonly number[]; readonly default: number };
+    readonly frameworkProfile: { readonly type: string; readonly enum: readonly string[]; readonly default: string };
     readonly authoredSources: {
       readonly additionalProperties: boolean;
       readonly properties: Readonly<Record<string, unknown>>;

@@ -282,10 +282,12 @@ describe("VS Code product contract", () => {
       Object.keys(strictRootProperties).filter((name) => name !== "$schema").sort(),
     );
 
-    const strictVersion = objectRecord(strictRootProperties.version, "$strict.properties.version");
-    const editorVersion = objectRecord(editorRootProperties.version, "$editor.properties.version");
-    expect(editorVersion.default).toEqual(strictVersion.const);
-    expect(editorVersion.examples).toEqual([strictVersion.const]);
+    for (const field of ["version", "frameworkProfile"]) {
+      const strictChoice = objectRecord(strictRootProperties[field], `$strict.properties.${field}`);
+      const editorChoice = objectRecord(editorRootProperties[field], `$editor.properties.${field}`);
+      expect(editorChoice.default).toEqual(strictChoice.default);
+      expect(editorChoice.examples).toEqual(strictChoice.enum);
+    }
 
     const strictAuthoredSources = objectRecord(
       strictRootProperties.authoredSources,

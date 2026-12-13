@@ -8,13 +8,25 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["version"],
+  "dependentSchemas": {
+    "frameworkProfile": {
+      "properties": { "version": { "const": 2 } }
+    }
+  },
   "properties": {
     "$schema": {
       "type": "string"
     },
     "version": {
-      "const": 1,
-      "description": "Required configuration format version."
+      "enum": [1, 2],
+      "default": 2,
+      "description": "Required configuration format version. Version 2 adds frameworkProfile; version 1 remains supported without it."
+    },
+    "frameworkProfile": {
+      "type": "string",
+      "enum": ["installed", "master-af62886741", "redesign-2595"],
+      "default": "installed",
+      "description": "Version 2 only. Analyze installed package versions (default), a pinned master build, or the separate #2595 router proposal. This does not change installed packages or build settings."
     },
     "authoredSources": {
       "type": "object",

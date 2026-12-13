@@ -64,10 +64,11 @@ export function generateProjectConfigurationEditorSchema(strictSchema) {
   const rootProperties = requiredObject(strict.properties, "$strict.properties");
   assertExactKeys(
     rootProperties,
-    ["$schema", "version", "authoredSources", "findings"],
+    ["$schema", "version", "frameworkProfile", "authoredSources", "findings"],
     "$strict.properties",
   );
   const version = requiredObject(rootProperties.version, "$strict.properties.version");
+  const frameworkProfile = requiredObject(rootProperties.frameworkProfile, "$strict.properties.frameworkProfile");
   const authoredSources = requiredObject(
     rootProperties.authoredSources,
     "$strict.properties.authoredSources",
@@ -102,11 +103,6 @@ export function generateProjectConfigurationEditorSchema(strictSchema) {
     value,
     `$strict.$defs.findingDisposition.enum[${index}]`,
   ));
-  const versionExample = version.const;
-  if (versionExample == null) {
-    throw new Error("Expected $strict.properties.version.const.");
-  }
-
   const findingDispositionDescription = optionalDescription(disposition);
   const knownFindingProperties = Object.fromEntries(
     Object.entries(findingProperties)
@@ -142,11 +138,8 @@ export function generateProjectConfigurationEditorSchema(strictSchema) {
     allowComments: strict.allowComments === true,
     allowTrailingCommas: strict.allowTrailingCommas === true,
     properties: {
-      version: {
-        ...(optionalDescription(version) == null ? {} : { description: optionalDescription(version) }),
-        default: versionExample,
-        examples: [versionExample],
-      },
+      version: choiceHints(version, "$strict.properties.version"),
+      frameworkProfile: choiceHints(frameworkProfile, "$strict.properties.frameworkProfile"),
       authoredSources: {
         description: optionalDescription(authoredSources) ?? "Authored-source membership settings.",
         properties: {
@@ -170,6 +163,18 @@ export function generateProjectConfigurationEditorSchema(strictSchema) {
         },
       },
     },
+  };
+}
+
+function choiceHints(schema, path) {
+  const examples = requiredArray(schema.enum, `${path}.enum`);
+  if (!examples.includes(schema.default)) {
+    throw new Error(`Expected ${path}.default to be one of its choices.`);
+  }
+  return {
+    ...(optionalDescription(schema) == null ? {} : { description: optionalDescription(schema) }),
+    default: schema.default,
+    examples,
   };
 }
 
