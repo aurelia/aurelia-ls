@@ -1590,6 +1590,10 @@ function createTypeSystemCompilerHost(
   // A fresh resolver is scoped to the fresh input receipt. Never let Program reuse retain an edge from an older
   // receipt: a linked package may have been retargeted even when the containing source text is unchanged.
   compilerHost.hasInvalidatedResolutions = () => true;
+  // TypeScript 5.9 and 6 consult a separate host hook for @typescript/lib-* replacements.
+  // It is not in CompilerHost's public declarations. Recheck both hits and misses under
+  // this receipt; a reused Program otherwise inherits old library paths without probing.
+  Object.assign(compilerHost, { hasInvalidatedLibResolutions: () => true });
   compilerHost.getSourceFile = (
     fileName,
     languageVersionOrOptions,
