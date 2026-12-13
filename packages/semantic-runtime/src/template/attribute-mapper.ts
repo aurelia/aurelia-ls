@@ -220,9 +220,9 @@ export function mapAttribute(
 
 export { camelCase as camelCaseAttributeName };
 
-/** RC2 `<let>` target normalization preserves underscores as authored. */
-export function normalizeLetBindingTarget(target: string): string {
-  return target.includes('_')
+/** TemplateCompiler._compileLet used kernel camelCase until #2446, including for literal attributes. */
+export function normalizeLetBindingTarget(target: string, preserveUnderscores = true): string {
+  return preserveUnderscores && target.includes('_')
     ? target.replace(/-+([A-Za-z0-9])/g, (_match, char: string) => char.toUpperCase())
     : camelCase(target);
 }

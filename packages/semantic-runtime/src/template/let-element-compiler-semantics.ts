@@ -1,3 +1,4 @@
+import { frameworkRuleEnabled, type SemanticFrameworkRule } from '../framework/versions.js';
 import { normalizeLetBindingTarget } from './attribute-mapper.js';
 
 export const enum TemplateCompilerLetAttributeKind {
@@ -35,6 +36,7 @@ export function decideTemplateCompilerLetAttribute(
   rawValue: string,
   parsedTarget: string,
   command: string | null,
+  rules?: readonly SemanticFrameworkRule[],
 ): TemplateCompilerLetAttributeDecision {
   if (rawName === 'to-binding-context') {
     return new TemplateCompilerLetAttributeDecision(
@@ -60,7 +62,7 @@ export function decideTemplateCompilerLetAttribute(
       : TemplateCompilerLetAttributeKind.InterpolationOrLiteral,
     rawName,
     rawValue,
-    normalizeLetBindingTarget(parsedTarget),
+    normalizeLetBindingTarget(parsedTarget, frameworkRuleEnabled(rules, 'let-underscores', true)),
     command,
   );
 }

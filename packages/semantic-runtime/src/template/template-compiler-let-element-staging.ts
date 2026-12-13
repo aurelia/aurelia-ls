@@ -221,6 +221,7 @@ export function stageTemplateCompilerLetElement(
       reached.scalar.currentValue,
       syntax.target,
       syntax.command,
+      request.compilerReads.world.frameworkRules,
     );
     if (decision.decisionKind === TemplateCompilerLetAttributeKind.InvalidCommand) {
       return stagingFailure(
