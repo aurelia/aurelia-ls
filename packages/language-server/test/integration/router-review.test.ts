@@ -243,6 +243,33 @@ test("the corrected proposal is hover-only until an active project profile chang
     expect(await hover()).not.toContain("a46dfd2565");
     configuration["aurelia.routerComparison"] = "off";
     expect(await hover()).not.toContain("#2595");
+
+    // Applying a completion must not erase the author's slot, prefix, params, query, fragment or viewport.
+    changeDocument(connection, script, declarations, 5);
+    const cases = [
+      ["rep?ref=123#frag", "rep", "reports?ref=123#frag"],
+      ["rep@default", "rep", "reports@default"],
+      ["./rep?ref=1", "rep", "./reports?ref=1"],
+      ["route: reports; params.bind: {}", "reports", "route: reports; params.bind: {}"],
+    ] as const;
+    const prefix = '<!-- 🌿 --><a load="';
+    const markup = cases.map(([value]) => prefix + value + '">Link</a>').concat("<au-viewport></au-viewport>").join("\r\n");
+    changeDocument(connection, html, markup, 3);
+    for (const [line, [value, token, expected]] of cases.entries()) {
+      const start = value.indexOf(token);
+      const at = async (offset: number) => (await connection.sendRequest<CompletionList>("textDocument/completion", {
+        textDocument: { uri: html }, position: { line, character: prefix.length + offset },
+      })).items.filter(item => item.data?.semanticRuntime?.candidateKind === "router-route");
+      const edit = (await at(start + 3)).find(row => row.label === "reports")?.textEdit;
+      if (!edit || !("range" in edit)) throw new Error(`Missing route edit for ${value}`);
+      expect(edit.range).toEqual({
+        start: { line, character: prefix.length + start },
+        end: { line, character: prefix.length + start + token.length },
+      });
+      expect(value.slice(0, edit.range.start.character - prefix.length) + edit.newText
+        + value.slice(edit.range.end.character - prefix.length)).toBe(expected);
+      expect(await at(value.length - 1)).toEqual([]);
+    }
   } finally {
     dispose();
     child.kill("SIGKILL");

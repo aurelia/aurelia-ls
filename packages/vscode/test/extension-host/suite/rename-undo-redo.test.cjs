@@ -305,6 +305,51 @@ suite("extension-host IDE reliability", () => {
     await waitForDiagnosticsClean(affected, "after HTML rename following TS-origin undo");
   });
 
+  test("native providers never substitute TS-only or tag-only edits after an Aurelia refusal", async () => {
+    await vscode.extensions.getExtension("vscode.typescript-language-features").activate();
+    await openTrackedDocuments();
+    for (const [file, fragment, token, conflict] of [
+      ["src/components/product-card.ts", "labelText =", "labelText", "item"],
+      ["src/my-app.html", "<product-card", "product-card", "ProductCard"],
+    ]) {
+      const doc = await showDocument(file);
+      const position = positionForNeedle(doc, fragment, token);
+      const edit = await vscode.commands.executeCommand("vscode.executeDocumentRenameProvider", doc.uri, position, conflict);
+      assert(edit instanceof vscode.WorkspaceEdit, "A refusal must consume provider dispatch.");
+      assert.deepStrictEqual(edit.entries(), [], "A later provider offered a partial edit.");
+    }
+    await waitForDocumentsEqual(trackedFiles, baseline, "after refusing unsafe native fallback");
+    assertDirty(trackedFiles, false, "after refusing unsafe native fallback");
+  });
+
+  test("native rename keeps the internal property and explicit public alias independent through undo", async () => {
+    const script = "src/components/product-card.ts";
+    const template = "src/components/product-card.html";
+    const caller = "src/my-app.html";
+    await openTrackedDocuments();
+    const origin = await showDocument(script);
+    const internal = await renameThroughProvider(origin, "labelText =", "labelText", "internalLabel");
+    assert.deepStrictEqual(internal.entries().map(([uri]) => relativeWorkspacePath(uri)).sort(), [template, script]);
+    await assertDocumentsContain("internal rename", {
+      [caller]: ['display-label.bind="item.name"'],
+      [template]: ["${internalLabel}"],
+      [script]: ["attribute: 'display-label' }) internalLabel ="],
+    });
+    await runEditorCommand("undo", origin);
+    await waitForDocumentsEqual(trackedFiles, baseline, "after internal rename undo");
+    const use = await showDocument(caller);
+    const external = await renameThroughProvider(use, 'display-label.bind="item.name"', "display-label", "product-label");
+    assert.deepStrictEqual(external.entries().map(([uri]) => relativeWorkspacePath(uri)).sort(), [script, caller]);
+    await assertDocumentsContain("public rename", {
+      [caller]: ['product-label.bind="item.name"', 'display-hint="display-label.bind: preview.name'],
+      [template]: ["${labelText}"],
+      [script]: ["attribute: 'product-label' }) labelText ="],
+    });
+    await runEditorCommand("undo", use);
+    await waitForDocumentsEqual(trackedFiles, baseline, "after public rename undo");
+    await waitForDirtyState(trackedFiles, false, "after both undo operations");
+  });
+
   test("saved multi-file rename can roll back, save cleanly, and rename again", async () => {
     await openTrackedDocuments();
     const origin = await showDocument("src/my-app.html");
