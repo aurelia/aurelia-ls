@@ -25,6 +25,27 @@ function digest(value: string): string {
   return createHash('sha256').update(value).digest('base64url');
 }
 
+/** Pin selectors before any reentrant host access. Only the cancellation signal is deliberately live. */
+export function captureMigrationRequest(input: SemanticRouterMigrationRequest): SemanticRouterMigrationRequest {
+  const { projectKey, target, status, kind, owner, rowId, siteId, source, page, pagePolicy, inquiryProfile, signal } = input;
+  for (const selector of [owner, rowId, siteId]) {
+    if (selector != null && (typeof selector !== 'string' || selector.length === 0)) {
+      throw new TypeError('Router migration owner, rowId and siteId must be nonempty strings when supplied.');
+    }
+  }
+  for (const value of [source, page, pagePolicy]) {
+    if (value != null && (typeof value !== 'object' || Array.isArray(value))) {
+      throw new TypeError('Router migration source, page and pagePolicy must be objects when supplied.');
+    }
+  }
+  return {
+    projectKey, target, status, kind, owner, rowId, siteId, inquiryProfile, signal,
+    source: source == null ? undefined : { filePath: source.filePath, offset: source.offset },
+    page: page == null ? undefined : { size: page.size, cursor: page.cursor },
+    pagePolicy: pagePolicy == null ? undefined : { maxSize: pagePolicy.maxSize, maxRowsJsonBytes: pagePolicy.maxRowsJsonBytes },
+  };
+}
+
 /** Continuations belong to one review, not to the page size, client or transport budget. */
 export function migrationSelectorKey(request: SemanticRouterMigrationRequest, workspaceKey: string): string {
   const { projectKey, target, kind, status, owner, source, rowId, siteId } = request;

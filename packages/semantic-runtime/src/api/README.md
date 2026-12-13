@@ -347,6 +347,30 @@ The comparator matches known semantic values at the same authored rule and range
 observations and unresolved rules remain visible in their selections. Host code must not infer lost registrations
 or unchanged behavior from a missing proof. Never apply the comparison as automatic edits.
 
+`runtime.routerMigration({ projectKey, target, page })` is a read-only review of the selected project, not
+just open files or ordinary Problems. Choose an explicit pin from `SEMANTIC_ROUTER_MIGRATION_TARGETS`.
+The router owner compares the active and proposed navigation rules on the **same** admitted bindings, route
+contexts, registered packages and program. This is not a second typecheck, application execution, or a claim
+that a destination will activate. A miss uses a disposable, aggregate binding-observation world even if a
+matching live app exists: unrelated diagnostics can expand its checker read set, which must not change row IDs.
+The inventory includes authoring templates so missing placement can be reported rather than silently ignored.
+
+- `totals` counts all placements, `selected` counts after filters, and `pageCounts` counts the returned page.
+  `sites` and `sitesByStatus` count authored operations, not placements. A site can have more than one outcome;
+  do not sum overlapping site counts. Coverage and `manualChecks` refer to the full inventory even on page zero.
+- Filter by kind, status, exact owner, absolute source (optional UTF-16 offset), site ID or row ID. IDs and
+  cursors are bound to project, target pin and validated evidence. For an individual placement pass `rowId:
+  row.id`; for all placements of the same operation use `siteId: row.siteId`. Start that lookup without a cursor.
+  Pages may change size, but a different filter requires a fresh cursor. Invalid selections or cursors yield no
+  navigation advice. Refresh the original scope before navigating and check the returned revision.
+- The runtime caps a page at 200 rows and targets 256 KiB of row JSON; a smaller `pagePolicy` takes precedence.
+  Size zero requests totals only. Follow `page.nextCursor` with positive size; the first row can exceed a byte
+  target so traversal can progress. Individual evidence limits are reported in `row.omissions`. Never treat
+  abbreviated text as a selector, address, or exact replacement.
+- Session profiles can share two detached scans (up to 4 MiB of serialized entries each) by exact input proof.
+  This is independent of page-claim retention. Eviction or an oversized result causes recomputation, not data
+  loss. Clearing the session or retiring the workspace releases these proofs. No private app survives a scan.
+
 `runtime.analysisCacheOverview(...)` is the session-retention x-ray for long-lived adapters such as MCP. It reports
 runtime-level static and routed-app query claims, cached app epochs, their construction inquiry profile/top phases,
 per-consumer query-claim graph telemetry, current process memory, and

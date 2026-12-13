@@ -58,7 +58,7 @@ import {
 import { routerFrameworkObservations } from './router-comparison.js';
 import { collectRouterMigrationRows } from '../router/migration.js';
 import type { SemanticRouterMigrationRequest, SemanticRouterMigrationResult } from './router-migration.js';
-import { migrationSelectorKey, RouterMigrationCache, RouterMigrationInventory } from './router-migration-inventory.js';
+import { captureMigrationRequest, migrationSelectorKey, RouterMigrationCache, RouterMigrationInventory } from './router-migration-inventory.js';
 import {
   normalizeResourceConventionTransformAdmissions,
   resourceConventionToolingEvaluationProfile,
@@ -940,7 +940,8 @@ export class SemanticRuntime {
   }
 
   /** One active project, assessed under the pinned router rules. A review never changes ordinary diagnostics. */
-  routerMigration(request: SemanticRouterMigrationRequest): SemanticRuntimeAnswer<SemanticRouterMigrationResult> {
+  routerMigration(input: SemanticRouterMigrationRequest): SemanticRuntimeAnswer<SemanticRouterMigrationResult> {
+    const request = captureMigrationRequest(input);
     const { projectKey, signal, page, pagePolicy } = request;
     signal?.throwIfAborted();
     const selector = migrationSelectorKey(request, this.workspace.semanticWorkspaceKey);

@@ -4,13 +4,13 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { SemanticRuntimeAnalysisReceipt, semanticRuntimeAnalysisReceiptFor as receipt } from '../src/api/analysis-receipt.js';
 import { ManagedSemanticWorkspaceSession } from '../src/api/managed-workspace-session.js';
 import { createSemanticRuntime, SemanticRuntime } from '../src/api/runtime.js';
-import type { SemanticRouterMigrationRow } from '../src/api/router-migration.js';
+import type { SemanticRouterMigrationRequest, SemanticRouterMigrationRow } from '../src/api/router-migration.js';
 import { LATEST_ROUTER_MIGRATION_TARGET } from '../src/framework/versions.js';
 import { SemanticRuntimeAnalysisCurrentnessError } from '../src/kernel/analysis-currentness.js';
 import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
 import * as migration from '../src/router/migration.js';
 import { MutableProjectSourceOverlay } from './support/incremental-conformance.js';
-import { routerReviewApp } from './support/router-review-app.js';
+import { declarations, links, routerReviewApp } from './support/router-review-app.js';
 
 const request = { projectKey: 'one', target: 'redesign-2595', inquiryProfile: 'mcp-orientation' } as const;
 const exact = {
@@ -19,6 +19,51 @@ const exact = {
 } as const;
 
 afterEach(() => { vi.restoreAllMocks(); });
+
+test('real repeated links replay across stores and lose authority after an untouched declaration changes', async () => {
+  const { root, save, dispose } = routerReviewApp();
+  const file = path.join(root, 'app.html');
+  const script = path.join(root, 'app.ts');
+  const markup = '<!-- 🧭 -->\r\n<a load="reports">another</a>\r\n' + links;
+  save('app.html', markup);
+  const overlay = new MutableProjectSourceOverlay();
+  const options = {
+    workspaceRoot: root, projects: [{ rootDir: root, projectKey: request.projectKey }],
+    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(overlay)),
+  };
+  const first = await createSemanticRuntime({ ...options, storeKey: 'first' });
+  const second = await createSemanticRuntime({
+    ...options, storeKey: 'second',
+    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(overlay)),
+  });
+  try {
+    const one = first.routerMigration({ ...request, page: { size: 1 } });
+    const entry = one.value.rows[0]!;
+    expect(entry.status).toBe('changed');
+    expect(markup.slice(entry.source.start, entry.source.end)).toBe('load="reports"');
+    expect(entry.before?.destination?.component).toBe('Archive');
+    expect(entry.after?.destination?.component).toBe('Report');
+    const page = { cursor: one.page!.nextCursor!, size: 1 };
+    const two = second.routerMigration({ ...request, page });
+    expect(two.result).toBe('answered');
+    expect(two.value.revision).toBe(one.value.revision);
+    const next = two.value.rows[0]!;
+    expect(next.text).toBe(entry.text);
+    expect(next.siteId).not.toBe(entry.siteId);
+    const point = second.routerMigration({ ...request, source: { filePath: file, offset: entry.source.start + 1 } });
+    expect(point.value.rows).toEqual([entry]);
+
+    // Neither the selected text nor any navigation outcome changes.
+    overlay.write(script, declarations + '\nexport const unrelated = 1;\n');
+    expect(receipt(one)?.isCurrent()).toBe(false);
+    expect(second.routerMigration({ ...request, page }).page?.cursorProblem?.kind).toBe('stale');
+    expect(second.routerMigration({ ...request, rowId: entry.id })).toMatchObject({
+      result: 'invalid', value: { selectionProblem: 'row-not-found', rows: [], manualChecks: [] },
+    });
+    overlay.write(script, declarations);
+    expect(second.routerMigration({ ...request, siteId: entry.siteId }).value.rows).toEqual([entry]);
+  } finally { first.retireWorkspaceIncarnation(); second.retireWorkspaceIncarnation(); dispose(); }
+}, 90_000);
 
 /** Hold visible rows constant to distinguish read invalidation from comparing two different serialized arrays. */
 function controlled() {
@@ -74,12 +119,39 @@ test('diagnostics and unrelated lazy resolutions cannot change the router revisi
     for (const size of [NaN, Infinity, -1]) {
       expect(() => runtime.routerMigration({ ...request, page: { size } })).toThrow(RangeError);
     }
+    for (const invalid of [{ page: [] }, { rowId: NaN }, { siteId: Infinity }, { owner: NaN }]) {
+      expect(() => runtime.routerMigration({ ...request, ...invalid } as SemanticRouterMigrationRequest)).toThrow(TypeError);
+    }
     runtime.sessionAnalysisCacheClear();
     expect(receipt(first)?.isCurrent()).toBe(false);
     const again = runtime.routerMigration({ ...request, rowId: id });
     expect(again.result).toBe('answered');
     expect(collect).toHaveBeenCalledTimes(3);
     expect(runtime.sessionAnalysisCacheOverview().value.cachedAppCount).toBe(0);
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 90_000);
+
+test('a mutable caller cannot publish one selector or target under another retained key', async () => {
+  const { options, collect, file, dispose } = controlled();
+  const runtime = await createSemanticRuntime(options);
+  const mutable = {
+    ...request, target: request.target as SemanticRouterMigrationRequest['target'],
+    source: { filePath: file, offset: 1 }, page: { size: 1 }, pagePolicy: { maxSize: 1 },
+  };
+  const original = structuredClone(mutable);
+  const collector = collect.getMockImplementation()!;
+  collect.mockImplementationOnce((...args) => {
+    mutable.target = LATEST_ROUTER_MIGRATION_TARGET;
+    mutable.source.offset = 63;
+    mutable.page.size = 0;
+    mutable.pagePolicy.maxSize = 10;
+    return collector(...args);
+  });
+  try {
+    const response = runtime.routerMigration(mutable);
+    expect(response.value).toMatchObject({ target: original.target, rows: [{ source: { start: 1 } }] });
+    expect(runtime.routerMigration(original).value).toEqual(response.value);
+    expect(collect).toHaveBeenCalledTimes(1);
   } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
 }, 90_000);
 

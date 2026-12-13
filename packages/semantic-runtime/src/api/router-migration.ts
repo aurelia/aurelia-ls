@@ -2,8 +2,8 @@ import type { SemanticFrameworkProfile, SemanticFrameworkTarget, SemanticRouterM
 import type { SemanticRuntimeInquiryProfile } from '../telemetry/inquiry-profile.js';
 import type { SemanticRuntimePageInput, SemanticRuntimePagePolicy } from './contracts.js';
 
-export const SEMANTIC_ROUTER_MIGRATION_STATUSES = ['changed', 'unchanged', 'unknown', 'not-ours', 'gap'] as const;
-export const SEMANTIC_ROUTER_MIGRATION_KINDS = ['template', 'imperative', 'guard'] as const;
+export const SEMANTIC_ROUTER_MIGRATION_STATUSES = Object.freeze(['changed', 'unchanged', 'unknown', 'not-ours', 'gap'] as const);
+export const SEMANTIC_ROUTER_MIGRATION_KINDS = Object.freeze(['template', 'imperative', 'guard'] as const);
 export type SemanticRouterMigrationStatus = typeof SEMANTIC_ROUTER_MIGRATION_STATUSES[number];
 export type SemanticRouterMigrationKind = typeof SEMANTIC_ROUTER_MIGRATION_KINDS[number];
 
