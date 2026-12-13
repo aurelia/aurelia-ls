@@ -327,6 +327,26 @@ name their exact source file and, when relevant, the host hint that reopened dis
 Consumers should keep this project-topology provenance separate from `shapeKind`, `analysisKind`, and native
 configuration diagnostics: admission cause is not evidence that a project is an Aurelia app or that its configuration
 is valid.
+
+`runtime.frameworkReport({ projectKey, compareTo? })` is a project review, not an app query or an editor diagnostic
+pass. Read `active.packages` for importer-specific installation evidence, `active.profile` for the configured
+interpretation, and `proposed` for the optional comparison. Use the shared profile catalog, including `installed`
+when comparing back from a configured development profile. The comparison never changes the editor's active
+selection. A pinned development profile is not proof of installation or build compatibility.
+
+The report reuses an exact live app when possible. A different depth or proposed profile runs in a disposable
+store against the same captured project inputs; it does not commit over the live project's generation. Both
+portable read closures and the checker’s exact probes feed one answer receipt. In managed operations call the
+facade inside the operation, and use its source-text reader to map the returned half-open UTF-16 offsets. Bind
+paging and navigation to the project, comparison selector and evidence as well as the receipt: two interpretations
+can share an input revision. A project input change may conservatively invalidate a generation, but an active
+answer and a comparison must each prove their own exact dependencies.
+
+The comparator matches known semantic values at the same authored rule and range, preserving multiplicity.
+`unchanged` is positive evidence from both sides; a missing change is not a compatibility guarantee. Unknown
+observations and unresolved rules remain visible in their selections. Host code must not infer lost registrations
+or unchanged behavior from a missing proof. Never apply the comparison as automatic edits.
+
 `runtime.analysisCacheOverview(...)` is the session-retention x-ray for long-lived adapters such as MCP. It reports
 runtime-level static and routed-app query claims, cached app epochs, their construction inquiry profile/top phases,
 per-consumer query-claim graph telemetry, current process memory, and

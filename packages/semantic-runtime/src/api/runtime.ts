@@ -947,6 +947,7 @@ export class SemanticRuntime {
       // Import only the portable reads while this world still owns its committed generation. A foreign
       // answer lease or generation handle would stop working as soon as the comparison is retired.
       receipt.observeCommittedGeneration(app.runtime.computationLifecycle, app.analysisGenerationReference);
+      receipt.observeProjectInputReads(appAnswerInputs(app.project, emission));
       return { ...framework, observations: [...framework.observations, ...observations] };
     };
     if (plan.frameworkProfile == null) {
@@ -4722,13 +4723,7 @@ export class SemanticApp {
       this.answerLocalKernelOwner,
     );
     let observedReceipt: SemanticRuntimeAnalysisReceipt | null = null;
-    const additionalReads = (): readonly SemanticRuntimeProjectInputRead[] => [
-      ...this.project.readRegisteredInputs().filter(
-        (read): read is SemanticRuntimeProjectInputRead =>
-          read instanceof SemanticRuntimeProjectInputRead,
-      ),
-      ...this.committedEmission.typeSystem.readRegisteredInputs(),
-    ];
+    const additionalReads = () => appAnswerInputs(this.project, this.committedEmission);
     try {
       answerTransaction.enlistProvisionalAnswer(kernelAnswerFrame);
       const claimed = this.runtime.workspace.store.withAnswerLocalOwner(
@@ -6743,6 +6738,22 @@ export class SemanticApp {
       NON_APPLICABLE_ANSWER_OPTIONS,
     );
   }
+}
+
+/**
+ * Boot and checker reads can precede the current app computation. In particular a warm resolver
+ * need not repeat unsuccessful package probes when a shallow app is reopened at greater depth.
+ */
+function appAnswerInputs(
+  project: ProjectBootFrame,
+  emission: AureliaAppWorldProjectEmission,
+): readonly SemanticRuntimeProjectInputRead[] {
+  return [
+    ...project.readRegisteredInputs().filter(
+      (read): read is SemanticRuntimeProjectInputRead => read instanceof SemanticRuntimeProjectInputRead,
+    ),
+    ...emission.typeSystem.readRegisteredInputs(),
+  ];
 }
 
 interface SemanticAppCacheRequest {

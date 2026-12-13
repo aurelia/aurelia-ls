@@ -1,11 +1,13 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
 import { semanticRuntimeAnalysisReceiptFor } from '../src/api/analysis-receipt.js';
 import type { SemanticTemplateDiagnosticsResult } from '../src/api/contracts.js';
+import { ManagedSemanticWorkspaceSession } from '../src/api/managed-workspace-session.js';
 import { createSemanticRuntime, type SemanticApp } from '../src/api/runtime.js';
+import { AureliaAppWorldProjectComputationService } from '../src/configuration/app-analysis-computation.js';
 import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
 import { LetBindingInstruction } from '../src/template/instruction-ir.js';
 import { LetBindingScopeEffect } from '../src/template/runtime-binding.js';
@@ -139,5 +141,44 @@ test('a nested compiler edit and undo change real lowering without disturbing th
       expect(await open('beta')).toBe(b);
       expectLowering(b, 'order_id');
     } finally { runtime.retireWorkspaceIncarnation(); }
+  } finally { await rm(workspaceRoot, { recursive: true, force: true }); }
+}, 60_000);
+
+test('a cached active-only managed report still proves the warm checker’s unsuccessful nested package search', async () => {
+  const workspaceRoot = await mkdtemp(path.join(tmpdir(), 'sr-framework-proof-'));
+  try {
+    const alpha = await fixture(workspaceRoot, 'alpha', one);
+    const nested = path.dirname(alpha.manifest);
+    let installed = false;
+    const host = new NodeSemanticRuntimeProjectInputHost({
+      fileExists: file => !installed && path.dirname(path.resolve(file)) === nested ? false : undefined,
+      readFile: () => undefined,
+    });
+    const session = new ManagedSemanticWorkspaceSession({
+      workspaceRoot, projects: [{ rootDir: alpha.root }], projectInputAuthority: new SemanticRuntimeProjectInputAuthority(host),
+    });
+    const options = { projectKey: 'alpha', appRetention: 'retain-app', templateAnalysisBreadth: 'app-aggregate' } as const;
+    const spy = vi.spyOn(AureliaAppWorldProjectComputationService.prototype, 'prepare');
+    try {
+      for (const kind of ['app-topology', 'runtime-expression-access-uses'] as const) {
+        await session.run(({ runtime }) => runtime.answerAppQuery({ ...options, kind }));
+      }
+      expect(spy.mock.calls.map(([, request]) => request?.analysisDepth)).toEqual(['runtime-topology', 'binding-observation']);
+      spy.mockClear();
+      const request = { projectKey: 'alpha', inquiryProfile: 'mcp-orientation' } as const;
+      const prior = await session.runWithReceipt(({ runtime }) => runtime.frameworkReport(request).value);
+      try {
+        // A fresh sibling opening the same modules could accidentally repair this receipt.
+        expect(spy).not.toHaveBeenCalled();
+        expect(prior.value.active.observations.find(row => row.rule === 'let-underscores')?.value).toBe('order_id');
+        installed = true; // no watch notification
+        expect(await session.run(({ tryAbsorbReceipt }) => tryAbsorbReceipt(prior.receipt))).toBe(false);
+        const fresh = await session.run(({ runtime }) => runtime.frameworkReport(request).value);
+        expect(fresh.active.observations.find(row => row.rule === 'let-underscores')?.value).toBe('orderId');
+      } finally { prior.receipt.dispose(); }
+    } finally {
+      spy.mockRestore();
+      await session.dispose();
+    }
   } finally { await rm(workspaceRoot, { recursive: true, force: true }); }
 }, 60_000);
