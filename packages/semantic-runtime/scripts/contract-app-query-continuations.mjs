@@ -97,11 +97,20 @@ function verifyCatalogWideContinuationCoverage() {
         sourceFile: { filePath: 'src/app.html' },
         cursor: { filePath: 'src/app.html', line: 0, character: 0 },
       },
-      answer,
+      catalogRow.requiresCursor
+        ? { ...answer, selection: SemanticRuntimeAnswerSelection.Exact, value: { origin: 'template' } }
+        : answer,
     );
     const continuationCount = result.continuations?.length ?? 0;
     expect(catalogRow.supportsContinuationIntentFilter, `${kind} should advertise continuation intent filtering.`);
     expect(continuationCount > 0, `${kind} should expose at least one public continuation.`);
+    if (kind === SemanticAppQueryKind.TemplateReferences) {
+      const absent = withSemanticAppQueryContinuations(
+        { kind, cursor: { filePath: 'src/app.html', line: 0, character: 0 } },
+        { ...answer, selection: SemanticRuntimeAnswerSelection.Absent, value: { origin: null } },
+      );
+      expect(!absent.continuations?.length, 'An absent reference has no selected declaration to inspect or rename.');
+    }
     for (const continuation of result.continuations ?? []) {
       expectContinuationRowVocabulary(continuation, kind);
       expect(continuation.kind.length > 0, `${kind} continuation should have a kind.`);
