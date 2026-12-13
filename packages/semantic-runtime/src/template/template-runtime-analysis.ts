@@ -1,4 +1,5 @@
 import { performance } from 'node:perf_hooks';
+import { frameworkRuleEnabled } from '../framework/versions.js';
 
 import {
   DEFAULT_SEMANTIC_APP_ANALYSIS_DEPTH,
@@ -659,6 +660,9 @@ class TemplateRuntimeAnalysisFrame {
     });
     return this.services.templateScopes.construct({
       localKey: this.request.localKey,
+      projectsRepeatObjectLocals: frameworkRuleEnabled(
+        this.request.compilerWorld.frameworkRules, 'repeat-object-reactivity', true,
+      ),
       definition: this.request.definition,
       compiledTemplate: this.request.compiledTemplate,
       runtimeBindings: runtimeRendering,
@@ -767,7 +771,11 @@ class TemplateRuntimeAnalysisFrame {
       scopes,
       this.request.typeSystem,
       this.expressionWorld,
-      this.request.compilerWorld.compilerTarget,
+      frameworkRuleEnabled(
+        this.request.compilerWorld.frameworkRules,
+        'array-result-reconnect',
+        this.request.compilerWorld.compilerTarget === 'post-rc2-preview',
+      ),
     ));
   }
 

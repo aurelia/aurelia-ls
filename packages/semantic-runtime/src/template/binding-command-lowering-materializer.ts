@@ -573,7 +573,7 @@ class CommandLoweringExecutionContext implements BindingCommandBuildContext {
   ): BindingCommandIteratorParse {
     const publication = this.parseExpression(expression, 'IsIterator', info, null);
     const result = publication.result as IteratorParseResult;
-    return bindingCommandIteratorParse(publication.parse.productHandle, result);
+    return bindingCommandIteratorParse(publication.parse.productHandle, result, this.compilerWorld.frameworkRules);
   }
 
   parseAttributeSyntax(

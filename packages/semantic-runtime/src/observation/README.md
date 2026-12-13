@@ -887,10 +887,24 @@ of an evaluated Array result. These framework-generated operations travel throug
 data-flow products as authored reads without fabricating an authored access token. Their binding-result-collection-read
 dependencies are conditional on the runtime Array guard, including for `any` or declared primitive source types, and
 survive one-time AST evaluation because the framework observes the result outside its mode guard. Literal primitive
-expressions have no such effect. Bind, source refresh, and collection refresh retain distinct phases; the RC2 content
-source-refresh path additionally requires changed result identity after clearing stale dependencies. The explicit
-post-RC2 preview reconnects Array results even when identity has not changed. Neither the
+expressions have no such effect. Bind, source refresh, and collection refresh retain distinct phases; the RC.0–RC.2
+content source-refresh path additionally requires changed result identity after clearing stale dependencies. The
+explicit master profile reconnects Array results even when identity has not changed (#2469). Neither the
 three call-site rows nor ordinary authored dependency occurrence counts are simultaneous subscription capacities.
+
+The framework report narrows this conditional behavior to reached text bindings with checker-backed Array or tuple
+results. It does not infer a subscription loss from every interpolation. Its Repeat observations use the selected
+framework controller's own iterator effects. RC.0/1 can parse an object pattern without projecting any properties;
+an unqualified read or write can therefore reach an outer member. RC.2 projects shallow, one-way reactive locals
+(#2448) and rejects reserved or duplicate names with AUR0177. A normal item or array declaration does not use this
+object-projection path. Parsing alone, a coincidentally named controller or a version range is not evidence that
+the application runs the reactive projection.
+
+An unspaced array declaration (`[key, value]of entries`) is also version-sensitive. The RC parser searches the
+whole header for whitespace around `of`; without a match, it produces an unassigned array binding pattern.
+The pinned master parser (#2471) produces an array destructuring assignment. Scope, diagnostics and the compiler
+handoff follow the parser decision. An unassigned pattern cannot use the exact destructuring wire.
+
 Recursive rendering can expose one child binding through both its parent aggregate analysis and its own resource
 analysis. Project-wide observation producers therefore select `resourceLocalBindingObservedDependencies(...)` through
 the template runtime ownership boundary before publishing source-owned facts. Handle identity is compilation-context

@@ -1,4 +1,5 @@
 import { auLink } from '../kernel/au-link.js';
+import type { SemanticFrameworkRule } from '../framework/versions.js';
 import { OpenSeamReasonKind } from '../kernel/open-seam.js';
 import type {
   AddressHandle,
@@ -701,7 +702,7 @@ export class TemplateResourceResolverService {
 /** Runtime IExpressionParser service model used through the compiler-world parser contract. */
 @auLink('expression-parser:IExpressionParser')
 export class TemplateExpressionParserService {
-  private readonly parser = new ExpressionParser();
+  private readonly parser: ExpressionParser;
 
   constructor(
     /** Product handle for the materialized-product envelope that represents this service. */
@@ -714,7 +715,10 @@ export class TemplateExpressionParserService {
     readonly sourceAddressHandle: AddressHandle | null,
     /** Field-level provenance for source facts that matter to explanation or ambiguity. */
     readonly fieldProvenance: readonly FieldProvenance<TemplateCompilerServiceField>[] = [],
-  ) {}
+    readonly frameworkRules?: readonly SemanticFrameworkRule[],
+  ) {
+    this.parser = new ExpressionParser(frameworkRules);
+  }
 
   parse(expression: string, context?: ExpressionParseContext): ExpressionParseResult;
   parse(expression: string, expressionType: ExpressionType, context?: ExpressionParseContext): ExpressionParseResult;

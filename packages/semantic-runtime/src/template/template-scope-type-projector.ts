@@ -322,7 +322,13 @@ export class TemplateScopeTypeProjector {
     const elementType = projection.element.kind === CheckerExpressionTypeEvaluationResultKind.Type
       ? checkerTypeReferenceWithSource(projection.element.typeReference, projection.element.sourceAddressHandle)
       : null;
+    // A non-assigning Repeat still evaluates the iterable, but never attempts
+    // the element/property reads (including their nullish-source runtime check).
+    const declaration = parse.result.ast.declaration;
+    const assigns = declaration.$kind === 'ObjectBindingPattern' ? input.projectsRepeatObjectLocals !== false
+      : declaration.$kind !== 'ArrayBindingPattern' || declaration.unspacedOf !== 'array-binding';
     const localProjection = projection.locals instanceof CheckerBindingPatternLocalProjection
+      && assigns
       ? projection.locals
       : new CheckerBindingPatternLocalProjection([], []);
     return new TemplateIteratorScopeProjection(

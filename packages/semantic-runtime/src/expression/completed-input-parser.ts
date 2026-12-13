@@ -35,6 +35,7 @@ import {
   UnaryExpression,
 } from "./ast.js";
 import type { SourceSpan } from "./source-span.js";
+import type { SemanticFrameworkRule } from "../framework/versions.js";
 import type {
   AssignmentOperator,
   BinaryOperator,
@@ -152,14 +153,19 @@ export class CompletedInputParser {
   private readonly tailCorridor: CompletedInputTailCorridor;
   private readonly templateCorridor: CompletedInputTemplateCorridor;
 
-  constructor(source: string, baseSpan: SourceSpan | null = null, scopeDepth = 0) {
-    this.state = new CompletedInputParserState(source, baseSpan, scopeDepth);
+  constructor(
+    source: string,
+    baseSpan: SourceSpan | null = null,
+    scopeDepth = 0,
+    frameworkRules?: readonly SemanticFrameworkRule[],
+  ) {
+    this.state = new CompletedInputParserState(source, baseSpan, scopeDepth, frameworkRules);
     this.companionBuilder = new CompletedInputCompanionBuilder(this.state);
     this.templateCorridor = new CompletedInputTemplateCorridor({
       state: this.state,
       companionBuilder: this.companionBuilder,
       parseHoleExpression: (nestedSource, nestedBaseSpan) => {
-        const inner = new CompletedInputParser(nestedSource, nestedBaseSpan, this.state.scopeDepth);
+        const inner = new CompletedInputParser(nestedSource, nestedBaseSpan, this.state.scopeDepth, frameworkRules);
         const expr = inner.parseAssignExpr();
         const trailing = inner.state.peekToken();
         if (trailing.type !== TokenType.EOF) {
@@ -202,6 +208,7 @@ export class CompletedInputParser {
       state: this.state,
       companionBuilder: this.companionBuilder,
       parseAssignExpr: () => this.parseAssignExpr(),
+      parsePrimaryExpr: () => this.parsePrimaryExpr(),
       parseTails: (core) => this.parseTails(core),
       bindingIdentifierFromToken: (token) => this.bindingIdentifierFromToken(token),
     });

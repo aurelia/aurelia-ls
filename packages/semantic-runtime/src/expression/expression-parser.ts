@@ -2,6 +2,7 @@ import {
   CustomExpression,
 } from "./ast.js";
 import { auLink } from "../kernel/au-link.js";
+import type { SemanticFrameworkRule } from "../framework/versions.js";
 import {
   normalizeSpan,
   sourceSpanFromBounds,
@@ -58,6 +59,8 @@ import type {
  */
 @auLink("expression-parser:ExpressionParser")
 export class ExpressionParser implements ExpressionParseResultPublisher {
+  constructor(private readonly frameworkRules?: readonly SemanticFrameworkRule[]) {}
+
   parse(expression: string, context?: ExpressionParseContext): PropertyLikeParseResult;
   parse(expression: string, expressionType: "IsIterator", context?: ExpressionParseContext): IteratorParseResult;
   parse(expression: string, expressionType: "Interpolation", context?: ExpressionParseContext): InterpolationParseResult;
@@ -148,7 +151,7 @@ export class ExpressionParser implements ExpressionParseResultPublisher {
     entryFamily: "IsProperty" | "IsFunction",
     baseSpan: SourceSpan | null,
   ): PropertyLikeParseResult {
-    const parser = new CompletedInputParser(expression, baseSpan);
+    const parser = new CompletedInputParser(expression, baseSpan, 0, this.frameworkRules);
     return parser.parsePropertyLike(entryFamily);
   }
 
@@ -156,7 +159,7 @@ export class ExpressionParser implements ExpressionParseResultPublisher {
     expression: string,
     baseSpan: SourceSpan | null,
   ): IteratorParseResult {
-    const parser = new CompletedInputParser(expression, baseSpan);
+    const parser = new CompletedInputParser(expression, baseSpan, 0, this.frameworkRules);
     return parser.parseIteratorHeader();
   }
 
@@ -174,7 +177,7 @@ export class ExpressionParser implements ExpressionParseResultPublisher {
       expression,
       (segment, baseOffset, segmentBase) => {
         const effectiveBase = segmentBase ?? sourceSpanFromBounds(baseOffset, baseOffset + segment.length);
-        const parser = new CompletedInputParser(segment, effectiveBase);
+        const parser = new CompletedInputParser(segment, effectiveBase, 0, this.frameworkRules);
         return parser.parsePropertyLike("IsProperty");
       },
       baseSpan,

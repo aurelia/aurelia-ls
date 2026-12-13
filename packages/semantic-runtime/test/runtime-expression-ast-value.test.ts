@@ -291,11 +291,6 @@ describe('runtime expression AST value projection', () => {
       'productTriples',
       [['tripleKey', 0], ['tripleProduct', 2]],
     ],
-    [
-      '[compactKey, compactProduct]of productEntries',
-      'productEntries',
-      [['compactKey', 0], ['compactProduct', 1]],
-    ],
   ] as const)('projects admitted array repeat declaration %s to the RC2 assignment wire', (source, iterable, locals) => {
     const result = new ExpressionParser().parse(source, 'IsIterator');
     expect(result.kind).toBe(ExpressionParseResultKind.IteratorSuccess);
@@ -314,6 +309,14 @@ describe('runtime expression AST value projection', () => {
       iterable: { $kind: 'AccessScope', name: iterable, ancestor: 0 },
       semiIdx: -1,
     });
+  });
+
+  test('does not silently rewrite an unassigned RC2 ArrayBindingPattern to ArrayDestructuring', () => {
+    const result = new ExpressionParser().parse('[compactKey, compactProduct]of productEntries', 'IsIterator');
+    if (result.kind !== ExpressionParseResultKind.IteratorSuccess) throw new Error('Expected iterator success.');
+    const projection = projectRuntimeExpressionAstValue(result.ast);
+    expect(projection.state).toBe(RuntimeExpressionAstProjectionState.Pending);
+    expect(projection.reasons[0]?.reasonKind).toBe(RuntimeExpressionAstProjectionReasonKind.BindingPatternRepresentationPending);
   });
 
   test('projects admitted object repeat aliases and source keys to the RC2 binding-pattern wire', () => {

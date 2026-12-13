@@ -1,4 +1,3 @@
-import type { TemplateCompilerTarget } from '../compiler-target.js';
 import type { ExpressionAstNode } from '../expression/ast.js';
 import { auLink } from '../kernel/au-link.js';
 import type { RuntimeExpressionAccessPublicationDraft } from '../runtime-expression/runtime-expression-access-draft.js';
@@ -27,7 +26,7 @@ export class BindingResultObservation {
 
 /**
  * Both bindings observe Array results even when a mode behavior disables AST dependency collection.
- * RC2 ContentBinding's source-change path clears stale subscriptions before testing result identity, so an unchanged
+ * RC.0–RC.2 ContentBinding's source-change path clears stale subscriptions before testing result identity, so an unchanged
  * Array is not re-observed there. The paired preview reconnects Arrays even on unchanged identity, as do
  * the collection-change path and both interpolation-part paths on either target.
  * These are call-site facts, not a promise that three subscriptions coexist or that a notification will ever occur.
@@ -35,7 +34,7 @@ export class BindingResultObservation {
 export function bindingResultObservations(
   binding: RuntimeExpressionBinding,
   expression: ExpressionAstNode,
-  compilerTarget: TemplateCompilerTarget,
+  reconnectUnchangedArray: boolean,
 ): readonly BindingResultObservation[] {
   if (
     !(binding instanceof ContentBinding || binding instanceof InterpolationBinding)
@@ -61,7 +60,7 @@ export function bindingResultObservations(
         sourceSpan: expression.span,
         operationName: 'Array.isArray',
       },
-      ...(compilerTarget === 'rc2' && binding instanceof ContentBinding && phase === RuntimeExpressionAccessPhase.SourceEvaluation
+      ...(!reconnectUnchangedArray && binding instanceof ContentBinding && phase === RuntimeExpressionAccessPhase.SourceEvaluation
         ? [{
             kind: RuntimeExpressionExecutionQualifierKind.BindingResultChangedGuard,
             sourceSpan: null,

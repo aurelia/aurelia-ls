@@ -306,6 +306,8 @@ export interface TemplateScopeConstructionRequest {
   readonly evaluation: StaticProjectEvaluationResult | null;
   /** Current TypeChecker epoch, if resource recognition supplied one. */
   readonly typeSystem: TypeSystemProject | null;
+  /** Whether the selected repeat implementation assigns object-pattern locals. */
+  readonly projectsRepeatObjectLocals?: boolean;
   /** Runtime-analysis expression world shared by scope, observation, and data-flow phases. */
   readonly expressionWorld: CheckerExpressionTypeWorld;
   /** Project-level parent-to-child bindable value table shared with binding-source value reduction. */

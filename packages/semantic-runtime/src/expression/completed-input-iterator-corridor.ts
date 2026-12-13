@@ -41,6 +41,7 @@ import {
 } from './parse-failure.js';
 import { ExpressionFrameworkErrorCode } from './framework-error-code.js';
 import { admitRepeatObjectBindingPattern } from './repeat-object-binding-pattern.js';
+import { frameworkRuleEnabled } from '../framework/versions.js';
 
 interface ParsedIteratorTailSplit {
   readonly semiIdx: number;
@@ -54,6 +55,7 @@ interface CompletedInputIteratorCorridorDependencies {
   readonly state: CompletedInputParserState;
   readonly companionBuilder: CompletedInputBindingPatternCorridorDependencies['companionBuilder'];
   readonly parseAssignExpr: () => ParseOutcome<IsAssign>;
+  readonly parsePrimaryExpr: CompletedInputBindingPatternCorridorDependencies['parsePrimaryExpr'];
   readonly parseTails: (core: IsAssign) => ParseOutcome<IsBindingBehavior>;
   readonly bindingIdentifierFromToken: CompletedInputBindingPatternCorridorDependencies['bindingIdentifierFromToken'];
 }
@@ -94,6 +96,7 @@ export class CompletedInputIteratorCorridor {
       state: deps.state,
       companionBuilder: deps.companionBuilder,
       parseAssignExpr: deps.parseAssignExpr,
+      parsePrimaryExpr: deps.parsePrimaryExpr,
       bindingIdentifierFromToken: deps.bindingIdentifierFromToken,
     });
   }
@@ -108,7 +111,8 @@ export class CompletedInputIteratorCorridor {
     if (isParseFailure(declaration)) {
       return this.iteratorDeclarationFailurePublication(declaration);
     }
-    if (declaration.$kind === 'ObjectBindingPattern') {
+    if (declaration.$kind === 'ObjectBindingPattern'
+      && frameworkRuleEnabled(this.state.frameworkRules, 'repeat-object-pattern', true)) {
       const admission = admitRepeatObjectBindingPattern(declaration);
       if (!admission.admitted) {
         const localStart = this.state.toLocal(admission.span.start);

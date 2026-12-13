@@ -16,6 +16,7 @@ import {
 } from '../expression/parse-result-algebra.js';
 import { visitExpressionAstNodes } from '../expression/parse-result-inspection.js';
 import { admitRepeatObjectBindingPattern } from '../expression/repeat-object-binding-pattern.js';
+import { frameworkRuleEnabled, type SemanticFrameworkRule } from '../framework/versions.js';
 import type {
   AttributePatternExecutionResult,
 } from './attribute-syntax.js';
@@ -216,36 +217,26 @@ export function bindingCommandTailSyntaxFromExecution(
 export function bindingCommandIteratorParse(
   expressionProductHandle: ProductHandle | null,
   result: IteratorParseResult,
+  rules?: readonly SemanticFrameworkRule[],
 ): BindingCommandIteratorParse {
+  const declaration = result.kind === ExpressionParseResultKind.IteratorSuccess ? result.ast.declaration : null;
+  // An ObjectBindingPattern AST exists even in RC.0/1. It is not ObjectDestructuring,
+  // and those Repeat implementations neither assign its properties nor create locals.
+  const projection = declaration?.$kind === 'ObjectBindingPattern'
+    && frameworkRuleEnabled(rules, 'repeat-object-reactivity', true)
+    ? admitRepeatObjectBindingPattern(declaration)
+    : null;
+  const noArrayAssignment = declaration?.$kind === 'ArrayBindingPattern' && declaration.unspacedOf === 'array-binding';
+  const localNames = declaration == null || noArrayAssignment ? []
+    : declaration.$kind === 'ObjectBindingPattern' ? projection?.admitted ? projection.localNames : []
+    : bindingNames(declaration);
   return new BindingCommandIteratorParse(
     expressionProductHandle,
-    iteratorLocalNames(result),
-    iteratorObjectBindingSourceKeys(result),
+    localNames,
+    projection?.admitted ? projection.sourceKeys : [],
     iteratorRawTailText(result),
     iteratorTailSpan(result),
   );
-}
-
-function iteratorLocalNames(result: IteratorParseResult): readonly string[] {
-  if (result.kind !== ExpressionParseResultKind.IteratorSuccess) {
-    return [];
-  }
-  if (result.ast.declaration.$kind === 'ObjectBindingPattern') {
-    const admission = admitRepeatObjectBindingPattern(result.ast.declaration);
-    return admission.admitted ? admission.localNames : [];
-  }
-  return bindingNames(result.ast.declaration);
-}
-
-function iteratorObjectBindingSourceKeys(result: IteratorParseResult): readonly (string | number)[] {
-  if (
-    result.kind !== ExpressionParseResultKind.IteratorSuccess
-    || result.ast.declaration.$kind !== 'ObjectBindingPattern'
-  ) {
-    return [];
-  }
-  const admission = admitRepeatObjectBindingPattern(result.ast.declaration);
-  return admission.admitted ? admission.sourceKeys : [];
 }
 
 function bindingNames(pattern: BindingIdentifierOrPattern): readonly string[] {

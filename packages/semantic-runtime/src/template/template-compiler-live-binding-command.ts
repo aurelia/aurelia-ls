@@ -306,7 +306,7 @@ class LiveBindingCommandBuildContext implements BindingCommandBuildContext {
   ): BindingCommandIteratorParse {
     const handle = this.parseExpression(expression, 'IsIterator', info, null);
     const parse = this.expressionParseBuffer[this.expressionParseBuffer.length - 1]!;
-    return bindingCommandIteratorParse(handle, parse.result as IteratorParseResult);
+    return bindingCommandIteratorParse(handle, parse.result as IteratorParseResult, this.request.compilerReads.world.frameworkRules);
   }
 
   parseAttributeSyntax(

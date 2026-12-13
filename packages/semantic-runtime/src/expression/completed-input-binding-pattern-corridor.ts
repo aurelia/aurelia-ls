@@ -2,7 +2,6 @@ import { hasTokenFlag, TokenFlags, TokenType, type Token } from './expression-sc
 import {
   ArrayBindingPattern,
   BindingIdentifier,
-  BindingPatternDefault,
   BindingPatternHole,
   ObjectBindingPattern,
   ObjectBindingPatternProperty,
@@ -10,6 +9,7 @@ import {
 import type {
   BindingPattern,
   IsAssign,
+  IsPrimary,
 } from './ast.js';
 import {
   ExpressionCompanionFrameKind,
@@ -25,6 +25,7 @@ import {
   type ParseOutcome,
 } from './parse-failure.js';
 import { ExpressionFrameworkErrorCode } from './framework-error-code.js';
+import { frameworkRuleEnabled } from '../framework/versions.js';
 
 type ParsedBindingPattern = ParseOutcome<BindingPattern>;
 type ParsedBindingIdentifier = ParseOutcome<BindingIdentifier>;
@@ -47,9 +48,9 @@ export interface CompletedInputBindingPatternCorridorDependencies {
     CompletedInputCompanionBuilder,
     | 'widenFailureToFrame'
     | 'missingBindingDeclarationFailure'
-    | 'missingExpressionGapFailure'
     | 'missingClosingDelimiterFailure'
   >;
+  readonly parsePrimaryExpr: () => ParseOutcome<IsPrimary>;
   readonly parseAssignExpr: () => ParseOutcome<IsAssign>;
   readonly bindingIdentifierFromToken: (token: Token) => ParsedBindingIdentifier;
 }
@@ -72,10 +73,20 @@ export class CompletedInputBindingPatternCorridor {
   }
 
   parseLhsBinding(): ParsedBindingPattern {
-    return this.parseBindingPatternBase(
-      null,
-      'Invalid repeat.for left-hand side; expected identifier, array pattern, or object pattern',
-    );
+    const t = this.state.peekToken();
+    switch (t.type) {
+      case TokenType.Identifier:
+        return this.parseBindingIdentifier();
+      case TokenType.OpenBracket:
+        return this.parseArrayBindingPattern();
+      case TokenType.OpenBrace:
+        return this.parseObjectBindingPattern();
+      default:
+        return this.state.failures.error(
+          'Invalid repeat.for left-hand side; expected identifier, array pattern, or object pattern',
+          t,
+        );
+    }
   }
 
   private parseBindingIdentifier(): ParsedBindingIdentifier {
@@ -88,86 +99,16 @@ export class CompletedInputBindingPatternCorridor {
     return this.deps.bindingIdentifierFromToken(t);
   }
 
-  private parseBindingPatternWithOptionalDefault(
-    frameworkErrorCode: string | null = null,
-  ): ParsedBindingPattern {
-    const pattern = this.parseBindingPatternBase(frameworkErrorCode);
-    if (isParseFailure(pattern)) return pattern;
-
-    const maybeDefault = this.state.peekToken();
-    if (maybeDefault.type !== TokenType.Equals) {
-      return pattern;
-    }
-
-    this.state.nextToken();
-    const init = this.deps.parseAssignExpr();
-    if (isParseFailure(init)) {
-      return this.companionBuilder.missingExpressionGapFailure(
-        init,
-        maybeDefault,
-        ExpressionCompanionFrameKind.IteratorDeclaration,
-        this.state.span(this.state.localStart(pattern), maybeDefault.end),
-        [this.state.prefixRefs.root(pattern)],
-      );
-    }
-
-    return new BindingPatternDefault(
-      this.state.spanFrom(pattern, init),
-      pattern,
-      init,
-    );
-  }
-
-  private parseBindingPatternBase(
-    frameworkErrorCode: string | null = null,
-    invalidPatternMessage = 'Invalid binding pattern; expected identifier, array pattern, or object pattern',
-  ): ParsedBindingPattern {
-    const t = this.state.peekToken();
-    switch (t.type) {
-      case TokenType.Identifier:
-        return this.parseBindingIdentifier();
-      case TokenType.OpenBracket:
-        return this.parseArrayBindingPattern();
-      case TokenType.OpenBrace:
-        return this.parseObjectBindingPattern();
-      default:
-        return this.state.failures.error(
-          invalidPatternMessage,
-          t,
-          frameworkErrorCode,
-        );
-    }
-  }
-
-  private parseOptionalDefaultForShorthand(binding: BindingIdentifier): ParsedBindingPattern {
-    const maybeDefault = this.state.peekToken();
-    if (maybeDefault.type !== TokenType.Equals) {
-      return binding;
-    }
-
-    this.state.nextToken();
-    const init = this.deps.parseAssignExpr();
-    if (isParseFailure(init)) {
-      return this.companionBuilder.missingExpressionGapFailure(
-        init,
-        maybeDefault,
-        ExpressionCompanionFrameKind.IteratorDeclaration,
-        this.state.span(this.state.localStart(binding), maybeDefault.end),
-        [this.state.prefixRefs.root(binding)],
-      );
-    }
-
-    return new BindingPatternDefault(
-      this.state.spanFrom(binding, init),
-      binding,
-      init,
-    );
-  }
-
   private parseArrayBindingPattern(): ParseOutcome<ArrayBindingPattern> {
     const open = this.state.nextToken();
     this.state.delimiters.push(MatchedDelimiterKind.Bracket, open);
     const start = open.start;
+    // The RC parser searches the entire input (including the RHS) for whitespace
+    // around "of". Without it the declaration uses array literal grammar, and
+    // Repeat sees an ArrayBindingPattern, not an ArrayDestructuring assignment.
+    const unspacedOf = this.state.source.search(/\sof\s/) > open.end ? undefined
+      : frameworkRuleEnabled(this.state.frameworkRules, 'repeat-array-adjacent-of', false)
+        ? 'array-destructuring' : 'array-binding';
 
     const elements: BindingPattern[] = [];
     const rest: BindingPattern | null = null;
@@ -203,21 +144,21 @@ export class CompletedInputBindingPatternCorridor {
         continue;
       }
 
-      if (t.type === TokenType.Ellipsis) {
+      let element: BindingPattern;
+      if (unspacedOf === 'array-binding') {
+        const expression = this.deps.parseAssignExpr();
+        if (isParseFailure(expression)) return expression;
+        element = bindingTarget(expression);
+      } else if (t.type !== TokenType.Identifier) {
         return this.state.failures.error(
           'Array repeat declarations support identifiers and holes only',
           t,
           ExpressionFrameworkErrorCode.ParseUnexpectedTokenDestructuring,
         );
-      }
-
-      const element = this.parseBindingIdentifier();
-      if (isParseFailure(element)) {
-        return this.state.failures.error(
-          'Array repeat declarations support identifiers and holes only',
-          t,
-          ExpressionFrameworkErrorCode.ParseUnexpectedTokenDestructuring,
-        );
+      } else {
+        const identifier = this.parseBindingIdentifier();
+        if (isParseFailure(identifier)) return identifier;
+        element = identifier;
       }
       elements.push(element);
 
@@ -234,6 +175,7 @@ export class CompletedInputBindingPatternCorridor {
       this.state.span(start, this.state.consumedEnd),
       elements,
       rest,
+      unspacedOf,
     );
   }
 
@@ -288,7 +230,7 @@ export class CompletedInputBindingPatternCorridor {
     const start = open.start;
 
     const properties: ObjectBindingPatternProperty[] = [];
-    let rest: BindingPattern | null = null;
+    const rest: BindingPattern | null = null;
 
     while (true) {
       const t = this.state.peekToken();
@@ -353,74 +295,46 @@ export class CompletedInputBindingPatternCorridor {
         keyTok,
       );
     }
+    const checkpoint = this.state.createCheckpoint(keyTok.start);
     this.state.nextToken();
-
     const key: string | number = keyTok.type === TokenType.NumericLiteral
       ? (keyTok.value as number)
       : String(keyTok.value);
-    const afterKey = this.state.peekToken();
-    const valuePattern = afterKey.type === TokenType.Colon
-      ? this.parseObjectBindingPropertyValue(start, properties, rest)
-      : this.parseObjectBindingShorthand(keyTok, start, properties, rest);
-    return isParseFailure(valuePattern)
-      ? valuePattern
-      : new ObjectBindingPatternProperty(key, valuePattern);
-  }
 
-  private parseObjectBindingPropertyValue(
-    start: number,
-    properties: readonly ObjectBindingPatternProperty[],
-    rest: BindingPattern | null,
-  ): ParsedBindingPattern {
-    const colon = this.state.nextToken();
-    const parsedValuePattern = this.parseBindingPatternWithOptionalDefault();
-    if (!isParseFailure(parsedValuePattern)) {
-      return parsedValuePattern;
+    // Native parseObjectLiteralExpression reads an assignment expression for an alias,
+    // a primary for shorthand. Only a depth-zero AccessScope can become a row local;
+    // a legal but unprojectable expression retains its span, not a fictional local/read.
+    const colon = this.state.peekToken();
+    const shorthand = colon.type !== TokenType.Colon;
+    if (shorthand) {
+      if (keyTok.type === TokenType.StringLiteral || keyTok.type === TokenType.NumericLiteral) {
+        return this.state.failures.error(
+          'Object binding pattern literal keys require an alias',
+          colon,
+          ExpressionFrameworkErrorCode.ParseMissingExpectedToken,
+        );
+      }
+      this.state.restoreCheckpoint(checkpoint);
+    } else {
+      this.state.nextToken();
+    }
+    const value = shorthand ? this.deps.parsePrimaryExpr() : this.deps.parseAssignExpr();
+    if (!isParseFailure(value)) {
+      return new ObjectBindingPatternProperty(key, bindingTarget(value));
     }
     const prefix = this.state.prefixRefs.optional(this.state.prefixRefs.objectBindingPattern(start, properties, rest));
-    if (isParseCompanionFailure(parsedValuePattern)) {
+    if (isParseCompanionFailure(value)) {
       return this.companionBuilder.widenFailureToFrame(
-        parsedValuePattern,
+        value,
         ExpressionCompanionFrameKind.IteratorDeclaration,
-        this.state.span(start, this.state.failurePreservedEnd(parsedValuePattern)),
+        this.state.span(start, this.state.failurePreservedEnd(value)),
         prefix,
       );
     }
-
+    if (shorthand) return value;
     return this.companionBuilder.missingBindingDeclarationFailure(
-      parsedValuePattern,
-      colon,
-      this.state.span(start, colon.end),
-      prefix,
+      value, colon, this.state.span(start, colon.end), prefix,
     );
-  }
-
-  private parseObjectBindingShorthand(
-    keyTok: Token,
-    start: number,
-    properties: readonly ObjectBindingPatternProperty[],
-    rest: BindingPattern | null,
-  ): ParsedBindingPattern {
-    if (keyTok.type !== TokenType.Identifier) {
-      return this.state.failures.error('Object binding pattern shorthand requires an identifier key', keyTok);
-    }
-
-    const shorthand = this.deps.bindingIdentifierFromToken(keyTok);
-    if (isParseFailure(shorthand)) {
-      return shorthand;
-    }
-    const parsedValuePattern = this.parseOptionalDefaultForShorthand(shorthand);
-    if (!isParseFailure(parsedValuePattern)) {
-      return parsedValuePattern;
-    }
-    return isParseCompanionFailure(parsedValuePattern)
-      ? this.companionBuilder.widenFailureToFrame(
-          parsedValuePattern,
-          ExpressionCompanionFrameKind.IteratorDeclaration,
-          this.state.span(start, this.state.failurePreservedEnd(parsedValuePattern)),
-          this.state.prefixRefs.optional(this.state.prefixRefs.objectBindingPattern(start, properties, rest)),
-        )
-      : parsedValuePattern;
   }
 
   private parseObjectBindingSeparator(
@@ -459,9 +373,7 @@ export class CompletedInputBindingPatternCorridor {
     return this.state.failures.error(
       "Expected ',' or '}' in object binding pattern",
       sep,
-      isUnsupportedObjectBindingExpressionContinuation(sep.type)
-        ? ExpressionFrameworkErrorCode.ParseUnsupportedObjectBindingPattern
-        : ExpressionFrameworkErrorCode.ParseMissingExpectedToken,
+      ExpressionFrameworkErrorCode.ParseMissingExpectedToken,
     );
   }
 
@@ -477,42 +389,8 @@ export class CompletedInputBindingPatternCorridor {
   }
 }
 
-function isUnsupportedObjectBindingExpressionContinuation(tokenType: TokenType): boolean {
-  switch (tokenType) {
-    case TokenType.Dot:
-    case TokenType.QuestionDot:
-    case TokenType.OpenBracket:
-    case TokenType.OpenParen:
-    case TokenType.Backtick:
-    case TokenType.Question:
-    case TokenType.Plus:
-    case TokenType.Minus:
-    case TokenType.Asterisk:
-    case TokenType.Slash:
-    case TokenType.Percent:
-    case TokenType.StarStar:
-    case TokenType.AmpersandAmpersand:
-    case TokenType.BarBar:
-    case TokenType.QuestionQuestion:
-    case TokenType.LessThan:
-    case TokenType.LessThanOrEqual:
-    case TokenType.GreaterThan:
-    case TokenType.GreaterThanOrEqual:
-    case TokenType.EqualsEquals:
-    case TokenType.EqualsEqualsEquals:
-    case TokenType.ExclamationEquals:
-    case TokenType.ExclamationEqualsEquals:
-    case TokenType.KeywordIn:
-    case TokenType.KeywordInstanceof:
-    case TokenType.PlusEquals:
-    case TokenType.MinusEquals:
-    case TokenType.AsteriskEquals:
-    case TokenType.SlashEquals:
-    case TokenType.PlusPlus:
-    case TokenType.MinusMinus:
-    case TokenType.EqualsGreaterThan:
-      return true;
-    default:
-      return false;
-  }
+function bindingTarget(value: IsAssign): BindingPattern {
+  return value.$kind === 'AccessScope' && value.ancestor === 0
+    ? new BindingIdentifier(value.span, value.name)
+    : new BindingPatternHole(value.span);
 }
