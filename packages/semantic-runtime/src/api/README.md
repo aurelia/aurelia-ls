@@ -358,6 +358,10 @@ The inventory includes authoring templates so missing placement can be reported 
 - `totals` counts all placements, `selected` counts after filters, and `pageCounts` counts the returned page.
   `sites` and `sitesByStatus` count authored operations, not placements. A site can have more than one outcome;
   do not sum overlapping site counts. Coverage and `manualChecks` refer to the full inventory even on page zero.
+- Counts describe the selected project's admitted sources. A discovery cutoff (`maxFiles`) prevents complete
+  coverage. An HTML source admitted as a template but absent from both application and authoring compiler units
+  leaves coverage open; check the bounded examples in `manualChecks`. The review does not search that file for
+  links, infer usage from its name, or manufacture a site. Root host documents are not template candidates.
 - Filter by kind, status, exact owner, absolute source (optional UTF-16 offset), site ID or row ID. IDs and
   cursors are bound to project, target pin and validated evidence. For an individual placement pass `rowId:
   row.id`; for all placements of the same operation use `siteId: row.siteId`. Start that lookup without a cursor.

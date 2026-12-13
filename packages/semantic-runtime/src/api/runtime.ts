@@ -58,7 +58,9 @@ import {
 import { routerFrameworkObservations } from './router-comparison.js';
 import { collectRouterMigrationRows } from '../router/migration.js';
 import type { SemanticRouterMigrationRequest, SemanticRouterMigrationResult } from './router-migration.js';
-import { captureMigrationRequest, migrationSelectorKey, RouterMigrationCache, RouterMigrationInventory } from './router-migration-inventory.js';
+import {
+  captureMigrationRequest, migrationSelectorKey, migrationSourceCoverage, RouterMigrationCache, RouterMigrationInventory,
+} from './router-migration-inventory.js';
 import {
   normalizeResourceConventionTransformAdmissions,
   resourceConventionToolingEvaluationProfile,
@@ -984,13 +986,16 @@ export class SemanticRuntime {
       const scan = project.inputGeneration.withReadScope(scope, () => this.withInspectionApp(
         plan, receipt, signal, 'isolated', (app, emission) => ({
           profile: emission.preTemplate.framework.profile,
+          sources: migrationSourceCoverage(app.runtime.workspace.store, emission, signal),
           rows: collectRouterMigrationRows(app.runtime.workspace.store, emission, signal, request.target),
         }),
       ));
       receipt.observeProjectInputReads(scope.readRegisteredInputs());
       const proof = receipt.seal();
       try {
-        prepared = new RouterMigrationInventory(projectKey, project.rootDir, scan.profile, request.target, proof.basis.revision, scan.rows, signal);
+        prepared = new RouterMigrationInventory(
+          projectKey, project.rootDir, scan.profile, request.target, proof.basis.revision, scan.rows, signal, scan.sources,
+        );
         return prepared.page(request, selector, authoredSource);
       } finally {
         proof.dispose();

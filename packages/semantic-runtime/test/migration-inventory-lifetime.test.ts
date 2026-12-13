@@ -20,6 +20,43 @@ const exact = {
 
 afterEach(() => { vi.restoreAllMocks(); });
 
+test('discovery limits and uncompiled template candidates qualify the whole review without inventing sites', async () => {
+  const { root, save, dispose } = routerReviewApp();
+  const read = async (maxFiles?: number) => {
+    const runtime = await createSemanticRuntime({
+      workspaceRoot: path.dirname(root),
+      projects: [{ rootDir: root, projectKey: request.projectKey, sourceDiscoveryOptions: { maxFiles } }],
+    });
+    try {
+      return runtime.routerMigration({ ...request, status: 'changed', page: { size: 0 } });
+    } finally { runtime.retireWorkspaceIncarnation(); }
+  };
+  try {
+    save('app.html', '<a load="reports">link</a><au-viewport></au-viewport>');
+    save('index.html', '<a href="reports">host document</a>');
+    const complete = await read();
+    expect(complete.coverage).toBe('complete');
+    expect(complete.value.totals).toMatchObject({ rows: 1, changed: 1, gap: 0 });
+
+    // The limit admits app.html, app.ts, index.html, tsconfig.json and typings.d.ts.
+    save('unreviewed.html', '<a load="reports">not a compiler input</a>');
+    const limited = await read(5);
+    expect(limited.coverage).toBe('truncated');
+    expect(limited.value.totals).toEqual(complete.value.totals);
+    expect(limited.value.manualChecks.join(' ')).toContain('maxFiles=5');
+    expect(limited.value.summary).toContain('maxFiles=5');
+
+    const discovered = await read(50);
+    expect(discovered.coverage).toBe('open');
+    expect(discovered.value.totals).toEqual(complete.value.totals);
+    expect(discovered.value.summary).toContain('1 unreviewed');
+    const checks = discovered.value.manualChecks.join(' ');
+    expect(checks).toContain('unreviewed.html');
+    expect(checks).not.toMatch(/app\.html|index\.html|maxFiles/);
+    expect(new Set([complete, limited, discovered].map(result => result.value.revision)).size).toBe(3);
+  } finally { dispose(); }
+}, 90_000);
+
 test('real repeated links replay across stores and lose authority after an untouched declaration changes', async () => {
   const { root, save, dispose } = routerReviewApp();
   const file = path.join(root, 'app.html');

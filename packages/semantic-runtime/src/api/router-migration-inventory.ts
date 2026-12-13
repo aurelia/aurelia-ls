@@ -1,9 +1,14 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
+import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import {
   frameworkRevision, isRouterRedesignProfile, semanticFrameworkProfileLabel,
   type SemanticFrameworkProfile, type SemanticRouterMigrationTarget,
 } from '../framework/versions.js';
+import { SourceFileRole, SourceLanguage } from '../kernel/address.js';
+import { sourceFileAddressForAddress } from '../kernel/source-address.js';
+import type { KernelStoreReadView } from '../kernel/store.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import {
   answer, assertSemanticRuntimePageInput, bindSemanticRuntimePageInput, COMPLETE_COLLECTION_ANSWER_OPTIONS,
@@ -78,6 +83,40 @@ function lexical(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
+interface MigrationSourceCoverage {
+  readonly discoveryLimit: string | null;
+  readonly unreviewed: readonly string[];
+}
+
+/** Match compiler units to boot admissions, not to observed links. A file without a unit is not a site. */
+export function migrationSourceCoverage(
+  store: KernelStoreReadView,
+  { project, templates }: AureliaAppWorldProjectEmission,
+  signal?: AbortSignal,
+): MigrationSourceCoverage {
+  const { sourceDiscovery, sourceOwnership, workspaceRootDir } = project;
+  const discoveryLimit = sourceDiscovery?.truncated === true
+    ? 'Source discovery stopped' + (sourceDiscovery.maxFiles == null ? ' early.' : ` at maxFiles=${sourceDiscovery.maxFiles}.`)
+    : null;
+  const compiled = new Set<string>();
+  const { appCompilations, authoringCompilations } = templates.frontDoor;
+  for (const units of [appCompilations, authoringCompilations]) {
+    for (const { unit } of units) {
+      signal?.throwIfAborted();
+      const file = sourceFileAddressForAddress(store, unit.templateSource.sourceAddressHandle);
+      if (file != null) compiled.add(canonicalTypeSystemPath(sourceFileAddressHostPath(workspaceRootDir, file)));
+    }
+  }
+  const unreviewed: string[] = [];
+  for (const [file, source] of sourceOwnership.readAdmissionsByCanonicalHostPath()) {
+    signal?.throwIfAborted();
+    if (source.role === SourceFileRole.Template && source.language === SourceLanguage.Html && !compiled.has(file)) {
+      unreviewed.push(source.path);
+    }
+  }
+  return { discoveryLimit, unreviewed: unreviewed.sort(lexical) };
+}
+
 function count(rows: readonly SemanticRouterMigrationEntry[]): SemanticRouterMigrationCounts {
   const sites = new Set<string>();
   const statuses = { changed: 0, unchanged: 0, unknown: 0, notOurs: 0, gap: 0 };
@@ -142,6 +181,8 @@ export class RouterMigrationInventory {
   private readonly manualChecks: readonly string[];
   private readonly abbreviatedOwners = new Map<string, string>();
   private readonly truncated: boolean;
+  private readonly sourceSummary: string;
+  private readonly hasUnreviewedTemplates: boolean;
 
   constructor(
     readonly projectKey: string,
@@ -151,6 +192,7 @@ export class RouterMigrationInventory {
     basisRevision: string,
     rows: readonly SemanticRouterMigrationRow[],
     signal?: AbortSignal,
+    sources?: MigrationSourceCoverage,
   ) {
     const ordered = rows.map(row => {
       signal?.throwIfAborted();
@@ -165,6 +207,9 @@ export class RouterMigrationInventory {
     const hash = createHash('sha256').update(JSON.stringify([
       order, projectKey, projectRoot, activeProfile, target, frameworkRevision(target), basisRevision,
     ]));
+    const { discoveryLimit = null, unreviewed = [] } = sources ?? {};
+    this.hasUnreviewedTemplates = unreviewed.length !== 0;
+    if (discoveryLimit != null || this.hasUnreviewedTemplates) hash.update(JSON.stringify([discoveryLimit, unreviewed]));
     for (const { fingerprint } of ordered) hash.update(fingerprint);
     this.revision = hash.digest('base64url');
     let bytes = 0;
@@ -183,13 +228,23 @@ export class RouterMigrationInventory {
     });
     this.bytes = bytes;
     this.totals = count(this.rows);
-    this.truncated = this.rows.some(row => row.omissions.length > 0);
+    const abbreviated = this.rows.some(row => row.omissions.length > 0);
+    this.truncated = abbreviated || discoveryLimit != null;
+    const unreviewedCount = `${unreviewed.length} unreviewed HTML template candidate(s)`;
+    const examples = unreviewed.slice(0, 3).map(file => JSON.stringify(file)).filter(file => file.length <= 128);
+    this.sourceSummary = (discoveryLimit == null ? '' : ' ' + discoveryLimit)
+      + (this.hasUnreviewedTemplates ? ` ${unreviewedCount}.` : '');
     this.manualChecks = [
+      ...(discoveryLimit == null ? [] : [`${discoveryLimit} Counts cover only observed sites. Increase the file limit and repeat the review.`]),
+      ...(this.hasUnreviewedTemplates ? [
+        `${unreviewedCount} without a compiler unit` + (examples.length ? ` (e.g. ${examples.join(', ')})` : '')
+        + '. Check whether the app uses these files. No navigation sites were inferred from them.',
+      ] : []),
       ...(activeProfile === target ? ['The proposal is already active. This is not a review against the installed router.'] : []),
       ...(this.totals.rows === 0 ? ['No sites were observed. Verify source coverage and router registration.'] : []),
       ...(this.totals.gap ? ['Review coverage gaps before relying on counts.'] : []),
       ...(this.totals.unknown ? ['Resolve unknown owners and runtime inputs before choosing alternatives.'] : []),
-      ...(this.truncated ? ['Some evidence is abbreviated. Check the original source for fields listed in omissions.'] : []),
+      ...(abbreviated ? ['Some evidence is abbreviated. Check the original source for fields listed in omissions.'] : []),
       'Check guards, activation and saved URLs in the application. Static destinations are not completed navigations.',
     ];
   }
@@ -236,14 +291,14 @@ export class RouterMigrationInventory {
       : `${semanticFrameworkProfileLabel(this.activeProfile)} → ${semanticFrameworkProfileLabel(target)}: `
         + `${totals.sites} site(s), ${totals.rows} placement(s); ${totals.changed} changed, ${totals.unchanged} unchanged, `
         + `${totals.unknown} unknown, ${totals.notOurs} not ours, ${totals.gap} coverage gap(s). `
-        + `Showing ${rows.length} of ${selected.length} selected.`);
+        + `Showing ${rows.length} of ${selected.length} selected.${this.sourceSummary}`);
     const value: SemanticRouterMigrationResult = {
       projectKey: this.projectKey, projectRoot: this.projectRoot, activeProfile: this.activeProfile,
       target, targetRevision: frameworkRevision(target)!, revision: this.revision,
       totals, selected: unfiltered ? totals : count(selected), pageCounts: count(rows), rows, selectionProblem,
       manualChecks: invalid ? [] : this.manualChecks, summary,
     };
-    const open = totals.rows === 0 || totals.unknown > 0 || totals.gap > 0 || this.activeProfile === target;
+    const open = totals.rows === 0 || totals.unknown > 0 || totals.gap > 0 || this.hasUnreviewedTemplates || this.activeProfile === target;
     return answer(invalid ? SemanticRuntimeAnswerResult.Invalid : SemanticRuntimeAnswerResult.Answered, summary, value, {
       ...(invalid ? NON_APPLICABLE_ANSWER_OPTIONS : COMPLETE_COLLECTION_ANSWER_OPTIONS),
       ...(!invalid && open ? { coverage: SemanticRuntimeAnswerCoverage.Open }
