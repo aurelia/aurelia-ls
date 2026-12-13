@@ -70,6 +70,7 @@
     "report:dialog-confirm-edit": "pnpm report dialog.confirm-edit",
     "report:template-portal-overlay": "pnpm report template.portal-overlay",
     "check:copyability": "pnpm build && node out/scripts/check-pattern-copyability.js",
+    "check:router-navigation": "pnpm build && node scripts/check-router-navigation.mjs",
     "check:evidence": "pnpm build && node out/scripts/check-pattern-reports.js",
     "check:quality": "pnpm build && pnpm test:contract:built && node out/scripts/check-pattern-reports.js && node out/scripts/check-pattern-copyability.js",
     "test": "pnpm check:quality",

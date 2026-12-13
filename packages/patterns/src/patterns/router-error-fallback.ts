@@ -22,13 +22,9 @@ export const routerErrorFallbackPattern: AureliaPatternExample = {
         path: 'help-area.ts',
         language: 'ts',
         contents: `import { route } from '@aurelia/router';
-
-export class HelpHome {}
-export class HelpSearch {}
-
-export class HelpNotFound {
-  readonly message = 'That help page is not available.';
-}
+import { HelpHome } from './help-home';
+import { HelpSearch } from './help-search';
+import { HelpNotFound } from './help-not-found';
 
 @route({
   routes: [
@@ -53,12 +49,44 @@ export class HelpArea {}
 `
       },
       {
+        path: 'help-home.ts',
+        language: 'ts',
+        contents: `export class HelpHome {}
+`
+      },
+      {
+        path: 'help-home.html',
+        language: 'html',
+        contents: `<h1>Help home page</h1>
+`
+      },
+      {
+        path: 'help-search.ts',
+        language: 'ts',
+        contents: `export class HelpSearch {}
+`
+      },
+      {
+        path: 'help-search.html',
+        language: 'html',
+        contents: `<h1>Search help</h1>
+`
+      },
+      {
+        path: 'help-not-found.ts',
+        language: 'ts',
+        contents: `export class HelpNotFound {
+  readonly message = 'That help page is not available.';
+}
+`
+      },
+      {
         path: 'help-not-found.html',
         language: 'html',
         contents: `<article>
   <h1>Help page not found</h1>
   <p>\${message}</p>
-  <a href="help">Return to help home</a>
+  <a href="../help">Return to help home</a>
 </article>
 `
       }
@@ -67,7 +95,7 @@ export class HelpArea {}
   adaptation: {
     assumptions: [
       {
-        summary: 'The route tree owns a clear fallback destination.'
+        summary: 'HelpArea owns the menu, home route and fallback. Only the fallback’s recovery link needs ../ to return to the parent route table.'
       },
       {
         summary: 'The fallback component is registered through the route configuration.'
@@ -86,8 +114,8 @@ export class HelpArea {}
         action: 'Handle failed data loads in route loading or service patterns, not by relying on unknown-route fallback.'
       },
       {
-        summary: 'Check deployment rewrites separately.',
-        action: 'Client-side fallback does not replace server configuration needed for direct navigation to application routes.'
+        summary: 'Check recovery and deployment rewrites.',
+        action: 'Open /missing, follow the return link, then reload /help. Configure the server to serve the app for direct navigation as well.'
       }
     ]
   },

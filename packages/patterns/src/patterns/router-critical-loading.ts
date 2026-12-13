@@ -142,7 +142,7 @@ export class ProjectList {
 
   <ul>
     <li repeat.for="project of projects; key.bind: project.id">
-      <a href.bind="'projects/' + project.id">\${project.name}</a>
+      <a href.bind="'../projects/' + project.id">\${project.name}</a>
     </li>
   </ul>
 </section>
@@ -184,7 +184,7 @@ export class ProjectRoute implements IRouteViewModel {
         language: 'html',
         contents: `<article>
   <nav aria-label="Project navigation">
-    <a href="projects">All projects</a>
+    <a href="../projects">All projects</a>
   </nav>
 
   <h1>\${project.name}</h1>
@@ -211,7 +211,7 @@ export class ProjectRoute implements IRouteViewModel {
         summary: 'The critical record is small enough to load during the router transaction.'
       },
       {
-        summary: 'The shell can show navigation progress while the router waits for loading().'
+        summary: 'ProjectArea owns the root routes. Both page links use ../ to reach a sibling; the canLoad redirect starts at the root.'
       }
     ],
     handoffNotes: [
@@ -224,8 +224,8 @@ export class ProjectRoute implements IRouteViewModel {
         action: 'Replace the in-memory route data with an API, cache, or repository service without moving HTTP details into the routed component.'
       },
       {
-        summary: 'Use promise-bound secondary content for noncritical panels.',
-        action: 'Do not block navigation for comments, activity feeds, recommendations, or other content that can appear after the route is visible.'
+        summary: 'Check both ways into the list.',
+        action: 'Click a project from / and /projects. Check that the milestones render before returning to the list. Try a missing id directly to verify the redirect.'
       }
     ]
   },

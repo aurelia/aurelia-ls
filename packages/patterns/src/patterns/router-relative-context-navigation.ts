@@ -56,7 +56,7 @@ export class AccountList {
   ];
 
   async openPreferences(accountId: string): Promise<void> {
-    await this.router.load('accounts/' + accountId + '/preferences', {
+    await this.router.load('../accounts/' + accountId + '/preferences', {
       context: this.routeContext
     });
   }
@@ -91,7 +91,7 @@ export class AccountList {
         path: 'account-preferences.html',
         language: 'html',
         contents: `<article>
-  <a href="accounts">Back to accounts</a>
+  <a href="../accounts">Back to accounts</a>
   <p>\${message}</p>
 </article>
 `
@@ -101,7 +101,7 @@ export class AccountList {
   adaptation: {
     assumptions: [
       {
-        summary: 'The component is hosted by the route context it navigates from.'
+        summary: 'AccountList and AccountPreferences are sibling routes in AccountArea. The ids in this example are URL-safe slugs.'
       },
       {
         summary: 'Programmatic navigation is clearer than a static anchor for this action.'
@@ -117,7 +117,7 @@ export class AccountList {
       },
       {
         summary: 'Keep relative context explicit.',
-        action: 'Resolve `IRouteContext` where the navigation should be anchored so future route nesting changes remain visible.'
+        action: 'Resolve the page’s own IRouteContext. Both ../ paths start in AccountArea, even from the empty list alias. Test opening preferences and returning.'
       },
       {
         summary: 'Pair with route-context parameter reads when loading data.',

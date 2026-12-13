@@ -70,6 +70,34 @@ pnpm --filter @aurelia-ls/patterns check:evidence
 pnpm --filter @aurelia-ls/patterns check:copyability
 ```
 
+### Mounted router checks
+
+To test the navigation examples against a **trusted, isolated npm fixture**, pass the
+directory containing its `node_modules`. Use matching Aurelia packages including
+`aurelia`, `@aurelia/router`, `@aurelia/runtime`, `@aurelia/runtime-html` and
+`@aurelia/plugin-conventions`. The workspace's Playwright Chromium must be installed.
+For example, from the repository root:
+
+```powershell
+pnpm --filter @aurelia-ls/patterns run check:router-navigation -- $rc2Root $candidateRoot
+```
+
+This separate browser check uses each installation's conventions plugin to pair
+the catalog's actual TypeScript and HTML, not test substitutes for a missing
+viewport or page. It runs the route table as the application root, in history
+mode with base `/` and default router-managed anchors. It checks click results,
+rendered URLs, direct entry, reload and Back for distinct destinations. Controls
+include empty aliases, an intentional guard redirect, an unknown help URL, the
+host's own menu and a company id containing an encoded slash.
+
+The five covered patterns are `router.relative-context-navigation`,
+`router.critical-loading`, `router.guard-redirect`, `router.error-fallback` and
+`router.route-parameters`. These journeys were checked on published RC.2 and
+the explicit #2595 candidate at `a46dfd2565`, **not** a new published version.
+Check the printed router digest against the intended build; their version strings
+alone do not distinguish them. This is not a claim about a different mount,
+disabled interception, another corpus revision or other catalog entries.
+
 ## Dependency Boundary
 
 - no direct dependency on Atlas;

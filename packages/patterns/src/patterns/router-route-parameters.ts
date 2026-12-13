@@ -37,13 +37,21 @@ export class AdminRoutes {}
 `
       },
       {
+        path: 'admin-routes.html',
+        language: 'html',
+        contents: `<au-viewport></au-viewport>
+`
+      },
+      {
         path: 'company-route.ts',
         language: 'ts',
         contents: `import { route } from '@aurelia/router';
 import { ProjectDetailRoute } from './project-detail-route';
+import { ProjectListRoute } from './project-list-route';
 
 @route({
   routes: [
+    { path: '', component: ProjectListRoute, title: 'All projects' },
     {
       path: 'projects/:projectId',
       component: ProjectDetailRoute,
@@ -58,6 +66,32 @@ export class CompanyRoute {}
         path: 'company-route.html',
         language: 'html',
         contents: `<au-viewport></au-viewport>
+`
+      },
+      {
+        path: 'project-list-route.ts',
+        language: 'ts',
+        contents: `import { resolve } from 'aurelia';
+import { IRouteContext } from '@aurelia/router';
+
+export class ProjectListRoute {
+  private readonly routeContext = resolve(IRouteContext);
+  companyId = '';
+
+  loading(): void {
+    this.companyId = this.routeContext.getRouteParameters<{ companyId: string }>().companyId;
+  }
+}
+`
+      },
+      {
+        path: 'project-list-route.html',
+        language: 'html',
+        contents: `<h1>Projects for \${companyId}</h1>
+<ul>
+  <li><a href="../projects/k">Project k</a></li>
+  <li><a href="../projects/n">Project n</a></li>
+</ul>
 `
       },
       {
@@ -128,6 +162,10 @@ export class ProjectDetailRoute implements IRouteViewModel {
 
   project!: ProjectDetail;
 
+  get projectsPath(): string {
+    return '/companies/' + encodeURIComponent(this.project.companyId);
+  }
+
   async loading(_params: Params, _next: RouteNode): Promise<void> {
     const identity = this.routeContext.getRouteParameters<ProjectRouteIdentity, 'parent-first'>({
       mergeStrategy: 'parent-first',
@@ -144,7 +182,7 @@ export class ProjectDetailRoute implements IRouteViewModel {
         language: 'html',
         contents: `<article>
   <nav aria-label="Project navigation">
-    <a href.bind="'companies/' + project.companyId">All projects</a>
+    <a href.bind="projectsPath">All projects</a>
   </nav>
 
   <h1>\${project.name}</h1>
@@ -158,7 +196,7 @@ export class ProjectDetailRoute implements IRouteViewModel {
   adaptation: {
     assumptions: [
       {
-        summary: 'The route tree captures companyId on a parent route and projectId on a child route.'
+        summary: 'AdminRoutes is the root. /companies/:companyId opens the default project list. Its sibling detail route captures projectId.'
       },
       {
         summary: 'The loading hook owns the route-critical data request for this detail page.'
@@ -177,8 +215,8 @@ export class ProjectDetailRoute implements IRouteViewModel {
         action: 'Use `parent-first` for parent-owned identity; use append or by-route when duplicate names need explicit handling.'
       },
       {
-        summary: 'Keep parameter reading separate from data policy.',
-        action: 'Pass the aggregated identity into an injected service; add auth, cache, stale-response, and error policy there.'
+        summary: 'Test the return path at the actual mount.',
+        action: 'Open /companies/acme/projects/k?tab=activity, then use All projects. Check the same company appears on reload. Adjust the root path if nesting AdminRoutes.'
       }
     ]
   },

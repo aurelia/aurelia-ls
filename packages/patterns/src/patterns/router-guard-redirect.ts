@@ -66,8 +66,8 @@ export class ProjectRoutes {}
         language: 'ts',
         contents: `export class ProjectList {
   readonly projects = [
-    { id: 'release-readiness', name: 'Release readiness', path: 'projects/release-readiness' },
-    { id: 'unknown-project', name: 'Unknown project', path: 'projects/unknown-project' }
+    { id: 'release-readiness', name: 'Release readiness' },
+    { id: 'unknown-project', name: 'Unknown project' }
   ];
 }
 `
@@ -79,7 +79,7 @@ export class ProjectRoutes {}
   <h1>Projects</h1>
   <ul>
     <li repeat.for="project of projects; key.bind: project.id">
-      <a href.bind="project.path">\${project.name}</a>
+      <a href.bind="'../projects/' + project.id">\${project.name}</a>
     </li>
   </ul>
 </section>
@@ -128,7 +128,7 @@ export class ProjectGate implements IRouteViewModel {
         summary: 'Denied entry should redirect instead of rendering a partial page.'
       },
       {
-        summary: 'Critical data loading remains a separate `loading()` concern.'
+        summary: 'ProjectRoutes is the root. The list’s ../ link targets a sibling. A canLoad redirect starts at the root, not in the list.'
       }
     ],
     handoffNotes: [
@@ -141,8 +141,8 @@ export class ProjectGate implements IRouteViewModel {
         action: 'If the same permission or availability state is needed outside the route, keep it in an injected service instead of duplicating route logic.'
       },
       {
-        summary: 'Pair with shell navigation progress for visible waits.',
-        action: 'When guards or loading hooks do async work, use a shell-level router progress pattern so the user sees the navigation transaction.'
+        summary: 'Verify allowed and denied entry.',
+        action: 'Open both links from / and /projects, then try their URLs directly. Only the allowed project should render project details.'
       }
     ]
   },

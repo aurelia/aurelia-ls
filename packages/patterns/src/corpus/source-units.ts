@@ -548,7 +548,7 @@ function extractAffordanceSignals(language: string, sourceText: string): readonl
   if (isTemplateSource(normalizedLanguage, text) && /<au-viewport\b/i.test(text)) {
     add('route-viewport', 'template hosts routed content in an au-viewport');
   }
-  if (isTemplateSource(normalizedLanguage, text) && /<a\b[^>]*\b(?:href(?:\.bind)?|load)=["'][^"']+["']/i.test(text)) {
+  if (isTemplateSource(normalizedLanguage, text) && /<a\b[^>]*\s(?:href(?:\.bind)?|load)\s*=\s*(?:"[^"]+"|'[^']+')/i.test(text)) {
     add('route-link', 'template declares router navigation links');
   }
   if (/\b(?:INavigationModel|INavigationRoute)\b|\bnavigationModel\b/.test(text)) {
