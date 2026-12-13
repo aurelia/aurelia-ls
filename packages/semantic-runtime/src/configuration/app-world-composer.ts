@@ -1,6 +1,7 @@
 import type { KernelStore } from '../kernel/store.js';
 import type { ComputationRun } from '../kernel/computation-lifecycle.js';
 import { compilerTargetForRules, type AppFrameworkContexts } from '../framework/app-framework.js';
+import { RuntimeKeyMappingConfiguration } from '../template/runtime-event-modifier.js';
 import type { FrameworkSupportCatalogs } from '../framework/framework-support-authority.js';
 import type { ProjectBootFrame } from '../boot/frames.js';
 import type {
@@ -198,7 +199,10 @@ export class AureliaAppWorldComposer {
     const frameworkServiceCustomizations = new FrameworkServiceCustomizationRecognitionPass(
       this.store,
       this.publication,
-    ).recognize(configuration, diWorld, appRootContainers, typeSystem);
+    ).recognize(configuration, diWorld, appRootContainers, typeSystem, container => {
+      const owner = kernelConfiguration.appRoots.find(root => root.container.productHandle === container.productHandle);
+      return RuntimeKeyMappingConfiguration.forRules(owner == null ? undefined : this.framework?.roots.get(owner));
+    });
     const currentResourceCallableBindings = mergeStaticCallableExecutionBindings(
       [resourceCallableBindings],
       () => evaluationAuthority.requireCurrent(),

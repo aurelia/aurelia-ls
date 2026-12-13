@@ -38,6 +38,7 @@ import {
   visibleResourceLookupKeys,
 } from './resource-scope-builder.js';
 import { RuntimeRendererCatalogs } from './runtime-renderer-catalog-materializer.js';
+import { RuntimeKeyMappingConfiguration } from './runtime-event-modifier.js';
 import { compilerTargetForRules } from '../framework/app-framework.js';
 import type { SemanticFrameworkRule } from '../framework/versions.js';
 import type { FrameworkSupportCatalogs } from '../framework/framework-support-authority.js';
@@ -121,7 +122,7 @@ export class TemplateAuthoringCompilerWorldMaterializer {
       request.callableBindings,
       undefined,
       undefined,
-      undefined,
+      RuntimeKeyMappingConfiguration.forRules(request.frameworkRules),
       [],
       null,
       authoringResourceLookups(visibleResources),

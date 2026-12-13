@@ -30,6 +30,7 @@ const rules = {
   'repeat-array-adjacent-of': [[parser], 'Assign array repeat locals even without spaces around of.'],
   'constructor-terminator': [[parser], 'Accept a bare constructor before the end of an argument list.'],
   'optional-ancestor': [[parser, runtime], 'Guard the optional ancestor at its authored depth (#2471).'],
+  'keyboard-z': [[html], 'Include z, 90 and 122 in the default key map (#2445).'],
   'array-result-reconnect': [[html], 'Reconnect unchanged arrays on content refresh (#2469).'],
   'i18n-text': [translation, 'Render text translations literally instead of parsing HTML (#2424).'],
   'router.convention-id': [router, 'Apply the revised convention route identity.'],
@@ -50,6 +51,7 @@ const legacy = {
   'repeat-array-adjacent-of': false,
   'constructor-terminator': false,
   'optional-ancestor': false,
+  'keyboard-z': false,
   'array-result-reconnect': false,
   'i18n-text': false,
   'router.convention-id': false,
@@ -58,6 +60,7 @@ const legacy = {
 };
 const rc2 = {
   ...legacy,
+  'keyboard-z': true,
   'let-underscores': true,
   'conventions-static-au': true,
   'repeat-object-pattern': true,

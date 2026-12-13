@@ -615,6 +615,7 @@ export class FrameworkServiceCustomizationRecognitionPass {
     diWorld: DiWorldConstructionEmission,
     targetContainers: readonly Container[],
     typeSystem: TypeSystemProject,
+    initialKeys: (container: Container) => RuntimeKeyMappingConfiguration = () => RuntimeKeyMappingConfiguration.frameworkDefault,
   ): FrameworkServiceCustomizationProjectResult {
     const svgService = svgAnalyzerServiceLookup(this.publication, typeSystem, configuration, diWorld);
     const sourceIndex = new StaticProjectEvaluationSourceIndex(configuration.evaluation);
@@ -633,7 +634,10 @@ export class FrameworkServiceCustomizationRecognitionPass {
         scopes.push(new FrameworkServiceCustomizationScope(
           targetContainer.identityHandle,
           null,
-          FrameworkServiceCustomization.empty.withSvgAnalyzer(svgService(targetContainer)),
+          new FrameworkServiceCustomization(
+            AttributeMapperConfiguration.empty, ObserverLocatorConfiguration.empty,
+            initialKeys(targetContainer), StaticCallableExecutionBindings.empty,
+          ).withSvgAnalyzer(svgService(targetContainer)),
         ));
         continue;
       }
@@ -644,6 +648,7 @@ export class FrameworkServiceCustomizationRecognitionPass {
           new ConfigurationKernelPublication(this.store),
           localKeyPart(cohort.container.identityHandle),
         );
+        draft.runtimeKeyMapping = initialKeys(targetContainer);
         for (const slot of APP_TASK_SLOTS) {
           for (const registration of cohort.registrations) {
             if (registration.task.slot === slot) {

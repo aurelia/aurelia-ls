@@ -1,3 +1,4 @@
+import { frameworkRuleEnabled, type SemanticFrameworkRule } from '../framework/versions.js';
 import type {
   AddressHandle,
   ProvenanceHandle,
@@ -56,10 +57,22 @@ export class RuntimeKeyMappingEntry {
 export class RuntimeKeyMappingConfiguration {
   static readonly frameworkDefault = new RuntimeKeyMappingConfiguration(
     defaultRuntimeMetaMappings(),
-    defaultRuntimeKeyMappings(),
+    defaultRuntimeKeyMappings(26),
     true,
     true,
   );
+
+  private static readonly beforeZ = new RuntimeKeyMappingConfiguration(
+    defaultRuntimeMetaMappings(),
+    defaultRuntimeKeyMappings(25),
+    true,
+    true,
+  );
+
+  /** Select the initial service before AppTask overrides, never filter the resulting application map. */
+  static forRules(rules?: readonly SemanticFrameworkRule[]): RuntimeKeyMappingConfiguration {
+    return frameworkRuleEnabled(rules, 'keyboard-z', true) ? this.frameworkDefault : this.beforeZ;
+  }
 
   constructor(
     /** Effective modifier names mapped to KeyboardEvent/MouseEvent meta-property prefixes. */
@@ -180,7 +193,7 @@ function defaultRuntimeMetaMappings(): readonly RuntimeKeyMappingEntry[] {
   ];
 }
 
-function defaultRuntimeKeyMappings(): readonly RuntimeKeyMappingEntry[] {
+function defaultRuntimeKeyMappings(letters: 25 | 26): readonly RuntimeKeyMappingEntry[] {
   const entries = [
     new RuntimeKeyMappingEntry(RuntimeEventModifierName.Escape, 'Escape'),
     new RuntimeKeyMappingEntry(RuntimeEventModifierName.Enter, 'Enter'),
@@ -188,7 +201,7 @@ function defaultRuntimeKeyMappings(): readonly RuntimeKeyMappingEntry[] {
     new RuntimeKeyMappingEntry(RuntimeEventModifierName.Tab, 'tab'),
   ];
   // RC2's framework key map covers the complete A-Z/a-z range, including `z`, `90`, and `122`.
-  for (let index = 0; index < 26; index += 1) {
+  for (let index = 0; index < letters; index += 1) {
     const upper = String.fromCharCode(65 + index);
     const lower = String.fromCharCode(97 + index);
     entries.push(
