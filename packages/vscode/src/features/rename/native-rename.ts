@@ -1,15 +1,29 @@
 import type { CancellationToken, Position, ProviderResult, Range, TextDocument, WorkspaceEdit } from "vscode";
 import type { VscodeApi } from "../../vscode-api.js";
+import type { ProtocolWorkspaceEdit } from "@aurelia-ls/language-server/protocol";
 
-type Location = Range | { range: Range; placeholder: string };
+type Location = Range | { range: Range; placeholder: string; selectionKey?: string };
 interface Claim {
   readonly position: Position;
   readonly version: number;
   readonly current: () => boolean;
   readonly refusal?: string;
+  readonly selectionKey?: string;
 }
 
 const changed = "The source or Aurelia workspace changed. Retry the rename.";
+
+/** Recheck the whole semantic plan, not just hashes of the files it would edit. */
+export function assertRenamePlan(
+  selectionKey: string | undefined, edit: ProtocolWorkspaceEdit, current: ProtocolWorkspaceEdit | null,
+): void {
+  const expected = edit.aureliaRename;
+  if (!expected?.planKey || !expected.selectionKey || !current?.aureliaRename
+    || (selectionKey != null && selectionKey !== expected.selectionKey)
+    || current.aureliaRename.selectionKey !== expected.selectionKey || current.aureliaRename.planKey !== expected.planKey) {
+    throw new Error("The rename plan or its project inputs changed. Review the rename again.");
+  }
+}
 
 /**
  * VS Code's RenameSkeleton tries later providers on both undefined and rejectReason (including
@@ -19,8 +33,10 @@ const changed = "The source or Aurelia workspace changed. Retry the rename.";
  */
 export function nativeRenameBoundary(vscode: VscodeApi) {
   const claims = new WeakMap<TextDocument, Claim>();
-  const warn = (message: string) => {
-    void vscode.window.showWarningMessage(`Aurelia rename blocked: ${message}`);
+  const warn = (document: TextDocument, message: string, newName?: string) => {
+    const file = document.uri.path.split("/").at(-1);
+    const to = newName == null ? "" : ` to “${newName}”`;
+    void vscode.window.showWarningMessage(`Aurelia rename blocked${to} in ${file}: ${message}`);
   };
 
   return {
@@ -32,15 +48,17 @@ export function nativeRenameBoundary(vscode: VscodeApi) {
       claims.delete(document);
       try {
         const location = await work();
-        if (token?.isCancellationRequested || location == null) return undefined;
-        if (document.isClosed || document.version !== version || !current()) throw new Error(changed);
-        claims.set(document, { position, version, current });
+        if (token?.isCancellationRequested) return undefined;
+        if (document.isClosed || document.version !== version) throw new Error(changed);
+        if (location == null) return undefined;
+        if (!current()) throw new Error(changed);
+        claims.set(document, { position, version, current, selectionKey: "selectionKey" in location ? location.selectionKey : undefined });
         return location;
       } catch (error) {
         if (token?.isCancellationRequested) return undefined;
         const refusal = error instanceof Error ? error.message : String(error);
         claims.set(document, { position, version, current, refusal });
-        warn(refusal);
+        warn(document, refusal);
         // Rejecting prepare lets the built-in provider skip Aurelia altogether. The local word
         // is only a UI anchor for the refusal, not authority to generate a replacement.
         return document.getWordRangeAtPosition(position)
@@ -48,8 +66,8 @@ export function nativeRenameBoundary(vscode: VscodeApi) {
       }
     },
     async edits(
-      document: TextDocument, position: Position, token: CancellationToken,
-      work: () => ProviderResult<WorkspaceEdit>,
+      document: TextDocument, position: Position, newName: string, token: CancellationToken,
+      work: (selectionKey?: string) => ProviderResult<WorkspaceEdit>,
     ): Promise<WorkspaceEdit | undefined> {
       const prepared = claims.get(document);
       const claim = prepared?.position.line === position.line && prepared.position.character === position.character
@@ -57,9 +75,9 @@ export function nativeRenameBoundary(vscode: VscodeApi) {
       const version = document.version;
       try {
         if (token?.isCancellationRequested) return undefined;
-        if (claim?.refusal) throw new Error(claim.refusal);
+        if (claim?.refusal != null) throw new Error(claim.refusal);
         if (claim && (claim.version !== version || !claim.current())) throw new Error(changed);
-        const edit = await work();
+        const edit = await work(claim?.selectionKey);
         if (token?.isCancellationRequested) return undefined;
         if (document.isClosed || document.version !== version || (claim && (edit == null || !claim.current()))) {
           throw new Error(changed);
@@ -67,7 +85,7 @@ export function nativeRenameBoundary(vscode: VscodeApi) {
         return edit ?? undefined;
       } catch (error) {
         if (token?.isCancellationRequested) return undefined;
-        warn(error instanceof Error ? error.message : String(error));
+        warn(document, error instanceof Error ? error.message : String(error), newName);
         return new vscode.WorkspaceEdit();
       }
     },

@@ -250,6 +250,14 @@ describe("initialization", () => {
     } as never)).toThrowError(expect.objectContaining({ code: ErrorCodes.InvalidParams }));
   });
 
+  test.each(["redesign-2595-a46dfd2565", "off"])("honors the explicit router hover setting %s without configuration pull", value => {
+    const harness = createLifecycleHarness();
+    handleInitialize(harness.ctx as never, {
+      rootUri: workspaceUri, initializationOptions: { routerComparison: value }, capabilities: {},
+    } as never);
+    expect(harness.ctx.routerComparison).toBe(value === "off" ? undefined : value);
+  });
+
   test("configures typed nested workspace exclusions and rejects malformed topology", () => {
     const harness = createLifecycleHarness();
     const excludedUri = workspaceFileUri("packages/disabled");

@@ -71,6 +71,7 @@ import {
   templateCodeActionResolveRefusalFromValue,
   type FrameworkCapabilityExplanationParams,
   type RenameCandidateLocation,
+  type RenamePreparation,
   type ProtocolWorkspaceEdit,
   type TemplateCodeActionResolveRefusal,
   type TemplateCodeActionResolveData,
@@ -3526,13 +3527,21 @@ export function mapSemanticRuntimeTemplateRenameCandidates(
   return { value: candidates, failures };
 }
 
+function renameSelectionKey(result: SemanticTemplateRenameResult): string {
+  const identity = (source: SemanticSourceReference | null) => {
+    const exact = semanticExactSourceReference(source);
+    return exact == null ? null : [semanticSourceReferencePath(exact), exact.start, exact.end];
+  };
+  return stableDigest({ active: identity(result.activeSource), target: identity(result.targetSource), name: result.selectedMemberName });
+}
+
 export function mapSemanticRuntimeTemplatePrepareRename(
   answer: SemanticRuntimeAnswer<SemanticTemplateRenameResult>,
   options: {
     readonly documentUris: WorkspaceDocumentUris;
     readonly originDocument: TextDocument;
   },
-): { range: Range; placeholder: string } | null {
+): RenamePreparation | null {
   if (answer.value.status !== "available" || answer.value.placeholder == null) {
     return null;
   }
@@ -3548,7 +3557,9 @@ export function mapSemanticRuntimeTemplatePrepareRename(
     return null;
   }
   const range = semanticSourceRangeForDocument(source, options.originDocument);
-  return range == null ? null : { range, placeholder: answer.value.placeholder };
+  return range == null ? null : {
+    range, placeholder: answer.value.placeholder, selectionKey: renameSelectionKey(answer.value),
+  };
 }
 
 /** Rename mapping result: a complete WorkspaceEdit or the reasons no edit may be applied. */
@@ -3589,12 +3600,25 @@ export function mapSemanticRuntimeTemplateRenameEdit(
   if (answer.value.status !== "available" || answer.value.edits.length === 0) {
     return { edit: null, failures: ["The rename answer carries no applicable edits."] };
   }
-  return mapSemanticRuntimeWorkspaceEditRows(answer.value.edits, {
+  if (answer.value.candidateRows?.length) {
+    return { edit: null, failures: ["Rename includes unverified references."] };
+  }
+  const mapped = mapSemanticRuntimeWorkspaceEditRows(answer.value.edits, {
     documentUris: options.documentUris,
     originDocument: options.originDocument,
     lookupDocumentSnapshot,
     emptyFailure: "No rename edit rows could be mapped.",
   });
+  if (mapped.edit == null || !answer.analysisBasis) return mapped;
+  const selectionKey = renameSelectionKey(answer.value);
+  const aliases = answer.value.preservedAliases;
+  const preservedAliases = aliases == null ? null : {
+    total: aliases.total, examples: [...new Set(aliases.rows.map(row => row.name))],
+  };
+  const planKey = stableDigest({
+    revision: answer.analysisBasis.revision, selectionKey, preservedAliases, edit: mapped.edit,
+  });
+  return { ...mapped, edit: { ...mapped.edit, aureliaRename: { selectionKey, planKey, preservedAliases } } };
 }
 
 function mapSemanticRuntimeWorkspaceEditRows(

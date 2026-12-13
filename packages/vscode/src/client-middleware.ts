@@ -3,7 +3,7 @@ import type { Middleware } from "vscode-languageclient/node";
 import type * as LanguageClientProtocol from "vscode-languageclient/node";
 import {
   AURELIA_TEMPLATE_CODE_ACTION_RESOLVE_SCHEMA,
-  type ProtocolRange,
+  type RenamePreparation,
   type ProtocolWorkspaceEdit,
   templateCodeActionResolveRefusalFromData,
   type TemplateCodeActionResolveRefusalKind,
@@ -15,7 +15,7 @@ import {
 } from "./extension-host-observation.js";
 import type { ClientLogger } from "./log.js";
 import type { VscodeApi } from "./vscode-api.js";
-import { nativeRenameBoundary } from "./features/rename/native-rename.js";
+import { assertRenamePlan, nativeRenameBoundary } from "./features/rename/native-rename.js";
 import type { NativeTypeScriptProblemOwnership } from "./native-typescript-problem-ownership.js";
 import {
   globalActivationTopologyOwner,
@@ -153,7 +153,7 @@ export function createMiddleware(
         () => client.currentIncarnation(rawClient, sourceUri) === originatingIncarnation, async () => {
           // The SDK treats an ordinary null (no Aurelia symbol) as an exception. Preserve
           // the distinction between that safe handoff and a refused semantic operation.
-          const prepared = await rawClient.sendRequest<{ range: ProtocolRange; placeholder: string } | null>(
+          const prepared = await rawClient.sendRequest<RenamePreparation | null>(
             "textDocument/prepareRename",
             { textDocument: { uri: sourceUri }, position: { line: position.line, character: position.character } },
             token,
@@ -163,12 +163,13 @@ export function createMiddleware(
           return {
             range: new vscode.Range(start.line, start.character, end.line, end.character),
             placeholder: prepared.placeholder,
+            selectionKey: prepared.selectionKey,
           };
         });
     },
     provideRenameEdits: (document, position, newName, token) => {
       if (!isAureliaTemplateDocument(document)) return undefined;
-      return rename.edits(document, position, token, async () => {
+      return rename.edits(document, position, newName, token, async selectionKey => {
         const rawClient = client.client;
         if (!rawClient) return undefined;
         const sourceUri = document.uri.toString();
@@ -176,7 +177,7 @@ export function createMiddleware(
         if (originatingIncarnation == null) {
           throw new Error("Aurelia rename was blocked because the workspace session changed; retry the rename.");
         }
-        const protocolEdit = await rawClient.sendRequest<ProtocolWorkspaceEdit | null>(
+        const read = () => rawClient.sendRequest<ProtocolWorkspaceEdit | null>(
           "textDocument/rename",
           {
             textDocument: { uri: document.uri.toString() },
@@ -185,6 +186,7 @@ export function createMiddleware(
           },
           token,
         );
+        const protocolEdit = await read();
         if (token.isCancellationRequested || protocolEdit == null) {
           return undefined;
         }
@@ -197,6 +199,7 @@ export function createMiddleware(
           throw new Error("Aurelia rename returned no convertible workspace edit.");
         }
         assertMiddlewareIncarnationCurrent(client, rawClient, sourceUri, originatingIncarnation, "Aurelia rename");
+        assertRenamePlan(selectionKey, protocolEdit, await read());
         await assertWorkspaceEditTransactionCurrent(
           vscode,
           protocolEdit,

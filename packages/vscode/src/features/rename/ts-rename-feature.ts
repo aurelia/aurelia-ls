@@ -18,7 +18,7 @@ import type {
 } from "vscode";
 import type { RenameFromTsResponse } from "../../types.js";
 import { assertWorkspaceEditTransactionCurrent } from "../../workspace-edit-versions.js";
-import { nativeRenameBoundary } from "./native-rename.js";
+import { assertRenamePlan, nativeRenameBoundary } from "./native-rename.js";
 import {
   AureliaSemanticSessionState,
   type AureliaLanguageClientSession,
@@ -34,141 +34,150 @@ const SCRIPT_RENAME_SELECTOR: DocumentSelector = [
 export const TsRenameFeature: ClientFeature = {
   id: "rename.tsPropagate",
   activate: (ctx, own) => {
-    const vscode = ctx.vscode;
-    const log = ctx.logger;
-
-    const boundary = nativeRenameBoundary(vscode);
-    const implementation = {
-      provideRenameEdits: async (document, position, newName, token) => {
-        if (
-          isCancelled(token)
-          || !isScriptDocument(document)
-        ) {
-          return undefined;
-        }
-        const sessionState = ctx.languageClient.semanticSessionStateForUri(document.uri);
-        if (
-          sessionState === AureliaSemanticSessionState.Unowned
-          || sessionState === AureliaSemanticSessionState.Unavailable
-        ) return undefined;
-        if (sessionState === AureliaSemanticSessionState.Transitioning) {
-          throw new Error("Aurelia cross-domain rename is temporarily unavailable while workspace ownership reconciles; retry the rename.");
-        }
-        const originatingSession = ctx.languageClient.sessionForUri(document.uri);
-        if (originatingSession == null) return undefined;
-        const originatingIncarnation = originatingSession.incarnation;
-
-        log.debug(`[TsRename] rename: ${document.uri.fsPath}:${position.line}:${position.character} -> "${newName}"`);
-
-        const aureliaRename = await ctx.lsp.renameFromTs(
-          document.uri.toString(),
-          { line: position.line, character: position.character },
-          newName,
-          token,
-        );
-        if (isCancelled(token)) return undefined;
-        assertSessionCurrent(ctx, document, originatingSession, originatingIncarnation);
-
-        if (aureliaRename.status === "blocked" || aureliaRename.status === "refused") {
-          const message = renameFailureMessage(aureliaRename);
-          log.warn(`[TsRename] ${message}`);
-          throw new Error(message);
-        }
-
-        assertNoUnresolvedCandidates(aureliaRename);
-
-        if (aureliaRename.status === "not-applicable") {
-          log.debug(`[TsRename] falling through to TypeScript rename: ${aureliaRename.reason}`);
-          return undefined;
-        }
-
-        if (aureliaRename.status === "available") {
-          throw new Error("Aurelia cross-domain rename returned a prepare result for an edit request.");
-        }
-
-        const edit = await ctx.lsp.convertWorkspaceEdit(
-          originatingSession,
-          aureliaRename.workspaceEdit,
-          token,
-        );
-        if (isCancelled(token)) return undefined;
-        assertSessionCurrent(ctx, document, originatingSession, originatingIncarnation);
-        if (edit == null) {
-          throw new Error("Aurelia cross-domain rename returned no convertible workspace edit.");
-        }
-        await assertWorkspaceEditTransactionCurrent(
-          ctx.vscode,
-          aureliaRename.workspaceEdit,
-          "Aurelia cross-domain rename was blocked because target documents changed",
-        );
-        assertSessionCurrent(ctx, document, originatingSession, originatingIncarnation);
-
-        log.debug(`[TsRename] atomic plan: ${edit.entries().length} files`);
-        return edit;
-      },
-
-      prepareRename: async (document, position, token) => {
-        if (
-          isCancelled(token)
-          || !isScriptDocument(document)
-        ) {
-          return undefined;
-        }
-        const sessionState = ctx.languageClient.semanticSessionStateForUri(document.uri);
-        if (
-          sessionState === AureliaSemanticSessionState.Unowned
-          || sessionState === AureliaSemanticSessionState.Unavailable
-        ) return undefined;
-        if (sessionState === AureliaSemanticSessionState.Transitioning) {
-          throw new Error("Aurelia cross-domain rename is temporarily unavailable while workspace ownership reconciles; retry the rename.");
-        }
-        const originatingSession = ctx.languageClient.sessionForUri(document.uri);
-        if (originatingSession == null) return undefined;
-        const originatingIncarnation = originatingSession.incarnation;
-        const response = await ctx.lsp.renameFromTs(
-          document.uri.toString(),
-          { line: position.line, character: position.character },
-          undefined,
-          token,
-        );
-        if (isCancelled(token)) return undefined;
-        assertSessionCurrent(ctx, document, originatingSession, originatingIncarnation);
-        if (response.status === "blocked" || response.status === "refused") {
-          throw new Error(renameFailureMessage(response));
-        }
-        assertNoUnresolvedCandidates(response);
-        if (response.status === "not-applicable") return undefined;
-        if (response.status !== "available") {
-          throw new Error("Aurelia cross-domain rename returned an edit result during preparation.");
-        }
-        return {
-          range: new vscode.Range(
-            new vscode.Position(response.range.start.line, response.range.start.character),
-            new vscode.Position(response.range.end.line, response.range.end.character),
-          ),
-          placeholder: response.placeholder,
-        };
-      },
-    } satisfies RenameProvider;
-
-    const provider: RenameProvider = {
-      provideRenameEdits: (document, position, newName, token) =>
-        boundary.edits(document, position, token, () => implementation.provideRenameEdits(document, position, newName, token)),
-      prepareRename: (document, position, token) => {
-        const owner = ctx.languageClient.sessionForUri(document.uri);
-        const incarnation = owner?.incarnation;
-        const current = () => {
-          const session = ctx.languageClient.sessionForUri(document.uri);
-          return session != null && session.client === owner?.client && session.incarnation === incarnation;
-        };
-        return boundary.prepare(document, position, token, current, () => implementation.prepareRename(document, position, token));
-      },
-    };
-
-    log.debug("[TsRename] activated");
-    own(vscode.languages.registerRenameProvider(SCRIPT_RENAME_SELECTOR, provider));
+    ctx.logger.debug("[TsRename] activated");
+    own(ctx.vscode.languages.registerRenameProvider(SCRIPT_RENAME_SELECTOR, createTsRenameProvider(ctx)));
   },
 };
+
+export function createTsRenameProvider(ctx: ClientContext): RenameProvider {
+  const vscode = ctx.vscode;
+  const log = ctx.logger;
+
+  const boundary = nativeRenameBoundary(vscode);
+  const implementation = {
+    provideRenameEdits: async (document, position, newName, token, selectionKey?: string) => {
+      if (
+        isCancelled(token)
+        || !isScriptDocument(document)
+      ) {
+        return undefined;
+      }
+      const sessionState = ctx.languageClient.semanticSessionStateForUri(document.uri);
+      if (
+        sessionState === AureliaSemanticSessionState.Unowned
+        || sessionState === AureliaSemanticSessionState.Unavailable
+      ) return undefined;
+      if (sessionState === AureliaSemanticSessionState.Transitioning) {
+        throw new Error("Aurelia cross-domain rename is temporarily unavailable while workspace ownership reconciles; retry the rename.");
+      }
+      const originatingSession = ctx.languageClient.sessionForUri(document.uri);
+      if (originatingSession == null) return undefined;
+      const originatingIncarnation = originatingSession.incarnation;
+
+      log.debug(`[TsRename] rename: ${document.uri.fsPath}:${position.line}:${position.character} -> "${newName}"`);
+
+      const version = document.version;
+      const read = () => ctx.lsp.renameFromTs(
+        document.uri.toString(),
+        { line: position.line, character: position.character },
+        newName,
+        token,
+        version,
+      );
+      const aureliaRename = await read();
+      if (isCancelled(token)) return undefined;
+      assertSessionCurrent(ctx, document, originatingSession, originatingIncarnation);
+
+      if (aureliaRename.status === "blocked" || aureliaRename.status === "refused") {
+        const message = renameFailureMessage(aureliaRename);
+        log.warn(`[TsRename] ${message}`);
+        throw new Error(message);
+      }
+
+      assertNoUnresolvedCandidates(aureliaRename);
+
+      if (aureliaRename.status === "not-applicable") {
+        log.debug(`[TsRename] falling through to TypeScript rename: ${aureliaRename.reason}`);
+        return undefined;
+      }
+
+      if (aureliaRename.status === "available") {
+        throw new Error("Aurelia cross-domain rename returned a prepare result for an edit request.");
+      }
+
+      const edit = await ctx.lsp.convertWorkspaceEdit(
+        originatingSession,
+        aureliaRename.workspaceEdit,
+        token,
+      );
+      if (isCancelled(token)) return undefined;
+      assertSessionCurrent(ctx, document, originatingSession, originatingIncarnation);
+      if (edit == null) {
+        throw new Error("Aurelia cross-domain rename returned no convertible workspace edit.");
+      }
+      const fresh = await read();
+      assertRenamePlan(selectionKey, aureliaRename.workspaceEdit, fresh.status === "success" ? fresh.workspaceEdit : null);
+      await assertWorkspaceEditTransactionCurrent(
+        ctx.vscode,
+        aureliaRename.workspaceEdit,
+        "Aurelia cross-domain rename was blocked because target documents changed",
+      );
+      assertSessionCurrent(ctx, document, originatingSession, originatingIncarnation);
+
+      log.debug(`[TsRename] atomic plan: ${edit.entries().length} files`);
+      return edit;
+    },
+
+    prepareRename: async (document, position, token) => {
+      if (
+        isCancelled(token)
+        || !isScriptDocument(document)
+      ) {
+        return undefined;
+      }
+      const sessionState = ctx.languageClient.semanticSessionStateForUri(document.uri);
+      if (
+        sessionState === AureliaSemanticSessionState.Unowned
+        || sessionState === AureliaSemanticSessionState.Unavailable
+      ) return undefined;
+      if (sessionState === AureliaSemanticSessionState.Transitioning) {
+        throw new Error("Aurelia cross-domain rename is temporarily unavailable while workspace ownership reconciles; retry the rename.");
+      }
+      const originatingSession = ctx.languageClient.sessionForUri(document.uri);
+      if (originatingSession == null) return undefined;
+      const originatingIncarnation = originatingSession.incarnation;
+      const response = await ctx.lsp.renameFromTs(
+        document.uri.toString(),
+        { line: position.line, character: position.character },
+        undefined,
+        token,
+        document.version,
+      );
+      if (isCancelled(token)) return undefined;
+      assertSessionCurrent(ctx, document, originatingSession, originatingIncarnation);
+      if (response.status === "blocked" || response.status === "refused") {
+        throw new Error(renameFailureMessage(response));
+      }
+      assertNoUnresolvedCandidates(response);
+      if (response.status === "not-applicable") return undefined;
+      if (response.status !== "available") {
+        throw new Error("Aurelia cross-domain rename returned an edit result during preparation.");
+      }
+      return {
+        range: new vscode.Range(
+          new vscode.Position(response.range.start.line, response.range.start.character),
+          new vscode.Position(response.range.end.line, response.range.end.character),
+        ),
+        placeholder: response.placeholder,
+        selectionKey: response.selectionKey,
+      };
+    },
+  } satisfies RenameProvider;
+
+  return {
+    provideRenameEdits: (document, position, newName, token) =>
+      boundary.edits(document, position, newName, token, key => implementation.provideRenameEdits(document, position, newName, token, key)),
+    prepareRename: (document, position, token) => {
+      const owner = ctx.languageClient.sessionForUri(document.uri);
+      const incarnation = owner?.incarnation;
+      const current = () => {
+        const session = ctx.languageClient.sessionForUri(document.uri);
+        return session != null && session.client === owner?.client && session.incarnation === incarnation;
+      };
+      return boundary.prepare(document, position, token, current, () => implementation.prepareRename(document, position, token));
+    },
+  };
+}
 
 function assertSessionCurrent(
   ctx: ClientContext,

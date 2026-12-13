@@ -12,6 +12,7 @@ import {
   HoverRequest,
   DefinitionRequest,
   LSPErrorCodes,
+  type CompletionList,
   type Diagnostic,
   type LocationLink,
 } from "vscode-languageserver/node";
@@ -29,6 +30,8 @@ import {
   waitForDiagnostics,
   waitForExit,
 } from "./helpers/lsp-harness.js";
+
+const corrected = "redesign-2595-a46dfd2565";
 
 test("Worker polls shared cancellation for migration and preserves independent router hover settings", async () => {
   const app = routerReviewApp();
@@ -52,6 +55,8 @@ test("Worker polls shared cancellation for migration and preserves independent r
       textDocument: { uri }, position: { line: 0, character: 10 },
     }, token.token));
     expect(await hover()).toMatch(/#2595.*Report at \/reports/i);
+    setting = corrected;
+    expect(await hover()).toContain("a46dfd2565");
     setting = "off";
     expect(await hover()).not.toContain("#2595");
     const migration = { uri, documentVersion: 1, target: "redesign-2595-a46dfd2565", page: { size: 1 } };
@@ -152,6 +157,100 @@ test("router preview follows an unsaved route declaration and undo without chang
   }
 }, 90_000);
 
+test("the corrected proposal is hover-only until an active project profile changes the collision", async () => {
+  const app = routerReviewApp();
+  const config = '{"version":2}';
+  app.save("aurelia.project.json", config);
+  const html = fileUri(app.root, "app.html");
+  const script = fileUri(app.root, "app.ts");
+  const settings = fileUri(app.root, "aurelia.project.json");
+  const { connection, child, dispose, getStderr } = startServer(app.root);
+  const configuration = { "aurelia.routerComparison": "off" };
+  const cursor = (line: number) => ({
+    textDocument: { uri: html }, position: { line, character: line === 1 ? 17 : 10 },
+  });
+  const hover = async (line = 0) => decodeHover(await connection.sendRequest(HoverRequest.type, cursor(line)));
+  const completions = async (line: number) =>
+    (await connection.sendRequest<CompletionList>("textDocument/completion", cursor(line))).items
+      .filter(item => item.data?.semanticRuntime?.candidateKind === "router-route");
+  const inspect = async (line: number, kind: "id" | "path", component: "Archive" | "Report") => {
+    const position = cursor(line);
+    const tokenStart = position.position.character - 1;
+    const range = { start: { line, character: tokenStart }, end: { line, character: tokenStart + "reports".length } };
+    const card = await connection.sendRequest(HoverRequest.type, position);
+    expect(decodeHover(card)).toContain(`(route ${kind}) "reports"`);
+    expect(card?.range).toEqual(range);
+    const links = await connection.sendRequest(DefinitionRequest.type, position) as LocationLink[];
+    const start = declarations.indexOf("'reports'", declarations.indexOf(`${kind}:'reports'`));
+    expect(links).toHaveLength(1);
+    expect(normalizedUriPath(links[0]!.targetUri)).toBe(normalizedUriPath(script));
+    expect(links[0]!.targetSelectionRange).toEqual({
+      start: positionAt(declarations, start), end: positionAt(declarations, start + "'reports'".length),
+    });
+    const choices = await completions(line);
+    const reports = choices.filter(item => item.label === "reports");
+    expect(reports).toHaveLength(1);
+    expect(reports[0]?.documentation).toContain(component);
+    expect(reports[0]?.textEdit).toEqual({ newText: "reports", range });
+    return choices.map(item => item.label);
+  };
+  const problems = async () => await waitForDiagnostics(connection, child, getStderr, html, 30_000);
+  try {
+    await initialize(connection, child, getStderr, app.root, { configuration });
+    openDocument(connection, html, "html", shell);
+    openDocument(connection, script, "typescript", declarations);
+    openDocument(connection, settings, "jsonc", config);
+    const original = await inspect(0, "id", "Archive");
+    expect(original).toContain("report-list");
+    expect(await problems()).toEqual([]);
+
+    configuration["aurelia.routerComparison"] = corrected;
+    const comparison = await hover();
+    expect(comparison).toContain("a46dfd2565");
+    expect(comparison).toContain("Archive");
+    expect(comparison).toContain("Report");
+    expect(await inspect(0, "id", "Archive")).toEqual(original);
+    await inspect(1, "id", "Archive");
+    expect(await problems()).toEqual([]);
+
+    configuration["aurelia.routerComparison"] = "off";
+    changeDocument(connection, settings, JSON.stringify({ version: 2, frameworkProfile: corrected }), 2);
+    expect(await inspect(0, "path", "Report")).not.toContain("report-list");
+    expect(await inspect(1, "id", "Archive")).not.toContain("archive");
+    expect(readFileSync(path.join(app.root, "aurelia.project.json"), "utf8")).toBe(config);
+    await connection.sendNotification("textDocument/didClose", { textDocument: { uri: settings } });
+    expect(await inspect(0, "id", "Archive")).toEqual(original);
+
+    // Keep an app-owned namesake out of both the active router and an opted-in comparison.
+    configuration["aurelia.routerComparison"] = corrected;
+    const local = declarations.replace("@route(", "@customAttribute('load') class LoadCustomAttribute {}\n@route(")
+      .replace("name:'router-app',", "name:'router-app', dependencies:[LoadCustomAttribute],");
+    changeDocument(connection, script, local, 2);
+    expect(await hover()).not.toMatch(/#2595|\(route (?:id|path)\)/u);
+    expect(await completions(0)).toEqual([]);
+    changeDocument(connection, script, declarations, 3);
+    expect(await hover()).toBe(comparison);
+    expect(await inspect(0, "id", "Archive")).toEqual(original);
+
+    const disabled = declarations.replace(",RouterConfiguration)",
+      ",RouterConfiguration.customize({useHref:false,basePath:'/app/',useUrlFragmentHash:true}))");
+    changeDocument(connection, script, disabled, 4);
+    changeDocument(connection, html, shell.replace("load=", "href="), 2);
+    const correctedHref = await hover();
+    expect(correctedHref).toContain("a46dfd2565");
+    expect(correctedHref).toMatch(/literal|browser|no router click/i);
+    configuration["aurelia.routerComparison"] = "redesign-2595";
+    expect(await hover()).not.toContain("a46dfd2565");
+    configuration["aurelia.routerComparison"] = "off";
+    expect(await hover()).not.toContain("#2595");
+  } finally {
+    dispose();
+    child.kill("SIGKILL");
+    await waitForExit(child);
+    app.dispose();
+  }
+}, 120_000);
+
 test("hover configuration races refuse the old position, and two repeated misses retain distinct ranges", async () => {
   const app = routerReviewApp();
   const html = fileUri(app.root, "app.html");
@@ -177,10 +276,15 @@ test("hover configuration races refuse the old position, and two repeated misses
       const diagnostics = await waitForDiagnostics(connection, child, getStderr, html, 20_000) as Diagnostic[];
       return diagnostics.filter(row => row.code === "AUR3401").map(row => row.range);
     };
-    expect(await misses()).toEqual([0, 1].map(line => ({
+    const ranges = [0, 1].map(line => ({
       start: { line, character: 9 }, end: { line, character: 13 },
-    })));
-    changeDocument(connection, html, shell, 3);
+    }));
+    expect(await misses()).toEqual(ranges);
+    changeDocument(connection, html, bad.replace("typo", "archive"), 3);
+    expect(await misses()).toEqual([ranges[1]]);
+    changeDocument(connection, html, bad, 4);
+    expect(await misses()).toEqual(ranges);
+    changeDocument(connection, html, shell, 5);
     expect(await misses()).toEqual([]);
     expect(decodeHover(await connection.sendRequest(HoverRequest.type, cursor))).toContain("#2595");
   } finally {

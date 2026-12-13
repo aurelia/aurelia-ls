@@ -16,6 +16,7 @@ import {
   type FrameworkReportResponse,
   type RouterMigrationParams,
   type RouterMigrationResponse,
+  type RenamePreparation,
   type FrameworkCapabilityExplanationParams,
   type FrameworkCapabilityExplanationResponse,
   type ResourceAvailabilityExplanationParams,
@@ -419,6 +420,7 @@ export class LspFacade implements Disposable {
     position: { line: number; character: number },
     newName: string | undefined,
     token?: CancellationToken,
+    documentVersion?: number,
   ): Promise<RenameFromTsResponse> {
     const session = this.#sessionForUri(uri);
     if (session == null) {
@@ -432,7 +434,7 @@ export class LspFacade implements Disposable {
       const response = await this.#sendRequest<RenameFromTsResponse | null>(
         session,
         AureliaProtocolRequest.RenameFromTypeScript,
-        { uri, position: protocolPosition(position), ...(newName == null ? {} : { newName }) },
+        { uri, position: protocolPosition(position), ...(newName == null ? {} : { newName }), ...(documentVersion == null ? {} : { documentVersion }) },
         token,
       );
       return response ?? {
@@ -449,6 +451,20 @@ export class LspFacade implements Disposable {
         message: `Aurelia cross-domain rename request failed: ${message}`,
       };
     }
+  }
+
+  async prepareTemplateRename(uri: string, position: { line: number; character: number }, token: CancellationToken) {
+    const session = this.#sessionForUri(uri);
+    if (!session) return null;
+    return this.#sendRequest<RenamePreparation | null>(session, "textDocument/prepareRename",
+      { textDocument: { uri }, position: protocolPosition(position) }, token);
+  }
+
+  async renameTemplate(uri: string, position: { line: number; character: number }, newName: string, token: CancellationToken) {
+    const session = this.#sessionForUri(uri);
+    if (!session) return null;
+    return this.#sendRequest<ProtocolWorkspaceEdit | null>(session, "textDocument/rename",
+      { textDocument: { uri }, position: protocolPosition(position), newName }, token);
   }
 
   async convertWorkspaceEdit(

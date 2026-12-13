@@ -500,6 +500,7 @@ describe("handleRenameFromTs", () => {
 
     expect(result).toEqual({
       status: "available",
+      selectionKey: expect.stringMatching(/^[a-f0-9]{64}$/u),
       range: {
         start: { line: 0, character: 12 },
         end: { line: 0, character: 17 },

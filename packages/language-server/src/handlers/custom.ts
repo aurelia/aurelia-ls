@@ -70,6 +70,7 @@ import { createLanguageServerSupportSnapshot } from "../support-snapshot.js";
 import { handleBuildProfile } from "./build-profile.js";
 import { handleFrameworkReport } from "./framework-report.js";
 import { handleRouterMigration } from "./router-migration.js";
+import { renameTargetProblem } from "./rename-targets.js";
 import {
   AppProjectSelection,
   AureliaProtocolRequest,
@@ -963,6 +964,9 @@ export async function handleRenameFromTs(
   }
 
   const sourcePath = ctx.documentUris.authoredHostPath(params.uri);
+  if (params.documentVersion != null && operation.documents.openDocument(params.uri)?.version !== params.documentVersion) {
+    return renameFromTsBlocked("document-changed", "The source document changed. Retry the rename.");
+  }
   const doc = sourcePath == null ? null : operation.documents.ensureProgramDocument(params.uri);
   if (doc == null || sourcePath == null) {
     return renameFromTsBlocked("document-unavailable", "Aurelia cross-domain rename could not read the TypeScript document.");
@@ -1301,7 +1305,7 @@ export function registerCustomHandlers(ctx: ServerContext): void {
   ctx.connection.onRequest(AureliaProtocolRequest.RenameFromTypeScript, (params: RenameFromTsParams, token: CancellationToken) =>
     documentRequest(ctx, "renameFromTs", token, params.uri,
       (_operation, failure): RenameFromTsResponse => ({
-        status: "not-applicable",
+        status: failure === "ambiguous" ? "blocked" : "not-applicable",
         reason: failure === "ambiguous" ? "source-project-ambiguous" : "source-not-authored",
         message: failure === "ambiguous"
           ? "Aurelia cross-domain rename is unavailable because this source belongs to multiple projects."
@@ -1311,7 +1315,14 @@ export function registerCustomHandlers(ctx: ServerContext): void {
         candidateCount: 0,
         candidates: [],
       }),
-      (guard) => handleRenameFromTs(ctx, params, guard),
+      async guard => {
+        const answer = await handleRenameFromTs(ctx, params, guard);
+        if (answer.status === "success") {
+          const reason = await renameTargetProblem(ctx, guard, params.uri, answer.workspaceEdit);
+          if (reason) return renameFromTsBlocked("target-unavailable", reason);
+        }
+        return answer;
+      },
       { requireExactProjectOwner: true }));
 }
 

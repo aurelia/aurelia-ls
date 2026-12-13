@@ -219,6 +219,7 @@ function renameHarness(options: {
     ? stubDocument(targetUri, "typescript", 1, targetText)
     : null;
   const protocolEdit: ProtocolWorkspaceEdit = {
+    aureliaRename: { selectionKey: "title", planKey: "proof", preservedAliases: null },
     documentChanges: [
       textChange(originUri, 3, 3, 8),
       textChange(targetUri, options.openTarget ? 1 : null, 13, 18),

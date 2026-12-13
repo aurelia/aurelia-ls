@@ -6,6 +6,7 @@
  * shared request boundary classify cancellation, staleness, and failure.
  */
 import {
+  isRouterRedesignProfile,
   SemanticRuntimeAnswerCoverage,
   SemanticRuntimeAnswerResult,
 } from "@aurelia-ls/semantic-runtime";
@@ -40,6 +41,7 @@ import { handleDocumentSymbols } from "./document-symbols.js";
 import { handleWorkspaceSymbols } from "./workspace-symbols.js";
 import { handleSelectionRanges } from "./selection-ranges.js";
 import { handleLinkedEditingRange } from "./linked-editing-ranges.js";
+import { renameTargetProblem } from "./rename-targets.js";
 import { handleFoldingRanges } from "./folding-ranges.js";
 import {
   bindingModeInlayHintsEnabled,
@@ -74,6 +76,7 @@ import { handleSemanticTokensFull } from "./semantic-tokens.js";
 import {
   runSemanticRuntimeDocumentRequest,
   runSemanticRuntimeRequest,
+  type SemanticRuntimeDocumentAdmissionFailure,
 } from "./request-guard.js";
 import { SemanticRuntimeLspRequestAbortedError, type SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-session.js";
 import { isScriptDocument, isTemplateDocument } from "../utils/document-kind.js";
@@ -163,9 +166,9 @@ async function hoverRouterComparison(
     const value: unknown = await ctx.connection.workspace.getConfiguration({
       scopeUri: uri, section: "aurelia.routerComparison",
     });
-    if (!token.isCancellationRequested && value === "redesign-2595") return value;
+    if (!token.isCancellationRequested && isRouterRedesignProfile(value)) return value;
   } catch {
-    if (!token.isCancellationRequested) ctx.logger.warn("[hover] Router comparison setting unavailable; using installed rules.");
+    if (!token.isCancellationRequested) ctx.logger.warn("[hover] Router comparison setting unavailable; using the active project rules.");
   }
 }
 
@@ -323,7 +326,8 @@ export function handlePrepareRename(
 
   return operation.templateRename(doc.uri, params.position).then((response) => {
     if (response.value.status !== "available") {
-      if (response.value.reason === "unresolved-candidates" || response.value.reason === "shared-template-targets") {
+      if (response.value.reason !== "cursor-not-on-renameable-reference"
+        && response.value.reason !== "no-source-backed-member" && response.value.reason !== "no-aurelia-references") {
         const candidateMapping = mapSemanticRuntimeTemplateRenameCandidates(
           response,
           (uri) => operation.documents.lookupReadableDocument(uri),
@@ -604,12 +608,25 @@ export function registerFeatureHandlers(ctx: ServerContext): void {
   ctx.connection.onDocumentHighlight((params, token) => documentRequest(ctx, "documentHighlight", token, params.textDocument.uri,
     () => null,
     (guard) => handleDocumentHighlight(ctx, params, guard)));
+  const unavailableRename = (_operation: SemanticRuntimeLspOperation, failure: SemanticRuntimeDocumentAdmissionFailure) => {
+    if (failure === "ambiguous") {
+      throw new ResponseError(LSPErrorCodes.RequestFailed, "Multiple Aurelia projects own this source. Rename is unsafe.");
+    }
+    return null;
+  };
   ctx.connection.onPrepareRename((params, token) => documentRequest(ctx, "prepareRename", token, params.textDocument.uri,
-    () => null,
+    unavailableRename,
     (guard) => handlePrepareRename(ctx, params, guard)));
   ctx.connection.onRenameRequest((params, token) => documentRequest(ctx, "rename", token, params.textDocument.uri,
-    () => null,
-    (guard) => handleRename(ctx, params, guard)));
+    unavailableRename,
+    async guard => {
+      const edit = await handleRename(ctx, params, guard);
+      if (edit) {
+        const reason = await renameTargetProblem(ctx, guard, params.textDocument.uri, edit);
+        if (reason) throw new ResponseError(LSPErrorCodes.RequestFailed, reason);
+      }
+      return edit;
+    }));
   ctx.connection.onCodeAction((params, token) => documentRequest(ctx, "codeAction", token, params.textDocument.uri,
     () => null,
     (guard) => handleCodeAction(ctx, params, guard)));
@@ -662,7 +679,7 @@ function documentRequest<T>(
   feature: string,
   token: CancellationToken,
   uri: string,
-  whenUnavailable: (operation: SemanticRuntimeLspOperation) => T | Promise<T>,
+  whenUnavailable: (operation: SemanticRuntimeLspOperation, failure: SemanticRuntimeDocumentAdmissionFailure) => T | Promise<T>,
   handler: (operation: SemanticRuntimeLspOperation) => T | Promise<T>,
 ): Promise<T> {
   // Standard LSP document requests carry no Aurelia project selector. Multiple exact owners must therefore fall back

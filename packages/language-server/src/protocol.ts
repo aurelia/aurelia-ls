@@ -716,6 +716,12 @@ export type RuntimeAnswerTransport = Omit<
 export type ProtocolWorkspaceEdit = WorkspaceEdit & {
   /** Aurelia extension data ignored safely by generic LSP clients. */
   readonly aureliaWorkspaceEditTransaction?: AureliaWorkspaceEditTransaction;
+  /** Opaque evidence for replaying this rename, never a reusable edit handle. */
+  readonly aureliaRename?: {
+    readonly selectionKey: string;
+    readonly planKey: string;
+    readonly preservedAliases: { readonly total: number; readonly examples: readonly string[] } | null;
+  };
 };
 export type ProtocolRange = Range;
 
@@ -1691,6 +1697,7 @@ export interface RelatedFileSourcesResponse {
 export type RenameFromTsParams = {
   uri: string;
   position: Position;
+  documentVersion?: number;
   newName?: string;
 };
 
@@ -1709,10 +1716,14 @@ export interface RenameCandidateRefusalData {
   readonly mappingFailures: readonly string[];
 }
 
-export type RenameFromTsResponse = {
-  status: "available";
+export type RenamePreparation = {
   range: ProtocolRange;
   placeholder: string;
+  selectionKey?: string;
+};
+
+export type RenameFromTsResponse = RenamePreparation & {
+  status: "available";
   message: string;
   templateReferenceCount: number;
   typeScriptReferenceCount: number;

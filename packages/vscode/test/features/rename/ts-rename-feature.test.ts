@@ -69,6 +69,7 @@ class StubWorkspaceEdit {
 }
 
 type ProtocolEdit = {
+  aureliaRename?: { selectionKey: string; planKey: string; preservedAliases: null };
   documentChanges?: Array<{
     textDocument: { uri: string; version: number | null };
     edits: Array<{
@@ -243,6 +244,7 @@ function successResponse(): RenameResponse {
   return {
     status: "success",
     workspaceEdit: {
+      aureliaRename: { selectionKey: "title", planKey: "proof", preservedAliases: null },
       documentChanges: [
         {
           textDocument: { uri: "file:///app.ts", version: 1 },
@@ -369,6 +371,7 @@ describe("TsRenameFeature", () => {
       { line: 2, character: 11 },
       undefined,
       undefined,
+      1,
     );
   });
 
@@ -461,11 +464,24 @@ describe("TsRenameFeature", () => {
       { line: 2, character: 11 },
       "heading",
       token,
+      1,
     );
     expect(edit?.replacements).toEqual([
       expect.objectContaining({ uri: expect.objectContaining({ value: "file:///app.ts" }), newText: "heading" }),
       expect.objectContaining({ uri: expect.objectContaining({ value: "file:///app.html" }), newText: "heading" }),
     ]);
+  });
+
+  test("withdraws a converted rename if an unedited semantic dependency changes", async () => {
+    const harness = createContext();
+    await activateFeature(harness.ctx);
+    const fresh = successResponse();
+    if (fresh.status !== "success") throw new Error("Missing stub edit");
+    fresh.workspaceEdit.aureliaRename!.planKey = "other-project-inputs";
+    harness.renameFromTs.mockResolvedValueOnce(successResponse()).mockResolvedValueOnce(fresh);
+    const result = await harness.providers[0]?.provideRenameEdits(createDocument(), new StubPosition(2, 11), "heading");
+    expect(result).toEqual(new StubWorkspaceEdit());
+    expect(harness.warnings.at(-1)).toMatch(/heading.*app\.ts.*inputs changed/);
   });
 
   test("blocks the atomic rename when any open document version is stale", async () => {
@@ -533,7 +549,7 @@ describe("TsRenameFeature", () => {
   });
 
   test("does not collapse identical concurrent user retries", async () => {
-    const harness = createContext();
+    const harness = createContext({ renameResponse: successResponse() });
     await activateFeature(harness.ctx);
     const firstGate = deferred<RenameResponse>();
     const secondGate = deferred<RenameResponse>();

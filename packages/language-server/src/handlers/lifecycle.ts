@@ -2,8 +2,10 @@
  * LSP lifecycle handlers: initialize, document events, configuration changes
  */
 import {
+  isRouterRedesignProfile,
   isSemanticRuntimeAnalysisCurrentnessError,
   ManagedSemanticWorkspaceOperationStaleError,
+  SEMANTIC_ROUTER_MIGRATION_TARGETS,
   SemanticSourceWorldCurrentnessKind,
 } from "@aurelia-ls/semantic-runtime";
 import {
@@ -328,12 +330,14 @@ function initializeOptions(value: unknown): AureliaInitializeOptions {
     throw new ResponseError(ErrorCodes.InvalidParams, "Aurelia initialization options must be an object.");
   }
   const options = value as Record<string, unknown>;
-  const routerComparison = options["routerComparison"];
-  if (routerComparison != null && routerComparison !== "off" && routerComparison !== "redesign-2595") {
-    throw new ResponseError(ErrorCodes.InvalidParams, "Aurelia routerComparison must be 'off' or 'redesign-2595'.");
+  const comparison = options["routerComparison"];
+  const routerComparison = isRouterRedesignProfile(comparison) ? comparison : undefined;
+  if (comparison != null && comparison !== "off" && routerComparison == null) {
+    throw new ResponseError(ErrorCodes.InvalidParams,
+      `Aurelia routerComparison must be 'off' or one of: ${SEMANTIC_ROUTER_MIGRATION_TARGETS.join(", ")}.`);
   }
   return {
-    routerComparison: routerComparison === "redesign-2595" ? routerComparison : undefined,
+    routerComparison,
     excludedWorkspaceRootUris: initializeUriArrayOption(options, "excludedWorkspaceRootUris"),
     projectRootHintUris: initializeUriArrayOption(options, "projectRootHintUris"),
     projectConfigurationParserDiagnostics: initializeProjectConfigurationParserDiagnosticsOption(options),

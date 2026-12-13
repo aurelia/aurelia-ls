@@ -1193,6 +1193,7 @@ describe("handlePrepareRename", () => {
       params.position,
     );
     expect(result).toEqual({
+      selectionKey: expect.stringMatching(/^[a-f0-9]{64}$/u),
       range: {
         start: { line: 0, character: renameStart },
         end: { line: 0, character: renameStart + "title".length },
