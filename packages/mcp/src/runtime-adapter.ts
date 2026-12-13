@@ -24,6 +24,11 @@ import {
 } from './session-registry.js';
 import { pageFrameworkReport, type AureliaMcpFrameworkReview } from './framework-review.js';
 import {
+  projectRouterMigration,
+  routerMigrationRequest,
+  type AureliaMcpRouterMigration,
+} from './router-migration.js';
+import {
   aureliaMcpToolNames,
   type AureliaMcpAnalysisCacheOverviewInput,
   type AureliaMcpAppDiagnosticsInput,
@@ -97,12 +102,23 @@ export class AureliaMcpSemanticRuntimeAdapter {
     input: AureliaMcpProjectConfigurationsInput,
     project: AureliaMcpResponseProjector<SemanticRuntimeAnswer<
       SemanticNativeProjectConfigurationsResult | SemanticProjectConfigurationDiagnosticsResult
-      | SemanticBuildProfile | AureliaMcpFrameworkReview
+      | SemanticBuildProfile | AureliaMcpFrameworkReview | AureliaMcpRouterMigration
     >, TResult>,
   ): Promise<TResult> {
     const { view, projectKey, compareTo } = input;
+    const migration = routerMigrationRequest(input);
+    if (migration != null) {
+      return this.answerWorkspace(
+        aureliaMcpToolNames.projectConfigurations,
+        input,
+        context => projectRouterMigration(input, context.runtime.routerMigration({
+          ...migration, pagePolicy: MCP_PAGE_POLICY, inquiryProfile: 'mcp-orientation',
+        })),
+        project,
+      );
+    }
     if (compareTo != null && view !== 'framework') {
-      throw new TypeError('compareTo is only valid for view=framework.');
+      throw new TypeError('compareTo is only valid for view=framework or view=router-migration.');
     }
     if (view === 'build' || view === 'serve' || view === 'framework') {
       if (projectKey == null || projectKey.trim() === '') {

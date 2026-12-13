@@ -3,6 +3,7 @@ import type {
   SemanticAppQuery,
   SemanticBuildProfileRequest,
   SemanticFrameworkProfile,
+  SemanticRouterMigrationRequest,
   SemanticRuntimeAppQueryBatchRequest,
   SemanticRuntimeAppQueryRequest,
   SemanticRuntimeAnalysisCacheClearRequest,
@@ -69,10 +70,12 @@ export interface AureliaMcpWorkspaceOverviewInput extends AureliaMcpWorkspaceInp
   readonly projectPage?: SemanticRuntimePageInput | null;
 }
 
-export interface AureliaMcpProjectConfigurationsInput extends AureliaMcpWorkspaceInput {
-  /** Native files, one static Vite command profile, or one saved project's semantic framework review. */
-  readonly view?: 'configurations' | 'diagnostics' | 'framework' | SemanticBuildProfileRequest['command'] | null;
-  /** A proposal never changes the active profile. Admitted only for view=framework. */
+export interface AureliaMcpProjectConfigurationsInput extends AureliaMcpWorkspaceInput, Pick<
+  SemanticRouterMigrationRequest, 'kind' | 'status' | 'owner' | 'source' | 'rowId' | 'siteId'
+> {
+  /** Native files, one static Vite profile, or one saved project's framework or router review. */
+  readonly view?: 'configurations' | 'diagnostics' | 'framework' | 'router-migration' | SemanticBuildProfileRequest['command'] | null;
+  /** Optional for framework; required for router-migration. Never changes the active profile. */
   readonly compareTo?: SemanticFrameworkProfile;
   readonly projectKey?: SemanticNativeProjectConfigurationsRequest['projectKey'];
   readonly sourceFilePaths?: SemanticNativeProjectConfigurationsRequest['sourceFilePaths'];

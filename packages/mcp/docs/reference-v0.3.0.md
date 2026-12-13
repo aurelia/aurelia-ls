@@ -206,8 +206,8 @@ installs packages or writes source.
    Both interpretations read the **same captured sources**. The comparison
    is `proposed`, not a profile change. A target's `revision` identifies the
    modeled framework source, not a fingerprint of installed bytes.
-   `redesign-2595` is a separate router proposal at `1f1641b78b`, **not**
-   master or GA. For a specific link use the [cursor review](#review-a-router-link-development-preview).
+   See [router migration](#review-router-migration-development-preview) for
+   the two distinct pins of proposal #2595, **not** master or GA.
    RC.0 is a historical control with limited coverage. No result certifies a
    full upgrade, arbitrary package combinations, build output or AOT support.
 
@@ -244,6 +244,114 @@ installs packages or writes source.
    preserving other settings. Use `"compareTo": "installed"` to compare back;
    remove the override or set `"frameworkProfile": "installed"` to restore
    automatic selection. Invalid configuration? Check `view: "diagnostics"`.
+
+### Review router migration (development preview)
+
+This saved-project inventory is a separate, opt-in comparison with **router
+proposal #2595**. Prefer `redesign-2595-a46dfd2565` (revision `a46dfd2565`).
+The earlier `redesign-2595` still means `1f1641b78b`. Neither represents
+master, GA or either alternative page policy. This is not a second
+typecheck or a request to change the active profile.
+It does not run the project or apply edits. See the [migration guide](../../../docs/router-migration.md)
+for the scope of the modeled behavior.
+
+1. Check `tools/list` for `view=router-migration` on
+   `aurelia_project_configurations`. Use the development build, not the
+   published 0.3.4 archive. Call `aurelia_workspace_overview` with
+   `projectPage: {"size": 10}`, match the intended root, and preserve the
+   workspace descriptor inputs. For installed package evidence first use
+   [`view=framework`](#review-framework-versions-development-preview).
+2. Ask `aurelia_project_configurations` for the whole project's counts.
+   Replace the example root and key with your own:
+
+   ```json
+   {
+     "workspaceRoot": "/work/shop",
+     "projectKey": "review-beta",
+     "view": "router-migration",
+     "compareTo": "redesign-2595-a46dfd2565",
+     "page": { "size": 0 }
+   }
+   ```
+
+   Both selectors are required. No `sourceFilePaths`, `queryKind`,
+   `routerComparison` or `target` field belongs on this call. For a text-only
+   client the same workflow is available from the source checkout:
+
+   ```sh
+   node packages/mcp/out/dev/invoke.js project-configurations --workspaceRoot /work/shop --projectKey review-beta --view router-migration --compareTo redesign-2595-a46dfd2565 --pageSize 0 --text
+   ```
+
+3. Check `answer = structuredContent.value` for `result`, `coverage` and
+   `page`. In `answer.value`, `totals` covers the project, `selected` counts
+   all matches to the filters, and `pageCounts` describes only this page.
+   `rows` counts placements; `sites` counts distinct authored operations.
+   Several placements at one site can have different outcomes, so
+   `sitesByStatus` need not sum to the site count. Repeated identical calls at
+   different offsets are separate sites.
+
+   The first page defaults to five rows. Zero selects none without losing
+   totals or project-level `manualChecks`. When `nextCall` is non-null, use
+   that exact `{name, arguments}` in `tools/call`, also printed as
+   `Next call:` in text. It preserves filters and resumes at a positive
+   size. The transport caps pages at 200 rows and targets 64 KiB of row JSON,
+   not of the entire response. A first oversized row can still be returned.
+   Check `omissions` on each row; abbreviated evidence is not complete advice.
+
+4. To narrow the review, start a new page without the old cursor. The
+   following optional selectors work together (all must match):
+
+   | Selector | Value |
+   |---|---|
+   | `kind` | `template`, `imperative` (TS/JS) or `guard` |
+   | `status` | `changed`, `unchanged`, `unknown`, `not-ours` or `gap` |
+   | `source` | `{"filePath":"/work/shop/apps/beta/src/app.ts","offset":123}`; use the returned absolute path, omit the UTF-16 offset for the file |
+   | `owner` | Exact owner label; not a unique placement identifier |
+   | `siteId` | Copy a row's `siteId` for all placements of that authored operation |
+   | `rowId` | Copy a row's `id` to re-read only that placement |
+
+   For example, add `"kind": "imperative", "status": "changed"` to the
+   request above and omit `page`. Then **replace** those filters with
+   `"siteId": "<returned siteId>"` to check every context. Use `rowId`
+   for details about one owner and placement. Both re-reads use the same
+   bounded evidence shape as the list. Rows include the half-open UTF-16
+   source range, and where known, owner, mount, registration and destination
+   declaration ranges. Do not select by spelling or by array index.
+
+5. Compare `before` with `after`. For example, an id `reports` at path
+   `archive` can compete with another route at path `reports`. A bare
+   `<a load="reports">` and root `router.load('reports')` can both switch
+   destinations while the anchor still renders `/reports`. An explicit
+   `load="route: reports"` can instead keep the destination but change
+   the href. Inspect `disposition`, `destination`, `href`, `address`,
+   `copied`, `saved` and `reload` separately. An imperative call does not
+   render an anchor. A guard may not run. Missing outcomes are not success.
+   Where available, `legacy` models `LegacyUrlSyntax`, not a recommendation
+   to register it or a way to restore all earlier call syntax.
+
+   The pin matters. With `useHref: false`, base `/app/` and hash routing,
+   an ordinary `<a href="reports">` can be rewritten to a URL ending in
+   `/app/#/reports` under `1f1641b78b`. Under `a46dfd2565` the attribute
+   stays `reports`. Neither intercepts this click. Check the browser request
+   and what the server returns. An anchor with `load="reports"` is a
+   separate control: disabling `href` handling does not disable `load`.
+
+   Inspect `reason`, `alternatives[].preserves`, `tradeoff` and
+   `manualChecks`. Verify old public URLs and actual activation separately.
+   Do not migrate a `not-ours` namesake. An `unknown` or a coverage `gap`,
+   an empty selection or an app already using the proposal does **not**
+   prove compatibility. Ordinary router samples, [link cursor review](#review-a-router-link-development-preview)
+   and active diagnostics remain separate.
+
+6. After saving a source, route, configuration or package change, start
+   again without identifiers or a cursor and compare the affected sites
+   and their controls. IDs belong to one review revision; a cursor also
+   belongs to the exact filters. Do not copy either across target revisions.
+   On `result=invalid` inspect
+   `answer.page.cursorProblem` or `answer.value.selectionProblem`, discard
+   stale evidence and restart. An in-flight edit can instead cause a
+   retryable tool error. Run `aurelia_diagnostic_overview` separately for
+   the active app.
 
 ### Inspect Vite build and development settings (development preview)
 
@@ -352,7 +460,8 @@ answer (normally installed). A route target can also carry a typed
 follow-up for this comparison.
 
 `value.routerComparison` on the semantic answer compares a supported active
-registration with the **unpublished** #2595 rules, not a second compilation.
+registration with the **original** unpublished #2595 rules at `1f1641b78b`,
+not a second compilation. For `a46dfd2565` use the [inventory](#review-router-migration-development-preview).
 Check `installedVersion` separately from `activeProfile`. The legacy
 `installed` outcome names the baseline under that profile. If the redesign
 is already active, compare back with `view: "framework", compareTo: "installed"`

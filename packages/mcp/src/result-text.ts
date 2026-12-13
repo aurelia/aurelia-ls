@@ -1,4 +1,5 @@
 import { frameworkReviewText, isFrameworkReviewPage } from './framework-review.js';
+import { isRouterMigration, routerMigrationText } from './router-migration.js';
 
 export function aureliaMcpResultText(value: unknown): string {
   if (isRecord(value)) {
@@ -118,7 +119,9 @@ function semanticAnswerDisplayText(value: unknown): string | null {
   if (answerState != null) {
     lines.push(answerState);
   }
-  if (isFrameworkReviewPage(value.value)) {
+  if (isRouterMigration(value.value)) {
+    lines.push(routerMigrationText(value.value));
+  } else if (isFrameworkReviewPage(value.value)) {
     const revision = isRecord(value.analysisBasis) ? value.analysisBasis.revision : null;
     lines.push(frameworkReviewText(value.value, typeof revision === 'string' ? revision : 'unavailable',
       !isRecord(value.page) || value.page.cursor == null));
@@ -167,7 +170,7 @@ function semanticAnswerDisplayText(value: unknown): string | null {
       lines.push('For more project keys, pass nextCursor as projectPage.cursor with a positive projectPage.size.');
     }
   }
-  const rowPreview = semanticAnswerRowPreview(value.value);
+  const rowPreview = isRouterMigration(value.value) ? null : semanticAnswerRowPreview(value.value);
   if (rowPreview != null) {
     lines.push(rowPreview);
   }

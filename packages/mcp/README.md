@@ -97,6 +97,10 @@ inspection, and feature authoring.
   with `aurelia_project_configurations`, `view: "framework"` and the selected
   `projectKey`. Inspect installed packages and active policy first. Add
   `compareTo` for a source-level comparison without changing diagnostics.
+- For a [router migration inventory](./docs/reference-v0.3.0.md#review-router-migration-development-preview)
+  use the same tool and project with `view: "router-migration"` and
+  `compareTo: "redesign-2595-a46dfd2565"`. This development preview compares template
+  links, imperative calls and guard returns with a pinned proposal, not GA.
 - In the development preview, compare Vite `build` and `serve` settings with
   [two project configuration views](./docs/reference-v0.3.0.md#inspect-vite-build-and-development-settings-development-preview).
   They report saved AOT/JIT options and conflicts, not what actually ran.

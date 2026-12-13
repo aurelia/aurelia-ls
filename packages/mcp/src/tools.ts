@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { z, type ZodRawShape } from 'zod/v4';
+import { LATEST_ROUTER_MIGRATION_TARGET } from '@aurelia-ls/semantic-runtime';
 import {
   aureliaPatternExamples,
   fetchAureliaDocs,
@@ -100,7 +101,8 @@ export function registerAureliaSemanticRuntimeTools(
     aureliaMcpToolNames.projectConfigurations,
     {
       title: 'Aurelia Project Configurations',
-      description: 'Inspect aurelia.project.json policy or diagnostics, Vite build/serve (AOT/JIT), or Aurelia versions (view=framework): installed packages, active rules and optional compareTo impact at source sites. No project execution.',
+      description: 'Inspect aurelia.project.json, Vite build/serve or installed and active versions (view=framework). '
+        + `For template links, imperative navigation and guards use view=router-migration with compareTo=${LATEST_ROUTER_MIGRATION_TARGET}. No project execution or writes.`,
       inputSchema: strictInputSchema(projectConfigurationsInputSchema),
       outputSchema: aureliaMcpResponseOutputSchema,
       annotations: readOnlyClosedWorldToolAnnotations,
@@ -220,7 +222,7 @@ export function registerAureliaSemanticRuntimeTools(
     aureliaMcpToolNames.routerOverview,
     {
       title: 'Aurelia Router Overview',
-      description: 'Open an Aurelia app and summarize route, route-context, viewport, route-tree, navigation, and router-issue row families; pass rowPageSize for samples.',
+      description: 'Summarize routes, contexts, viewports, route trees, navigation and issues; use rowPageSize for samples. For migration use aurelia_project_configurations with view=router-migration.',
       inputSchema: strictInputSchema(routerOverviewInputSchema),
       outputSchema: aureliaMcpResponseOutputSchema,
       annotations: readOnlyClosedWorldToolAnnotations,

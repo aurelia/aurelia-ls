@@ -1,3 +1,4 @@
+import { LATEST_ROUTER_MIGRATION_TARGET } from '@aurelia-ls/semantic-runtime';
 import {
   AURELIA_PATTERN_WORKFLOW_INSTRUCTION,
   AURELIA_PATTERN_WORKFLOW_ORIENTATION_STEP,
@@ -8,6 +9,9 @@ export const AURELIA_MCP_ORIENTATION_RESOURCE_URI = 'aurelia://semantic-runtime/
 
 const buildProfileGuidance = 'For Vite, call aurelia_project_configurations with projectKey and view=build or view=serve. Inspect status and diagnostics. This reads saved configuration without running it; it does not prove which templates compiled.';
 const frameworkGuidance = 'For Aurelia versions, use aurelia_workspace_overview with projectPage.size=10, match the root, then call aurelia_project_configurations with that projectKey and view=framework. Inspect installed packages and active policy first. Repeat with compareTo from targets for a hypothetical review. Unknown is not unchanged. After saving, restart without a cursor.';
+const migrationGuidance = 'For an explicit router upgrade review, call aurelia_project_configurations with the selected projectKey, '
+  + `view=router-migration and compareTo=${LATEST_ROUTER_MIGRATION_TARGET} (unpublished). `
+  + 'Start with page.size=0 for totals, then follow nextCall. Inspect all placements with siteId and one with rowId. After saving restart without IDs or cursor.';
 
 export const AURELIA_MCP_SERVER_INSTRUCTIONS = [
   'Use aurelia_workspace_overview first for a cheap project/app map.',
@@ -18,6 +22,7 @@ export const AURELIA_MCP_SERVER_INSTRUCTIONS = [
   'Open the selected app with aurelia_app_overview; pass appRetention=retain-app when several app calls will share the session, keep diagnosticPageSize/analysisLimitationPageSize small on first reads, and omit openSeamPageSize unless raw semantic audit is intended.',
   buildProfileGuidance,
   frameworkGuidance,
+  migrationGuidance,
   'Use aurelia_app_query_catalog as the authority for queryKind, minimumAnalysisDepth, paging, detail, source-file support, and continuation affordances.',
   'Use configured analysis limitations and diagnostic clusters for normal product pressure; use open-seam summaries/sites before raw seam rows only for explicit semantic audit.',
   'Use page.size=0 on summary queries for rollup-only reads when row payload is not yet needed.',
@@ -39,6 +44,7 @@ export const AURELIA_MCP_ORIENTATION_RESOURCE_TEXT = [
   '2. Call `aurelia_app_overview` next. Use `appRetention=retain-app` when several follow-up app calls should share one app epoch; otherwise omit it. Keep `diagnosticPageSize` and `analysisLimitationPageSize` small on first reads. Omit `openSeamPageSize` unless the task explicitly needs raw semantic audit evidence.',
   '   ' + buildProfileGuidance + ' The production profile is also in `aurelia_app_overview` at `structuredContent.value.value.buildProfile`. Resolve conflicts at the reported sites and repeat after saving. Unknown is not JIT. For actual compilation or fallback, inspect the matching Vite run.',
   '   ' + frameworkGuidance + ' Compare on the same saved input. A proposal does not change ordinary diagnostics or install a package. A linked checkout can still advertise the last published version; use an explicit pinned profile, not a branch guess. Do not treat router proposals as master or GA.',
+  '   ' + migrationGuidance + ' Distinguish a template href from navigation, copied links, old addresses and reloads. Check imperative calls and guard returns separately. Unknowns, gaps and manual checks remain even when a filtered page is empty.',
   '3. Call `aurelia_app_query_catalog` before improvising generic `aurelia_app_query` calls. Catalog rows are the authority for `queryKind`, `minimumAnalysisDepth`, paging, detail, source-file support, and continuation behavior.',
   '4. Use `aurelia_app_query_batch` when several related app summaries belong to one inspection move, especially with `page.size=0` rollup queries.',
   '5. For normal product pressure, use configured `analysis-limitations` and `aurelia_diagnostic_overview`. When derivation-level semantic audit is actually needed, use `open-seam-summary` or `open-seam-sites` before paging raw seam rows. Follow returned continuations when they fit the task.',
@@ -80,7 +86,7 @@ export function aureliaOrientWorkspacePromptText(input: {
     'Use page.size=0 on summary queries for rollup-only first reads, then follow continuations or page rows for the chosen cluster.',
     'Use aurelia_app_query_batch when several related summaries belong to one orientation move.',
     input.includeRouter === 'true'
-      ? 'Because routing is in scope, call aurelia_router_overview after app overview with a small rowPageSize.'
+      ? 'Because routing is in scope, call aurelia_router_overview after app overview with a small rowPageSize. ' + migrationGuidance
       : 'Call aurelia_router_overview only if the overview or user task makes route/viewport facts relevant.',
     'Use aurelia_docs_search and aurelia_docs_fetch for local bundled docs context instead of web requests.',
   ].join(' ');
@@ -101,7 +107,7 @@ export function aureliaInspectAppFeaturePromptText(input: {
       ? 'Because diagnostics are in scope, use aurelia_diagnostic_overview or aurelia_app_diagnostics early; these include ordinary TypeScript diagnostics as well as modeled Aurelia/template diagnostics.'
       : 'Use diagnostics when the overview, source edits, lint/formatter follow-up, or template work suggests weak typing, invalid commands, binding assignment pressure, or stale TypeScript facts.',
     input.includeRouter === 'true'
-      ? 'Because routing is in scope, call aurelia_router_overview and follow route-context or viewport continuations before editing routing code.'
+      ? 'Because routing is in scope, call aurelia_router_overview and follow route-context or viewport continuations before editing routing code. ' + migrationGuidance
       : 'Call aurelia_router_overview only when the feature goal or app overview makes route/viewport facts relevant.',
     'For binding-heavy work, batch binding-value-channel-summary, binding-data-flow-summary, and binding-observed-dependency-summary; use page.size=0 for rollup-first reads.',
     'Pass continuationIntents such as inspect, diagnose, repair, or verify on focused follow-up calls and prefer returned targetQuery continuations over local tool-order heuristics.',

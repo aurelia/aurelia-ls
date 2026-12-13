@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import path from 'node:path';
 import { z } from 'zod/v4';
+import { LATEST_ROUTER_MIGRATION_TARGET } from '@aurelia-ls/semantic-runtime';
 import {
   fetchAureliaDocs,
   searchAureliaDocs,
@@ -297,8 +298,18 @@ function parseInvocation(args: readonly string[]): {
       index += 1;
       continue;
     }
-    if (key === '--view' || key === '--compareTo') {
+    if (key === '--view' || key === '--compareTo' || key === '--kind' || key === '--status'
+      || key === '--owner' || key === '--rowId' || key === '--siteId') {
       input[key.slice(2)] = requireValue(rest, index, key);
+      index += 1;
+      continue;
+    }
+    if (key === '--source.filePath' || key === '--source.offset') {
+      const raw = requireValue(rest, index, key);
+      input.source = {
+        ...(typeof input.source === 'object' && input.source != null ? input.source : {}),
+        [key.slice('--source.'.length)]: key === '--source.offset' ? parseNonNegativeInteger(raw, key) : raw,
+      };
       index += 1;
       continue;
     }
@@ -474,7 +485,7 @@ function parseInvocation(args: readonly string[]): {
     if (key === '--pageSize' || key === '--page.size') {
       input.page = {
         ...(typeof input.page === 'object' && input.page != null ? input.page : {}),
-        size: Number.parseInt(requireValue(rest, index, key), 10),
+        size: parseNonNegativeInteger(requireValue(rest, index, key), key),
       };
       index += 1;
       continue;
@@ -656,6 +667,7 @@ function usage(): string {
     'Commands: workspace-overview, project-configurations, analysis-cache-overview, clear-analysis-cache, app-query-catalog, pattern-menu, pattern-example, docs-search, docs-fetch, app-overview, router-overview, app-query, app-query-batch, open-seam-overview, diagnostic-overview, app-diagnostics, template-cursor-info, template-completions, template-diagnostics',
     'Public tool names such as aurelia_app_query and aurelia_app_diagnostics are accepted as aliases.',
     'For framework versions, use project-configurations --view framework --projectKey <key from workspace-overview --projectPageSize 10> [--compareTo <target>].',
+    `For router migration, use project-configurations --view router-migration --projectKey <key> --compareTo ${LATEST_ROUTER_MIGRATION_TARGET}. Filters: --kind, --status, --owner, --source.filePath, --source.offset, --rowId, --siteId.`,
     'Use --text or --output text to print the same compact text returned through MCP content; JSON remains the default for structured inspection.',
     'Use --input <json> or a positional JSON object for full adapter input, plus common flags such as --query, --patternId, --documentPath, --documentPathPrefix, --sectionAnchor, --maxChars, --projectKey, --view, --projectRootHint, --excludedWorkspaceRoot, --analysisDepth, --applicationEntrypointPolicy, --includeAuthoringTemplates [true|false], --includeKernelBreakdowns [true|false], --includeDetailDensity [true|false], --includeQueryClaimRows [true|false], --includeAppProfile [true|false], --includeAppQueryClaimProfiles [true|false], --typeSystemDependencyCacheClearPolicy, --group, --queryKind, --frameworkCapability, --resourceIdentityKey, --templateResourceScopeIdentityKey, --sourceFile, --sourceFilePath (repeat for project-configurations), --cursor file:line:character[:offset], --diagnosticProjection, --analysisLimitationPageSize, --openSeamPageSize, --openSeamKindKey, --openSeamReasonKind, --sourceRole, --continuationIntent, --appRetention, --pageSize/--page.size, --pageCursor/--page.cursor, --projectPageSize/--projectPage.size, --projectPageCursor/--projectPage.cursor, --rowPageSize, and --rowLimit.',
   ].join('\n');

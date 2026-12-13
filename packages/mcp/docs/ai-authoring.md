@@ -36,6 +36,12 @@ When authoring new Aurelia code:
   examples or bundled docs. Optional `compareTo` reviews a target without
   changing the app. Distinguish changed, unchanged and unknown sites; after
   saving, recheck without a cursor.
+- If asked to evaluate the router redesign and `aurelia_project_configurations`
+  offers `view=router-migration`, pass `compareTo: "redesign-2595-a46dfd2565"` and the
+  selected `projectKey`. Start with `page: {"size": 0}`, follow `nextCall`
+  and check all placements with `siteId` before proposing an edit. Compare
+  navigation, generated/copied URLs and reloads separately. Recheck saved
+  files without old IDs or cursors. The proposal is not master or GA.
 - For Vite integration, if `aurelia_project_configurations` lists `build` and
   `serve` views, compare both for the same `projectKey` and check their
   diagnostics after saving. Do not infer compilation or fallback from

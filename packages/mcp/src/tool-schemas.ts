@@ -6,6 +6,9 @@ import {
   SEMANTIC_APPLICATION_ENTRYPOINT_POLICIES,
   SEMANTIC_DIAGNOSTIC_PROJECTION_POLICIES,
   SEMANTIC_FRAMEWORK_TARGETS,
+  SEMANTIC_ROUTER_MIGRATION_KINDS,
+  SEMANTIC_ROUTER_MIGRATION_STATUSES,
+  SEMANTIC_ROUTER_MIGRATION_TARGETS,
   INQUIRY_CONTINUATION_INTENTS,
   SEMANTIC_RUNTIME_DETAIL_VALUES,
   SEMANTIC_TYPE_SYSTEM_DEPENDENCY_CACHE_CLEAR_POLICIES,
@@ -164,7 +167,7 @@ const routedSelectorShape = {
 
 const routerComparisonShape = {
   routerComparison: z.literal('redesign-2595').optional()
-    .describe('Template cursor: active link, click and saved URL vs unpublished #2595 (not a typecheck).'),
+    .describe('Template cursor: active link, click and saved URL vs original #2595 at 1f1641b78b only.'),
 } as const;
 
 const semanticAppQuerySchema = z.object({
@@ -220,12 +223,26 @@ export const workspaceOverviewInputSchema = {
 
 export const projectConfigurationsInputSchema = {
   ...workspaceShape,
-  view: z.enum(['configurations', 'diagnostics', 'build', 'serve', 'framework']).nullable().optional()
-    .describe('Native state (default) or diagnostics; build/serve read static Vite settings (no page); framework analyzes saved sources.'),
+  view: z.enum(['configurations', 'diagnostics', 'build', 'serve', 'framework', 'router-migration']).nullable().optional()
+    .describe('Native state (default) or diagnostics; static Vite build/serve (no page); framework or router-migration on saved sources.'),
   projectKey: z.string().nullable().optional()
-    .describe('From aurelia_workspace_overview projectPage. Required for build/serve and framework.'),
+    .describe('From aurelia_workspace_overview projectPage. Required for build/serve, framework and router-migration.'),
   compareTo: z.enum(['installed', ...SEMANTIC_FRAMEWORK_TARGETS]).optional()
-    .describe('Only for view=framework: compare the active interpretation to this target without switching. Omit for active only.'),
+    .describe('Hypothetical only. Optional for framework; router-migration requires ' + SEMANTIC_ROUTER_MIGRATION_TARGETS.join(' or ') + '.'),
+  kind: z.enum(SEMANTIC_ROUTER_MIGRATION_KINDS).optional()
+    .describe('Router migration only: authored site family.'),
+  status: z.enum(SEMANTIC_ROUTER_MIGRATION_STATUSES).optional()
+    .describe('Router migration only: assessment of each placement.'),
+  owner: z.string().min(1).optional()
+    .describe('Router migration only: exact returned owner label.'),
+  source: z.object({
+    filePath: z.string().min(1).describe('Absolute file path from a migration row.'),
+    offset: z.number().int().nonnegative().optional().describe('UTF-16 offset in the site. Omit for the whole file.'),
+  }).strict().optional().describe('Router migration only: one file or all sites covering an offset.'),
+  rowId: z.string().min(1).max(128).optional()
+    .describe('Router migration only: copy rows[].id to re-read one placement. Start without other filters or an old cursor.'),
+  siteId: z.string().min(1).max(128).optional()
+    .describe('Router migration only: copy rows[].siteId for all placements. Start without other filters or an old cursor.'),
   sourceFilePaths: z.array(z.string()).nullable().optional()
     .describe('Native views only: exact absolute or workspace-relative aurelia.project.json paths. Omit for all; [] selects none.'),
   ...pageShape,
