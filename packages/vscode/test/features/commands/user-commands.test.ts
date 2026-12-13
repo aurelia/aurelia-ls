@@ -1,5 +1,9 @@
 import { describe, expect, test, vi } from "vitest";
-import { aureliaWorkspaceEditContentRevision, type BuildProfileResponse } from "@aurelia-ls/language-server/protocol";
+import {
+  aureliaWorkspaceEditContentRevision, type BuildProfileResponse, type FrameworkReportParams,
+  type FrameworkReportResponse, type FrameworkReview,
+} from "@aurelia-ls/language-server/protocol";
+import type { CancellationToken, Disposable } from "vscode";
 import {
   EXTENSION_HOST_OBSERVATION_EVENT,
   type ExtensionHostObservation,
@@ -378,6 +382,8 @@ function createHarness(input: {
   );
   const getRelatedFiles = vi.fn(async () => input.related ?? []);
   const getBuildProfile = vi.fn(async (_params: unknown): Promise<BuildProfileResponse> => ({ status: "unowned" }));
+  const getFrameworkReport = vi.fn(async (_params: FrameworkReportParams, _token: CancellationToken): Promise<FrameworkReportResponse> =>
+    ({ status: "unowned" }));
   const languageSession = { workspace: { key: "repo" }, client: {}, incarnation: 1 };
   let changed: (() => void) | undefined;
   const onAnalysisChanged = (listener: (event: { workspace: { key: string } }) => void) => {
@@ -389,10 +395,14 @@ function createHarness(input: {
     vscode,
     logger,
     errors,
-    lsp: { getResourceInventory, getTemplateResourceAvailability, getRelatedFiles, getBuildProfile, onAnalysisChanged },
+    lsp: { getResourceInventory, getTemplateResourceAvailability, getRelatedFiles, getBuildProfile, getFrameworkReport, onAnalysisChanged },
     languageClient: { sessions: [], sessionForUri: () => languageSession, onDidChangeSessions: () => ({dispose() {}}) },
   };
-  UserCommandsFeature.activate(ctx as never, (contribution) => contribution);
+  const contributions: Disposable[] = [];
+  UserCommandsFeature.activate(ctx as never, (contribution) => {
+    contributions.push(contribution);
+    return contribution;
+  });
 
   const uri = stubVscode.Uri.parse("file:///repo/src/my-app.html");
   stubVscode.window.activeTextEditor = {
@@ -405,6 +415,8 @@ function createHarness(input: {
     getTemplateResourceAvailability,
     getRelatedFiles,
     getBuildProfile,
+    getFrameworkReport,
+    dispose: () => contributions.forEach(item => item.dispose()),
     languageSession,
     analysisChanged: () => changed?.(),
     vscode: stubVscode,
@@ -412,6 +424,150 @@ function createHarness(input: {
 }
 
 describe("UserCommandsFeature", () => {
+  test.each(["cancel", "supersede", "unowned", "ambiguous", "failure"])(
+    "framework review distinguishes cancellation, missing ownership and actual failure: %s", async outcome => {
+      const { getFrameworkReport, vscode, recorded } = createHarness();
+      const progress = new vscode.CancellationTokenSource();
+      Object.assign(vscode, { ProgressLocation: { Notification: 15 } });
+      const notice = vi.fn(async (_message: string) => undefined);
+      Object.assign(vscode.window, {
+        withProgress: (_: unknown, task: (reporter: object, token: typeof progress.token) => Promise<unknown>) => task({}, progress.token),
+        showInformationMessage: notice,
+      });
+      const run = recorded.commandHandlers.get(AureliaCommand.ReviewFramework)!;
+      if (outcome === "cancel" || outcome === "supersede") {
+        let started!: () => void;
+        const dispatched = new Promise<void>(resolve => { started = resolve; });
+        getFrameworkReport.mockImplementationOnce(async (_params, token) => {
+          const cancelled = new Promise<never>((_, reject) => token.onCancellationRequested(() => reject(new Error("cancelled"))));
+          started();
+          return cancelled;
+        });
+        const first = run();
+        await dispatched;
+        if (outcome === "cancel") progress.cancel();
+        else await run();
+        await first;
+        expect(getFrameworkReport.mock.calls[0]?.[1].isCancellationRequested).toBe(true);
+        expect(notice).toHaveBeenCalledTimes(outcome === "cancel" ? 0 : 1);
+      } else {
+        if (outcome === "failure") getFrameworkReport.mockRejectedValueOnce(new Error("Worker stopped"));
+        if (outcome === "ambiguous") getFrameworkReport.mockResolvedValueOnce({ status: "ambiguous" });
+        await run();
+        expect(notice.mock.calls[0]?.[0]).toContain(outcome === "failure" ? "Aurelia Output"
+          : outcome === "ambiguous" ? "Several projects" : "Open a template");
+      }
+      expect(recorded.shownDocuments).toEqual([]);
+      progress.dispose();
+    },
+  );
+
+  test.each([
+    "navigate", "back", "cancel", "different target", "dirty config changed", "changed dependency",
+    "wrong content", "session replaced", "foreign source", "closed while opening", "closed config", "disposed",
+  ])("framework review selects a temporary target, explains evidence and guards navigation: %s", async outcome => {
+    const { getFrameworkReport, vscode, recorded, languageSession, dispose } = createHarness();
+    const rc2 = "2.0.0-rc.2";
+    const master = "master-af62886741";
+    const origin = "file:///repo/src/my-app.html";
+    const uri = outcome === "foreign source" ? "file:///other/app.ts" : "file:///repo/src/app.ts";
+    const text = "class Local {}";
+    const range = { start: { line: 0, character: 6 }, end: { line: 0, character: 11 } };
+    const source = { uri, documentVersion: null, contentRevision: aureliaWorkspaceEditContentRevision(text), range };
+    const target = { uri: vscode.Uri.parse(uri), version: 1, isClosed: false, getText: () => outcome === "wrong content" ? "" : text };
+    const config = {
+      uri: vscode.Uri.parse("file:///repo/aurelia.project.json"), version: 4, isDirty: true, getText: () => '{"version":2}',
+    };
+    const active: FrameworkReview = {
+      status: "review", projectKey: "shop", projectRootUri: "file:///repo", documentVersion: 7,
+      targets: [{ profile: "installed", label: "Installed packages" }, { profile: master, label: "Pinned master" }],
+      configuration: { applicationState: "applied", diagnosticCount: 0, source: {
+        uri: config.uri.toString(), documentVersion: 4, contentRevision: aureliaWorkspaceEditContentRevision(config.getText()), range: null,
+      } },
+      activeKey: "installed", evidenceKey: "current", summary: "Ordinary interpretation",
+      active: {
+        profile: "installed", revision: null, label: "Installed packages", summary: "Active RC.2",
+        packages: [{
+          name: "@aurelia/runtime-html", version: rc2, requested: "^2.0.0-rc.1", importer: "src/app.ts",
+          specifier: "@aurelia/runtime-html", status: "resolved", linked: true, manifest: "path/to/package.json",
+          mode: "import", role: "compiler", kind: "value", runtimeFile: null, resolvedFile: null,
+        }],
+        rules: [{ id: "native-text", state: "unknown", explanation: "Missing compiler." }],
+        observations: [{ source, excerpt: "Local", rule: "native-text", state: "unknown", value: "unknown", message: "Cannot prove." }],
+      },
+      proposed: null, changes: [], unchanged: [],
+    };
+    const comparison: FrameworkReview = {
+      ...active, evidenceKey: "compared", activeKey: outcome === "different target" ? "different" : active.activeKey,
+      proposed: { profile: master, revision: "af62886741", label: "Pinned master", rules: [], summary: "Preview",
+        observations: [{ source, excerpt: "textarea", rule: "native-text", state: "known", value: "text", message: "Native text." }] },
+      changes: [{ rule: "conventions-export", kind: "changed", source, excerpt: "Local",
+        before: "Private class registered", after: "Not discovered", message: "Export required" }],
+      unchanged: [{ rule: "let-underscores", source, excerpt: "plain-name", state: "known", value: "plainName", message: "Unchanged target" }],
+    };
+    getFrameworkReport.mockResolvedValueOnce(active).mockResolvedValueOnce(comparison).mockResolvedValue({
+      ...comparison, evidenceKey: outcome === "changed dependency" ? "replaced" : comparison.evidenceKey,
+    });
+    const progress = new vscode.CancellationTokenSource();
+    type Item = { label: string; detail?: string; compareTo?: string; description?: string };
+    let rows: readonly Item[] = [];
+    let choices: readonly Item[] = [];
+    const pick = vi.fn(async (items: readonly Item[]) => {
+      if (items.some(item => item.compareTo === master)) {
+        choices = items;
+        if (outcome === "cancel") return;
+        return items.find(item => item.compareTo === master);
+      }
+      if (rows.length) return;
+      rows = items;
+      return items.find(item => item.detail === "Export required");
+    });
+    const show = vi.fn(async (_title: string, options?: { detail?: string }, open?: unknown, back?: unknown) => {
+      if (!options?.detail) return;
+      if (outcome === "dirty config changed") config.version++;
+      if (outcome === "session replaced") languageSession.incarnation++;
+      if (outcome === "disposed") dispose();
+      return outcome === "back" ? back : open;
+    });
+    const open = vi.fn(async () => {
+      if (outcome === "closed while opening") target.isClosed = true;
+      if (outcome === "closed config") Object.assign(vscode.workspace, { textDocuments: [] });
+      return target;
+    });
+    Object.assign(vscode, { ProgressLocation: { Notification: 15 } });
+    Object.assign(vscode.window, {
+      withProgress: (_: unknown, task: (reporter: object, token: typeof progress.token) => Promise<unknown>) => task({}, progress.token),
+      showQuickPick: pick, showInformationMessage: show,
+    });
+    Object.assign(vscode.workspace, { asRelativePath: () => "app.ts", textDocuments: [config], openTextDocument: open });
+    // No command URI payload can override the active source, force a target or skip review.
+    await recorded.commandHandlers.get(AureliaCommand.ReviewFramework)!({ uri: "file:///other/app.ts", compareTo: "installed" });
+    progress.dispose();
+    expect(getFrameworkReport.mock.calls[0]?.[0]).toEqual({ uri: origin, documentVersion: 7 });
+    expect(choices[0]?.detail).toContain(rc2);
+    if (outcome === "cancel") {
+      expect(getFrameworkReport).toHaveBeenCalledTimes(1);
+      expect(show).not.toHaveBeenCalled();
+    } else {
+      expect(getFrameworkReport.mock.calls[1]?.[0]).toEqual({ uri: origin, documentVersion: 7, compareTo: master });
+    }
+    if (outcome === "navigate") {
+      expect(getFrameworkReport).toHaveBeenCalledTimes(3);
+      expect(rows[0]?.description).toContain("unsaved");
+      expect(rows.map(item => item.label)).toEqual(expect.arrayContaining([
+        "Changes at authored sites", "Unchanged behavior", "Active · Needs review", "Installed · by importer", "textarea",
+      ]));
+      expect(show.mock.calls[0]?.[1]?.detail).toMatch(/Private class registered[\s\S]*Not discovered/);
+      expect(recorded.shownDocuments[0]?.opts).toMatchObject({ selection: range });
+    } else {
+      expect(recorded.shownDocuments).toEqual([]);
+      if (outcome === "back") expect(pick).toHaveBeenCalledTimes(3);
+      else if (outcome === "disposed") expect(getFrameworkReport.mock.calls[1]?.[1].isCancellationRequested).toBe(true);
+      else if (outcome !== "cancel") expect(show.mock.calls.at(-1)?.[0]).toContain("changed");
+      if (!["closed while opening", "wrong content", "closed config"].includes(outcome)) expect(open).not.toHaveBeenCalled();
+    }
+  });
+
   test.each(["current", "changed source", "changed evidence", "restarted worker", "cancelled"])(
     "build review shows unsaved evidence and rechecks before opening a source: %s", async outcome => {
       const { getBuildProfile, vscode, recorded, languageSession } = createHarness();

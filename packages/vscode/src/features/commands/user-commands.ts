@@ -21,6 +21,7 @@ import {
 } from "../../resource-discovery-host-control.js";
 import { AureliaCommand } from "../../product-contract.js";
 import { reviewBuildProfile } from "./review-build-profile.js";
+import { createFrameworkReview } from "./review-framework.js";
 import type { ClientLogger } from "../../log.js";
 import type {
   AureliaWorkspaceIdentity,
@@ -180,6 +181,10 @@ export const UserCommandsFeature: ClientFeature = {
 
     own(vscode.commands.registerCommand(AureliaCommand.ReviewBuildProfile, () =>
       run("reviewBuildProfile", () => reviewBuildProfile(ctx))));
+
+    const reviewFramework = createFrameworkReview(ctx, own);
+    own(vscode.commands.registerCommand(AureliaCommand.ReviewFramework, () =>
+      run("reviewFramework", reviewFramework)));
 
     own(vscode.commands.registerCommand(AureliaCommand.OpenResource, (request: ResourceNavigationRequest) =>
       run("openResource", async () => {

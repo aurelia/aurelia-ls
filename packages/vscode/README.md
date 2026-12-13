@@ -75,6 +75,47 @@ native, and global `html.validate.*` settings are unchanged.
 When suppression is enabled, cold ownership proof is asynchronous, so native diagnostics can appear briefly before the
 mode settles. Withdrawing ownership or disabling suppression restores native `html` mode and validation.
 
+### Review the framework version
+
+Open an app template, script or `aurelia.project.json` and run **Aurelia: Review Framework Version**.
+Choose **Inspect active interpretation** to see how the editor reads this app, including
+unresolved rules and the package each importer actually resolved. An installed version
+is different from the range in `package.json`. Normal installs need no configuration.
+The editor uses the published versions it recognizes, not a branch guess or the Vite provider.
+
+Choose **Compare with** to ask about another target on the same captured sources.
+Select a row for the full explanation, then **Open Source** to select the affected text
+or **Back** to review another row. For example, compare RC.1 with RC.2 on this template:
+
+```html
+<let review_name.bind="message" review-title.bind="message"></let>
+```
+
+The first local changes from `reviewName` to `review_name`; `reviewTitle` stays the same.
+Look under **Unchanged behavior** for confirmed controls. An unresolved package, a
+missing observation or a zero change count does not establish compatibility. RC.0
+coverage is limited. The review does not install dependencies, run project code,
+change the active interpretation, add preview Problems or apply edits. Escape closes
+the picker. Rerun after changing an input; navigation rechecks the reviewed evidence.
+
+**Linked development checkout?** The pinned master build at `af62886741` can still
+report RC.2. To use its behavior for ordinary editing, set the following fields in
+that app's `aurelia.project.json` (keep existing settings):
+
+```json
+{ "version": 2, "frameworkProfile": "master-af62886741" }
+```
+
+Save to persist it. The editor also reads unsaved project configuration and source;
+discarding the edits restores disk input. With a development profile active, compare
+with **Installed packages** to review the reverse direction. Set `frameworkProfile`
+to `"installed"` or remove that field to return to automatic selection. This setting
+does not switch the runtime, build provider or compiler used by your application.
+`"redesign-2595"` is a separate router-only proposal at `1f1641b78b`, not master
+or a released version. See also [Review a router link](#review-a-router-link).
+For the evidence and limits of each profile, see
+[Framework versions](https://github.com/aurelia/aurelia-ls/blob/main/docs/framework-versions.md).
+
 ### Vite build profile
 
 With a project script or template active, run **Aurelia: Review Build Profile**.
@@ -246,7 +287,7 @@ The comparison is a read-only preview of proposal #2595, not a released version
 or a second typecheck. It compares supported static links, not guard outcomes
 or live page state. Check saved URLs separately: `LegacyUrlSyntax` can change
 how an address opens without restoring old link syntax. Problems and Go to
-Definition still use the installed router. Set the option to `"off"` to hide
+Definition still use the active project interpretation. Set the option to `"off"` to hide
 the preview. LSP clients without `workspace/configuration` can pass
 `"routerComparison": "redesign-2595"` in `initializationOptions`.
 
@@ -347,6 +388,7 @@ visible. Use the Keyboard Shortcuts editor to replace or remove this default.
 |---------|----------|-------------|
 | Aurelia: Go to Resource... | — | Search current navigable resource inventory across active Aurelia workspace folders |
 | Aurelia: Review Build Profile | — | Inspect the active project's Vite build and serve settings and open their source |
+| Aurelia: Review Framework Version | — | Inspect installed packages and active behavior, compare a target and open affected sites |
 | Aurelia: Open Related File | `Alt+R` | Open a component class or file-backed template, prompting when topology proves multiple counterparts |
 | Aurelia: Go to Resource Available to Active Template... | — | Search resources reported for the active template cursor's current compiler scope, prompting when scope is ambiguous |
 | Aurelia: Refresh | — | Refresh the Aurelia Resources view |

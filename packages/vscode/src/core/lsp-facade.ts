@@ -12,6 +12,8 @@ import {
   type BindingUncertaintyExplanationResponse,
   type BuildProfileParams,
   type BuildProfileResponse,
+  type FrameworkReportParams,
+  type FrameworkReportResponse,
   type FrameworkCapabilityExplanationParams,
   type FrameworkCapabilityExplanationResponse,
   type ResourceAvailabilityExplanationParams,
@@ -364,6 +366,14 @@ export class LspFacade implements Disposable {
     if (session == null) return null;
     return this.#sendRequest<BuildProfileResponse>(
       session, AureliaProtocolRequest.BuildProfile, params, undefined, "read-currentness",
+    );
+  }
+
+  async getFrameworkReport(params: FrameworkReportParams, token: CancellationToken): Promise<FrameworkReportResponse | null> {
+    const session = this.#sessionForUri(params.uri);
+    if (session == null) return null;
+    return this.#sendRequest<FrameworkReportResponse>(
+      session, AureliaProtocolRequest.FrameworkReport, params, token, "read-currentness",
     );
   }
 

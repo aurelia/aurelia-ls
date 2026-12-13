@@ -201,6 +201,13 @@ describe("VS Code product contract", () => {
       command: AureliaCommand.ReviewBuildProfile, when: expect.stringContaining("aurelia.active"),
     });
     expect(extensionReadme).toContain("Aurelia: Review Build Profile");
+    expect(manifest.contributes?.commands).toContainEqual({
+      command: AureliaCommand.ReviewFramework, title: "Review Framework Version", category: "Aurelia",
+    });
+    expect(manifest.contributes?.menus?.commandPalette).toContainEqual({
+      command: AureliaCommand.ReviewFramework, when: expect.stringContaining("resourceFilename == aurelia.project.json"),
+    });
+    expect(extensionReadme).toContain("Aurelia: Review Framework Version");
     expect(manifest.activationEvents).toContain(`onCommand:${AureliaCommand.CreateSupportReport}`);
     expect(manifest.contributes?.menus?.commandPalette).toContainEqual({
       command: AureliaCommand.CreateSupportReport,

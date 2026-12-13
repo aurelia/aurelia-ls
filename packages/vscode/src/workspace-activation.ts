@@ -197,7 +197,7 @@ function orderWorkspaceFolders(folders: readonly WorkspaceFolder[]): readonly Wo
   );
 }
 
-export function workspaceFolderContainsUri(folder: WorkspaceFolder, uri: Uri): boolean {
+export function workspaceFolderContainsUri(folder: Pick<WorkspaceFolder, "uri">, uri: Uri): boolean {
   if (folder.uri.scheme !== uri.scheme) {
     return false;
   }
