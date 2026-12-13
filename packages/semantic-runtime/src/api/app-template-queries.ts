@@ -284,21 +284,29 @@ export class SemanticAppTemplateQueries {
     const query = this.queryWithResolvedCursor(input);
     const detail = query.detail ?? SemanticRuntimeDetail.Compact;
     const handles = includeHandles(detail);
-    const context = this.templateReferenceContextForCursor(query, detail, handles);
+    const context = query.cursor == null ? null : this.templateReferenceContextForCursor(query, detail, handles);
     if (context == null) {
+      // Check the continuation even when an edit has removed the selected symbol.
+      const page = query.page?.cursor == null ? null : pageRows([], query.page).page;
+      const invalid = query.cursor == null;
+      const message = invalid
+        ? 'References require a valid in-bounds source cursor.'
+        : 'No source-backed template member is selected at this cursor.';
       return answer(
-        SemanticRuntimeAnswerResult.Answered,
-        'No source-backed template member is selected at this cursor.',
+        invalid ? SemanticRuntimeAnswerResult.Invalid : SemanticRuntimeAnswerResult.Answered,
+        message,
         {
-          displayText: 'No source-backed template member is selected.',
+          displayText: page?.cursorProblem?.message ?? message,
+          origin: null,
           selectedMemberName: null,
           targetSource: null,
           rows: [],
           candidateRows: [],
         },
         {
-          selection: SemanticRuntimeAnswerSelection.Absent,
-          coverage: SemanticRuntimeAnswerCoverage.Complete,
+          page,
+          selection: invalid ? SemanticRuntimeAnswerSelection.NotApplicable : SemanticRuntimeAnswerSelection.Absent,
+          coverage: invalid ? SemanticRuntimeAnswerCoverage.NotApplicable : SemanticRuntimeAnswerCoverage.Complete,
         },
       );
     }
@@ -331,6 +339,7 @@ export class SemanticAppTemplateQueries {
       `Returned ${paged.rows.length} of ${rows.length} template reference row(s).`,
       {
         displayText: `${rows.length} template reference row(s) for ${context.selectedMemberName}.`,
+        origin: context.origin ?? 'template',
         selectedMemberName: context.selectedMemberName,
         targetSource: context.targetSource,
         rows: paged.rows,
@@ -353,6 +362,7 @@ export class SemanticAppTemplateQueries {
   ): SemanticRuntimeAnswer<SemanticTemplateRenameResult> {
     this.requireCurrentGeneration();
     const query = this.queryWithResolvedCursor(input);
+    if (query.cursor == null) return invalidRenameCursor();
     const detail = query.detail ?? SemanticRuntimeDetail.Compact;
     const handles = includeHandles(detail);
     const contexts = this.templateReferenceContexts({ ...query, includeDeclaration: true }, detail, handles);
@@ -641,13 +651,23 @@ export class SemanticAppTemplateQueries {
       query.cursor,
       this.emission.project.inputGeneration.host,
     );
-    return resolution.cursor == null ? query : { ...query, cursor: resolution.cursor };
+    const cursor = resolution.cursor;
+    if (cursor?.offset == null || !Number.isSafeInteger(cursor.offset) || cursor.offset < 0) {
+      return { ...query, cursor: undefined };
+    }
+    if (query.cursor.offset != null) {
+      const source = this.sourceTextCache.read(path.resolve(this.workspaceRootDir, cursor.filePath));
+      if (source == null || cursor.offset > source.text.length) return { ...query, cursor: undefined };
+    }
+    return { ...query, cursor };
   }
 
   templateRenameFromTypeScript(
-    query: SemanticAppQuery,
+    input: SemanticAppQuery,
   ): SemanticRuntimeAnswer<SemanticTemplateRenameResult> {
     this.requireCurrentGeneration();
+    const query = this.queryWithResolvedCursor(input);
+    if (query.cursor == null) return invalidRenameCursor();
     const detail = query.detail ?? SemanticRuntimeDetail.Compact;
     const handles = includeHandles(detail);
     const context = this.typeScriptReferenceContext(query, handles);
@@ -1413,7 +1433,7 @@ export class SemanticAppTemplateQueries {
     const selection = this.typeScriptResourceReferenceSelection(query);
     return selection == null
       ? null
-      : this.templateResourceReferenceContextForSelection(selection, handles);
+      : { ...this.templateResourceReferenceContextForSelection(selection, handles), origin: 'typescript-resource' };
   }
 
   private typeScriptResourceReferenceSelection(
@@ -1736,6 +1756,7 @@ export class SemanticAppTemplateQueries {
       return null;
     }
     return templateReferenceContextFromRows({
+      origin: 'typescript-member',
       selectedMemberName: tsContext.selectedMemberName,
       targetSource: tsContext.targetSource,
       renameSurface: TemplateRenameSurface.Member,
@@ -1834,8 +1855,8 @@ export class SemanticAppTemplateQueries {
     if (sourceFile == null) {
       return null;
     }
-    const offset = cursor.offset ?? offsetForLineAndCharacter(sourceFile, cursor.line, cursor.character);
-    const activeIdentifier = identifierAtOffset(sourceFile, offset);
+    if (cursor.offset == null) return null;
+    const activeIdentifier = identifierAtOffset(sourceFile, cursor.offset);
     if (activeIdentifier == null) {
       return null;
     }
@@ -1861,6 +1882,7 @@ const enum TemplateRenameSurface {
 }
 
 interface TemplateReferenceContext {
+  readonly origin?: SemanticTemplateReferencesResult['origin'];
   readonly selectedMemberName: string;
   readonly targetSource: SemanticSourceReference;
   readonly renameSurface: TemplateRenameSurface;
@@ -2619,6 +2641,14 @@ function templateCodeActionDiagnosticKey(
   ]);
 }
 
+function invalidRenameCursor(): SemanticRuntimeAnswer<SemanticTemplateRenameResult> {
+  const unavailable = templateRenameUnavailable(
+    SemanticTemplateRenameUnavailableReason.NoSourceBackedMember,
+    'Rename requires a valid in-bounds source cursor.', null, null, null,
+  );
+  return answer(SemanticRuntimeAnswerResult.Invalid, unavailable.summary, unavailable.value, NON_APPLICABLE_ANSWER_OPTIONS);
+}
+
 function templateRenameUnavailable(
   reason: SemanticTemplateRenameUnavailableReason,
   summary: string,
@@ -3032,14 +3062,6 @@ function declarationNameNode(declaration: ts.Declaration): ts.Node | null {
   return named.name ?? null;
 }
 
-function offsetForLineAndCharacter(
-  sourceFile: ts.SourceFile,
-  line: number,
-  character: number,
-): number {
-  return sourceFile.getPositionOfLineAndCharacter(line, character);
-}
-
 function identifierAtOffset(
   sourceFile: ts.SourceFile,
   offset: number,
@@ -3205,6 +3227,7 @@ function uniqueTemplateRenameEditRows(
 }
 
 function templateReferenceContextFromRows(input: {
+  readonly origin?: SemanticTemplateReferencesResult['origin'];
   readonly selectedMemberName: string;
   readonly targetSource: SemanticSourceReference;
   readonly renameSurface: TemplateRenameSurface;
@@ -3220,6 +3243,7 @@ function templateReferenceContextFromRows(input: {
 }): TemplateReferenceContext {
   const rows = uniqueSortedTemplateReferenceRows([...input.declarationRows, ...input.templateUsageRows]);
   return {
+    origin: input.origin,
     selectedMemberName: input.selectedMemberName,
     targetSource: input.targetSource,
     renameSurface: input.renameSurface,

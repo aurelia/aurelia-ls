@@ -610,12 +610,23 @@ type SemanticAppCurrentQueryAnswerer = <TValue>(
   materialize: () => SemanticRuntimeAnswer<TValue>,
 ) => SemanticRuntimeAnswer<TValue>;
 
-function answerUnsupportedSemanticAppQuerySelectors(
+function answerSemanticAppQuerySelectorProblem(
   query: SemanticAppQuery,
 ): SemanticRuntimeAnswer<unknown> | null {
   const catalogRow = semanticAppQueryCatalogRow(query.kind as SemanticAppQueryKind);
   const unsupportedFields = unsupportedSemanticAppQuerySelectorFields(query);
   if (unsupportedFields.length === 0) {
+    // Reference/edit queries have no file-only interpretation. A missing selector is not
+    // the same as a valid cursor at which no symbol happens to be selected.
+    if (query.cursor == null && (query.kind === SemanticAppQueryKind.TemplateReferences
+      || query.kind === SemanticAppQueryKind.TemplateRename || query.kind === SemanticAppQueryKind.TemplateRenameFromTypeScript)) {
+      return answer(
+        SemanticRuntimeAnswerResult.Invalid,
+        `Semantic app query '${query.kind}' requires a source cursor.`,
+        { missingInputs: ['cursor'], catalogRow },
+        NON_APPLICABLE_ANSWER_OPTIONS,
+      );
+    }
     return null;
   }
   const catalogRows = readSemanticAppQueryCatalogRows();
@@ -1582,7 +1593,7 @@ export class SemanticRuntime {
     const inquiryProfile = normalizeSemanticRuntimeInquiryProfile(
       request.inquiryProfile ?? defaultInquiryProfileForRoutedAppQuery(request),
     );
-    const unsupportedSelectorAnswer = answerUnsupportedSemanticAppQuerySelectors(request);
+    const unsupportedSelectorAnswer = answerSemanticAppQuerySelectorProblem(request);
     if (unsupportedSelectorAnswer != null) {
       return this.answerRuntimeQuery(
         {
@@ -1820,7 +1831,7 @@ export class SemanticRuntime {
     );
     const allRuntimeStatic = queries.every(isRuntimeStaticAppQuery);
     const allUnsupported = queries.every((query) =>
-      answerUnsupportedSemanticAppQuerySelectors(query) != null
+      answerSemanticAppQuerySelectorProblem(query) != null
     );
     if (allRuntimeStatic || allUnsupported) {
       if (allRuntimeStatic) {
@@ -1963,7 +1974,7 @@ export class SemanticRuntime {
       ...query,
       inquiryProfile: query.inquiryProfile ?? inquiryProfile,
     };
-    const unsupportedSelectorAnswer = answerUnsupportedSemanticAppQuerySelectors(childQuery);
+    const unsupportedSelectorAnswer = answerSemanticAppQuerySelectorProblem(childQuery);
     const shapedChildQuery = semanticAppQueryCatalogShape(childQuery);
     const childInquiryProfile = normalizeSemanticRuntimeInquiryProfile(childQuery.inquiryProfile);
     const catalogRow = semanticAppQueryCatalogRow(shapedChildQuery.kind as SemanticAppQueryKind);
@@ -2103,7 +2114,7 @@ export class SemanticRuntime {
       ...query,
       inquiryProfile: query.inquiryProfile ?? inquiryProfile,
     };
-    const unsupportedSelectorAnswer = answerUnsupportedSemanticAppQuerySelectors(childQuery);
+    const unsupportedSelectorAnswer = answerSemanticAppQuerySelectorProblem(childQuery);
     const shapedChildQuery = semanticAppQueryCatalogShape(childQuery);
     const childInquiryProfile = normalizeSemanticRuntimeInquiryProfile(childQuery.inquiryProfile);
     const catalogRow = semanticAppQueryCatalogRow(shapedChildQuery.kind as SemanticAppQueryKind);
@@ -4487,7 +4498,7 @@ export class SemanticApp {
   ): SemanticRuntimeAnswer<unknown> {
     this.appGeneration.readCommittedEmission();
     this.project.inputGeneration.requireCurrent();
-    const unsupportedFilterAnswer = answerUnsupportedSemanticAppQuerySelectors(query);
+    const unsupportedFilterAnswer = answerSemanticAppQuerySelectorProblem(query);
     if (unsupportedFilterAnswer != null) {
       const requestKey = semanticAppQueryRequestKey(query);
       return this.answerQuery(

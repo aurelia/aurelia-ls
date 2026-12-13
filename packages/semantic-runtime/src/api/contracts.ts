@@ -5311,6 +5311,8 @@ export interface SemanticTemplateReferenceRow {
 
 export interface SemanticTemplateReferencesResult {
   readonly displayText: string;
+  /** Authority selected at the initiating cursor, independent of file extension and returned page. */
+  readonly origin: 'typescript-member' | 'typescript-resource' | 'template' | null;
   readonly selectedMemberName: string | null;
   readonly targetSource: SemanticSourceReference | null;
   readonly rows: readonly SemanticTemplateReferenceRow[];

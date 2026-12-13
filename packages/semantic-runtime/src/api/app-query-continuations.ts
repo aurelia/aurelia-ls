@@ -30,6 +30,8 @@ import {
 } from './source-reference.js';
 import {
   SemanticAppQueryKind,
+  SemanticRuntimeAnswerResult,
+  SemanticRuntimeAnswerSelection,
   SemanticObservedDependencyLocusKind,
   SemanticRuntimeDetail,
   type SemanticAppQuery,
@@ -47,6 +49,7 @@ import {
   type SemanticRuntimeSourceFileInput,
   type SemanticTemplateDiagnosticRow,
   type SemanticTemplateCursorInfoResult,
+  type SemanticTemplateReferencesResult,
 } from './contracts.js';
 import {
   SemanticRuntimeAppBuilderQueryKind,
@@ -344,7 +347,7 @@ function semanticAppQueryContinuationRows(
   result: SemanticRuntimeAnswer<unknown>,
   catalogRow: SemanticAppQueryCatalogRow,
 ): readonly SemanticRuntimeContinuationRow[] {
-  if (result.page?.cursorProblem != null) return [];
+  if (result.result === SemanticRuntimeAnswerResult.Invalid) return [];
   const seeds: ContinuationSeed[] = [];
   const locusQuery = semanticAppQueryCatalogShape(query);
   const sourceFile = semanticAppQuerySourceFileLocus(locusQuery);
@@ -365,7 +368,7 @@ function semanticAppQueryContinuationRows(
       ), [site.activeSource, site.selectedRouteTarget.targetSource]));
     }
   }
-  addTemplateContinuations(query, seeds, sourceFile, page);
+  addTemplateContinuations(query, result, seeds, sourceFile, page);
   addRouterContinuations(query, seeds, page);
   addResourceContinuations(query, result, seeds, page);
   addObservationContinuations(query, seeds, page);
@@ -726,6 +729,7 @@ function addBindingDiagnosticExplanationContinuations(
 
 function addTemplateContinuations(
   query: SemanticAppQuery,
+  result: SemanticRuntimeAnswer<unknown>,
   seeds: ContinuationSeed[],
   sourceFile: SemanticRuntimeSourceFileInput | null,
   page: SemanticRuntimePageInput,
@@ -772,7 +776,18 @@ function addTemplateContinuations(
           ),
         );
         break;
-      case SemanticAppQueryKind.TemplateReferences:
+      case SemanticAppQueryKind.TemplateReferences: {
+        if (result.selection !== SemanticRuntimeAnswerSelection.Exact) break;
+        const origin = (result.value as SemanticTemplateReferencesResult).origin;
+        if (origin === 'typescript-member' || origin === 'typescript-resource') {
+          seeds.push(diagnoseForRepair(
+            'Check rename availability at this TypeScript cursor. Supply newName to request an edit plan.',
+            cursorQuery(origin === 'typescript-member'
+              ? SemanticAppQueryKind.TemplateRenameFromTypeScript
+              : SemanticAppQueryKind.TemplateRename, query),
+          ));
+          break;
+        }
         seeds.push(
           inspect(
             'Inspect semantic cursor context for these references.',
@@ -788,6 +803,7 @@ function addTemplateContinuations(
           ),
         );
         break;
+      }
       case SemanticAppQueryKind.TemplateRenameFromTypeScript:
         // References accepts the declaration cursor. Template cursor context and
         // diagnostics need an authored template locus, which the field does not select.
