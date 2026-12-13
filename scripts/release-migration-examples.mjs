@@ -1,5 +1,5 @@
-// Single-site, in-memory controls. These are authored *before* consulting any
-// inventory, and are not an evaluator for arbitrary suggestions or projects.
+// Fixed in-memory controls for the examples and counterexamples in this fixture.
+// Never execute strings supplied by a migration report.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -23,7 +23,7 @@ const examples = [
   ...['bare', 'copy'].map(link => ['App.link.' + link, 'app.html', 'id="' + link + '" load="', 'reports', 'route: reports', [{ link }]]),
   ['App.link.explicit', 'app.html', 'id="explicit" load="', 'route: reports', 'archive', [{ link: 'explicit' }]],
   ['App.link.alias', 'app.html', 'id="alias" load="', 'summary', 'route: summary', [{ link: 'alias' }]],
-  ['Guard.guard', 'app.ts', 'canLoad() { return ', "'reports'", identity, [{ method: 'guard' }]],
+  ['Guard.guard', 'app.ts', 'canLoad() { return ', "'reports'", '(' + identity + ')', [{ method: 'guard' }]],
   ...['bare', 'repeat'].map(method => ['App.' + method, 'app.ts', method + '() { return this.router.load(', "'reports'", identity, [{ method }]]),
   ['App.alias', 'app.ts', 'alias() { return this.router.load(', "'summary'", "{ component: 'summary' }", [{ method: 'alias' }]],
   ['Actions.bare', 'calls.js', 'target.load(', "'reports'", identity, [{ method: 'bare', owner: 'action-page', start: '/actions' }]],

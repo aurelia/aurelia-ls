@@ -67,3 +67,26 @@ In the repeated leaf, compare `../reports` with `route: ../reports` or
 `{ component: '../reports' }`. Both identity alternatives keep North on
 `/north/archive` but send South to root `/archive` instead of
 `/south/reports`. A working example in one placement is not a shared fix.
+
+## Check the public inventory
+
+After both native commands have passed and semantic-runtime is built:
+
+```sh
+node scripts/release-migration-compare.mjs <migration-directory>
+```
+
+The comparator does not run the app. It checks the source and package hashes
+against the browser receipt, independently locates this fixture's template
+attributes, method arguments and guard return, then reads `runtime.routerMigration`
+from the shared workspace. The RC.2 app has 65 source sites and 81 placements.
+Among them, two calls with the same spelling must remain two sites; each
+contextual operation in the shared leaf must retain both placements.
+
+`comparison.json` includes the collected pages, disagreements and registration
+controls. Known effects are checked against the native observations, including
+the previous rendered link (or written address for a call), and alternatives
+against `examples.json`. A static plan to enter a guarded route is not proof
+that the guard permits it. The guard return has its own check. An in-memory
+registration edit also tests browser-owned href, stale selection refusal and
+recovery. Re-run from fresh stages after changing the fixture or its packages.
