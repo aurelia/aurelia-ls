@@ -18,6 +18,9 @@ describe('MCP result text', () => {
     const row = {
       source, id: 'one', siteId: 'site', status: 'changed', kind: 'template', operation: 'load',
       text: separators, reason: separators, owner: separators, placement: 'root', placementSource: source,
+      after: { disposition: 'planned', summary: 'Same view, different declaration on reload.',
+        destination: target, copied: { ...target }, saved: target,
+        reload: { ...target, declaration: { ...target.declaration, start: 17 } } },
       legacy: { disposition: 'planned', summary: 'Check the address.', destination: target,
         saved: { ...target, component: 'Historical' }, copied: { ...target, component: 'Copied' },
         reload: { ...target, component: 'Reloaded' } },
@@ -37,6 +40,9 @@ describe('MCP result text', () => {
     expect(text).not.toMatch(/[\u2028\u202e\u001b]/u);
     expect(text).toContain('placement: root at /work/app.html@10..17');
     expect(text).toContain('at /work/routes.ts@12..50');
+    expect(text).toContain('target + copied + saved: View');
+    expect(text).toContain('reload: View');
+    expect(text).toContain('at /work/routes.ts@17..50');
     expect(text).toContain('saved: Historical');
     expect(text).toContain('copied: Copied');
     expect(text).toContain('reload: Reloaded');

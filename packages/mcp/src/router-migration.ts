@@ -115,22 +115,36 @@ function location(source: SemanticRouterMigrationSource): string {
 
 function destination(value: SemanticRouterMigrationDestination): string {
   const { component, id, match, parameters, viewport, declaration } = value;
-  return `${component} via ${match}`
+  return `${component} (match=${match}`
     + (id == null ? '' : ` id=${JSON.stringify(id)}`)
     + (viewport == null ? '' : ` viewport=${JSON.stringify(viewport)}`)
     + (Object.keys(parameters).length ? ` parameters=${JSON.stringify(parameters)}` : '')
+    + ')'
     + (declaration == null ? '' : ` at ${location(declaration)}`);
 }
 
-function outcome(label: string, value: SemanticRouterMigrationOutcome): string {
-  const fields = [`${label} [${value.disposition}]: ${value.summary}`];
-  if (value.href != null) fields.push('rendered href=' + JSON.stringify(value.href));
-  if (value.address != null) fields.push('address=' + JSON.stringify(value.address));
-  if (value.destination != null) fields.push('target: ' + destination(value.destination));
-  if (value.copied != null) fields.push('copied: ' + destination(value.copied));
-  if (value.saved != null) fields.push('saved: ' + destination(value.saved));
-  if (value.reload != null) fields.push('reload: ' + destination(value.reload));
-  return fields.join('; ');
+function outcomeLines(label: string, value: SemanticRouterMigrationOutcome): string[] {
+  const lines = [`${label} [${value.disposition}]: ${value.summary}`];
+  const addresses = [];
+  if (value.href != null) addresses.push('rendered href=' + JSON.stringify(value.href));
+  if (value.address != null) addresses.push('address=' + JSON.stringify(value.address));
+  if (addresses.length) lines.push('  ' + addresses.join('; '));
+
+  // Within just this outcome, print an identical destination (including
+  // its declaration and parameters) once, retaining every way it is read.
+  const destinations = new Map<string, { labels: string[]; target: SemanticRouterMigrationDestination }>();
+  for (const key of ['destination', 'copied', 'saved', 'reload'] as const) {
+    const target = value[key];
+    if (target == null) continue;
+    const identity = JSON.stringify(target);
+    const group = destinations.get(identity) ?? { labels: [], target };
+    group.labels.push(key === 'destination' ? 'target' : key);
+    destinations.set(identity, group);
+  }
+  for (const { labels, target } of destinations.values()) {
+    lines.push('  ' + labels.join(' + ') + ': ' + destination(target));
+  }
+  return lines;
 }
 
 function entryLines(row: SemanticRouterMigrationEntry): string[] {
@@ -142,9 +156,9 @@ function entryLines(row: SemanticRouterMigrationEntry): string[] {
     `Registration: ${row.registration == null ? 'not established' : location(row.registration)}; installed: ${row.installedVersion ?? 'unresolved'}; active: ${row.activeProfile ?? 'unresolved'}.`,
     'Reason: ' + row.reason,
   ];
-  if (row.before != null) lines.push(outcome('Before', row.before));
-  if (row.after != null) lines.push(outcome('After', row.after));
-  if (row.legacy != null) lines.push(outcome('With LegacyUrlSyntax', row.legacy));
+  if (row.before != null) lines.push(...outcomeLines('Before', row.before));
+  if (row.after != null) lines.push(...outcomeLines('After', row.after));
+  if (row.legacy != null) lines.push(...outcomeLines('With LegacyUrlSyntax', row.legacy));
   for (const option of row.alternatives) {
     lines.push(`Alternative: ${JSON.stringify(option.value)}. Preserves: ${option.preserves} Trade-off: ${option.tradeoff}`);
   }
