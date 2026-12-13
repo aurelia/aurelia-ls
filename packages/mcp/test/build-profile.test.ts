@@ -64,7 +64,10 @@ new Aurelia().register(StandardConfiguration).app({ host: document.body, compone
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [server], cwd: workspaceRoot }));
     const listed = await client.listTools();
     expect(listed.tools.find(t => t.name === projectTool)?.description).toContain('build/serve');
-    const { answer: workspace } = await ask<SemanticRuntimeSummary>('aurelia_workspace_overview', { projectPage: { size: 10 } });
+    const { answer: workspace, text: map } = await ask<SemanticRuntimeSummary>('aurelia_workspace_overview', { projectPage: { size: 10 } });
+    for (const { projectKey, rootDir } of workspace.value.projects) {
+      expect(map).toContain(JSON.stringify({ projectKey, rootDir }));
+    }
     const key = (name: string) => workspace.value.projects.find(p => path.resolve(p.rootDir) === path.join(workspaceRoot, name))!.projectKey;
     const projectKey = key('first');
     const second = key('second');

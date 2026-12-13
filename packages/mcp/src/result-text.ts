@@ -144,6 +144,20 @@ function semanticAnswerDisplayText(value: unknown): string | null {
   if (page != null) {
     lines.push(page);
   }
+  // The summary names only a few app candidates. Text clients also need
+  // the exact key for each returned project, including non-default roots.
+  if (isRecord(value.value) && Array.isArray(value.value.projects)) {
+    for (const project of value.value.projects) {
+      if (!isRecord(project)) continue;
+      const { projectKey, rootDir } = project;
+      if (typeof projectKey === 'string' && typeof rootDir === 'string') {
+        lines.push(`Project: ${JSON.stringify({ projectKey, rootDir })}`);
+      }
+    }
+    if (isRecord(value.page) && value.page.nextCursor != null) {
+      lines.push('For more project keys, pass nextCursor as projectPage.cursor with a positive projectPage.size.');
+    }
+  }
   const rowPreview = semanticAnswerRowPreview(value.value);
   if (rowPreview != null) {
     lines.push(rowPreview);
