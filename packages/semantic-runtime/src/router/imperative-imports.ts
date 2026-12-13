@@ -10,6 +10,8 @@ import type { TypeSystemProject } from '../type-system/project.js';
 export interface NavigationImport {
   readonly name: string;
   readonly manifest: string | null;
+  /** resolve() consults a module-local currentContainer, even through the aurelia facade. */
+  readonly kernelManifest?: string;
   readonly reason: string | null;
 }
 
@@ -128,6 +130,13 @@ export class NavigationImports {
           ? 'The selected package does not establish a ' + (annotation ? 'type' : 'runtime') + ' export for ' + name + '.'
           : edge.runtimeFile == null && edge.resolvedFile != null && /\.d\.[cm]?ts$/iu.test(edge.resolvedFile)
             ? 'Only declarations were resolved for ' + name + '; the runtime package entry is unverified.' : null;
+      if (name === 'resolve' && reason == null && !annotation) {
+        const kernelEdge = selected === '@aurelia/kernel' ? edge
+          : edge.runtimeFile == null ? null : types.readImplementationPackageEdge(edge.runtimeFile, '@aurelia/kernel');
+        if (kernelEdge?.name === '@aurelia/kernel' && kernelEdge.opening == null && kernelEdge.manifest != null) {
+          return { name, manifest: edge.manifest, kernelManifest: kernelEdge.manifest, reason };
+        }
+      }
       return { name, manifest: edge.manifest, reason };
     }
     const declaration = offered?.declarations?.[0];

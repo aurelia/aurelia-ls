@@ -121,6 +121,14 @@ export function createImperativeReceiverReader(
   const types = (node: ts.Node) => app.typeSystem.forSourceFile(node.getSourceFile().fileName);
   const sourcePath = (node: ts.Node) => app.project.sourceOwnership.admissionForHostPath(node.getSourceFile().fileName)?.path;
 
+  function resolved(key: ImperativeReceiver, callee: NavigationImport): ImperativeReceiver {
+    if (callee.reason != null) return open(key, callee.reason)!;
+    if (callee.kernelManifest == null) return key;
+    const result = { ...key, kernelManifest: callee.kernelManifest };
+    if (lazy.has(key)) lazy.add(result);
+    return result;
+  }
+
   function lookup(keyExpression: ts.Expression): ImperativeReceiver | null {
     const key = fromKey(imports.value(keyExpression));
     if (key != null) return key;
@@ -151,15 +159,20 @@ export function createImperativeReceiverReader(
       if (callee.reason != null) return open(key, callee.reason);
       const site = source == null ? null : roots.resolveCallSite(source, call.getSourceFile(), call);
       const active = site == null ? inActivation(call) : site.activeContainerExpectation === 'provided-by-container-activation';
-      return active ? key : open(key, 'The ambient container for resolve() depends on when this code runs.');
+      return active ? resolved(key, callee) : open(key, 'The ambient container for resolve() depends on when this code runs.');
     }
     if (source != null && ts.isPropertyAccessExpression(call.expression) && call.expression.name.text === 'get') {
       const site = roots.containerApiCallSite(source, call.getSourceFile(), call);
       if (site == null) return null;
       const container = roots.containerRootIdentityForExpression(source, call.getSourceFile(), site.receiverExpression);
-      return container?.basis === FrameworkServiceRootBasis.DiActivationBacked
-        || container?.basis === FrameworkServiceRootBasis.AppTaskDeclaredKey
-        ? key : open(key, 'Cannot establish that this container consults the active app router.');
+      if (container?.basis === FrameworkServiceRootBasis.AppTaskDeclaredKey) return key;
+      if (container?.basis === FrameworkServiceRootBasis.DiActivationBacked) {
+        const origin = roots.resolveCallSites.find(site => site.sourcePath === container.sourcePath
+          && site.start === container.evidenceStart && site.end === container.evidenceEnd);
+        const factory = origin == null ? null : imports.value(origin.sourceNode.expression);
+        if (factory?.name === 'resolve') return resolved(key, factory);
+      }
+      return open(key, 'Cannot establish that this container consults the active app router.');
     }
     return null;
   }

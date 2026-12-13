@@ -11,6 +11,7 @@ import type { ImperativeReceiver } from '../src/router/imperative-types.js';
 // Use this package's installed Aurelia for declaration-backed tests. The nested copies
 // below are resolution doubles: reading the manifest must not execute either module.
 const routerManifest = realpathSync(path.resolve(import.meta.dirname, '../node_modules/@aurelia/router/package.json'));
+const kernelManifest = realpathSync(path.resolve(import.meta.dirname, '../node_modules/@aurelia/kernel/package.json'));
 const ports = `
   export { resolve as use } from '@aurelia/kernel';
   export { IRouter as Nav, IContextRouter as Local, IRouteContext as Scope } from '@aurelia/router';
@@ -126,6 +127,21 @@ test('service identity survives aliases and constructors but not casts, shadows 
     write('src/types.ts', "export type * from './ports';");
     write('src/tools.ts', testCases);
     write('src/commands.js', javascript);
+    for (const name of ['aurelia', '@aurelia/kernel']) {
+      const dir = 'src/split/node_modules/' + name;
+      write(dir + '/package.json', { name, version: '2.0.0-rc.2', type: 'module', main: 'index.js', types: 'index.d.ts' });
+      write(dir + '/index.js', 'throw Error("do not evaluate a resolver to identify it");');
+      write(dir + '/index.d.ts', name === 'aurelia'
+        ? "export { resolve } from '@aurelia/kernel';"
+        : 'export declare function resolve(key: unknown): any;');
+    }
+    write('src/split/menu.ts', [
+      "import {resolve as direct} from '@aurelia/kernel';",
+      "import {resolve as facade} from 'aurelia';",
+      "import {IRouter} from '@aurelia/router';",
+      'export class Menu { first = direct(IRouter); second = facade(IRouter);',
+      "  go() { this.first.load('split-direct'); this.second.load('split-facade'); } }",
+    ].join('\n'));
     for (const kind of ['nested', 'declarations']) {
       const dir = 'src/' + kind + '/node_modules/@aurelia/router';
       write(dir + '/package.json', { name: '@aurelia/router', type: 'module', version: '2.0.0-rc.2',
@@ -151,7 +167,10 @@ test('service identity survives aliases and constructors but not casts, shadows 
         ts.forEachChild(node, visit);
       };
       for (const script of imperativeSources(app.emission)) visit(script);
-      for (const site of ['private', 'annotation', 'static', 'default', 'default-import', 'container', 'closure', 'js-field', 'js-constructor']) {
+      for (const site of ['private', 'default', 'default-import', 'container', 'closure', 'js-field']) {
+        expect(receivers.get(site), site).toEqual({ receiver: 'IRouter', routerManifest, kernelManifest, reason: null });
+      }
+      for (const site of ['annotation', 'static', 'js-constructor']) {
         expect(receivers.get(site), site).toEqual({ receiver: 'IRouter', routerManifest, reason: null });
       }
       for (const site of ['jsdoc', 'typed']) {
@@ -169,8 +188,15 @@ test('service identity survives aliases and constructors but not casts, shadows 
         expect(receivers.get(site), site).toMatchObject({ reason: expect.any(String) });
       }
       expect(receivers.get('nested')).toEqual({
-        receiver: 'IRouter', reason: null, routerManifest: path.join(root, 'src/nested/node_modules/@aurelia/router/package.json'),
+        receiver: 'IRouter', reason: null, kernelManifest,
+        routerManifest: path.join(root, 'src/nested/node_modules/@aurelia/router/package.json'),
       });
+      for (const site of ['split-direct', 'split-facade']) {
+        expect(receivers.get(site), site).toEqual({
+          receiver: 'IRouter', reason: null, routerManifest,
+          kernelManifest: path.join(root, 'src/split/node_modules/@aurelia/kernel/package.json'),
+        });
+      }
     } finally { runtime.retireWorkspaceIncarnation(); }
   } finally { rmSync(root, { force: true, recursive: true }); }
 }, 60_000);
