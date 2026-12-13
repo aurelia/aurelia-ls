@@ -99,7 +99,8 @@ describe("rename transaction middleware", () => {
       "heading",
       { isCancellationRequested: false } as never,
       vi.fn(),
-    )).rejects.toThrow(/target documents changed.*content changed/iu);
+    )).resolves.toEqual(harness.veto);
+    expect(harness.showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/target documents changed.*content changed/iu));
 
     expect(harness.originDocument.getText()).toBe("<p>title</p>\n");
     expect(readFileSync(harness.targetPath, "utf8")).toBe("export const changed = true;\n");
@@ -118,7 +119,8 @@ describe("rename transaction middleware", () => {
       "heading",
       { isCancellationRequested: false } as never,
       vi.fn(),
-    )).rejects.toThrow(/target documents changed.*expected version 1.*editor has 2/iu);
+    )).resolves.toEqual(harness.veto);
+    expect(harness.showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/target documents changed.*expected version 1.*editor has 2/iu));
   });
 
   test("refuses the whole rename when its originating client retires during conversion", async () => {
@@ -130,7 +132,8 @@ describe("rename transaction middleware", () => {
       "heading",
       { isCancellationRequested: false } as never,
       vi.fn(),
-    )).rejects.toThrow(/workspace session changed/iu);
+    )).resolves.toEqual(harness.veto);
+    expect(harness.showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/workspace session changed/iu));
 
     expect(harness.originDocument.getText()).toBe("<p>title</p>\n");
     expect(readFileSync(harness.targetPath, "utf8")).toBe(harness.targetText);
@@ -187,7 +190,8 @@ describe("rename transaction middleware", () => {
       "heading",
       { isCancellationRequested: false } as never,
       vi.fn(),
-    )).rejects.toThrow(/target documents changed.*physical identity changed/iu);
+    )).resolves.toEqual(harness.veto);
+    expect(harness.showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/target documents changed.*physical identity changed/iu));
   });
 });
 
@@ -253,7 +257,9 @@ function renameHarness(options: {
   };
   const showWarningMessage = vi.fn();
   const logger = { debug: vi.fn(), warn: vi.fn() };
+  const veto = { entries: [] };
   const vscode = {
+    WorkspaceEdit: class { readonly entries = []; },
     Uri: { parse: (value: string) => new StubUri(value) },
     workspace: {
       textDocuments: [originDocument, ...(targetDocument == null ? [] : [targetDocument])],
@@ -265,6 +271,7 @@ function renameHarness(options: {
   };
   return {
     ...harness,
+    veto,
     rawClient,
     logger,
     showWarningMessage,

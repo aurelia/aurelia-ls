@@ -115,6 +115,7 @@ type StubDocument = {
   version: number;
   text: string;
   getText(): string;
+  getWordRangeAtPosition(): StubRange | undefined;
 };
 
 const scriptText = "line 0\nline 1\nconst title = true;\n";
@@ -129,7 +130,7 @@ function createContext(options: {
   const providers: StubProvider[] = [];
   const selectors: unknown[] = [];
   const registrations: Array<{ dispose: ReturnType<typeof vi.fn> }> = [];
-  const infoMessages: string[] = [];
+  const warnings: string[] = [];
   const renameFromTs = vi.fn(async () => options.renameResponse ?? notApplicableResponse());
   const registerRenameProvider = vi.fn((selector: unknown, provider: StubProvider): StubDisposable => {
     selectors.push(selector);
@@ -179,8 +180,8 @@ function createContext(options: {
         },
       },
       window: {
-        showInformationMessage: vi.fn((message: string) => {
-          infoMessages.push(message);
+        showWarningMessage: vi.fn((message: string) => {
+          warnings.push(message);
           return message;
         }),
       },
@@ -203,7 +204,7 @@ function createContext(options: {
     renameFromTs,
     convertWorkspaceEdit,
     languageSession,
-    infoMessages,
+    warnings,
   };
 }
 
@@ -219,6 +220,7 @@ function createDocument(
     version,
     text,
     getText: () => text,
+    getWordRangeAtPosition: () => new StubRange(new StubPosition(2, 6), new StubPosition(2, 11)),
   };
 }
 
@@ -399,9 +401,10 @@ describe("TsRenameFeature", () => {
     const position = new StubPosition(2, 11);
 
     await expect(harness.providers[0]?.prepareRename(document, position))
-      .rejects.toThrow("workspace ownership reconciles");
+      .resolves.toBeInstanceOf(StubRange);
     await expect(harness.providers[0]?.provideRenameEdits(document, position, "heading"))
-      .rejects.toThrow("workspace ownership reconciles");
+      .resolves.toEqual(new StubWorkspaceEdit());
+    expect(harness.warnings.at(-1)).toContain("workspace ownership reconciles");
     expect(harness.renameFromTs).not.toHaveBeenCalled();
   });
 
@@ -415,6 +418,31 @@ describe("TsRenameFeature", () => {
     expect(await harness.providers[0]?.provideRenameEdits(document, position, "heading")).toBeUndefined();
     expect(harness.renameFromTs).not.toHaveBeenCalled();
   });
+
+  test.each(["blocked", "failed", "lost ownership", "lost references", "changed source", "restarted"])(
+    "keeps a native provider claim through %s without leaking to TypeScript", async outcome => {
+      const harness = createContext();
+      await activateFeature(harness.ctx);
+      const provider = harness.providers[0]!;
+      const document = createDocument();
+      const position = new StubPosition(2, 11);
+      if (outcome === "failed") harness.renameFromTs.mockRejectedValueOnce(new Error("Worker stopped."));
+      else if (outcome === "blocked") harness.renameFromTs.mockResolvedValueOnce({
+        status: "blocked", message: "Several projects own this source.", reason: "source-project-ambiguous",
+      });
+      else harness.renameFromTs.mockResolvedValueOnce(availableResponse());
+      expect(await provider.prepareRename(document, position)).toBeDefined();
+      if (outcome === "changed source") document.version++;
+      if (outcome === "restarted") harness.languageSession.incarnation++;
+      if (outcome === "lost ownership") Object.assign(harness.ctx.languageClient, { sessionForUri: () => undefined });
+      expect(await provider.provideRenameEdits(document, position, "heading")).toEqual(new StubWorkspaceEdit());
+      expect(harness.warnings.at(-1)).toContain("Aurelia rename blocked");
+      expect(harness.convertWorkspaceEdit).not.toHaveBeenCalled();
+      // A fresh user request can still delegate a verified unrelated name.
+      expect(await provider.prepareRename(document, position)).toBeUndefined();
+      expect(await provider.provideRenameEdits(document, position, "native")).toBeUndefined();
+    },
+  );
 
   test("returns the server's atomic TypeScript and Aurelia edit plan", async () => {
     const harness = createContext({ renameResponse: successResponse() });
@@ -449,7 +477,8 @@ describe("TsRenameFeature", () => {
       createDocument(),
       new StubPosition(2, 11),
       "heading",
-    )).rejects.toThrow("target documents changed");
+    )).resolves.toEqual(new StubWorkspaceEdit());
+    expect(harness.warnings.at(-1)).toContain("target documents changed");
   });
 
   test("blocks instead of converting or falling through when the originating session incarnation changes", async () => {
@@ -464,7 +493,8 @@ describe("TsRenameFeature", () => {
       createDocument(),
       new StubPosition(2, 11),
       "heading",
-    )).rejects.toThrow(/workspace session changed/iu);
+    )).resolves.toEqual(new StubWorkspaceEdit());
+    expect(harness.warnings.at(-1)).toMatch(/workspace session changed/iu);
     expect(harness.convertWorkspaceEdit).not.toHaveBeenCalled();
   });
 
@@ -541,7 +571,8 @@ describe("TsRenameFeature", () => {
       createDocument(),
       new StubPosition(2, 11),
       "heading",
-    )).rejects.toThrow("Aurelia cross-domain rename was blocked: stale edit.");
+    )).resolves.toEqual(new StubWorkspaceEdit());
+    expect(blocked.warnings.at(-1)).toContain("Aurelia cross-domain rename was blocked: stale edit.");
 
     const candidates = createContext({
       renameResponse: {
@@ -567,7 +598,8 @@ describe("TsRenameFeature", () => {
       createDocument(),
       new StubPosition(2, 11),
       "heading",
-    )).rejects.toThrow(
+    )).resolves.toEqual(new StubWorkspaceEdit());
+    expect(candidates.warnings.at(-1)).toContain(
       "Unresolved authored locations: file:///app.html:1:4 (target-open)",
     );
 

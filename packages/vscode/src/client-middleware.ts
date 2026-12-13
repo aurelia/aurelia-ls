@@ -3,6 +3,7 @@ import type { Middleware } from "vscode-languageclient/node";
 import type * as LanguageClientProtocol from "vscode-languageclient/node";
 import {
   AURELIA_TEMPLATE_CODE_ACTION_RESOLVE_SCHEMA,
+  type ProtocolRange,
   type ProtocolWorkspaceEdit,
   templateCodeActionResolveRefusalFromData,
   type TemplateCodeActionResolveRefusalKind,
@@ -14,6 +15,7 @@ import {
 } from "./extension-host-observation.js";
 import type { ClientLogger } from "./log.js";
 import type { VscodeApi } from "./vscode-api.js";
+import { nativeRenameBoundary } from "./features/rename/native-rename.js";
 import type { NativeTypeScriptProblemOwnership } from "./native-typescript-problem-ownership.js";
 import {
   globalActivationTopologyOwner,
@@ -46,6 +48,7 @@ export function createMiddleware(
   client: MiddlewareLanguageClient,
   nativeOwnership?: NativeTypeScriptProblemOwnership,
 ): Middleware {
+  const rename = nativeRenameBoundary(vscode);
   return {
     ...providerMiddleware(vscode, nativeOwnership),
     workspace: {
@@ -139,48 +142,70 @@ export function createMiddleware(
       }
       return converted;
     },
-    provideRenameEdits: async (document, position, newName, token, next) => {
-      if (!isAureliaTemplateDocument(document)) {
-        return next(document, position, newName, token);
-      }
+    prepareRename: (document, position, token) => {
+      if (!isAureliaTemplateDocument(document)) return undefined;
       const rawClient = client.client;
-      if (!rawClient) {
-        return next(document, position, newName, token);
-      }
+      if (!rawClient) return undefined;
       const sourceUri = document.uri.toString();
       const originatingIncarnation = client.currentIncarnation(rawClient, sourceUri);
-      if (originatingIncarnation == null) {
-        throw new Error("Aurelia rename was blocked because the workspace session changed; retry the rename.");
-      }
-      const protocolEdit = await rawClient.sendRequest<ProtocolWorkspaceEdit | null>(
-        "textDocument/rename",
-        {
-          textDocument: { uri: document.uri.toString() },
-          position: { line: position.line, character: position.character },
-          newName,
-        },
-        token,
-      );
-      if (token.isCancellationRequested || protocolEdit == null) {
-        return undefined;
-      }
-      assertMiddlewareIncarnationCurrent(client, rawClient, sourceUri, originatingIncarnation, "Aurelia rename");
-      const converted = await rawClient.protocol2CodeConverter.asWorkspaceEdit(protocolEdit, token);
-      if (token.isCancellationRequested) {
-        return undefined;
-      }
-      if (converted == null) {
-        throw new Error("Aurelia rename returned no convertible workspace edit.");
-      }
-      assertMiddlewareIncarnationCurrent(client, rawClient, sourceUri, originatingIncarnation, "Aurelia rename");
-      await assertWorkspaceEditTransactionCurrent(
-        vscode,
-        protocolEdit,
-        "Aurelia rename was blocked because target documents changed",
-      );
-      assertMiddlewareIncarnationCurrent(client, rawClient, sourceUri, originatingIncarnation, "Aurelia rename");
-      logger.debug?.(`[Rename] validated atomic transaction for ${converted.entries().length} files`);
-      return converted;
+      if (originatingIncarnation == null) return undefined;
+      return rename.prepare(document, position, token,
+        () => client.currentIncarnation(rawClient, sourceUri) === originatingIncarnation, async () => {
+          // The SDK treats an ordinary null (no Aurelia symbol) as an exception. Preserve
+          // the distinction between that safe handoff and a refused semantic operation.
+          const prepared = await rawClient.sendRequest<{ range: ProtocolRange; placeholder: string } | null>(
+            "textDocument/prepareRename",
+            { textDocument: { uri: sourceUri }, position: { line: position.line, character: position.character } },
+            token,
+          );
+          if (!prepared) return undefined;
+          const { start, end } = prepared.range;
+          return {
+            range: new vscode.Range(start.line, start.character, end.line, end.character),
+            placeholder: prepared.placeholder,
+          };
+        });
+    },
+    provideRenameEdits: (document, position, newName, token) => {
+      if (!isAureliaTemplateDocument(document)) return undefined;
+      return rename.edits(document, position, token, async () => {
+        const rawClient = client.client;
+        if (!rawClient) return undefined;
+        const sourceUri = document.uri.toString();
+        const originatingIncarnation = client.currentIncarnation(rawClient, sourceUri);
+        if (originatingIncarnation == null) {
+          throw new Error("Aurelia rename was blocked because the workspace session changed; retry the rename.");
+        }
+        const protocolEdit = await rawClient.sendRequest<ProtocolWorkspaceEdit | null>(
+          "textDocument/rename",
+          {
+            textDocument: { uri: document.uri.toString() },
+            position: { line: position.line, character: position.character },
+            newName,
+          },
+          token,
+        );
+        if (token.isCancellationRequested || protocolEdit == null) {
+          return undefined;
+        }
+        assertMiddlewareIncarnationCurrent(client, rawClient, sourceUri, originatingIncarnation, "Aurelia rename");
+        const converted = await rawClient.protocol2CodeConverter.asWorkspaceEdit(protocolEdit, token);
+        if (token.isCancellationRequested) {
+          return undefined;
+        }
+        if (converted == null) {
+          throw new Error("Aurelia rename returned no convertible workspace edit.");
+        }
+        assertMiddlewareIncarnationCurrent(client, rawClient, sourceUri, originatingIncarnation, "Aurelia rename");
+        await assertWorkspaceEditTransactionCurrent(
+          vscode,
+          protocolEdit,
+          "Aurelia rename was blocked because target documents changed",
+        );
+        assertMiddlewareIncarnationCurrent(client, rawClient, sourceUri, originatingIncarnation, "Aurelia rename");
+        logger.debug?.(`[Rename] validated atomic transaction for ${converted.entries().length} files`);
+        return converted;
+      });
     },
   };
 }

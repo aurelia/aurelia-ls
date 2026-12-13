@@ -18,6 +18,7 @@ import type {
 } from "vscode";
 import type { RenameFromTsResponse } from "../../types.js";
 import { assertWorkspaceEditTransactionCurrent } from "../../workspace-edit-versions.js";
+import { nativeRenameBoundary } from "./native-rename.js";
 import {
   AureliaSemanticSessionState,
   type AureliaLanguageClientSession,
@@ -36,7 +37,8 @@ export const TsRenameFeature: ClientFeature = {
     const vscode = ctx.vscode;
     const log = ctx.logger;
 
-    const provider: RenameProvider = {
+    const boundary = nativeRenameBoundary(vscode);
+    const implementation = {
       provideRenameEdits: async (document, position, newName, token) => {
         if (
           isCancelled(token)
@@ -147,6 +149,20 @@ export const TsRenameFeature: ClientFeature = {
           placeholder: response.placeholder,
         };
       },
+    } satisfies RenameProvider;
+
+    const provider: RenameProvider = {
+      provideRenameEdits: (document, position, newName, token) =>
+        boundary.edits(document, position, token, () => implementation.provideRenameEdits(document, position, newName, token)),
+      prepareRename: (document, position, token) => {
+        const owner = ctx.languageClient.sessionForUri(document.uri);
+        const incarnation = owner?.incarnation;
+        const current = () => {
+          const session = ctx.languageClient.sessionForUri(document.uri);
+          return session != null && session.client === owner?.client && session.incarnation === incarnation;
+        };
+        return boundary.prepare(document, position, token, current, () => implementation.prepareRename(document, position, token));
+      },
     };
 
     log.debug("[TsRename] activated");
@@ -196,6 +212,9 @@ function assertNoUnresolvedCandidates(
   response: Exclude<RenameFromTsResponse, { status: "blocked" | "refused" }>,
 ): void {
   const candidateCount = typeof response.candidateCount === "number" ? response.candidateCount : 0;
+  if (response.status === "not-applicable" && response.reason === "source-project-ambiguous") {
+    throw new Error(response.message);
+  }
   if (candidateCount <= 0) {
     return;
   }
