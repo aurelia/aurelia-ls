@@ -329,14 +329,14 @@ function localToolResponse<TValue>(tool: string, value: TValue): AureliaMcpRespo
 
 function docsSearchDisplayText(result: AureliaDocsSearchResult): string {
   if (result.items.length === 0 && result.page.size === 0) {
-    return `Docs search for ${JSON.stringify(result.query)} requested no rows (page.size=0). Use a positive page size to read results.`;
+    return `Docs search for ${JSON.stringify(result.query)}: ${result.page.totalRows} matches, 0 shown (page.size=0). Repeat with a positive size to read results.`;
   }
   if (result.items.length === 0) {
     return `No docs results on this page for ${JSON.stringify(result.query)}.`;
   }
   // Every item advanced over by the cursor must be selectable from text.
   return [
-    `Docs results for ${JSON.stringify(result.query)}: ${result.items.length} on this page. Fetch with ${aureliaMcpToolNames.docsFetch}:`,
+    `Docs results for ${JSON.stringify(result.query)}: ${result.items.length} of ${result.page.totalRows}. Fetch with ${aureliaMcpToolNames.docsFetch}:`,
     ...result.items.map(({ documentPath, sectionAnchor, headingPath, title }) =>
       `${headingPath.join(' / ') || title}: ${JSON.stringify({ documentPath, sectionAnchor })}`),
   ].join('\n');

@@ -29,6 +29,11 @@ test('offline text traverses every selected result and exposes the actual refere
     const second = await ask<AureliaDocsSearchResult>(next.name, next.arguments);
     expect(second.value.page.cursor).toBe(search.value.page.nextCursor);
     expect(second.value.items[0]).not.toEqual(search.value.items[0]);
+    const zero = await ask<AureliaDocsSearchResult>('aurelia_docs_search', { query: 'route parameters', page: { size: 0 } });
+    expect(zero.value.items).toHaveLength(0);
+    expect(zero.text).toContain(search.value.page.totalRows + ' matches, 0 shown');
+    const wrongQuery = await client.callTool({ name: next.name, arguments: { ...next.arguments, query: 'validation' } });
+    expect(wrongQuery.isError).toBe(true);
     const selector = JSON.parse(search.text.match(/: (\{"documentPath".+\})$/m)![1]!);
     const docs = await ask<AureliaDocsFetchResult & { source: { revision: string | null } }>('aurelia_docs_fetch', selector);
     expect(docs.text).toContain('Docs source:');
@@ -42,6 +47,16 @@ test('offline text traverses every selected result and exposes the actual refere
     });
     expect(partial.value.truncated).toBe(true);
     expect(partial.text).toContain('Partial excerpt');
+    const ambiguous = await ask<AureliaDocsSearchResult>('aurelia_docs_search', {
+      query: 'unsaved changes steps', documentPathPrefix: 'router/outcome-recipes.md',
+    });
+    const match = ambiguous.value.items.find(item => item.heading === 'Steps'
+      && item.headingPath.some(heading => heading.includes('unsaved changes')))!;
+    const exact = await ask<AureliaDocsFetchResult>('aurelia_docs_fetch', {
+      documentPath: match.documentPath, sectionAnchor: match.sectionAnchor,
+    });
+    expect(exact.value.sections[0]!.headingPath).toEqual(match.headingPath);
+    expect(exact.text).toContain('unsaved changes');
     const menu = await ask<{ items: AureliaPatternMenuItem[] }>('aurelia_pattern_menu');
     expect(menu.value.items.length).toBeGreaterThan(8);
     for (const item of menu.value.items) expect(menu.text).toContain(item.patternId);
