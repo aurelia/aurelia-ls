@@ -219,7 +219,11 @@ installs packages or writes source.
      difference is **not** a match. Site paths are absolute; `start` and
      `end` are zero-based, half-open UTF-16 offsets. Check package ownership
      at the importer when a rule is unknown.
-   - `totals` for whole-report counts. **One** `answer.page` covers the
+   - `totals` for whole-report counts. Check `activeUnknownRules` and
+     `proposedUnknownRules` even if `unknownObservations` is zero. For
+     example, an unresolved conventions plugin may leave no active site
+     to compare with a class identified under an explicit profile.
+   - **One** `answer.page` covers the
      variable arrays: changes, unknown observations, unchanged sites,
      active packages, other observations and proposed-side package evidence.
      The default page has up to ten rows. Both package lists describe

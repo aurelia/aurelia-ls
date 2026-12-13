@@ -28,6 +28,8 @@ interface FrameworkReviewPage extends SemanticFrameworkReport {
     readonly activeObservations: number;
     readonly proposedObservations: number;
     readonly unknownObservations: number;
+    readonly activeUnknownRules: number;
+    readonly proposedUnknownRules: number;
   };
   readonly guidance: string;
 }
@@ -56,6 +58,10 @@ export function pageFrameworkReport(
     ...group('proposedObservation', proposed?.observations ?? []),
   ];
   const unknown = observations.filter(item => item.row.state === 'unknown');
+  // An unresolved transform may produce no site at all. Count rule gaps
+  // independently; never synthesize an active site from a proposed one.
+  const activeUnknownRules = active.rules.filter(row => row.state === 'unknown').length;
+  const proposedUnknownRules = proposed?.rules.filter(row => row.state === 'unknown').length ?? 0;
   const evidence = [
     ...group('change', changes),
     ...unknown,
@@ -90,7 +96,9 @@ export function pageFrameworkReport(
       ...report,
       ...identity,
       targets,
-      guidance: 'Check the intended behavior at each changed site. Verify unknowns at the importing package; silence is not clearance. '
+      guidance: (activeUnknownRules + proposedUnknownRules > 0
+        ? 'Unknown rules can leave sites unobserved. Check package resolution at the importer before acting on one-sided evidence. '
+        : 'Check the intended behavior at each changed site. Unobserved behavior is not verified. ')
         + 'After saving, repeat without page.cursor and run aurelia_diagnostic_overview with the same workspace and projectKey. '
         + 'Diagnostics use the active profile, never a proposal.',
       totals: {
@@ -101,6 +109,8 @@ export function pageFrameworkReport(
         activeObservations: active.observations.length,
         proposedObservations: proposed?.observations.length ?? 0,
         unknownObservations: unknown.length,
+        activeUnknownRules,
+        proposedUnknownRules,
       },
       active: {
         ...active,
@@ -144,12 +154,16 @@ export function frameworkReviewText(value: FrameworkReviewPage, revision: string
     lines.push('Available compareTo targets:');
     for (const { profile, label } of value.targets) lines.push(`compareTo=${profile} — ${label}`);
   }
-  lines.push(`Totals: ${JSON.stringify(totals)}. Locations use half-open UTF-16 offsets.`);
+  lines.push(`Active totals: package edges ${totals.activePackages}, observations ${totals.activeObservations}, unknown rules ${totals.activeUnknownRules}.`);
+  if (proposed != null) {
+    lines.push(`Proposed totals: package edges ${totals.proposedPackages}, observations ${totals.proposedObservations}, unknown rules ${totals.proposedUnknownRules}.`);
+  }
+  lines.push(`Unknown observations across views: ${totals.unknownObservations}. Locations use half-open UTF-16 offsets.`);
   const cited = new Set([
     ...value.changes, ...value.unchanged, ...active.observations, ...(proposed?.observations ?? []),
   ].map(row => row.rule));
   for (const row of value.changes) {
-    lines.push(`Change (${row.kind}) ${site(row)}: ${row.message}`);
+    lines.push(`${row.kind === 'changed' ? 'Changed' : row.kind === 'added' ? 'Added' : 'Removed'} ${site(row)}: ${row.message}`);
   }
   for (const row of value.unchanged) lines.push(`Unchanged ${site(row)}: ${row.message}`);
   const sharedPackages = proposed != null && JSON.stringify(active.packages) === JSON.stringify(proposed.packages);

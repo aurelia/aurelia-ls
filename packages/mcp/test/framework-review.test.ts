@@ -19,6 +19,7 @@ import {
   type SemanticRuntimeSummary,
 } from '@aurelia-ls/semantic-runtime';
 import { pageFrameworkReport, type AureliaMcpFrameworkReview } from '../src/framework-review.js';
+import { aureliaMcpResultText } from '../src/result-text.js';
 import { AureliaMcpSemanticRuntimeAdapter, projectDetachedAureliaMcpResponse } from '../src/runtime-adapter.js';
 
 type Review = Extract<AureliaMcpFrameworkReview, { active: unknown }>;
@@ -74,6 +75,21 @@ test('one byte budget covers both sides and cursors also bind identical findings
     const different = pageFrameworkReport({ ...input, analysisBasis: { ...basis, ...change } }, { cursor }, policy);
     expect(different).toMatchObject({ result: 'invalid', page: { cursorProblem: { kind: problem } } });
   }
+
+  const missing = pageFrameworkReport({
+    ...input, value: {
+      ...input.value,
+      active: {
+        ...active, observations: [],
+        rules: [{ id: 'conventions-export', state: 'unknown', explanation: 'Missing plugin.' }],
+      },
+      proposed: null,
+    },
+  }, { size: 0 }, policy);
+  expect(missing.value).toMatchObject({ totals: { unknownObservations: 0, activeUnknownRules: 1 } });
+  const text = aureliaMcpResultText({ tool: projectTool, value: missing });
+  expect(text).toContain('Unknown rules can leave sites unobserved');
+  expect(text).toContain('conventions-export [unknown]: Missing plugin.');
 });
 
 // Simulate a manifest-only transition without installing anything in CI. Use
@@ -245,6 +261,7 @@ test('stdio: discover versions, compare the selected root, reject stale evidence
     await rejectCursor(alpha, rc2, nextCursor(restored), 'stale');
     const unknown = await review(alpha, rc2);
     expect(unknown.answer.coverage).toBe('open');
+    expect(unknown.value.totals.activeUnknownRules).toBeGreaterThan(0);
     expect(unknown.value.active.observations).toContainEqual(expect.objectContaining({ rule: 'let-underscores', state: 'unknown' }));
     expect(unknown.value.changes.some(row => row.rule === 'let-underscores')).toBe(false);
     expect(unknown.value.unchanged.some(row => row.rule === 'let-underscores')).toBe(false);
