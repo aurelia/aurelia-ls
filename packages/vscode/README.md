@@ -213,12 +213,16 @@ For example, given `@bindable({ attribute: 'display-label' }) labelText`:
 
 - Rename **`labelText`** in the class to change the internal member and its template
   expressions. The explicit public binding `display-label.bind` stays as written.
-- Rename **`display-label`** at a template usage to change the public name and its
-  editable alias declaration, without renaming the internal property.
+- Rename **`display-label`** at a template usage or on the exact literal in the
+  bindable metadata to change the public name, without renaming the internal
+  property. Computed or unresolved names need separate review.
 
 Use **F2** for an immediate rename. A refused Aurelia rename shows a warning and
 returns no edits rather than falling through to a script-only or tag-only change.
 Ordinary TypeScript symbols without Aurelia references still use the built-in provider.
+Outside an active Aurelia workspace, or when the Aurelia Worker is unavailable,
+an unclaimed native rename cannot promise template propagation. Restore Aurelia
+support before renaming a symbol used across files.
 Shared markup requires the components using an occurrence to agree on its declaration.
 Unresolved candidates, capture of another binding and stale targets can block the whole operation.
 

@@ -347,7 +347,16 @@ suite("extension-host IDE reliability", () => {
     });
     await runEditorCommand("undo", use);
     await waitForDocumentsEqual(trackedFiles, baseline, "after public rename undo");
-    await waitForDirtyState(trackedFiles, false, "after both undo operations");
+    const declaration = await showDocument(script);
+    const literal = await renameThroughProvider(declaration, "attribute: 'display-label'", "display-label", "product-label");
+    assert.deepStrictEqual(literal.entries().map(([uri]) => relativeWorkspacePath(uri)).sort(), [script, caller]);
+    await assertDocumentsContain("public rename from literal metadata", {
+      [caller]: ['product-label.bind="item.name"', 'display-hint="display-label.bind: preview.name'],
+      [script]: ["attribute: 'product-label' }) labelText ="],
+    });
+    await runEditorCommand("undo", declaration);
+    await waitForDocumentsEqual(trackedFiles, baseline, "after literal alias undo");
+    await waitForDirtyState(trackedFiles, false, "after all undo operations");
   });
 
   test("saved multi-file rename can roll back, save cleanly, and rename again", async () => {

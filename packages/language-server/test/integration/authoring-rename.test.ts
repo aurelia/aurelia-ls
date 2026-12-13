@@ -71,6 +71,17 @@ test("the public alias and internal member have different edits and rechecking s
       { file: "app.html", text: "public-label", start: positionAt(usage, usage.indexOf("display-label.bind")) },
       { file: "product-card.ts", text: "public-label", start: positionAt(body, body.indexOf("display-label")) },
     ]);
+    const literal = positionAt(body, body.indexOf("display-label") + "display-".length);
+    const alias = await ts(undefined, 1, literal);
+    if (alias.status !== "available") throw new Error(alias.message);
+    expect(alias.placeholder).toBe("display-label");
+    expect(alias.range).toEqual({ start: positionAt(body, body.indexOf("display-label")),
+      end: positionAt(body, body.indexOf("display-label") + "display-label".length) });
+    const literalEdit = await ts("public-label", 1, literal);
+    if (literalEdit.status !== "success") throw new Error(literalEdit.message);
+    expect(literalEdit.workspaceEdit.aureliaRename?.selectionKey).toBe(alias.selectionKey);
+    expect(edits(literalEdit.workspaceEdit)).toEqual(edits(publicEdit));
+    expect(await ts("title", 1, literal)).toMatchObject({ status: "refused", reason: "name-conflict" });
     // The identically spelled display-hint binding and the internal property are not part of this edit.
     expect(await ts("title")).toMatchObject({ status: "refused", reason: "name-conflict" });
     expect(await ts("displayLabel", 1, positionAt(body, body.indexOf("title =") + 1)))
