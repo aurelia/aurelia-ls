@@ -73,6 +73,21 @@ scripts, arbitrary indirect dependencies or the filesystem. A `nominatedEntry`
 activates a synchronous factory **in addition to** ordinary module execution. Both must belong to one connected
 application graph; nomination does not select a page from a multi-entry project.
 
+For repeated builds, open a fresh session per revision. The server-side `watchFiles` list includes the project's
+file reads, missing-file probes, declarations and configuration dependencies. `onWatchFile` lets the adapter
+register inputs even when compilation is refused. Call `session.isCurrent()` at a publication boundary to
+recheck those file values; the adapter still owns new source membership and asset events. Restart after
+changing installed packages or the toolchain. Each `session.evidence()` identifies its own generation;
+`provider.evidence()` refers only to the latest requested build, and is null while opening or after refusal.
+`session.close()` releases that provider reference without invalidating another build or an in-flight reader.
+
+Development requests can ask for `development: true`. `session.ownsSource({ sourcePath })` distinguishes a
+direct compiler input from the broader watch set; it does not prove that a dependency is unrelated.
+`session.hotTemplateFor({ sourcePath })` can prove a single external root's ordinary static text fields.
+Compare two consecutive signatures and keys before attempting a live change, then require the client's
+revision and actual mounted nodes to match. The proof is absent for ordinary builds, multiple roots,
+competing DOM writers and uncertain compiler worlds. It does not imply general hot-swappable templates.
+
 With Vite's production `build.sourcemap` enabled, complete modules and compiler patches map DOM creation, static
 attribute writes, and instruction construction to their authored operations. Text bindings use the expression span;
 an attribute instruction uses its attribute, and nested properties share the enclosing instruction's origin. Moved
@@ -145,6 +160,38 @@ The effective configuration mode becomes `preserve` even when replacement was re
 links cannot apply: `allow-c0-fallback` keeps the original graph, while `require-applied` remains an explicit conflict.
 Strict remains the default, and compatible builds with no fallback trigger still compile normally.
 
+## Choosing a runtime template
+
+Use `compilationMode: 'hybrid'` with `runtimeTemplates: ['src/runtime-panel.html']` to leave a specific
+external HTML definition to Aurelia's ordinary compiler. Omit `runtimeConfiguration` (or use `'preserve'`)
+and `frameworkLinks`: removing the real compiler or parser conflicts with this profile. For example, a paired
+convention component can keep its executable bindable setter and render trusted, changing markup with
+`<au-compose template.bind="markup"></au-compose>`. The surrounding app and other components still compile
+ahead of time. This is different from preserving the runtime configuration while compiling **every** template.
+
+Each root-relative path must identify a single admitted external template, either an imported value or a complete
+convention module. Select the whole file, not an inline string, generated child, local element or glob. An ambiguous,
+unmatched or repeated path is an error. Both lanes must pass semantic analysis before the selection is applied.
+When compiled callers coexist with a selected convention component, declare its bindables, aliases, capture,
+containerless and shadow settings on the class. The HTML loader can add those settings to the runtime definition
+after callers have already been compiled, so this combination refuses HTML-only declarations. Bindables inside
+`<template as-custom-element="…">` belong to that local element, not the enclosing component.
+Unsupported hooks are not localized. When runtime compilation outside the analyzed templates is required, a
+visible application `processContent` hook can run on new inputs and affect compiled siblings; mixed builds
+conservatively refuse that combination. Selecting an island never retries a failed AOT artifact under JIT.
+
+The session lists the matched absolute paths in `runtimeTemplates` and exposes each admitted input via
+`runtimeTemplateSourceFor({ sourcePath })`. Build adapters should use `templateDispositionFor` before claiming
+a module. The provider reports `AOT_TEMPLATE_JIT_PRESERVED` per selected template and records
+`fallbackScope: 'template'`, `disposition: 'explicit-runtime'`. Only emitted AOT artifacts count as compiled;
+selecting every template explicitly can yield zero. Unlike application-wide fallback, unknown paths still fail.
+
+The compiled template-value bridge exports a DOM template, not the official loader's HTML string. Keep
+the default import for the component's template field. To read the file separately as source text in Vite,
+use a second `import markup from './card.html?raw'`; that returns the original, unprocessed file.
+
+## Build failures
+
 When compilation fails, check `AotArtifactError.code` and the authored location before changing profiles.
 `AOT_ARTIFACT_INVALID_SOURCE` cites a reached Aurelia error (for example `AUR0155` for a missing operand).
 `AOT_ARTIFACT_UNSUPPORTED_VALUE` can instead mean a requested guarantee cannot be proved: browser recovery
@@ -157,6 +204,8 @@ A `processContent` hook returning `false` suppresses child compilation. If a con
 children after the hook, RC.2 removes those children with the host. AOT refuses to certify that loss in either mode.
 Keep the host, consume the children in the hook, or allow projection. Formatting whitespace, comments and hosts
 without remaining children do not trigger this refusal.
+
+## Hook and plugin support
 
 Shared hook support includes owned document factories, node copying, text edits, contextual innerHTML, structural
 selectors, variadic append and generated

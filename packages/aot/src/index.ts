@@ -77,6 +77,7 @@ export {
   type SemanticAotVirtualModuleArtifact,
   type SemanticAotVirtualModuleRequest,
 } from './semantic-artifact-provider.js';
+export type { AotHotTemplate } from './hot-template.js';
 export {
   AOT_RUNTIME_MODULE_SPECIFIER,
   AotSourceTransformEmitter,

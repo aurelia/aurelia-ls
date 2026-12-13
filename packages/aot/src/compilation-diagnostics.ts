@@ -82,3 +82,14 @@ export function applicationFallbackAdvisory(inputs: DiagnosticInputs, resource: 
     loc: site.loc,
   };
 }
+
+export function templateJitAdvisory(inputs: DiagnosticInputs, resource: Resource): SemanticAotBuildAdvisory {
+  const site = diagnosticSite(inputs, resource.source);
+  return {
+    code: 'AOT_TEMPLATE_JIT_PRESERVED',
+    message: `${site.label}: '${resource.resourceName}' is selected in runtimeTemplates and will compile at runtime. `
+      + 'The application retains its template compiler, expression parser and authored registrations.',
+    sourcePath: site.id ?? null,
+    loc: site.loc,
+  };
+}
