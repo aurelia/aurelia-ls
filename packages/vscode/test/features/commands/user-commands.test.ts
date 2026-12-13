@@ -464,7 +464,7 @@ describe("UserCommandsFeature", () => {
 
   test.each([
     "navigate", "back", "cancel", "different target", "dirty config changed", "changed dependency",
-    "wrong content", "session replaced", "foreign source", "closed while opening", "closed config", "disposed",
+    "wrong content", "session replaced", "foreign source", "foreign proposal", "closed while opening", "closed config", "disposed",
   ])("framework review selects a temporary target, explains evidence and guards navigation: %s", async outcome => {
     const { getFrameworkReport, vscode, recorded, languageSession, dispose } = createHarness();
     const rc2 = "2.0.0-rc.2";
@@ -501,7 +501,8 @@ describe("UserCommandsFeature", () => {
       ...active, evidenceKey: "compared", activeKey: outcome === "different target" ? "different" : active.activeKey,
       proposed: { profile: master, revision: "af62886741", label: "Pinned master", rules: [], summary: "Preview",
         observations: [{ source, excerpt: "textarea", rule: "native-text", state: "known", value: "text", message: "Native text." }] },
-      changes: [{ rule: "conventions-export", kind: "changed", source, excerpt: "Local",
+      changes: [{ rule: "conventions-export", kind: "changed", excerpt: "Local",
+        source: outcome === "foreign proposal" ? { ...source, uri: "file:///other/app.ts" } : source,
         before: "Private class registered", after: "Not discovered", message: "Export required" }],
       unchanged: [{ rule: "let-underscores", source, excerpt: "plain-name", state: "known", value: "plainName", message: "Unchanged target" }],
     };
@@ -544,6 +545,14 @@ describe("UserCommandsFeature", () => {
     await recorded.commandHandlers.get(AureliaCommand.ReviewFramework)!({ uri: "file:///other/app.ts", compareTo: "installed" });
     progress.dispose();
     expect(getFrameworkReport.mock.calls[0]?.[0]).toEqual({ uri: origin, documentVersion: 7 });
+    if (outcome === "foreign source") {
+      expect(getFrameworkReport).toHaveBeenCalledTimes(1);
+      expect(pick).not.toHaveBeenCalled();
+      expect(show.mock.calls.at(-1)?.[0]).toContain("changed");
+      expect(open).not.toHaveBeenCalled();
+      expect(recorded.shownDocuments).toEqual([]);
+      return;
+    }
     expect(choices[0]?.detail).toContain(rc2);
     if (outcome === "cancel") {
       expect(getFrameworkReport).toHaveBeenCalledTimes(1);

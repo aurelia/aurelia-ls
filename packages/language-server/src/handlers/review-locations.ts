@@ -4,7 +4,7 @@ import { aureliaWorkspaceEditContentRevision, type ReviewLocation } from "../pro
 import type { SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-session.js";
 import type { SourceDocument } from "../runtime/source-document.js";
 
-interface ReviewSpan {
+export interface ReviewSpan {
   readonly filePath: string;
   readonly start: number;
   readonly end: number;
