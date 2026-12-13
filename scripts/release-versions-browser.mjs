@@ -111,7 +111,7 @@ function verifyNative(label, { active, disabled, excluded }) {
   const legacy = label === 'rc0' || label === 'rc1' || label === 'shadow';
   // The actual proposal archive is based on master. This does not imply a
   // router-only LS comparison should also switch unrelated compiler behavior.
-  const post = label === 'master' || label === 'redesign';
+  const post = label === 'master' || label === 'redesign' || label === 'corrected';
   const steps = (...values) => ({ steps: values, calls: 0 });
   const inert = { names: ['static-card'], text: ['Peer'], title: 'Controls' };
   assert.deepEqual(disabled.conventions, inert);
@@ -143,7 +143,7 @@ function verifyNative(label, { active, disabled, excluded }) {
 
 async function routed(browser, app, label, edit) {
   const legacy = label === 'rc0' || label === 'rc1' || label === 'shadow';
-  const redesign = label === 'redesign';
+  const redesign = label === 'redesign' || label === 'corrected';
   const { output, proof } = await bundle(app);
   const rendered = await visit(browser, output, async page => {
     await page.locator('home-route').waitFor();
@@ -204,6 +204,46 @@ async function revise(file, before, after, run) {
   }
 }
 
+// With useHref disabled the browser takes the click on both proposal revisions.
+// The difference is the attribute it follows: a hash route or a document request.
+async function disabledHref(browser, app, corrected) {
+  const src = path.join(app.root, 'src');
+  const registration = 'RouterConfiguration.customize({ useHref: false, useUrlFragmentHash: true })';
+  const links = [
+    '<a id="raw" href="reports">Relative</a>',
+    '<a id="object" href.bind="{ component: \'reports\' }">Object</a>',
+    '<a id="load" load="reports">Load</a>',
+    '<au-viewport></au-viewport>',
+  ].join('\n');
+  const { output, proof } = await revise(path.join(src, 'main.ts'), 'RouterConfiguration)',
+    registration + ')', () => revise(path.join(src, 'app.html'), '<au-viewport></au-viewport>', links, () => bundle(app)));
+  const effects = await visit(browser, output, async page => {
+    await page.locator('home-route').waitFor();
+    const raw = page.locator('#raw');
+    const href = await raw.getAttribute('href');
+    const object = await page.locator('#object').getAttribute('href');
+    const load = await page.locator('#load').getAttribute('href');
+    assert.ok(href && object && load);
+    if (corrected) {
+      assert.equal(href, 'reports');
+      assert.equal(object, '[object Object]');
+    } else {
+      assert.equal(new URL(href, origin).href, origin + '/#/reports');
+      assert.equal(new URL(object, origin).href, origin + '/#/archive');
+    }
+    assert.equal(new URL(load, origin).href, origin + '/#/reports');
+    const documents = [];
+    page.on('request', request => {
+      if (request.resourceType() === 'document') documents.push(new URL(request.url()).pathname);
+    });
+    await raw.click();
+    await page.locator('au-viewport report-route').waitFor();
+    assert.deepEqual(documents, corrected ? ['/reports'] : []);
+    return { href, object, load, documents };
+  });
+  return { proof, ...effects };
+}
+
 export async function verifyVersions(apps, receipt) {
   const browser = await chromium.launch();
   const results = { browser: browser.version(), runs: {} };
@@ -235,7 +275,10 @@ export async function verifyVersions(apps, receipt) {
         row.export = await revise(path.join(src, 'review-panel.ts'), 'class StampCustomAttribute', 'export class StampCustomAttribute',
           () => routed(browser, app, label, 'export'));
       }
-      if (label === 'rc2' || label === 'redesign') {
+      if (label === 'redesign' || label === 'corrected') {
+        row.disabledHref = await disabledHref(browser, app, label === 'corrected');
+      }
+      if (label === 'rc2' || label === 'redesign' || label === 'corrected') {
         row.rename = await revise(path.join(src, 'app.ts'), "id: 'reports'", "id: 'records'",
           () => routed(browser, app, label, 'rename'));
       }

@@ -23,13 +23,14 @@ workspace-relative package instances, dependency edges, npm origins and integrit
   one app, then restore it. Check the same template location, its sibling app, and the unrelated root.
   For a same-file typo, change only `review_name.bind="message"` to `review_name.bind="messgae"`.
 
-Optional `--master <stage.json>` and `--redesign <stage.json>` take **trusted, locally built** npm
+Optional `--master <stage.json>`, `--redesign <stage.json>` and `--corrected <stage.json>` take **trusted, locally built** npm
 tarballs, not checkouts. Each input is `{rev, packages: { [name]: {file, version, sha256, esmSha256} }}`:
 the full git revision, absolute tarball paths and SHA-256 of each tarball and its production
 `dist/esm/index.mjs`. Build and pack all 14 entries in `versionPackages` in a disposable archive of
 the selected framework tree, including router and route-recognizer. Use the framework lockfile and
 rollup builds, not the distribution of a different working tree. Master is pinned at `af62886741`;
-the router redesign proposal is separately pinned at `1f1641b78b`. Both still declare RC.2.
+the router redesign proposal is pinned separately at `1f1641b78b` (redesign) and
+`a46dfd2565` (corrected). All three still declare RC.2.
 Hashes are fixture checks, **not** release detection or a reason to activate an editing profile.
 
 ## Independent browser checks
@@ -47,6 +48,7 @@ digests, module paths, observations and a final `verified` flag. Keep it with `i
 | Convention controls | Plain, static, instance and incidental `$au` text. The explicit peer host stays rendered when its transform is excluded or conventions are disabled. |
 | Direct templates | RC.0 compose capture vs consumption, reserved repeat locals, adjacent `of`, bare constructors, linked branches, optional ancestor guard depth, native text instructions **and** visible content, same-array refresh. |
 | Router controls | Derived id and factory call counts before/after navigation; #2595 collision behavior is **not** master behavior. The full #2595 archive also contains master compiler changes; the editor's router-only comparison does not imply them. |
+| Disabled href | In hash mode, compare the two #2595 pins with `useHref: false`. Check the literal attribute, an object binding, the unaffected `load` control and the browser's document requests, not just the page finally shown. |
 
 These are specific input/output checks, not support promises. A mismatched router/runtime installation
 is a negative startup control, not a way to exercise a coherent older release. For profile selection

@@ -14,10 +14,12 @@ const { values } = parseArgs({ options: {
   browser: { type: 'boolean' },
   master: { type: 'string' },
   redesign: { type: 'string' },
+  corrected: { type: 'string' },
 } });
 const revisions = {
   master: 'af62886741e5f4fbf6a7ca386565c163cd03e374',
   redesign: '1f1641b78b8b0eb275c96f7ff66f57f2c8d1e423',
+  corrected: 'a46dfd25650105672933a1769d71f0c33fce3a5c',
 };
 const read = file => JSON.parse(readFileSync(file, 'utf8'));
 const sha256 = file => createHash('sha256').update(readFileSync(file)).digest('hex');
@@ -124,7 +126,7 @@ const apps = {
   rc2: inspect(mixed, betaRoot, '2.0.0-rc.2'),
 };
 assert.notEqual(apps.rc1.direct['@aurelia/router'], apps.rc2.direct['@aurelia/router']);
-for (const label of ['rc0', 'skew', 'shadow', 'master', 'redesign']) {
+for (const label of ['rc0', 'skew', 'shadow', 'master', 'redesign', 'corrected']) {
   if (revisions[label] && !values[label]) continue;
   const preview = revisions[label] && candidate(label, values[label]);
   const skew = label === 'skew';
