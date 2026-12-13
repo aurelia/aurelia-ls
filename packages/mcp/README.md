@@ -165,3 +165,29 @@ pnpm --filter @aurelia-ls/mcp dev:invoke -- app-query-catalog --group template
 ```
 
 Release packaging and verification are documented in [RELEASE.md](./RELEASE.md).
+
+### Direct CLI for local comparisons
+
+The development CLI calls the same strict operations as stdio, without an
+MCP client or daemon. It reads saved files. From the repository root:
+
+```sh
+node packages/mcp/out/query.js list
+node packages/mcp/out/query.js app-query --help --json
+node packages/mcp/out/query.js workspace-overview --workspaceRoot . --projectPageSize 5
+node packages/mcp/out/query.js docs-search --query "route parameters" --json
+```
+
+Use the short commands or exact public tool names. Text is the default;
+`--json` returns the MCP structured content. Pass a JSON arguments object
+with `--input` or read one from stdin with `--input -`. For one retained
+session, `--jsonl` processes a line at a time: each input is
+`{"name":"aurelia_pattern_menu","arguments":{"query":"form"}}`, for example.
+Each nonblank line produces one JSON result or error; an invalid call does
+not discard later lines. Use the same session for opaque app cursors.
+The existing `dev:invoke` command still defaults to JSON.
+
+For private testing only, set `AURELIA_MCP_RELEASE_DIR` to a new scratch
+directory and run `node packages/mcp/esbuild.mjs --with-cli` after building.
+Run `node <installed-package>/au-query.js` alongside `au-mcp.js`. The usual
+packaging command and the public package do not add another npm executable.

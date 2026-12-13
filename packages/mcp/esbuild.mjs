@@ -15,6 +15,10 @@ const releaseVersion = process.env.AURELIA_MCP_RELEASE_VERSION ?? packageJson.ve
 const releaseRoot = path.resolve(process.env.AURELIA_MCP_RELEASE_DIR ?? path.join(packageRoot, '.release'));
 const stageDir = path.join(releaseRoot, 'package');
 const bundlePath = path.join(stageDir, 'au-mcp.js');
+// Study only. Keep the release's single npm bin (including npx resolution)
+// and default contents unchanged. Run the sibling with node au-query.js.
+const withCli = process.argv.includes('--with-cli');
+const cliPath = path.join(stageDir, 'au-query.js');
 const patternsSnapshotModulePath = path.join(workspaceRoot, 'packages/patterns/out/corpus/docs-snapshot.js');
 
 ensureDirectoryContains(releaseRoot, stageDir, 'release staging directory');
@@ -49,12 +53,15 @@ const docsManifest = createAureliaUserDocsSnapshot({
 });
 
 await esbuild.build({
-  entryPoints: [serverEntry],
+  entryPoints: {
+    'au-mcp': serverEntry,
+    ...(withCli ? { 'au-query': path.join(packageRoot, 'out/query.js') } : {}),
+  },
   bundle: true,
   platform: 'node',
   format: 'esm',
   target: 'node22',
-  outfile: bundlePath,
+  outdir: stageDir,
   external: [
     '@modelcontextprotocol/sdk',
     '@modelcontextprotocol/sdk/*',
@@ -73,6 +80,7 @@ await esbuild.build({
 });
 
 await ensureExecutableShebang(bundlePath);
+if (withCli) await ensureExecutableShebang(cliPath);
 
 const releasePackageJson = {
   name: packageJson.name,
@@ -85,6 +93,7 @@ const releasePackageJson = {
   },
   files: [
     'au-mcp.js',
+    ...(withCli ? ['au-query.js'] : []),
     'docs/',
   ],
   engines: workspacePackageJson.engines ?? { node: '>=22.13 <25' },
@@ -130,6 +139,7 @@ console.log(JSON.stringify({
   releaseRoot,
   stageDir,
   bundlePath,
+  ...(withCli ? { cliPath } : {}),
   tarballPath,
   peerDependencies: releasePackageJson.peerDependencies,
   docs: {

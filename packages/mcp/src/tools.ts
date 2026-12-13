@@ -38,26 +38,14 @@ import {
 } from './tool-schemas.js';
 import {
   aureliaMcpToolNames,
-  type AureliaMcpAnalysisCacheOverviewInput,
-  type AureliaMcpAppDiagnosticsInput,
-  type AureliaMcpAppOverviewInput,
   type AureliaMcpAppQueryBatchInput,
   type AureliaMcpAppQueryInput,
   type AureliaMcpAppQueryCatalogInput,
-  type AureliaMcpClearAnalysisCacheInput,
-  type AureliaMcpDiagnosticOverviewInput,
   type AureliaMcpDocsFetchInput,
   type AureliaMcpDocsSearchInput,
-  type AureliaMcpOpenSeamOverviewInput,
   type AureliaMcpPatternExampleInput,
   type AureliaMcpPatternMenuInput,
-  type AureliaMcpProjectConfigurationsInput,
   type AureliaMcpResponse,
-  type AureliaMcpRouterOverviewInput,
-  type AureliaMcpTemplateCompletionsInput,
-  type AureliaMcpTemplateCursorInput,
-  type AureliaMcpTemplateDiagnosticsInput,
-  type AureliaMcpWorkspaceOverviewInput,
 } from './tool-contracts.js';
 import { AURELIA_MCP_ORIENTATION_RESOURCE_URI } from './orientation.js';
 import { aureliaMcpResultText, isRecord } from './result-text.js';
@@ -74,291 +62,130 @@ const cacheManagementToolAnnotations: ToolAnnotations = {
   openWorldHint: false,
 };
 
-function strictInputSchema<TShape extends ZodRawShape>(shape: TShape) {
-  return z.object(shape).strict();
+type ProjectedToolResult = ReturnType<typeof projectAureliaMcpToolResult>;
+
+export interface AureliaToolOperation {
+  readonly name: string;
+  readonly description: string;
+  readonly inputSchema: z.ZodObject;
+  invoke(input: unknown): Promise<ProjectedToolResult>;
+  register(server: McpServer): void;
+}
+
+function operation<Shape extends ZodRawShape>(
+  name: string,
+  title: string,
+  description: string,
+  shape: Shape,
+  read: (input: z.output<z.ZodObject<Shape>>) => ProjectedToolResult | Promise<ProjectedToolResult>,
+  annotations: ToolAnnotations = readOnlyClosedWorldToolAnnotations,
+): AureliaToolOperation {
+  const inputSchema = z.object(shape).strict();
+  return {
+    name, description, inputSchema,
+    async invoke(input) {
+      return read(inputSchema.parse(input));
+    },
+    register(server) {
+      server.registerTool<typeof aureliaMcpResponseOutputSchema, typeof inputSchema>(name,
+        { title, description, inputSchema, outputSchema: aureliaMcpResponseOutputSchema, annotations },
+        async input => toolResultFrom(() => read(input)));
+    },
+  };
+}
+
+/** The SDK validates wire inputs; direct clients use invoke with the same
+ * strict schema. Both project the answer before the managed read completes. */
+export function aureliaToolOperations(adapter: AureliaMcpSemanticRuntimeAdapter): readonly AureliaToolOperation[] {
+  return [
+    operation(aureliaMcpToolNames.workspaceOverview, 'Aurelia Workspace Overview',
+      'Boot a workspace through semantic-runtime and summarize discovered projects, app candidates, and paged project rows.',
+      workspaceOverviewInputSchema,
+      input => adapter.workspaceOverview(input, projectAureliaMcpToolResult)),
+    operation(aureliaMcpToolNames.projectConfigurations, 'Aurelia Project Configurations',
+      'Inspect aurelia.project.json, Vite build/serve or installed and active versions (view=framework). '
+        + `For template links, imperative navigation and guards use view=router-migration with compareTo=${LATEST_ROUTER_MIGRATION_TARGET}. No project execution or writes.`,
+      projectConfigurationsInputSchema,
+      input => adapter.projectConfigurations(input, projectAureliaMcpToolResult)),
+    operation(aureliaMcpToolNames.clearAnalysisCache, 'Aurelia Clear Analysis Cache',
+      'Reclaim session-local retained semantic analysis when memory pressure outweighs warm reuse; dependency SourceFile policy is process-global even with a workspace selector, and managed sessions reconcile edits automatically.',
+      clearAnalysisCacheInputSchema,
+      input => adapter.clearAnalysisCache(input, projectAureliaMcpToolResult), cacheManagementToolAnnotations),
+    operation(aureliaMcpToolNames.analysisCacheOverview, 'Aurelia Analysis Cache Overview',
+      'Summarize managed semantic workspace retention plus process-global dependency-cache and memory telemetry.',
+      analysisCacheOverviewInputSchema,
+      input => adapter.analysisCacheOverview(input, projectAureliaMcpToolResult)),
+    operation(aureliaMcpToolNames.appQueryCatalog, 'Aurelia App Query Catalog',
+      'Return supported semantic-runtime app query kinds and their locus/paging/detail affordances, optionally filtered by group or queryKind.',
+      appQueryCatalogInputSchema,
+      async input => projectAureliaMcpToolResult(await adapter.appQueryCatalog(input as AureliaMcpAppQueryCatalogInput))),
+    operation(aureliaMcpToolNames.patternMenu, 'Aurelia Pattern Menu',
+      'Search the compact Aurelia Patterns menu for curated examples you can fetch by stable patternId.',
+      patternMenuInputSchema,
+      input => projectAureliaMcpToolResult(patternMenu(input))),
+    operation(aureliaMcpToolNames.patternExample, 'Aurelia Pattern Example',
+      'Fetch one curated Aurelia pattern example by stable patternId, including guidance, source files, assumptions, handoff notes, semantic-runtime follow-up hints, and stable docs refs.',
+      patternExampleInputSchema,
+      input => projectAureliaMcpToolResult(patternExample(input))),
+    operation(aureliaMcpToolNames.docsSearch, 'Aurelia Docs Search',
+      'Search the bundled Aurelia docs corpus with compact section-level results; use aurelia_docs_fetch to fetch a returned documentPath and optional sectionAnchor.',
+      docsSearchInputSchema,
+      input => projectAureliaMcpToolResult(docsSearch(input))),
+    operation(aureliaMcpToolNames.docsFetch, 'Aurelia Docs Fetch',
+      'Fetch a compact bundled Aurelia docs page or section by documentPath and optional sectionAnchor returned from aurelia_docs_search.',
+      docsFetchInputSchema,
+      input => projectAureliaMcpToolResult(docsFetch(input))),
+    operation(aureliaMcpToolNames.appOverview, 'Aurelia App Overview',
+      'Read topology, diagnostics, limitations and static Vite buildProfile for the selected project (AOT/JIT options and conflicts, not a build receipt).',
+      appOverviewInputSchema,
+      input => adapter.appOverview(input, projectAureliaMcpToolResult)),
+    operation(aureliaMcpToolNames.routerOverview, 'Aurelia Router Overview',
+      'Summarize routes, contexts, viewports, route trees, navigation and issues; use rowPageSize for samples. For migration use aurelia_project_configurations with view=router-migration.',
+      routerOverviewInputSchema,
+      input => adapter.routerOverview(input, projectAureliaMcpToolResult)),
+    operation(aureliaMcpToolNames.appQuery, 'Aurelia App Query',
+      'Forward a semantic-runtime app query kind against an opened Aurelia app, including focused drill-downs such as typescript-diagnostics after a diagnostic overview cluster.',
+      appQueryInputSchema,
+      input => adapter.appQuery(input as AureliaMcpAppQueryInput, projectAureliaMcpToolResult)),
+    operation(aureliaMcpToolNames.appQueryBatch, 'Aurelia App Query Batch',
+      'Forward several semantic-runtime app query kinds through one opened Aurelia app and one query-claim disposal boundary, including diagnostics plus focused TypeScript drill-downs.',
+      appQueryBatchInputSchema,
+      input => adapter.appQueryBatch(input as AureliaMcpAppQueryBatchInput, projectAureliaMcpToolResult)),
+    operation(aureliaMcpToolNames.openSeamOverview, 'Aurelia Open Seam Overview',
+      'Group open semantic seams by unique authored source site while preserving raw derivation counts and causal facets. Use generic open-seam-summary or open-seams app queries for causal clusters or raw rows.',
+      openSeamOverviewInputSchema,
+      input => adapter.openSeamOverview(input, projectAureliaMcpToolResult)),
+    operation(aureliaMcpToolNames.diagnosticOverview, 'Aurelia Diagnostic Overview',
+      'Group app diagnostics, including ordinary TypeScript project diagnostics, by domain, kind, authority, severity, framework code, and owning query. Use this after lint, formatter, or autofix tools before declaring an app clean.',
+      diagnosticOverviewInputSchema,
+      input => adapter.diagnosticOverview(input, projectAureliaMcpToolResult)),
+    operation(aureliaMcpToolNames.appDiagnostics, 'Aurelia App Diagnostics',
+      'Read semantic-runtime diagnostics for an app or source file, including ordinary TypeScript project diagnostics unless diagnosticProjection=available-products. Use after source-changing tools when exact rows are needed.',
+      appDiagnosticsInputSchema,
+      input => adapter.appDiagnostics(input, projectAureliaMcpToolResult)),
+    operation(aureliaMcpToolNames.templateCursorInfo, 'Aurelia Template Cursor Info',
+      'Read the semantic template site, selected resource/member, and cursor diagnostics at a source cursor. Place the cursor on the member token when you need expression-member owner type answers.',
+      templateCursorInfoInputSchema,
+      input => adapter.templateCursorInfo(input, projectAureliaMcpToolResult)),
+    operation(aureliaMcpToolNames.templateCompletions, 'Aurelia Template Completions',
+      'Read semantic-runtime template completion candidates at a source cursor.',
+      templateCompletionsInputSchema,
+      input => adapter.templateCompletions(input, projectAureliaMcpToolResult)),
+    operation(aureliaMcpToolNames.templateDiagnostics, 'Aurelia Template Diagnostics',
+      'Read template diagnostics for a source file or opened app.',
+      templateDiagnosticsInputSchema,
+      input => adapter.templateDiagnostics(input, projectAureliaMcpToolResult)),
+  ];
 }
 
 export function registerAureliaSemanticRuntimeTools(
   server: McpServer,
   adapter = new AureliaMcpSemanticRuntimeAdapter(),
 ): void {
-  server.registerTool(
-    aureliaMcpToolNames.workspaceOverview,
-    {
-      title: 'Aurelia Workspace Overview',
-      description: 'Boot a workspace through semantic-runtime and summarize discovered projects, app candidates, and paged project rows.',
-      inputSchema: strictInputSchema(workspaceOverviewInputSchema),
-      outputSchema: aureliaMcpResponseOutputSchema,
-      annotations: readOnlyClosedWorldToolAnnotations,
-    },
-    async (input) => toolResultFrom(() => adapter.workspaceOverview(
-      input as AureliaMcpWorkspaceOverviewInput,
-      projectAureliaMcpToolResult,
-    )),
-  );
-
-  server.registerTool(
-    aureliaMcpToolNames.projectConfigurations,
-    {
-      title: 'Aurelia Project Configurations',
-      description: 'Inspect aurelia.project.json, Vite build/serve or installed and active versions (view=framework). '
-        + `For template links, imperative navigation and guards use view=router-migration with compareTo=${LATEST_ROUTER_MIGRATION_TARGET}. No project execution or writes.`,
-      inputSchema: strictInputSchema(projectConfigurationsInputSchema),
-      outputSchema: aureliaMcpResponseOutputSchema,
-      annotations: readOnlyClosedWorldToolAnnotations,
-    },
-    async (input) => toolResultFrom(() => adapter.projectConfigurations(
-      input as AureliaMcpProjectConfigurationsInput,
-      projectAureliaMcpToolResult,
-    )),
-  );
-
-  server.registerTool(
-    aureliaMcpToolNames.clearAnalysisCache,
-    {
-      title: 'Aurelia Clear Analysis Cache',
-      description: 'Reclaim session-local retained semantic analysis when memory pressure outweighs warm reuse; dependency SourceFile policy is process-global even with a workspace selector, and managed sessions reconcile edits automatically.',
-      inputSchema: strictInputSchema(clearAnalysisCacheInputSchema),
-      outputSchema: aureliaMcpResponseOutputSchema,
-      annotations: cacheManagementToolAnnotations,
-    },
-    async (input) => toolResultFrom(() => adapter.clearAnalysisCache(
-      input as AureliaMcpClearAnalysisCacheInput,
-      projectAureliaMcpToolResult,
-    )),
-  );
-
-  server.registerTool(
-    aureliaMcpToolNames.analysisCacheOverview,
-    {
-      title: 'Aurelia Analysis Cache Overview',
-      description: 'Summarize managed semantic workspace retention plus process-global dependency-cache and memory telemetry.',
-      inputSchema: strictInputSchema(analysisCacheOverviewInputSchema),
-      outputSchema: aureliaMcpResponseOutputSchema,
-      annotations: readOnlyClosedWorldToolAnnotations,
-    },
-    async (input) => toolResultFrom(() => adapter.analysisCacheOverview(
-      input as AureliaMcpAnalysisCacheOverviewInput,
-      projectAureliaMcpToolResult,
-    )),
-  );
-
-  server.registerTool(
-    aureliaMcpToolNames.appQueryCatalog,
-    {
-      title: 'Aurelia App Query Catalog',
-      description: 'Return supported semantic-runtime app query kinds and their locus/paging/detail affordances, optionally filtered by group or queryKind.',
-      inputSchema: strictInputSchema(appQueryCatalogInputSchema),
-      outputSchema: aureliaMcpResponseOutputSchema,
-      annotations: readOnlyClosedWorldToolAnnotations,
-    },
-    async (input) => jsonResultFrom(() => adapter.appQueryCatalog(input as AureliaMcpAppQueryCatalogInput)),
-  );
-
-  server.registerTool(
-    aureliaMcpToolNames.patternMenu,
-    {
-      title: 'Aurelia Pattern Menu',
-      description: 'Search the compact Aurelia Patterns menu for curated examples you can fetch by stable patternId.',
-      inputSchema: strictInputSchema(patternMenuInputSchema),
-      outputSchema: aureliaMcpResponseOutputSchema,
-      annotations: readOnlyClosedWorldToolAnnotations,
-    },
-    (input) => jsonResultFrom(() => patternMenu(input)),
-  );
-
-  server.registerTool(
-    aureliaMcpToolNames.patternExample,
-    {
-      title: 'Aurelia Pattern Example',
-      description: 'Fetch one curated Aurelia pattern example by stable patternId, including guidance, source files, assumptions, handoff notes, semantic-runtime follow-up hints, and stable docs refs.',
-      inputSchema: strictInputSchema(patternExampleInputSchema),
-      outputSchema: aureliaMcpResponseOutputSchema,
-      annotations: readOnlyClosedWorldToolAnnotations,
-    },
-    (input) => jsonResultFrom(() => patternExample(input)),
-  );
-
-  server.registerTool(
-    aureliaMcpToolNames.docsSearch,
-    {
-      title: 'Aurelia Docs Search',
-      description: 'Search the bundled Aurelia docs corpus with compact section-level results; use aurelia_docs_fetch to fetch a returned documentPath and optional sectionAnchor.',
-      inputSchema: strictInputSchema(docsSearchInputSchema),
-      outputSchema: aureliaMcpResponseOutputSchema,
-      annotations: readOnlyClosedWorldToolAnnotations,
-    },
-    (input) => jsonResultFrom(() => docsSearch(input)),
-  );
-
-  server.registerTool(
-    aureliaMcpToolNames.docsFetch,
-    {
-      title: 'Aurelia Docs Fetch',
-      description: 'Fetch a compact bundled Aurelia docs page or section by documentPath and optional sectionAnchor returned from aurelia_docs_search.',
-      inputSchema: strictInputSchema(docsFetchInputSchema),
-      outputSchema: aureliaMcpResponseOutputSchema,
-      annotations: readOnlyClosedWorldToolAnnotations,
-    },
-    (input) => jsonResultFrom(() => docsFetch(input)),
-  );
-
-  server.registerTool(
-    aureliaMcpToolNames.appOverview,
-    {
-      title: 'Aurelia App Overview',
-      description: 'Read topology, diagnostics, limitations and static Vite buildProfile for the selected project (AOT/JIT options and conflicts, not a build receipt).',
-      inputSchema: strictInputSchema(appOverviewInputSchema),
-      outputSchema: aureliaMcpResponseOutputSchema,
-      annotations: readOnlyClosedWorldToolAnnotations,
-    },
-    async (input) => toolResultFrom(() => adapter.appOverview(
-      input as AureliaMcpAppOverviewInput,
-      projectAureliaMcpToolResult,
-    )),
-  );
-
-  server.registerTool(
-    aureliaMcpToolNames.routerOverview,
-    {
-      title: 'Aurelia Router Overview',
-      description: 'Summarize routes, contexts, viewports, route trees, navigation and issues; use rowPageSize for samples. For migration use aurelia_project_configurations with view=router-migration.',
-      inputSchema: strictInputSchema(routerOverviewInputSchema),
-      outputSchema: aureliaMcpResponseOutputSchema,
-      annotations: readOnlyClosedWorldToolAnnotations,
-    },
-    async (input) => toolResultFrom(() => adapter.routerOverview(
-      input as AureliaMcpRouterOverviewInput,
-      projectAureliaMcpToolResult,
-    )),
-  );
-
-  server.registerTool(
-    aureliaMcpToolNames.appQuery,
-    {
-      title: 'Aurelia App Query',
-      description: 'Forward a semantic-runtime app query kind against an opened Aurelia app, including focused drill-downs such as typescript-diagnostics after a diagnostic overview cluster.',
-      inputSchema: strictInputSchema(appQueryInputSchema),
-      outputSchema: aureliaMcpResponseOutputSchema,
-      annotations: readOnlyClosedWorldToolAnnotations,
-    },
-    async (input) => toolResultFrom(() => adapter.appQuery(
-      input as AureliaMcpAppQueryInput,
-      projectAureliaMcpToolResult,
-    )),
-  );
-
-  server.registerTool(
-    aureliaMcpToolNames.appQueryBatch,
-    {
-      title: 'Aurelia App Query Batch',
-      description: 'Forward several semantic-runtime app query kinds through one opened Aurelia app and one query-claim disposal boundary, including diagnostics plus focused TypeScript drill-downs.',
-      inputSchema: strictInputSchema(appQueryBatchInputSchema),
-      outputSchema: aureliaMcpResponseOutputSchema,
-      annotations: readOnlyClosedWorldToolAnnotations,
-    },
-    async (input) => toolResultFrom(() => adapter.appQueryBatch(
-      input as AureliaMcpAppQueryBatchInput,
-      projectAureliaMcpToolResult,
-    )),
-  );
-
-  server.registerTool(
-    aureliaMcpToolNames.openSeamOverview,
-    {
-      title: 'Aurelia Open Seam Overview',
-      description: 'Group open semantic seams by unique authored source site while preserving raw derivation counts and causal facets. Use generic open-seam-summary or open-seams app queries for causal clusters or raw rows.',
-      inputSchema: strictInputSchema(openSeamOverviewInputSchema),
-      outputSchema: aureliaMcpResponseOutputSchema,
-      annotations: readOnlyClosedWorldToolAnnotations,
-    },
-    async (input) => toolResultFrom(() => adapter.openSeamOverview(
-      input as AureliaMcpOpenSeamOverviewInput,
-      projectAureliaMcpToolResult,
-    )),
-  );
-
-  server.registerTool(
-    aureliaMcpToolNames.diagnosticOverview,
-    {
-      title: 'Aurelia Diagnostic Overview',
-      description: 'Group app diagnostics, including ordinary TypeScript project diagnostics, by domain, kind, authority, severity, framework code, and owning query. Use this after lint, formatter, or autofix tools before declaring an app clean.',
-      inputSchema: strictInputSchema(diagnosticOverviewInputSchema),
-      outputSchema: aureliaMcpResponseOutputSchema,
-      annotations: readOnlyClosedWorldToolAnnotations,
-    },
-    async (input) => toolResultFrom(() => adapter.diagnosticOverview(
-      input as AureliaMcpDiagnosticOverviewInput,
-      projectAureliaMcpToolResult,
-    )),
-  );
-
-  server.registerTool(
-    aureliaMcpToolNames.appDiagnostics,
-    {
-      title: 'Aurelia App Diagnostics',
-      description: 'Read semantic-runtime diagnostics for an app or source file, including ordinary TypeScript project diagnostics unless diagnosticProjection=available-products. Use after source-changing tools when exact rows are needed.',
-      inputSchema: strictInputSchema(appDiagnosticsInputSchema),
-      outputSchema: aureliaMcpResponseOutputSchema,
-      annotations: readOnlyClosedWorldToolAnnotations,
-    },
-    async (input) => toolResultFrom(() => adapter.appDiagnostics(
-      input as AureliaMcpAppDiagnosticsInput,
-      projectAureliaMcpToolResult,
-    )),
-  );
-
-  server.registerTool(
-    aureliaMcpToolNames.templateCursorInfo,
-    {
-      title: 'Aurelia Template Cursor Info',
-      description: 'Read the semantic template site, selected resource/member, and cursor diagnostics at a source cursor. Place the cursor on the member token when you need expression-member owner type answers.',
-      inputSchema: strictInputSchema(templateCursorInfoInputSchema),
-      outputSchema: aureliaMcpResponseOutputSchema,
-      annotations: readOnlyClosedWorldToolAnnotations,
-    },
-    async (input) => toolResultFrom(() => adapter.templateCursorInfo(
-      input as AureliaMcpTemplateCursorInput,
-      projectAureliaMcpToolResult,
-    )),
-  );
-
-  server.registerTool(
-    aureliaMcpToolNames.templateCompletions,
-    {
-      title: 'Aurelia Template Completions',
-      description: 'Read semantic-runtime template completion candidates at a source cursor.',
-      inputSchema: strictInputSchema(templateCompletionsInputSchema),
-      outputSchema: aureliaMcpResponseOutputSchema,
-      annotations: readOnlyClosedWorldToolAnnotations,
-    },
-    async (input) => toolResultFrom(() => adapter.templateCompletions(
-      input as AureliaMcpTemplateCompletionsInput,
-      projectAureliaMcpToolResult,
-    )),
-  );
-
-  server.registerTool(
-    aureliaMcpToolNames.templateDiagnostics,
-    {
-      title: 'Aurelia Template Diagnostics',
-      description: 'Read template diagnostics for a source file or opened app.',
-      inputSchema: strictInputSchema(templateDiagnosticsInputSchema),
-      outputSchema: aureliaMcpResponseOutputSchema,
-      annotations: readOnlyClosedWorldToolAnnotations,
-    },
-    async (input) => toolResultFrom(() => adapter.templateDiagnostics(
-      input as AureliaMcpTemplateDiagnosticsInput,
-      projectAureliaMcpToolResult,
-    )),
-  );
+  for (const tool of aureliaToolOperations(adapter)) tool.register(server);
 }
 
-async function jsonResultFrom(read: () => unknown) {
-  return toolResultFrom(async () => projectAureliaMcpToolResult(await read()));
-}
-
-async function toolResultFrom<TResult>(read: () => Promise<TResult>) {
+async function toolResultFrom<TResult>(read: () => TResult | Promise<TResult>) {
   try {
     return await read();
   } catch (error) {
