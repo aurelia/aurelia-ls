@@ -16,6 +16,7 @@ const apps = new Map([
   ['app-repeat-view', ['app']],
   ['app-repeat-realistic', ['app', 'benchmark-task-row']],
   ['app-repeat-scope', ['scope-control']],
+  ['app-repeat-renderer', ['renderer-control']],
 ]);
 const utilities = ['assert-render.js', 'realistic-data.js', 'data.js', 'start-application.mjs'];
 const hash = body => createHash('sha256').update(body).digest('hex');
@@ -30,9 +31,9 @@ function stage(project, app) {
   };
   mkdirSync(join(project, app));
   mkdirSync(join(project, 'utils'));
-  copy(app + '/index.js', app === 'app-repeat-scope'
-    ? resolve(import.meta.dirname, '../fixtures/repeat-scope/index.js')
-    : join(source, app, 'index.js'));
+  const supplemental = app === 'app-repeat-scope' ? 'index.js' : app === 'app-repeat-renderer' ? 'renderer.js' : null;
+  copy(app + '/index.js', supplemental
+    ? resolve(import.meta.dirname, '../fixtures/repeat-scope', supplemental) : join(source, app, 'index.js'));
   for (const file of utilities) copy('utils/' + file, join(source, 'utils', file));
   return manifest;
 }
@@ -132,7 +133,7 @@ export { aureliaAot } from '@aurelia-ls/aot-vite';`);
 }
 
 /** Exercise supplied single-file ESM without reinterpreting or transforming it. */
-export async function exerciseRepeat(browser, { app, code, diagnostics = false }) {
+export async function exerciseRepeat(browser, { app, code, diagnostics = false, dataOnly = false, journey = repeatJourney }) {
   assert.ok(apps.has(app), 'unknown repeat control: ' + app);
   assert.equal(typeof code, 'string');
   const modules = new Map([
@@ -153,7 +154,7 @@ export async function exerciseRepeat(browser, { app, code, diagnostics = false }
       return route.fulfill({ contentType: 'text/javascript', body: modules.get(path) });
     });
     await page.goto('http://repeat.invalid/');
-    const result = await page.evaluate(repeatJourney, { app, diagnostics });
+    const result = await page.evaluate(journey, { app, diagnostics, dataOnly });
     assert.deepEqual(errors, []);
     assert.equal(hash(await response.body()), hash(code));
     if (diagnostics) {

@@ -31,11 +31,54 @@ The untimed [repeat read oracle](scripts/repeat-read-oracle.mjs) accepts a priva
 consumer directory from the installation rehearsal. Run
 `node packages/aot-assurance/scripts/repeat-read-oracle.mjs <consumer>` from the
 repository root. It copies the unchanged simple and realistic repeat entries plus
-a separate nested-scope case into the installation. It verifies the fetched
+separate nested-scope and custom-renderer cases into the installation. It verifies the fetched
 scripts and compares JIT and strict reduced AOT across alias writes, same-key
 replacement, collection and Node results, interaction, disconnection and
 reactivation. Optional counters instrument a separate exact RC.2 build; they
 measure calls, not elapsed time, memory or shipped bytes.
+
+### Private RC.2 framework experiments
+
+These are **not** options on the Vite preset. They operate in memory on an
+exact, unlinked, one-shot installed graph, not in dev, watch, preview, hybrid or
+library builds. Run from the repository root with the consumer directory from
+the [installation rehearsal](../aot-vite/PRIVATE-INSTALL.md):
+
+```sh
+node packages/aot-assurance/scripts/check-class-closures.mjs <consumer>
+node packages/aot-assurance/scripts/check-binding-reads.mjs <consumer>
+```
+
+The first tests a packaging change: put adjacent class initialization with
+its owner, not a purity annotation on a required mixin. It checks retained
+Switch/Case, promises, JIT syntax and maps. The second reports whole minified
+JS sizes (raw, gzip level 9 and Brotli), verified response and transformed
+module hashes and a separate diagnostic comparison. The four stock variants
+are ordinary, bypassing expression preparation at construction, replacing
+selected reads, and both. A separate override case must run in ordinary
+delivery and **refuse** the private transformation.
+
+The proposed read host would let ContentBinding and to-view PropertyBinding
+spend a compiled read in place of its expression tree. The experiment keeps
+their actual controllers, Repeat, scope resolution, connectable and observer
+calls, scheduling, target writes, value handling and teardown. It never uses
+CustomExpression or replaces the global evaluator. The selected instruction
+can reify its original tree on inspection or strict evaluation. This retires the
+shared read for other instances too. It is not a general reflection contract:
+in the experiment binding.ast is a prototype accessor, not an own data field.
+Use only the audited immutable definitions and stock rendering services.
+
+The grouped variants assume stock class initialization and no private cache
+inspection. The **narrow** and **combined** variants additionally exclude
+programmatic access to the locator, nonstandard providers/observers and DOM
+objects as source receivers. The positive simple comparison uses an ordinary
+object in place of one such receiver **on both sides**. Node results still run.
+Supplying the original DOM receiver must fail explicitly. The realistic case
+keeps the original source objects and two actual layout-aware target writes.
+None of these assumptions is inferred from TypeScript or a successful sample.
+The provider receipt describes the input to the lab transform; the experiment
+reports the changed payload and delivered JS separately. Do not compare the
+diagnostic bundle's bytes or infer a latency or retention improvement.
 
 The default package assurance runs nineteen complementary scenarios (seventeen strict and two explicit preservations):
 

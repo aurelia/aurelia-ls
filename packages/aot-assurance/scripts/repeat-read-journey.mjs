@@ -1,7 +1,7 @@
 /* global document */
 // This function runs verbatim inside a fresh browser page. No benchmark pages,
 // timers, heap sampling, fake scheduler or direct calls to a renderer.
-export async function repeatJourney({ app, diagnostics }) {
+export async function repeatJourney({ app, diagnostics, dataOnly = false }) {
   const transcript = [], calls = [];
   let counts = {}, detail = {};
   function reset() { counts = {}; detail = {}; }
@@ -150,12 +150,15 @@ export async function repeatJourney({ app, diagnostics }) {
       ensure(!badge.isConnected, 'node remained attached to live document');
       return rows()();
     });
-    const element = document.createElement('span');
+    // The closed-node contrast substitutes only the *receiver*. Returning a Node,
+    // changing an Array and all the ordinary alias writes above remain in both.
+    const element = dataOnly ? {} : document.createElement('span');
     element.message = 'node owner';
     await step('null-and-primitive-receivers', () => {
       vm.items = [null, 0, { message: false }, { message: 0 }, element];
     }, rows('', '', 'false', '0', 'node owner'));
-    await step('node-source-write', () => { element.message = 'node updated'; }, rows('', '', 'false', '0', 'node updated'));
+    await step(dataOnly ? 'object-source-write' : 'node-source-write',
+      () => { element.message = 'node updated'; }, rows('', '', 'false', '0', 'node updated'));
     await step('repopulate', () => vm.newItems(3, 10), rows('item 10', 'item 11', 'item 12'));
     const live = vm.items[0];
     await step('queued-write-then-stop', () => {
@@ -278,7 +281,17 @@ export async function repeatJourney({ app, diagnostics }) {
     await step('post-disposal-write', () => { first.label = 'gone'; lastButton.click(); }, empty);
     ensure(last.openCount === lastCount, 'disposed listener still active');
   }
-  if (app === 'app-repeat-scope') await nestedScope();
+  if (app === 'app-repeat-renderer') {
+    const renders = value => () => {
+      ensure(host.textContent === value, 'custom renderer did not own the text instruction');
+      return value;
+    };
+    await step('mount', () => mount([]), renders('custom'));
+    await step('custom-source', () => { vm.revised = 'edited'; }, renders('edited'), renders('custom'));
+    await step('stop-dispose', () => au.stop(true), empty);
+    au.dispose();
+    host.remove();
+  } else if (app === 'app-repeat-scope') await nestedScope();
   else if (app === 'app-repeat-view') await simpleRepeat();
   else await keyedRows();
   return { transcript, calls };

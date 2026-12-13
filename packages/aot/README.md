@@ -90,14 +90,29 @@ competing DOM writers and uncertain compiler worlds. It does not imply general h
 
 With Vite's production `build.sourcemap` enabled, complete modules and compiler patches map DOM creation, static
 attribute writes, and instruction construction to their authored operations. Text bindings use the expression span;
-an attribute instruction uses its attribute, and nested properties share the enclosing instruction's origin. Moved
+an attribute instruction uses its attribute. Simple to-view transfers to a custom element use their own
+expression spans when proved; other nested properties retain the enclosing origin. Moved
 nodes retain their original location. Generated helpers, marker nodes, and operations without a proven origin have
 no mapping. This does **not** locate later errors inside interpreted bindings. After building the packages, run
 `node --test packages/aot-assurance/test/generated-maps.mjs` from the repository root to check the minified output.
 
+On the server, each `session.evidence().artifacts[]` includes `bindingReads`. The half-open UTF-16
+`start`/`end` locate an instruction in the matching **unbundled** payload, not in the final minified
+chunk. `read.source` identifies the authored expression; `targetProperty` is null for a text hole.
+These are positive compiler facts only. An iterator declaration never overrides Aurelia's live
+scope lookup. A member can change, alias another read, resolve to a Node or produce an Array.
+The ordinary kit preserves the original structural expressions and the framework bindings.
+
+An application replacing only explicit registrations needs neither the generated browser facade
+nor its eager global platform initialization. The application registry captures its ordered services once;
+live aggregate groups are expanded at registration time. A replaced browser quick-start call still
+gets the platform and facade. `runtimeConfiguration.nodeObserverLocator` reports known native
+targets and open reasons. Even `no-static-demand` does **not** close source receivers, programmatic
+requests or later service overrides. Ordinary replacement always keeps the real locator.
+
 The current emitter is a CSR baseline. It preserves the compiler's exact DOM node graph rather than serializing and
 reparsing HTML, because reparsing can merge adjacent text nodes that Aurelia instruction rows address separately.
-Handoff v8 carries final carrier/content document affiliation, each element's original native `is` creation input,
+The handoff carries final carrier/content document affiliation, each element's original native `is` creation input,
 parser-inert HTML script state, and a nullable parsed-range initialization description.
 The emitter constructs the complete graph in the inert template-contents document, then adopts generated-context
 content into the platform document when requested by semantic-runtime. Native custom elements therefore do not

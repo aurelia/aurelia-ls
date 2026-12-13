@@ -96,6 +96,7 @@ export function classClosurePlugin({ base, profile, policy, evidence }) {
   // Use the installed compiler's declared dependency, not a hoisted bundler implementation detail.
   const MagicString = createRequire(resolve(base, 'node_modules/@aurelia-ls/aot/package.json'))('magic-string');
   const receipts = [];
+  const verified = new Map();
   let started = false;
   function admit() {
     const proof = evidence();
@@ -116,7 +117,10 @@ export function classClosurePlugin({ base, profile, policy, evidence }) {
     transform(code, id) {
       const file = normalize(id);
       const name = Object.keys(alias).find(pkg => alias[pkg] === file);
-      if (name) requireProof(digest(code) === entries[name], 'transform digest ' + name);
+      if (name) {
+        requireProof(digest(code) === entries[name], 'transform digest ' + name);
+        verified.set(file, entries[name]);
+      }
       else requireProof(!/\/node_modules\/(?:aurelia|@aurelia\/[^/]+)\/dist\/(?:esm|cjs)\/index(?:\.dev)?\.[cm]js(?:[?#].*)?$/.test(file),
         'foreign framework entry ' + file);
       const target = targets.get(file);
@@ -137,5 +141,5 @@ export function classClosurePlugin({ base, profile, policy, evidence }) {
       'incomplete or split application');
     },
   };
-  return { plugin, receipts, alias };
+  return { plugin, receipts, alias, verified };
 }
