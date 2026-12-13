@@ -95,6 +95,8 @@ export class TemplateCompilationCohortProjectPlan {
     readonly appRootCompilerWorlds: readonly TemplateCompilerWorldEmission[],
     readonly ownerPlans: readonly TemplateCompilationOwnerPlan[],
     readonly authoringCompilerWorld: TemplateCompilerWorldEmission | null,
+    /** Eligible definitions omitted by this request's authoring scope or limit, not a count of usages. */
+    readonly omittedAuthoringDefinitions: number,
   ) {
     const ownerHandles = new Set<IdentityHandle | ProductHandle>();
     for (const owner of ownerPlans) {

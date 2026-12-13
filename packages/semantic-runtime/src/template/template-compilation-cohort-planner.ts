@@ -105,15 +105,13 @@ export class TemplateCompilationCohortPlanner {
     }
 
     const appOwnerHandles = new Set(owners.keys());
-    const authoringDefinitions = request.includeAuthoringTemplates
-      ? selectAuthoringTemplateDefinitions(
-        this.publication,
-        request.resourceDefinitions?.entries.map((entry) => entry.definition) ?? [],
-        appOwnerHandles,
-        request.authoringTemplateSourceFiles,
-        request.authoringTemplateLimit,
-      )
-      : [];
+    const { selected: authoringDefinitions, omitted } = selectAuthoringTemplateDefinitions(
+      this.publication,
+      request.resourceDefinitions?.entries.map((entry) => entry.definition) ?? [],
+      appOwnerHandles,
+      request.authoringTemplateSourceFiles,
+      request.includeAuthoringTemplates ? request.authoringTemplateLimit : 0,
+    );
     const authoringCompilerWorld = authoringDefinitions.length === 0
       ? null
       : request.phases.measure(TemplateCompilationCohortPlanningPhase.AuthoringCompilerWorld, () =>
@@ -149,6 +147,7 @@ export class TemplateCompilationCohortPlanner {
       request.appWorld.compilerWorlds,
       [...owners.values()],
       authoringCompilerWorld,
+      omitted,
     );
   }
 
@@ -380,26 +379,26 @@ function selectAuthoringTemplateDefinitions(
   appOwnerHandles: ReadonlySet<IdentityHandle | ProductHandle>,
   authoringTemplateSourceFiles: readonly string[],
   authoringTemplateLimit: number | null,
-): readonly CustomElementDefinition[] {
+): { selected: readonly CustomElementDefinition[]; omitted: number } {
   const selected: CustomElementDefinition[] = [];
+  let omitted = 0;
   for (const definition of definitions) {
     if (
       !(definition instanceof CustomElementDefinition)
       || templateCompilerCompileState(definition) !== TemplateCompilerCompileState.Compiled
       || appOwnerHandles.has(stableOwnerHandle(definition))
-      || (
-        authoringTemplateSourceFiles.length > 0
-        && !definitionBelongsToAuthoringSourceFile(publication, definition, authoringTemplateSourceFiles)
-      )
     ) {
       continue;
     }
-    if (authoringTemplateLimit != null && selected.length >= authoringTemplateLimit) {
-      break;
+    if ((authoringTemplateLimit != null && selected.length >= authoringTemplateLimit)
+      || (authoringTemplateSourceFiles.length > 0
+        && !definitionBelongsToAuthoringSourceFile(publication, definition, authoringTemplateSourceFiles))) {
+      omitted++;
+      continue;
     }
     selected.push(definition);
   }
-  return selected;
+  return { selected, omitted };
 }
 
 function definitionBelongsToAuthoringSourceFile(

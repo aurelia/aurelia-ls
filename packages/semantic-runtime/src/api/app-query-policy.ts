@@ -157,6 +157,13 @@ export function appQueryNeedsAuthoringTemplates(
   return shapedQuery.cursor != null || shapedQuery.sourceFile != null;
 }
 
+/** A member cursor selects the project and symbol, not the set of possible consumers. */
+export function appQueryNeedsReferenceFamily(query: SemanticAppQuery): boolean {
+  return query.kind === SemanticAppQueryKind.TemplateReferences
+    || query.kind === SemanticAppQueryKind.TemplateRename
+    || query.kind === SemanticAppQueryKind.TemplateRenameFromTypeScript;
+}
+
 export function appQueryBatchSourceFilePath(
   request: SemanticRuntimeAppQueryBatchRequest,
 ): string | null {
@@ -176,6 +183,7 @@ export function appQueryBatchSourceFilePaths(
 export function appQueryBatchAuthoringTemplateSourceFiles(
   queries: readonly SemanticAppQuery[],
 ): readonly string[] {
+  if (queries.some(appQueryNeedsReferenceFamily)) return [];
   return [...new Set(queries
     .map((query) => {
       const shapedQuery = semanticAppQueryCatalogShape(query);

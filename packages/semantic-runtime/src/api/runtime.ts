@@ -197,6 +197,7 @@ import {
   appQueryBatchSourceFilePath,
   appQueryBatchSourceFilePaths,
   appQueryNeedsAuthoringTemplates,
+  appQueryNeedsReferenceFamily,
   appQuerySourceFilePath,
   appQuerySourceFilePaths,
   defaultInquiryProfileForRoutedAppQuery,
@@ -618,8 +619,7 @@ function answerSemanticAppQuerySelectorProblem(
   if (unsupportedFields.length === 0) {
     // Reference/edit queries have no file-only interpretation. A missing selector is not
     // the same as a valid cursor at which no symbol happens to be selected.
-    if (query.cursor == null && (query.kind === SemanticAppQueryKind.TemplateReferences
-      || query.kind === SemanticAppQueryKind.TemplateRename || query.kind === SemanticAppQueryKind.TemplateRenameFromTypeScript)) {
+    if (query.cursor == null && appQueryNeedsReferenceFamily(query)) {
       return answer(
         SemanticRuntimeAnswerResult.Invalid,
         `Semantic app query '${query.kind}' requires a source cursor.`,
@@ -1757,7 +1757,7 @@ export class SemanticRuntime {
         ...(request.telemetry ?? {}),
         inquiryProfile,
       },
-    }, cachePreflightValidationScope, appQuerySourceFilePaths(request));
+    }, cachePreflightValidationScope, appQuerySourceFilePaths(request), appQueryNeedsReferenceFamily(request));
     const cachePreflight = this.readAppCachePreflight(plan, cachePreflightValidationScope);
     const cachedBefore = cachePreflight.cachedApp;
     const disposeApp = shouldDisposeAppAfterRoutedQuery(request, inquiryProfile)
@@ -1864,7 +1864,7 @@ export class SemanticRuntime {
         ...(request.telemetry ?? {}),
         inquiryProfile,
       },
-    }, cachePreflightValidationScope, appQueryBatchSourceFilePaths(request));
+    }, cachePreflightValidationScope, appQueryBatchSourceFilePaths(request), queries.some(appQueryNeedsReferenceFamily));
     const canonicalQueries = queries.map((query) =>
       bindProjectQueryPage(
         plan.project,
@@ -2660,6 +2660,7 @@ export class SemanticRuntime {
     options: OpenSemanticAppOptions,
     validationScope?: ComputationReadValidationScope,
     sourceFilePaths: readonly string[] = [],
+    projectWideAuthoring = false,
   ): SemanticAppOpenPlan {
     const planningReads = new Map<string, SemanticRuntimeProjectInputRead>();
     this.activePlanningReadCollectors.push(planningReads);
@@ -2718,7 +2719,7 @@ export class SemanticRuntime {
         this.observePlanningReads(sourcePathReadScope.readRegisteredInputs());
       }
       const authoringTemplateSourceFiles = includeAuthoringTemplates
-        ? authoringTemplateSourceFilesForOpen(projectSourceFilePath, projectAuthoringSourceFiles)
+        ? authoringTemplateSourceFilesForOpen(projectWideAuthoring ? null : projectSourceFilePath, projectAuthoringSourceFiles)
         : [];
       const authoringTemplateLimit = includeAuthoringTemplates
         ? normalizeAuthoringTemplateLimit(options.authoringTemplateLimit)

@@ -286,6 +286,7 @@ export class SemanticAppTemplateQueries {
     const detail = query.detail ?? SemanticRuntimeDetail.Compact;
     const handles = includeHandles(detail);
     const context = query.cursor == null ? null : this.templateReferenceContextForCursor(query, detail, handles);
+    const limitation = this.referenceCoverageLimit();
     if (context == null) {
       // Check the continuation even when an edit has removed the selected symbol.
       const page = query.page?.cursor == null ? null : pageRows([], query.page).page;
@@ -307,7 +308,8 @@ export class SemanticAppTemplateQueries {
         {
           page,
           selection: invalid ? SemanticRuntimeAnswerSelection.NotApplicable : SemanticRuntimeAnswerSelection.Absent,
-          coverage: invalid ? SemanticRuntimeAnswerCoverage.NotApplicable : SemanticRuntimeAnswerCoverage.Complete,
+          coverage: invalid ? SemanticRuntimeAnswerCoverage.NotApplicable
+            : limitation == null ? SemanticRuntimeAnswerCoverage.Complete : SemanticRuntimeAnswerCoverage.Truncated,
         },
       );
     }
@@ -340,6 +342,7 @@ export class SemanticAppTemplateQueries {
       `Returned ${paged.rows.length} of ${rows.length} template reference row(s).`,
       {
         displayText: `${rows.length} template reference row(s) for ${context.selectedMemberName}.`
+          + (limitation == null ? '' : ' ' + limitation)
           + (context.openBindableAttribute ? ' The public bindable attribute name is unresolved.' : ''),
         origin: context.origin ?? 'template',
         selectedMemberName: context.selectedMemberName,
@@ -350,7 +353,7 @@ export class SemanticAppTemplateQueries {
       {
         page: paged.page,
         selection: SemanticRuntimeAnswerSelection.Exact,
-        coverage: context.forceOpen
+        coverage: limitation != null ? SemanticRuntimeAnswerCoverage.Truncated : context.forceOpen
           || context.openBindableAttribute
           || context.candidateRows.length > 0
           || (relatedMemberRead != null && relatedMemberRead.state !== TypeSystemRelatedMemberFamilyReadState.Complete)
@@ -386,6 +389,8 @@ export class SemanticAppTemplateQueries {
       );
     }
     const { context, activeSource, activeRow } = selected;
+    const incomplete = this.incompleteRename(context, activeSource);
+    if (incomplete != null) return incomplete;
     if (activeRow.referenceKind === SemanticTemplateReferenceKind.BindableAttribute
       && activeRow.bindableAttributeSourceKind === SemanticTemplateBindableAttributeSourceKind.ExplicitAlias
       && context.renameSurface !== TemplateRenameSurface.BindableAttributeAlias) {
@@ -591,6 +596,29 @@ export class SemanticAppTemplateQueries {
     );
   }
 
+  private referenceCoverageLimit(): string | null {
+    const discovery = this.emission.project.sourceDiscovery;
+    if (discovery?.truncated) return `Source discovery stopped at maxFiles=${discovery.maxFiles}. Review all sources before editing.`;
+    const omitted = this.emission.templates.frontDoor.plan.cohortPlan.omittedAuthoringDefinitions;
+    return omitted === 0 ? null
+      : `The selected authoring scope omits ${omitted} template definition(s). Recheck without a template filter or limit.`;
+  }
+
+  private incompleteRename(
+    context: TemplateReferenceContext | TypeScriptReferenceContext,
+    activeSource: SemanticSourceReference | null,
+  ): SemanticRuntimeAnswer<SemanticTemplateRenameResult> | null {
+    const limitation = this.referenceCoverageLimit();
+    if (limitation == null) return null;
+    // In particular, a missing consumer is not authority for a TypeScript-only fallback.
+    return templateRenameUnavailable(
+      SemanticTemplateRenameUnavailableReason.IncompleteTemplateCoverage,
+      limitation, context.selectedMemberName, context.targetSource, activeSource,
+      SemanticTemplateRenameStatus.NotAvailable, SemanticRuntimeAnswerCoverage.Truncated,
+      { candidateRows: context.candidateRows, templateReferenceCount: context.templateUsageRows.length },
+    );
+  }
+
   private renameRowRefusal(
     rows: readonly SemanticTemplateReferenceRow[],
     operation: string,
@@ -691,6 +719,8 @@ export class SemanticAppTemplateQueries {
     }
 
     const placeholder = context.selectedMemberName;
+    const incomplete = this.incompleteRename(context, context.activeSource);
+    if (incomplete != null) return incomplete;
     const newName = query.newName ?? null;
     if (newName != null && !isValidRenameIdentifier(newName)) {
       return templateRenameUnavailable(

@@ -5347,6 +5347,8 @@ export enum SemanticTemplateRenameUnavailableReason {
   UnsupportedResourceKind = 'unsupported-resource-kind',
   /** One physical template edit has competing or unproved meanings in its owning components. */
   SharedTemplateTargets = 'shared-template-targets',
+  /** Source discovery or owner admission omitted possible participants in this edit. */
+  IncompleteTemplateCoverage = 'incomplete-template-coverage',
   /** Exact same-name authored locations remain, but their target identity cannot be proven. */
   UnresolvedCandidates = 'unresolved-candidates',
 }
