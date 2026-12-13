@@ -36,12 +36,12 @@ const templateControllerTemplatePath = path.join(templateControllerFixtureRoot, 
 const templateControllerDefinitionPath = path.join(templateControllerFixtureRoot, 'src/runtime-html-view-factory-provider-errors-app.ts');
 const templateControllerTemplateText = fs.readFileSync(templateControllerTemplatePath, 'utf8');
 const templateControllerDefinitionText = fs.readFileSync(templateControllerDefinitionPath, 'utf8');
-const templateControllerDecoratorDefinitionText = templateControllerDefinitionText
-  .replace(/customAttribute,\r?\n  IViewFactory,/u, 'customAttribute,\n  IViewFactory,\n  templateController,')
-  .replace(
+const templateControllerDecoratorDefinitionText = "import { templateController } from '@aurelia/runtime-html';\n"
+  + templateControllerDefinitionText.replace(
     /@customAttribute\(\{\r?\n  name: 'view-factory-template',\r?\n  isTemplateController: true,\r?\n\}\)/u,
     "@templateController({\n  name: 'view-factory-template',\n})",
   );
+assert.match(templateControllerDecoratorDefinitionText, /@templateController\(/u, 'Expected a separate decorator-form control.');
 const aliasedBindableRoot = path.join(packageRoot, 'fixtures/pressure/aliased-bindable-surfaces');
 const aliasedBindableAppTemplatePath = path.join(aliasedBindableRoot, 'src/app.html');
 const aliasedBindableProductTemplatePath = path.join(aliasedBindableRoot, 'src/product-card.html');
