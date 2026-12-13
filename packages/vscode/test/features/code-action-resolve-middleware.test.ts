@@ -67,7 +67,7 @@ function createHarness(options: {
   const resolvedEdit = options.resolvedEdit ?? {
     documentChanges: [{
       textDocument: { uri, version: options.editVersion ?? document.version },
-      edits: [],
+      edits: [{ range: { start: { line: 0, character: 17 }, end: { line: 0, character: 17 } }, newText: " title = '';" }],
     }],
   };
   const transactionalResolvedEdit = options.resolvedEdit === null

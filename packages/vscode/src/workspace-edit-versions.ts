@@ -6,6 +6,7 @@ import {
   decodeSourceText,
   type AureliaWorkspaceEditTransaction,
   type AureliaWorkspaceEditTransactionDocument,
+  type ProtocolRange,
   type ProtocolWorkspaceEdit,
 } from "@aurelia-ls/language-server/protocol";
 import type { VscodeApi } from "./vscode-api.js";
@@ -45,7 +46,7 @@ export async function workspaceEditTransactionMismatches(
   }
 
   const mismatches: string[] = [];
-  const editUris = workspaceEditDocumentUris(vscode, workspaceEdit, mismatches);
+  const targets = workspaceEditTargets(vscode, workspaceEdit, mismatches);
   const transactionByKey = new Map<string, AureliaWorkspaceEditTransactionDocument>();
   const uriByPhysicalPath = new Map<string, string>();
   for (const document of transaction.documents) {
@@ -75,61 +76,93 @@ export async function workspaceEditTransactionMismatches(
     }
   }
 
-  for (const [key, uri] of editUris) {
-    if (!transactionByKey.has(key)) {
-      mismatches.push(`edit target ${uri} has no transaction snapshot`);
+  for (const [key, target] of targets) {
+    const snapshot = transactionByKey.get(key);
+    if (!snapshot) {
+      mismatches.push(`edit target ${target.uri} has no transaction snapshot`);
+    } else if (snapshot.version !== target.version) {
+      mismatches.push(`edit target ${target.uri} version differs from its transaction snapshot`);
     }
   }
   for (const [key, document] of transactionByKey) {
-    if (!editUris.has(key)) {
+    if (!targets.has(key)) {
       mismatches.push(`transaction snapshot ${document.uri} has no edit target`);
     }
   }
   if (mismatches.length > 0) return mismatches;
 
-  const openDocuments = new Map<string, TextDocument>();
+  // An equal version and text do not identify a document that was closed and reopened.
+  // Capture the exact open targets before the first await. Never substitute disk for
+  // a versioned target, or apply an unversioned change to a newly opened editor.
+  const initial = new Map<string, TextDocument>();
   for (const document of vscode.workspace.textDocuments) {
     const key = documentUriIdentityKey(vscode, document.uri);
-    if (key != null) openDocuments.set(key, document);
-  }
-  const openPhysicalPaths = new Map<string, string>();
-  for (const [key, document] of openDocuments) {
-    const physicalPath = await physicalPathForUri(vscode, document.uri);
-    if (physicalPath != null) openPhysicalPaths.set(key, physicalPath);
+    if (key == null || !targets.has(key)) continue;
+    if (initial.has(key)) mismatches.push(`${document.uri} has multiple open editors for the same document identity`);
+    initial.set(key, document);
   }
 
+  const closedText = new Map<string, string>();
   for (const [key, expected] of transactionByKey) {
-    const uri = vscode.Uri.parse(expected.uri);
-    const open = openDocuments.get(key);
-    let text: string | null = null;
-    if (open != null) {
-      if (expected.version != null && open.version !== expected.version) {
-        mismatches.push(`${expected.uri} expected version ${expected.version} but editor has ${open.version}`);
-      }
-      text = open.getText();
-    } else {
+    if (expected.version == null && !initial.has(key)) {
       try {
-        text = decodeSourceText(await vscode.workspace.fs.readFile(uri));
+        closedText.set(key, decodeSourceText(await vscode.workspace.fs.readFile(vscode.Uri.parse(expected.uri))));
       } catch {
         mismatches.push(`${expected.uri} is no longer readable`);
       }
     }
+  }
+
+  // Check real paths after disk reads so a newly opened alias cannot hide behind
+  // the earlier open set. Do not await anything after the final buffer checks.
+  const paths = new Map<string, string | Uri>();
+  for (const [key, target] of targets) paths.set(key, target.uri);
+  for (const document of vscode.workspace.textDocuments) {
+    // Virtual previews (e.g. git:) can echo the original fsPath without being
+    // another editable presentation of that physical source.
+    if (!isFileBuffer(document.uri)) continue;
+    const key = documentUriIdentityKey(vscode, document.uri);
+    if (key != null && !paths.has(key)) paths.set(key, document.uri);
+  }
+  const physicalPaths = new Map(await Promise.all([...paths].map(async ([key, uri]) =>
+    [key, await physicalPathForUri(vscode, uri)] as const)));
+  const current = new Map<string, TextDocument>();
+  for (const document of vscode.workspace.textDocuments) {
+    const key = documentUriIdentityKey(vscode, document.uri);
+    if (key == null) continue;
+    if (uriByPhysicalPath.size > 0 && !physicalPaths.has(key) && isFileBuffer(document.uri)) {
+      mismatches.push("the open document set changed while checking physical aliases");
+    }
+    if (targets.has(key) && current.has(key)) {
+      mismatches.push(`${document.uri} has multiple open editors for the same document identity`);
+    }
+    current.set(key, document);
+    const physical = physicalPaths.get(key);
+    const targetUri = physical == null ? null : uriByPhysicalPath.get(physical);
+    if (targetUri != null && documentUriIdentityKey(vscode, targetUri) !== key) {
+      mismatches.push(`${targetUri} aliases an open document through a different URI`);
+    }
+  }
+  for (const [key, expected] of transactionByKey) {
+    const open = current.get(key);
+    if (open !== initial.get(key) || open?.isClosed || (expected.version == null) !== (open == null)) {
+      mismatches.push(`${expected.uri} changed open document identity after planning`);
+      continue;
+    }
+    if (open != null && open.version !== expected.version) {
+      mismatches.push(`${expected.uri} expected version ${expected.version} but editor has ${open.version}`);
+    }
+    const text = open?.getText() ?? closedText.get(key);
     if (text != null && aureliaWorkspaceEditContentRevision(text) !== expected.contentRevision) {
       mismatches.push(`${expected.uri} content changed after the rename was planned`);
+    } else if (text != null && !validEditRanges(targets.get(key)!.ranges, open ? text : text.replace(/^\uFEFF/u, ""))) {
+      mismatches.push(`${expected.uri} has invalid or overlapping edit ranges`);
     }
-
-    if (expected.physicalPath != null) {
-      const physicalPath = openPhysicalPaths.get(key) ?? await physicalPathForUri(vscode, uri);
-      if (physicalPath == null) {
-        mismatches.push(`${expected.uri} physical identity is no longer readable`);
-      } else if (physicalPath !== expected.physicalPath) {
-        mismatches.push(`${expected.uri} physical identity changed after the rename was planned`);
-      }
-      for (const [openKey, openPhysicalPath] of openPhysicalPaths) {
-        if (openKey !== key && openPhysicalPath === expected.physicalPath) {
-          mismatches.push(`${expected.uri} aliases an open document through a different URI`);
-        }
-      }
+    const physical = physicalPaths.get(key);
+    if (expected.physicalPath != null && physical == null) {
+      mismatches.push(`${expected.uri} physical identity is no longer readable`);
+    } else if (physical != null && physical !== expected.physicalPath) {
+      mismatches.push(`${expected.uri} physical identity changed after the rename was planned`);
     }
   }
   return mismatches;
@@ -159,39 +192,88 @@ function isAureliaWorkspaceEditTransactionDocument(
 ): value is AureliaWorkspaceEditTransactionDocument {
   if (value == null || typeof value !== "object") return false;
   const document = value as Partial<AureliaWorkspaceEditTransactionDocument>;
-  return typeof document.uri === "string"
-    && (document.version == null || (Number.isInteger(document.version) && document.version >= 0))
+  return typeof document.uri === "string" && document.uri.length > 0
+    && (document.version === null || (typeof document.version === "number" && Number.isSafeInteger(document.version) && document.version >= 0))
     && typeof document.contentRevision === "string"
-    && (document.physicalPath == null || typeof document.physicalPath === "string");
+    && (document.physicalPath === null || typeof document.physicalPath === "string");
 }
 
-function workspaceEditDocumentUris(
+interface EditTarget {
+  readonly uri: string;
+  readonly version: number | null;
+  readonly ranges: ProtocolRange[];
+}
+
+function workspaceEditTargets(
   vscode: Pick<VscodeApi, "Uri">,
   workspaceEdit: ProtocolWorkspaceEdit,
   failures: string[],
-): Map<string, string> {
-  const uris = new Map<string, string>();
-  for (const change of workspaceEdit.documentChanges ?? []) {
-    if (!("textDocument" in change)) {
+): Map<string, EditTarget> {
+  const targets = new Map<string, EditTarget>();
+  if (!Array.isArray(workspaceEdit.documentChanges) || workspaceEdit.documentChanges.length === 0) {
+    failures.push("Aurelia text transaction has no document changes");
+    return targets;
+  }
+  for (const change of workspaceEdit.documentChanges) {
+    if (!change || typeof change !== "object" || "kind" in change || !("textDocument" in change) || !change.textDocument) {
       failures.push("Aurelia text transaction contains a resource operation");
       continue;
     }
-    const key = documentUriIdentityKey(vscode, change.textDocument.uri);
-    if (key == null) {
-      failures.push(`edit target URI is invalid: ${change.textDocument.uri}`);
+    const { uri, version } = change.textDocument;
+    const key = typeof uri === "string" && uri.length > 0 ? documentUriIdentityKey(vscode, uri) : null;
+    if (!key) {
+      failures.push("edit target URI is invalid");
       continue;
     }
-    const existing = uris.get(key);
+    const existing = targets.get(key);
     if (existing != null) {
-      failures.push(`${existing} and ${change.textDocument.uri} duplicate one edit target identity`);
-    } else {
-      uris.set(key, change.textDocument.uri);
+      failures.push(`${existing.uri} and ${uri} duplicate one edit target identity`);
+      continue;
     }
+    if (!Array.isArray(change.edits) || change.edits.length === 0) {
+      failures.push(`${uri} has no text edits`);
+      continue;
+    }
+    const ranges: ProtocolRange[] = [];
+    for (const edit of change.edits) {
+      if (!edit || typeof edit !== "object" || !("newText" in edit) || typeof edit.newText !== "string"
+        || !edit.range?.start || !edit.range.end || (edit.newText === ""
+          && edit.range.start.line === edit.range.end.line && edit.range.start.character === edit.range.end.character)) {
+        failures.push(`${uri} has an invalid text edit`);
+        break;
+      }
+      ranges.push(edit.range);
+    }
+    targets.set(key, { uri, version, ranges });
   }
   if (workspaceEdit.changes != null) {
     failures.push("Aurelia text transaction must use versioned documentChanges");
   }
-  return uris;
+  return targets;
+}
+
+function validEditRanges(ranges: ProtocolRange[], text: string): boolean {
+  const lines = text.split(/\r\n?|\n/u);
+  type Position = ProtocolRange["start"];
+  const compare = (a: Position, b: Position) => a.line - b.line || a.character - b.character;
+  const valid = ({ line, character }: Position) => {
+    if (!Number.isSafeInteger(line) || line < 0 || !Number.isSafeInteger(character) || character < 0) return false;
+    const value = lines[line];
+    // VS Code positions count UTF-16 code units. A boundary inside a surrogate pair would corrupt the text.
+    return value != null && character <= value.length && (character === 0 || value.codePointAt(character - 1)! <= 0xFFFF);
+  };
+  if (ranges.some(({ start, end }) => !valid(start) || !valid(end) || compare(start, end) > 0)) return false;
+  ranges.sort((a, b) => compare(a.start, b.start) || compare(a.end, b.end));
+  return ranges.every(({ start, end }, index) => {
+    if (index === 0) return true;
+    const previous = ranges[index - 1]!;
+    return compare(previous.end, start) <= 0
+      && !(compare(previous.start, start) === 0 && compare(previous.end, end) === 0);
+  });
+}
+
+function isFileBuffer(uri: Uri): boolean {
+  return uri.scheme === "file" || uri.scheme === "vscode-remote";
 }
 
 async function physicalPathForUri(
