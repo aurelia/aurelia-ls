@@ -10,7 +10,7 @@ import {
   readDocsCorpusFromFileSystem,
 } from '@aurelia-ls/patterns';
 
-interface DocsSource {
+export interface DocsSource {
   readonly kind: 'bundled' | 'checkout';
   readonly revision: string | null;
 }

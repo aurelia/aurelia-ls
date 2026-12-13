@@ -191,3 +191,7 @@ For private testing only, set `AURELIA_MCP_RELEASE_DIR` to a new scratch
 directory and run `node packages/mcp/esbuild.mjs --with-cli` after building.
 Run `node <installed-package>/au-query.js` alongside `au-mcp.js`. The usual
 packaging command and the public package do not add another npm executable.
+
+The [opt-in task interface](./docs/task-comparison.md) uses a separate
+server and the CLI's `--tasks` mode. It is an experiment, not a replacement
+for the expert protocol above.

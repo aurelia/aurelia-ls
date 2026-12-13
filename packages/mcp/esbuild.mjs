@@ -17,8 +17,10 @@ const stageDir = path.join(releaseRoot, 'package');
 const bundlePath = path.join(stageDir, 'au-mcp.js');
 // Study only. Keep the release's single npm bin (including npx resolution)
 // and default contents unchanged. Run the sibling with node au-query.js.
-const withCli = process.argv.includes('--with-cli');
+const withTasks = process.argv.includes('--with-tasks');
+const withCli = withTasks || process.argv.includes('--with-cli');
 const cliPath = path.join(stageDir, 'au-query.js');
+const taskPath = path.join(stageDir, 'au-tasks.js');
 const patternsSnapshotModulePath = path.join(workspaceRoot, 'packages/patterns/out/corpus/docs-snapshot.js');
 
 ensureDirectoryContains(releaseRoot, stageDir, 'release staging directory');
@@ -56,6 +58,7 @@ await esbuild.build({
   entryPoints: {
     'au-mcp': serverEntry,
     ...(withCli ? { 'au-query': path.join(packageRoot, 'out/query.js') } : {}),
+    ...(withTasks ? { 'au-tasks': path.join(packageRoot, 'out/task-server.js') } : {}),
   },
   bundle: true,
   platform: 'node',
@@ -81,6 +84,7 @@ await esbuild.build({
 
 await ensureExecutableShebang(bundlePath);
 if (withCli) await ensureExecutableShebang(cliPath);
+if (withTasks) await ensureExecutableShebang(taskPath);
 
 const releasePackageJson = {
   name: packageJson.name,
@@ -94,6 +98,7 @@ const releasePackageJson = {
   files: [
     'au-mcp.js',
     ...(withCli ? ['au-query.js'] : []),
+    ...(withTasks ? ['au-tasks.js'] : []),
     'docs/',
   ],
   engines: workspacePackageJson.engines ?? { node: '>=22.13 <25' },
@@ -140,6 +145,7 @@ console.log(JSON.stringify({
   stageDir,
   bundlePath,
   ...(withCli ? { cliPath } : {}),
+  ...(withTasks ? { taskPath } : {}),
   tarballPath,
   peerDependencies: releasePackageJson.peerDependencies,
   docs: {

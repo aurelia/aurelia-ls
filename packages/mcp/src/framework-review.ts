@@ -47,6 +47,7 @@ export function pageFrameworkReport(
   answer: SemanticRuntimeAnswer<SemanticFrameworkReport>,
   request: SemanticRuntimePageInput | null | undefined,
   policy: SemanticRuntimePagePolicy,
+  order: 'review' | 'sites-first' = 'review',
 ): SemanticRuntimeAnswer<AureliaMcpFrameworkReview> {
   const report = answer.value;
   const { active, proposed, projectKey, projectRoot, changes, unchanged } = report;
@@ -62,19 +63,25 @@ export function pageFrameworkReport(
   // independently; never synthesize an active site from a proposed one.
   const activeUnknownRules = active.rules.filter(row => row.state === 'unknown').length;
   const proposedUnknownRules = proposed?.rules.filter(row => row.state === 'unknown').length ?? 0;
+  // Without a comparison there are no change/unchanged rows. The site-first
+  // projection still leads with authored evidence, even on large import graphs.
+  const known = observations.filter(item => item.row.state !== 'unknown');
+  const packages = group('activePackage', active.packages);
+  const sitesFirst = order === 'sites-first' && proposed == null;
   const evidence = [
     ...group('change', changes),
     ...unknown,
     ...group('unchanged', unchanged),
-    ...group('activePackage', active.packages),
-    ...observations.filter(item => item.row.state !== 'unknown'),
+    ...(sitesFirst ? known : packages),
+    ...(sitesFirst ? packages : known),
     ...group('proposedPackage', proposed?.packages ?? []),
   ];
   // Keep the first read small: both the text and the structured response
   // contain every selected site, not just a three-row preview.
   const input = { size: request?.size ?? 10, cursor: request?.cursor };
   const { rows, page } = pageSemanticRuntimeRows(evidence, bindSemanticRuntimePageInput(input, {
-    queryKey: JSON.stringify(['framework', answer.analysisBasis.semanticWorkspaceKey, projectRoot, projectKey, proposed?.profile]),
+    queryKey: JSON.stringify([order === 'review' ? 'framework' : 'framework-sites',
+      answer.analysisBasis.semanticWorkspaceKey, projectRoot, projectKey, proposed?.profile]),
     epochKey: JSON.stringify([answer.analysisBasis.revision, report]),
     orderingKey: 'framework-review-v1',
   }, policy));

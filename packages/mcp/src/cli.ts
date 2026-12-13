@@ -5,6 +5,8 @@ import { createInterface } from 'node:readline';
 import { z } from 'zod/v4';
 import { LATEST_ROUTER_MIGRATION_TARGET } from '@aurelia-ls/semantic-runtime';
 import { AureliaMcpSemanticRuntimeAdapter } from './runtime-adapter.js';
+import { SemanticRuntimeSessionRegistry } from './session-registry.js';
+import { aureliaTaskOperations } from './tasks/index.js';
 import { serializeAureliaMcpError, type SerializedAureliaMcpError } from './tool-errors.js';
 import { aureliaToolOperations, type AureliaToolOperation } from './tools.js';
 
@@ -23,30 +25,36 @@ function lookup(operations: readonly AureliaToolOperation[], command: string): A
   return operation;
 }
 
-function describe(operation: AureliaToolOperation, json: boolean): string {
+function describe(operation: AureliaToolOperation, json: boolean, tasks: boolean): string {
   const { name, description, inputSchema } = operation;
   const schema = z.toJSONSchema(inputSchema, { target: 'draft-7' });
   if (json) return JSON.stringify({ name, description, inputSchema: schema }, null, 2);
   return [
     `${commandName(name)} (${name}): ${description}`,
     'Input: --input <JSON object> or --input - for stdin. Required fields marked *.',
-    ...Object.entries(schema.properties ?? {}).map(([key, field]) =>
-      `  ${key}${schema.required?.includes(key) ? '*' : ''}: ${typeof field === 'object' ? field.description ?? '' : ''}`),
+    ...Object.entries(schema.properties ?? {}).map(([key, field]) => {
+      if (tasks && key === 'workspaceRoot') return '  --workspaceRoot: optional, defaults to the current directory.';
+      if (key === 'page') return '  --pageSize / --pageCursor: use 0 for totals; reuse a cursor only with the same selectors.';
+      const description = typeof field === 'object' ? field.description ?? '' : '';
+      const choices = typeof field === 'object' && field.enum ? ' Choices: ' + field.enum.join(', ') : '';
+      return `  ${tasks ? '--' : ''}${key}${schema.required?.includes(key) ? '*' : ''}: ${description}${choices}`;
+    }),
     'Use --help --json for exact nested fields and enum values.',
   ].join('\n');
 }
 
 /** One managed adapter per process. Line mode is sequential so a client can
  * follow a cursor in the same session, just as on a stdio connection. */
-async function runLines(operations: readonly AureliaToolOperation[], cwd: string): Promise<void> {
+async function runLines(operations: readonly AureliaToolOperation[], cwd: string, tasks: boolean): Promise<void> {
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   for await (const line of lines) {
     if (!line.trim()) continue;
     let result: unknown;
     try {
       const { name, arguments: args } = lineRequest.parse(JSON.parse(line));
-      normalizeInvocationPaths(args, cwd);
-      result = (await lookup(operations, name).invoke(args)).structuredContent;
+      const operation = lookup(operations, name);
+      normalizeInvocationPaths(args, cwd, tasks && 'workspaceRoot' in operation.inputSchema.shape);
+      result = (await operation.invoke(args)).structuredContent;
     } catch (error) {
       result = { error: serializeInvokeError(error) };
       process.exitCode = 1;
@@ -56,27 +64,29 @@ async function runLines(operations: readonly AureliaToolOperation[], cwd: string
 }
 
 export async function runAureliaCli(args: readonly string[], defaultMode: OutputMode, cwd: string): Promise<void> {
-  const adapter = new AureliaMcpSemanticRuntimeAdapter();
+  const tasks = args[0] === '--tasks';
+  if (tasks) args = args.slice(1);
+  const sessions = new SemanticRuntimeSessionRegistry();
   try {
-    const operations = aureliaToolOperations(adapter);
+    const operations = tasks ? aureliaTaskOperations(sessions) : aureliaToolOperations(new AureliaMcpSemanticRuntimeAdapter(sessions));
     const command = args[0];
     if (!command || command === '--help' || command === '-h') {
-      process.stdout.write(usage() + '\n');
+      process.stdout.write((tasks ? taskUsage(operations) : usage()) + '\n');
     } else if (command === 'list') {
       const menu = operations.map(({ name, description }) => ({ name, command: commandName(name), description }));
       if (args.slice(1).some(arg => arg !== '--json' && arg !== '--text')) throw new Error('Use list [--json | --text].');
       process.stdout.write((args.includes('--json') ? JSON.stringify(menu, null, 2)
         : menu.map(row => row.command + ': ' + row.description).join('\n')) + '\n');
     } else if (command === '--jsonl' && args.length === 1) {
-      await runLines(operations, cwd);
+      await runLines(operations, cwd, tasks);
     } else {
       const operation = lookup(operations, command);
       if (args.includes('--help') || args.includes('-h')) {
-        process.stdout.write(describe(operation, args.includes('--json')) + '\n');
+        process.stdout.write(describe(operation, args.includes('--json'), tasks) + '\n');
         return;
       }
       const { input, outputMode } = parseInvocation(args, defaultMode);
-      normalizeInvocationPaths(input, cwd);
+      normalizeInvocationPaths(input, cwd, tasks && 'workspaceRoot' in operation.inputSchema.shape);
       const result = await operation.invoke(input);
       const output = outputMode === 'text'
         ? result.content.filter(item => item.type === 'text').map(item => item.text).join('\n')
@@ -84,7 +94,7 @@ export async function runAureliaCli(args: readonly string[], defaultMode: Output
       process.stdout.write(output + '\n');
     }
   } finally {
-    await adapter.dispose();
+    await sessions.disposeAll();
   }
 }
 
@@ -147,7 +157,12 @@ function parseInvocation(args: readonly string[], defaultMode: OutputMode): {
       index = option.nextIndex;
       continue;
     }
-    if (key === '--newName' || key === '--routerComparison' || key === '--templateAnalysisBreadth'
+    if (key === '--line' || key === '--character' || key === '--offset') {
+      input[key.slice(2)] = parseNonNegativeInteger(requireValue(rest, index, key), key);
+      index += 1;
+      continue;
+    }
+    if (key === '--filePath' || key === '--newName' || key === '--routerComparison' || key === '--templateAnalysisBreadth'
       || key === '--view' || key === '--compareTo' || key === '--kind' || key === '--status'
       || key === '--owner' || key === '--rowId' || key === '--siteId') {
       input[key.slice(2)] = requireValue(rest, index, key);
@@ -409,7 +424,7 @@ function parseInvocation(args: readonly string[], defaultMode: OutputMode): {
       index += 1;
       continue;
     }
-    throw new Error(`Unknown argument '${key}'. ${usage()}`);
+    throw new Error(`Unknown argument '${key}'. Use ${command} --help for its input schema.`);
   }
   validateInvocationInput(command, input);
   return { command, input, outputMode };
@@ -454,7 +469,8 @@ function parseCursor(raw: string): { filePath: string; line: number; character: 
   };
 }
 
-function normalizeInvocationPaths(input: Record<string, unknown>, cwd: string): void {
+function normalizeInvocationPaths(input: Record<string, unknown>, cwd: string, defaultRoot: boolean): void {
+  if (defaultRoot && input.workspaceRoot === undefined) input.workspaceRoot = cwd;
   if (typeof input.workspaceRoot === 'string') {
     input.workspaceRoot = path.resolve(cwd, input.workspaceRoot);
   }
@@ -503,6 +519,21 @@ function readBooleanOption(
     return { value: true, nextIndex: index };
   }
   return { value: parseBoolean(value, key), nextIndex: index + 1 };
+}
+
+function taskUsage(operations: readonly AureliaToolOperation[]): string {
+  return [
+    'Usage: au-query --tasks <command> [--workspaceRoot <app>] [options]',
+    'Saved files. Workspace defaults to the current directory. No project execution or writes.',
+    ...operations.map(tool => commandName(tool.name) + ': ' + tool.description),
+    'Examples (zero-based UTF-16 line and character):',
+    '  au-query --tasks check --filePath src/app.html',
+    '  au-query --tasks explain --filePath src/app.html --line 2 --character 12',
+    '  au-query --tasks rename --filePath src/item.ts --line 5 --character 4 --newName title',
+    '  au-query --tasks find-guidance --query "custom element"',
+    'Use <command> --help [--json] for its inputs. Pass --json for structured content or --input - for stdin.',
+    'au-query --tasks --jsonl accepts one {"name":"…","arguments":{…}} per line in a retained session.',
+  ].join('\n');
 }
 
 function usage(): string {

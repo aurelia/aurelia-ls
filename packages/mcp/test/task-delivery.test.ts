@@ -1,0 +1,113 @@
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { expect, test } from 'vitest';
+
+const server = process.env.AURELIA_TASK_SERVER ?? fileURLToPath(new URL('../out/task-server.js', import.meta.url));
+const cli = process.env.AURELIA_TASK_SERVER == null
+  ? fileURLToPath(new URL('../out/query.js', import.meta.url)) : path.join(path.dirname(server), 'au-query.js');
+const root = fileURLToPath(new URL('../../semantic-runtime/fixtures/pressure/aliased-bindable-surfaces/', import.meta.url));
+const position = { filePath: 'src/product-card.ts', line: 9, character: 45 };
+const rename = { name: 'aurelia_rename', arguments: { ...position, newName: 'headlineText' } };
+
+async function ask(client: Client, name: string, args: Record<string, unknown>, error = false) {
+  const result = await client.callTool({ name, arguments: args }) as CallToolResult;
+  const text = result.content.map(part => part.type === 'text' ? part.text : '').join('\n').trimEnd();
+  expect(!!result.isError, text).toBe(error);
+  return { text, data: result.structuredContent! };
+}
+
+test('the private task menu and CLI deliver the same selected facts and text', async () => {
+  const client = new Client({ name: 'task-delivery', version: '1' });
+  try {
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [server], cwd: root }));
+    const listed = await client.listTools();
+    expect(listed.tools.map(t => t.name).sort()).toEqual([
+      'aurelia_check', 'aurelia_explain', 'aurelia_find_guidance', 'aurelia_framework',
+      'aurelia_read_guidance', 'aurelia_rename', 'aurelia_router_migration',
+    ]);
+    const requests = [
+      { name: 'aurelia_rename', arguments: { ...position, page: { size: 1 } } },
+      rename,
+      { name: 'aurelia_explain', arguments: { filePath: 'src/product-card.html', line: 2, character: 10 } },
+      { name: 'aurelia_check', arguments: { page: { size: 0 } } },
+      { name: 'aurelia_framework', arguments: { filePath: position.filePath } },
+      { name: 'aurelia_router_migration', arguments: { compareTo: 'redesign-2595-a46dfd2565' } },
+    ].map(request => ({ ...request, arguments: { ...request.arguments, workspaceRoot: root } }));
+    const replies = [];
+    for (const request of requests) replies.push(await ask(client, request.name, request.arguments));
+    const find = { name: 'aurelia_find_guidance', arguments: { query: 'route parameters' } };
+    const docs = await ask(client, find.name, find.arguments);
+    const first = (docs.data.value as { items: {documentPath:string;sectionAnchor:string}[] }).items[0]!;
+    const read = { name: 'aurelia_read_guidance', arguments: { documentPath: first.documentPath, sectionAnchor: first.sectionAnchor } };
+    const fetched = await ask(client, read.name, read.arguments);
+    expect(fetched.text).toContain('getRouteParameters');
+    replies.push(docs, fetched);
+    const batch = spawnSync(process.execPath, [cli, '--tasks', '--jsonl'], {
+      cwd: root, encoding: 'utf8', input: [...requests, find, read].map(r => JSON.stringify(r)).join('\n'),
+    });
+    expect(batch.status, batch.stderr).toBe(0);
+    const answers = batch.stdout.trimEnd().split('\n').map(line => JSON.parse(line));
+    expect(answers).toHaveLength(replies.length);
+    for (const [i, reply] of replies.entries()) {
+      expect(answers[i]).toEqual({ ...reply.data, generatedAt: expect.any(String) });
+    }
+    const text = spawnSync(process.execPath, [cli, '--tasks', 'rename', '--filePath', position.filePath,
+      '--line', '9', '--character', '45', '--newName', 'headlineText'], { cwd: root, encoding: 'utf8' });
+    expect(text.status, text.stderr).toBe(0);
+    expect(text.stdout.trimEnd()).toBe(replies[1]!.text);
+    expect(text.stdout).toContain('Preserve explicit public aliases');
+    expect(text.stdout).toContain('src/product-card.ts@229..242');
+    expect(text.stdout).toContain('src/product-card.html@37..46');
+    expect(replies[2]!.text).toContain('labelText');
+    expect(replies[3]!.text).not.toContain('\\u000a');
+    await ask(client, rename.name, rename.arguments, true);
+    await ask(client, 'aurelia_check', { workspaceRoot: root, queryKind: 'routes' }, true);
+    const bad = await ask(client, read.name, { patternId: 'missing-pattern' }, true);
+    expect(bad.text).toContain(find.name);
+    expect(bad.text).not.toContain('aurelia_pattern_menu');
+  } finally { await client.close(); }
+}, 120_000);
+
+test('project tasks refuse ambiguous and foreign owners, and an old edit page cannot survive a save', async () => {
+  const workspaceRoot = mkdtempSync(path.join(tmpdir(), 'aurelia-tasks-'));
+  const client = new Client({ name: 'selection', version: '1' });
+  try {
+    for (const app of ['first', 'second']) {
+      const dir = path.join(workspaceRoot, app);
+      mkdirSync(path.join(dir, 'src'), { recursive: true });
+      for (const file of ['app.ts', 'app.html', 'product-card.ts', 'product-card.html', 'main.ts', 'display-hint.ts', 'aurelia-assets.d.ts']) {
+        copyFileSync(path.join(root, 'src', file), path.join(dir, 'src', file));
+      }
+      writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: app, dependencies: { aurelia: '2.0.0-rc.2' } }));
+      const dependencies = fileURLToPath(new URL('../../semantic-runtime/node_modules/', import.meta.url)).replaceAll('\\', '/');
+      writeFileSync(path.join(dir, 'tsconfig.json'), JSON.stringify({ compilerOptions: {
+        module: 'ESNext', moduleResolution: 'Bundler', target: 'ES2022', types: [], skipLibCheck: true,
+        paths: { aurelia: [dependencies + 'aurelia/dist/types/index.d.ts'], '@aurelia/*': [dependencies + '@aurelia/*/dist/types/index.d.ts'] },
+      } }));
+    }
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [server], cwd: workspaceRoot }));
+    const projects = await ask(client, 'aurelia_check', { workspaceRoot });
+    expect(projects.data.value).toMatchObject({ selection: 'ambiguous' });
+    const args = { ...rename.arguments, filePath: 'second/' + position.filePath, workspaceRoot, page: { size: 1 } };
+    const first = await ask(client, rename.name, args);
+    expect(first.data.value).toMatchObject({ selection: 'exact', page: { returnedRows: 1, totalRows: 2 } });
+    const next = JSON.parse(first.text.match(/^Next call: (.+)$/m)![1]!);
+    expect(next.arguments.projectKey).toBe('second');
+    expect((await ask(client, next.name, next.arguments)).data.value).toMatchObject({ result: 'answered' });
+    expect((await ask(client, rename.name, { ...args, projectKey: 'first' })).data.value).toMatchObject({ selection: 'absent' });
+    const file = path.join(workspaceRoot, args.filePath);
+    writeFileSync(file, readFileSync(file, 'utf8').replace('labelText', ''));
+    const stale = await ask(client, next.name, next.arguments);
+    expect(stale.data.value).toMatchObject({ result: 'invalid' });
+    expect(stale.text).not.toContain('Proposed edits');
+  } finally {
+    await client.close();
+    rmSync(workspaceRoot, { recursive: true, force: true });
+  }
+}, 120_000);
