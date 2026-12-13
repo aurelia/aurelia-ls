@@ -880,6 +880,7 @@ function bindableWitnessValue(
     bindable.attributeSourceAddressHandle,
     bindable.attributeOrigin,
     bindable.callbackSourceAddressHandle,
+    bindable.callbackOrigin,
     bindable.modeSourceAddressHandle,
     bindable.setSourceAddressHandle,
     bindable.typeSourceAddressHandle,

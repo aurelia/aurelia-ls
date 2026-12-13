@@ -48,6 +48,7 @@ import {
   BindableContributionKind,
   BindableDefinition,
   type BindableDefinitionField,
+  type BindableNameOrigin,
   BindableDefinitionContribution,
   BindableSetterDefinition,
   BindableSetterKind,
@@ -594,6 +595,22 @@ function bindableReadOpen(
   return { bindable: null, contribution: null, open, records: [], issues: [] };
 }
 
+/** BindableDefinition.create uses nullish fallbacks for both names. A
+ * missing literal token cannot tell us whether either fallback ran. */
+function bindableNameOption(
+  partial: EvaluationObjectValue | null,
+  field: 'attribute' | 'callback',
+  openConfiguration: ts.Expression | null,
+): { origin: BindableNameOrigin; value: string | null } {
+  if (partial == null) return { origin: openConfiguration == null ? 'default' : 'open', value: null };
+  const option = closedStaticValueMemberValue(readStaticValueProperty(partial, field, partial.node));
+  if (option?.kind === EvaluationValueKind.Null || option?.kind === EvaluationValueKind.Undefined) {
+    return { origin: 'default', value: null };
+  }
+  const value = option == null ? null : readStaticStringValue(option);
+  return { origin: value == null ? 'open' : 'explicit', value };
+}
+
 function bindableEntry(
   store: KernelStore,
   context: ResourceRecognitionContext,
@@ -604,24 +621,19 @@ function bindableEntry(
   source: SourceSpanEvidencePublication | null,
   openConfiguration: ts.Expression | null = null,
 ): BindableEntryRead {
-  // BindableDefinition.create uses def.attribute ?? toAttr(prop). A missing literal
-  // token does not establish that the default branch ran (e.g. const or concatenation).
-  const option = partial == null ? null : closedStaticValueMemberValue(readStaticValueProperty(partial, 'attribute', partial.node));
-  const explicitAttribute = option == null ? null : readStaticStringValue(option);
-  const attribute = explicitAttribute ?? bindableAttributeNameForProperty(propertyName);
-  const attributeOrigin = explicitAttribute != null ? 'explicit'
-    : openConfiguration != null ? 'open'
-    : partial == null || option?.kind === EvaluationValueKind.Null || option?.kind === EvaluationValueKind.Undefined
-      ? 'default' : 'open';
-  const callback = readObjectString(partial, 'callback') ?? `${propertyName}Changed`;
+  const attrOption = bindableNameOption(partial, 'attribute', openConfiguration);
+  const callbackOption = bindableNameOption(partial, 'callback', openConfiguration);
+  const attribute = attrOption.value ?? bindableAttributeNameForProperty(propertyName);
+  const callback = callbackOption.value ?? `${propertyName}Changed`;
   const modeRead = partial == null ? null : readStaticValueProperty(partial, 'mode', partial.node);
   const mode = readBindableMode(modeRead == null ? null : closedStaticValueMemberValue(modeRead))
     ?? defaultBindableMode(partial);
   const name = readObjectString(partial, 'name') ?? propertyName;
   const nameSource = readObjectStringFieldSource(store, context, `${local}:name`, partial, 'name') ?? source;
-  const attributeSource = explicitAttribute == null ? null
+  const attributeSource = attrOption.value == null ? null
     : readObjectStringFieldSource(store, context, `${local}:attribute`, partial, 'attribute');
-  const callbackSource = readObjectStringFieldSource(store, context, `${local}:callback`, partial, 'callback');
+  const callbackSource = callbackOption.value == null ? null
+    : readObjectStringFieldSource(store, context, `${local}:callback`, partial, 'callback');
   const modeSource = readObjectFieldSource(store, context, `${local}:mode`, partial, 'mode');
   const setSource = readObjectFieldSource(store, context, `${local}:set`, partial, 'set');
   const typeSource = readObjectFieldSource(store, context, `${local}:type`, partial, 'type');
@@ -660,7 +672,8 @@ function bindableEntry(
       null,
       typeSource?.addressHandle ?? null,
       nullableSource?.addressHandle ?? null,
-      attributeOrigin,
+      attrOption.origin,
+      callbackOption.origin,
     ),
     contribution: new BindableDefinitionContribution(
       contributionKind,
@@ -802,6 +815,7 @@ function bindableWithMemberTargets(
     bindable.typeSourceAddressHandle,
     bindable.nullableSourceAddressHandle,
     bindable.attributeOrigin,
+    bindable.callbackOrigin,
   );
 }
 

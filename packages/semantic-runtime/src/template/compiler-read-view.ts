@@ -1171,6 +1171,7 @@ function bindableReferenceResultParts(
     bindable.definition.attributeSourceAddressHandle ?? '',
     bindable.definition.attributeOrigin,
     bindable.definition.callbackSourceAddressHandle ?? '',
+    bindable.definition.callbackOrigin,
     bindable.definition.modeSourceAddressHandle ?? '',
     bindable.definition.setSourceAddressHandle ?? '',
     bindable.definition.typeSourceAddressHandle ?? '',

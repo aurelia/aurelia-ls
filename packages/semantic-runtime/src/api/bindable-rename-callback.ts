@@ -17,8 +17,8 @@ export function bindableRenameCallbackConflict(
   for (const definition of emission.resources.readDefinitions()) {
     if (!('bindables' in definition)) continue;
     for (const bindable of definition.bindables) {
-      if (bindable.name !== oldName || bindable.callbackSourceAddressHandle != null
-        || bindable.callback !== `${oldName}Changed` || bindable.callbackTarget != null) continue;
+      if (bindable.name !== oldName || bindable.callbackOrigin !== 'default'
+        || bindable.callback !== `${oldName}Changed`) continue;
       const target = bindable.propertyTarget?.addressHandle ?? bindable.nameSourceAddressHandle ?? bindable.sourceAddressHandle;
       if (!isChanged(describeAddress(store, target))) continue;
       const ownerType = definition.target.targetType;

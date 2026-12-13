@@ -41,6 +41,9 @@ export type BindableDefinitionField =
   | 'source'
   | 'type';
 
+/** An explicit public name or callback may be evaluated without an editable token. */
+export type BindableNameOrigin = 'default' | 'explicit' | 'open';
+
 export class BindableSetterDefinition {
   constructor(
     readonly kind: BindableSetterKind,
@@ -80,7 +83,8 @@ export class BindableDefinition {
     /** Source address for an explicitly authored nullable coercion policy, when known. */
     readonly nullableSourceAddressHandle: AddressHandle | null = null,
     /** Whether the public name follows a property rename. An evaluated option need not have an editable literal. */
-    readonly attributeOrigin: 'default' | 'explicit' | 'open' = attributeSourceAddressHandle == null ? 'default' : 'explicit',
+    readonly attributeOrigin: BindableNameOrigin = attributeSourceAddressHandle == null ? 'default' : 'explicit',
+    readonly callbackOrigin: BindableNameOrigin = callbackSourceAddressHandle == null ? 'default' : 'explicit',
   ) {}
 }
 
