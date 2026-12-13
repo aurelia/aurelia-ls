@@ -122,6 +122,7 @@ export class TemplateCompilationCohortPlanner {
           resourceDefinitions: request.resourceDefinitions?.entries.map((entry) => entry.definition) ?? [],
           typeSystem: request.typeSystem,
           callableBindings: request.appWorld.resourceCallableBindings,
+          frameworkRules: request.appWorld.framework?.project.rules,
         })
       );
     if (authoringCompilerWorld != null) {

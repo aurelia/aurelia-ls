@@ -53,6 +53,7 @@ export interface SemanticFrameworkPackage {
 
 export interface SemanticFrameworkRule {
   readonly id: string;
+  readonly basis?: 'installed' | 'explicit';
   readonly state: 'enabled' | 'disabled' | 'unknown';
   readonly explanation: string;
 }

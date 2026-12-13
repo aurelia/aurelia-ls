@@ -51,6 +51,7 @@ import {
 /** Stable framework catalogs borrowed by app and authoring computations. */
 export interface FrameworkSupportCatalogs {
   readonly compilerTarget: TemplateCompilerTarget;
+  readonly buildCompilerTarget?: TemplateCompilerTarget;
   materializeSyntaxCatalogs(inputs: readonly BuiltInSyntaxCatalogInput[]): BuiltInSyntaxCatalogEmission;
   materializeResourceCatalogs(inputs: readonly BuiltInResourceCatalogInput[]): BuiltInResourceCatalogEmission;
   materializeRendererCatalogs(inputs: readonly BuiltInRuntimeRendererCatalogInput[]): BuiltInRuntimeRendererCatalogEmission;
@@ -75,13 +76,26 @@ class FrameworkSupportCatalogEntry<TEmission> {
  */
 export class FrameworkSupportAuthority implements SemanticRuntimeSupport {
   private selectedCompilerTarget: TemplateCompilerTarget | undefined;
+  private buildTarget: TemplateCompilerTarget | undefined;
+
+  /** Explicit build invocations never inherit editor-only development profiles. */
+  selectBuildCompilerTarget(target: TemplateCompilerTarget): void {
+    if ((target !== 'rc2' && target !== 'post-rc2-preview') || this.selectedCompilerTarget !== undefined) {
+      throw new Error('Select the supported build compiler once, before opening a semantic app.');
+    }
+    this.buildTarget = this.selectedCompilerTarget = target;
+  }
+
+  get buildCompilerTarget(): TemplateCompilerTarget | undefined {
+    return this.buildTarget;
+  }
 
   /** A preview uses its own runtime incarnation. Never retarget warm app or compilation generations. */
   selectCompilerPreview(target: 'post-rc2-preview'): void {
     if (target !== 'post-rc2-preview' || this.selectedCompilerTarget !== undefined) {
       throw new Error('Select the supported compiler preview once, before opening a semantic app.');
     }
-    this.selectedCompilerTarget = target;
+    this.selectBuildCompilerTarget(target);
   }
 
   get compilerTarget(): TemplateCompilerTarget {

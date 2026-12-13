@@ -1,5 +1,6 @@
 import type { KernelStore } from '../kernel/store.js';
 import type { ComputationRun } from '../kernel/computation-lifecycle.js';
+import { compilerTargetForRules, type AppFrameworkContexts } from '../framework/app-framework.js';
 import type { FrameworkSupportCatalogs } from '../framework/framework-support-authority.js';
 import type { ProjectBootFrame } from '../boot/frames.js';
 import type {
@@ -133,6 +134,7 @@ export class AureliaAppWorldEmission {
     readonly resourceCallableBindings: StaticCallableExecutionBindings,
     /** Compiler worlds created for app roots with modeled containers. */
     readonly compilerWorlds: readonly TemplateCompilerWorldEmission[],
+    readonly framework?: AppFrameworkContexts,
   ) {}
 }
 
@@ -152,6 +154,7 @@ export class AureliaAppWorldComposer {
     readonly publication: ComputationRun,
     /** Stable framework catalogs borrowed by this app composition. */
     readonly support: FrameworkSupportCatalogs,
+    private readonly framework?: AppFrameworkContexts,
   ) {
     this.diWorldConstructor = new DiWorldConstructor(store, publication);
     this.configuredSyntaxMaterializer = new ConfiguredBuiltInSyntaxCatalogMaterializer(store, publication, support);
@@ -224,6 +227,7 @@ export class AureliaAppWorldComposer {
       frameworkServiceCustomizations,
       currentResourceCallableBindings,
       compilerWorlds,
+      this.framework,
     );
   }
 
@@ -277,6 +281,7 @@ export class AureliaAppWorldComposer {
     return new AppRootCompilerWorldFrame(
       this.publication,
       this.support.compilerTarget,
+      this.framework,
       this.compilerWorldMaterializer,
       this.resourceVisibilityComposer,
       configuration,
@@ -339,6 +344,7 @@ class AppRootCompilerWorldFrame {
   constructor(
     publication: ComputationRun,
     private readonly compilerTarget: FrameworkSupportCatalogs['compilerTarget'],
+    private readonly framework: AppFrameworkContexts | undefined,
     private readonly compilerWorldMaterializer: TemplateCompilerWorldMaterializer,
     private readonly resourceVisibilityComposer: AppWorldResourceVisibilityComposer,
     private readonly configuration: ConfigurationKernelEmission,
@@ -436,6 +442,7 @@ class AppRootCompilerWorldFrame {
       ],
       () => evaluationAuthority.requireCurrent(),
     );
+    const rules = this.framework?.roots.get(appRoot);
     const request = new TemplateCompilerWorldConstructionRequest(
       hookWorldLocalKey,
       TemplateCompilerWorldKind.AppRoot,
@@ -457,7 +464,8 @@ class AppRootCompilerWorldFrame {
       resourceResolution.blockedLookups,
       compilerHooks,
       undefined,
-      this.compilerTarget,
+      compilerTargetForRules(rules, this.compilerTarget),
+      rules,
     );
     return this.compilerWorldMaterializer.construct(request);
   }

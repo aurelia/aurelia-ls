@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { targetsNativeTextContent } from '../src/template/template-compiler-text-instruction-staging.js';
 import { frameworkRules, selectFramework } from '../src/framework/release-rules.js';
 import {
   frameworkRuleEnabled, SEMANTIC_FRAMEWORK_TARGETS, selectRouterTarget,
@@ -54,5 +55,12 @@ test('a simulated partial release can change exactly one cell without inheriting
   expect(before.every(row => row.state === 'unknown')).toBe(true);
   expect(after.filter(row => row.state !== 'unknown').map(row => row.id)).toEqual(['native-text']);
   expect(frameworkRuleEnabled(after, 'native-text', false)).toBe(true);
+  const world = { compilerTarget: 'rc2', frameworkRules: after } as const;
+  const title = { tagName: 'title', namespace: 'html' } as const;
+  expect(targetsNativeTextContent({ ...world, frameworkRules: before }, title, false)).toBe(false);
+  expect(targetsNativeTextContent(world, title, false)).toBe(true);
+  expect(targetsNativeTextContent(world, title, true)).toBe(false);
+  expect(targetsNativeTextContent(world, { ...title, namespace: 'svg' }, false)).toBe(false);
+  expect(targetsNativeTextContent(world, { ...title, tagName: 'p' }, false)).toBe(false);
   expect(frameworkRules('installed', packages)).toEqual(before);
 });

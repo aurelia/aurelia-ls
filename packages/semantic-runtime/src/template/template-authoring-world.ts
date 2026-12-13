@@ -38,6 +38,8 @@ import {
   visibleResourceLookupKeys,
 } from './resource-scope-builder.js';
 import { RuntimeRendererCatalogs } from './runtime-renderer-catalog-materializer.js';
+import { compilerTargetForRules } from '../framework/app-framework.js';
+import type { SemanticFrameworkRule } from '../framework/versions.js';
 import type { FrameworkSupportCatalogs } from '../framework/framework-support-authority.js';
 import {
   type StaticCallableExecutionBindings,
@@ -59,6 +61,7 @@ export interface TemplateAuthoringCompilerWorldRequest {
   readonly typeSystem: TypeSystemProject | null;
   /** Candidate-local resource predicate closures available to authoring-only compilation. */
   readonly callableBindings: StaticCallableExecutionBindings;
+  readonly frameworkRules?: readonly SemanticFrameworkRule[];
 }
 
 /**
@@ -125,7 +128,8 @@ export class TemplateAuthoringCompilerWorldMaterializer {
       [],
       undefined,
       undefined,
-      this.support.compilerTarget,
+      compilerTargetForRules(request.frameworkRules, this.support.compilerTarget),
+      request.frameworkRules,
     ));
   }
 

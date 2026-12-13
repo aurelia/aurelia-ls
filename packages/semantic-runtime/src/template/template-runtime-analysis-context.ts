@@ -121,6 +121,7 @@ export class TemplateRuntimeAnalysisProjectContext {
       inheritedServices.compilerHooks.toCandidate(),
       inheritedServices.cssClassMapping.toCandidate(),
       inheritedServices.compilerTarget,
+      inheritedServices.frameworkRules,
     ), inheritedServices.rendering);
   }
 

@@ -1,3 +1,13 @@
+import { frameworkInputKey, selectAppFramework, type AppFrameworkContexts } from '../framework/app-framework.js';
+import { FrameworkPackageGraph } from '../framework/installed-packages.js';
+import { selectFramework } from '../framework/release-rules.js';
+import type { SemanticFrameworkProfile, SemanticFrameworkSelection } from '../framework/versions.js';
+import { collectConstructorObservations } from '../template/constructor-observations.js';
+import { collectNativeTextObservations } from '../template/native-text-observations.js';
+import { collectLetObservations } from '../template/let-observations.js';
+import { collectReactivityObservations } from '../observation/framework-reactivity.js';
+import { collectLinkedElseObservations } from '../template/linked-else-observations.js';
+import { collectOptionalAncestorObservations } from '../template/optional-ancestor-observations.js';
 import { performance } from 'node:perf_hooks';
 import type ts from 'typescript';
 import type {
@@ -312,6 +322,8 @@ export interface AureliaAppWorldProjectProfile {
 }
 
 export interface AureliaAppWorldProjectOptions {
+  /** Private comparison runtime only; ordinary editing uses the exact project configuration. */
+  readonly frameworkProfile?: SemanticFrameworkProfile;
   readonly analysisDepth?: SemanticAppAnalysisDepth | `${SemanticAppAnalysisDepth}`;
   readonly applicationEntrypointPolicy?:
     | SemanticApplicationEntrypointPolicy
@@ -390,6 +402,8 @@ export class AureliaAppWorldPreTemplateEmission {
     readonly serviceRoots: FrameworkServiceRootMaterializationResult,
     readonly serviceRootEnrichment: FrameworkServiceRootEnrichmentProjectResult,
     readonly templatePlan: TemplateCompilationProjectPlan,
+    readonly framework: SemanticFrameworkSelection,
+    readonly frameworkKey: string,
   ) {}
 }
 
@@ -432,6 +446,25 @@ export class AureliaAppWorldPostTemplateEmission {
  * recognition, DI spending, and compiler-world construction.
  */
 export class AureliaAppWorldProjectEmission {
+  /** Observations read only committed products. Normal editing and AOT need not enumerate sites. */
+  get framework(): SemanticFrameworkSelection {
+    const dir = this.project.workspaceRootDir;
+    return {
+      ...this.preTemplate.framework,
+      observations: [
+        ...this.resources.frameworkObservations,
+        ...this.templates.resources.flatMap(resource => [
+          ...collectConstructorObservations(this.store, resource, dir),
+          ...collectNativeTextObservations(this.store, resource, dir),
+          ...collectLetObservations(this.store, resource, dir),
+          ...collectReactivityObservations(this.store, resource, dir),
+          ...collectLinkedElseObservations(this.store, resource, dir),
+          ...collectOptionalAncestorObservations(this.store, resource, dir),
+        ]),
+      ],
+    };
+  }
+
   get analysisDepth(): SemanticAppAnalysisDepth { return this.preTemplate.analysisDepth; }
   get templateAnalysisBreadth(): SemanticTemplateAnalysisBreadth {
     return this.preTemplate.templateAnalysisBreadth;
@@ -474,6 +507,7 @@ export class AureliaAppWorldProjectEmission {
     readonly postTemplate: AureliaAppWorldPostTemplateEmission,
     /** Aggregate timing profile for x-raying this orchestration pass during app-pressure runs. */
     readonly profile: AureliaAppWorldProjectProfile,
+    private readonly store: KernelStore,
   ) {}
 
   /** Bind run-local checker/template state to the app generation admitted after the outer transaction commits. */
@@ -484,6 +518,7 @@ export class AureliaAppWorldProjectEmission {
       this.preTemplate,
       this.postTemplate.forCommittedGeneration(authority),
       this.profile,
+      this.store,
     );
   }
 }
@@ -540,6 +575,7 @@ class AureliaAppWorldProjectConstructionFrame {
   private readonly nominatedEntry: NormalizedSemanticAppNominatedEntry | null;
   private readonly conventionTransformAdmissions: readonly NormalizedResourceConventionTransformAdmission[];
   private readonly phases: AureliaAppWorldProjectPhaseTiming[] = [];
+  private readonly frameworkProfile: SemanticFrameworkProfile;
 
   constructor(
     readonly store: KernelStore,
@@ -571,6 +607,9 @@ class AureliaAppWorldProjectConstructionFrame {
       options.telemetry,
       DEFAULT_SEMANTIC_RUNTIME_INQUIRY_PROFILE,
     );
+    this.frameworkProfile = support.buildCompilerTarget === 'post-rc2-preview' ? 'master-af62886741'
+      : support.buildCompilerTarget === 'rc2' ? '2.0.0-rc.2'
+      : options.frameworkProfile ?? project.projectConfiguration.frameworkProfile;
     this.nominatedEntry = options.nominatedEntry ?? null;
     this.conventionTransformAdmissions = options.conventionTransformAdmissions ?? [];
   }
@@ -609,7 +648,7 @@ class AureliaAppWorldProjectConstructionFrame {
     const frontDoor = templatePass.compileFrontDoors(
       preTemplate.templatePlan,
       this.project,
-      this.incumbent?.templates.frontDoor ?? null,
+      this.incumbent?.preTemplate.frameworkKey === preTemplate.frameworkKey ? this.incumbent.templates.frontDoor : null,
     );
     const carriedTemplateRuntime = this.prepareCarriedTemplateRuntime(templatePass, preTemplate, frontDoor);
     const templates = carriedTemplateRuntime != null
@@ -632,6 +671,7 @@ class AureliaAppWorldProjectConstructionFrame {
       preTemplate,
       postTemplate,
       this.profile(),
+      this.store,
     );
   }
 
@@ -651,16 +691,22 @@ class AureliaAppWorldProjectConstructionFrame {
     const classDependencies = new DiClassDependencyProjectView(evaluation, typeSystem);
     const runtimeEffects = this.materializeRuntimeEffects(typeSystem, sourceExpressionWorld, classDependencies);
     const proxyObservableEscapes = this.materializeProxyObservableEscapes(typeSystem);
-    const resources = this.recognizeResources(evaluation, typeSystem);
+    const packages = new FrameworkPackageGraph(typeSystem, evaluation, this.conventionToolingEvaluation.readBaseline());
+    const resources = this.recognizeResources(evaluation, typeSystem, this.support.buildCompilerTarget == null
+      ? selectFramework(this.frameworkProfile, packages.packages, this.project.projectConfiguration.frameworkProfile)
+      : undefined);
     const resourceIndex = this.indexResources(resources);
     this.materializeResourceDefinitionApiIssues(typeSystem, resources);
     this.materializeScopeApiIssues(typeSystem);
     const routeConfigContributions = this.recognizeRouteConfigs(evaluation, typeSystem, resourceIndex);
     const configuration = this.recognizeConfiguration(evaluation, typeSystem, resourceIndex);
-    const routes = this.convergeRouteConfigs(routeConfigContributions, resourceIndex, configuration);
     this.materializeConfigurationOptionShapeIssues(configuration);
-    const appWorld = this.composeAppWorld(configuration, resources, resourceIndex, typeSystem);
+    const framework = selectAppFramework(
+      this.publication, this.project, packages, this.frameworkProfile, configuration.readConfiguration(), evaluation,
+    );
+    const appWorld = this.composeAppWorld(configuration, resources, resourceIndex, typeSystem, framework);
     const routerOptions = this.materializeRouterOptions(configuration, appWorld);
+    const routes = this.convergeRouteConfigs(routeConfigContributions, resourceIndex, configuration, routerOptions);
     const routeContexts = this.materializeRouteContexts(routes, routerOptions, configuration);
     const routeRecognizer = this.materializeRouteRecognizer(routeContexts);
     const routeContextParameterReads = this.materializeRouteContextParameterReads(
@@ -728,6 +774,8 @@ class AureliaAppWorldProjectConstructionFrame {
       serviceRoots,
       serviceRootEnrichment,
       templatePlan,
+      framework.project,
+      frameworkInputKey(framework),
     );
   }
 
@@ -739,6 +787,7 @@ class AureliaAppWorldProjectConstructionFrame {
     const previous = this.incumbent;
     if (
       previous == null
+      || preTemplate.frameworkKey !== previous.preTemplate.frameworkKey
       || preTemplate.analysisDepth !== previous.analysisDepth
       || preTemplate.templateAnalysisBreadth !== previous.templateAnalysisBreadth
       || preTemplate.evaluationGeneration !== previous.preTemplate.evaluationGeneration
@@ -794,7 +843,8 @@ class AureliaAppWorldProjectConstructionFrame {
     preTemplate: AureliaAppWorldPreTemplateEmission,
     templates: TemplateCompilationProjectEmission,
   ): AureliaAppWorldPostTemplateEmission | null {
-    const previous = this.incumbent?.postTemplate ?? null;
+    const previous = this.incumbent?.preTemplate.frameworkKey === preTemplate.frameworkKey
+      ? this.incumbent.postTemplate : null;
     if (previous == null) {
       return null;
     }
@@ -1075,6 +1125,7 @@ class AureliaAppWorldProjectConstructionFrame {
   private recognizeResources(
     evaluation: StaticProjectEvaluationResult,
     typeSystem: TypeSystemProject,
+    framework: SemanticFrameworkSelection | undefined,
   ): ResourceRecognitionProjectResult {
     return this.measure('resource-recognition', () =>
       new ResourceRecognitionProjectPass().recognizeAndEmit(
@@ -1085,6 +1136,7 @@ class AureliaAppWorldProjectConstructionFrame {
         typeSystem,
         this.publication,
         this.conventionTransformAdmissions,
+        framework,
       )
     );
   }
@@ -1156,6 +1208,7 @@ class AureliaAppWorldProjectConstructionFrame {
     contributions: RouteConfigRecognitionProjectResult,
     resourceIndex: ResourceDefinitionIndex,
     configuration: ConfigurationRecognitionProjectResult,
+    routerOptions: RouterOptionsMaterializationProjectResult,
   ): RouteConfigConvergenceProjectResult {
     return this.measure('route-config-convergence', () =>
       new RouteConfigConvergenceProjectPass().convergeAndEmit(
@@ -1164,6 +1217,7 @@ class AureliaAppWorldProjectConstructionFrame {
         contributions,
         resourceIndex,
         configuration,
+        routerOptions,
       )
     );
   }
@@ -1179,6 +1233,8 @@ class AureliaAppWorldProjectConstructionFrame {
         configuration,
         appWorld.diWorld,
         this.typeSystem,
+        this.frameworkProfile,
+        appWorld.framework?.packagesByRoot,
       )
     );
   }
@@ -1426,9 +1482,10 @@ class AureliaAppWorldProjectConstructionFrame {
     resources: ResourceRecognitionProjectResult,
     resourceIndex: ResourceDefinitionIndex,
     typeSystem: TypeSystemProject,
+    framework: AppFrameworkContexts,
   ): AureliaAppWorldEmission {
     return this.measure('app-world-composition', () =>
-      new AureliaAppWorldComposer(this.store, this.publication, this.support)
+      new AureliaAppWorldComposer(this.store, this.publication, this.support, framework)
         .construct(
           configuration,
           resourceIndex,

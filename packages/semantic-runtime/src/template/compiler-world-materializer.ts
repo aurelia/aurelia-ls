@@ -1,3 +1,4 @@
+import type { SemanticFrameworkRule } from '../framework/versions.js';
 import type { TemplateCompilerTarget } from '../compiler-target.js';
 import {
   AttributeParserMachine,
@@ -163,6 +164,7 @@ export class TemplateCompilerWorldConstructionRequest {
     /** Component-local `ICssClassMapping` candidate shared by generated hooks and runtime class consumers. */
     readonly cssClassMapping: CssClassMappingAuthorityCandidate = CssClassMappingAuthorityCandidate.exactNone,
     readonly compilerTarget: TemplateCompilerTarget = 'rc2',
+    readonly frameworkRules?: readonly SemanticFrameworkRule[],
   ) {}
 }
 
@@ -208,6 +210,7 @@ export class TemplateCompilerWorldEmission {
     readonly syntaxResources: readonly TemplateVisibleResource[],
     readonly records: readonly KernelStoreRecord[],
     readonly compilerTarget: TemplateCompilerTarget = 'rc2',
+    readonly frameworkRules?: readonly SemanticFrameworkRule[],
   ) {}
 
   /** Preserve immutable compiler products while attaching the current generation's live DI container frame. */
@@ -239,6 +242,7 @@ export class TemplateCompilerWorldEmission {
           this.syntaxResources,
           this.records,
           this.compilerTarget,
+          this.frameworkRules,
         );
   }
 }
@@ -399,6 +403,7 @@ class CompilerWorldProducts {
       this.syntaxResources,
       [...records, ...this.issueRecords],
       input.compilerTarget,
+      input.frameworkRules,
     );
   }
 }
@@ -538,6 +543,7 @@ export class TemplateCompilerWorldMaterializer {
       compilerHooks,
       cssClassMapping,
       parent.compilerTarget,
+      parent.frameworkRules,
     );
   }
 
@@ -1144,6 +1150,7 @@ export class TemplateCompilerWorldMaterializer {
       input.container.toReference(),
       source.addressHandle,
       [],
+      input.frameworkRules,
     );
   }
 

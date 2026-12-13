@@ -1,4 +1,5 @@
-import type { TemplateCompilerTarget } from '../compiler-target.js';
+import { frameworkRuleEnabled } from '../framework/versions.js';
+import type { TemplateCompilerWorldEmission } from './compiler-world-materializer.js';
 import type { InterpolationSuccess } from '../expression/parse-result-algebra.js';
 import { ExpressionParseResultKind, type ExpressionParseResult } from '../expression/parse-result-algebra.js';
 import type { SourceSpan } from '../expression/source-span.js';
@@ -18,11 +19,13 @@ const textInstructionStagingAuthority = {};
 
 /** Match the compiler's DOM nodeName test *after* resolving as-element. SVG title is not RCDATA. */
 export function targetsNativeTextContent(
-  target: TemplateCompilerTarget,
+  world: Pick<TemplateCompilerWorldEmission, 'frameworkRules' | 'compilerTarget'>,
   element: { readonly tagName: string; readonly namespace: HtmlRuntimeNamespace },
   isCustomElement: boolean,
 ): boolean {
-  if (target !== 'post-rc2-preview' || isCustomElement) return false;
+  if (isCustomElement || !frameworkRuleEnabled(world.frameworkRules, 'native-text', world.compilerTarget === 'post-rc2-preview')) {
+    return false;
+  }
   const name = runtimeNodeName(element.tagName, element.namespace);
   return name === 'TEXTAREA' || name === 'TITLE';
 }

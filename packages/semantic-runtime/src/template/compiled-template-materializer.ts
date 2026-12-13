@@ -855,8 +855,11 @@ class CompiledTemplateInstructionTraversal {
     });
   }
 
-  private nativeTextContentInstruction(node: HtmlElement, custom: boolean): InterpolationInstruction | null {
-    if (!targetsNativeTextContent(this.input.compilerReads.world.compilerTarget, node, custom)
+  private nativeTextContentInstruction(node: HtmlElement, custom: boolean): {
+    readonly source: HtmlText;
+    readonly instruction: InterpolationInstruction;
+  } | null {
+    if (!targetsNativeTextContent(this.input.compilerReads.world, node, custom)
       || node.children.length !== 1) return null;
     const text = this.nodeForReference(node.children[0]!);
     if (!(text instanceof HtmlText)) return null;
@@ -864,7 +867,7 @@ class CompiledTemplateInstructionTraversal {
     const parse = site == null ? null : this.indexes.parseBySite.get(site.productHandle);
     if (parse?.result.kind !== ExpressionParseResultKind.InterpolationSuccess) return null;
     const sources = this.textHoleSources(text, parse);
-    return this.assemblyState.createInstruction(
+    const instruction = this.assemblyState.createInstruction(
       `text-content:${node.productHandle}`,
       TemplateInstructionKind.Interpolation,
       node.identityHandle,
@@ -873,6 +876,7 @@ class CompiledTemplateInstructionTraversal {
         { productHandle, identityHandle }, node.toReference(), parse.productHandle, sources,
       ),
     );
+    return { source: text, instruction };
   }
 
   private visitTextNode(
@@ -1116,7 +1120,7 @@ class CompiledTemplateInstructionTraversal {
       ...parts.attributeInstructions,
       ...orderCompilerInstructionsForElement(node, owner, parts.plainInstructions),
     ];
-    if (textContent != null) directRow.push(textContent);
+    if (textContent != null) directRow.push(textContent.instruction);
     const directPlacement = effectiveContainerless
       ? new TemplateCompilerContainerlessReplacementPlacement(elementInstruction!)
       : new TemplateCompilerMarkerTargetPlacement();
@@ -1138,6 +1142,9 @@ class CompiledTemplateInstructionTraversal {
       }
       const innermostContext = controllerContexts.at(-1)!;
       this.assemblyState.recordCompilerReachableNode(node, innermostContext);
+      // The parent instruction consumes the authored text in this view. Keep it
+      // reachable for scope queries without allocating a second render target.
+      if (textContent != null) this.assemblyState.recordCompilerReachableNode(textContent.source, innermostContext);
       if (elementEffectSeamHandles.length > 0) {
         innermostContext.recordFrontier(
           `element-effects:${node.productHandle}`,
@@ -1213,6 +1220,7 @@ class CompiledTemplateInstructionTraversal {
 
     this.assemblyState.recordCompilerReachableNode(node, contextPlan);
 
+    if (textContent != null) this.assemblyState.recordCompilerReachableNode(textContent.source, contextPlan);
     if (elementInstruction != null) {
       this.addProjectionContexts(elementInstruction, compiledProjectionGroups, contextPlan);
     }
@@ -1984,6 +1992,7 @@ class CompiledTemplateInstructionTraversal {
         syntax.rawValue,
         syntax.target,
         syntax.command,
+        this.input.compilerReads.world.frameworkRules,
       );
       if (decision.decisionKind === TemplateCompilerLetAttributeKind.ToBindingContext) {
         continue;

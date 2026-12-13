@@ -1258,7 +1258,7 @@ class TemplateCompilerRootSiteCursor {
     }
 
     const hydrateElementDraft = hydrateElementEnvelope.draft;
-    if (targetsNativeTextContent(this.compilerReads.world.compilerTarget, element, elementDefinition != null)) {
+    if (targetsNativeTextContent(this.compilerReads.world, element, elementDefinition != null)) {
       const children = element.readChildren();
       if (children.length === 1 && children[0] instanceof TemplateCompilerTextOccurrence) {
         this.nativeTextTargets.set(children[0], authoredElement?.toReference()

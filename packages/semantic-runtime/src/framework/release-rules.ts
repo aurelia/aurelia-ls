@@ -13,7 +13,7 @@ const parser = '@aurelia/expression-parser';
 const html = '@aurelia/runtime-html';
 const runtime = '@aurelia/runtime';
 const conventions = ['@aurelia/vite-plugin', '@aurelia/plugin-conventions'];
-const router = ['@aurelia/router'];
+const router = ['@aurelia/router', '@aurelia/route-recognizer', html];
 
 // Evidence cells, not a version ordering. Do not assign a change to an untested later release.
 // One package can select a spelling; an instruction consumed by another package needs the pair.
@@ -25,6 +25,8 @@ const rules = {
   'conventions-export': [conventions, 'Require an exported class for in-file convention discovery (#2455).'],
   'linked-else': [[compiler, html], 'Continue a conditional chain through a linked else and if (#2453).'],
   'native-text': [[compiler, html], 'Bind interpolated native textarea and title content as text (#2563).'],
+  'repeat-array-adjacent-of': [[parser], 'Assign array repeat locals even without spaces around of.'],
+  'constructor-terminator': [[parser], 'Accept a bare constructor before the end of an argument list.'],
   'optional-ancestor': [[parser, runtime], 'Guard the optional ancestor at its authored depth (#2471).'],
   'array-result-reconnect': [[html], 'Reconnect unchanged arrays on content refresh (#2469).'],
   'router.convention-id': [router, 'Apply the revised convention route identity.'],
@@ -42,6 +44,8 @@ const legacy = {
   'repeat-object-reactivity': false,
   'linked-else': false,
   'native-text': false,
+  'repeat-array-adjacent-of': false,
+  'constructor-terminator': false,
   'optional-ancestor': false,
   'array-result-reconnect': false,
   'router.convention-id': false,
@@ -61,6 +65,8 @@ const master = {
   'conventions-export': true,
   'linked-else': true,
   'native-text': true,
+  'repeat-array-adjacent-of': true,
+  'constructor-terminator': true,
   'optional-ancestor': true,
   'array-result-reconnect': true,
   'router.lazy-factory': true,
@@ -72,6 +78,10 @@ const releases: Readonly<Record<SemanticFrameworkTarget, Release>> = {
   'master-af62886741': master,
   'redesign-2595': { 'router.convention-id': true, 'router.lazy-factory': true, 'router.link': true },
 };
+
+export function frameworkTargetRule(target: SemanticFrameworkTarget, id: RuleId): boolean | undefined {
+  return releases[target][id];
+}
 
 /** Pure selection seam for testing a prospective *partial* rollover without adding a fake public release. */
 export function frameworkRules(
@@ -97,15 +107,19 @@ export function frameworkRules(
       const version = matched[0]?.version;
       const complete = owners.every(name => matched.some(row => row.name === name))
         && matched.every(row => row.status === 'resolved' || row.status === 'unsupported');
-      if (complete && versions.size === 1 && version != null) {
+      const routerSkew = owners === router && matched.some(row => row.name === html
+        && packages.some(app => app.role === 'compiler' && app.kind !== 'type' && app.name === html
+          && app.manifest !== row.manifest));
+      if (complete && !routerSkew && versions.size === 1 && version != null) {
         enabled = published.get(version)?.[id];
       }
-      basis = !complete ? 'missing or unresolved package evidence'
+      basis = routerSkew ? 'router and app resolve different runtime-html instances; verify startup before reviewing links'
+        : !complete ? 'missing or unresolved package evidence'
         : versions.size !== 1 ? 'mixed installed versions'
         : enabled == null ? 'unverified installed version' : 'installed ' + version;
     }
     const state = enabled == null ? 'unknown' : enabled ? 'enabled' : 'disabled';
-    return Object.freeze({ id, state, explanation: description + ' ' + owners.join(' + ') + ': ' + basis + '.' });
+    return Object.freeze({ id, state, basis: effective === 'installed' ? 'installed' : 'explicit', explanation: description + ' ' + owners.join(' + ') + ': ' + basis + '.' });
   });
 }
 

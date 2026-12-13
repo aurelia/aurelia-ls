@@ -979,6 +979,7 @@ function compiledPatternResultParts(
 function compilerWorldResultParts(world: TemplateCompilerWorldEmission): readonly string[] {
   return [
     world.compilerTarget,
+    ...(world.frameworkRules ?? []).map(rule => rule.id + ':' + rule.state),
     world.world.productHandle,
     world.world.identityHandle,
     world.world.worldKind,
@@ -999,6 +1000,7 @@ function compilerWorldResultParts(world: TemplateCompilerWorldEmission): readonl
 
 function expressionParserResultParts(world: TemplateCompilerWorldEmission): readonly string[] {
   return [
+    ...(world.frameworkRules ?? []).map(rule => rule.id + ':' + rule.state),
     world.expressionParser.productHandle,
     world.expressionParser.identityHandle,
     ...containerReferenceResultParts(world.expressionParser.container),
