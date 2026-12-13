@@ -261,7 +261,7 @@ function resolveHostPath(root: string, relativePath: string): string {
     : hostPathApi(root).resolve(root, relativePath);
 }
 
-function isHostPathAtOrUnder(candidate: string, parent: string): boolean {
+export function isHostPathAtOrUnder(candidate: string, parent: string): boolean {
   if (!sameHostPathDomain(candidate, parent)) return false;
   const pathApi = hostPathApi(parent);
   const relative = pathApi.relative(comparableHostPath(parent), comparableHostPath(candidate));

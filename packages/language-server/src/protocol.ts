@@ -18,6 +18,8 @@ import type {
   SemanticAppQuery,
   SemanticFrameworkCapabilityExplanation,
   SemanticFrameworkCapabilityExplanationContender,
+  SemanticFrameworkReport,
+  SemanticFrameworkProfile,
   SemanticRuntimeContinuationRow,
   SemanticProjectFindingEffectivePolicy,
   SemanticProjectAnalysisCount,
@@ -46,6 +48,7 @@ export const AureliaProtocolRequest = {
   NativeHtmlScriptLibrary: "aurelia/getNativeHtmlScriptLibrary",
   AnalysisLimitations: "aurelia/analysisLimitations",
   BuildProfile: "aurelia/buildProfile",
+  FrameworkReport: "aurelia/frameworkReport",
   FrameworkCapabilityExplanation: "aurelia/frameworkCapabilityExplanation",
   BindingUncertaintyExplanation: "aurelia/bindingUncertaintyExplanation",
   AttributeInterpretationExplanation: "aurelia/attributeInterpretationExplanation",
@@ -498,6 +501,50 @@ export type BuildProfileResponse =
       readonly evidenceKey: string;
       readonly profiles: readonly BuildProfileReview[];
     };
+
+/** A proposal applies only to this request. The active profile always comes from the source's project. */
+export interface FrameworkReportParams {
+  readonly uri: string;
+  readonly documentVersion: number;
+  readonly compareTo?: SemanticFrameworkProfile | null;
+}
+
+type FrameworkSelection = SemanticFrameworkReport["active"];
+type ReviewSite<T> = Omit<T, "filePath" | "start" | "end"> & {
+  readonly source: ReviewLocation | null;
+  readonly excerpt: string | null;
+};
+export type FrameworkObservation = ReviewSite<FrameworkSelection["observations"][number]>;
+export type FrameworkChange = ReviewSite<SemanticFrameworkReport["changes"][number]>;
+export type FrameworkInterpretation = Pick<FrameworkSelection, "profile" | "label" | "revision" | "rules" | "summary"> & {
+  readonly observations: readonly FrameworkObservation[];
+};
+export interface FrameworkReview {
+  readonly status: "review";
+  readonly projectKey: string;
+  readonly projectRootUri: string;
+  readonly documentVersion: number;
+  /** Active evidence shown before choosing a proposal, and the complete reviewed result respectively. */
+  readonly activeKey: string;
+  readonly evidenceKey: string;
+  readonly targets: readonly { readonly profile: SemanticFrameworkProfile; readonly label: string }[];
+  readonly configuration: {
+    readonly source: ReviewLocation | null;
+    readonly applicationState: string;
+    readonly diagnosticCount: number;
+  } | null;
+  readonly active: FrameworkInterpretation & {
+    /** Installed facts are per importer; manifests need not be inside this workspace and are not destinations. */
+    readonly packages: FrameworkSelection["packages"];
+  };
+  readonly proposed: FrameworkInterpretation | null;
+  readonly changes: readonly FrameworkChange[];
+  readonly unchanged: readonly FrameworkObservation[];
+  readonly summary: string;
+}
+export type FrameworkReportResponse =
+  | { readonly status: "unowned" | "ambiguous" | "stale" | "unavailable" }
+  | FrameworkReview;
 
 /** A newer semantic-runtime generation has settled and should replace cached client views. */
 export type AnalysisChangedPayload =

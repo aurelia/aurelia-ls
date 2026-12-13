@@ -39,6 +39,7 @@ import type {
   BindingUncertaintyExplanationRefusalKind,
   BindingUncertaintyExplanationResponse,
   BuildProfileParams,
+  FrameworkReportParams,
   DocumentUriParams,
   FrameworkCapabilityExplanationParams,
   FrameworkCapabilityExplanationAnswerTransport,
@@ -66,6 +67,7 @@ import type {
 } from "../protocol.js";
 import { createLanguageServerSupportSnapshot } from "../support-snapshot.js";
 import { handleBuildProfile } from "./build-profile.js";
+import { handleFrameworkReport } from "./framework-report.js";
 import {
   AppProjectSelection,
   AureliaProtocolRequest,
@@ -1201,6 +1203,9 @@ export function registerCustomHandlers(ctx: ServerContext): void {
   ctx.connection.onRequest(AureliaProtocolRequest.BuildProfile, (params: BuildProfileParams, token: CancellationToken) =>
     request(ctx, "buildProfile", token, params?.uri,
       (guard) => handleBuildProfile(ctx, params, guard)));
+  ctx.connection.onRequest(AureliaProtocolRequest.FrameworkReport, (params: FrameworkReportParams, token: CancellationToken) =>
+    request(ctx, "frameworkReport", token, params?.uri,
+      (guard) => handleFrameworkReport(ctx, params, guard)));
   ctx.connection.onRequest(AureliaProtocolRequest.SourceOwnership, (params: SourceOwnershipParams, token: CancellationToken) =>
     request(ctx, "sourceOwnership", token, params?.uri,
       (guard) => handleSourceOwnership(ctx, params, guard)));

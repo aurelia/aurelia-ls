@@ -1,0 +1,190 @@
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { expect, test } from "vitest";
+import { ErrorCodes, HoverRequest, type Diagnostic } from "vscode-languageserver/node";
+import {
+  AureliaProtocolRequest, aureliaWorkspaceEditContentRevision, type FrameworkReportParams,
+  type FrameworkReportResponse,
+} from "../../src/protocol.js";
+import {
+  changeDocument, createFixture, decodeHover, fileUri, initialize, normalizedUriPath, openDocument,
+  positionAt, startServer, waitForDiagnostics, waitForExit,
+} from "./helpers/lsp-harness.js";
+
+const rc1 = "2.0.0-rc.1";
+const rc2 = "2.0.0-rc.2";
+const preview = "master-af62886741";
+const config = '{"version":2}';
+const development = JSON.stringify({ version: 2, frameworkProfile: preview });
+const html = [
+  '<!-- 🌿 --><let order_id.bind="message" plain-name.bind="message"></let>',
+  '<p>${order_id} / ${orderId} / ${plainName}</p>',
+  '<p if.bind="first">1</p><p else if.bind="second">2</p><p else>3</p>',
+].join("\r\n");
+const main = `import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
+import template from './app.html';
+@customElement({name:'app-root', template})
+export class App { message = 'hello'; first = false; second = false; }
+new Aurelia().register(StandardConfiguration).app({ host: document.body, component: App }).start();`;
+const compiler = "@aurelia/template-compiler";
+const runtime = "@aurelia/runtime-html";
+const nested = `node_modules/${runtime}/node_modules/${compiler}`;
+function manifest(name: string, version: string) {
+  return JSON.stringify({
+    name, version, type: "module", exports: { ".": { types: "./index.d.ts", default: "./index.js" } },
+    dependencies: name === runtime ? { [compiler]: ">=2.0.0-rc.0" } : {},
+  });
+}
+
+// Simulated package metadata isolates one compiler edge. Neither the app nor any dependency can be executed.
+function fixture(name: string, version: string) {
+  return Object.entries({
+    "src/app.html": "\uFEFF" + html,
+    "src/app.ts": main,
+    "src/typings.d.ts": "declare module '*.html' { const value:string; export default value; }",
+    "aurelia.project.json": config,
+    "package.json": JSON.stringify({ name, private: true, type: "module", dependencies: { [runtime]: version } }),
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: { target: "ES2022", module: "ESNext", moduleResolution: "Bundler", types: [], strict: true, skipLibCheck: true },
+      include: ["src"],
+    }),
+    [`node_modules/${runtime}/package.json`]: manifest(runtime, version),
+    [`node_modules/${runtime}/index.d.ts`]: [
+      "export declare class Aurelia { register(...args: unknown[]): this; app(input: unknown): this; start(): void; }",
+      "export declare const StandardConfiguration: unknown;",
+      "export declare function customElement(options: unknown): (value: any, context?: any) => void;",
+    ].join("\n"),
+    [`node_modules/${runtime}/index.js`]: "throw Error('do not run the app');",
+    [`${nested}/package.json`]: manifest(compiler, version),
+    [`${nested}/index.d.ts`]: "export {};",
+    [`${nested}/index.js`]: "throw Error('do not run the compiler');",
+  }).map(([file, value]) => [`${name}/${file}`, value]);
+}
+
+test("framework review follows the exact project, captured buffers and nested compiler without changing live answers", async () => {
+  const root = createFixture(Object.fromEntries([...fixture("old", rc1), ...fixture("new", rc2)]));
+  const { connection, child, dispose, getStderr } = startServer(root);
+  const old = fileUri(root, "old/src/app.ts");
+  const script = fileUri(root, "new/src/app.ts");
+  const template = fileUri(root, "new/src/app.html");
+  const settings = fileUri(root, "new/aurelia.project.json");
+  const installed = path.join(root, "new", nested, "package.json");
+  const request = (uri: string, compareTo?: string, documentVersion = 1) =>
+    connection.sendRequest<FrameworkReportResponse>(AureliaProtocolRequest.FrameworkReport, { uri, documentVersion, compareTo });
+  const review = async (uri: string, compareTo?: FrameworkReportParams["compareTo"], version = 1) => {
+    const response = await request(uri, compareTo ?? undefined, version);
+    if (response.status !== "review") throw new Error(`Framework review failed: ${JSON.stringify(response)}`);
+    return response;
+  };
+  const close = (uri: string) => connection.sendNotification("textDocument/didClose", { textDocument: { uri } });
+  const diagnostics = async () => (await waitForDiagnostics(connection, child, getStderr, template, 30_000) as Diagnostic[])
+    .map(({ code, range, message }) => ({ code, range, message }));
+  const hover = async () => decodeHover(await connection.sendRequest(HoverRequest.type, {
+    textDocument: { uri: template }, position: positionAt(html, html.indexOf("order_id}") + 2),
+  }));
+  try {
+    await initialize(connection, child, getStderr, root, {
+      projectRootHintUris: ["old", "new"].map(name => fileUri(root, name)),
+    });
+    openDocument(connection, old, "typescript", main);
+    openDocument(connection, script, "typescript", main);
+    expect(await request(script, undefined, 0)).toEqual({ status: "stale" });
+    expect(await request(script + "#alternate")).toEqual({ status: "unowned" });
+    expect(await request("untitled:app.html")).toEqual({ status: "unowned" });
+    expect(await request(fileUri(path.dirname(root), "other.ts"))).toEqual({ status: "unowned" });
+    await expect(request(script, "master")).rejects.toMatchObject({ code: ErrorCodes.InvalidParams });
+
+    const first = await review(old, rc2);
+    expect(first.projectKey).toBe("old");
+    expect(first.active.profile).toBe("installed");
+    expect(first.active.packages).toContainEqual(expect.objectContaining({ name: compiler, version: rc1 }));
+    expect(first.changes).toContainEqual(expect.objectContaining({
+      rule: "let-underscores", before: expect.stringContaining("orderId"), after: expect.stringContaining("order_id"),
+    }));
+    expect(first.unchanged).toContainEqual(expect.objectContaining({ excerpt: "plain-name", value: "plainName" }));
+    expect(first.targets.map(target => target.profile)).toEqual(expect.arrayContaining([
+      "installed", "2.0.0-rc.0", rc1, rc2, preview, "redesign-2595",
+    ]));
+
+    const other = await review(script);
+    expect(other.projectKey).toBe("new");
+    expect(other.active.packages).toContainEqual(expect.objectContaining({ name: compiler, version: rc2, manifest: installed }));
+    expect(other.proposed).toBeNull();
+    const site = other.active.observations.find(row => row.excerpt === "order_id")!;
+    expect(site).toMatchObject({
+      state: "known", value: "order_id",
+      source: { documentVersion: null, contentRevision: aureliaWorkspaceEditContentRevision(html),
+        range: { start: positionAt(html, html.indexOf("order_id")), end: positionAt(html, html.indexOf("order_id") + 8) } },
+    });
+    expect(normalizedUriPath(site.source!.uri)).toBe(normalizedUriPath(template));
+    openDocument(connection, template, "html", html);
+    const before = await diagnostics();
+    expect(before.some(row => row.range.start.line === 1 && row.range.start.character === html.split("\r\n")[1]!.indexOf("orderId"))).toBe(true);
+    const ordinary = await hover();
+    expect(ordinary).toContain("order_id");
+    const proposal = await review(template, preview);
+    expect(proposal.active.profile).toBe("installed");
+    expect(proposal.proposed).toMatchObject({ profile: preview, revision: expect.stringMatching(/^af62886741/) });
+    expect(proposal.changes.some(row => row.rule === "linked-else")).toBe(true);
+    expect((await review(template, preview)).evidenceKey).toBe(proposal.evidenceKey);
+    expect(await diagnostics()).toEqual(before);
+    expect(await hover()).toBe(ordinary);
+
+    openDocument(connection, settings, "jsonc", config);
+    changeDocument(connection, settings, development, 2);
+    const back = await review(settings, "installed", 2);
+    expect(back.active).toMatchObject({ profile: preview, revision: proposal.proposed?.revision });
+    expect(back.proposed?.profile).toBe("installed");
+    expect(back.configuration?.source?.documentVersion).toBe(2);
+    expect(back.changes.find(row => row.rule === "linked-else")?.before)
+      .toBe(proposal.changes.find(row => row.rule === "linked-else")?.after);
+    expect((await review(script)).active.profile).toBe(preview);
+    expect((await review(old)).active.profile).toBe("installed");
+    expect(await diagnostics()).not.toEqual(before);
+    changeDocument(connection, settings, '{"version":2,"frameworkProfile":"master"}', 3);
+    const invalid = await review(script);
+    expect(invalid.configuration?.diagnosticCount).toBeGreaterThan(0);
+    expect(invalid.active.profile).toBe("installed");
+    changeDocument(connection, settings, development, 4);
+    await close(settings);
+    expect(readFileSync(path.join(root, "new/aurelia.project.json"), "utf8")).toBe(config);
+    expect((await review(template)).active.profile).toBe("installed");
+    expect(await diagnostics()).toEqual(before);
+
+    const edited = html.replace("order_id.bind", "other_key.bind");
+    changeDocument(connection, template, edited, 2);
+    const dirty = await review(script, rc1);
+    expect(dirty.changes).toContainEqual(expect.objectContaining({
+      excerpt: "other_key", source: expect.objectContaining({ documentVersion: 2 }),
+    }));
+    expect(dirty.changes.every(row => row.excerpt !== "order_id")).toBe(true);
+    await close(template);
+    expect((await review(script)).active.observations).toContainEqual(site);
+    // No watched-file notification and no authored edit. Re-read the exact nested edge, then reverse.
+    writeFileSync(installed, manifest(compiler, rc1));
+    const replacement = await review(script);
+    expect(replacement.evidenceKey).not.toBe(other.evidenceKey);
+    expect(replacement.active.observations).toContainEqual(expect.objectContaining({ excerpt: "order_id", value: "orderId" }));
+    writeFileSync(installed, manifest(compiler, "9.0.0"));
+    const unknown = await review(script, rc2);
+    expect(unknown.active.observations).toContainEqual(expect.objectContaining({ excerpt: "order_id", state: "unknown" }));
+    expect(unknown.changes.every(row => row.rule !== "let-underscores")).toBe(true);
+    writeFileSync(installed, manifest(compiler, rc2));
+    expect((await review(script)).active).toEqual(other.active);
+
+    // A clean open/close of a BOM file must hand authority back to disk as well.
+    openDocument(connection, template, "html", html);
+    expect((await review(template)).active.observations).toContainEqual(expect.objectContaining({ excerpt: "order_id" }));
+    await close(template);
+    writeFileSync(path.join(root, "new/src/app.html"), "\uFEFF" + edited);
+    const saved = await review(script, rc1);
+    expect(saved.changes).toContainEqual(expect.objectContaining({
+      excerpt: "other_key", source: expect.objectContaining({ documentVersion: null }),
+    }));
+  } finally {
+    dispose();
+    child.kill("SIGKILL");
+    await waitForExit(child);
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 120_000);
