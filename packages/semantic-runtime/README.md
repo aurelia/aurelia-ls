@@ -7,6 +7,9 @@ diagnostics, explanations, and query currentness. Internal app-builder and
 fixture tooling also live here; the snapshot/query CLI and recipe-authoring APIs
 are retired.
 
+For installed versions, project profiles and comparison rules, see the
+[framework evidence and compatibility matrix](FRAMEWORK-VERSIONS.md).
+
 Build the package with:
 
 ```powershell
