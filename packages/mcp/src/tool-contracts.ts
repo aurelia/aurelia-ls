@@ -177,7 +177,7 @@ export interface AureliaMcpAppDiagnosticsInput extends AureliaMcpOpenAppInput, A
   readonly diagnosticProjection?: SemanticAppQuery['diagnosticProjection'];
 }
 
-export interface AureliaMcpDiagnosticOverviewInput extends AureliaMcpAppDiagnosticsInput {}
+export type AureliaMcpDiagnosticOverviewInput = AureliaMcpAppDiagnosticsInput;
 
 export interface AureliaMcpOpenSeamOverviewInput extends AureliaMcpOpenAppInput, AureliaMcpPageInput {
   readonly sourceFile?: SemanticRuntimeSourceFileInput | null;

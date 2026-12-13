@@ -51,7 +51,7 @@ export function pageFrameworkReport(
   const report = answer.value;
   const { active, proposed, projectKey, projectRoot, changes, unchanged } = report;
   const identity = { view: 'framework', projectKey, projectRoot } as const;
-  if (answer.result !== 'answered') return { ...answer, value: identity };
+  if (answer.result !== SemanticRuntimeAnswerResult.Answered) return { ...answer, value: identity };
   if (answer.analysisBasis == null) throw new Error('Framework review is missing its source revision.');
   const observations = [
     ...group('activeObservation', active.observations),
