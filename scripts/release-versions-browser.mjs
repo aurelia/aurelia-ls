@@ -1,0 +1,245 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { cpSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { chromium } from 'playwright';
+
+const controls = fileURLToPath(new URL('../fixtures/release-versions/controls/', import.meta.url));
+const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+const origin = 'https://version-review.test';
+
+function sourceDigest(root, isControl) {
+  const files = ['index.html', ...readdirSync(path.join(root, 'src')).map(file => 'src/' + file)];
+  if (!isControl) files.push('tsconfig.json', 'vite.config.ts');
+  return digest(JSON.stringify(files.sort().map(file => [file, digest(readFileSync(path.join(root, file)))])));
+}
+
+async function bundle(app, mode) {
+  const { root, workspace } = app;
+  const local = createRequire(path.join(root, 'package.json'));
+  const { build } = await import(pathToFileURL(local.resolve('vite')));
+  const prior = process.cwd();
+  const scratch = mode && mkdtempSync(path.join(root, 'native-'));
+  try {
+    process.chdir(scratch || root);
+    const config = {};
+    if (scratch) {
+      cpSync(controls, scratch, { recursive: true });
+      const { default: aurelia } = await import(pathToFileURL(path.join(workspace, app.direct['@aurelia/vite-plugin'], 'dist/esm/index.mjs')));
+      config.configFile = false;
+      config.plugins = [aurelia(mode === 'excluded' ? { exclude: '**/src/*.ts' } :
+        mode === 'disabled' ? { enableConventions: false } : {})];
+    }
+    const sourceSha256 = sourceDigest(process.cwd(), !!scratch);
+    const { output } = await build({ ...config, mode: 'production', logLevel: 'error', build: { write: false, target: 'es2022' } });
+    assert.equal(sourceDigest(process.cwd(), !!scratch), sourceSha256);
+    const chunks = output.filter(file => file.type === 'chunk');
+    const modules = chunks.flatMap(chunk => Object.keys(chunk.modules)).filter(id =>
+      /\/node_modules\/(?:@aurelia\/[^/]+|aurelia)\/dist\//.test(id));
+    const closure = modules.map(id => {
+      const file = realpathSync(id);
+      const relative = path.relative(workspace, file).split(path.sep).join('/');
+      const record = app.packages[relative.split('/dist/')[0]];
+      assert.ok(record, 'Unexpected package: ' + id);
+      assert.equal(digest(readFileSync(file)), record.esmSha256, id);
+      return relative;
+    });
+    for (const name of ['runtime-html', 'template-compiler', 'expression-parser', 'router']) {
+      assert.ok(closure.includes(app.direct['@aurelia/' + name] + '/dist/esm/index.mjs'), name);
+    }
+    const entry = chunks.find(chunk => chunk.isEntry);
+    return { output, proof: { sourceSha256, closure, entrySha256: digest(entry.code) } };
+  } finally {
+    process.chdir(prior);
+    if (scratch) rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+async function visit(browser, output, read, expectedFailure = false) {
+  const page = await browser.newPage({ serviceWorkers: 'block' });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    await page.route('**/*', route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const html = request.resourceType() === 'document';
+      const file = output.find(f => f.fileName === (html ? 'index.html' : url.pathname.slice(1)));
+      if (url.origin !== origin || !file) return route.abort();
+      return route.fulfill({ contentType: html ? 'text/html' : 'text/javascript', body: file.source ?? file.code });
+    });
+    const failure = expectedFailure && page.waitForEvent('pageerror');
+    await page.goto(origin);
+    if (failure) {
+      const error = await failure;
+      assert.equal(error.message, 'AUR0016:InterfaceSymbol<INode>');
+      assert.deepEqual(errors, [error.message]);
+      assert.equal(await page.locator('review-app').innerHTML(), '');
+      return { startupError: error.message };
+    }
+    const result = await read(page);
+    assert.deepEqual(errors, []);
+    return result;
+  } finally {
+    await page.close();
+  }
+}
+
+async function native(browser, app, mode) {
+  const { output, proof } = await bundle(app, mode);
+  const results = { proof };
+  const names = ['conventions'];
+  if (mode === 'active') names.push('route', 'lazy', 'parser', 'bareNew', 'explicitNew', 'compose', 'invalid', 'reserved', 'compact',
+    'simple', 'linked', 'ancestor', 'present', 'text', 'array');
+  for (const name of names) {
+    results[name] = await visit(browser, output, page => page.evaluate(test => window.probe(test), name));
+  }
+  return results;
+}
+
+function verifyNative(label, { active, disabled, excluded }) {
+  const legacy = label === 'rc0' || label === 'rc1';
+  // The actual proposal archive is based on master. This does not imply a
+  // router-only LS comparison should also switch unrelated compiler behavior.
+  const post = label === 'master' || label === 'redesign';
+  const steps = (...values) => ({ steps: values, calls: 0 });
+  const inert = { names: ['static-card'], text: ['Peer'], title: 'Controls' };
+  assert.deepEqual(disabled.conventions, inert);
+  assert.deepEqual(excluded.conventions, inert);
+  assert.deepEqual(active.conventions, {
+    names: legacy ? ['plain-card', 'static-card'] : ['plain-card', 'static-card', 'instance-card', 'string-card'],
+    text: legacy ? ['Plain', 'Static', 'Peer'] : ['Plain', 'Static', 'Instance', 'String', 'Peer'],
+    title: post ? 'Controls' : 'Stamped',
+  });
+  assert.equal(active.route, legacy ? null : 'plain-child');
+  assert.deepEqual(active.lazy.steps, [['home', post ? 0 : 1], ['admin', 1]]);
+  assert.deepEqual(active.compose, ['ok', label === 'rc0' ? 'async' : null, 'yes']);
+  assert.deepEqual(active.invalid, label === 'rc0' ? ['ok', 'invalid', null] : { startError: 'AUR0809:invalid' });
+  assert.deepEqual(active.reserved, legacy ? steps('0') : { startError: 'AUR0177:{ name: $index } of rows' });
+  assert.deepEqual(active.compact, steps(post ? 'a:1a:1' : 'outer:fallbacka:1'));
+  assert.deepEqual(active.simple, steps('first', 'last', 'last', 'first'));
+  assert.deepEqual(active.linked, post ? steps('first', 'middle', 'last', 'first') : { startError: 'AUR0810:' });
+  assert.deepEqual(active.bareNew, post ? steps('root:item') : { startError: 'AUR0167:${format(new Item)}' });
+  assert.deepEqual(active.explicitNew, steps('root:item'));
+  assert.deepEqual(active.parser, post ? [[2, 1], [2, 2]] : [[2, null], [2, null]]);
+  assert.deepEqual(active.ancestor, post ? steps('none|none') : { startError: 'AUR0199:label' });
+  assert.deepEqual(active.present, steps('root:inner'));
+  assert.deepEqual(active.text.steps, [['A & start', 'T start', 'start'], ['A & edit!', 'T edit', 'edit']]);
+  const ordinary = [30, null, null];
+  const content = [11, 'textContent', true];
+  assert.deepEqual(active.text.ops, post ? [content, content, ordinary] : Array(4).fill(ordinary));
+  assert.deepEqual(active.array, steps(['a', 'a'], ['a,b', 'a,b'], ['a,b', 'a,b'], [post ? 'a,b,c' : 'a,b', 'a,b,c']));
+}
+
+async function routed(browser, app, label, edit) {
+  const legacy = label === 'rc0' || label === 'rc1';
+  const redesign = label === 'redesign';
+  const { output, proof } = await bundle(app);
+  const rendered = await visit(browser, output, async page => {
+    await page.locator('home-route').waitFor();
+    const snapshot = () => page.evaluate(() => [
+      document.querySelector('#names').textContent,
+      document.querySelector('#row').textContent,
+      document.querySelector('#owner').textContent,
+      document.querySelector('#edit').value,
+    ]);
+    const panel = [await page.locator('#panel').textContent(), await page.title()];
+    const stamp = edit === 'export' || !(label === 'master' || redesign);
+    assert.deepEqual(panel, ['Review', stamp ? 'Stamped' : 'Release review']);
+    const states = [await snapshot()];
+    await page.locator('#edit').fill('typed');
+    await page.locator('#edit').blur();
+    states.push(await snapshot());
+    await page.locator('#change').click();
+    states.push(await snapshot());
+    const names = value => edit === 'typo' ? '||' + value : legacy ? '|' + value + '|' + value : value + '||' + value;
+    assert.deepEqual(states, [
+      [names('start'), legacy ? 'outer' : 'inner', 'outer|inner', legacy ? 'outer' : 'inner'],
+      [names('start'), legacy ? 'typed' : 'inner', legacy ? 'typed|inner' : 'outer|inner', 'typed'],
+      [names('edited'), legacy ? 'typed' : 'updated', legacy ? 'typed|updated' : 'outer|updated', legacy ? 'typed' : 'updated'],
+    ]);
+    const links = {};
+    for (const name of ['Bare', 'Explicit', 'Path']) {
+      if (name !== 'Bare') await page.goto(origin);
+      const link = page.getByText(name, { exact: true });
+      const href = await link.getAttribute('href');
+      if (edit === 'rename' && redesign && name === 'Explicit') {
+        assert.equal(href, null);
+        links[name] = { href };
+        continue;
+      }
+      const pathLink = name === 'Path';
+      const address = pathLink || (redesign && name === 'Explicit') ? '/archive' : '/reports';
+      const report = !pathLink && (edit === 'rename' || (redesign && name === 'Bare'));
+      assert.equal(new URL(href, origin).href, origin + address);
+      await link.click();
+      await page.locator('au-viewport ' + (report ? 'report-route' : 'archive-route')).waitFor();
+      const click = [new URL(page.url()).pathname, await page.locator('au-viewport').textContent()];
+      assert.deepEqual(click, report ? ['/reports', 'Report'] : ['/archive', 'Archive']);
+      links[name] = { href: address, click };
+    }
+    return { panel, states, links };
+  }, label === 'skew');
+  return { proof, ...rendered };
+}
+
+async function revise(file, before, after, run) {
+  const source = readFileSync(file, 'utf8');
+  assert.equal(source.split(before).length, 2);
+  try {
+    writeFileSync(file, source.replace(before, after));
+    return await run();
+  } finally {
+    writeFileSync(file, source);
+  }
+}
+
+export async function verifyVersions(apps, receipt) {
+  const browser = await chromium.launch();
+  const results = { browser: browser.version(), runs: {} };
+  let routedSource, controlSource;
+  try {
+    for (const [label, app] of Object.entries(apps)) {
+      console.log('Chromium:', label);
+      const row = results.runs[label] = { revision: app.revision };
+      row.routed = await routed(browser, app, label);
+      routedSource ??= row.routed.proof.sourceSha256;
+      assert.equal(row.routed.proof.sourceSha256, routedSource);
+      if (label === 'skew') continue;
+      for (const mode of ['active', 'excluded', 'disabled']) {
+        row[mode] = await native(browser, app, mode);
+        controlSource ??= row[mode].proof.sourceSha256;
+        assert.equal(row[mode].proof.sourceSha256, controlSource);
+      }
+      verifyNative(label, row);
+      const src = path.join(app.root, 'src');
+      if (label === 'rc2') {
+        row.typo = await revise(path.join(src, 'app.html'), 'review_name.bind="message"', 'review_name.bind="messgae"', async () => {
+          const typo = await routed(browser, app, label, 'typo');
+          row.sibling = await routed(browser, apps.rc1, 'rc1');
+          assert.deepEqual(row.sibling, results.runs.rc1.routed);
+          return typo;
+        });
+      }
+      if (label === 'master') {
+        row.export = await revise(path.join(src, 'review-panel.ts'), 'class StampCustomAttribute', 'export class StampCustomAttribute',
+          () => routed(browser, app, label, 'export'));
+      }
+      if (label === 'rc2' || label === 'redesign') {
+        row.rename = await revise(path.join(src, 'app.ts'), "id: 'reports'", "id: 'records'",
+          () => routed(browser, app, label, 'rename'));
+      }
+      if (row.typo || row.rename || row.export) {
+        row.restored = await routed(browser, app, label);
+        assert.deepEqual(row.restored, row.routed);
+      }
+    }
+    results.verified = true;
+  } finally {
+    await browser.close();
+    writeFileSync(receipt, JSON.stringify(results, null, 2) + '\n');
+  }
+}

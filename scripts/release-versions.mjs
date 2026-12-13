@@ -11,6 +11,7 @@ import { stageVersionApp, stageVersionWorkspace, versionPackages } from './relea
 
 const { values } = parseArgs({ options: {
   offline: { type: 'boolean' },
+  browser: { type: 'boolean' },
   master: { type: 'string' },
   redesign: { type: 'string' },
 } });
@@ -130,3 +131,8 @@ for (const label of ['rc0', 'skew', 'master', 'redesign']) {
 const receipt = path.join(base, 'installed.json');
 writeFileSync(receipt, JSON.stringify({ node: process.version, missing, apps }, null, 2) + '\n');
 console.log('Verified', Object.keys(apps).join(', '), receipt);
+if (values.browser) {
+  const { verifyVersions } = await import('./release-versions-browser.mjs');
+  await verifyVersions(apps, path.join(base, 'browser.json'));
+  console.log('Verified installed browser outcomes.');
+}

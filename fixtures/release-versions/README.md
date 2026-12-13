@@ -28,3 +28,23 @@ the selected framework tree, including router and route-recognizer. Use the fram
 rollup builds, not the distribution of a different working tree. Master is pinned at `af62886741`;
 the router redesign proposal is separately pinned at `1f1641b78b`. Both still declare RC.2.
 Hashes are fixture checks, **not** release detection or a reason to activate an editing profile.
+
+## Independent browser checks
+
+Add `--browser` with a Playwright Chromium installation available. This builds only the fixture sources
+in the new temporary installations with the official Vite plugin. No LS build, alias, test renderer or
+AOT compilation supplies the expected result. The driver serves the actual output in memory to fresh
+Chromium pages with all network requests intercepted. `browser.json` records the source and JS entry
+digests, module paths, observations and a final `verified` flag. Keep it with `installed.json`.
+
+| Input | What the check distinguishes |
+|---|---|
+| Routed pair | Let target names, projected object locals vs outer scope, real two-way input and later mutation, private attribute attachment, generated link vs clicked destination and written address. |
+| Edit and revert | RC.2 typo while the RC.1 sibling stays intact, route id change with unchanged HTML, export repair on master. Restored source, bundle and behavior must match the initial capture. |
+| Convention controls | Plain, static, instance and incidental `$au` text. The explicit peer host stays rendered when its transform is excluded or conventions are disabled. |
+| Direct templates | RC.0 compose capture vs consumption, reserved repeat locals, adjacent `of`, bare constructors, linked branches, optional ancestor guard depth, native text instructions **and** visible content, same-array refresh. |
+| Router controls | Derived id and factory call counts before/after navigation; #2595 collision behavior is **not** master behavior. The full #2595 archive also contains master compiler changes; the editor's router-only comparison does not imply them. |
+
+These are specific input/output checks, not support promises. A mismatched router/runtime installation
+is a negative startup control, not a way to exercise a coherent older release. For profile selection
+and comparisons see [framework versions](../../docs/framework-versions.md).
