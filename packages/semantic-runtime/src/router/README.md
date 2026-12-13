@@ -17,6 +17,31 @@ framework's initial synthetic root `RouteTree` / `RouteNode` shape plus context-
 non-redirect recognized routes. Recognized route nodes can also materialize the first `ComponentAgent` plus
 `routed-custom-element` controller handoff without claiming guard or viewport activation.
 
+## Version-aware navigation
+
+`router-options` separates `installedRouterVersion` at the reached registration's import from
+`activeProfile`. Installation alone does not register a router. A configured development interpretation
+is not a package version, and a `frameworkReport({ projectKey, compareTo })` proposal does not change
+ordinary analysis. Use [the shared release cells](../framework/release-rules.ts) and
+[router interpretation](interpretation.ts) rather than testing a semver in a consumer.
+
+| Input | Grounded difference |
+|---|---|
+| Bare child with no declared path or id | RC.0 and RC.1 expose a conventional path but no id. RC.2 derives the id too. A child object with an explicit mount path could already derive its id from that path. Static `nav` in the object form is also preserved from RC.2 (#2441). |
+| Deployment base plus hash links | RC.0 excludes the deployment base from rendered `load` and managed `href`; RC.1 applies it to managed `href`; RC.2 applies it to both (#2391, #2443). A copied href is not necessarily the address written after a click. |
+| Empty path parent with configured children | After local id attempts, RC.0/.1 take fallback on full residue; RC.2 can delegate the whole path to the parent layout's child table (#2418). Fallback strings search local ids, then recognized paths (including ancestor paths), before custom elements. |
+| Non-eager, path-backed child component factory | Master at `af62886741` registers parent metadata before invoking the factory (#2556). The factory is deferred until navigation or discovery; its resulting component and hooks may still be unknown. A direct `import()` promise isn't such a factory. |
+| Bare and explicit link strings | Master keeps the RC priority. Only the pinned `redesign-2595` proposal (`1f1641b78b`) treats the primary literal as a path and `route:` as identity. An unresolved identity cannot retry as a path. |
+
+`router.link`, `router.convention-id` and `router.lazy-factory` observations use source ranges, not
+handles from another interpretation. A different physical runtime-html instance at the router and
+the app, or a missing/incompatible recognizer, prevents a link prediction. Repair the dependency
+graph first. The comparison covers simple static root links on an unconditional viewport, not
+every factory, alias, redirect, application base, guard, page-history policy or user bookmark.
+The proposal interprets supported literal slots at the router instruction boundary. It does not
+claim a replacement typecheck or compiler bindable surface; compound and bound inputs requiring
+different lowering remain open. No change to a project's AOT ABI is implied.
+
 ## Responsibilities
 
 - Provide `auLink`-grounded model anchors for the public router runtime shapes.

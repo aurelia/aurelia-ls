@@ -303,6 +303,16 @@ export class RouteRecognitionMaterializationProjectPass {
       return this.noFallbackEmission(store, routeConfigContext, routeConfig, site.instruction, path, site.instructionIndexPath);
     }
     const expanded = expandRedirectTargets(graph, recognizedRoutes, indexes.routeConfigsByIdentity);
+    const children = expanded.routes.flatMap((route, routeIndex) =>
+      this.materializeResidueChildRecognitions(
+        store, tree, indexes, routeContext, graph, site, route, routeIndex,
+      )
+    );
+    if (fullResidue && !children.some(child => child.recognizedRoutes.length > 0)) {
+      // The entire location belongs to the child. Do not plan only the layout
+      // on a closed child miss or an unknown child context.
+      return children;
+    }
     return [
       this.materializeRecognizedRoutes(
         store,
@@ -314,18 +324,7 @@ export class RouteRecognitionMaterializationProjectPass {
         site.instructionIndexPath,
         routeContext,
       ),
-      ...expanded.routes.flatMap((route, routeIndex) =>
-        this.materializeResidueChildRecognitions(
-          store,
-          tree,
-          indexes,
-          routeContext,
-          graph,
-          site,
-          route,
-          routeIndex,
-        )
-      ),
+      ...children,
     ];
   }
 
@@ -398,12 +397,17 @@ export class RouteRecognitionMaterializationProjectPass {
     if (childRecognitionContext == null) {
       return [];
     }
-    return residualViewportInstructionSites(
-      site,
-      route.residue,
-      indexes.viewportInstructionsByIdentity,
-      indexes.typedInstructionsByIdentity,
-    ).flatMap((childSite) =>
+    // #2418: an empty parent consumes no segment. Re-enter the child's
+    // recognizer with the original occurrence, not just its slash children.
+    // A shared eager graph cannot be re-entered without a relative endpoint.
+    const entirePath = route.path === '' && route.residue === collapsedStringPath(
+      site.instruction, indexes.viewportInstructionsByIdentity, indexes.typedInstructionsByIdentity,
+    );
+    if (entirePath && (childRecognitionContext.graph === graph || childRecognitionContext.routeContext == null)) return [];
+    const sites = entirePath
+      ? [{ instruction: site.instruction, instructionIndexPath: 'whole' }]
+      : residualViewportInstructionSites(site, route.residue, indexes.viewportInstructionsByIdentity, indexes.typedInstructionsByIdentity);
+    return sites.flatMap((childSite) =>
       this.materializeViewportInstructionRecognitions(
         store,
         tree,
@@ -485,18 +489,29 @@ function unresolvedFallbacks(indexes: RouteRecognitionIndexes) {
     return uses.length > 0 && uses.every(({ routeConfig: owner }) => {
       const value = owner.fallback?.localName;
       if (!value || owner.openFields.includes('children') || owner.openFields.includes('fallback')) return false;
-      if (owner.childRoutes.length === 0) return true;
       const contexts = indexes.routeConfigContexts.readRouteConfigContexts()
         .filter(context => context.config.identityHandle === owner.identityHandle);
-      return contexts.length > 0 && contexts.every(context => {
-        if (!closedRouteTable(owner, context, indexes.routeConfigsByIdentity)
-          || context.childRoutes.some(child => child.identityHandle != null
-            && indexes.routeConfigsByIdentity.get(child.identityHandle)?.id === value)) return false;
-        const key = context.recognizer.identityHandle;
-        const graph = key == null ? null : indexes.recognizerGraphs.get(key);
-        if (graph == null || (context.parent != null && indexes.routeConfigContexts.usesEagerLoading(context))) return false;
-        const match = recognizePath(graph, value)?.[0];
-        return match == null || match.residue === value;
+      if (contexts.length === 0) return owner.childRoutes.length === 0;
+      return contexts.every(context => {
+        if (context.childRoutes.some(child => child.identityHandle != null
+          && indexes.routeConfigsByIdentity.get(child.identityHandle)?.id === value)) return false;
+        // createFallbackNode looks up an id locally, then recognize(value, true)
+        // searches ancestor *paths* on null (not when a residual route matched).
+        let current: RouteConfigContextModel | undefined = context;
+        while (current != null) {
+          const config = routeConfigForRouteConfigContext(current, indexes.routeConfigsByIdentity);
+          if (config == null || !closedRouteTable(config, current, indexes.routeConfigsByIdentity, current === context)
+            || (current.parent != null && indexes.routeConfigContexts.usesEagerLoading(current))) return false;
+          const key = current.recognizer.identityHandle;
+          const graph = key == null ? null : indexes.recognizerGraphs.get(key);
+          if (graph == null && current.childRoutes.length > 0) return false;
+          const match = graph == null ? null : recognizePath(graph, value)?.[0];
+          if (match != null) return match.residue === value;
+          if (current.parent == null) return true;
+          current = current.parent.identityHandle == null ? undefined
+            : indexes.routeConfigContextsByIdentity.get(current.parent.identityHandle);
+        }
+        return false;
       });
     });
   });
@@ -520,13 +535,14 @@ export function closedRouteTable(
   owner: RouteConfigModel,
   context: RouteConfigContextModel,
   configs: ReadonlyMap<IdentityHandle, RouteConfigModel>,
+  requireIds = true,
 ): boolean {
   return !owner.openFields.includes('children')
     && owner.childRoutes.length === context.childRoutes.length
     && context.childRoutes.every(reference => {
       const child = reference.identityHandle == null ? null : configs.get(reference.identityHandle);
       return child != null && child.routeKind !== RouteConfigKind.Open
-        && !child.openFields.some(field => field === 'id' || field === 'path' || field === 'component');
+        && !child.openFields.some(field => (requireIds && field === 'id') || field === 'path' || field === 'component');
     });
 }
 

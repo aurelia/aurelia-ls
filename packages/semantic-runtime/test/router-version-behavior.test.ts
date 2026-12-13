@@ -275,3 +275,39 @@ test('only the registration with a nested conflicting runtime loses its plan; re
     await session.dispose();
   }
 }, 120_000);
+
+test('an empty-path layout passes the whole path on from RC.2; RC.0/1 instead reach fallback', async () => {
+  const app = fixture();
+  app.save('app.html', '<a load="shops">child</a><au-viewport></au-viewport>');
+  app.save('app.ts', declarations.replace('@route({routes:[', `
+    @route({routes:[{path:'shops',component:Item}]})
+    @customElement({name:'parent-shell',template:'<au-viewport></au-viewport>'}) class Shell {}
+    @route({routes:[{path:'',component:Shell},`));
+  for (const version of [rc0, rc1, rc2]) {
+    app.install(version);
+    const { opened, observations, cursor } = await app.open();
+    const planned = opened.emission.routeTree.readRouteNodes().filter(row => row.parent != null);
+    const issues = opened.emission.routeRecognition.readIssues().map(issue => issue.frameworkErrorCode);
+    const link = observations.find(row => row.rule === 'router.link');
+    if (version === rc2) {
+      expect(planned.map(row => row.component?.localName)).toEqual(['Shell', 'Item']);
+      expect(issues).toEqual([]);
+      expect(cursor(0).selectedRouteTarget?.matchedName).toBe('shops');
+      expect(link?.value).toContain('click Item via empty parent');
+    } else {
+      expect(issues).toEqual(['AUR3401']);
+      expect(planned).toHaveLength(0);
+      expect(link?.value).toContain('AUR3401');
+    }
+  }
+}, 90_000);
+
+test('a configured fallback can match an ancestor path but not an ancestor id alone', async () => {
+  const app = fixture();
+  for (const fallback of ['archive', 'report-list']) {
+    app.save('app.ts', declarations.replace("path:'items/:id'", "path:'items/:id', fallback:'" + fallback + "'"));
+    const { opened } = await app.open();
+    const issues = opened.emission.routeRecognition.readIssues().map(issue => issue.frameworkErrorCode);
+    expect(issues).toEqual(fallback === 'archive' ? [] : ['AUR3552']);
+  }
+}, 60_000);

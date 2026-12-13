@@ -5,6 +5,7 @@ import {
   RouteConfigKind,
   RouterClosureKind,
   RouterNavigationTargetKind,
+  RouterIssueKind,
   RouterOptionsFieldStateKind,
   ViewportAgentCandidateResolutionKind,
   ViewportFieldStateKind,
@@ -91,7 +92,7 @@ function rootLinkBasis(
   }
   const routes = app.routeRecognition.readRecognizedRoutes()
     .filter(route => route.viewportInstructionTree.identityHandle === tree.identityHandle);
-  const recognized = routes[0];
+  const recognized = routes.at(-1);
   const node = recognized == null ? null : app.routeTree.readRouteNodes()
     .find(node => node.recognizedRoute?.identityHandle === recognized.identityHandle);
   const installedConfig = node?.config?.identityHandle == null ? null : configs.get(node.config.identityHandle);
@@ -100,13 +101,20 @@ function rootLinkBasis(
     && !children.some(child => child.id === text || child.idOrigin === 'open')) {
     return { kind: 'missing-id' as const, rules, options };
   }
-  if (routes.length !== 1 || recognized == null || installedConfig == null || recognized.residue != null
+  const source = tree.instructions[0]?.sourceAddressHandle;
+  if (routes.length === 0 && source != null && app.routeRecognition.readIssues().some(issue =>
+    issue.issueKind === RouterIssueKind.InstructionNoFallback && issue.sourceAddressHandle === source
+    && issue.routeConfig?.identityHandle === owner.identityHandle)) {
+    return { kind: 'miss' as const, rules, options };
+  }
+  const delegated = routes.length === 2 && routes[0]?.path === '' && routes[0]?.residue === text;
+  if ((!delegated && routes.length !== 1) || recognized == null || installedConfig == null || recognized.residue != null
     || node?.viewportCandidateResolution !== ViewportAgentCandidateResolutionKind.Sole) {
     return 'No single active plan. Check redirects, residue, viewport ownership and missing parameters.';
   }
   return {
     kind: 'planned' as const, rules, options, routeContext, context, configs, installedConfig, recognized, children,
-    viewportName: viewport.name, suffix,
+    viewportName: viewport.name, suffix, delegated,
   };
 }
 
@@ -117,9 +125,10 @@ export function reviewRootLink(
 ): LinkReview | string {
   const basis = rootLinkBasis(app, tree, text);
   if (typeof basis === 'string') return basis;
-  if (basis.kind !== 'planned' || basis.rules.splitPathAndIdentity) {
+  if (basis.rules.splitPathAndIdentity) {
     return 'The router redesign is already active. Compare back to installed rules in the framework report.';
   }
+  if (basis.kind !== 'planned' || basis.delegated) return 'This site comparison requires a single direct root destination.';
   const { options, routeContext, context, configs, installedConfig, recognized, children, viewportName, suffix } = basis;
   if (options.basePath || options.fieldStates.some(field =>
     field.field === 'basePath' && field.stateKind !== RouterOptionsFieldStateKind.Defaulted)) {
@@ -235,6 +244,7 @@ export function activeRootLink(
   const basis = rootLinkBasis(app, tree, text);
   if (typeof basis === 'string') return basis;
   if (basis.kind === 'missing-id') return { value: 'No matching route id; no generated href. Click not inferred.' };
+  if (basis.kind === 'miss') return { value: 'No matching route or fallback (AUR3401); check the active route table.' };
   const { installedConfig: config, options, rules, recognized, suffix } = basis;
   if (config.component?.localName == null || config.childRoutes.length !== 0 || config.openFields.length !== 0
     || config.component.resolvedIdentityHandle == null || config.routeKind === RouteConfigKind.Redirect) {
@@ -256,5 +266,6 @@ export function activeRootLink(
     .map(parameter => `${parameter.name}=${parameter.value ?? ''}`);
   const written = base + prefix + recognized.path + (rules.splitPathAndIdentity ? '' : suffix);
   const component = [config.component.localName, ...parameters].join(' ');
-  return { value: `href ${href}; click ${component} via ${recognized.targetKind}; writes ${written} before guards.` };
+  const via = basis.delegated ? 'empty parent and ' : '';
+  return { value: `href ${href}; click ${component} via ${via}${recognized.targetKind}; writes ${written} if navigation succeeds.` };
 }
