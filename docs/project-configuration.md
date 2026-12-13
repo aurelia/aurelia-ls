@@ -76,14 +76,15 @@ you are developing against the specific master revision below, opt in explicitly
 | --- | --- |
 | `installed` | Use the resolved packages. Missing, unsupported or incompatible versions can leave specific rules unknown. |
 | `master-af62886741` | Use the modeled development changes at Aurelia revision `af62886741e5f4fbf6a7ca386565c163cd03e374`, even when packages still advertise RC.2. This does not track a moving branch. |
-| `redesign-2595` | Use the separate router proposal at revision `1f1641b78b8b0eb275c96f7ff66f57f2c8d1e423` for the supported router checks only. It is not the master profile or a published release. |
+| `redesign-2595` | Original router proposal at `1f1641b78b8b0eb275c96f7ff66f57f2c8d1e423`. This name does not follow the pull request. |
+| `redesign-2595-a46dfd2565` | Router proposal at `a46dfd25650105672933a1769d71f0c33fce3a5c`, including the fix that leaves `href` values alone when `useHref` is false. |
 
 This setting changes live analysis. To inspect an alternative without changing
 that analysis, [compare framework versions in VS Code or MCP](framework-versions.md).
 The editor sees unsaved changes; MCP reads saved files.
 
-Comparing to `redesign-2595` keeps the active profile for non-router rules.
-Selecting it in the file uses installed packages for those rules. A profile is
+Comparing to either router proposal keeps the active profile for non-router rules.
+Selecting one in the file uses installed packages for those rules. A profile is
 not evidence that a package is installed, a plugin ran, or a resource is registered.
 It does not install dependencies, select a build target, or enable AOT features.
 

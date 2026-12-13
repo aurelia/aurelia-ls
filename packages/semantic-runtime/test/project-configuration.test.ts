@@ -234,6 +234,10 @@ describe('native project configuration', () => {
         diagnostics: [{ diagnosticKind: 'aurelia-project-config-invalid-framework-profile' }],
       });
 
+      update('{"version":2,"frameworkProfile":"redesign-2595-a46dfd2565"}');
+      expect(await session.run(({ runtime }) => runtime.nativeProjectConfigurations(app).value.rows)).toMatchObject([{
+        acceptedVersion: 2, applicationState: 'applied', frameworkProfile: 'redesign-2595-a46dfd2565', diagnosticCount: 0,
+      }]);
       update(undefined);
       expect(await session.run(({ runtime }) => runtime.nativeProjectConfigurations(app).value.rows)).toMatchObject([{
         acceptedVersion: 2, applicationState: 'applied', frameworkProfile: 'redesign-2595', diagnosticCount: 0,

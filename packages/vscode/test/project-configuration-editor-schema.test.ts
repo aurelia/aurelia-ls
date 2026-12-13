@@ -81,7 +81,7 @@ describe("Aurelia project editor schema", () => {
     await expect(completionLabels('{"version": |}'))
       .resolves.toEqual(expect.arrayContaining(["1", "2"]));
     await expect(completionLabels('{"version":2,"frameworkProfile": |}'))
-      .resolves.toEqual(expect.arrayContaining(["installed", "master-af62886741", "redesign-2595"]));
+      .resolves.toEqual(expect.arrayContaining(["installed", "master-af62886741", "redesign-2595", "redesign-2595-a46dfd2565"]));
     await expect(completionLabels('{"authoredSources": {|}}'))
       .resolves.toContain("excludedRoots");
     await expect(completionLabels('{"findings": {|}}'))

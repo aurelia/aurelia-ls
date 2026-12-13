@@ -1,6 +1,15 @@
 /** Editing profiles, not build-ABI promises. A development name always denotes the same revision. */
 const published = ['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2'] as const;
-const development = ['master-af62886741', 'redesign-2595'] as const;
+// Preserve the meaning of the original project setting, even when the proposal advances.
+export const LATEST_ROUTER_MIGRATION_TARGET = 'redesign-2595-a46dfd2565' as const;
+export const SEMANTIC_ROUTER_MIGRATION_TARGETS = Object.freeze(['redesign-2595', LATEST_ROUTER_MIGRATION_TARGET] as const);
+export type SemanticRouterMigrationTarget = typeof SEMANTIC_ROUTER_MIGRATION_TARGETS[number];
+
+export function isRouterRedesignProfile(value: unknown): value is SemanticRouterMigrationTarget {
+  return SEMANTIC_ROUTER_MIGRATION_TARGETS.some(target => target === value);
+}
+
+const development = ['master-af62886741', ...SEMANTIC_ROUTER_MIGRATION_TARGETS] as const;
 export const SEMANTIC_FRAMEWORK_TARGETS = Object.freeze([...published, ...development] as const);
 export const SEMANTIC_FRAMEWORK_ACTIVE_PROFILES = Object.freeze(['installed', ...development] as const);
 export type SemanticFrameworkTarget = typeof SEMANTIC_FRAMEWORK_TARGETS[number];
@@ -13,6 +22,7 @@ const profiles = {
   '2.0.0-rc.2': { label: 'Aurelia 2.0.0-rc.2', revision: '4ff60906593bdedc9f9dc6003606ba138df87f0e' },
   'master-af62886741': { label: 'Development: master at af62886741', revision: 'af62886741e5f4fbf6a7ca386565c163cd03e374' },
   'redesign-2595': { label: 'Router proposal #2595 at 1f1641b78b (router only)', revision: '1f1641b78b8b0eb275c96f7ff66f57f2c8d1e423' },
+  'redesign-2595-a46dfd2565': { label: 'Router proposal #2595 at a46dfd2565 (router only)', revision: 'a46dfd25650105672933a1769d71f0c33fce3a5c' },
 } as const;
 
 export function semanticFrameworkProfileLabel(profile: SemanticFrameworkProfile): string {

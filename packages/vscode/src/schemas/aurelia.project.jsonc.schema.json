@@ -15,12 +15,13 @@
       ]
     },
     "frameworkProfile": {
-      "description": "Version 2 only. Analyze installed package versions (default), a pinned master build, or the separate #2595 router proposal. This does not change installed packages or build settings.",
+      "description": "Version 2 only. Use installed packages (default), pinned master, or a router proposal. redesign-2595 keeps the original 1f1641b78b behavior; redesign-2595-a46dfd2565 includes the useHref fix. This does not change installed packages or build settings.",
       "default": "installed",
       "examples": [
         "installed",
         "master-af62886741",
-        "redesign-2595"
+        "redesign-2595",
+        "redesign-2595-a46dfd2565"
       ]
     },
     "authoredSources": {

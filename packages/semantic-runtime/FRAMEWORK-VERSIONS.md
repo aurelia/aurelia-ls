@@ -46,7 +46,9 @@ an editor profile does not make an RC.0 or RC.1 application a supported AOT inpu
 These are **behavior boundaries for the tested releases**, not open-ended semver ranges. The published
 controls are 2.0.0-rc.0, .1 and .2. The development column denotes only `af62886741`. See the exact
 [revision catalog](src/framework/versions.ts), [native fixtures](../../fixtures/release-versions/README.md)
-and [router rules](src/router/README.md). The separate router design at `1f1641b78b` is not master.
+and [router rules](src/router/README.md). The separate router design at `1f1641b78b` and its
+successor `a46dfd2565` are not master. The latter changes how a disabled `href` handler
+writes attributes (#2595, `00469d984e`). Neither pin changes non-router behavior.
 
 | Boundary | Author-visible behavior and proof |
 | --- | --- |

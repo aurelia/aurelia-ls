@@ -1,5 +1,6 @@
 import {
   frameworkRevision,
+  isRouterRedesignProfile,
   publishedFrameworkTarget,
   semanticFrameworkProfileLabel,
   type SemanticFrameworkPackage,
@@ -36,6 +37,7 @@ const rules = {
   'router.convention-id': [router, 'Apply the revised convention route identity.'],
   'router.lazy-factory': [router, 'Recognize lazy route factories (#2556).'],
   'router.link': [router, 'Separate path and identity in the router proposal (#2595).'],
+  'router.disabled-href-literal': [router, 'Leave href values as written when useHref is false (#2595, 00469d984e).'],
 } as const;
 type RuleId = keyof typeof rules;
 type Release = Readonly<Partial<Record<RuleId, boolean>>>;
@@ -57,6 +59,7 @@ const legacy = {
   'router.convention-id': false,
   'router.lazy-factory': false,
   'router.link': false,
+  'router.disabled-href-literal': false,
 };
 const rc2 = {
   ...legacy,
@@ -79,12 +82,17 @@ const master = {
   'router.lazy-factory': true,
   'i18n-text': true,
 };
+const originalRedesign = {
+  'router.convention-id': true, 'router.lazy-factory': true, 'router.link': true,
+  'router.disabled-href-literal': false,
+};
 const releases: Readonly<Record<SemanticFrameworkTarget, Release>> = {
   '2.0.0-rc.0': legacy,
   '2.0.0-rc.1': legacy,
   '2.0.0-rc.2': rc2,
   'master-af62886741': master,
-  'redesign-2595': { 'router.convention-id': true, 'router.lazy-factory': true, 'router.link': true },
+  'redesign-2595': originalRedesign,
+  'redesign-2595-a46dfd2565': { ...originalRedesign, 'router.disabled-href-literal': true },
 };
 
 export function frameworkTargetRule(target: SemanticFrameworkTarget, id: RuleId): boolean | undefined {
@@ -105,8 +113,8 @@ export function frameworkRules(
     const [owners, description] = rules[id];
     const role = owners === router ? 'router' : owners === conventions ? 'tooling'
       : owners === translation ? 'other' : 'compiler';
-    const effective = profile === 'redesign-2595' && role !== 'router'
-      ? base === 'redesign-2595' ? 'installed' : base : profile;
+    const effective = isRouterRedesignProfile(profile) && role !== 'router'
+      ? isRouterRedesignProfile(base) ? 'installed' : base : profile;
     let enabled: boolean | undefined;
     let basis: string;
     if (effective !== 'installed') {

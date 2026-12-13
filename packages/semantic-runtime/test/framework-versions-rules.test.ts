@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { targetsNativeTextContent } from '../src/template/template-compiler-text-instruction-staging.js';
 import { frameworkRules, selectFramework } from '../src/framework/release-rules.js';
 import {
-  frameworkRuleEnabled, SEMANTIC_FRAMEWORK_TARGETS, selectRouterTarget,
+  frameworkRuleEnabled, isRouterRedesignProfile, SEMANTIC_FRAMEWORK_TARGETS, selectRouterTarget,
   type SemanticFrameworkPackage,
 } from '../src/framework/versions.js';
 
@@ -44,6 +44,27 @@ test('preview identity is pinned, and the router proposal is an overlay, not a c
   expect(selectFramework('installed', packages)).toEqual(installed);
   expect(selectRouterTarget('2.0.0-rc.2', 'installed')).toBe('2.0.0-rc.2');
   expect(selectRouterTarget('2.0.0-rc.2-dev', 'installed')).toBeNull();
+});
+
+test('advancing the router proposal leaves the original pin and non-router behavior intact', () => {
+  const packages = [edge(compiler, '2.0.0-rc.2'), edge(html, '2.0.0-rc.2')];
+  const old = 'redesign-2595';
+  const next = 'redesign-2595-a46dfd2565';
+  const original = selectFramework(old, packages, 'master-af62886741');
+  const corrected = selectFramework(next, packages, 'master-af62886741');
+  expect(corrected.revision).toBe('a46dfd25650105672933a1769d71f0c33fce3a5c');
+  expect(corrected.rules.filter((rule, i) => rule.state !== original.rules[i]?.state).map(rule => rule.id))
+    .toEqual(['router.disabled-href-literal']);
+  expect(frameworkRuleEnabled(corrected.rules, 'router.disabled-href-literal', false)).toBe(true);
+  expect(frameworkRuleEnabled(original.rules, 'router.disabled-href-literal', true)).toBe(false);
+  expect(frameworkRuleEnabled(corrected.rules, 'native-text', false)).toBe(true);
+  for (const [target, base] of [[next, old], [old, next]] as const) {
+    expect(isRouterRedesignProfile(target)).toBe(true);
+    expect(selectFramework(target, packages, base)).toEqual(selectFramework(target, packages));
+    expect(selectRouterTarget('2.0.0-rc.2', target)).toBe(target);
+  }
+  expect(isRouterRedesignProfile('redesign-2595-next')).toBe(false);
+  expect(isRouterRedesignProfile('master-af62886741')).toBe(false);
 });
 
 test('a simulated partial release can change exactly one cell without inheriting the development branch', () => {

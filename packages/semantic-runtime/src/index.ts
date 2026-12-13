@@ -9,6 +9,10 @@ export * from './fixture-verification/index.js';
 export {
   SEMANTIC_FRAMEWORK_ACTIVE_PROFILES,
   SEMANTIC_FRAMEWORK_TARGETS,
+  LATEST_ROUTER_MIGRATION_TARGET,
+  SEMANTIC_ROUTER_MIGRATION_TARGETS,
+  isRouterRedesignProfile,
+  type SemanticRouterMigrationTarget,
   semanticFrameworkProfileLabel,
   type SemanticFrameworkObservation,
   type SemanticFrameworkPackage,
