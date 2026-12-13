@@ -36,6 +36,7 @@ journey stops the run. The temporary area includes package links.
 |---|---|
 | `opening` | F2 as soon as the extension starts loading its server. A TS edit alone is insufficient. `phase.txt` records whether normal registration was already logged; the [unit tests](../../packages/vscode/test/features/rename/activation-rename.test.ts) control the race deterministically. |
 | `capture`, `resource` | TS rename into a template local and an invalid HTML component rename. Both must visibly refuse without a built-in fallback edit. |
+| `primary` | Renaming a custom attribute's primary bindable from a named option also moves its literal `defaultProperty`. The unqualified `display-hint.bind` stays as written. Check all five edits and undo once. |
 | `undo` | A computed public alias survives rename, one undo and one redo, including the initially closed view. |
 | `preview` | Inspect an unobscured read-only diff, close it, confirm all replacements, then undo once. |
 | `stale` | Add a new reference to a third file while confirmation is open. The old plan must not apply. |

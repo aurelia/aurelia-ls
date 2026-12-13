@@ -5,10 +5,11 @@ const model = "product-card.ts";
 const view = "product-card.html";
 const caller = "app.html";
 const app = "app.ts";
+const hint = "display-hint.ts";
 const active = { file: model, anchor: "labelText", offset: 3 };
 
 function current(read) {
-  return Object.fromEntries([model, view, app, caller].map(name => [name, read(name)]));
+  return Object.fromEntries([model, view, app, caller, hint].map(name => [name, read(name)]));
 }
 
 async function saveAll(page) {
@@ -44,16 +45,17 @@ function computedAlias({ read, write }) {
   return active;
 }
 
-async function saveAndCheck({ page, read, snap }, expected, label) {
+async function saveAndCheck({ page, read, snap }, expected, label, {
+  origin = model, dependent = view, token = expected[model].includes("headlineText") ? "headlineText" : "labelText",
+} = {}) {
   const visible = page.locator(".part.editor .monaco-editor:visible .view-lines").first();
-  await until(label + ": active buffer", async () =>
-    (await visible.innerText()).includes(expected[model].includes("headlineText") ? "headlineText" : "labelText"));
+  await until(label + ": active buffer", async () => (await visible.innerText()).includes(token));
   // A closed target can be saved by native rename and reopened dirty by
   // undo. Don't issue Save All during the gap between the two notifications.
   await until(label + ": dependent buffer", async () =>
-    read(view) === expected[view] || await page.locator(".tab.dirty").filter({ hasText: view }).count() > 0);
+    read(dependent) === expected[dependent] || await page.locator(".tab.dirty").filter({ hasText: dependent }).count() > 0);
   await saveAll(page);
-  await until(label + ": save", () => read(model) === expected[model] && read(view) === expected[view]);
+  await until(label + ": save", () => read(origin) === expected[origin] && read(dependent) === expected[dependent]);
   assert.deepEqual(current(read), expected);
   await snap(label);
 }
@@ -194,6 +196,38 @@ export class App {}
   resource: {
     setup: () => ({ file: caller, anchor: "product-card", offset: 3 }),
     check: context => refusal(context, "product-card", "ProductCard"),
+  },
+  primary: {
+    setup({ read, write }) {
+      write(hint, read(hint).replace(/\r\n/gu, "\n")
+        .replace("name: 'display-hint',", "name: 'display-hint',\n  defaultProperty: 'message',")
+        .replace("@bindable tone", "@bindable message = '';\n  @bindable tone"));
+      write(caller, [
+        '<section display-hint="message.bind: titleText; tone.bind: accentTone"></section>',
+        '<section display-hint="message.one-time: titleText"></section>',
+        '<section display-hint="message: Hello; tone: blue"></section>',
+        '<section display-hint.bind="titleText"></section>',
+        "",
+      ].join("\n"));
+      return { file: caller, anchor: "message.bind" };
+    },
+    async check(context) {
+      const { page, read } = context;
+      const before = current(read);
+      // The three explicit keys, the member and defaultProperty must move
+      // together. The final display-hint.bind relies on the latter, not its spelling.
+      const after = {
+        ...before,
+        [hint]: before[hint].replace("defaultProperty: 'message'", "defaultProperty: 'content'")
+          .replace("@bindable message", "@bindable content"),
+        [caller]: before[caller].replaceAll("message", "content"),
+      };
+      await f2(page, "message", "content");
+      const pair = { origin: caller, dependent: hint };
+      await saveAndCheck(context, after, "changed", { ...pair, token: "content.bind" });
+      await page.keyboard.press("Control+z");
+      await saveAndCheck(context, before, "undone", { ...pair, token: "message.bind" });
+    },
   },
   undo: {
     setup: computedAlias,
