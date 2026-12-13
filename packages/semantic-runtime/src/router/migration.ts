@@ -75,12 +75,18 @@ function sameDestination(a: Effect, b: Effect): boolean {
 
 function comparable(effect: Effect): string {
   const { outcome, reentry } = effect;
-  return JSON.stringify([reentry, outcome.disposition, outcome.href, outcome.address,
+  const failure = effect.attempt.kind === 'match' || outcome.disposition === 'generated'
+    || outcome.disposition.startsWith('native-') ? null : effect.attempt.kind;
+  return JSON.stringify([reentry, failure, outcome.disposition, outcome.href, outcome.address,
     destinationKey(outcome.destination), destinationKey(outcome.copied), destinationKey(outcome.reload)]);
 }
 
 function reasonFor(input: MigrationInput, before: Effect, after: Effect, changed: boolean): string {
   if (before.uncertain || after.uncertain) return before.uncertain ?? after.uncertain!;
+  if (generator(input) && before.outcome.disposition === 'throws' && after.outcome.disposition === 'throws') {
+    return changed ? 'Both generators throw, but for different reasons. Check callers that catch a particular error.'
+      : 'Neither generator accepts this target.';
+  }
   if (generator(input) && changed) return input.value.kind === 'string'
     ? 'Generation tries a route id first in the original context. The proposal generates the path as written after context traversal.'
     : 'Explicit generation now requires a resolvable identity in the requested context or an ancestor.';
@@ -101,6 +107,9 @@ function reasonFor(input: MigrationInput, before: Effect, after: Effect, changed
   }
   if (next.destination.match === 'id' && old.destination.match !== 'id') {
     return `The explicit identity now selects ${next.destination.component} in ${next.selected.label} instead of the former path.`;
+  }
+  if (old.destination.match === 'fallback' && next.destination.match === 'fallback') {
+    return 'The original fallback can drop remaining path segments. The proposal passes the whole unmatched path.';
   }
   if (old.destination.match === 'fallback') return 'The original path reaches a fallback; explicit identities cannot use that fallback.';
   if (old.config !== next.config) return 'The selected route changes in this placement.';
@@ -142,6 +151,9 @@ function assess(resolver: NavigationResolver, input: MigrationInput): Review {
   if (generator(input)) manualChecks.push('Check synchronous vs asynchronous return and failure. Resolve the generated value as its caller does before testing navigation and bookmarks.');
   if (input.customAttribute) manualChecks.push('Inspect the named attribute and its consumer. No anchor href is inferred.');
   if (input.compound) manualChecks.push('Retain every companion option, including context and active bindings, when reviewing the target.');
+  if (input.options?.historyStrategy === 'replace' && !generator(input)) {
+    manualChecks.push('History replacement is configured. Verify Back from the preceding page.');
+  }
   if (input.contract) manualChecks.push('Assumes the caller supplies this app’s registered IRouter, as declared.');
   if (input.kind === 'guard') manualChecks.push('Check the guard branch, cancellation and redirected navigation at runtime.');
   if (saved != null && (changed || destinationKey(legacy.outcome.saved) !== destinationKey(after.outcome.saved))) {
@@ -189,23 +201,32 @@ function alternatives(resolver: NavigationResolver, group: readonly Review[]): r
   let conflict: string | null = null;
   for (const candidate of new Map(candidates.map(value => [value.value, value])).values()) {
     let changesHref = false;
+    let dropsViewport = false;
     const valid = group.every(({ input, before, row }) => {
       if (before == null || row.status === 'unknown' || before.outcome.destination == null) return false;
       const replacement = evaluate(resolver, candidate.apply(input), true);
-      if (!sameDestination(before, replacement) || before.outcome.address !== replacement.outcome.address
-        || replacement.uncertain != null) {
+      const viewport = before.outcome.destination.viewport;
+      const dropsSuffix = viewport != null && viewport !== 'default' && replacement.outcome.address != null
+        && before.outcome.address === replacement.outcome.address + '@' + viewport;
+      if (!sameDestination(before, replacement) || replacement.uncertain != null
+        || (!dropsSuffix && before.outcome.address !== replacement.outcome.address)) {
         const next = replacement.outcome.destination;
         if (next != null && replacement.uncertain == null && next.component !== before.outcome.destination.component) {
           conflict = `In ${row.placement ?? 'another placement'}, “${candidate.value}” selects ${next.component} instead of ${before.outcome.destination.component}.`;
         }
         return false;
       }
+      dropsViewport ||= dropsSuffix;
       changesHref ||= before.outcome.href !== replacement.outcome.href;
       return true;
     });
     if (valid) accepted.push({ value: candidate.value,
-      preserves: 'Keeps the planned destination, parameters and written address in every evaluated placement.',
-      tradeoff: changesHref ? 'Changes the rendered href. It does not repair previously shared URLs.'
+      preserves: dropsViewport
+        ? 'Keeps the planned destination, viewport and parameters in every evaluated placement.'
+        : 'Keeps the planned destination, parameters and written address in every evaluated placement.',
+      tradeoff: dropsViewport
+        ? 'Drops the viewport suffix from the written address' + (changesHref ? ' and changes the rendered href.' : '.') + ' Check old bookmarks separately.'
+        : changesHref ? 'Changes the rendered href. It does not repair previously shared URLs.'
         : 'Review only. Verify activation and historical URLs separately.' });
   }
   return group.map(({ row }) => {

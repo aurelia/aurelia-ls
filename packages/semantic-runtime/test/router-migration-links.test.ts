@@ -59,6 +59,7 @@ test('LegacyUrlSyntax reads the copied href, not the live parameter or the encod
   for (const row of current.slice(0, 2)) {
     expect(row).toMatchObject({
       status: 'changed',
+      alternatives: [{ value: 'items/42', tradeoff: expect.stringContaining('suffix') }],
       before: { destination: old, href: '/items/42@main', copied: old },
       after: { destination: next, address: '/items/42@main', copied: next, saved: next },
       legacy: { destination: next, href: '/items/42@main', address: '/items/42%40main', copied: old, reload: next, saved: old },
@@ -68,6 +69,18 @@ test('LegacyUrlSyntax reads the copied href, not the live parameter or the encod
     status: 'changed',
     before: { destination: old, href: '/items/42', address: '/items/42@main' },
     after: { destination: old, href: '/items/42', address: '/items/42' },
+  });
+}, 60_000);
+
+test('history suppression preserves authored quoting and the target, not a fictional reload', async () => {
+  const { current } = await review(
+    declarations.replace(',RouterConfiguration)', ",RouterConfiguration.customize({ historyStrategy: 'none' }))"),
+    "<a load = 'reports'>Report</a><au-viewport></au-viewport>",
+  );
+  expect(current[0]).toMatchObject({
+    status: 'unknown', text: "load = 'reports'", alternatives: [],
+    before: { destination: { component: 'Archive' }, href: '/reports', address: null, reload: null },
+    after: { destination: { component: 'Report' }, href: '/reports', address: null, reload: null },
   });
 }, 60_000);
 

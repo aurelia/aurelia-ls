@@ -55,6 +55,8 @@ export interface ParsedSegmentExpression {
   readonly component: string;
   readonly viewport: string | null;
   readonly parameterCount: number;
+  /** Named and positional instruction parameters, before any route-id lookup. */
+  readonly parameters?: readonly ParsedRouteQueryParam[];
   readonly scoped: boolean;
 }
 
@@ -358,7 +360,8 @@ function parseSegmentExpression(
     kind: 'Segment',
     component: component.name,
     viewport,
-    parameterCount: component.parameterCount,
+    parameterCount: component.parameters.length,
+    ...(component.parameters.length ? { parameters: component.parameters } : {}),
     scoped,
   };
 }
@@ -367,7 +370,7 @@ function parseComponent(
   state: ParserState,
 ): {
   readonly name: string;
-  readonly parameterCount: number;
+  readonly parameters: readonly ParsedRouteQueryParam[];
 } {
   const name = state.readUntilTerminal();
   if (name.length === 0) {
@@ -375,43 +378,39 @@ function parseComponent(
   }
   return {
     name,
-    parameterCount: parseParameterCount(state),
+    parameters: parseParameters(state),
   };
 }
 
-function parseParameterCount(state: ParserState): number {
-  if (!state.consumeOptional('(')) {
-    return 0;
-  }
-  let count = 0;
+function parseParameters(state: ParserState): readonly ParsedRouteQueryParam[] {
+  if (!state.consumeOptional('(')) return [];
+  const parameters: ParsedRouteQueryParam[] = [];
   do {
-    parseParameter(state, count);
-    count += 1;
+    parameters.push(parseParameter(state, parameters.length));
     if (!state.consumeOptional(',')) {
       break;
     }
   } while (!state.done && !state.startsWith(')'));
   state.consume(')');
-  return count;
+  return parameters;
 }
 
 function parseParameter(
   state: ParserState,
   index: number,
-): void {
+): ParsedRouteQueryParam {
   const key = state.readUntilTerminal();
   if (key.length === 0) {
     state.fail('parameter key');
   }
   if (!state.consumeOptional('=')) {
-    void index;
-    return;
+    return { name: String(index), value: key };
   }
   const value = state.readUntilTerminal();
   if (value.length === 0) {
     state.fail('parameter value');
   }
-  decodeURIComponent(value);
+  return { name: key, value: decodeURIComponent(value) };
 }
 
 function parseViewport(state: ParserState): string | null {

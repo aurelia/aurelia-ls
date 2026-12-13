@@ -17,6 +17,7 @@ export interface Match {
   readonly destination: Destination;
   /** Generated or matched local path, not necessarily the rendered href. */
   readonly path: string;
+  readonly legacyPath: string;
   readonly query: string;
   readonly guarded?: boolean;
 }
@@ -29,6 +30,14 @@ export type Attempt = Match | Miss;
 
 export function open(reason: string): Miss {
   return { kind: 'unknown', reason };
+}
+
+/** LegacyUrlSyntax.writePath leaves the whole spelling intact if one
+ * fixed segment contains punctuation. Otherwise escape only grammar tokens. */
+function legacyPath(pattern: string, path: string): string {
+  const punctuation = /[+()@!=,&'~;]/u;
+  if (pattern.split('/').some(part => !/^[:*]/u.test(part) && punctuation.test(part))) return path;
+  return path.replace(/[+()@!=,&'~;]/gu, char => '%' + char.charCodeAt(0).toString(16).toUpperCase());
 }
 
 function deferred(route: RouteConfigModel): boolean {
@@ -82,10 +91,16 @@ export class NavigationResolver {
     if (actual?.name == null) return open('The receiving viewport name is dynamic.');
     const declaration = sourceForMatch(this.index, config, match, pattern, preview);
     return {
-      kind: 'match', scope, selected: scope, config, path, query,
+      kind: 'match', scope, selected: scope, config, path, legacyPath: legacyPath(pattern, path), query,
       destination: { component, id: preview ? previewId(config) : config.id, match, parameters,
         viewport: actual.name, declaration },
     };
+  }
+
+  implicitChild(match: Match): boolean {
+    const child = this.child({ ...match, scope: match.selected });
+    return child != null && (child.viewports.some(view => view.defaultComponent != null)
+      || child.children.some(config => config.paths.includes('')));
   }
 
   child(match: Match): Placement | null {
@@ -212,7 +227,8 @@ export class NavigationResolver {
     if (child == null) return open('Nested routing needs a known child viewport and route context.');
     const result = this.path(child, rest, viewport, preview, oldGrammar, allowFallback, depth + 1);
     return result.kind === 'match'
-      ? { ...result, scope: parent.scope, guarded: this.guarded(parent) || this.guarded(result), path: joinRoutePath(parent.path, result.path) } : result;
+      ? { ...result, scope: parent.scope, guarded: this.guarded(parent) || this.guarded(result),
+        path: joinRoutePath(parent.path, result.path), legacyPath: joinRoutePath(parent.legacyPath, result.legacyPath) } : result;
   }
 
   private fallback(
@@ -222,10 +238,18 @@ export class NavigationResolver {
     if (agents.length > 1 || agents.some(view => view.fieldStates.some(field =>
       field.field === 'fallback' && field.stateKind === ViewportFieldStateKind.Open))
       || scope.owner.openFields.includes('fallback')) return open('The fallback viewport or callback is dynamic.');
-    const value = agents[0]?.fallback ?? scope.owner.fallback?.localName;
-    if (value == null) return scope.owner.fallback == null ? null : open('The fallback needs runtime evaluation.');
-    let candidate = this.identity(scope, value, {}, viewport, preview, false, false);
-    if (candidate.kind === 'no-id') candidate = this.path(scope, value, viewport, preview, false, false, depth + 1);
+    const defined = scope.owner.fallback;
+    if (agents[0]?.fallback == null && defined != null && defined.componentKind !== RouteableComponentKind.CustomElementName) {
+      return open('The fallback supplies a component or callback, not a local route id.');
+    }
+    const value = agents[0]?.fallback ?? defined?.localName;
+    if (value == null) return defined == null ? null : open('The fallback needs runtime evaluation.');
+    // createFallbackNode does a local find on both revisions. This isn't
+    // explicit navigation: no ancestor id, preferred written id or eager params.
+    const route = scope.children.find(child => (preview ? previewId(child) : child.id) === value);
+    const candidate = route != null
+      ? this.select(scope, route, 'id', route.paths[0] ?? '', text, {}, viewport, preview)
+      : this.path(scope, value, viewport, preview, false, false, depth + 1);
     if (candidate.kind !== 'match') return open('Fallback requires an ancestor lookup, component or callback at runtime.');
     // RC createFallbackNode clears vi.children for an identity fallback.
     // The redesign gives fallback the unmatched path as a whole instead.
@@ -233,6 +257,6 @@ export class NavigationResolver {
       return open('Check the unmatched segments retained by a path fallback.');
     }
     const path = preview ? text : text.split('/')[0]!;
-    return { ...candidate, path, destination: { ...candidate.destination, match: 'fallback' } };
+    return { ...candidate, path, legacyPath: legacyPath('', path), destination: { ...candidate.destination, match: 'fallback' } };
   }
 }

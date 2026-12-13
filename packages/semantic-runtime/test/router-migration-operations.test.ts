@@ -60,6 +60,10 @@ class App {
   child() { return this.router.load({ component: 'north', children: ['reports'] }); }
   objectChild() { return this.router.load({ component: 'north', children: [{ component: 'reports' }] }); }
   paramsChild() { return this.router.load({ component: 'north', children: [{ component: 'reports', params: { a: 'x' } }] }); }
+  named() { return this.router.load('item(id=42)'); }
+  viaPath() { return this.router.load({ path: 'items/:id', params: { id: '42' } }); }
+  generatePattern() { return this.router.generatePath({ path: 'items/:id', params: { id: '42' } }); }
+  generateRoute() { return this.router.generatePath({ route: 'missing' }); }
   fallback() { return this.router.load('north/lost/path'); }
   generatedArray() { return this.router.generatePath(['/reports']); }
   generatedChild() { return this.router.generatePath({ component: 'north', children: ['reports'] }); }
@@ -171,6 +175,22 @@ test('redirect returns start at the root; entering either guarded route does not
       expect(result).toMatchObject({ address: null, reload: null });
     }
   }
+});
+
+test('compare named RC parameters with proposed path substitution and distinguish generation failure codes', () => {
+  expect(site('named')).toMatchObject({
+    status: 'changed',
+    before: { destination: { component: 'Item', parameters: { id: '42' } }, address: '/items/42' },
+    after: { destination: null, disposition: 'no-match' },
+  });
+  const path = site('viaPath');
+  expect(path.before?.summary).toContain('AUR3400');
+  expect(path.after).toMatchObject({ destination: { component: 'Item', parameters: { id: '42' } }, address: '/items/42' });
+  expect(site('generatePattern').after).toMatchObject({ destination: null, disposition: 'generated', address: 'items/42' });
+  const missing = site('generateRoute');
+  expect(missing.status).toBe('changed');
+  expect(missing.before?.summary).toContain('AUR3404');
+  expect(missing.after?.summary).toContain('AUR3405');
 });
 
 test('identity fallback consumes an RC instruction but the proposed fallback receives the full unmatched path', () => {

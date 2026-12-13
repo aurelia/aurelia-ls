@@ -1,4 +1,5 @@
 import type { ExpressionAstNode } from '../expression/ast.js';
+import { AuthoredSourceTextCache } from '../kernel/authored-source-text.js';
 import type { ProductHandle } from '../kernel/handles.js';
 import { AttributeClassificationKind } from '../template/attribute-syntax.js';
 import { bindingExpressionAstForProduct } from '../template/expression-parse-product.js';
@@ -91,6 +92,7 @@ function hostBehavior(
  * the resource name alone proves a working router link. */
 export function* templateMigrationInputs(index: MigrationContexts): Iterable<MigrationInput> {
   const { app, store } = index;
+  const texts = new AuthoredSourceTextCache('', app.project.inputGeneration.host);
   for (const resource of [...app.templates.resources, ...app.templates.authoringResources]) {
     index.signal?.throwIfAborted();
     const c = resource.compilation;
@@ -118,7 +120,10 @@ export function* templateMigrationInputs(index: MigrationContexts): Iterable<Mig
       const attribute = host?.attributes.find(attr => attr.productHandle === handle);
       const source = index.source(attribute?.sourceAddressHandle);
       if (source == null || attribute == null || host == null) continue;
-      const text = attribute.rawName + '="' + attribute.rawValue + '"';
+      // Read only the host span admitted for this compiler product and generation.
+      // Reconstructing the string would lose quote style, escapes and whitespace.
+      const text = texts.read(source.filePath)?.text.slice(source.start, source.end);
+      if (text == null) continue;
       const operation = kind ?? syntax.target;
       const base = { source, owner, ownerSource, options, operation, kind: 'template' as const, text };
       const classification = classifications.get(syntax.productHandle);
