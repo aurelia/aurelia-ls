@@ -14,6 +14,8 @@ import {
   type BuildProfileResponse,
   type FrameworkReportParams,
   type FrameworkReportResponse,
+  type RouterMigrationParams,
+  type RouterMigrationResponse,
   type FrameworkCapabilityExplanationParams,
   type FrameworkCapabilityExplanationResponse,
   type ResourceAvailabilityExplanationParams,
@@ -375,6 +377,19 @@ export class LspFacade implements Disposable {
     return this.#sendRequest<FrameworkReportResponse>(
       session, AureliaProtocolRequest.FrameworkReport, params, token, "read-currentness",
     );
+  }
+
+  async getRouterMigration(params: RouterMigrationParams, token: CancellationToken): Promise<RouterMigrationResponse | null> {
+    const session = this.#sessionForUri(params.uri);
+    if (session == null) return null;
+    try {
+      return await this.#sendRequest<RouterMigrationResponse>(
+        session, AureliaProtocolRequest.RouterMigration, params, token, "read-currentness",
+      );
+    } catch (error) {
+      if (isContentModifiedError(error) || error instanceof StaleLanguageClientSessionError) return { status: "stale" };
+      throw error;
+    }
   }
 
   async getSourceOwnership(

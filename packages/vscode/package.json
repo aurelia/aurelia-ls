@@ -223,6 +223,11 @@
         "category": "Aurelia"
       },
       {
+        "command": "aurelia.reviewRouterMigration",
+        "title": "Review Router Migration to #2595",
+        "category": "Aurelia"
+      },
+      {
         "command": "aurelia.goToResource",
         "title": "Go to Resource...",
         "icon": "$(search)",
@@ -382,6 +387,10 @@
           "when": "aurelia.active && (resourceFilename == aurelia.project.json || editorLangId == html || editorLangId == aurelia-html || editorLangId == typescript || editorLangId == typescriptreact || editorLangId == javascript || editorLangId == javascriptreact)"
         },
         {
+          "command": "aurelia.reviewRouterMigration",
+          "when": "aurelia.active && (resourceFilename == aurelia.project.json || editorLangId == html || editorLangId == aurelia-html || editorLangId == typescript || editorLangId == typescriptreact || editorLangId == javascript || editorLangId == javascriptreact)"
+        },
+        {
           "command": "aurelia.goToResource",
           "when": "aurelia.active"
         },
@@ -451,8 +460,8 @@
           "type": "string",
           "enum": ["off", "redesign-2595"],
           "enumDescriptions": [
-            "Show only the installed router's interpretation.",
-            "Compare supported RC.2 links with the unpublished router redesign (#2595) on hover. This does not change Problems or Go to Definition."
+              "Show only the active router interpretation.",
+              "Compare supported RC.2 links with the historical #2595 pin 1f1641b78b on hover. For the newer pin, run Review Router Migration to #2595. Neither changes Problems or Go to Definition."
           ],
           "default": "off",
           "scope": "resource",

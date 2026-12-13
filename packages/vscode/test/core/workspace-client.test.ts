@@ -2798,6 +2798,10 @@ describe("LspFacade workspace routing", () => {
     await facade.getFrameworkReport(framework, cancellation.token);
     expect(harness.clients[1]?.sendRequest).toHaveBeenCalledWith("aurelia/frameworkReport", framework, cancellation.token);
     expect(harness.clients[0]?.sendRequest).not.toHaveBeenCalledWith("aurelia/frameworkReport", framework, cancellation.token);
+    const migration = { ...build, target: "redesign-2595" as const, page: { size: 2 } };
+    await facade.getRouterMigration(migration, cancellation.token);
+    expect(harness.clients[1]?.sendRequest).toHaveBeenCalledWith("aurelia/routerMigration", migration, cancellation.token);
+    expect(harness.clients[0]?.sendRequest).not.toHaveBeenCalledWith("aurelia/routerMigration", migration, cancellation.token);
     cancellation.dispose();
 
     const explanationParams = {
@@ -3658,6 +3662,7 @@ function createClientHarness(
           return { fingerprint: `${workspaceUri}:limitations`, projects: [] };
         case "aurelia/buildProfile":
         case "aurelia/frameworkReport":
+        case "aurelia/routerMigration":
           return { status: "unavailable" };
         case "aurelia/sourceOwnership":
           return sourceOwnershipResponse(workspaceUri, (params as { uri: string }).uri);

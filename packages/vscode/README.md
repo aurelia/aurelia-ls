@@ -111,8 +111,9 @@ discarding the edits restores disk input. With a development profile active, com
 with **Installed packages** to review the reverse direction. Set `frameworkProfile`
 to `"installed"` or remove that field to return to automatic selection. This setting
 does not switch the runtime, build provider or compiler used by your application.
-`"redesign-2595"` is a separate router-only proposal at `1f1641b78b`, not master
-or a released version. See also [Review a router link](#review-a-router-link).
+The router-only interpretations `"redesign-2595"` (at `1f1641b78b`) and
+`"redesign-2595-a46dfd2565"` (at `a46dfd2565`) are explicit proposal snapshots,
+not master or a released version. See also [Review a router migration](#review-a-router-migration).
 For the evidence and limits of each profile, see
 [Framework versions](https://github.com/aurelia/aurelia-ls/blob/main/docs/framework-versions.md).
 
@@ -273,6 +274,49 @@ Optional inline hints show whether `.bind` resolves to two-way or to-view for a
 given target. They are disabled by default and can be enabled per workspace folder with
 `aurelia.inlayHints.bindingMode`.
 
+### Review a router migration
+
+Open an app's TypeScript, JavaScript, template or `aurelia.project.json` and run
+**Aurelia: Review Router Migration to #2595**. This compares the active interpretation
+against the [proposal at a46dfd2565](https://github.com/aurelia/aurelia/commit/a46dfd25650105672933a1769d71f0c33fce3a5c).
+It does not switch profiles, run the app, change Problems or make edits. If that
+proposal is already active, return the project to `"installed"` to review an upgrade.
+
+- The first row shows **project totals**. One authored site can appear under more
+  than one owner or mount. Inspect each placement; identical calls can have different outcomes.
+- Type to search the current page. **Filter results…** works across pages and can
+  combine a status with templates, imperative calls or guard returns. Choose an owner
+  from this page to filter by that name across the project. **Whole project**
+  clears the filters. **Next page** and **Previous page** move through the selected results.
+- Select a finding for its reasoning, installed router and active interpretation,
+  alternatives and checks. **Outcomes** expands destination, parameter and address
+  details where known. **Open Source** selects the authored range. **Related Sources**
+  can open an owner, mount, registration or destination declaration. **All Placements**
+  isolates one site in projects with shared placements. Escape dismisses the review.
+- **Recheck project** starts over, including unsaved edits and closed files. If the
+  project changes during review, the command refuses stale navigation. Recheck instead
+  of relying on an old selection. Save before comparing with a disk-only tool.
+
+For example, consider an id `reports` on path `archive` and a different route on
+path `reports`. Compare both `<a load="reports">` and a root router's
+`load('reports')`. On RC.2 the id can win; on the proposal the path can win.
+An identical rendered href does not mean an identical click. Check the written
+address, copied links and direct entry separately.
+
+**Unchanged** means positive evidence for that placement. **Unresolved** means a
+specific interpretation is uncertain; **Coverage gaps** flag limits such as unproven
+receivers. A **Not router-owned** row is not a migration instruction. Absence of a
+finding cannot certify compatibility. Check the **Manual checks** row and test real
+bookmarks, guards and activation in the browser. See the
+[router migration guide](https://github.com/aurelia/aurelia-ls/blob/main/docs/router-migration.md).
+
+Other LSP clients can send `aurelia/routerMigration` with `uri`, `documentVersion`,
+`target: "redesign-2595-a46dfd2565"` and optional `page: { size: 25 }`. The older
+`"redesign-2595"` target remains independently selectable. Use the returned `reviewKey`
+and `page.nextCursor` as `page.cursor` with the same filters; discard stale results
+and restart without keys or cursor. Re-read the same page and compare `evidenceKey`
+before navigating. Do not mix cursors between apps, filters or pins.
+
 ### Review a router link
 
 For an app using `@aurelia/router@2.0.0-rc.2`, set
@@ -283,8 +327,8 @@ If one route has id `reports` and path `archive` and another has path
 Try hovering `load="route: reports"` too: preserving the click can change the
 address a user copies. Change the route declaration and hover again to recheck.
 
-The comparison is a read-only preview of proposal #2595, not a released version
-or a second typecheck. It compares supported static links, not guard outcomes
+This hover uses the original #2595 snapshot at `1f1641b78b`, not the newer
+migration target or a second typecheck. It compares supported static links, not guard outcomes
 or live page state. Check saved URLs separately: `LegacyUrlSyntax` can change
 how an address opens without restoring old link syntax. Problems and Go to
 Definition still use the active project interpretation. Set the option to `"off"` to hide
@@ -389,6 +433,7 @@ visible. Use the Keyboard Shortcuts editor to replace or remove this default.
 | Aurelia: Go to Resource... | — | Search current navigable resource inventory across active Aurelia workspace folders |
 | Aurelia: Review Build Profile | — | Inspect the active project's Vite build and serve settings and open their source |
 | Aurelia: Review Framework Version | — | Inspect installed packages and active behavior, compare a target and open affected sites |
+| Aurelia: Review Router Migration to #2595 | — | Review template links, calls and guard returns in the active app against the proposal at a46dfd2565 |
 | Aurelia: Open Related File | `Alt+R` | Open a component class or file-backed template, prompting when topology proves multiple counterparts |
 | Aurelia: Go to Resource Available to Active Template... | — | Search resources reported for the active template cursor's current compiler scope, prompting when scope is ambiguous |
 | Aurelia: Refresh | — | Refresh the Aurelia Resources view |

@@ -1,4 +1,4 @@
-import { aureliaWorkspaceEditContentRevision, type ReviewLocation } from "@aurelia-ls/language-server/protocol";
+import { aureliaWorkspaceEditContentRevision, decodeSourceText, type ReviewLocation } from "@aurelia-ls/language-server/protocol";
 import type { CancellationTokenSource, TextDocument, Uri } from "vscode";
 import type { ClientContext } from "../../core/context.js";
 import type { OwnContribution } from "../../core/feature.js";
@@ -67,7 +67,8 @@ export function projectReviewSession(
     locations: Iterable<ReviewLocation | null | undefined>,
   ) => {
     const root = { uri: vscode.Uri.parse(review.projectRootUri, true) };
-    const inProject = (uri: Uri) => !uri.query && !uri.fragment && workspaceFolderContainsUri(root, uri) && sameSession(uri);
+    const inProject = (uri: Uri, dependency = false) => !uri.query && !uri.fragment
+      && workspaceFolderContainsUri(dependency ? session.folder : root, uri) && sameSession(uri);
     if (!current() || !inProject(document.uri) || review.documentVersion !== params.documentVersion) return null;
     const destinations = new Set(locations);
     const sources = new Map<string, ReviewLocation>();
@@ -76,7 +77,7 @@ export function projectReviewSession(
       if (!source) continue;
       const uri = vscode.Uri.parse(source.uri, true);
       const key = documentUriIdentityKey(vscode, uri);
-      if (!inProject(uri) || key == null || (source.documentVersion != null && !opened.has(key))) return null;
+      if (!inProject(uri, source.workspaceDependency) || key == null || (source.documentVersion != null && !opened.has(key))) return null;
       sources.set(key, source);
     }
     const matches = (open: TextDocument, source: ReviewLocation) =>
@@ -86,7 +87,7 @@ export function projectReviewSession(
     const buffers = new Map([...opened].flatMap(([key, open]) =>
       key != null && (sources.has(key) || inProject(open.uri) && (open.isDirty || /\.(?:[cm]?[jt]sx?|html|json)$/iu.test(open.uri.path)))
         ? [[open, open.version] as const] : []));
-    const ready = () => {
+    const ready = (opening?: TextDocument) => {
       if (!current()) return false;
       const documents = vscode.workspace.textDocuments;
       const currentBuffers = new Set(documents);
@@ -94,19 +95,40 @@ export function projectReviewSession(
         if (open.isClosed || open.version !== version || !currentBuffers.has(open)) return false;
       }
       return documents.every(open => {
+        if (open === opening) return true; // Authenticated separately during navigation.
         if (open.isDirty && !buffers.has(open) && inProject(open.uri)) return false;
         const source = sources.get(documentUriIdentityKey(vscode, open.uri) ?? "");
         return source == null || matches(open, source);
       });
     };
-    const unsaved = document.isDirty || [...sources.keys()].some(key => opened.get(key)?.isDirty);
+    const unsaved = document.isDirty || [...buffers.keys()].some(open => open.isDirty);
     const navigate = async (source: ReviewLocation) => {
       const uri = vscode.Uri.parse(source.uri, true);
-      if (!ready() || !inProject(uri) || !destinations.has(source)) return false;
+      if (!ready() || !inProject(uri, source.workspaceDependency) || !destinations.has(source)) return false;
+      const inputs = vscode.workspace.textDocuments.filter(open => sameSession(open.uri))
+        .map(open => ({ open, version: open.version }));
       const target = await vscode.workspace.openTextDocument(uri);
-      if (!ready() || !inProject(target.uri) || !sameDocumentUri(vscode, target.uri, uri) || !matches(target, source)) {
-        return false;
+      if (!sameDocumentUri(vscode, target.uri, uri)) return false;
+      if (!matches(target, source)) {
+        // VS Code can normalize mixed line endings on first open. Authenticate disk against the
+        // original revision first, then accept only a uniform EOL conversion of those exact lines.
+        // Never relax hashes for previously open documents, dirty buffers or edit transactions.
+        const key = documentUriIdentityKey(vscode, uri);
+        if (source.documentVersion != null || opened.has(key) || target.isDirty || target.isClosed) return false;
+        const version = target.version;
+        let disk: string;
+        try {
+          disk = decodeSourceText(await vscode.workspace.fs.readFile(uri)).replace(/^\uFEFF/u, "");
+        } catch {
+          return false;
+        }
+        const visible = target.getText();
+        if (target.version !== version || target.isDirty || target.isClosed
+          || aureliaWorkspaceEditContentRevision(disk) !== source.contentRevision
+          || (disk.replace(/\r\n?/gu, "\n") !== visible && disk.replace(/\r\n?|\n/gu, "\r\n") !== visible)) return false;
       }
+      if (!ready(target) || !inProject(target.uri, source.workspaceDependency)
+        || inputs.some(({ open, version }) => open.isClosed || open.version !== version)) return false;
       const { range } = source;
       await vscode.window.showTextDocument(target, {
         preview: true,
@@ -117,7 +139,7 @@ export function projectReviewSession(
       });
       return true;
     };
-    return { ready, unsaved, navigate };
+    return { ready: () => ready(), unsaved, navigate };
   };
   return { params, current, read, guard };
 }

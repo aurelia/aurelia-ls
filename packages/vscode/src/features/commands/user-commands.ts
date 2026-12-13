@@ -22,6 +22,7 @@ import {
 import { AureliaCommand } from "../../product-contract.js";
 import { reviewBuildProfile } from "./review-build-profile.js";
 import { createFrameworkReview } from "./review-framework.js";
+import { createRouterMigrationReview } from "./review-router-migration.js";
 import type { ClientLogger } from "../../log.js";
 import type {
   AureliaWorkspaceIdentity,
@@ -185,6 +186,10 @@ export const UserCommandsFeature: ClientFeature = {
     const reviewFramework = createFrameworkReview(ctx, own);
     own(vscode.commands.registerCommand(AureliaCommand.ReviewFramework, () =>
       run("reviewFramework", reviewFramework)));
+
+    const reviewRouterMigration = createRouterMigrationReview(ctx, own);
+    own(vscode.commands.registerCommand(AureliaCommand.ReviewRouterMigration, () =>
+      run("reviewRouterMigration", reviewRouterMigration)));
 
     own(vscode.commands.registerCommand(AureliaCommand.OpenResource, (request: ResourceNavigationRequest) =>
       run("openResource", async () => {
