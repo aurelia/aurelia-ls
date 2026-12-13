@@ -5388,7 +5388,7 @@ export interface SemanticTemplateRenameResult {
   /** Exact source token under the initiating cursor, used by LSP prepareRename. */
   readonly activeSource: SemanticSourceReference | null;
   readonly edits: readonly SemanticTemplateRenameEditRow[];
-  /** Explicit alias usages intentionally unchanged by a TypeScript member edit plan.
+  /** Explicit alias usages intentionally unchanged by a member edit plan from either language.
    *  Up to three examples; page template-references at the same cursor for the full selected family. */
   readonly preservedAliases?: {
     readonly total: number;

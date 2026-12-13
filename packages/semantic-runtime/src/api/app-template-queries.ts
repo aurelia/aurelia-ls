@@ -156,6 +156,7 @@ import {
   PropertyBinding,
 } from '../template/runtime-binding.js';
 import { TemplateProductDetails } from '../template/product-details.js';
+import { AttributeClassificationKind } from '../template/attribute-syntax.js';
 import type { BindingCommandExecutable } from '../template/binding-command-execution.js';
 import { isAureliaExpressionIdentifier } from '../expression/expression-scanner.js';
 import { bindableAttributeNameForProperty } from '../resources/bindable-attribute.js';
@@ -566,8 +567,11 @@ export class SemanticAppTemplateQueries {
         || left.editKind.localeCompare(right.editKind)
       );
 
-    if (isBindablePropertyRenameSurface(context.renameSurface)) {
-      const conflict = templateRenameDestinationConflict(this.store, this.emission, placeholder, newName, context.targetSource, edits);
+    if (isBindablePropertyRenameSurface(context.renameSurface) || context.renameSurface === TemplateRenameSurface.BindableAttributeAlias) {
+      const conflict = templateRenameDestinationConflict(
+        this.store, this.emission, placeholder, newName, context.targetSource, edits,
+        context.renameSurface === TemplateRenameSurface.BindableAttributeAlias ? 'attribute' : 'member',
+      );
       if (conflict != null) return templateRenameUnavailable(
         SemanticTemplateRenameUnavailableReason.NameConflict, conflict, placeholder, context.targetSource, activeSource,
       );
@@ -585,6 +589,8 @@ export class SemanticAppTemplateQueries {
         targetSource: context.targetSource,
         activeSource,
         edits,
+        ...(isBindablePropertyRenameSurface(context.renameSurface)
+          ? { preservedAliases: preservedBindableAliases(context.templateUsageRows) } : {}),
         candidateRows: context.candidateRows,
         templateReferenceCount: context.templateUsageRows.length,
         typeScriptReferenceCount: typeScriptLikeEdits.length,
@@ -830,10 +836,6 @@ export class SemanticAppTemplateQueries {
       );
     }
 
-    const preservedAliases = context.templateUsageRows.filter(row =>
-      row.referenceKind === SemanticTemplateReferenceKind.BindableAttribute
-      && row.bindableAttributeSourceKind === SemanticTemplateBindableAttributeSourceKind.ExplicitAlias
-    );
     const aureliaEdits = propagationRows
       .map((row) =>
         templateRenameEditRow(
@@ -871,7 +873,7 @@ export class SemanticAppTemplateQueries {
         targetSource: context.targetSource,
         activeSource: context.activeSource,
         edits: uniqueEdits,
-        preservedAliases: { total: preservedAliases.length, rows: preservedAliases.slice(0, 3) },
+        preservedAliases: preservedBindableAliases(context.templateUsageRows),
         candidateRows: context.candidateRows,
         templateReferenceCount: context.templateUsageRows.length,
         typeScriptReferenceCount: typeScriptLikeEdits.length,
@@ -2884,6 +2886,12 @@ function isBindablePropertyRenameSurface(surface: TemplateRenameSurface): boolea
     || surface === TemplateRenameSurface.BindableProperty;
 }
 
+function preservedBindableAliases(rows: readonly SemanticTemplateReferenceRow[]) {
+  const preserved = rows.filter(row => row.referenceKind === SemanticTemplateReferenceKind.BindableAttribute
+    && row.bindableAttributeSourceKind === SemanticTemplateBindableAttributeSourceKind.ExplicitAlias);
+  return { total: preserved.length, rows: preserved.slice(0, 3) };
+}
+
 function isResourceRenameSurface(surface: TemplateRenameSurface): boolean {
   return isTemplateAddressableResourceRenameSurface(surface)
     || surface === TemplateRenameSurface.ResourceExpression;
@@ -3387,6 +3395,9 @@ function bindableAttributeReferenceRows(
     const syntaxByProduct = new Map(resource.compilation.attributeSyntax.syntaxes.map((syntax) => [syntax.productHandle, syntax]));
     const compilerReachableAttributes = resourceLocalCompilerReachableHtmlAttributeProductHandles(resource);
     for (const classification of resource.compilation.attributeClassification.classifications) {
+      // The outer token of a custom attribute names the resource, even when
+      // its primary property happens to use that spelling. Named options follow below.
+      if (classification.classificationKind !== AttributeClassificationKind.Bindable) continue;
       const bindable = classification.bindable;
       const syntax = syntaxByProduct.get(classification.syntaxProductHandle) ?? null;
       if (

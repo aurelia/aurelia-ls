@@ -182,7 +182,9 @@ export class TemplateElementBindablesInfo {
   ) {}
 
   attr(attribute: string): TemplateBindableReference | null {
-    return this.attrs.find((entry) => entry.definition.attribute === attribute) ?? null;
+    // RuntimeHtml assigns attrs[attr] in definition order. A later bindable
+    // overwrites a duplicate public spelling, even with no compiler error.
+    return this.attrs.findLast((entry) => entry.definition.attribute === attribute) ?? null;
   }
 
   prop(name: string): TemplateBindableReference | null {
@@ -203,7 +205,7 @@ export class TemplateAttributeBindablesInfo {
   ) {}
 
   attr(attribute: string): TemplateBindableReference | null {
-    return this.attrs.find((entry) => entry.definition.attribute === attribute) ?? null;
+    return this.attrs.findLast((entry) => entry.definition.attribute === attribute) ?? null;
   }
 
   prop(name: string): TemplateBindableReference | null {

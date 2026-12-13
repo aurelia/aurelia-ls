@@ -1,0 +1,136 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { expect, test } from 'vitest';
+import { createSemanticRuntime } from '../src/api/runtime.js';
+import type { SemanticTemplateRenameResult } from '../src/api/contracts.js';
+import { semanticRuntimeAnalysisReceiptFor as receipt } from '../src/api/analysis-receipt.js';
+import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
+import { MutableProjectSourceOverlay } from './support/incremental-conformance.js';
+
+const root = path.resolve(import.meta.dirname, '../fixtures/pressure/aliased-bindable-surfaces');
+const card = 'src/product-card.ts';
+const app = 'src/app.html';
+const control = 'src/display-hint.ts';
+
+async function fixture(workspaceRoot = root) {
+  const overlay = new MutableProjectSourceOverlay();
+  const runtime = await createSemanticRuntime({
+    workspaceRoot,
+    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(overlay)),
+  });
+  const read = (file: string) => overlay.readFile(path.join(workspaceRoot, file)) ?? readFileSync(path.join(workspaceRoot, file), 'utf8');
+  const write = (file: string, value: string) => overlay.write(path.join(workspaceRoot, file), value);
+  const cursor = (file: string, needle: string) => {
+    const text = read(file);
+    const start = text.indexOf(needle);
+    expect(start, needle).toBeGreaterThanOrEqual(0);
+    const lines = text.slice(0, start + 1).split('\n');
+    return { filePath: path.join(workspaceRoot, file), line: lines.length - 1, character: lines.at(-1)!.length };
+  };
+  const plan = (file: string, token: string, newName?: string) => runtime.answerAppQuery({
+    kind: file.endsWith('.ts') ? 'template-rename-from-typescript' : 'template-rename',
+    cursor: cursor(file, token), newName, inquiryProfile: 'lsp-cursor', analysisDepth: 'binding-observation',
+    includeAuthoringTemplates: true, appRetention: 'retain-app',
+  });
+  const inspect = (file: string, token: string) => runtime.answerAppQuery({
+    kind: 'template-cursor-info', cursor: cursor(file, token), inquiryProfile: 'lsp-cursor',
+    includeAuthoringTemplates: true, appRetention: 'retain-app',
+  });
+  const edits = async (file: string, token: string, newName: string) => {
+    const result = await plan(file, token, newName);
+    expect(result, result.summary).toMatchObject({ result: 'answered', coverage: 'complete', value: { status: 'available' } });
+    return (result.value as SemanticTemplateRenameResult).edits;
+  };
+  return { read, write, plan, inspect, edits, dispose: () => runtime.retireWorkspaceIncarnation() };
+}
+
+const refused = { value: { status: 'not-available', edits: [] } };
+const conflict = { value: { ...refused.value, reason: 'name-conflict' } };
+
+test('public destination checks follow the selected component, not spelling in an unrelated scope', async () => {
+  const f = await fixture();
+  try {
+    const ts = await f.plan(card, 'labelText', 'headlineText');
+    const template = await f.plan('src/product-card.html', 'labelText', 'headlineText');
+    const aliases = (ts.value as SemanticTemplateRenameResult).preservedAliases;
+    expect(aliases).toMatchObject({ total: 1, rows: [{ name: 'display-label' }] });
+    // The TS and template carriers differ, but both must select the same authored declaration.
+    const tsAlias = aliases!.rows[0]!;
+    const { path: file, start, end, sourceWorkspaceKey } = tsAlias.targetSource!;
+    expect((template.value as SemanticTemplateRenameResult).preservedAliases).toMatchObject({
+      total: 1, rows: [{ ...tsAlias, targetSource: { path: file, start, end, sourceWorkspaceKey } }],
+    });
+    const aliasOnly = await f.plan(app, 'display-label.bind', 'external-label');
+    expect(aliasOnly.value).toMatchObject({ status: 'available' });
+    expect((aliasOnly.value as SemanticTemplateRenameResult).preservedAliases).toBeUndefined();
+    for (const [file, token, name] of [
+      [card, 'title', 'displayLabel'], [app, 'title.bind', 'accentTone'],
+      [app, 'display-label.bind', 'title'], [app, 'display-label.bind', 'accent-tone'],
+    ] as const) {
+      expect(await f.plan(file, token, name), name).toMatchObject(conflict);
+    }
+    // The local display-hint custom attribute on the section is unaffected.
+    const initial = await f.plan(card, 'title', 'displayHint');
+    expect(initial.value).toMatchObject({ status: 'available' });
+    const markup = f.read(app);
+    f.write(app, markup + '<product-card display-hint.bind="aliasLabel"></product-card>');
+    expect(receipt(initial)!.isCurrent()).toBe(false);
+    // This other instance would switch from a custom attribute to the newly named bindable.
+    expect(await f.plan(card, 'title', 'displayHint')).toMatchObject(conflict);
+    expect(await f.plan(app, 'display-label.bind', 'display-hint')).toMatchObject(conflict);
+    f.write(app, markup + '<product-card display-hint.attr="aliasLabel"></product-card>');
+    expect((await f.plan(card, 'title', 'displayHint')).value).toMatchObject({ status: 'available' });
+    f.write(app, markup);
+    expect((await f.plan(card, 'title', 'displayHint')).value).toEqual(initial.value);
+  } finally { f.dispose(); }
+}, 90_000);
+
+test('the compiled duplicate public attribute selects its last definition; edits do not rely on that ordering', async () => {
+  const f = await fixture();
+  try {
+    const original = f.read(card);
+    const change = "@bindable({ attribute: 'display-label' }) badge = '';";
+    for (const later of [true, false]) {
+      const source = later ? original.replace("  @bindable({ attribute: 'accent-tone'", change + "\n  @bindable({ attribute: 'accent-tone'")
+        : original.replace('@bindable title', change + '\n  @bindable title');
+      f.write(card, source);
+      expect((await f.inspect(app, 'display-label.bind')).value).toMatchObject({
+        selectedBindable: { name: later ? 'badge' : 'labelText' },
+      });
+      expect(await f.plan(app, 'display-label.bind', 'other-name')).toMatchObject(conflict);
+    }
+  } finally { f.dispose(); }
+}, 60_000);
+
+test('renaming an attribute cannot silently rename its implicit source expression', async () => {
+  const f = await fixture();
+  try {
+    f.write('src/app.ts', f.read('src/app.ts').replace('  titleText', "  title = 'one'; headline = 'decoy';\n  titleText"));
+    const original = f.read(app);
+    for (const empty of ['', '=""']) {
+      f.write(app, original.replace('title.bind="titleText"', 'title.bind' + empty)
+        .replace('display-label.bind="aliasLabel"', 'display-label.bind' + empty));
+      expect(await f.plan(card, 'title', 'headline')).toMatchObject(refused);
+      expect(await f.plan(app, 'display-label.bind', 'new-label')).toMatchObject(refused);
+      expect(await f.edits(card, 'labelText', 'headlineText')).toHaveLength(2);
+    }
+    f.write(app, original.replace('title.bind="titleText"', 'title.bind="title"'));
+    expect((await f.edits(card, 'title', 'headline')).filter(edit => edit.source?.path === app))
+      .toMatchObject([{ oldText: 'title', newText: 'headline' }]);
+  } finally { f.dispose(); }
+}, 60_000);
+
+test('a custom attribute primary and its outer resource token are not property-derived public keys', async () => {
+  const f = await fixture();
+  try {
+    const original = f.read(control);
+    f.write(app, f.read(app) + '<section display-hint.bind="accentTone"></section>');
+    f.write(control, original.replace("name: 'display-hint'", "name: 'display-hint', defaultProperty: 'tone'"));
+    expect(await f.plan(control, 'tone =', 'hue')).toMatchObject(refused);
+    f.write(control, original);
+    expect(await f.plan(control, 'tone =', 'value')).toMatchObject(conflict);
+    expect((await f.edits(control, 'tone =', 'hue')).filter(row => row.source?.path === app)).toMatchObject([
+      { oldText: 'tone', newText: 'hue' },
+    ]);
+  } finally { f.dispose(); }
+}, 60_000);

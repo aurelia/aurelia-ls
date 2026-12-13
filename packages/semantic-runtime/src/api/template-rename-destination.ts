@@ -19,6 +19,7 @@ import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import type { SemanticTemplateRenameEditRow } from './contracts.js';
 import { describeAddress, semanticExactSourceReference, type SemanticSourceReference } from './source-reference.js';
 import { bindableRenameCallbackConflict } from './bindable-rename-callback.js';
+import { bindableAttributeConflict } from './bindable-rename-attribute.js';
 
 /**
  * Check where the proposed spelling would bind. A declaration can capture an existing read of the new name,
@@ -31,6 +32,7 @@ export function templateRenameDestinationConflict(
   newName: string,
   target: SemanticSourceReference,
   edits: readonly SemanticTemplateRenameEditRow[],
+  surface: 'attribute' | 'member' = 'member',
 ): string | null {
   if (oldName === newName) return null;
   const sourceKey = (source: SemanticSourceReference | null) => {
@@ -45,6 +47,8 @@ export function templateRenameDestinationConflict(
     const key = sourceKey(source);
     return key != null && changed.has(key);
   };
+  const attributeConflict = bindableAttributeConflict(store, emission, oldName, newName, surface, isChanged);
+  if (attributeConflict != null || surface === 'attribute') return attributeConflict;
   const arrows = new Map<ProductHandle, readonly ArrowFunction[]>();
   const typeAccess = new CheckerTypeShapeAccess(store, emission.templates.expressionWorld.projector);
   const callbackConflict = bindableRenameCallbackConflict(store, emission, typeAccess, oldName, newName, isChanged);
