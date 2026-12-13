@@ -1,0 +1,42 @@
+{
+  "sources": {
+    "panels": {
+      "main": "3b815ad9c17f6144c09cdc8d53f75182f5808b06fe69b13a1f7f58c65141d1d9",
+      "holdout": "078922a5ffdf4190a1fa14278d163e4bd528b51f9598894787a0cb495b8f92ec"
+    },
+    "journeys": {
+      "main": "721a1d23c0aae6f9b5cb8dcbbaddfc97ad93c00488026fbdf82282a6eb3a301f",
+      "holdout": "c5055cb4b98e3c3dffd0a5b6d6f1c63a2e93e1ca1a1488a985deb13c3119beed"
+    },
+    "ledger": {
+      "main": "ea525cb920a6c36469ebc3c33ff6e60159026ff63bc495c4133d91878e49f1d8",
+      "holdout": "22b28303a0bd22899d37cf0a999b55d3e5ed14b86c85b942c20199b21a227f51"
+    }
+  },
+  "prompts": {
+    "panels": {
+      "main": "a2e8d3d772142ca65c9a56859ffa64b8fe799b20ca49e7c021a5dcc333118238",
+      "holdout": "c36de01a54de86e549b501784c2b3e959fd864b6e94ce511939f5391647146c5"
+    },
+    "journeys": {
+      "main": "1b0571f5f5c7fcfadf68e6d3b83b7e1a39a08a0bf2a0cc02a61c446187bc970d",
+      "holdout": "d3c44bbee76b20a279f20ec71b4d92940bdcb7a6f29815d243b62707ea18d15c"
+    },
+    "ledger": {
+      "main": "684e32506733be8e543f614253330aa060c494acce4820b2ea1fe4938df5be46",
+      "holdout": "4c4809f5a5d3bc417bb21363a1dcdf2b91238aa21b49134962658097c3b42bc6"
+    }
+  },
+  "documents": {
+    "panels": [
+      "rc2"
+    ],
+    "journeys": [
+      "rc2",
+      "proposal"
+    ],
+    "ledger": [
+      "rc2"
+    ]
+  }
+}

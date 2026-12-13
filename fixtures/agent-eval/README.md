@@ -1,5 +1,8 @@
 # Independent application tasks
 
+For the separate follow-up screen, see [second edit study](second.md).
+The commands and combined verdict below describe the first study.
+
 This directory is for **study operators**, not participants. Use
 [the stager and judge](../../scripts/agent-eval/index.mjs) outside the participant
 workspace. The generated inputs are ordinary npm projects; never copy this
