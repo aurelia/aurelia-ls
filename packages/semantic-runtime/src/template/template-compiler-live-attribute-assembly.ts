@@ -749,7 +749,10 @@ class TemplateCompilerLiveAttributeOwnerAssembly {
     const precedent = this.semantics.singularAttributeBundle(attribute);
     // AttributeSyntax was parsed from the DOM value. Entity decoding is not a hook rewrite;
     // keep the lexical spelling and its offsets on the original HtmlAttribute.
-    const exact = scalar.inputReference?.name === scalar.qualifiedName
+    // Two completed hooks can change a value and then restore its spelling. The last writer,
+    // not the original HTML, supplied that scalar even when the final decoded strings agree.
+    const exact = scalar.scalarWriteRevision === 0
+      && scalar.inputReference?.name === scalar.qualifiedName
       && scalar.qualifiedName === precedent?.syntax.runtimeRawName
       && scalar.currentValue === authoredAttribute.value;
     return new TemplateCompilerLiveAttributeSource(

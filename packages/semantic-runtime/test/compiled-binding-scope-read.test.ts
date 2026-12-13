@@ -138,3 +138,48 @@ test('framework evaluates the scope again after replacement and observes the mem
   expect(astEvaluate(expression, scope, {}, observer)).toBe('shadow');
   expect(calls.at(-2)).toEqual([scope.overrideContext, 'i']);
 });
+
+test('a later hook restoring the decoded value does not restore authored expression provenance', async () => {
+  const file = path.join(workspaceRoot, 'src/app.ts');
+  const markup = '<my-gate><my-card label.bind="item.l&#97;bel"></my-card></my-gate>';
+  const component = (rewrite: boolean) => `
+    import { customElement } from '@aurelia/runtime-html';
+    import template from './app.html';
+    @customElement({ name: 'my-gate', template: '<au-slot></au-slot>' })
+    class Gate {
+      ${rewrite ? "static processContent(el: HTMLElement) { el.children[0].setAttribute('label.bind', 'other'); }" : ''}
+    }
+    @customElement({ name: 'my-card', template: '', bindables: ['label'] })
+    class Card {
+      ${rewrite ? "static processContent(el: HTMLElement) { el.setAttribute('label.bind', 'item.label'); }" : ''}
+    }
+    @customElement({ name: 'app-root', dependencies: [Gate, Card], template })
+    export class App { item = { label: 'live' }; other = 'intermediate'; }
+  `;
+  const overlay = new MutableProjectSourceOverlay();
+  overlay.write(template, markup);
+  overlay.write(file, component(false));
+  const inputs = new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(overlay));
+  const runtime = await createSemanticRuntime({ workspaceRoot, projectInputAuthority: inputs });
+  try {
+    const read = async () => {
+      const app = await runtime.openApp({
+        analysisDepth: 'runtime-topology', includeCompilerOccurrencePrecedents: true, telemetry: { inquiryProfile: 'aot' },
+      });
+      const row = materializeSemanticAppTemplateCompilerHandoffs({ app }).resources.find(r => r.resourceName === 'app-root')!;
+      expect(row.state, JSON.stringify(row.reasons)).toBe('exact');
+      const card = row.value!.definitions.flatMap(d => d.rows.flat())
+        .find(i => i.value.type === Instruction.HydrateElement && i.value.res === 'my-card');
+      expect(card?.value).toMatchObject({ props: [{ to: 'label', from: { name: 'label', object: { name: 'item' } } }] });
+      return card!.scopeReads;
+    };
+    const before = await read();
+    expect(before).toMatchObject([{ memberSource: { start: markup.indexOf('l&#97;bel') } }]);
+    overlay.write(file, component(true));
+    inputs.advance([new SemanticRuntimeProjectInputChange(SemanticRuntimeProjectInputChangeKind.FileValue, file)]);
+    expect(await read()).toBeUndefined();
+    overlay.write(file, component(false));
+    inputs.advance([new SemanticRuntimeProjectInputChange(SemanticRuntimeProjectInputChangeKind.FileValue, file)]);
+    expect(await read()).toEqual(before);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+});
