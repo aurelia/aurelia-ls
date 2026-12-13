@@ -1,0 +1,134 @@
+import {
+  frameworkRevision,
+  semanticFrameworkProfileLabel,
+  type SemanticFrameworkPackage,
+  type SemanticFrameworkProfile,
+  type SemanticFrameworkRule,
+  type SemanticFrameworkSelection,
+  type SemanticFrameworkTarget,
+} from './versions.js';
+
+const compiler = '@aurelia/template-compiler';
+const parser = '@aurelia/expression-parser';
+const html = '@aurelia/runtime-html';
+const runtime = '@aurelia/runtime';
+const conventions = ['@aurelia/vite-plugin', '@aurelia/plugin-conventions'];
+const router = ['@aurelia/router'];
+
+// Evidence cells, not a version ordering. Do not assign a change to an untested later release.
+// One package can select a spelling; an instruction consumed by another package needs the pair.
+const rules = {
+  'let-underscores': [[compiler], 'Preserve underscores in let targets (#2446).'],
+  'repeat-object-pattern': [[parser], 'Validate reserved names in repeat object patterns (#2448).'],
+  'repeat-object-reactivity': [[parser, runtime, html], 'Expose reactive repeat object properties (#2448).'],
+  'conventions-static-au': [conventions, 'Recognize static $au metadata structurally (#2450).'],
+  'conventions-export': [conventions, 'Require an exported class for in-file convention discovery (#2455).'],
+  'linked-else': [[compiler, html], 'Continue a conditional chain through a linked else and if (#2453).'],
+  'native-text': [[compiler, html], 'Bind interpolated native textarea and title content as text (#2563).'],
+  'optional-ancestor': [[parser, runtime], 'Guard the optional ancestor at its authored depth (#2471).'],
+  'array-result-reconnect': [[html], 'Reconnect unchanged arrays on content refresh (#2469).'],
+  'router.convention-id': [router, 'Apply the revised convention route identity.'],
+  'router.lazy-factory': [router, 'Recognize lazy route factories (#2556).'],
+  'router.link': [router, 'Separate path and identity in the router proposal (#2595).'],
+} as const;
+type RuleId = keyof typeof rules;
+type Release = Readonly<Partial<Record<RuleId, boolean>>>;
+
+const legacy = {
+  'let-underscores': false,
+  'conventions-static-au': false,
+  'conventions-export': false,
+  'repeat-object-pattern': false,
+  'repeat-object-reactivity': false,
+  'linked-else': false,
+  'native-text': false,
+  'optional-ancestor': false,
+  'array-result-reconnect': false,
+  'router.convention-id': false,
+  'router.lazy-factory': false,
+  'router.link': false,
+};
+const rc2 = {
+  ...legacy,
+  'let-underscores': true,
+  'conventions-static-au': true,
+  'repeat-object-pattern': true,
+  'repeat-object-reactivity': true,
+  'router.convention-id': true,
+};
+const master = {
+  ...rc2,
+  'conventions-export': true,
+  'linked-else': true,
+  'native-text': true,
+  'optional-ancestor': true,
+  'array-result-reconnect': true,
+  'router.lazy-factory': true,
+};
+const releases: Readonly<Record<SemanticFrameworkTarget, Release>> = {
+  '2.0.0-rc.0': legacy,
+  '2.0.0-rc.1': legacy,
+  '2.0.0-rc.2': rc2,
+  'master-af62886741': master,
+  'redesign-2595': { 'router.convention-id': true, 'router.lazy-factory': true, 'router.link': true },
+};
+
+/** Pure selection seam for testing a prospective *partial* rollover without adding a fake public release. */
+export function frameworkRules(
+  profile: SemanticFrameworkProfile,
+  packages: readonly SemanticFrameworkPackage[],
+  published: ReadonlyMap<string, Release> = publishedRules,
+  base: SemanticFrameworkProfile = 'installed',
+): readonly SemanticFrameworkRule[] {
+  return (Object.keys(rules) as RuleId[]).map(id => {
+    const [owners, description] = rules[id];
+    const role = owners === router ? 'router' : owners === conventions ? 'tooling' : 'compiler';
+    const effective = profile === 'redesign-2595' && role !== 'router'
+      ? base === 'redesign-2595' ? 'installed' : base : profile;
+    let enabled: boolean | undefined;
+    let basis: string;
+    if (effective !== 'installed') {
+      enabled = releases[effective][id];
+      basis = semanticFrameworkProfileLabel(effective) + ' (explicit)';
+    } else {
+      const rows = packages.filter(row => row.role === role && row.kind !== 'type');
+      const matched = owners.flatMap(name => rows.filter(row => (row.name ?? row.specifier) === name));
+      const versions = new Set(matched.map(row => row.version));
+      const version = matched[0]?.version;
+      const complete = owners.every(name => matched.some(row => row.name === name))
+        && matched.every(row => row.status === 'resolved' || row.status === 'unsupported');
+      if (complete && versions.size === 1 && version != null) {
+        enabled = published.get(version)?.[id];
+      }
+      basis = !complete ? 'missing or unresolved package evidence'
+        : versions.size !== 1 ? 'mixed installed versions'
+        : enabled == null ? 'unverified installed version' : 'installed ' + version;
+    }
+    const state = enabled == null ? 'unknown' : enabled ? 'enabled' : 'disabled';
+    return Object.freeze({ id, state, explanation: description + ' ' + owners.join(' + ') + ': ' + basis + '.' });
+  });
+}
+
+const publishedRules = new Map<string, Release>(
+  Object.entries(releases).filter(([id]) => /^\d/.test(id)),
+);
+
+export function selectFramework(
+  profile: SemanticFrameworkProfile,
+  packages: readonly SemanticFrameworkPackage[],
+  base?: SemanticFrameworkProfile,
+): SemanticFrameworkSelection {
+  const rules = Object.freeze(frameworkRules(profile, packages, publishedRules, base));
+  const unknown = rules.filter(row => row.state === 'unknown').length;
+  const label = semanticFrameworkProfileLabel(profile);
+  const versions = new Set(packages.flatMap(row => row.version == null ? [] : [row.version]));
+  const installed = versions.size > 1 ? 'Mixed installed versions' : versions.size === 0
+    ? 'No established installed version' : 'Installed ' + [...versions][0];
+  return Object.freeze({
+    profile, label, revision: frameworkRevision(profile), packages, rules,
+    observations: Object.freeze([]),
+    summary: label + '. ' + installed + '; ' + unknown + ' of ' + rules.length + ' rules unresolved.'
+      + (profile === 'installed' ? '' : ' Explicit interpretation; installation unchanged.')
+      + ' Resolution does not prove registration.',
+  });
+}

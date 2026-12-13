@@ -1,0 +1,91 @@
+/** Editing profiles, not build-ABI promises. A development name always denotes the same revision. */
+const published = ['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2'] as const;
+const development = ['master-af62886741', 'redesign-2595'] as const;
+export const SEMANTIC_FRAMEWORK_TARGETS = Object.freeze([...published, ...development] as const);
+export const SEMANTIC_FRAMEWORK_ACTIVE_PROFILES = Object.freeze(['installed', ...development] as const);
+export type SemanticFrameworkTarget = typeof SEMANTIC_FRAMEWORK_TARGETS[number];
+export type SemanticFrameworkProfile = 'installed' | SemanticFrameworkTarget;
+
+const profiles = {
+  installed: { label: 'Installed packages', revision: null },
+  '2.0.0-rc.0': { label: 'Aurelia 2.0.0-rc.0 (limited coverage)', revision: '9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d' },
+  '2.0.0-rc.1': { label: 'Aurelia 2.0.0-rc.1', revision: 'df25c70f86355288b0ba1da7da5112bd30b25d1a' },
+  '2.0.0-rc.2': { label: 'Aurelia 2.0.0-rc.2', revision: '4ff60906593bdedc9f9dc6003606ba138df87f0e' },
+  'master-af62886741': { label: 'Development: master at af62886741', revision: 'af62886741e5f4fbf6a7ca386565c163cd03e374' },
+  'redesign-2595': { label: 'Router proposal #2595 at 1f1641b78b (router only)', revision: '1f1641b78b8b0eb275c96f7ff66f57f2c8d1e423' },
+} as const;
+
+export function semanticFrameworkProfileLabel(profile: SemanticFrameworkProfile): string {
+  return profiles[profile].label;
+}
+
+export function frameworkRevision(profile: SemanticFrameworkProfile): string | null {
+  return profiles[profile].revision;
+}
+
+export function publishedFrameworkTarget(version: string | null): SemanticFrameworkTarget | null {
+  return published.find(release => release === version) ?? null;
+}
+
+/** Call only at an admitted registration. An implicit target must come from *that* package edge. */
+export function selectRouterTarget(version: string | null, profile: SemanticFrameworkProfile): SemanticFrameworkTarget | null {
+  return profile === 'installed' ? publishedFrameworkTarget(version) : profile;
+}
+
+export interface SemanticFrameworkPackage {
+  /** Absolute importing file, never the checker's potentially merged declaration owner. */
+  readonly importer: string;
+  readonly specifier: string;
+  readonly mode: 'import' | 'require' | null;
+  readonly role: 'compiler' | 'tooling' | 'router' | 'other';
+  readonly kind: 'value' | 'type' | 'dependency';
+  /** Range or npm alias from the importing package, not the installed version. */
+  readonly requested: string | null;
+  readonly name: string | null;
+  readonly version: string | null;
+  readonly manifest: string | null;
+  readonly linked: boolean;
+  readonly resolvedFile: string | null;
+  /** Conditional JavaScript candidate; does not establish execution or registration. */
+  readonly runtimeFile: string | null;
+  readonly status: 'resolved' | 'missing' | 'unknown' | 'unsupported' | 'mismatch';
+}
+
+export interface SemanticFrameworkRule {
+  readonly id: string;
+  readonly state: 'enabled' | 'disabled' | 'unknown';
+  readonly explanation: string;
+}
+
+/** A site selected by the semantic owner. Absolute path and half-open UTF-16 offsets. */
+export interface SemanticFrameworkObservation {
+  readonly rule: string;
+  readonly filePath: string;
+  readonly start: number;
+  readonly end: number;
+  readonly state: 'known' | 'unknown';
+  /** Stable behavior identity independent of presentation and profile names. */
+  readonly value: string;
+  readonly message: string;
+}
+
+export interface SemanticFrameworkSelection {
+  readonly profile: SemanticFrameworkProfile;
+  /** Source revision of the explicit interpretation, never a claim about installed bytes. */
+  readonly revision: string | null;
+  readonly label: string;
+  readonly packages: readonly SemanticFrameworkPackage[];
+  readonly rules: readonly SemanticFrameworkRule[];
+  readonly observations: readonly SemanticFrameworkObservation[];
+  readonly summary: string;
+}
+
+/** Keep the existing editing baseline for open inputs, without claiming verified behavior. */
+export function frameworkRuleEnabled(
+  rules: readonly SemanticFrameworkRule[] | undefined,
+  id: string,
+  fallback: boolean,
+): boolean {
+  const state = rules?.find(rule => rule.id === id)?.state;
+  return state === 'enabled' || ((state == null || state === 'unknown') && fallback);
+}

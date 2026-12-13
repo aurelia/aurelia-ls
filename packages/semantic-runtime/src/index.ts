@@ -6,6 +6,17 @@ export * from './app-builder/index.js';
 export * from './api/index.js';
 export * from './diagnostic-action/index.js';
 export * from './fixture-verification/index.js';
+export {
+  SEMANTIC_FRAMEWORK_ACTIVE_PROFILES,
+  SEMANTIC_FRAMEWORK_TARGETS,
+  semanticFrameworkProfileLabel,
+  type SemanticFrameworkObservation,
+  type SemanticFrameworkPackage,
+  type SemanticFrameworkProfile,
+  type SemanticFrameworkRule,
+  type SemanticFrameworkSelection,
+  type SemanticFrameworkTarget,
+} from './framework/versions.js';
 export * from './source-plan/index.js';
 export * from './support-state.js';
 export * from './telemetry/index.js';
