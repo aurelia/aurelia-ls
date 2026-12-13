@@ -1,5 +1,6 @@
 import type { ExpressionParseResult } from '../expression/parse-result-algebra.js';
 import { ExpressionParseResultKind } from '../expression/parse-result-algebra.js';
+import { frameworkRuleEnabled } from '../framework/versions.js';
 import { runtimeAcceptedBindingExpressionAstForResult } from './expression-parse-projection.js';
 import type {
   AddressHandle,
@@ -327,7 +328,9 @@ export function templateControllerLinks<T>(
   attributes: readonly T[],
   classificationFor: (attribute: T) => Pick<AttributeClassification, 'classificationKind' | 'resource'>,
 ): ReadonlyMap<T, TemplateControllerLink> | undefined {
-  if (reads.world.compilerTarget !== 'post-rc2-preview' || attributes.length < 2) return;
+  if (attributes.length < 2 || !frameworkRuleEnabled(
+    reads.world.frameworkRules, 'linked-else', reads.world.compilerTarget === 'post-rc2-preview',
+  )) return;
   let outer: T | undefined;
   let links: Map<T, TemplateControllerLink> | undefined;
   for (const attribute of attributes) {
