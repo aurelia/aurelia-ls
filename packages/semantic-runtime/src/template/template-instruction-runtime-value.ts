@@ -331,6 +331,7 @@ export class TemplateCompilerRuntimeInstructionFamilyValue {
   readonly #authority: object;
   readonly #productDetails: ProductDetailReadView;
   readonly #valueByInstruction: ReadonlyMap<TemplateInstruction, TemplateCompilerRuntimeInstructionValue>;
+  readonly #bindingSources: ReadonlyMap<RuntimeExpressionAstValue, ExpressionAstNode>;
 
   constructor(
     authority: object,
@@ -339,7 +340,9 @@ export class TemplateCompilerRuntimeInstructionFamilyValue {
     readonly resourceRepresentation: TemplateCompilerRuntimeResourceRepresentation.Name,
     readonly contexts: readonly TemplateCompilerRuntimeInstructionContextValue[],
     readonly instructions: readonly TemplateCompilerRuntimeInstructionValueEntry[],
+    bindingSources: ReadonlyMap<RuntimeExpressionAstValue, ExpressionAstNode>,
   ) {
+    this.#bindingSources = bindingSources;
     this.#valueByInstruction = new Map(instructions.map((entry) => [entry.instruction, entry.value]));
     if (
       authority !== runtimeInstructionFamilyAuthority
@@ -368,6 +371,11 @@ export class TemplateCompilerRuntimeInstructionFamilyValue {
 
   valueForInstruction(instruction: TemplateInstruction): TemplateCompilerRuntimeInstructionValue | null {
     return this.#valueByInstruction.get(instruction) ?? null;
+  }
+
+  /** The selected parser hole/property, by actual wire identity (including nested props), never by text or ordinal. */
+  bindingSourceFor(value: RuntimeExpressionAstValue): ExpressionAstNode | null {
+    return this.#bindingSources.get(value) ?? null;
   }
 
   isCurrent(): boolean {
@@ -496,6 +504,7 @@ export function projectTemplateCompilerRuntimeInstructionFamily(
       request.resourceRepresentation,
       contexts,
       entries,
+      projector.bindingSources,
     ),
     [],
   );
@@ -640,6 +649,7 @@ interface RuntimeInstructionValueProjectionRequest {
 
 class RuntimeInstructionValueProjector {
   readonly reasons: TemplateCompilerRuntimeInstructionReason[] = [];
+  readonly bindingSources = new Map<RuntimeExpressionAstValue, ExpressionAstNode>();
   private readonly instructionByProduct: ReadonlyMap<ProductHandle, TemplateInstruction>;
   private readonly contextByCompiledTemplate: ReadonlyMap<ProductHandle, TemplateCompilerContextFamilyValueContext>;
   private readonly projected = new Map<TemplateInstruction, TemplateCompilerRuntimeInstructionValue>();
@@ -1055,7 +1065,12 @@ class RuntimeInstructionValueProjector {
       );
       return null;
     }
-    return this.runtimeAstValue(instruction, ast);
+    const value = this.runtimeAstValue(instruction, ast);
+    if (value != null && (instruction.instructionKind === TemplateInstructionKind.TextBinding
+      || instruction.instructionKind === TemplateInstructionKind.PropertyBinding)) {
+      this.bindingSources.set(value, ast);
+    }
+    return value;
   }
 
   private runtimeAstValue(

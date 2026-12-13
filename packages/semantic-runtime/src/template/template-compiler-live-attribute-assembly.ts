@@ -40,6 +40,7 @@ import {
   type HtmlElement,
 } from './html-ir.js';
 import type { TemplateInstruction } from './instruction-ir.js';
+import { runtimeExpressionParseContextForAddress } from './runtime-expression-source-address.js';
 import {
   isTemplateSpecialAttributeName,
 } from './special-attribute-source.js';
@@ -564,6 +565,15 @@ class TemplateCompilerLiveAttributeOwnerAssembly {
       );
     }
 
+    // Only the unchanged, singular DOM value has the authored attribute's decoded offsets. A hook
+    // rewrite or a valueless shorthand can supply a completely different expression to the parser.
+    const authored = frame.source.authoredAttribute;
+    const valueContext = frame.source.hasExactAuthoredScalar && authored?.valueAddressHandle != null
+      && authored.value !== '' && syntax.rawValue === authored.value && this.request.preWalk != null
+      ? runtimeExpressionParseContextForAddress(
+          this.request.preWalk.binding.browserEmission.publication, authored.valueAddressHandle,
+        )
+      : undefined;
     const command = classification.bindingCommand == null
       ? null
       : executeTemplateCompilerLiveBindingCommand(new TemplateCompilerLiveBindingCommandRequest(
@@ -575,7 +585,7 @@ class TemplateCompilerLiveAttributeOwnerAssembly {
         syntax.command ?? classification.bindingCommand.name,
         this.handles.commandSite(frame),
         classification.bindable?.definition ?? null,
-        null,
+        valueContext ?? null,
         classification.reads.bindingCommand ?? undefined,
       ));
     if (command?.state === TemplateCompilerLiveBindingCommandState.Open) {
@@ -600,6 +610,7 @@ class TemplateCompilerLiveAttributeOwnerAssembly {
         this.request.compilerReads.readParsedExpression(
           valueSelection.rawValue,
           valueSelection.entryFamily,
+          valueSelection.rawValue === syntax.rawValue ? valueContext : undefined,
         ),
       );
     const parseCompletion = completionForParses([

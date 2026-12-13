@@ -1695,6 +1695,14 @@ definition object references with stable definition IDs while retaining source r
 artifact mapping. AOT realizes those facts; semantic-runtime does not choose JavaScript names, Vite module IDs, DI
 substitutions, or source-map encoding.
 
+For a direct text hole or a to-view custom-element property, an instruction's optional `scopeReads` joins the
+actual lowered expression to the parser and connectable access sequence. A nested property is addressed by its
+final `props` index, not its attribute spelling or semantic instruction inventory position. Only unchanged authored
+values carry the original decoded offsets. These are positive facts, not an exhaustive dependency list. A direct
+iterator declaration does not bypass scope lookup or the observation of a reassigned local. The renderer, strict
+mode, live receiver, member guard and result handling still matter; even an unchanged Array can follow a different
+observation path on a source change than on a collection notification.
+
 The materializer can select project-relative or absolute template paths and can explicitly include authoring resources
 for whole-project build discovery. Ordinary IDE/MCP app queries do not load this boundary or pay for parse5/compiler
   allocations. Local-template roots are grouped with their nearest source-attached owner; parent identity, declaration/

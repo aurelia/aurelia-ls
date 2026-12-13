@@ -9,6 +9,7 @@ import type { AddressHandle, IdentityHandle, ProductHandle, ProvenanceHandle } f
 import type { FieldProvenance } from '../kernel/provenance.js';
 import type { KernelStore } from '../kernel/store.js';
 import type { RuntimeExpressionAstValue } from '../expression/runtime-ast-value.js';
+import { compiledBindingScopeReads, type TemplateCompilerCompiledHandoffScopeRead } from './compiled-binding-scope-read.js';
 import type { ExpressionType } from '../expression/ast.js';
 import type { BindableDefinition, BindableSetterKind } from '../resources/bindable-definition.js';
 import {
@@ -65,7 +66,7 @@ import {
 } from './template-instruction-runtime-value.js';
 
 export const TEMPLATE_COMPILER_COMPILED_HANDOFF_VERSION =
-  'semantic-runtime/template-compiler-compiled-handoff/v10' as const;
+  'semantic-runtime/template-compiler-compiled-handoff/v11' as const;
 
 export interface TemplateCompilerCompiledHandoffValue {
   readonly compilerTarget: TemplateCompilerTarget;
@@ -343,6 +344,8 @@ export interface TemplateCompilerCompiledHandoffEvidence {
 
 export interface TemplateCompilerCompiledHandoffInstruction {
   readonly value: TemplateCompilerCompiledHandoffInstructionValue;
+  /** Positive source/effect facts only. Absence does not imply absence of reads. Never part of the runtime wire. */
+  readonly scopeReads?: readonly TemplateCompilerCompiledHandoffScopeRead[];
   readonly source: SemanticSourceReference | null;
   readonly fieldProvenance: readonly TemplateCompilerCompiledHandoffFieldProvenance[];
 }
@@ -518,7 +521,7 @@ function projectCompiledHandoff(
     request.store,
     request.spreadPlansByInstruction ?? new Map(),
     entry.local,
-    (entry.local?.definitions ?? request.definitions).family,
+    entry.local?.definitions ?? request.definitions,
   ));
   return {
     schemaVersion: TEMPLATE_COMPILER_COMPILED_HANDOFF_VERSION,
@@ -558,7 +561,7 @@ function projectDefinition(
   store: KernelStore,
   spreadPlansByInstruction: ReadonlyMap<TemplateInstruction, TemplateCompilerCompiledHandoffSpreadPlan>,
   local: TemplateCompilerCompiledHandoffLocalFamilyProjection | null,
-  family: TemplateCompilerContextFamilyValue,
+  definitions: TemplateCompilerCompiledDefinitionFamilyValue,
 ): TemplateCompilerCompiledHandoffDefinition {
   const definitionId = requireMap(definitionIds, location.context, 'definition context');
   const values = overlay.instructions;
@@ -575,7 +578,8 @@ function projectDefinition(
         definitionIds,
         store,
         spreadPlansByInstruction,
-        family,
+        definitions.family,
+        compiledBindingScopeReads(definitions.instructionValues, location.context, rowIndex, value, store),
       )
     )),
     surrogates: values.surrogates.map((value, instructionIndex) =>
@@ -585,7 +589,7 @@ function projectDefinition(
         definitionIds,
         store,
         spreadPlansByInstruction,
-        family,
+        definitions.family,
       )
     ),
   };
@@ -895,6 +899,7 @@ function projectInstruction(
   store: KernelStore,
   spreadPlansByInstruction: ReadonlyMap<TemplateInstruction, TemplateCompilerCompiledHandoffSpreadPlan>,
   family: TemplateCompilerContextFamilyValue,
+  scopeReads?: readonly TemplateCompilerCompiledHandoffScopeRead[],
 ): TemplateCompilerCompiledHandoffInstruction {
   const handle = instruction.sourceAddressHandle;
   const hole = handle == null ? null : family.textHoleSources.get(handle);
@@ -914,6 +919,7 @@ function projectInstruction(
       spreadPlansByInstruction,
       instruction,
     ),
+    ...(scopeReads?.length ? { scopeReads } : {}),
     source,
     fieldProvenance: fieldProvenance(instruction.fieldProvenance, store),
   };
