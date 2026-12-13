@@ -2,6 +2,7 @@ import { frameworkInputKey, selectAppFramework, type AppFrameworkContexts } from
 import { FrameworkPackageGraph } from '../framework/installed-packages.js';
 import { selectFramework } from '../framework/release-rules.js';
 import type { SemanticFrameworkProfile, SemanticFrameworkSelection } from '../framework/versions.js';
+import { collectI18nObservations } from '../i18n/translation-observations.js';
 import { collectConstructorObservations } from '../template/constructor-observations.js';
 import { collectNativeTextObservations } from '../template/native-text-observations.js';
 import { collectLetObservations } from '../template/let-observations.js';
@@ -454,6 +455,7 @@ export class AureliaAppWorldProjectEmission {
       observations: [
         ...this.resources.frameworkObservations,
         ...this.templates.resources.flatMap(resource => [
+          ...collectI18nObservations(this.store, resource, dir, this.i18n),
           ...collectConstructorObservations(this.store, resource, dir),
           ...collectNativeTextObservations(this.store, resource, dir),
           ...collectLetObservations(this.store, resource, dir),

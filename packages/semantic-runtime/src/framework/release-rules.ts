@@ -1,5 +1,6 @@
 import {
   frameworkRevision,
+  publishedFrameworkTarget,
   semanticFrameworkProfileLabel,
   type SemanticFrameworkPackage,
   type SemanticFrameworkProfile,
@@ -14,6 +15,7 @@ const html = '@aurelia/runtime-html';
 const runtime = '@aurelia/runtime';
 const conventions = ['@aurelia/vite-plugin', '@aurelia/plugin-conventions'];
 const router = ['@aurelia/router', '@aurelia/route-recognizer', html];
+const translation = ['@aurelia/i18n'];
 
 // Evidence cells, not a version ordering. Do not assign a change to an untested later release.
 // One package can select a spelling; an instruction consumed by another package needs the pair.
@@ -29,6 +31,7 @@ const rules = {
   'constructor-terminator': [[parser], 'Accept a bare constructor before the end of an argument list.'],
   'optional-ancestor': [[parser, runtime], 'Guard the optional ancestor at its authored depth (#2471).'],
   'array-result-reconnect': [[html], 'Reconnect unchanged arrays on content refresh (#2469).'],
+  'i18n-text': [translation, 'Render text translations literally instead of parsing HTML (#2424).'],
   'router.convention-id': [router, 'Apply the revised convention route identity.'],
   'router.lazy-factory': [router, 'Recognize lazy route factories (#2556).'],
   'router.link': [router, 'Separate path and identity in the router proposal (#2595).'],
@@ -48,6 +51,7 @@ const legacy = {
   'constructor-terminator': false,
   'optional-ancestor': false,
   'array-result-reconnect': false,
+  'i18n-text': false,
   'router.convention-id': false,
   'router.lazy-factory': false,
   'router.link': false,
@@ -70,6 +74,7 @@ const master = {
   'optional-ancestor': true,
   'array-result-reconnect': true,
   'router.lazy-factory': true,
+  'i18n-text': true,
 };
 const releases: Readonly<Record<SemanticFrameworkTarget, Release>> = {
   '2.0.0-rc.0': legacy,
@@ -90,9 +95,13 @@ export function frameworkRules(
   published: ReadonlyMap<string, Release> = publishedRules,
   base: SemanticFrameworkProfile = 'installed',
 ): readonly SemanticFrameworkRule[] {
-  return (Object.keys(rules) as RuleId[]).map(id => {
+  // Don't report a missing optional translation provider for apps that never request it.
+  const relevant = (Object.keys(rules) as RuleId[]).filter(id => id !== 'i18n-text'
+    || packages.some(row => row.kind !== 'type' && (row.name === '@aurelia/i18n' || row.specifier === '@aurelia/i18n')));
+  return relevant.map(id => {
     const [owners, description] = rules[id];
-    const role = owners === router ? 'router' : owners === conventions ? 'tooling' : 'compiler';
+    const role = owners === router ? 'router' : owners === conventions ? 'tooling'
+      : owners === translation ? 'other' : 'compiler';
     const effective = profile === 'redesign-2595' && role !== 'router'
       ? base === 'redesign-2595' ? 'installed' : base : profile;
     let enabled: boolean | undefined;
@@ -102,10 +111,11 @@ export function frameworkRules(
       basis = semanticFrameworkProfileLabel(effective) + ' (explicit)';
     } else {
       const rows = packages.filter(row => row.role === role && row.kind !== 'type');
-      const matched = owners.flatMap(name => rows.filter(row => (row.name ?? row.specifier) === name));
+      const matched = owners.flatMap(name => rows.filter(row => row.name === name || row.specifier === name));
       const versions = new Set(matched.map(row => row.version));
       const version = matched[0]?.version;
       const complete = owners.every(name => matched.some(row => row.name === name))
+        && (role !== 'tooling' || matched.every(row => row.runtimeFile != null))
         && matched.every(row => row.status === 'resolved' || row.status === 'unsupported');
       const routerSkew = owners === router && matched.some(row => row.name === html
         && packages.some(app => app.role === 'compiler' && app.kind !== 'type' && app.name === html
@@ -119,12 +129,15 @@ export function frameworkRules(
         : enabled == null ? 'unverified installed version' : 'installed ' + version;
     }
     const state = enabled == null ? 'unknown' : enabled ? 'enabled' : 'disabled';
-    return Object.freeze({ id, state, basis: effective === 'installed' ? 'installed' : 'explicit', explanation: description + ' ' + owners.join(' + ') + ': ' + basis + '.' });
+    return Object.freeze({
+      id, state, basis: effective === 'installed' ? 'installed' : 'explicit',
+      explanation: description + ' ' + owners.join(' + ') + ': ' + basis + '.',
+    });
   });
 }
 
 const publishedRules = new Map<string, Release>(
-  Object.entries(releases).filter(([id]) => /^\d/.test(id)),
+  Object.entries(releases).filter(([id]) => publishedFrameworkTarget(id) != null),
 );
 
 export function selectFramework(
