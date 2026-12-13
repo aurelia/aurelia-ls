@@ -6,7 +6,6 @@ import {
   type ExpressionParseResult,
 } from '../expression/parse-result-algebra.js';
 import ts from 'typescript';
-import { ExpressionParser } from '../expression/expression-parser.js';
 import {
   isAureliaExpressionIdentifier,
   isAureliaExpressionIdentifierName,
@@ -2552,7 +2551,12 @@ function cursorFocusedExpressionResult(
     return expressionParse.result;
   }
 
-  return new ExpressionParser().parse(
+  // Refocus the active hole with the exact service that parsed this site. A fresh standalone parser
+  // could accept syntax that the installed parser rejected, even beside that parser's own diagnostic.
+  const parser = expressionParse.parserProductHandle == null ? null
+    : store.productDetails.read(TemplateProductDetails.ExpressionParserService, expressionParse.parserProductHandle);
+  if (parser == null) return expressionParse.result;
+  return parser.parse(
     site.rawValue,
     site.entryFamily,
     {

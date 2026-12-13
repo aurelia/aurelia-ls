@@ -315,7 +315,14 @@ export function compareTemplateExpressionParserServiceDetails(
   next: TemplateExpressionParserService,
   context: KernelPublicationComparisonContext,
 ): KernelComparablePublicationDecision {
-  return compareContainerService(previous, next, context);
+  // A package replacement or profile switch can preserve all handles while changing parse results.
+  return compareContainerService(
+    previous,
+    next,
+    context,
+    sameArrays(previous.frameworkRules ?? [], next.frameworkRules ?? [],
+      (left, right) => left.id === right.id && left.state === right.state),
+  );
 }
 
 export function compareTemplateAttributeMapperServiceDetails(

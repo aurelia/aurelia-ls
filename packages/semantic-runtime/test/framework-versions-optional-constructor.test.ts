@@ -2,7 +2,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
 
-import { SemanticAppQueryKind, type SemanticTemplateDiagnosticsResult } from '../src/api/contracts.js';
+import {
+  SemanticAppQueryKind,
+  type SemanticTemplateCompletionResult,
+  type SemanticTemplateCursorInfoResult,
+  type SemanticTemplateDiagnosticsResult,
+} from '../src/api/contracts.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { ExpressionParser } from '../src/expression/expression-parser.js';
 import { ExpressionParseResultInspector } from '../src/expression/parse-result-inspection.js';
@@ -87,3 +92,35 @@ test.each(['installed', 'master-af62886741'] as const)('constructor syntax reach
     runtime.retireWorkspaceIncarnation();
   }
 }, 30_000);
+
+test('a profile-only edit and reversal replace the retained parser for cursor-focused interpolation', async () => {
+  const root = fileURLToPath(new URL('../fixtures/pressure/app-pattern-convention-minimal-app/', import.meta.url));
+  const filePath = path.join(root, 'src/my-app.html');
+  const markup = '<p>🍏 ${describe([new Map, label])}</p>';
+  const offset = markup.indexOf('Map') + 1;
+  const cursor = { filePath, offset, line: 0, character: offset };
+  const overlay = new MutableProjectSourceOverlay();
+  overlay.write(path.join(root, 'src/my-app.ts'),
+    'export class MyApp { label = "value"; describe(values: unknown[]) { return values.length; } }');
+  overlay.write(filePath, markup);
+  const config = path.join(root, 'aurelia.project.json');
+  overlay.write(config, '{"version": 2}');
+  const runtime = await createSemanticRuntime({
+    workspaceRoot: root,
+    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(overlay)),
+  });
+  try {
+    for (const frameworkProfile of ['installed', 'master-af62886741', 'installed']) {
+      overlay.write(config, JSON.stringify({ version: 2, frameworkProfile }));
+      const app = await runtime.openApp({ analysisDepth: 'binding-observation' });
+      const info = app.ask({ kind: SemanticAppQueryKind.TemplateCursorInfo, cursor }).value as SemanticTemplateCursorInfoResult;
+      const list = app.ask({ kind: SemanticAppQueryKind.TemplateCompletions, cursor }).value as SemanticTemplateCompletionResult;
+      const rejected = frameworkProfile === 'installed';
+      expect(info.diagnostics.map(row => row.frameworkErrorCode)).toEqual(rejected ? ['AUR0167'] : []);
+      expect(info.expressionFrontier?.expectedContinuationClasses ?? []).toEqual(rejected ? ['open-paren'] : []);
+      expect(list.expressionFrontier).toEqual(info.expressionFrontier);
+    }
+  } finally {
+    runtime.retireWorkspaceIncarnation();
+  }
+}, 45_000);
