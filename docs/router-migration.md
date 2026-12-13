@@ -54,8 +54,9 @@ The newer pin includes a [fix for disabled href handling](https://github.com/aur
 With `useHref: false`, the router did not intercept clicks but could still
 rewrite the attribute. The fix leaves the value as written. Check the
 document base and hash mode: `href="reports"` may now request a document
-instead of changing an in-app hash. Links using `load` are unaffected by
-this option.
+instead of changing an in-app hash. An object bound to `href` can appear as
+`[object Object]`. If you meant to bind a route instruction, check whether
+`load` is appropriate. This option doesn't affect `load`.
 
 ## One name, two destinations
 
@@ -84,6 +85,13 @@ An active check asks about a live route tree. A guard may redirect, deny or
 never run. Inspect the operation and starting context before interpreting an
 answer.
 
+If the intent is to keep opening Archive in this example, try
+`router.load({ component: 'reports' })` in the method and
+`load="route: reports"` on the anchor. Recheck the rendered address: keeping
+the click does **not** keep the link people copied. If the intent is to open
+the page at the path `reports`, the bare string may already express it under
+the proposal.
+
 ## Check all placements before changing a shared source
 
 One template or method can be used under multiple mounts. Suppose Sales has
@@ -98,6 +106,12 @@ Count source sites separately from placements. A site can have a changed
 placement and an unchanged one. Don't add the distinct-site counts for
 different statuses to compute a project total. A filtered page isn't the
 whole inventory.
+
+Also read the coverage notes. For example, an app can use a build plugin to
+pair a component with an HTML file that the language tools couldn't identify
+as its template. The review can name unexamined files without treating them
+as navigation sites. A discovery limit can leave files outside the review
+altogether.
 
 | Status | What to do |
 | --- | --- |
