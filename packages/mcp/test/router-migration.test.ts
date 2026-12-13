@@ -83,6 +83,10 @@ test('stdio: discover, page and re-read exact migration evidence, then save, rec
       { view: 'framework', status: 'changed' }, { view: 'build', compareTo: undefined, kind: 'guard' },
       { view: undefined, compareTo: undefined, siteId: 'row' },
     ]) expect((await call(projectTool, { ...base, ...bad })).isError, JSON.stringify(bad)).toBe(true);
+    // The original per-cursor selector is not an alias for the new pin.
+    expect((await call('aurelia_template_cursor_info', {
+      ...workspace, projectKey, cursor: { filePath: 'app.html', line: 1, character: 10 }, routerComparison: corrected,
+    })).isError).toBe(true);
     const review = (input: Record<string, unknown> = {}) =>
       read<AureliaMcpRouterMigration>(projectTool, { ...base, ...input });
     async function invalid(input: Record<string, unknown>) {
@@ -256,6 +260,26 @@ new Aurelia().register(StandardConfiguration,RouterConfiguration.customize({useU
     expect(newer.value.rows[0]!.after?.href).toBe('reports');
     expect(newer.value.rows[1]!.after).toEqual(earlier.value.rows[1]!.after);
     expect(newer.value.rows[1]!.after?.href).toBe('/app/#/reports');
+
+    // Abbreviating one example must not erase later, identical sites or
+    // escape the ordinary page budget through the text or the next call.
+    const long = 'x'.repeat(32_000);
+    const pressure = `<a load="${long}">long</a>\n`
+      + '<a load="reports">duplicate</a>\n'.repeat(60) + '<au-viewport></au-viewport>';
+    app.save('app.html', pressure);
+    const bounded = await review({ compareTo: corrected, kind: 'template', page: { size: 999 } });
+    expect(bounded.answer.page).toMatchObject({ clamped: true, size: 200, totalRows: 61, byteClamped: true });
+    expect(bounded.answer.page!.estimatedRowsJsonBytes!).toBeLessThanOrEqual(64 * 1024);
+    expect(bounded.answer.coverage).not.toBe('complete');
+    const clipped = bounded.value.rows[0]!;
+    expect(clipped.omissions).toContain('text');
+    expect(pressure.slice(clipped.source.start, clipped.source.end)).toContain(long);
+    expect(bounded.text).toContain('Omitted evidence:');
+    expect(JSON.stringify(bounded)).not.toContain(long);
+    const follow = bounded.value.nextCall!;
+    const continuationPage = await read<AureliaMcpRouterMigration>(follow.name, { ...follow.arguments });
+    expect(continuationPage.value.rows[0]!.source.start).toBeGreaterThan(bounded.value.rows.at(-1)!.source.start);
+    expect(continuationPage.value.revision).toBe(bounded.value.revision);
   } finally {
     await client.close();
     app.dispose();
