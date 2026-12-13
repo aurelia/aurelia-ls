@@ -105,18 +105,22 @@ export class AureliaMcpSemanticRuntimeAdapter {
       | SemanticBuildProfile | AureliaMcpFrameworkReview | AureliaMcpRouterMigration
     >, TResult>,
   ): Promise<TResult> {
-    const { view, projectKey, compareTo } = input;
-    const migration = routerMigrationRequest(input);
+    // This operation can queue behind a refresh. Bind the read and its
+    // advertised next call to the same selectors, including nested source
+    // and workspace fields, even if a direct caller reuses the input object.
+    const snapshot = input.view === 'router-migration' ? structuredClone(input) : input;
+    const migration = routerMigrationRequest(snapshot);
     if (migration != null) {
       return this.answerWorkspace(
         aureliaMcpToolNames.projectConfigurations,
-        input,
-        context => projectRouterMigration(input, context.runtime.routerMigration({
+        snapshot,
+        context => projectRouterMigration(snapshot, context.runtime.routerMigration({
           ...migration, pagePolicy: MCP_PAGE_POLICY, inquiryProfile: 'mcp-orientation',
         })),
         project,
       );
     }
+    const { view, projectKey, compareTo } = input;
     if (compareTo != null && view !== 'framework') {
       throw new TypeError('compareTo is only valid for view=framework or view=router-migration.');
     }

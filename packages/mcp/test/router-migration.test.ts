@@ -262,13 +262,26 @@ new Aurelia().register(StandardConfiguration,RouterConfiguration.customize({useU
   }
 }, 180_000);
 
-test('changing only a route declaration during final projection vetoes the entire inventory', async () => {
+test('a queued migration preserves its selectors and vetoes route edits during projection', async () => {
   const app = routerReviewApp();
   const adapter = new AureliaMcpSemanticRuntimeAdapter();
   try {
     const workspaceRoot = app.root;
     const map = await adapter.workspaceOverview({ workspaceRoot, projectPage: { size: 5 } }, projectDetachedAureliaMcpResponse);
     const projectKey = (map.value.value as SemanticRuntimeSummary).projects[0]!.projectKey;
+    const request = {
+      workspaceRoot, projectKey, ...proposal, kind: 'template' as 'template' | 'imperative',
+      source: { filePath: path.join(workspaceRoot, 'app.html') }, page: { size: 1 },
+    };
+    const pending = adapter.projectConfigurations(request, projectDetachedAureliaMcpResponse);
+    request.kind = 'imperative';
+    request.source.filePath = path.join(workspaceRoot, 'app.ts');
+    const page = (await pending).value.value as AureliaMcpRouterMigration;
+    expect(page.rows[0]!.kind).toBe('template');
+    const follow = page.nextCall!.arguments;
+    expect(follow).toMatchObject({ kind: 'template', source: { filePath: path.join(workspaceRoot, 'app.html') } });
+    const next = await adapter.projectConfigurations(follow, projectDetachedAureliaMcpResponse);
+    expect(next.value).toMatchObject({ result: 'answered', value: { rows: [{ kind: 'template' }] } });
     await expect(adapter.projectConfigurations({ workspaceRoot, projectKey, ...proposal }, () => {
       app.save('app.ts', declarations.replace("id:'reports'", "id:'records'"));
     })).rejects.toMatchObject({ code: 'SEMANTIC_RUNTIME_OPERATION_STALE' });
