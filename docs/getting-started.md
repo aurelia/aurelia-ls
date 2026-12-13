@@ -56,7 +56,16 @@ the editor and MCP:
 ```
 
 The file is optional. See [Project Configuration](./project-configuration.md)
-for the complete V1 reference.
+for both supported formats.
+
+### Reviewing a framework upgrade in a source build
+
+Leave your configuration alone for a comparison. Open an application template
+and run **Aurelia: Review Framework Version**, or request the `framework` view
+of `aurelia_project_configurations` in MCP. If you are actually developing
+against an unpublished framework revision, you can instead select a pinned
+interpretation for ordinary editing. See [Framework versions](./framework-versions.md)
+for an example, the difference between those operations and how to switch back.
 
 ### Embedded CSS and JavaScript diagnostics
 
