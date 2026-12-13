@@ -1,0 +1,11 @@
+<main>
+  <label>Caller <input id="message" value.bind="message"></label>
+  <button id="toggle" click.trigger="visible = !visible">Toggle editor</button>
+  <output id="formatted">${message | format}</output>
+  <output id="edits">${edits.join(',')}</output>
+  <section if.bind="visible">
+    <au-compose component="input-shell" caption.bind="message"
+      value.bind="message" placeholder="Name" title.bind="message | format"
+      change.trigger="record($event.target.value)"></au-compose>
+  </section>
+</main>

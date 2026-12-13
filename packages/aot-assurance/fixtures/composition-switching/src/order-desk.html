@@ -1,0 +1,17 @@
+<main>
+  <label>Message <input id="message" value.bind="message"></label>
+  <label>Id <input id="host-id" value.bind="hostId"></label>
+  <button id="advance" click.trigger="advance()">Next revision</button>
+  <button id="swap" click.trigger="draft = !draft">Switch card</button>
+  <button id="toggle" click.trigger="visible = !visible">Toggle editor</button>
+  <output id="saves">${saves.join(',')}</output>
+  <section if.bind="visible">
+    <au-compose component.bind="draft ? 'quote-card' : 'invoice-card'" model.bind="order"
+      message.bind="message" id.bind="hostId" class="order">
+      <div au-slot>
+        <input id="projected" value.bind="message">
+        <button id="save" click.trigger="save()">Save ${message}</button>
+      </div>
+    </au-compose>
+  </section>
+</main>
