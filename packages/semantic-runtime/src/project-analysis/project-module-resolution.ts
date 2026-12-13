@@ -278,8 +278,8 @@ export class ProjectModuleResolver {
     // A standalone tooling parse (e.g. vite.config.ts outside tsconfig) may have no Program-supplied format.
     // Supply that context without mutating the caller's tree or overriding an explicit require/import mode.
     const impliedNodeFormat = source.impliedNodeFormat ?? this.getImpliedNodeFormatForFile(importer);
-    const modeSource: ts.SourceFile = impliedNodeFormat === source.impliedNodeFormat ? source
-      : Object.create(source, { impliedNodeFormat: { value: impliedNodeFormat } });
+    const modeSource = impliedNodeFormat === source.impliedNodeFormat ? source
+      : Object.create(source, { impliedNodeFormat: { value: impliedNodeFormat } }) as ts.SourceFile;
     return this.resolvePackageEdge(
       importer,
       specifier.text,

@@ -2,7 +2,7 @@ import path from 'node:path';
 import ts from 'typescript';
 
 import type { StaticProjectEvaluationResult } from '../evaluation/project-evaluation.js';
-import type { ProjectPackageEdge } from '../project-analysis/project-module-resolution.js';
+import { ProjectModuleResolutionOpeningKind, type ProjectPackageEdge } from '../project-analysis/project-module-resolution.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import { publishedFrameworkTarget, type SemanticFrameworkPackage } from './versions.js';
@@ -54,7 +54,7 @@ function packageRow(edge: ProjectPackageEdge, role: Role, kind: Kind): SemanticF
   const version = installedSemver(edge.version);
   const expected = frameworkName(specifier);
   const supported = publishedFrameworkTarget(version) != null;
-  const status = edge.opening === 'manifest-identity-mismatch' || edge.opening === 'runtime-owner-mismatch'
+  const status = edge.opening === ProjectModuleResolutionOpeningKind.ManifestIdentityMismatch || edge.opening === 'runtime-owner-mismatch'
     || (expected != null && name != null && expected !== name) ? 'mismatch'
     : resolvedFile == null && edge.opening == null ? 'missing'
     : edge.opening === 'runtime-unavailable' || name == null || version == null ? 'unknown'
