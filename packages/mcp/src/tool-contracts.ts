@@ -1,6 +1,7 @@
 import type {
   OpenSemanticAppOptions,
   SemanticAppQuery,
+  SemanticBuildProfileRequest,
   SemanticRuntimeAppQueryBatchRequest,
   SemanticRuntimeAppQueryRequest,
   SemanticRuntimeAnalysisCacheClearRequest,
@@ -68,8 +69,8 @@ export interface AureliaMcpWorkspaceOverviewInput extends AureliaMcpWorkspaceInp
 }
 
 export interface AureliaMcpProjectConfigurationsInput extends AureliaMcpWorkspaceInput {
-  /** Select configuration inventory (default) or exact runtime-static diagnostic rows. */
-  readonly view?: 'configurations' | 'diagnostics' | null;
+  /** Native configuration inventory (default), native diagnostics, or one project's static Vite command profile. */
+  readonly view?: 'configurations' | 'diagnostics' | SemanticBuildProfileRequest['command'] | null;
   readonly projectKey?: SemanticNativeProjectConfigurationsRequest['projectKey'];
   readonly sourceFilePaths?: SemanticNativeProjectConfigurationsRequest['sourceFilePaths'];
   readonly page?: SemanticNativeProjectConfigurationsRequest['page'];

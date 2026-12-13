@@ -1,4 +1,5 @@
 import type { SemanticSupportState } from '../support-state.js';
+import type { SemanticBuildProfile } from './build-profile.js';
 import type { BootProjectDiscoveryMode, BootProjectInput } from '../boot/frames.js';
 import type { ProjectRootAdmissionOrigin } from '../boot/project-root-admission.js';
 import type {
@@ -1793,6 +1794,7 @@ export interface SemanticRuntimeCacheRetentionSummary {
 
 export interface SemanticAppOverviewResult {
   readonly displayText: string;
+  readonly buildProfile: SemanticBuildProfile;
   readonly typeScript: SemanticRuntimeTypeSystemTypeScriptEnvironmentSummary;
   readonly summary: SemanticRuntimeAnswer<SemanticAppSummary>;
   readonly topology: SemanticRuntimeAnswer<SemanticAppOverviewCollectionSummary>;

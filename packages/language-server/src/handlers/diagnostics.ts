@@ -6,6 +6,7 @@ import {
 import {
   AURELIA_PROJECT_CONFIGURATION_FILE_NAME,
   inferSourceLanguage,
+  isSemanticBuildConfigurationFile,
   SourceLanguage,
 } from "@aurelia-ls/semantic-runtime";
 import type { ServerContext } from "../context.js";
@@ -14,8 +15,9 @@ import {
   mapSemanticRuntimeAppDiagnostics,
 } from "../mapping/lsp-types.js";
 import { runSemanticRuntimeDiagnosticRequest } from "./request-guard.js";
+import { buildProfileDiagnostics } from "./build-profile.js";
 
-const DIAGNOSTIC_PRESENTATION_SCHEMA = "lsp-document-diagnostics/v2";
+const DIAGNOSTIC_PRESENTATION_SCHEMA = "lsp-document-diagnostics/v3";
 
 export function registerDiagnosticHandlers(ctx: ServerContext): void {
   ctx.connection.languages.diagnostics.on((params, token) =>
@@ -97,6 +99,9 @@ async function documentDiagnostics(
         level: "warn",
         message: `[diagnostics] omitted ${mapped.failures.length} source-backed row(s): ${mapped.failures.join(" ")}`,
       });
+    }
+    if (isSemanticBuildConfigurationFile(ownership.value.sourceFilePath)) {
+      return [...mapped.value, ...buildProfileDiagnostics(ctx, operation, ownership.value.owners[0]!.projectKey, document.uri)];
     }
     return mapped.value;
   });

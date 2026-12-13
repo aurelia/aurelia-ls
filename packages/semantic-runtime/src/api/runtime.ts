@@ -48,9 +48,12 @@ import { isSemanticRuntimeAnalysisCurrentnessError } from '../kernel/analysis-cu
 import { FrameworkSupportAuthority } from '../framework/framework-support-authority.js';
 import {
   normalizeResourceConventionTransformAdmissions,
+  resourceConventionToolingEvaluationProfile,
   resourceConventionTransformAdmissionsIdentityKey,
   type NormalizedResourceConventionTransformAdmission,
 } from '../resources/resource-convention-transform-admission.js';
+import { projectViteBuildProfile } from '../resources/vite-build-profile.js';
+import type { SemanticBuildProfile, SemanticBuildProfileRequest } from './build-profile.js';
 import { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import {
   AureliaAppWorldProjectComputationService,
@@ -826,6 +829,35 @@ export class SemanticRuntime {
         );
       },
     );
+  }
+
+  /** Inspect only the selected project's tooling generation. No app, checker, or Vite process is opened. */
+  buildProfile(request: SemanticBuildProfileRequest): SemanticRuntimeAnswer<SemanticBuildProfile> {
+    const project = this.captureProject(selectProject(this.workspace.projects, request.projectKey));
+    const command = request.command ?? 'build';
+    const queryKey = JSON.stringify(['build-profile', project.projectKey, command]);
+    let tooling: ComputationGenerationReference | undefined;
+    return this.answerRuntimeQuery({
+      inquiryProfile: normalizeSemanticRuntimeInquiryProfile(request.inquiryProfile),
+      queryKind: 'build-profile',
+      queryKey,
+      responsePolicyKey: semanticRuntimePagePolicyReuseKey(null),
+      locusKey: queryKey,
+      epochKeys: [
+        semanticRuntimeWorkspaceEpochKey(this.workspace.workspaceKey),
+        semanticAppProjectEpochKey(project.projectKey),
+        semanticAppProjectInputEpochKey(project.projectKey, project.inputGeneration.revision),
+      ],
+      materializationPolicy: 'projection-only',
+      projectInputGenerations: [project.inputGeneration],
+      readComputationGenerations: () => tooling == null ? [] : [tooling],
+      kernelBoundary: 'observe-only',
+    }, () => {
+      const { generation } = this.projectEvaluations.acquire(project, resourceConventionToolingEvaluationProfile);
+      tooling = generation.computationAuthority;
+      const profile = projectViteBuildProfile(generation, command);
+      return answer(SemanticRuntimeAnswerResult.Answered, profile.summary, profile, COMPLETE_COLLECTION_ANSWER_OPTIONS);
+    });
   }
 
   nativeProjectConfigurations(
@@ -4935,6 +4967,7 @@ export class SemanticApp {
     }
     return readSemanticAppOverview(
       (query) => this.ask(query),
+      projectViteBuildProfile(this.emission.preTemplate.conventionToolingEvaluationGeneration, 'build'),
       request,
       () => this.appTopologySummary(),
       () => semanticTypeScriptEnvironmentSummary(this.emission.typeSystem),

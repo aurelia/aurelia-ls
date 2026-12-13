@@ -17,6 +17,7 @@ import {
   COMPLETE_COLLECTION_ANSWER_OPTIONS,
 } from './answer-helpers.js';
 import type { SemanticApplicationTopologyResult } from './app-topology.js';
+import type { SemanticBuildProfile } from './build-profile.js';
 import {
   semanticExactSourceReference,
   type SemanticSourceReference,
@@ -25,6 +26,7 @@ import { semanticTypeScriptEnvironmentDisplayText } from './typescript-environme
 
 export function readSemanticAppOverview(
   ask: (query: SemanticAppQuery) => SemanticRuntimeAnswer<unknown>,
+  buildProfile: SemanticBuildProfile,
   request: SemanticAppOverviewRequest = {},
   readTopologySummary?: () => SemanticRuntimeAnswer<SemanticAppOverviewCollectionSummary>,
   readTypeScriptEnvironment?: () => SemanticRuntimeTypeSystemTypeScriptEnvironmentSummary,
@@ -55,6 +57,7 @@ export function readSemanticAppOverview(
   };
   const value: SemanticAppOverviewResult = {
     displayText: semanticAppOverviewDisplayText({
+      buildProfile,
       typeScript,
       summary,
       topology,
@@ -62,6 +65,7 @@ export function readSemanticAppOverview(
       analysisLimitations,
       openSeams,
     }),
+    buildProfile,
     typeScript,
     summary,
     topology,
@@ -113,6 +117,7 @@ function semanticAppOverviewDisplayText(value: Omit<SemanticAppOverviewResult, '
   const lines = [
     `App: ${app.projectKey}; analysisDepth=${app.analysisDepth}; roots=${app.appRoots}; components=${topologyCounts.components ?? 0}; routes=${topologyCounts.routes ?? app.routeConfigs}; services=${topologyCounts.services ?? 0}; stateCompositions=${topologyCounts.stateCompositions ?? 0}.`,
     semanticTypeScriptEnvironmentDisplayText(value.typeScript),
+    value.buildProfile.summary,
     app.analysisDepth === 'binding-observation'
       ? `Bindings: ${app.runtimeBindings} runtime binding(s), ${app.runtimeBindingValueChannels} value channel(s), ${app.runtimeBindingDataFlows} data-flow row(s), ${app.runtimeBindingObservedDependencies} observed dependency row(s).`
       : bindingProjectionDepthText(app),
@@ -122,7 +127,9 @@ function semanticAppOverviewDisplayText(value: Omit<SemanticAppOverviewResult, '
   }
   lines.push(`Diagnostics: available products at ${app.analysisDepth} only. Use app-diagnostics for binding observation and TypeScript diagnostics.`);
   if (diagnosticRows === 0 && configuredLimitations === 0) {
-    lines.push('Pressure: no diagnostic rows or configured analysis limitations.');
+    lines.push(value.buildProfile.diagnostics.length === 0
+      ? 'Pressure: no diagnostic rows or configured analysis limitations.'
+      : 'Pressure: no app diagnostic rows or configured analysis limitations. Build configuration diagnostics are separate.');
   } else {
     lines.push(`Pressure: ${diagnosticRows} diagnostic/finding row(s), including ${configuredLimitations} configured analysis limitation(s).`);
     const samples = overviewAnalysisLimitationSampleDisplay(value.analysisLimitations.value);

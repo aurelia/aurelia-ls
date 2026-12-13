@@ -11,6 +11,7 @@ import type {
   SemanticBindingDataFlowValueConverterWritebackStageRow,
   SemanticBindingUncertaintyExplanation,
   SemanticBindingUncertaintyExplanationContender,
+  SemanticBuildProfile,
   FrameworkRegistrationCapability,
   SemanticAnalysisLimitationRow,
   SemanticAnalysisLimitationsResult,
@@ -44,6 +45,7 @@ export const AureliaProtocolRequest = {
   SourceOwnership: "aurelia/sourceOwnership",
   NativeHtmlScriptLibrary: "aurelia/getNativeHtmlScriptLibrary",
   AnalysisLimitations: "aurelia/analysisLimitations",
+  BuildProfile: "aurelia/buildProfile",
   FrameworkCapabilityExplanation: "aurelia/frameworkCapabilityExplanation",
   BindingUncertaintyExplanation: "aurelia/bindingUncertaintyExplanation",
   AttributeInterpretationExplanation: "aurelia/attributeInterpretationExplanation",
@@ -452,6 +454,47 @@ export interface WorkspaceStatusResponse {
     readonly rows: readonly WorkspaceNativeProjectConfiguration[];
   };
 }
+
+/** A static reading of the active source's project, not evidence that Vite ran. */
+export interface BuildProfileParams {
+  readonly uri: string;
+  readonly documentVersion: number;
+}
+
+export interface BuildProfileLocation {
+  readonly uri: string;
+  readonly range: Range | null;
+  readonly documentVersion: number | null;
+  readonly contentRevision: string;
+}
+
+export interface BuildProfileReview {
+  readonly command: "build" | "serve";
+  readonly status: SemanticBuildProfile["status"];
+  readonly options: SemanticBuildProfile["options"];
+  readonly summary: string;
+  readonly providerModule: string | null;
+  readonly config: BuildProfileLocation | null;
+  readonly providerImport: BuildProfileLocation | null;
+  readonly source: BuildProfileLocation | null;
+  readonly diagnostics: readonly {
+    readonly code: string;
+    readonly message: string;
+    readonly severity: SemanticBuildProfile["diagnostics"][number]["severity"];
+    readonly source: BuildProfileLocation | null;
+  }[];
+}
+
+export type BuildProfileResponse =
+  | { readonly status: "unowned" | "ambiguous" | "stale" | "unavailable" }
+  | {
+      readonly status: "review";
+      readonly projectKey: string;
+      readonly projectRootUri: string;
+      readonly documentVersion: number;
+      readonly evidenceKey: string;
+      readonly profiles: readonly BuildProfileReview[];
+    };
 
 /** A newer semantic-runtime generation has settled and should replace cached client views. */
 export type AnalysisChangedPayload =

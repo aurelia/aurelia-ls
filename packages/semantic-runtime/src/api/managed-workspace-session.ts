@@ -48,6 +48,7 @@ export type ManagedSemanticWorkspaceRuntimeReadFacade = Pick<
   SemanticRuntime,
   | 'summary'
   | 'authoredSourceOwnership'
+  | 'buildProfile'
   | 'nativeProjectConfigurations'
   | 'projectConfigurationDiagnostics'
   | 'appQueryCatalog'
@@ -1218,6 +1219,7 @@ function analysisCacheClearOutcome(
 const MANAGED_RUNTIME_READ_PROPERTIES = [
   'summary',
   'authoredSourceOwnership',
+  'buildProfile',
   'nativeProjectConfigurations',
   'projectConfigurationDiagnostics',
   'appQueryCatalog',

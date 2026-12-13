@@ -38,6 +38,7 @@ import type {
   BindingUncertaintyExplanationParams,
   BindingUncertaintyExplanationRefusalKind,
   BindingUncertaintyExplanationResponse,
+  BuildProfileParams,
   DocumentUriParams,
   FrameworkCapabilityExplanationParams,
   FrameworkCapabilityExplanationAnswerTransport,
@@ -64,6 +65,7 @@ import type {
   WorkspaceStatusParams,
 } from "../protocol.js";
 import { createLanguageServerSupportSnapshot } from "../support-snapshot.js";
+import { handleBuildProfile } from "./build-profile.js";
 import {
   AppProjectSelection,
   AureliaProtocolRequest,
@@ -1196,6 +1198,9 @@ export function registerCustomHandlers(ctx: ServerContext): void {
   ctx.connection.onRequest(AureliaProtocolRequest.AnalysisLimitations, (params: AnalysisLimitationsParams, token: CancellationToken) =>
     request(ctx, "analysisLimitations", token, undefined,
       (guard) => handleAnalysisLimitations(ctx, params, guard)));
+  ctx.connection.onRequest(AureliaProtocolRequest.BuildProfile, (params: BuildProfileParams, token: CancellationToken) =>
+    request(ctx, "buildProfile", token, params?.uri,
+      (guard) => handleBuildProfile(ctx, params, guard)));
   ctx.connection.onRequest(AureliaProtocolRequest.SourceOwnership, (params: SourceOwnershipParams, token: CancellationToken) =>
     request(ctx, "sourceOwnership", token, params?.uri,
       (guard) => handleSourceOwnership(ctx, params, guard)));

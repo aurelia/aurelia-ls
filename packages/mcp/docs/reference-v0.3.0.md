@@ -142,6 +142,55 @@ using defaults without a native file have no inventory row.
 Project Configuration V1 is documented in
 [`docs/project-configuration.md`](../../../docs/project-configuration.md).
 
+### Inspect Vite build and development settings (development preview)
+
+In the unreleased MCP build, `aurelia_project_configurations` also accepts
+two **single-project** views. This is separate from the native
+file inventory above. Use `aurelia_workspace_overview` with
+`"projectPage": {"size": 10}` to find the intended root and copy its
+`projectKey`. Keep the same workspace hints and exclusions. For example:
+
+```json
+{
+  "workspaceRoot": "/absolute/path/to/workspace",
+  "projectKey": "<key from the matching project row>",
+  "view": "build"
+}
+```
+
+Repeat with `"view": "serve"` to check the development server separately.
+Both require the exact project key; omit `sourceFilePaths` and `page`.
+These calls read the selected project's saved configuration statically,
+without running Vite, importing the config into Node or opening an app.
+They model Vite's normal production build and development serve commands,
+not custom modes, programmatic overrides or a different `--config`.
+
+For an answered query inspect `structuredContent.value.value`. The same
+production profile is available on `aurelia_app_overview` and the generic
+`app-overview` query at `structuredContent.value.value.buildProfile`.
+
+- Check `projectKey`, `projectRoot`, `command`, `configPath`, `providerModule`,
+  `providerImport` and `source` before applying advice. `status: "aot"` or
+  `"jit"` means the corresponding plugin was selected, not that it ran.
+  `inactive` is not proof of JIT. For `unknown`, identify the unresolved input;
+  for `conflict`, inspect both registrations. The AOT preset already includes
+  the official plugin.
+- Read `diagnostics` even if `result` is `answered` or the provider is known.
+  Each entry gives `severity`, `code`, `message` and, when available, a
+  `source` with `filePath` and half-open UTF-16 offsets `start` and `end`.
+  Save a repair and repeat on the same connection. No cache clear is needed.
+- `options` describes requested policy, not admission. Null can mean unknown
+  or not applicable. Compilation mode is distinct from runtime-configuration
+  replacement and optional framework linking. Compatible mode can preserve
+  the whole app on JIT. In hybrid mode compare `runtimeTemplateCount` with
+  `runtimeTemplates` (up to eight paths), not a count of compiled templates.
+  An explicit compiler preview is not a released framework version.
+
+Use the matching build's receipt or emitted output to establish actual
+compilation, replacement, fallback or runtime cost. A static profile is not
+an installation check, a live dev-server result or a build receipt. An editor
+with unsaved changes can correctly disagree with this disk-based answer.
+
 ## App Queries
 
 `aurelia_app_query_catalog` is static, workspace-independent vocabulary. It

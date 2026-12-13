@@ -10,6 +10,8 @@ import {
   type AttributeInterpretationExplanationResponse,
   type BindingUncertaintyExplanationParams,
   type BindingUncertaintyExplanationResponse,
+  type BuildProfileParams,
+  type BuildProfileResponse,
   type FrameworkCapabilityExplanationParams,
   type FrameworkCapabilityExplanationResponse,
   type ResourceAvailabilityExplanationParams,
@@ -354,6 +356,14 @@ export class LspFacade implements Disposable {
       { uri },
       undefined,
       "read-currentness",
+    );
+  }
+
+  async getBuildProfile(params: BuildProfileParams): Promise<BuildProfileResponse | null> {
+    const session = this.#sessionForUri(params.uri);
+    if (session == null) return null;
+    return this.#sendRequest<BuildProfileResponse>(
+      session, AureliaProtocolRequest.BuildProfile, params, undefined, "read-currentness",
     );
   }
 

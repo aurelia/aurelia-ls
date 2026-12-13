@@ -14,6 +14,7 @@ export const AureliaCommand = {
   OpenAureliaOutput: "aurelia.openAureliaOutput",
   OpenRelatedFile: "aurelia.openRelatedFile",
   ReviewAnalysisLimitations: "aurelia.reviewAnalysisLimitations",
+  ReviewBuildProfile: "aurelia.reviewBuildProfile",
   RefreshResourceExplorer: "aurelia.refreshResourceExplorer",
   RetryResourceProject: "aurelia.retryResourceProject",
 } as const;

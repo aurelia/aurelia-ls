@@ -7,6 +7,9 @@ export {
   semanticAppQueryMaterializationPolicy,
 } from './app-query-policy.js';
 export * from './app-overview.js';
+export * from './build-profile.js';
+export { isSemanticBuildConfigurationFile } from '../resources/resource-convention-transform-admission.js';
+export { isExactRuntimeTemplatePath } from '../resources/runtime-template-path.js';
 export * from './app-topology.js';
 export * from './contracts.js';
 export * from './diagnostic-presentation.js';

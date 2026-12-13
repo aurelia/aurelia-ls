@@ -33,6 +33,7 @@ export function createTestOperation(
     deferEffect: () => {},
     workspaceSummary: unsupportedTestOperationMethod,
     authoredSourceOwnership: unsupportedTestOperationMethod,
+    buildProfile: unsupportedTestOperationMethod,
     nativeProjectConfigurations: unsupportedTestOperationMethod,
     analysisLimitations: unsupportedTestOperationMethod,
     frameworkCapabilityExplanation: unsupportedTestOperationMethod,

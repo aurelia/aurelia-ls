@@ -21,6 +21,7 @@ import {
   type SemanticApplicationEntrypointPolicy,
   type SemanticTemplateDocumentOwnershipResult,
   type SemanticBindingUncertaintyExplanationResult,
+  type SemanticBuildProfile,
   type ManagedSemanticWorkspaceOperationContext,
   type ManagedSemanticWorkspaceOperationReceipt,
   type ManagedSemanticWorkspaceRuntimeReadFacade,
@@ -99,6 +100,7 @@ export interface SemanticRuntimeLspOperation {
   deferEffect(effect: SemanticRuntimeLspDeferredEffect): void;
   workspaceSummary(includeProjects?: boolean): Promise<SemanticRuntimeAnswer<SemanticRuntimeSummary>>;
   authoredSourceOwnership(uri: DocumentUri): Promise<SemanticRuntimeAnswer<SemanticAuthoredSourceOwnershipResult>>;
+  buildProfile(projectKey: string, command: "build" | "serve"): SemanticRuntimeAnswer<SemanticBuildProfile>;
   nativeProjectConfigurations(sourceUris: readonly DocumentUri[]): Promise<SemanticRuntimeAnswer<SemanticNativeProjectConfigurationsResult>>;
   analysisLimitations(projectKey: string): Promise<SemanticRuntimeAnswer<SemanticAnalysisLimitationsResult>>;
   frameworkCapabilityExplanation(
@@ -945,6 +947,9 @@ export class SemanticRuntimeLspSession {
       },
       workspaceSummary: (includeProjects) => this.workspaceSummary(token, includeProjects),
       authoredSourceOwnership: (uri) => this.authoredSourceOwnership(uri, token),
+      buildProfile: (projectKey, command) => this.runtimeForOperation(token).buildProfile({
+        projectKey, command, inquiryProfile: "lsp-cursor",
+      }),
       nativeProjectConfigurations: (sourceUris) => this.nativeProjectConfigurations(sourceUris, token),
       analysisLimitations: (projectKey) => this.analysisLimitations(projectKey, token),
       frameworkCapabilityExplanation: (projectKey, uri, position, frameworkCapability) =>

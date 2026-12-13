@@ -2789,6 +2789,10 @@ describe("LspFacade workspace routing", () => {
       "aurelia/sourceOwnership",
       { uri: "file:///work/b/src/card.ts" },
     );
+    const build = { uri: "file:///work/b/src/card.ts", documentVersion: 4 };
+    await facade.getBuildProfile(build);
+    expect(harness.clients[1]?.sendRequest).toHaveBeenCalledWith("aurelia/buildProfile", build);
+    expect(harness.clients[0]?.sendRequest).not.toHaveBeenCalledWith("aurelia/buildProfile", build);
 
     const explanationParams = {
       uri: "file:///work/b/src/my-app.html",
@@ -3646,6 +3650,8 @@ function createClientHarness(
           return harnessOptions.resourceResponse?.(workspaceUri) ?? resourceResponse(workspaceUri);
         case "aurelia/analysisLimitations":
           return { fingerprint: `${workspaceUri}:limitations`, projects: [] };
+        case "aurelia/buildProfile":
+          return { status: "unavailable" };
         case "aurelia/sourceOwnership":
           return sourceOwnershipResponse(workspaceUri, (params as { uri: string }).uri);
         case "aurelia/frameworkCapabilityExplanation":

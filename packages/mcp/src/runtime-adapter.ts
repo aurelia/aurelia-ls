@@ -5,6 +5,7 @@ import {
   SemanticAppQueryKind,
   type ManagedSemanticWorkspaceOperationContext,
   type SemanticAppQuery,
+  type SemanticBuildProfile,
   type SemanticRuntimeAppQueryRequest,
   type SemanticRuntimeAnalysisCacheClearRequest,
   type SemanticRuntimeAnswer,
@@ -94,9 +95,24 @@ export class AureliaMcpSemanticRuntimeAdapter {
   async projectConfigurations<TResult>(
     input: AureliaMcpProjectConfigurationsInput,
     project: AureliaMcpResponseProjector<SemanticRuntimeAnswer<
-      SemanticNativeProjectConfigurationsResult | SemanticProjectConfigurationDiagnosticsResult
+      SemanticNativeProjectConfigurationsResult | SemanticProjectConfigurationDiagnosticsResult | SemanticBuildProfile
     >, TResult>,
   ): Promise<TResult> {
+    const { view, projectKey } = input;
+    if (view === 'build' || view === 'serve') {
+      if (projectKey == null || projectKey.trim() === '') {
+        throw new TypeError(`view=${view} requires a projectKey from aurelia_workspace_overview.`);
+      }
+      if (input.sourceFilePaths != null || input.page != null) {
+        throw new TypeError(`view=${view} reads one project. Omit sourceFilePaths and page.`);
+      }
+      return this.answerWorkspace(
+        aureliaMcpToolNames.projectConfigurations,
+        input,
+        context => context.runtime.buildProfile({ projectKey, command: view, inquiryProfile: 'mcp-orientation' }),
+        project,
+      );
+    }
     const request = {
       projectKey: input.projectKey ?? undefined,
       sourceFilePaths: input.sourceFilePaths ?? undefined,

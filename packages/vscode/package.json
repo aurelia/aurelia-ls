@@ -213,6 +213,11 @@
         "category": "Aurelia"
       },
       {
+        "command": "aurelia.reviewBuildProfile",
+        "title": "Review Build Profile",
+        "category": "Aurelia"
+      },
+      {
         "command": "aurelia.goToResource",
         "title": "Go to Resource...",
         "icon": "$(search)",
@@ -362,6 +367,10 @@
         {
           "command": "aurelia.refreshResourceExplorer",
           "when": "aurelia.active"
+        },
+        {
+          "command": "aurelia.reviewBuildProfile",
+          "when": "aurelia.active && (editorLangId == html || editorLangId == aurelia-html || editorLangId == typescript || editorLangId == typescriptreact || editorLangId == javascript || editorLangId == javascriptreact)"
         },
         {
           "command": "aurelia.goToResource",

@@ -53,6 +53,20 @@ afterEach(async () => {
 });
 
 describe('managed MCP workspace operations', () => {
+  it('rejects a Vite profile if its selected configuration changes during final projection', async () => {
+    const adapter = managedAdapter();
+    const workspace = await adapter.workspaceOverview({ workspaceRoot, projectPage: { size: 2 } }, projectDetachedAureliaMcpResponse);
+    const projectKey = (workspace.value.value as SemanticRuntimeSummary).projects[0]!.projectKey;
+    const request = { workspaceRoot, projectKey, view: 'build' } as const;
+    await expect(adapter.projectConfigurations(request, async response => {
+      expect(response.value.value).toMatchObject({ status: 'jit' });
+      await writeFile(path.join(workspaceRoot, 'vite.config.ts'), 'export default { plugins: [] };');
+      return projectDetachedAureliaMcpResponse(response);
+    })).rejects.toMatchObject({ code: 'SEMANTIC_RUNTIME_OPERATION_STALE' });
+    const fresh = await adapter.projectConfigurations(request, projectDetachedAureliaMcpResponse);
+    expect(fresh.value.value).toMatchObject({ status: 'inactive', projectKey, providerModule: null });
+  });
+
   it('keeps a first page and a malformed opaque cursor distinct in either request order', async () => {
     for (const order of [[null, 'start'], ['start', null]]) {
       const adapter = managedAdapter();

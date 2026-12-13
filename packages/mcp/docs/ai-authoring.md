@@ -30,6 +30,10 @@ When authoring new Aurelia code:
   semantic-runtime verification steps, not autofixes.
 - Run semantic-runtime diagnostics, template diagnostics, router overview, or
   compact app queries before declaring adapted code clean.
+- For Vite integration, if `aurelia_project_configurations` lists `build` and
+  `serve` views, compare both for the same `projectKey` and check their
+  diagnostics after saving. Do not infer compilation or fallback from
+  imports, a configured mode, or an empty app diagnostic list.
 
 Default Aurelia design posture:
 

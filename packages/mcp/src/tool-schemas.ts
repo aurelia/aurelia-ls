@@ -219,10 +219,10 @@ export const workspaceOverviewInputSchema = {
 
 export const projectConfigurationsInputSchema = {
   ...workspaceShape,
-  view: z.enum(['configurations', 'diagnostics']).nullable().optional()
-    .describe('Return existing-file configuration state and effective policy (default) or exact runtime-static diagnostic rows with source spans.'),
+  view: z.enum(['configurations', 'diagnostics', 'build', 'serve']).nullable().optional()
+    .describe('Native file state (default) or diagnostics; build/serve read one static Vite profile without page or sourceFilePaths.'),
   projectKey: z.string().nullable().optional()
-    .describe('Optional exact semantic project key; omit to select configurations from all projects.'),
+    .describe('From aurelia_workspace_overview. Required for build/serve; omit for all native configurations.'),
   sourceFilePaths: z.array(z.string()).nullable().optional()
     .describe('Exact absolute or workspace-relative aurelia.project.json paths. Omit for all existing configurations; an empty list selects none.'),
   ...pageShape,

@@ -194,6 +194,13 @@ describe("VS Code product contract", () => {
       icon: "$(report)",
       category: "Aurelia",
     });
+    expect(manifest.contributes?.commands).toContainEqual({
+      command: AureliaCommand.ReviewBuildProfile, title: "Review Build Profile", category: "Aurelia",
+    });
+    expect(manifest.contributes?.menus?.commandPalette).toContainEqual({
+      command: AureliaCommand.ReviewBuildProfile, when: expect.stringContaining("aurelia.active"),
+    });
+    expect(extensionReadme).toContain("Aurelia: Review Build Profile");
     expect(manifest.activationEvents).toContain(`onCommand:${AureliaCommand.CreateSupportReport}`);
     expect(manifest.contributes?.menus?.commandPalette).toContainEqual({
       command: AureliaCommand.CreateSupportReport,

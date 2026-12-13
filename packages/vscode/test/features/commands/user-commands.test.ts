@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
+import { aureliaWorkspaceEditContentRevision, type BuildProfileResponse } from "@aurelia-ls/language-server/protocol";
 import {
   EXTENSION_HOST_OBSERVATION_EVENT,
   type ExtensionHostObservation,
@@ -376,6 +377,7 @@ function createHarness(input: {
     input.availability?.(...args) ?? exactAvailability()
   );
   const getRelatedFiles = vi.fn(async () => input.related ?? []);
+  const getBuildProfile = vi.fn(async (_params: unknown): Promise<BuildProfileResponse> => ({ status: "unowned" }));
   const languageSession = { workspace: { key: "repo" }, client: {}, incarnation: 1 };
   let changed: (() => void) | undefined;
   const onAnalysisChanged = (listener: (event: { workspace: { key: string } }) => void) => {
@@ -387,7 +389,7 @@ function createHarness(input: {
     vscode,
     logger,
     errors,
-    lsp: { getResourceInventory, getTemplateResourceAvailability, getRelatedFiles, onAnalysisChanged },
+    lsp: { getResourceInventory, getTemplateResourceAvailability, getRelatedFiles, getBuildProfile, onAnalysisChanged },
     languageClient: { sessions: [], sessionForUri: () => languageSession, onDidChangeSessions: () => ({dispose() {}}) },
   };
   UserCommandsFeature.activate(ctx as never, (contribution) => contribution);
@@ -402,6 +404,7 @@ function createHarness(input: {
     getResourceInventory,
     getTemplateResourceAvailability,
     getRelatedFiles,
+    getBuildProfile,
     languageSession,
     analysisChanged: () => changed?.(),
     vscode: stubVscode,
@@ -409,6 +412,55 @@ function createHarness(input: {
 }
 
 describe("UserCommandsFeature", () => {
+  test.each(["current", "changed source", "changed evidence", "restarted worker", "cancelled"])(
+    "build review shows unsaved evidence and rechecks before opening a source: %s", async outcome => {
+      const { getBuildProfile, vscode, recorded, languageSession } = createHarness();
+      const uri = "file:///repo/vite.config.ts";
+      const text = "plugins: [aurelia(), compile()]";
+      const config = { uri: vscode.Uri.parse(uri), version: 3, isDirty: true, getText: () => text };
+      const range = { start: { line: 0, character: 21 }, end: { line: 0, character: 30 } };
+      const source = { uri, documentVersion: config.version, contentRevision: aureliaWorkspaceEditContentRevision(text), range };
+      const review: BuildProfileResponse = {
+        status: "review", projectKey: "shop", projectRootUri: "file:///repo", documentVersion: 7, evidenceKey: "before",
+        profiles: [{
+          command: "build", status: "conflict", summary: "Two active providers.", providerModule: null,
+          config: source, providerImport: null, options: null, source,
+          diagnostics: [{ code: "AOT_PROVIDER_CONFLICT", message: "Choose one provider.", severity: "error", source }],
+        }, {
+          command: "serve", status: "unknown", summary: "Provider unresolved.", providerModule: null,
+          config: null, providerImport: null, options: null, source: null, diagnostics: [],
+        }],
+      };
+      getBuildProfile.mockResolvedValueOnce(review).mockResolvedValue({
+        ...review, evidenceKey: outcome === "changed evidence" ? "after" : review.evidenceKey,
+      });
+      const show = vi.fn(async (_title: string, options: { detail?: string } | undefined, button?: unknown) => {
+        if (options?.detail == null) return;
+        if (outcome === "changed source") config.version++;
+        if (outcome === "restarted worker") languageSession.incarnation++;
+        return outcome === "cancelled" ? undefined : button;
+      });
+      Object.assign(vscode.window, { showInformationMessage: show });
+      Object.assign(vscode.workspace, {
+        asRelativePath: () => "vite.config.ts", textDocuments: [config], openTextDocument: async () => config,
+      });
+      await recorded.commandHandlers.get(AureliaCommand.ReviewBuildProfile)!();
+      expect(getBuildProfile).toHaveBeenCalledWith({ uri: "file:///repo/src/my-app.html", documentVersion: 7 });
+      const detail = show.mock.calls[0]?.[1]?.detail;
+      expect(detail).toContain("unsaved configuration");
+      expect(detail).toContain("AOT_PROVIDER_CONFLICT: Choose one provider.");
+      expect(detail).toContain("vite serve: UNKNOWN");
+      expect(detail).toContain("No configuration was executed");
+      if (outcome === "current") {
+        expect(getBuildProfile).toHaveBeenCalledTimes(2);
+        expect(recorded.shownDocuments[0]?.opts).toMatchObject({ selection: range });
+      } else {
+        expect(recorded.shownDocuments).toEqual([]);
+        if (outcome !== "cancelled") expect(show.mock.calls.at(-1)?.[0]).toContain("changed");
+      }
+    },
+  );
+
   test("gives direct resource navigation user-safe Retry and Output recovery", async () => {
     const harness = createHarness({ errorMessageResponses: ["Retry"] });
     harness.getResourceInventory.mockRejectedValueOnce(new Error("private navigation failure"));

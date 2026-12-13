@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { isViteConfigPath, isWebpackConfigPath } from '../kernel/source-classification.js';
+import { isWebpackConfigPath } from '../kernel/source-classification.js';
 import { aureliaWebpackLoader, readWebpackConventionRules } from './webpack-convention-rules.js';
 
 import { createFilter } from '@rollup/pluginutils';
@@ -16,6 +16,7 @@ import {
   type StaticEvaluationValueMetadataTransfer,
 } from '../evaluation/evaluator.js';
 import { readStaticCommonJsExportValue } from '../evaluation/commonjs.js';
+import { EvaluationCompletionKind } from '../evaluation/completion.js';
 import type { StaticIntrinsicEvaluationHost } from '../evaluation/intrinsics/contracts.js';
 import {
   StaticInvocationKind,
@@ -48,6 +49,9 @@ import {
   StaticProjectEvaluationOptions,
 } from '../evaluation/project-evaluation.js';
 import {
+  EvaluationArrayElement,
+  EvaluationArrayValue,
+  EvaluationBooleanValue,
   EvaluationBoundaryKind,
   EvaluationBoundaryObjectValue,
   EvaluationBoundaryValue,
@@ -113,6 +117,12 @@ const AURELIA_VITE_PLUGIN_FACTORIES = new Map<string, ConventionPluginFactoryDes
 ]);
 const VITE_MODULES = new Set(['vite']);
 const DEFAULT_VITE_INCLUDE = 'src/**/*.{ts,js,html}';
+// Vite 8 DEFAULT_CONFIG_FILES, in search order. Explicit --config overrides are not inferred.
+const viteConfigNames = ['js', 'mjs', 'ts', 'cjs', 'mts', 'cts'].map(ext => 'vite.config.' + ext);
+
+export function isSemanticBuildConfigurationFile(filePath: string): boolean {
+  return viteConfigNames.includes(path.basename(filePath.replaceAll('\\', '/')).toLowerCase());
+}
 
 export type ConventionTransformSourcePattern = string | RegExp;
 
@@ -239,7 +249,7 @@ class ResourceConventionTransformReadResult {
   ) {}
 }
 
-const enum ConventionPluginOptionsState {
+export const enum ConventionPluginOptionsState {
   Enabled,
   Disabled,
   Open,
@@ -253,11 +263,13 @@ class ConventionPluginOptionsRead {
   ) {}
 }
 
-class ConventionPluginEvaluation {
+export class ConventionPluginEvaluation {
   constructor(
     readonly call: ts.CallExpression,
     readonly options: EvaluationValueEvidence,
     readonly providerModuleSpecifier: string,
+    readonly importedAt: ts.Node,
+    readonly argument: EvaluationValue,
   ) {}
 }
 
@@ -278,14 +290,17 @@ function isConventionToolingFactoryValue(value: EvaluationValue): value is Conve
 /** Profile-owned interpretation state for one Vite convention-tooling evaluation generation. */
 export class ResourceConventionToolingEvaluationContext {
   private readonly plugins = new WeakMap<EvaluationObjectValue, ConventionPluginEvaluation>();
-  private readonly aureliaPluginFactories = new WeakMap<ConventionToolingFactoryValue, ConventionPluginFactoryDescriptor>();
+  private readonly aureliaPluginFactories = new WeakMap<ConventionToolingFactoryValue, ConventionPluginFactoryDescriptor & { importedAt: ts.Node }>();
+  private readonly artifactProviderTypes = new WeakSet<EvaluationValue>();
+  private readonly artifactProviders = new WeakSet<EvaluationValue>();
   private readonly defineConfigFactories = new WeakSet<ConventionToolingFactoryValue>();
   private readonly pathFunctions = new WeakMap<ConventionToolingFactoryValue, 'join' | 'resolve'>();
   private readonly executedAureliaPluginCalls = new WeakSet<ts.CallExpression>();
 
   readonly runtimeHost: StaticEvaluationRuntimeHost = {
     canShareSnapshotValue: (value: EvaluationValue) =>
-      (value.kind !== EvaluationValueKind.Object || !this.plugins.has(value))
+      !this.artifactProviderTypes.has(value) && !this.artifactProviders.has(value)
+      && this.readPlugin(value) == null
       && (!isConventionToolingFactoryValue(value) || (
         !this.aureliaPluginFactories.has(value)
         && !this.defineConfigFactories.has(value) && !this.pathFunctions.has(value)
@@ -319,9 +334,18 @@ export class ResourceConventionToolingEvaluationContext {
   }
 
   readPlugin(value: EvaluationValue): ConventionPluginEvaluation | null {
+    if (value.kind === EvaluationValueKind.Array && value.isDense && value.elements.length === 1) {
+      const marker = value.elements[0]!.value;
+      const plugin = marker.kind === EvaluationValueKind.Object ? this.plugins.get(marker) : null;
+      return plugin != null && plugin.call === value.node ? plugin : null;
+    }
     return value.kind === EvaluationValueKind.Object
       ? this.plugins.get(value) ?? null
       : null;
+  }
+
+  isSemanticArtifactProvider(value: EvaluationValue): boolean {
+    return this.artifactProviders.has(value);
   }
 
   private transferValueMetadata(
@@ -329,6 +353,8 @@ export class ResourceConventionToolingEvaluationContext {
     target: EvaluationValue,
     transfer: StaticEvaluationValueMetadataTransfer,
   ): void {
+    if (this.artifactProviderTypes.has(source)) this.artifactProviderTypes.add(target);
+    if (this.artifactProviders.has(source)) this.artifactProviders.add(target);
     if (source.kind === EvaluationValueKind.Object && target.kind === EvaluationValueKind.Object) {
       const plugin = this.plugins.get(source);
       if (plugin != null) {
@@ -339,6 +365,8 @@ export class ResourceConventionToolingEvaluationContext {
             plugin.options.openSeams,
           ),
           plugin.providerModuleSpecifier,
+          plugin.importedAt,
+          transfer.forkValue(plugin.argument),
         ));
       }
     }
@@ -359,6 +387,11 @@ export class ResourceConventionToolingEvaluationContext {
     frame: StaticInvocationFrame,
     host: StaticIntrinsicEvaluationHost,
   ): StaticInvocationDispatch {
+    if (frame.kind === StaticInvocationKind.Construct && this.artifactProviderTypes.has(frame.callee.value)) {
+      const marker = new EvaluationObjectValue(new Map(), true, frame.node);
+      this.artifactProviders.add(marker);
+      return staticInvocationValue(marker);
+    }
     if (frame.kind !== StaticInvocationKind.Call || !ts.isCallExpression(frame.node)) {
       return StaticInvocationNotApplicable;
     }
@@ -397,8 +430,12 @@ export class ResourceConventionToolingEvaluationContext {
         call,
         this.conventionOptionsEvidence(pluginFactory, firstArgument, call, frame, host),
         pluginFactory.moduleSpecifier,
+        pluginFactory.importedAt,
+        firstArgument.value,
       ));
-      return staticInvocationValue(marker, firstArgument.openSeams);
+      // Both presets return lists. Keep an opaque group marker so direct, nested and
+      // spread plugin lists all spend the same factory occurrence.
+      return staticInvocationValue(new EvaluationArrayValue([new EvaluationArrayElement(marker, call)], call), firstArgument.openSeams);
     }
     if (!this.defineConfigFactories.has(callee)) {
       return StaticInvocationNotApplicable;
@@ -460,6 +497,17 @@ export class ResourceConventionToolingEvaluationContext {
   }
 
   private resolveExternalImport(entry: EvaluationImportEntry): EvaluationValue | null {
+    if (entry.moduleSpecifier === '@aurelia-ls/aot') {
+      const name = 'SemanticAotArtifactProvider';
+      const provider = new EvaluationBoundaryValue(EvaluationBoundaryKind.ExternalModule, entry.moduleSpecifier + '.' + name, entry.node);
+      this.artifactProviderTypes.add(provider);
+      if (entry.importKind === EvaluationImportKind.Named && entry.exportName === name) return provider;
+      if (entry.importKind === EvaluationImportKind.Namespace) {
+        return new EvaluationObjectValue(new Map([
+          [name, new EvaluationObjectProperty(name, provider, entry.node, EvaluationObjectPropertyState.Closed)],
+        ]), false, entry.node);
+      }
+    }
     if (entry.moduleSpecifier === 'path' || entry.moduleSpecifier === 'node:path') {
       if (entry.importKind === EvaluationImportKind.Default || entry.importKind === EvaluationImportKind.Namespace) {
         return this.nodePathModule(entry.node);
@@ -523,7 +571,8 @@ export class ResourceConventionToolingEvaluationContext {
       ));
     }
     const namespace = new EvaluationObjectValue(properties, false, node);
-    this.aureliaPluginFactories.set(namespace, descriptor);
+    // Preserve the CommonJS factory bridge, not an invalid ES namespace call.
+    if (ts.isCallExpression(node)) this.aureliaPluginFactories.set(namespace, { ...descriptor, importedAt: node });
     return namespace;
   }
 
@@ -537,7 +586,7 @@ export class ResourceConventionToolingEvaluationContext {
       `${descriptor.moduleSpecifier}.${exportName}`,
       node,
     );
-    this.aureliaPluginFactories.set(factory, descriptor);
+    this.aureliaPluginFactories.set(factory, { ...descriptor, importedAt: node });
     return factory;
   }
 
@@ -567,7 +616,7 @@ export const enum ResourceConventionToolingEvaluationProfileKind {
 /** Static-evaluation profile for project tooling that controls convention-derived resource admission. */
 export const resourceConventionToolingEvaluationProfile = new StaticProjectEvaluationComputationProfile(
   ResourceConventionToolingEvaluationProfileKind.Vite,
-  '2',
+  '3',
   'Build configuration evaluation with Aurelia Vite plugin and webpack rule evidence.',
   () => {
     const context = new ResourceConventionToolingEvaluationContext();
@@ -604,53 +653,50 @@ export class ResourceConventionTransformAdmissionMaterializer {
       throw new Error(`Convention-tooling evaluation belongs to another project semantic frame.`);
     }
     const baseline = evaluationAccess.readBaseline();
-    const configs = conventionConfigSources(baseline);
-    const evaluation = configs.some(source => exportedConfigValue(source, project)?.kind === EvaluationValueKind.Function)
-      ? evaluationAccess.forkSession() : baseline;
     const toolingHost = evaluationAccess.readBaselineContext();
     const configured = new Map<string, ResourceConventionTransformEmission[]>();
     const openRecords: KernelStoreRecord[] = [];
-    for (const source of evaluation === baseline ? configs : conventionConfigSources(evaluation)) {
+    // The editor has no selected command. A factory can choose different presets for
+    // build and serve; only common per-source reach is evidence for an unqualified app.
+    // Each command has its own evaluator fork, including any mutated captured values.
+    for (const { source, evaluation, command } of conventionConfigSources(baseline).flatMap(source => {
+      const factory = exportedConfigValue(source, project)?.kind === EvaluationValueKind.Function;
+      const commands: readonly ('build' | 'serve' | undefined)[] =
+        factory && !isWebpackConfigPath(source.admission.path) ? ['build', 'serve'] : [undefined];
+      return commands.map(command => {
+        const evaluation = factory ? evaluationAccess.forkSession() : baseline;
+        const input = factory ? evaluation.readEvaluatedSources().find(candidate => candidate.moduleKey === source.moduleKey)! : source;
+        return { source: input, evaluation, command };
+      });
+    })) {
       const webpack = isWebpackConfigPath(source.admission.path);
-      const exported = exportedConfigValue(source, project);
-      const factory = exported?.kind === EvaluationValueKind.Function
-        ? new StaticEvaluator(source.evaluation.policy, source.evaluation.runtimeHost).evaluateFunctionValue(
-            exported, exported.declaration, source.moduleKey,
-            webpack
-              ? ['webpack.env', 'webpack.argv'].map(name => new EvaluationBoundaryObjectValue(EvaluationBoundaryKind.HostEnvironment, name, new Map(), exported.declaration))
-              : [new EvaluationBoundaryObjectValue(EvaluationBoundaryKind.HostEnvironment, 'vite.config-env', new Map(), exported.declaration)],
-            null, 'awaited',
-          )
-        : null;
-      const config = factory == null ? exported : factory.abruptCompletion == null ? factory.value : null;
+      const { config, calls } = readToolingConfiguration(source, project, toolingHost, command);
       const result = webpack
         ? readWebpackTransforms(source.sourceFile, config)
-        : readConventionTransforms(
-            [...source.evaluation.invocations, ...(factory?.invocations ?? [])]
-              .map((invocation) => invocation.node)
-              .filter(ts.isCallExpression)
-              .filter((call) => toolingHost.isAureliaPluginCall(call)),
-            config,
-            toolingHost,
-            project.rootDir,
-          );
-      const provider = webpack ? 'webpack' : 'vite';
+        : readConventionTransforms(calls, config, toolingHost, project.rootDir);
+      const provider = webpack ? 'webpack' : command ?? 'vite';
       const group = configured.get(provider) ?? [];
-      group.push(...result.admissions.map((read, index) =>
-        conventionTransformEmission(store, project, source.admission, source.sourceFile, read, index)));
+      const ownerFor = (node: ts.Node) => node.getSourceFile() === source.sourceFile ? source : evaluation.readEvaluatedSources()
+        .find(candidate => candidate.sourceFile === node.getSourceFile());
+      for (const [index, read] of result.admissions.entries()) {
+        const owner = ownerFor(read.sourceNode);
+        if (owner != null) group.push(conventionTransformEmission(store, project, owner.admission, owner.sourceFile, read, index, command));
+      }
       configured.set(provider, group);
-      openRecords.push(...result.opens.flatMap((open, index) =>
-        recordsForSourceOpenMaterialization(store, {
-          localKey: `resource-convention-transform-open:${project.projectKey}:${source.admission.path}:${index}`,
+      for (const [index, open] of result.opens.entries()) {
+        const owner = ownerFor(open.sourceNode);
+        if (owner == null) continue;
+        openRecords.push(...recordsForSourceOpenMaterialization(store, {
+          localKey: `resource-convention-transform-open:${project.projectKey}:${source.admission.path}:${provider}:${index}`,
           openKind: KernelVocabulary.Resource.OpenConventionTransformAdmission.key,
           summary: open.summary,
-          sourceFileAddressHandle: source.admission.addressHandle,
-          start: open.sourceNode.getStart(source.sourceFile),
+          sourceFileAddressHandle: owner.admission.addressHandle,
+          start: open.sourceNode.getStart(owner.sourceFile),
           end: open.sourceNode.end,
           evidenceRoles: [EvidenceRole.Admission, EvidenceRole.Configuration],
           reasonKinds: open.reasonKinds,
-        }).records
-      ));
+        }).records);
+      }
     }
     const invocation = providerAdmissions.map(admission => providerConventionTransformEmission(store, project, admission));
     const groups = [...configured.values()];
@@ -705,8 +751,9 @@ function conventionTransformEmission(
   sourceFile: ts.SourceFile,
   read: ResourceConventionTransformRead,
   index: number,
+  command?: 'build' | 'serve',
 ): ResourceConventionTransformEmission {
-  const local = `resource-convention-transform:${project.projectKey}:${source.path}:${index}`;
+  const local = `resource-convention-transform:${project.projectKey}:${source.path}:${index}${command == null ? '' : ':' + command}`;
   const sourceAddressHandle = store.handles.address(local);
   const evidenceHandle = store.handles.evidence(local);
   return new ResourceConventionTransformEmission(
@@ -722,7 +769,7 @@ function conventionTransformEmission(
         evidenceHandle,
         EvidenceKind.ConfigurationFlow,
         [EvidenceRole.Admission, EvidenceRole.Configuration],
-        `${read.providerModuleSpecifier} admits convention preprocessing for matching project sources.`,
+        `${read.providerModuleSpecifier} admits convention preprocessing for matching project sources${command == null ? '' : ' in Vite ' + command}.`,
         sourceAddressHandle,
       ),
     ],
@@ -741,8 +788,49 @@ function conventionConfigSources(evaluation: StaticProjectEvaluationResult): rea
   const webpack = ['js', 'mjs', 'cjs', 'ts', 'cts', 'mts']
     .map(ext => tooling.find(source => source.admission.path === `webpack.config.${ext}`))
     .find(source => source != null);
-  const vite = tooling.filter(source => isViteConfigPath(source.admission.path));
+  const vite = defaultViteConfigs(tooling).slice(0, 1);
   return webpack == null ? vite : [...vite, webpack];
+}
+
+export function defaultViteConfigs(sources: readonly EvaluatedProjectSource[]): readonly EvaluatedProjectSource[] {
+  return viteConfigNames.flatMap(name => sources.filter(source => source.admission.role === SourceFileRole.ToolingConfig
+    && source.admission.path.toLowerCase() === name));
+}
+
+/** Evaluate a config factory only in the evaluator's private fork, never by running project code. */
+export function readToolingConfiguration(
+  source: EvaluatedProjectSource,
+  project: ProjectBootFrame,
+  toolingHost: ResourceConventionToolingEvaluationContext,
+  command?: 'build' | 'serve',
+) {
+  const exported = exportedConfigValue(source, project);
+  const factory = exported?.kind === EvaluationValueKind.Function
+    ? new StaticEvaluator(source.evaluation.policy, source.evaluation.runtimeHost).evaluateFunctionValue(
+        exported, exported.declaration, source.moduleKey,
+        isWebpackConfigPath(source.admission.path)
+          ? ['webpack.env', 'webpack.argv'].map(name => new EvaluationBoundaryObjectValue(EvaluationBoundaryKind.HostEnvironment, name, new Map(), exported.declaration))
+          : [viteConfigEnvironment(exported.declaration, command)],
+        null, 'awaited',
+      )
+    : null;
+  const calls = [...source.evaluation.invocations, ...(factory?.invocations ?? [])]
+    .map(invocation => invocation.node)
+    .filter(ts.isCallExpression)
+    .filter(call => toolingHost.isAureliaPluginCall(call));
+  return { calls, config: factory == null ? exported : factory.abruptCompletion == null ? factory.value : null };
+}
+
+function viteConfigEnvironment(node: ts.Node, command?: 'build' | 'serve'): EvaluationValue {
+  if (command == null) return new EvaluationBoundaryObjectValue(EvaluationBoundaryKind.HostEnvironment, 'vite.config-env', new Map(), node);
+  const properties = new Map<string, EvaluationObjectProperty>();
+  const add = (name: string, value: EvaluationValue) =>
+    properties.set(name, new EvaluationObjectProperty(name, value, node, EvaluationObjectPropertyState.Closed));
+  add('command', new EvaluationStringValue(command, node));
+  add('mode', new EvaluationStringValue(command === 'build' ? 'production' : 'development', node));
+  add('isPreview', new EvaluationBooleanValue(false, node));
+  add('isSsrBuild', new EvaluationBooleanValue(false, node));
+  return new EvaluationObjectValue(properties, false, node);
 }
 
 function readWebpackTransforms(source: ts.SourceFile, exported: EvaluationValue | null): ResourceConventionTransformReadResult {
@@ -760,7 +848,9 @@ function readWebpackTransforms(source: ts.SourceFile, exported: EvaluationValue 
   return new ResourceConventionTransformReadResult(admissions, opens);
 }
 
-function exportedConfigValue(source: EvaluatedProjectSource, project: ProjectBootFrame): EvaluationValue | null {
+export function exportedConfigValue(source: EvaluatedProjectSource, project: ProjectBootFrame): EvaluationValue | null {
+  const parsed: ts.SourceFile & { readonly parseDiagnostics?: readonly ts.Diagnostic[] } = source.sourceFile;
+  if (source.evaluation.completion.kind === EvaluationCompletionKind.Throw || parsed.parseDiagnostics?.length) return null;
   const environment = source.evaluation.environment;
   const exported = environment.readValue('default');
   if (exported != null) return exported;
@@ -773,50 +863,45 @@ function exportedConfigValue(source: EvaluatedProjectSource, project: ProjectBoo
   return readStaticCommonJsExportValue(environment, 'default');
 }
 
+export function readVitePluginSelection(
+  exportedConfig: EvaluationValue | null,
+  toolingHost: ResourceConventionToolingEvaluationContext,
+) {
+  const config = exportedConfig?.kind === EvaluationValueKind.Promise
+    ? closedEvaluationPromiseFulfillment(exportedConfig) : exportedConfig;
+  if (config?.kind !== EvaluationValueKind.Object) {
+    return { reason: 'The exported Vite configuration could not be closed statically.', value: exportedConfig };
+  }
+  const then = closedStaticValueMemberValue(readStaticValueProperty(config, 'then', config.node));
+  if (then == null || readEvaluationCallability(then) !== false) {
+    return { reason: 'The exported Vite configuration may settle through a custom thenable.', value: config };
+  }
+  const pluginsRead = readStaticValueProperty(config, 'plugins', config.node);
+  const pluginsValue = closedStaticValueMemberValue(pluginsRead);
+  if (pluginsValue == null) {
+    return {
+      reason: 'The exported Vite plugin list could not be closed statically.',
+      value: config, reasonKinds: pluginsRead.kind === StaticValueMemberReadKind.Open ? pluginsRead.reasonKinds : [],
+    };
+  }
+  return { config, list: readConventionPluginList(pluginsValue, toolingHost), pluginsValue };
+}
+
 function readConventionTransforms(
   calls: readonly ts.CallExpression[],
   exportedConfig: EvaluationValue | null,
   toolingHost: ResourceConventionToolingEvaluationContext,
   projectRootDir: string,
 ): ResourceConventionTransformReadResult {
-  if (calls.length === 0) {
-    return new ResourceConventionTransformReadResult([], []);
-  }
-  const config = exportedConfig?.kind === EvaluationValueKind.Promise
-    ? closedEvaluationPromiseFulfillment(exportedConfig) : exportedConfig;
-  if (config?.kind !== EvaluationValueKind.Object) {
-    return openConventionTransformCalls(
-      calls,
-      'The Aurelia Vite conventions plugin is called, but the exported Vite configuration could not be closed statically.',
-      exportedConfig,
-    );
-  }
-  const then = closedStaticValueMemberValue(readStaticValueProperty(config, 'then', config.node));
-  if (then == null || readEvaluationCallability(then) !== false) {
-    return openConventionTransformCalls(calls, 'The exported Vite configuration may settle through a custom thenable.', config);
-  }
-  const pluginsRead = readStaticValueProperty(config, 'plugins', config.node);
-  const pluginsValue = closedStaticValueMemberValue(pluginsRead);
-  if (pluginsValue == null) {
-    return openConventionTransformCalls(
-      calls,
-      'The Aurelia Vite conventions plugin is called, but the exported Vite plugin list could not be closed statically.',
-      config,
-      pluginsRead.kind === StaticValueMemberReadKind.Open ? pluginsRead.reasonKinds : [],
-    );
-  }
-  if (pluginsValue.kind === EvaluationValueKind.Undefined) {
-    return new ResourceConventionTransformReadResult([], []);
-  }
-  const list = readConventionPluginList(pluginsValue, toolingHost);
+  const selection = readVitePluginSelection(exportedConfig, toolingHost);
+  if (selection.reason != null) return openConventionTransformCalls(calls, selection.reason, selection.value, selection.reasonKinds);
+  const { list, pluginsValue } = selection;
   const admissions: ResourceConventionTransformRead[] = [];
   const opens: ResourceConventionTransformOpen[] = [];
   const handledCalls = new Set<ts.CallExpression>();
   for (const plugin of list.plugins) {
     handledCalls.add(plugin.call);
-    const options = plugin.options.openSeams.length === 0
-      ? readConventionPluginOptions(plugin.options.value)
-      : new ConventionPluginOptionsRead(ConventionPluginOptionsState.Open);
+    const options = readConventionPluginOptions(plugin);
     switch (options.state) {
       case ConventionPluginOptionsState.Enabled:
         admissions.push(new ResourceConventionTransformRead(
@@ -888,15 +973,23 @@ function conventionTransformEvidenceOpenReasonKinds(
 function readConventionPluginList(
   value: EvaluationValue,
   toolingHost: ResourceConventionToolingEvaluationContext,
+  active = new Set<EvaluationValue>(),
+  origin: ts.Expression | null = null,
 ): ConventionPluginListRead {
   const plugin = toolingHost.readPlugin(value);
   if (plugin != null) {
+    // A spread retains the factory element's origin. Indexing or destructuring the
+    // opaque group exposes an individual Vite plugin, not evidence for the full preset.
+    if (value.kind !== EvaluationValueKind.Array && origin !== plugin.call) return new ConventionPluginListRead([], false);
     return new ConventionPluginListRead([plugin], true);
   }
+  if (active.has(value)) return new ConventionPluginListRead([], false);
   if (value.kind === EvaluationValueKind.Array) {
+    active.add(value);
     const children = value.elements.map((element) =>
-      readConventionPluginList(element.value, toolingHost)
+      readConventionPluginList(element.value, toolingHost, active, element.expression)
     );
+    active.delete(value);
     return new ConventionPluginListRead(
       children.flatMap((child) => child.plugins),
       !value.mayHaveUnknownElements
@@ -906,9 +999,11 @@ function readConventionPluginList(
   }
   if (value.kind === EvaluationValueKind.Promise) {
     const fulfillment = closedEvaluationPromiseFulfillment(value);
-    return fulfillment == null
-      ? new ConventionPluginListRead([], false)
-      : readConventionPluginList(fulfillment, toolingHost);
+    if (fulfillment == null) return new ConventionPluginListRead([], false);
+    active.add(value);
+    const result = readConventionPluginList(fulfillment, toolingHost, active);
+    active.delete(value);
+    return result;
   }
   return new ConventionPluginListRead(
     [],
@@ -918,7 +1013,9 @@ function readConventionPluginList(
   );
 }
 
-function readConventionPluginOptions(value: EvaluationValue): ConventionPluginOptionsRead {
+export function readConventionPluginOptions(plugin: ConventionPluginEvaluation): ConventionPluginOptionsRead {
+  const { value, openSeams } = plugin.options;
+  if (openSeams.length) return new ConventionPluginOptionsRead(ConventionPluginOptionsState.Open);
   if (value.kind === EvaluationValueKind.Undefined) {
     return new ConventionPluginOptionsRead(ConventionPluginOptionsState.Enabled, [DEFAULT_VITE_INCLUDE]);
   }

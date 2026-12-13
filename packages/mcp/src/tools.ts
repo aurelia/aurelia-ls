@@ -100,7 +100,7 @@ export function registerAureliaSemanticRuntimeTools(
     aureliaMcpToolNames.projectConfigurations,
     {
       title: 'Aurelia Project Configurations',
-      description: 'Return existing aurelia.project.json files with accepted version, application state, applied exclusions, effective finding policy, and diagnostic count, or exact diagnostic rows, without opening an Aurelia app world.',
+      description: 'Inspect aurelia.project.json policy or diagnostics, or compare Vite build/serve profiles (AOT/JIT provider, options, conflicts). No app world or config execution.',
       inputSchema: strictInputSchema(projectConfigurationsInputSchema),
       outputSchema: aureliaMcpResponseOutputSchema,
       annotations: readOnlyClosedWorldToolAnnotations,
@@ -205,7 +205,7 @@ export function registerAureliaSemanticRuntimeTools(
     aureliaMcpToolNames.appOverview,
     {
       title: 'Aurelia App Overview',
-      description: 'Open an Aurelia app and return compact summary, topology, diagnostics, and configured analysis limitations; raw open seams remain an explicit audit input.',
+      description: 'Read topology, diagnostics, limitations and static Vite buildProfile for the selected project (AOT/JIT options and conflicts, not a build receipt).',
       inputSchema: strictInputSchema(appOverviewInputSchema),
       outputSchema: aureliaMcpResponseOutputSchema,
       annotations: readOnlyClosedWorldToolAnnotations,

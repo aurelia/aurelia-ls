@@ -6,6 +6,8 @@ import {
 
 export const AURELIA_MCP_ORIENTATION_RESOURCE_URI = 'aurelia://semantic-runtime/orientation' as const;
 
+const buildProfileGuidance = 'For Vite, call aurelia_project_configurations with projectKey and view=build or view=serve. Inspect status and diagnostics. This reads saved configuration without running it; it does not prove which templates compiled.';
+
 export const AURELIA_MCP_SERVER_INSTRUCTIONS = [
   'Use aurelia_workspace_overview first for a cheap project/app map.',
   'Every workspace response returns the normalized semantic-workspace descriptor; preserve its projectRootHints and excludedWorkspaceRoots on related calls. Matching the editor additionally requires seeding the first call with the same host inputs.',
@@ -13,6 +15,7 @@ export const AURELIA_MCP_SERVER_INSTRUCTIONS = [
   AURELIA_PATTERN_WORKFLOW_INSTRUCTION,
   'For framework docs grounding, use aurelia_docs_search and then aurelia_docs_fetch; docs are bundled and require no web requests.',
   'Open the selected app with aurelia_app_overview; pass appRetention=retain-app when several app calls will share the session, keep diagnosticPageSize/analysisLimitationPageSize small on first reads, and omit openSeamPageSize unless raw semantic audit is intended.',
+  buildProfileGuidance,
   'Use aurelia_app_query_catalog as the authority for queryKind, minimumAnalysisDepth, paging, detail, source-file support, and continuation affordances.',
   'Use configured analysis limitations and diagnostic clusters for normal product pressure; use open-seam summaries/sites before raw seam rows only for explicit semantic audit.',
   'Use page.size=0 on summary queries for rollup-only reads when row payload is not yet needed.',
@@ -32,6 +35,7 @@ export const AURELIA_MCP_ORIENTATION_RESOURCE_TEXT = [
   '1. Call `aurelia_workspace_overview` first. It is cheap and deterministic, and returns discovered project frames plus the default app candidate. When native configuration matters, call `aurelia_project_configurations` for existing-file application state, accepted version, applied exclusions, and effective finding policy; use `view=diagnostics` for exact app-world-free config errors and source spans.',
   '   Preserve the returned `workspaceDescriptor.projectTopology.projectRootHints` (for `kind=discover`) and `workspaceDescriptor.excludedWorkspaceRoots` as the flat `projectRootHints` and `excludedWorkspaceRoots` inputs on every related workspace/app call. Those fields prevent MCP calls from drifting between source worlds. MCP matches an editor session only when the first call was seeded with that editor host\'s same hints and exclusions.',
   '2. Call `aurelia_app_overview` next. Use `appRetention=retain-app` when several follow-up app calls should share one app epoch; otherwise omit it. Keep `diagnosticPageSize` and `analysisLimitationPageSize` small on first reads. Omit `openSeamPageSize` unless the task explicitly needs raw semantic audit evidence.',
+  '   ' + buildProfileGuidance + ' The production profile is also in `aurelia_app_overview` at `structuredContent.value.value.buildProfile`. Resolve conflicts at the reported sites and repeat after saving. Unknown is not JIT. For actual compilation or fallback, inspect the matching Vite run.',
   '3. Call `aurelia_app_query_catalog` before improvising generic `aurelia_app_query` calls. Catalog rows are the authority for `queryKind`, `minimumAnalysisDepth`, paging, detail, source-file support, and continuation behavior.',
   '4. Use `aurelia_app_query_batch` when several related app summaries belong to one inspection move, especially with `page.size=0` rollup queries.',
   '5. For normal product pressure, use configured `analysis-limitations` and `aurelia_diagnostic_overview`. When derivation-level semantic audit is actually needed, use `open-seam-summary` or `open-seam-sites` before paging raw seam rows. Follow returned continuations when they fit the task.',
@@ -67,6 +71,7 @@ export function aureliaOrientWorkspacePromptText(input: {
       ? 'If multiple app candidates are present, select the project from aurelia_workspace_overview before deeper app calls.'
       : `Use projectKey ${input.projectKey} for deeper app calls unless aurelia_workspace_overview disproves it.`,
     'Use aurelia_app_overview with small diagnostic/analysis-limitation budgets. Pass appRetention=retain-app only if several app calls will share this session; omit raw open-seam sampling unless explicit semantic audit is needed.',
+    buildProfileGuidance,
     'Do not manually deepen analysisDepth for ordinary calls; semantic-runtime auto-selects the required query depth and reports the app-world depth used.',
     'Use page.size=0 on summary queries for rollup-only first reads, then follow continuations or page rows for the chosen cluster.',
     'Use aurelia_app_query_batch when several related summaries belong to one orientation move.',

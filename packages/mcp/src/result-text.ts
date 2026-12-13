@@ -124,6 +124,8 @@ function semanticAnswerDisplayText(value: unknown): string | null {
       lines.push(displayText);
     }
   }
+  const buildProfile = buildProfilePreview(value.value);
+  if (buildProfile != null) lines.push(buildProfile);
   const analysisDepth = semanticAnswerAnalysisDepthText(value.analysisDepth);
   if (analysisDepth != null) {
     lines.push(analysisDepth);
@@ -155,6 +157,33 @@ function semanticAnswerDisplayText(value: unknown): string | null {
     lines.push(nestedContinuations);
   }
   return lines.length === 0 ? null : lines.join('\n');
+}
+
+/** A batch has one selected project. Show its overview once, even if several rows requested it. */
+function buildProfilePreview(value: unknown): string | null {
+  if (!isRecord(value)) return null;
+  let profile = value.command === 'build' || value.command === 'serve' ? value : value.buildProfile;
+  const lines: string[] = [];
+  if (!isRecord(profile) && typeof value.queryCount === 'number' && Array.isArray(value.rows)) {
+    for (const row of value.rows) {
+      if (!isRecord(row) || row.queryKind !== 'app-overview' || !isRecord(row.answer)
+        || !isRecord(row.answer.value) || !isRecord(row.answer.value.buildProfile)) continue;
+      const child = row.answer.value.buildProfile;
+      profile = child;
+      // Single answers already include the static profile in their semantic display text.
+      if (typeof child.summary === 'string') lines.push(child.summary);
+      break;
+    }
+  }
+  if (!isRecord(profile) || !Array.isArray(profile.diagnostics)) return null;
+  const diagnostics = profile.diagnostics.filter(isRecord);
+  if (diagnostics.length > 0) {
+    const preview = diagnostics.slice(0, 2).map(row =>
+      ['severity', 'code', 'source', 'message'].map(key => compactRowField(key, row[key])).filter(Boolean).join(', '));
+    const more = diagnostics.length > preview.length ? ` | +${diagnostics.length - preview.length} more in structuredContent` : '';
+    lines.push(`Build configuration: ${preview.join(' | ')}${more}`);
+  }
+  return lines.length ? lines.join('\n') : null;
 }
 
 function semanticAnswerStateText(value: Record<string, unknown>): string | null {

@@ -45,7 +45,7 @@ const globallyResourceLocalTemplateAnalysis = {
 
 const semanticAppQueryCatalogRows = [
   queryRow(SemanticAppQueryKind.Summary, 'overview', 'Compact project app-world counts and app shape summary.', 'overview'),
-  queryRow(SemanticAppQueryKind.AppOverview, 'overview', 'Composed compact app answer for diagnostics, configured analysis limitations, topology counts, and an explicit raw-seam audit child.', 'overview'),
+  queryRow(SemanticAppQueryKind.AppOverview, 'overview', 'Composed compact app answer for the static Vite build profile, diagnostics, configured analysis limitations, topology counts, and an explicit raw-seam audit child.', 'overview'),
   queryRow(SemanticAppQueryKind.AppTopology, 'overview', 'Compact topology counts and scalar facts from the opened app world; handles and bindable type surfaces are opt-in.', 'overview', { supportsDetail: true, supportsTypeSurfaces: true }),
   queryRow(SemanticAppQueryKind.TemplateDocumentOwnership, 'template', 'Exact template files, component declarations, and registration sources retained by converged custom elements.', 'overview', globallyResourceLocalTemplateAnalysis),
   queryRow(SemanticAppQueryKind.SourceFiles, 'source', 'Admitted source files for the selected project; routed runtime calls can answer this from the booted project frame without opening an app epoch.', 'row-table', { pagingKind: 'offset-cursor', supportsDetail: true, runtimeBoundary: 'project-frame' }),

@@ -150,7 +150,7 @@ describe("document diagnostics handler", () => {
         uri,
         identifier: null,
         previousResultId: null,
-        projectionKey: "lsp-document-diagnostics/v2",
+        projectionKey: "lsp-document-diagnostics/v3",
       }),
       expect.any(Function),
     );

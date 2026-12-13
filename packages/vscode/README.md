@@ -75,6 +75,19 @@ native, and global `html.validate.*` settings are unchanged.
 When suppression is enabled, cold ownership proof is asynchronous, so native diagnostics can appear briefly before the
 mode settles. Withdrawing ownership or disabling suppression restores native `html` mode and validation.
 
+### Vite build profile
+
+With a project script or template active, run **Aurelia: Review Build Profile**.
+The review shows the statically selected provider for the default Vite production
+build and development server separately. It reads unsaved configuration and
+rechecks the selected source before opening it. Conflicting providers and invalid
+AOT settings with exact locations also appear in Problems on the configuration file.
+
+An unresolved input is not proof that AOT is off. This review does not run the
+configuration, check installation, or predict which templates actually compiled.
+Save changes and run the project's own Vite command to verify the result. A custom
+`--config` path or mode can select a different configuration.
+
 ### Quick fixes
 
 Edit-backed diagnostics offer quick fixes for proved source operations, such as
@@ -333,6 +346,7 @@ visible. Use the Keyboard Shortcuts editor to replace or remove this default.
 | Command | Shortcut | Description |
 |---------|----------|-------------|
 | Aurelia: Go to Resource... | — | Search current navigable resource inventory across active Aurelia workspace folders |
+| Aurelia: Review Build Profile | — | Inspect the active project's Vite build and serve settings and open their source |
 | Aurelia: Open Related File | `Alt+R` | Open a component class or file-backed template, prompting when topology proves multiple counterparts |
 | Aurelia: Go to Resource Available to Active Template... | — | Search resources reported for the active template cursor's current compiler scope, prompting when scope is ambiguous |
 | Aurelia: Refresh | — | Refresh the Aurelia Resources view |
