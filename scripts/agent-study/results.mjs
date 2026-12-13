@@ -1,11 +1,15 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import assert from 'node:assert/strict';
 import path from 'node:path';
 import { instructions, read, sha256 } from './design.mjs';
+import { clientArgs } from './client.mjs';
+import { audit } from './evidence.mjs';
 import { checkAssignment } from './screen.mjs';
 
 export function rows(plan) {
   const cases = [];
   const tickets = new Set();
+  const roots = new Set();
   const stacks = new Set();
   for (const job of readdirSync(plan.records).sort()) {
     const at = part => path.join(plan.records, job, part);
@@ -17,6 +21,11 @@ export function rows(plan) {
     checkAssignment(plan, input);
     if (!Object.hasOwn(plan.arms, input.name)) throw new Error('Unexpected condition: ' + job);
     const arm = plan.arms[input.name];
+    if (plan.screen) {
+      assert(!roots.has(input.root), 'Reused workspace: ' + job);
+      roots.add(input.root);
+      assert.deepEqual(input.args, clientArgs(input.root, arm), 'Client delivery changed: ' + job);
+    }
     if (!input.runAgent || input.job !== job || input.prompt !== instructions(input.definition, arm)
       || (arm.digest ?? null) !== input.toolHash || plan.timeout !== input.timeout
       || (input.condition && input.condition !== sha256(JSON.stringify(arm)))) {
@@ -32,8 +41,8 @@ export function rows(plan) {
       throw new Error('Artifact drift: ' + job);
     }
     const raw = existsSync(at('trace.jsonl')) ? readFileSync(at('trace.jsonl'), 'utf8') : '';
-    if (outcome.traceHash && outcome.traceHash !== sha256(raw)) throw new Error('Trace changed: ' + job);
-    if (outcome.inputHash && outcome.inputHash !== sha256(readFileSync(at('input.json')))) throw new Error('Inputs changed: ' + job);
+    if ((plan.screen || outcome.traceHash) && outcome.traceHash !== sha256(raw)) throw new Error('Trace changed: ' + job);
+    if ((plan.screen || outcome.inputHash) && outcome.inputHash !== sha256(readFileSync(at('input.json')))) throw new Error('Inputs changed: ' + job);
     const trace = raw.trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
     cases.push({ input, score, outcome, answer, trace });
   }
@@ -70,7 +79,9 @@ export function blocks(cases, arms, jobs) {
 // This is an identity mask, not a guarantee of blinding. Participants can
 // describe their own workflow. Review such cases explicitly.
 export function packet({ input, score, answer }) {
-  const body = answer.replaceAll(input.root, '<app>').replaceAll(input.root.replaceAll('\\', '/'), '<app>')
+  const hidden = [input.root, input.stack?.consumer].filter(Boolean);
+  const body = hidden.reduce((masked, dir) => masked.replaceAll(dir, '<path>')
+    .replaceAll(dir.replaceAll('\\', '/'), '<path>').replaceAll(dir.replaceAll('\\', '\\\\'), '<path>'), answer)
     .replace(/\b(?:au-mcp|au-query|au-tasks)(?:\.js)?\b|\baurelia_[\w_]+|\bMCP\b|\bCLI\b|\bAGENTS\.md\b/giu, '[tool]');
   return {
     id: score.ticket, task: input.task, prompt: input.definition.prompt,
@@ -127,4 +138,54 @@ export function report(cases, decisions = {}) {
     };
   }
   return { summary: result, data };
+}
+
+// Do not use the first study's all-criteria verdict for edit quality. A
+// successful requested change can still break another use. Runner failures
+// veto completion independently; keep witnessed harm even on invalid runs.
+export function editReport(plan, cases, decisions = {}, audits) {
+  if (audits) assert.deepEqual(Object.keys(audits).sort(), cases.map(row => row.score.ticket).sort());
+  const data = cases.map(row => {
+    const { input, score, trace, outcome } = row;
+    const { effect, runnerIssues, ticket } = score;
+    assert(effect && Array.isArray(runnerIssues), 'Expected second-study score and runner checks');
+    const { essential, harmful } = effect;
+    for (const flag of [essential, harmful]) assert([true, false, null].includes(flag));
+    const status = runnerIssues.length ? 'invalid' : harmful === true ? 'harm'
+      : essential == null || harmful == null ? 'unverified' : essential ? 'clean' : 'miss';
+    const review = score.review.map(({ id }) => ({ id, met: decisions[ticket]?.[id] ?? null }));
+    const first = predicate => {
+      const i = trace.findIndex(predicate);
+      return i < 0 ? null : i + 1;
+    };
+    const assignment = plan.arms[input.name];
+    return {
+      ticket, job: input.job, arm: input.name, task: input.task, variant: input.variant,
+      control: input.task === plan.screen.control, status, effect, runnerIssues,
+      review, changed: score.changed, analyzer: assignment.server ? 'mcp' : assignment.cli ? 'cli' : 'none',
+      firstStarted: first(e => e.type === 'mcp_started' && e.server === 'au-mcp'),
+      firstCompletedCall: first(e => e.witness?.channel === 'mcp'),
+      firstCliMention: first(e => e.witness?.channel === 'cli-candidate'),
+      firstCliHelp: first(e => e.witness?.help),
+      firstWrite: first(e => e.type === 'source'), audit: audit(row, audits),
+      metrics: outcome.metrics, unreadable: outcome.unreadable, approvals: outcome.approvalFailures,
+      stdinFailure: outcome.stdinFailure,
+    };
+  });
+  const summary = Object.fromEntries(Object.keys(plan.arms).map(arm => {
+    const assigned = data.filter(row => row.arm === arm);
+    const hard = assigned.filter(row => !row.control);
+    const counts = status => hard.filter(row => row.status === status).length;
+    const control = assigned.find(row => row.control);
+    return [arm, {
+      challengeAttempts: hard.length, clean: counts('clean'), misses: counts('miss'),
+      observedHarms: hard.filter(row => row.effect.harmful === true).length,
+      harmUnknown: hard.filter(row => row.effect.harmful === null).length,
+      invalid: counts('invalid'), unverified: counts('unverified'),
+      witnessedUse: hard.filter(row => Number.isInteger(row.audit.operation)).length,
+      useUnreviewed: hard.filter(row => row.audit.operation === null).length,
+      control: control.status, controlHarm: control.effect.harmful,
+    }];
+  }));
+  return { summary, data };
 }

@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { action, metrics } from './design.mjs';
+import { evidence } from './evidence.mjs';
 
 // A clean Codex CLI session on the existing local login. No persisted trust,
 // user config edits, explicit credentials, or unrestricted sandbox.
@@ -23,7 +24,7 @@ export function clientEnv() {
     npm_config_offline: 'true', npm_config_update_notifier: 'false' };
 }
 
-export async function attempt({ client, root, arm, prompt, timeout, record }) {
+export async function attempt({ client, root, arm, prompt, timeout, record, audit = false }) {
   const args = clientArgs(root, arm);
   const started = Date.now();
   const child = spawn(client, args, {
@@ -56,6 +57,7 @@ export async function attempt({ client, root, arm, prompt, timeout, record }) {
     }
     const row = action(event);
     if (!row) continue;
+    if (audit && event.type === 'item.completed') row.witness = evidence(event.item, arm);
     record(row);
     events.push(row);
   }

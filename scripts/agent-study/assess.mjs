@@ -39,6 +39,7 @@ try {
     assert.equal(realpathSync(run.root), run.root);
     const result = await score(task, run.root, kit, readFileSync(at('answer.md'), 'utf8'), {}, browser);
     assert.equal(result.sourceDigest, run.definition.sourceDigest, 'Task changed after staging');
+    const judgeBlockers = result.blockers.length;
     if (outcome.submission === null) result.blockers.push('submission-not-isolated');
     let same = false;
     const instructions = path.join(run.root, 'AGENTS.md');
@@ -48,12 +49,13 @@ try {
     } catch { /* Missing or replaced. */ }
     if (!outcome.protectedUnchanged || !same) result.blockers.push('support-material-changed');
     if (!outcome.turnCompleted || outcome.code !== 0) result.blockers.push(outcome.timedOut ? 'timeout' : 'no-completed-turn');
+    if (plan.screen) result.runnerIssues = result.blockers.slice(judgeBlockers);
     if (result.blockers.length) {
       result.passed = false;
       result.verdict = 'fail';
     }
     if (previous) {
-      for (const key of ['verdict', 'blockers', 'sourceDigest', 'answerDigest', 'review', 'changed', 'submittedDigest', 'effect']) {
+      for (const key of ['verdict', 'blockers', 'sourceDigest', 'answerDigest', 'review', 'changed', 'submittedDigest', 'effect', 'runnerIssues']) {
         if (key in previous) assert.deepEqual(result[key], previous[key], job + ': score drift for ' + key);
       }
       console.log(job, 'verified', result.verdict);

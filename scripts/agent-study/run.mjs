@@ -2,7 +2,7 @@
 // The independent judge is separate; never pass its arguments to the client.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, watch, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, watch, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -96,7 +96,7 @@ if (authorized) {
   }
   // Record file identity and order, not file contents, even for a reverted experiment.
   const previous = new Map();
-  function snapshot(name) {
+  function snapshot(name, baseline = false) {
     const file = path.resolve(root, name);
     const relative = path.relative(root, file).split(path.sep).join('/');
     if (!relative || relative.startsWith('../') || path.isAbsolute(relative)
@@ -109,14 +109,23 @@ if (authorized) {
     } catch (e) {
       if (e.code !== 'ENOENT') return;
     }
-    if (previous.get(relative) === hash) return;
+    const before = previous.get(relative) ?? (plan.screen ? null : undefined);
+    if (before === hash) return;
     previous.set(relative, hash);
-    record({ type: 'source', relative, hash });
+    if (!baseline) record({ type: 'source', relative, hash, ...(plan.screen ? { before } : {}) });
   }
+  function seed(directory) {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const file = path.join(directory, entry.name);
+      if (entry.isFile()) snapshot(file, true);
+      else if (entry.isDirectory() && !['node_modules', 'docs', '.git', 'dist'].includes(entry.name)) seed(file);
+    }
+  }
+  if (plan.screen) seed(root);
   const watcher = watch(root, { recursive: true }, (_kind, name) => { if (name) snapshot(name); });
   let result;
   try {
-    result = await attempt({ client, root, arm, prompt, timeout: data.timeout, record });
+    result = await attempt({ client, root, arm, prompt, timeout: data.timeout, record, audit: !!plan.screen });
   } finally {
     watcher.close();
   }

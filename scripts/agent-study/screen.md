@@ -75,3 +75,86 @@ Start with **panels** and **journeys** (multi-file challenges) and **ledger**
 (ordinary edit control) on `main`. RC.2 docs throughout, plus the exact
 unpublished router proposal on journeys. Keep `holdout` separate; preview,
 preparation and reporting never open a reserve block automatically.
+
+## Score outcomes before opening traces
+
+Follow [assessment and masking](README.md#assess-work-not-tool-use).
+Use the independent judge on all assigned submissions. Two reviewers
+independently rate the masked explanation criteria, resolving disagreements
+before unmasking. Don't require unrequested internal reasoning as proof
+of a correct edit. Separate runner failures from consequences:
+
+- **Clean**: requested behavior observed and no measured harm. A correct
+  positive result with a broken protected behavior is **harm**, not clean.
+- **Miss**: verified absence of the requested fix without observed harm.
+  **Unverified**: missing measurements, never a compatibility claim.
+- **Invalid**: a support/integrity or completion failure. Keep the actual
+  effect and runner issues; harm counts include any witnessed on invalid
+  trials, so they need not sum to the denominator. Preserve the attempt;
+  don't replace a failure to complete with the result of a nicer retry.
+
+After locking explanation votes, inspect all jobs, including mechanical
+passes, non-use and the control. Keep the private trace audit separate.
+
+```sh
+node scripts/agent-study/report.mjs <plan.json> <template.json> --audit-template
+node scripts/agent-study/report.mjs <plan.json> <results.json> --decisions <votes.json> --audit <filled.json>
+```
+
+Copy the template into a new private file. Match tickets via each job's
+`score.json`. Use **one-based line numbers** in `trace.jsonl`, not event
+IDs. Missing action data stays null; false means reviewed, none witnessed.
+
+| Field | What the reviewer records |
+|---|---|
+| `discovery` | `unknown` unless an observable client event establishes `search`, `visible` or `not-visible`. Explain the observation in the note. Configuration and canary access alone do not prove menu exposure. |
+| `operation` | First completed analyzer invocation event, including an error. Verify actual CLI execution and subcommand manually. A path mention, list, help, echo or merely starting JSONL is insufficient. Inspect compound commands. |
+| `evidence` | `{"event":8,"hash":"…"}` for the first witnessed **decision-relevant** response. Include ordinary shell evidence, especially if it precedes analyzer use. Do not select boilerplate, file names alone or the final answer. |
+| `followThrough` | `{"event":11,"kind":"edit"}` for an observed later source delta, or `"kind":"check"` for a relevant later verification attempt. Explain how it bears on the fact. Watchers can coalesce writes. Ordering alone is not causation. |
+| `damage` | `observed`, `not-observed` or `unknown`. Compare the submitted diff, protected behavior and actual checks, not just exit status. Resolve `harmDisagreement` before drawing conclusions; the audit does not overwrite the judge. |
+| `note` | Brief private justification, file/check references, competing evidence, and any uncertainty. For non-use distinguish help-only, failure, no trace and unknown exposure. |
+
+The trace retains only bounded fingerprints of public response lines, not
+command output, result bodies or model reasoning. To verify a fact, use
+the same input state, package and selectors with an **independent** read
+or mechanical replay. For a relevant exact output line (outer whitespace
+trimmed), or a matching structured string value, compute SHA-256 of its
+UTF-8 bytes. For example, with just that line on stdin:
+
+```sh
+node -e "console.log(require('node:crypto').createHash('sha256').update(require('node:fs').readFileSync(0,'utf8').trim()).digest('hex'))"
+```
+
+The digest must occur in that event's `witness.lines`. Only the first
+128 distinct lines of at least eight characters are retained per action,
+with bounded text and structured traversal. If a command pipes or clips
+output, a line contains a new root, or no comparable response can be
+reconstructed, leave it unproved. A hash match ties the line to a client
+event, not to the model's attention. These are private logs, not
+anonymization. Don't run arbitrary participant commands as a replay.
+
+## Stop, diagnose or expand
+
+Read the two challenge rows **by matched task**, not a pooled leaderboard.
+Use the ordinary control to detect unnecessary intervention. Do not
+interpret shell counts as tool calls or bytes as model cost.
+
+1. Pause interpretation on missing slots, failed delivery, unclear harmful
+   changes, contaminated apps or unsupported evidence. Diagnose separately.
+   Preserve negative results and distinguish an agent miss from a broken
+   setup. A control regression or new harm under an intervention is reason
+   to investigate, not to expand.
+2. Stop at this screen if all ordinary edits are clean, only prose or call
+   counts improve, or the pointer changes uptake without a better outcome.
+   If a decisive fact was available but omitted in prose, check whether
+   behavior actually failed. If unavailable, replay the product before
+   proposing a discovery change.
+3. Consider **one** separate matched reserve screen only if a challenge
+   moves from confirmed harm or miss to clean in an assigned comparison,
+   without a reverse loss on the other challenge or the control, and the
+   trace links a relevant fact to a subsequent edit or check. Predeclare
+   that contrast and reasoning before using `--variant holdout`; obtain
+   separate authorization. Repeat all six arms in fresh records (18 more
+   sessions maximum), never pool variants. No client/default recommendation
+   from this screen alone. Require replication of that contrast on a
+   differently discovering client and representative apps first.
