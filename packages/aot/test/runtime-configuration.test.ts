@@ -36,6 +36,7 @@ import {
   AotRuntimeConfigurationModuleEmitter,
   AotRuntimeConfigurationPlan,
   AotTemplateCompiler,
+  emitRuntimeConfiguration,
   type AotRuntimeExpressionEntry,
   type AotRuntimeRegistrationPlan,
   type AotRuntimeRegistrationReference,
@@ -179,6 +180,44 @@ describe('AOT runtime configuration', () => {
       );
     } finally {
       await rm(outputRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('residualizes app registrations in order, preserving multiplicity, identity and live aggregate expansion', async () => {
+    const first = runtimeHtmlReference('If');
+    const second = runtimeHtmlReference('Else');
+    const plan = new AotRuntimeConfigurationPlan([], undefined, {
+      resources: { kind: 'exact-leaves', leaves: [first, second, first] },
+      eventModifier: null,
+      renderers: { kind: 'conservative-group', group: runtimeHtmlReference('DefaultRenderers') },
+    }, false);
+    const explicit = emitRuntimeConfiguration(plan, 'explicit');
+    const facade = emitRuntimeConfiguration(plan, 'facade');
+    expect(new Set([explicit.moduleId, facade.moduleId, new AotRuntimeConfigurationModuleEmitter().emit(plan).moduleId]).size).toBe(3);
+    expect(explicit.code).not.toContain('BrowserPlatform');
+    expect(explicit.code).not.toContain('AotRuntimeConfiguration');
+    expect(facade.code).toContain('BrowserPlatform.getOrCreate(globalThis)');
+    const root = await mkdtemp(path.resolve(import.meta.dirname, '../.tmp-runtime-configuration-'));
+    try {
+      const { If, Else } = await import('@aurelia/runtime-html');
+      for (const [index, artifact] of [explicit, facade].entries()) {
+        const file = path.join(root, `registry-${index}.mjs`);
+        await writeFile(file, artifact.code, 'utf8');
+        const generated = await import(pathToFileURL(file).href);
+        const calls: unknown[][] = [];
+        const registry = generated.AotConfiguration;
+        const container = { register(...values: unknown[]) { calls.push(values); return this; } };
+        expect(registry.register(container)).toBe(container);
+        expect(registry.register(container)).toBe(container);
+        expect(calls[0]!.slice(3)).toEqual([DirtyChecker, NodeObserverLocator, If, Else, If, ...DefaultRenderers]);
+        calls[0]!.forEach((value, i) => expect(calls[1]![i]).toBe(value));
+        // The intentional duplicate is a call-order probe, not a valid DI resource list.
+        const real = DI.createContainer().register(...calls[0]!.slice(0, 5));
+        expect(real.get(IExpressionParser)).toBeInstanceOf(generated.AotExpressionParser);
+        expect(real.get(ITemplateCompiler)).toBeInstanceOf(generated.AotTemplateCompiler);
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
   });
 

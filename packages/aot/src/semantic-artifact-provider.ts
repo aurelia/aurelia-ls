@@ -58,7 +58,7 @@ import {
   type AotSourceTransformResourcePlan,
 } from './source-transform.js';
 import {
-  AotRuntimeConfigurationModuleEmitter,
+  emitRuntimeConfiguration,
   AotRuntimeConfigurationPlan,
   type AotRuntimeConfigurationModuleArtifact,
   type AotRuntimeExpressionEntry,
@@ -1107,7 +1107,11 @@ function runtimeConfigurationBuildPlan(
   compilerReplacementRefusal: RuntimeConfigurationRefusal | null,
   development: boolean,
 ): RuntimeConfigurationBuildPlan {
-  const emitter = new AotRuntimeConfigurationModuleEmitter();
+  // Keep the module shared across equal plans. In a mixed cohort only a replaced
+  // browser facade needs to establish the default browser platform.
+  const usage = mode === 'require-replaceable' && attachments.some(({ carrier }) =>
+    carrier.carrierKind === StandardConfigurationSourceCarrierKind.BrowserFacadeDefault
+  ) ? 'facade' : 'explicit';
   const registrations = aotRuntimeRegistrationPlan(requirements, development);
   const occurrences = attachments.map((attachment): RuntimeConfigurationOccurrencePlan => {
     const carrier = attachment.carrier;
@@ -1156,7 +1160,10 @@ function runtimeConfigurationBuildPlan(
       };
     }
     const artifact = refusal == null && coercion != null && mode !== 'preserve'
-      ? emitter.emit(new AotRuntimeConfigurationPlan(lookups.expressions, coercion, registrations, lookups.spreadLookup))
+      ? emitRuntimeConfiguration(
+          new AotRuntimeConfigurationPlan(lookups.expressions, coercion, registrations, lookups.spreadLookup),
+          usage,
+        )
       : null;
     return {
       attachment,

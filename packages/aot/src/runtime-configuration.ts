@@ -360,83 +360,122 @@ export class AotRuntimeConfiguration {
 /** Emit the browser-side configuration as a build-specific virtual module, not an import of this Node package. */
 export class AotRuntimeConfigurationModuleEmitter {
   public emit(plan: AotRuntimeConfigurationPlan): AotRuntimeConfigurationModuleArtifact {
-    const expressions = [...plan.expressions].sort((left, right) =>
-      left.expressionType.localeCompare(right.expressionType) || left.source.localeCompare(right.source)
-    );
-    const expressionValues = expressions.map((entry) => [
-      entry.expressionType,
-      entry.source,
-      entry.value,
-    ]);
-    const canonicalPlan = emitAotJavaScriptValue({
-      coercion: plan.coercion,
-      expressions: expressionValues,
-      spreadLookup: plan.spreadLookup,
-      protocol: AOT_RUNTIME_CONFIGURATION_PROTOCOL,
-      registrationOrder: plan.registrationOrder,
-      registrations: plan.registrations,
-    }, AOT_RUNTIME_CONFIGURATION_MODULE_PREFIX);
-    const planHash = createHash('sha256').update(canonicalPlan).digest('hex');
-    const planDigest = `sha256:${planHash}`;
-    const moduleId = `${AOT_RUNTIME_CONFIGURATION_MODULE_PREFIX}${planHash}` as const;
-    const registrationImports = runtimeRegistrationImports(plan.registrations);
-    const lines = [
-      ...registrationImports.lines,
-      '',
-      ClosedExpressionParser.toString(),
-      ...(expressions.length === 0
-        ? ['export { ClosedExpressionParser as AotExpressionParser };']
-        : [
-            `export ${AotExpressionParser.toString()}`,
-            `const $expressions = ${emitAotJavaScriptValue(expressionValues, moduleId)}`,
-            '  .map(([expressionType, source, value]) => ({ expressionType, source, value }));',
-          ]),
-      '',
-      ClosedTemplateCompiler.toString(),
-      plan.spreadLookup
-        ? `export ${AotTemplateCompiler.toString()}`
-        : 'export { ClosedTemplateCompiler as AotTemplateCompiler };',
-      '',
-      `export ${AotRuntimeConfiguration.toString()}`,
-      '',
-      `export const aotRuntimeConfigurationProtocol = ${JSON.stringify(AOT_RUNTIME_CONFIGURATION_PROTOCOL)};`,
-      `export const aotRuntimeConfigurationPlanDigest = ${JSON.stringify(planDigest)};`,
-      '',
-      'export const AotConfiguration = new AotRuntimeConfiguration(',
-      `  Registration.instance(ICoercionConfiguration, ${emitAotJavaScriptValue(plan.coercion, moduleId)}),`,
-      expressions.length === 0
-        ? '  Registration.instance(IExpressionParser, new ClosedExpressionParser()),'
-        : '  Registration.instance(IExpressionParser, new AotExpressionParser($expressions)),',
-      plan.spreadLookup
-        ? '  Registration.instance(ITemplateCompiler, new AotTemplateCompiler()),'
-        : '  Registration.instance(ITemplateCompiler, new ClosedTemplateCompiler()),',
-      '  DirtyChecker,',
-      '  NodeObserverLocator,',
-      `  ${runtimeRegistrationSelectionExpression(plan.registrations.resources, registrationImports)},`,
-      `  ${plan.registrations.eventModifier == null
-        ? 'null'
-        : registrationImports.localNameFor(plan.registrations.eventModifier)},`,
-      `  ${runtimeRegistrationSelectionExpression(plan.registrations.renderers, registrationImports)},`,
-      ');',
-      '',
-      ...emitAotBrowserFacade(),
-      '',
-      'export default AotConfiguration;',
-      '',
-    ];
-    const code = lines.join('\n');
-    return {
-      protocol: AOT_RUNTIME_CONFIGURATION_PROTOCOL,
-      moduleId,
-      planDigest,
-      code,
-      digest: `sha256:${createHash('sha256').update(code).digest('hex')}`,
-      expressionCount: expressions.length,
-      spreadLookup: plan.spreadLookup,
-      registrationOrder: plan.registrationOrder,
-      registrations: plan.registrations,
-    };
+    return emitRuntimeConfiguration(plan, 'standalone');
   }
+}
+
+/** A configuration-only carrier must not create the browser facade's global platform at module evaluation. */
+export function emitRuntimeConfiguration(
+  plan: AotRuntimeConfigurationPlan,
+  usage: 'standalone' | 'explicit' | 'facade',
+): AotRuntimeConfigurationModuleArtifact {
+  const expressions = [...plan.expressions].sort((left, right) =>
+    left.expressionType.localeCompare(right.expressionType) || left.source.localeCompare(right.source)
+  );
+  const expressionValues = expressions.map((entry) => [
+    entry.expressionType,
+    entry.source,
+    entry.value,
+  ]);
+  const canonicalPlan = emitAotJavaScriptValue({
+    ...(usage === 'standalone' ? {} : { usage }),
+    coercion: plan.coercion,
+    expressions: expressionValues,
+    spreadLookup: plan.spreadLookup,
+    protocol: AOT_RUNTIME_CONFIGURATION_PROTOCOL,
+    registrationOrder: plan.registrationOrder,
+    registrations: plan.registrations,
+  }, AOT_RUNTIME_CONFIGURATION_MODULE_PREFIX);
+  const planHash = createHash('sha256').update(canonicalPlan).digest('hex');
+  const planDigest = `sha256:${planHash}`;
+  const moduleId = `${AOT_RUNTIME_CONFIGURATION_MODULE_PREFIX}${planHash}` as const;
+  const registrationImports = runtimeRegistrationImports(plan.registrations, usage !== 'explicit');
+  const services = [
+    `Registration.instance(ICoercionConfiguration, ${emitAotJavaScriptValue(plan.coercion, moduleId)})`,
+    expressions.length === 0
+      ? 'Registration.instance(IExpressionParser, new ClosedExpressionParser())'
+      : 'Registration.instance(IExpressionParser, new AotExpressionParser($expressions))',
+    plan.spreadLookup
+      ? 'Registration.instance(ITemplateCompiler, new AotTemplateCompiler())'
+      : 'Registration.instance(ITemplateCompiler, new ClosedTemplateCompiler())',
+    'DirtyChecker',
+    'NodeObserverLocator',
+  ];
+  const lines = [
+    ...registrationImports.lines,
+    '',
+    ClosedExpressionParser.toString(),
+    ...(expressions.length === 0
+      ? ['export { ClosedExpressionParser as AotExpressionParser };']
+      : [
+          `export ${AotExpressionParser.toString()}`,
+          `const $expressions = ${emitAotJavaScriptValue(expressionValues, moduleId)}`,
+          '  .map(([expressionType, source, value]) => ({ expressionType, source, value }));',
+        ]),
+    '',
+    ClosedTemplateCompiler.toString(),
+    plan.spreadLookup
+      ? `export ${AotTemplateCompiler.toString()}`
+      : 'export { ClosedTemplateCompiler as AotTemplateCompiler };',
+    '',
+    `export const aotRuntimeConfigurationProtocol = ${JSON.stringify(AOT_RUNTIME_CONFIGURATION_PROTOCOL)};`,
+    `export const aotRuntimeConfigurationPlanDigest = ${JSON.stringify(planDigest)};`,
+    '',
+    ...(usage === 'standalone'
+      ? [
+          `export ${AotRuntimeConfiguration.toString()}`,
+          'export const AotConfiguration = new AotRuntimeConfiguration(',
+          ...services.map(service => `  ${service},`),
+          `  ${runtimeRegistrationSelectionExpression(plan.registrations.resources, registrationImports)},`,
+          `  ${plan.registrations.eventModifier == null ? 'null' : registrationImports.localNameFor(plan.registrations.eventModifier)},`,
+          `  ${runtimeRegistrationSelectionExpression(plan.registrations.renderers, registrationImports)},`,
+          ');',
+        ]
+      : emitApplicationRegistry(plan.registrations, registrationImports, services)),
+    '',
+    ...(usage === 'explicit' ? [] : emitAotBrowserFacade()),
+    '',
+    'export default AotConfiguration;',
+    '',
+  ];
+  const code = lines.join('\n');
+  return {
+    protocol: AOT_RUNTIME_CONFIGURATION_PROTOCOL,
+    moduleId,
+    planDigest,
+    code,
+    digest: `sha256:${createHash('sha256').update(code).digest('hex')}`,
+    expressionCount: expressions.length,
+    spreadLookup: plan.spreadLookup,
+    registrationOrder: plan.registrationOrder,
+    registrations: plan.registrations,
+  };
+}
+
+/** Capture registration values once, in semantic order. Only live aggregate arrays need spreading at registration. */
+function emitApplicationRegistry(
+  plan: AotRuntimeRegistrationPlan,
+  imports: RuntimeRegistrationImports,
+  services: readonly string[],
+): readonly string[] {
+  const values = [...services];
+  const args = values.map((_, index) => `$r${index}`);
+  const append = (value: string, spread = false) => {
+    args.push(`${spread ? '...' : ''}$r${values.length}`);
+    values.push(value);
+  };
+  const group = (selection: AotRuntimeRegistrationSelection) => {
+    for (const reference of runtimeRegistrationSelectionReferences(selection)) {
+      append(imports.localNameFor(reference), selection.kind === 'conservative-group');
+    }
+  };
+  group(plan.resources);
+  if (plan.eventModifier != null) append(imports.localNameFor(plan.eventModifier));
+  group(plan.renderers);
+  return [
+    ...values.map((value, index) => `const $r${index} = ${value};`),
+    `export const AotConfiguration = { register(container) { return container.register(${args.join(', ')}); } };`,
+  ];
 }
 
 interface RuntimeRegistrationImports {
@@ -444,7 +483,7 @@ interface RuntimeRegistrationImports {
   localNameFor(reference: AotRuntimeRegistrationReference): string;
 }
 
-function runtimeRegistrationImports(plan: AotRuntimeRegistrationPlan): RuntimeRegistrationImports {
+function runtimeRegistrationImports(plan: AotRuntimeRegistrationPlan, browser: boolean): RuntimeRegistrationImports {
   const fixedBindings = [
     { moduleSpecifier: '@aurelia/kernel', exportName: 'DI', localName: 'DI' },
     { moduleSpecifier: '@aurelia/kernel', exportName: 'Registration', localName: 'Registration' },
@@ -507,6 +546,7 @@ function runtimeRegistrationImports(plan: AotRuntimeRegistrationPlan): RuntimeRe
   const localNames = new Map<string, string>();
   const bindingsByModule = new Map<string, { exportName: string; localName: string }[]>();
   for (const binding of fixedBindings) {
+    if (!browser && ['DI', 'BrowserPlatform', 'RuntimeHtmlAurelia', 'CustomElement', 'IPlatform'].includes(binding.localName)) continue;
     let bindings = bindingsByModule.get(binding.moduleSpecifier);
     if (bindings == null) {
       bindingsByModule.set(binding.moduleSpecifier, bindings = []);

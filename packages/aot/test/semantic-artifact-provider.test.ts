@@ -852,6 +852,8 @@ describe('semantic AOT artifact provider', () => {
     expect(configuration?.code).not.toContain('StandardConfiguration');
     expect(configuration?.code).not.toContain('DefaultBindingLanguage');
     expect(configuration?.code).not.toContain('DefaultBindingSyntax');
+    expect(configuration?.code).not.toContain('BrowserPlatform');
+    expect(configuration?.code).not.toContain('AotBrowserAurelia');
     expect(configuration?.code).toContain('"enableCoercion": false');
     expect(nominatedProvider.evidence()?.runtimeConfiguration).toMatchObject({
       mode: 'require-replaceable',
