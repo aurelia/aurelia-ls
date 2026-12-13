@@ -1,0 +1,47 @@
+# Checking edits through the VS Code workbench
+
+The [extension-host suite](../../packages/vscode/test/README.md) can inspect
+documents and provider results. This complementary Windows check exercises the
+**ordinary renderer**, including the native rename input, command palette, diff
+tabs, confirmation dialogs and built-in TS and HTML providers. It doesn't load a
+test extension or intercept any APIs. Use it when changing editor behavior, not
+as a benchmark or in place of release qualification.
+
+From a built checkout, supply the matching, trusted local VSIX and an extracted
+English VS Code for Windows. No download, packaging or Marketplace install is
+performed. For example, in PowerShell with the archive path in `$vsix`:
+
+~~~powershell
+$code = 'packages/vscode/.vscode-test/vscode-win32-x64-archive-1.147.0/Code.exe'
+node scripts/editor-workbench/run.mjs --code $code --vsix $vsix
+~~~
+
+For the minimum host use `1.91.0` in the same path. Use `--only preview` to
+isolate a journey. If another checkout built the VSIX, supply its matching
+`packages/vscode` directory with `--extension-root`. The driver checks the
+archive against the build, installs it once into a disposable extensions
+directory, and verifies the installed inventory before and after the checks.
+
+Each window gets a new profile and a copy of the
+[aliased bindable fixture](../../packages/semantic-runtime/fixtures/pressure/aliased-bindable-surfaces)
+with the checkout's framework dependencies linked as in other host tests.
+Use an isolated developer machine: the driver starts headless VS Code with a
+local ephemeral debugging endpoint and workspace trust disabled for this
+fixture. It never uses the developer's opened folders or normal profile.
+The console prints the temporary output root; inspect `result.json`, the
+per-window screenshots, UI text, application and logs there. A failed
+journey stops the run. The temporary area includes package links.
+
+| Journey | What to look for |
+|---|---|
+| `opening` | F2 as soon as the extension starts loading its server. A TS edit alone is insufficient. `phase.txt` records whether normal registration was already logged; the [unit tests](../../packages/vscode/test/features/rename/activation-rename.test.ts) control the race deterministically. |
+| `capture`, `resource` | TS rename into a template local and an invalid HTML component rename. Both must visibly refuse without a built-in fallback edit. |
+| `undo` | A computed public alias survives rename, one undo and one redo, including the initially closed view. |
+| `preview` | Inspect an unobscured read-only diff, close it, confirm all replacements, then undo once. |
+| `stale` | Add a new reference to a third file while confirmation is open. The old plan must not apply. |
+| `quickfix` | Add the missing member externally while its Quick Fix menu is on screen. Accepting that same action must not add another declaration. |
+| `route` | Accept a suggestion without overwriting query or fragment, undo, then prove a proposed destination on hover doesn't change the active definition. |
+
+The checks use Playwright against the launched workbench. DOM or keyboard
+changes can break the driver: review the failing snapshot instead of
+substituting a direct provider request or trusting a success notification.

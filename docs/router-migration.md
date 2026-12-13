@@ -21,6 +21,20 @@ and related sources for a finding. If a route, registration, package or
 buffer changes, recheck before relying on a previous selection. Reviewing
 doesn't switch live diagnostics or apply fixes.
 
+For comparison directly in a template, set the following in the workspace
+folder's VS Code settings:
+
+```json
+{ "aurelia.routerComparison": "redesign-2595-a46dfd2565" }
+```
+
+Hover the token in `load="reports"`. If the installed router selects an
+Archive page by ID while the proposal would select a Report page by path,
+the hover explains the change. **F12 still goes to the active declaration.**
+Suggestions and Problems also use the active project, not the comparison.
+Set the option back to `"off"` to remove this extra hover information.
+The older `"redesign-2595"` setting keeps its historical interpretation.
+
 The review follows template resources, router calls in TypeScript and
 JavaScript, and navigation values returned from `canLoad`. It can follow
 import aliases and inspect a router obtained through dependency injection.

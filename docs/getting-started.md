@@ -58,6 +58,21 @@ the editor and MCP:
 The file is optional. See [Project Configuration](./project-configuration.md)
 for both supported formats.
 
+### Trying a cross-file rename in a source build
+
+Open an app with a bindable such as
+`@bindable({ attribute: 'display-label' }) labelText`. Place the cursor on
+`labelText` in the class and run **Aurelia: Preview Rename**. Enter a new
+member name. The class and template read should change, but a consumer's
+`display-label.bind` is a public name, not another spelling to replace.
+
+Select a replacement to compare the file. Close the diff tab to return,
+then choose **Apply All Changes** and **Apply Rename**, or cancel. If you
+changed a dependency during review, the command can refuse the old plan.
+Start a fresh preview rather than applying the old edits by hand.
+For immediate editing, use F2. See [Rename](../packages/vscode/README.md#rename)
+for the distinction from VS Code's built-in Refactor Preview.
+
 ### Reviewing a framework upgrade in a source build
 
 Leave your configuration alone for a comparison. Open an application template
@@ -186,6 +201,9 @@ The command runs current stable and VS Code 1.91 sequentially for local use.
 CI runs the two lanes in parallel. The release workflow additionally installs
 the single packaged VSIX into isolated current/minimum hosts and publishes that
 same artifact after both lanes pass.
+
+To check the actual F2 input, picker, diff and confirmation dialogs on a
+local build, see the [installed workbench journeys](../scripts/editor-workbench/README.md).
 
 For a support report that includes a bundled server stack location, download
 the `<vsix-name>-server-source-map` artifact from that release's packaging run.
