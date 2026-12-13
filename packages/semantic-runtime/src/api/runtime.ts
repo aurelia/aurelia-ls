@@ -561,6 +561,8 @@ interface SemanticAppOpenPlan {
   readonly applicationEntrypointPolicy: SemanticApplicationEntrypointPolicy;
   readonly templateAnalysisBreadth: SemanticTemplateAnalysisBreadth;
   readonly includeAuthoringTemplates: boolean;
+  /** Explicitly restricted reference/edit requests must not inherit wider authorization from an earlier read. */
+  readonly exactAuthoringScope: boolean;
   readonly includeCompilerOccurrencePrecedents: boolean;
   readonly authoringTemplateSourceFiles: readonly string[];
   readonly authoringTemplateLimit: number | null;
@@ -2742,6 +2744,8 @@ export class SemanticRuntime {
         applicationEntrypointPolicy,
         templateAnalysisBreadth,
         includeAuthoringTemplates,
+        exactAuthoringScope: projectWideAuthoring
+          && (!includeAuthoringTemplates || authoringTemplateSourceFiles.length > 0 || authoringTemplateLimit != null),
         includeCompilerOccurrencePrecedents,
         authoringTemplateSourceFiles,
         authoringTemplateLimit,
@@ -4317,6 +4321,9 @@ export class SemanticApp {
     validationScope?: ComputationReadValidationScope,
   ): boolean {
     const { includeAuthoringTemplates, authoringTemplateSourceFiles, authoringTemplateLimit } = plan;
+    if (plan.exactAuthoringScope && (this.cacheRequest.includeAuthoringTemplates !== includeAuthoringTemplates
+      || this.cacheRequest.authoringTemplateLimit !== authoringTemplateLimit
+      || this.cacheRequest.authoringTemplateSourceFileCount !== authoringTemplateSourceFiles.length)) return false;
     if (
       this.project.projectKey !== plan.project.projectKey
       || this.project.inputGeneration.revision !== plan.project.inputGeneration.revision
@@ -4335,6 +4342,9 @@ export class SemanticApp {
       return true;
     }
     const emission = this.appGeneration.readCommittedEmission();
+    if (plan.exactAuthoringScope) {
+      return authoringTemplateSourceFiles.every((file, i) => file === emission.templates.authoringTemplateSourceFiles[i]);
+    }
     const appCompilationsSatisfyRequest = authoredTemplateSourceFileRequestSatisfiedByCompilations(
       this.runtime.workspace.store,
       emission.templates.frontDoor.appCompilations,

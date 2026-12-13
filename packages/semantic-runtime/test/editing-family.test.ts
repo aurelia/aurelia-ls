@@ -61,8 +61,11 @@ test('a project selector is not a consumer filter; edits and references include 
       });
       expect(batch.value.rows[0]!.answer).toMatchObject({ coverage: 'complete', page: { totalRows: 2 } });
       expect(batch.value.rows[1]!.answer.value).toEqual(plan);
-      runtime.clearAnalysisCache();
       const scope = { authoringTemplateSourceFiles: ['app.html'] };
+      // An existing wider graph may answer ordinary cursor requests. It must not grant an
+      // edit under an explicit scope that would have omitted consumers in a cold session.
+      expect(await runtime.answerAppQuery({ ...route, ...scope })).toMatchObject(blocked);
+      runtime.clearAnalysisCache();
       expect(await runtime.answerAppQuery({ ...route, ...scope })).toMatchObject(blocked);
       expect(await runtime.answerAppQuery({ ...route, ...scope, newName: undefined })).toMatchObject(blocked);
       expect(await runtime.answerAppQuery({ ...request, ...scope, kind: 'template-references', cursor }))
