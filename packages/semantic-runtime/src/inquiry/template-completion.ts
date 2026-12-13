@@ -425,8 +425,8 @@ export class TemplateCompletionQuery {
     readonly i18nTranslationKeyProductHandles: readonly ProductHandle[] = [],
     /** Exact authoring domain selected from lowered instructions or declaration metadata. */
     readonly completionDomain: TemplateCompletionDomain | null = null,
-    /** Selected by the active registration and authored slot, never by a comparison request. */
-    readonly routeChoiceMode: 'id-first' | 'path-only' | 'id-only' = 'id-first',
+    /** A route insertion is authorized by both the active grammar and a precise authored token. */
+    readonly routeInsertion: { readonly mode: 'id-first' | 'path-only' | 'id-only'; readonly span: SourceSpan } | null = null,
   ) {}
 
   withPage(page: InquiryPageRequest): TemplateCompletionQuery {
@@ -445,7 +445,7 @@ export class TemplateCompletionQuery {
       this.routeParameterEndpointProductHandles,
       this.i18nTranslationKeyProductHandles,
       this.completionDomain,
-      this.routeChoiceMode,
+      this.routeInsertion,
     );
   }
 
@@ -465,7 +465,7 @@ export class TemplateCompletionQuery {
       this.routeParameterEndpointProductHandles,
       this.i18nTranslationKeyProductHandles,
       this.completionDomain,
-      this.routeChoiceMode,
+      this.routeInsertion,
     );
   }
 }
@@ -924,8 +924,20 @@ class TemplateCompletionCursorContextBuilder {
     const completionSiteKind = completionDomain?.domainKind === TemplateCompletionDomainKind.BindableMode
       ? TemplateCompletionSiteKind.AttributeValue
       : siteKind;
-    const routeChoices = semanticValueSite != null && isRouterResourcePrimaryValueSite(this.store, semanticValueSite)
-      ? this.routeChoices(htmlAttribute, missingInputs)
+    // At "route: rep|; params.bind: ..." the semicolon belongs to the outer
+    // multi-binding site. Completion may extend the preceding literal; selection
+    // and navigation must still use the character under the cursor.
+    let completionValueSite = semanticValueSite;
+    if (semanticValueSite != null && htmlAttribute != null && offset > 0
+      && semanticValueSite.sourceAddressHandle === htmlAttribute.valueAddressHandle
+      && isRouterResourceValueSite(this.store, semanticValueSite)) {
+      const previous = this.valueSiteForOffset(offset - 1, htmlAttribute);
+      if (previous?.bindable?.reference.name === 'route' && previous !== semanticValueSite
+        && isRouterResourcePrimaryValueSite(this.store, previous)
+        && sourceSpanFor(this.store, previous.sourceAddressHandle)?.end === offset) completionValueSite = previous;
+    }
+    const routeChoices = completionValueSite != null && isRouterResourcePrimaryValueSite(this.store, completionValueSite)
+      ? this.routeChoices(htmlAttribute, completionValueSite, offset, missingInputs)
       : null;
 
     return new TemplateCompletionCursorContext(
@@ -940,13 +952,13 @@ class TemplateCompletionCursorContextBuilder {
         selectedDefinition?.productHandle ?? null,
         siteKindUsesExpressionParse(siteKind) ? effectiveExpressionParse?.productHandle ?? null : null,
         selectedMemberOwnerType.productHandle,
-        semanticValueSite?.productHandle ?? null,
+        completionValueSite?.productHandle ?? null,
         this.projection,
         routeChoices?.handles ?? this.input.router.routeConfigProductHandles,
         routeParameterEndpointProductHandles,
         this.input.i18nTranslationKeyProductHandles ?? [],
         completionDomain,
-        routeChoices?.mode,
+        routeChoices?.insertion,
       ),
       this.expressionWorld,
       htmlNode?.productHandle ?? null,
@@ -1087,8 +1099,8 @@ class TemplateCompletionCursorContextBuilder {
     return plan.endpointProductHandles;
   }
 
-  private routeChoices(attribute: HtmlAttribute | null, missingInputs: string[]): {
-    handles: readonly ProductHandle[]; mode?: TemplateCompletionQuery['routeChoiceMode'];
+  private routeChoices(attribute: HtmlAttribute | null, site: TemplateValueSite, offset: number, missingInputs: string[]): {
+    handles: readonly ProductHandle[]; insertion?: TemplateCompletionQuery['routeInsertion'];
   } {
     const router = this.input.router;
     const trees = router.instructionTrees.filter(tree => tree.attributeProductHandle === attribute?.productHandle);
@@ -1104,11 +1116,15 @@ class TemplateCompletionCursorContextBuilder {
     if (rules == null || options?.registrationProblem != null || (first.authoredSlot === 'href' && options?.useHref !== true)) {
       return { handles: [] };
     }
+    if (site.sourceAddressHandle !== attribute?.valueAddressHandle && site.bindable?.reference.name !== 'route') return { handles: [] };
+    const mode = !rules.splitPathAndIdentity ? 'id-first' : first.authoredSlot === 'route' ? 'id-only' : 'path-only';
+    const span = templateRouteExpressionPathSpanForCursor(this.store, site, offset, null, mode);
+    if (span == null) return { handles: [] };
     const owner = router.routeContexts.find(context => context.identityHandle === first.routeContext?.identityHandle);
     const table = router.configContexts.find(context => context.identityHandle === owner?.routeConfigContext?.identityHandle);
     return {
       handles: table?.childRoutes.flatMap(child => child.productHandle == null ? [] : [child.productHandle]) ?? [],
-      mode: !rules.splitPathAndIdentity ? 'id-first' : first.authoredSlot === 'route' ? 'id-only' : 'path-only',
+      insertion: { mode, span },
     };
   }
 
@@ -2340,7 +2356,7 @@ function collectAttributeValueDomainCandidates(
     site,
     frame.query.routeConfigProductHandles,
     frame.query.i18nTranslationKeyProductHandles,
-    frame.query.routeChoiceMode,
+    frame.query.routeInsertion,
   );
   if (candidates.length > 0) {
     frame.candidates.push(...candidates);
@@ -2714,10 +2730,10 @@ function attributeValueDomainCandidates(
   site: TemplateValueSite,
   routeConfigProductHandles: readonly ProductHandle[],
   i18nTranslationKeyProductHandles: readonly ProductHandle[],
-  routeChoiceMode: TemplateCompletionQuery['routeChoiceMode'],
+  routeInsertion: TemplateCompletionQuery['routeInsertion'],
 ): readonly TemplateCompletionCandidate[] {
   return [
-    ...routerResourceRouteCandidates(store, site, routeConfigProductHandles, routeChoiceMode),
+    ...routerResourceRouteCandidates(store, site, routeConfigProductHandles, routeInsertion),
     ...i18nTranslationKeyCandidates(store, site, i18nTranslationKeyProductHandles),
     ...inlineMultiBindingTargetCandidates(store, site),
     ...(site.bindable == null ? [] : bindableAttributeValueCandidates(store, projector, site)),
@@ -2787,11 +2803,12 @@ function routerResourceRouteCandidates(
   store: KernelStore,
   site: TemplateValueSite,
   routeConfigProductHandles: readonly ProductHandle[],
-  mode: TemplateCompletionQuery['routeChoiceMode'],
+  insertion: TemplateCompletionQuery['routeInsertion'],
 ): readonly TemplateCompletionCandidate[] {
-  if (!isRouterResourcePrimaryValueSite(store, site)) {
+  if (insertion == null || !isRouterResourcePrimaryValueSite(store, site)) {
     return [];
   }
+  const { mode } = insertion;
   const configs = routeConfigProductHandles
     .map(handle => store.productDetails.read(RouterProductDetails.RouteConfig, handle))
     .filter((config): config is RouteConfigModel => config != null && config.routeKind !== RouteConfigKind.Open
@@ -2900,6 +2917,7 @@ export function templateRouteExpressionPathSpanForCursor(
   site: TemplateValueSite,
   offset: number,
   matchedId: string | null = null,
+  completion?: NonNullable<TemplateCompletionQuery['routeInsertion']>['mode'],
 ): SourceSpan | null {
   if (
     site.siteKind !== TemplateValueSiteKind.CustomAttributeValue
@@ -2911,6 +2929,7 @@ export function templateRouteExpressionPathSpanForCursor(
   if (span == null || span.end - span.start !== site.rawValue.length) {
     return null;
   }
+  if (completion != null && site.rawValue.length === 0 && offset === span.start) return { start: offset, end: offset };
   if (site.rawValue === matchedId) {
     return offset >= span.start && offset < span.end ? { start: span.start, end: span.end } : null;
   }
@@ -2918,6 +2937,17 @@ export function templateRouteExpressionPathSpanForCursor(
     const parsed = parseRouterStringNavigationInstruction(site.rawValue);
     const pathStart = site.rawValue.length - parsed.routeExpressionInput.length;
     const start = span.start + pathStart;
+    if (completion != null) {
+      // Unlike F12 the caret can follow the last component character. A typed
+      // query, viewport, prefix, params or another instruction is never the edit.
+      const root = parsed.routeExpression.root;
+      if (root.kind !== 'Segment' || !parsed.routeExpressionInput.startsWith(root.component)
+        || !/^[\p{L}\p{M}\p{N}_.-]+$/u.test(root.component)) return null;
+      // In the split grammar @ and parentheses can be path/id data, not RC suffixes.
+      if (completion !== 'id-first' && parsed.routeExpression.pathLength !== root.component.length) return null;
+      const end = start + root.component.length;
+      return offset >= start && offset <= end ? { start, end } : null;
+    }
     // A selected id proves only the component token, not its @viewport or a sibling's
     // spelling. Without a unique literal segment we have no safe definition locus.
     if (matchedId != null) {

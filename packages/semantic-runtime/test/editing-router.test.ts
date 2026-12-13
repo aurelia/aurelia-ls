@@ -7,6 +7,41 @@ import { declarations, links, routerReviewApp } from './support/router-review-ap
 const request = { inquiryProfile: 'lsp-cursor', appRetention: 'retain-app', includeAuthoringTemplates: true } as const;
 const cursor = (line: number) => ({ filePath: 'app.html', line, character: line === 1 ? 17 : 10 });
 
+test('a route completion replaces only the selected authored component, including the end caret', async () => {
+  const cases = [
+    ['re|p?ref=123#frag', 'rep'], ['rep|?ref=123#frag', 'rep'], ['./rep|orts?ref=1#frag', 'reports'],
+    ['../rep|orts', 'reports'], ['/rep|orts', 'reports'], ['rep|@default', 'rep'], ['rep|orts@default?x=3', 'reports'],
+    ['route: re|ports; params.bind: {}', 'reports'], ['route: reports|; params.bind: {}', 'reports'],
+    ['route: arch|ive; active.bind: active', 'archive'], ['|', ''], ['rep|', 'rep'],
+    ['reports?re|f=1', null], ['reports#fr|ag', null], ['reports@def|ault', null], ['rep(other|Id)', null],
+    ['reports+ot|her', null], ['.|/reports', null], ['re|&#112;orts', null],
+    ['route: reports; par|ams.bind: {}', null], ['route: reports; active.bind: act|ive', null],
+  ] as const;
+  const lines = cases.map(([input]) => `  <a load="${input.replace('|', '')}">go</a>`);
+  const html = ['<!-- 🧭 -->', ...lines, '<au-viewport></au-viewport>'].join('\r\n');
+  const { root, save, dispose } = routerReviewApp('installed');
+  save('app.html', html);
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  try {
+    const app = await runtime.openApp({ analysisDepth: 'binding-observation' });
+    for (const [i, [raw, token]] of cases.entries()) {
+      const start = html.split('\r\n').slice(0, i + 1).reduce((sum, line) => sum + line.length + 2, '  <a load="'.length);
+      const result = app.ask({ kind: 'template-completions', cursor: {
+        filePath: 'app.html', line: i + 1, character: '  <a load="'.length + raw.indexOf('|'),
+      } });
+      const routes = (result.value as SemanticTemplateCompletionResult).candidates.filter(row => row.candidateKind === 'router-route');
+      if (token == null) {
+        expect(routes, raw).toEqual([]);
+        continue;
+      }
+      const edit = routes.find(row => row.name === 'reports')?.edit;
+      const offset = start + raw.replace('|', '').indexOf(token);
+      expect(edit, raw).toMatchObject({ newText: 'reports', source: { path: 'app.html', start: offset, end: offset + token.length } });
+      for (const row of routes) expect(row.edit.source, raw).toEqual(edit!.source);
+    }
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 60_000);
+
 test('only explicit hover opts into the corrected disabled-href rule; it does not change the active link', async () => {
   const { root, save, dispose } = routerReviewApp('installed');
   save('app.ts', declarations.replace(',RouterConfiguration)', ",RouterConfiguration.customize({basePath:'/app/',useHref:false,useUrlFragmentHash:true}))"));

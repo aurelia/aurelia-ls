@@ -6,6 +6,7 @@ import {
   answerTemplateCompletion,
   templateCompletionReadsResourceScope,
   templateRouteExpressionPathSpanForCursor,
+  TemplateCompletionCandidateKind,
   TemplateCompletionSiteKind,
   templateCompletionQueryForCursor,
   type TemplateCompletionCandidate,
@@ -3472,9 +3473,14 @@ function templateCompletionReadResult(
   additionalMissingInputs: readonly string[] = [],
 ): TemplateCompletionReadResult {
   const replacementSource = templateCompletionReplacementSource(store, context);
-  const rows = answer.value.candidates.map((candidate) =>
-    templateCompletionCandidateRow(candidate, replacementSource, includeHandles)
-  );
+  const { routeInsertion, locus } = context.cursorContext.query;
+  const routeSource = routeInsertion == null || locus.kind !== InquiryLocusKind.SourceCursor ? null
+    : sourceReferenceForParserSpan(locus.cursor.filePath, routeInsertion.span, 'completion-replacement',
+      describeAddress(store, context.selection.sourceAddressHandle));
+  const rows = answer.value.candidates.flatMap(candidate => {
+    const source = candidate.candidateKind === TemplateCompletionCandidateKind.RouterRoute ? routeSource : replacementSource;
+    return source == null ? [] : [templateCompletionCandidateRow(candidate, source, includeHandles)];
+  });
   const paged = pageRows(rows, pageInput);
   const missingInputs = [...new Set([
     ...context.cursorContext.missingInputs,
