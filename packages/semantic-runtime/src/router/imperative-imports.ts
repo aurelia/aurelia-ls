@@ -2,6 +2,7 @@ import ts from 'typescript';
 
 import { resolveValueAlias } from '../evaluation/import-bindings.js';
 import { DefaultStaticEvaluationGuardrails } from '../evaluation/policy.js';
+import type { ProjectPackageEdge } from '../project-analysis/project-module-resolution.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 
 /** Which package actually supplied this binding? A checker symbol alone loses the
@@ -12,6 +13,7 @@ export interface NavigationImport {
   readonly manifest: string | null;
   /** resolve() consults a module-local currentContainer, even through the aurelia facade. */
   readonly kernelManifest?: string;
+  readonly registration?: ProjectPackageEdge;
   readonly reason: string | null;
 }
 
@@ -34,6 +36,17 @@ export class NavigationImports {
     const owner = this.types.forSourceFile(source.getSourceFile().fileName);
     const node = owner.readProgramExpression(source);
     return node == null ? null : this.read(node, false);
+  }
+
+  /** DI has already admitted this registry. Follow its value (or namespace
+   * member) back to its own edge, including a re-export used by customize. */
+  registry(source: ts.Node): ProjectPackageEdge | null {
+    const registry = ts.isNamespaceImport(source)
+      ? this.fromSpecifier(source.parent.parent.moduleSpecifier, 'RouterConfiguration', false, source.parent.isTypeOnly)
+      : ts.isExportDeclaration(source) && source.exportClause == null && source.moduleSpecifier != null
+        ? this.fromSpecifier(source.moduleSpecifier, 'RouterConfiguration', false, source.isTypeOnly)
+        : this.read(source, false);
+    return registry?.reason == null ? registry?.registration ?? null : null;
   }
 
   type(node: ts.TypeNode): NavigationImport | null {
@@ -120,6 +133,12 @@ export class NavigationImports {
     const offered = module == null ? null : checker.getExportsOfModule(module).find(item => item.name === name);
     const edge = types.readImportPackageEdge(source);
     const selected = edge.name ?? source.text;
+    // Registration is an existing DI product, not a new receiver inferred
+    // from a declaration. Preserve declaration-only package version evidence
+    // here; a call still needs independent value and implementation evidence.
+    if (edge.name === '@aurelia/router' && name === 'RouterConfiguration' && !annotation && edge.opening == null) {
+      return { name, manifest: edge.manifest, registration: edge, reason: null };
+    }
     if ((selected === '@aurelia/router' && router.has(name))
       || ((selected === 'aurelia' || selected === '@aurelia/runtime-html') && name === 'lifecycleHooks')
       || ((selected === 'aurelia' || selected === '@aurelia/kernel') && kernel.has(name))) {

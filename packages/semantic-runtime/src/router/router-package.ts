@@ -2,6 +2,7 @@ import ts from 'typescript';
 import type { SemanticFrameworkPackage } from '../framework/versions.js';
 import type { ProjectPackageEdge } from '../project-analysis/project-module-resolution.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
+import { NavigationImports } from './imperative-imports.js';
 import type { RouterOptionsValueField } from './model.js';
 import { readPropertyName, unwrapExpression } from '../evaluation/ts-syntax.js';
 import type { TypeSystemProject } from '../type-system/project.js';
@@ -16,14 +17,11 @@ export function registeredRouterEdge(typeSystem: TypeSystemProject, valueSource:
   const owner = typeSystem.forSourceFile(valueSource.getSourceFile().fileName);
   const node = owner.readProgramNode(valueSource);
   if (node == null) return null;
-  const binding = routerConfigurationImport(owner, node);
-  if (binding == null || ts.isTypeOnlyImportOrExportDeclaration(binding)) return null;
-  if (ts.isImportSpecifier(binding) && (binding.propertyName ?? binding.name).text !== 'RouterConfiguration') return null;
-  const clause = ts.isNamespaceImport(binding) ? binding.parent : binding.parent.parent;
-  const specifier = clause.parent.moduleSpecifier;
-  if (!ts.isStringLiteralLike(specifier)) return null;
-  const selected = owner.readImportPackageEdge(specifier);
-  return selected.opening == null && selected.name === '@aurelia/router' ? selected : null;
+  const imports = new NavigationImports(owner);
+  if (!ts.isCallExpression(node)) return imports.registry(node);
+  const callee = unwrapExpression(node.expression);
+  return ts.isPropertyAccessExpression(callee) && callee.name.text === 'customize'
+    ? imports.registry(callee.expression) : null;
 }
 
 /**
@@ -66,7 +64,8 @@ export function routerRegistrationProblem(
 /** A missing contribution only means "default" for an option we know was not supplied. */
 export function linkOptionKeys(source: ts.Node | null): readonly RouterOptionsValueField[] | null {
   if (source == null) return null;
-  if (ts.isImportSpecifier(source) || ts.isNamespaceImport(source)) return [];
+  if (ts.isImportSpecifier(source) || ts.isNamespaceImport(source) || ts.isExportSpecifier(source)
+    || (ts.isExportDeclaration(source) && source.exportClause == null && !source.isTypeOnly)) return [];
   if (!ts.isCallExpression(source)) return null;
   if (source.arguments.length === 0) return [];
   const input = unwrapExpression(source.arguments[0]!);
@@ -83,24 +82,4 @@ export function linkOptionKeys(source: ts.Node | null): readonly RouterOptionsVa
     }
   }
   return keys;
-}
-
-function routerConfigurationImport(
-  owner: TypeSystemProject,
-  node: ts.Node,
-): ts.ImportSpecifier | ts.NamespaceImport | null {
-  if (ts.isImportSpecifier(node) || ts.isNamespaceImport(node)) return node;
-  if (!ts.isCallExpression(node)) return null;
-  const callee = unwrapExpression(node.expression);
-  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'customize') return null;
-  const registry = unwrapExpression(callee.expression);
-  const namespace = ts.isPropertyAccessExpression(registry);
-  if (namespace && registry.name.text !== 'RouterConfiguration') return null;
-  const local = namespace ? unwrapExpression(registry.expression) : registry;
-  if (!ts.isIdentifier(local)) return null;
-  const declarations = owner.readProgramSymbolAtLocation(local)?.declarations;
-  if (declarations?.length !== 1) return null;
-  const declaration = declarations[0]!;
-  if (namespace) return ts.isNamespaceImport(declaration) ? declaration : null;
-  return ts.isImportSpecifier(declaration) ? declaration : null;
 }
