@@ -895,6 +895,17 @@ declarations are all retained when `includeDeclaration` is true. References may 
 declarations; rename first asks TypeScript for eligibility and then requires every related source to be editable.
 TypeScript denial or one non-editable source refuses both prepare and execution, including conventional bindable
 callback propagation, rather than returning a partial `WorkspaceEdit`.
+
+The `template-references` origin identifies a template, TypeScript member or TypeScript resource even on a
+zero-row page. It comes from the selected context, not a file suffix (inline templates also occur in TypeScript).
+An exact TypeScript member cursor can prepare `template-rename-from-typescript`; provide `newName` for edits.
+Only the returned `edits` are changes. A successful member plan also counts explicit public alias usages in
+`preservedAliases.total` and includes up to three examples. Page `template-references` at that same cursor for
+the complete selected family. The reference `source` is the attribute token, `targetSource` is the member, and
+`bindableAttributeSource` is an exact alias literal only when one is shared by the participating owners.
+Computed strings can be explicit aliases without an editable literal, even if they equal the default spelling.
+An unresolved mapping or conflicting propagation at one shared token is a candidate, not an edit.
+
 Lexical and member references join parse-owned occurrences through the binding-context resolution and materialized
 `BindingScope`; they do not require a runtime use or observed-dependency row. That distinction keeps listener, dispatch,
 one-time, non-evaluated, blocked, and other intentionally untracked syntax navigable. When runtime uses and observed

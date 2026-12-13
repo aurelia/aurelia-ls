@@ -5265,7 +5265,7 @@ export enum SemanticTemplateBindableDeclarationKind {
   AttributeAlias = 'attribute-alias',
 }
 
-/** Why a same-spelled authored occurrence cannot yet join a proven reference/rename family. */
+/** Why an authored occurrence cannot yet join a proven reference/rename family. */
 export enum SemanticTemplateReferenceCandidateReason {
   /** Available scope/type facts do not close the occurrence target. */
   TargetOpen = 'target-open',
@@ -5287,6 +5287,8 @@ export interface SemanticTemplateReferenceRow {
   /** Bindable metadata form, present when a declaration row is not the TypeScript property itself. */
   readonly bindableDeclarationKind?: SemanticTemplateBindableDeclarationKind | `${SemanticTemplateBindableDeclarationKind}` | null;
   readonly bindableAttributeSourceKind?: SemanticTemplateBindableAttributeSourceKind | `${SemanticTemplateBindableAttributeSourceKind}` | null;
+  /** Exact public alias literal when one token declares this name. A computed alias has no such edit target. */
+  readonly bindableAttributeSource?: SemanticSourceReference | null;
   /** Present only for an unproven same-name candidate row. */
   readonly candidateReason?: SemanticTemplateReferenceCandidateReason | `${SemanticTemplateReferenceCandidateReason}` | null;
   /** Exact source span for the returned reference/declaration. */
@@ -5317,8 +5319,8 @@ export interface SemanticTemplateReferencesResult {
   readonly targetSource: SemanticSourceReference | null;
   readonly rows: readonly SemanticTemplateReferenceRow[];
   /**
-   * Same-name template usages whose relationship to the selected symbol could not be proven
-   * (weak/dynamic/keyed owners). They are never mixed into `rows`; a non-empty list makes the
+   * Usages whose relationship to the selected symbol or attribute mapping could not be proven
+   * (weak/dynamic/keyed or conflicting owners). They are never mixed into `rows`; a non-empty list makes the
    * answer closure `open` so clients know the enumeration is honest but not exhaustive.
    */
   readonly candidateRows: readonly SemanticTemplateReferenceRow[];
@@ -5383,8 +5385,14 @@ export interface SemanticTemplateRenameResult {
   /** Exact source token under the initiating cursor, used by LSP prepareRename. */
   readonly activeSource: SemanticSourceReference | null;
   readonly edits: readonly SemanticTemplateRenameEditRow[];
+  /** Explicit alias usages intentionally unchanged by a TypeScript member edit plan.
+   *  Up to three examples; page template-references at the same cursor for the full selected family. */
+  readonly preservedAliases?: {
+    readonly total: number;
+    readonly rows: readonly SemanticTemplateReferenceRow[];
+  };
   /**
-   * Same-name template usages that could not be proven to reference the renamed symbol. A non-empty
+   * Template usages whose target or rename propagation could not be proven. A non-empty
    * list makes rename unavailable with `unresolved-candidates`; no partial edit plan is returned.
    * Every row retains its exact authored location and semantic refusal reason.
    */

@@ -79,6 +79,8 @@ export class BindableDefinition {
     readonly typeSourceAddressHandle: AddressHandle | null = null,
     /** Source address for an explicitly authored nullable coercion policy, when known. */
     readonly nullableSourceAddressHandle: AddressHandle | null = null,
+    /** Whether the public name follows a property rename. An evaluated option need not have an editable literal. */
+    readonly attributeOrigin: 'default' | 'explicit' | 'open' = attributeSourceAddressHandle == null ? 'default' : 'explicit',
   ) {}
 }
 

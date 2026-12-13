@@ -433,7 +433,7 @@ function readMemberBindableDecorator(
       null,
       contributionKind,
       source,
-      readCheckerBindableSetter(context, argument),
+      argument,
     );
     return {
       bindable: fallback.bindable,
@@ -602,21 +602,31 @@ function bindableEntry(
   partial: EvaluationObjectValue | null,
   contributionKind: BindableContributionKind,
   source: SourceSpanEvidencePublication | null,
-  setterOverride: BindableSetterDefinition | null = null,
+  openConfiguration: ts.Expression | null = null,
 ): BindableEntryRead {
-  const attribute = readObjectString(partial, 'attribute') ?? bindableAttributeNameForProperty(propertyName);
+  // BindableDefinition.create uses def.attribute ?? toAttr(prop). A missing literal
+  // token does not establish that the default branch ran (e.g. const or concatenation).
+  const option = partial == null ? null : closedStaticValueMemberValue(readStaticValueProperty(partial, 'attribute', partial.node));
+  const explicitAttribute = option == null ? null : readStaticStringValue(option);
+  const attribute = explicitAttribute ?? bindableAttributeNameForProperty(propertyName);
+  const attributeOrigin = explicitAttribute != null ? 'explicit'
+    : openConfiguration != null ? 'open'
+    : partial == null || option?.kind === EvaluationValueKind.Null || option?.kind === EvaluationValueKind.Undefined
+      ? 'default' : 'open';
   const callback = readObjectString(partial, 'callback') ?? `${propertyName}Changed`;
   const modeRead = partial == null ? null : readStaticValueProperty(partial, 'mode', partial.node);
   const mode = readBindableMode(modeRead == null ? null : closedStaticValueMemberValue(modeRead))
     ?? defaultBindableMode(partial);
   const name = readObjectString(partial, 'name') ?? propertyName;
   const nameSource = readObjectStringFieldSource(store, context, `${local}:name`, partial, 'name') ?? source;
-  const attributeSource = readObjectStringFieldSource(store, context, `${local}:attribute`, partial, 'attribute');
+  const attributeSource = explicitAttribute == null ? null
+    : readObjectStringFieldSource(store, context, `${local}:attribute`, partial, 'attribute');
   const callbackSource = readObjectStringFieldSource(store, context, `${local}:callback`, partial, 'callback');
   const modeSource = readObjectFieldSource(store, context, `${local}:mode`, partial, 'mode');
   const setSource = readObjectFieldSource(store, context, `${local}:set`, partial, 'set');
   const typeSource = readObjectFieldSource(store, context, `${local}:type`, partial, 'type');
   const nullableSource = readObjectFieldSource(store, context, `${local}:nullable`, partial, 'nullable');
+  const setterOverride = openConfiguration == null ? null : readCheckerBindableSetter(context, openConfiguration);
   const setter = setterOverride ?? readBindableSetter(
     partial,
     setSource?.addressHandle ?? null,
@@ -650,6 +660,7 @@ function bindableEntry(
       null,
       typeSource?.addressHandle ?? null,
       nullableSource?.addressHandle ?? null,
+      attributeOrigin,
     ),
     contribution: new BindableDefinitionContribution(
       contributionKind,
@@ -790,6 +801,7 @@ function bindableWithMemberTargets(
     bindableMemberTarget(store, publication, ownerTarget, bindable.callback),
     bindable.typeSourceAddressHandle,
     bindable.nullableSourceAddressHandle,
+    bindable.attributeOrigin,
   );
 }
 

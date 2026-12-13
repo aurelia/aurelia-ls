@@ -160,6 +160,7 @@ import type { BindingCommandExecutable } from '../template/binding-command-execu
 import { isAureliaExpressionIdentifier } from '../expression/expression-scanner.js';
 import { bindableAttributeNameForProperty } from '../resources/bindable-attribute.js';
 import type { BindableDefinitionReference } from '../resources/bindable-definition.js';
+import type { TemplateBindableReference } from '../template/compiler-world-reference.js';
 import {
   NamedResourceDefinitionContributionKind,
   ResourceDefinitionKind,
@@ -338,7 +339,8 @@ export class SemanticAppTemplateQueries {
       SemanticRuntimeAnswerResult.Answered,
       `Returned ${paged.rows.length} of ${rows.length} template reference row(s).`,
       {
-        displayText: `${rows.length} template reference row(s) for ${context.selectedMemberName}.`,
+        displayText: `${rows.length} template reference row(s) for ${context.selectedMemberName}.`
+          + (context.openBindableAttribute ? ' The public bindable attribute name is unresolved.' : ''),
         origin: context.origin ?? 'template',
         selectedMemberName: context.selectedMemberName,
         targetSource: context.targetSource,
@@ -349,6 +351,7 @@ export class SemanticAppTemplateQueries {
         page: paged.page,
         selection: SemanticRuntimeAnswerSelection.Exact,
         coverage: context.forceOpen
+          || context.openBindableAttribute
           || context.candidateRows.length > 0
           || (relatedMemberRead != null && relatedMemberRead.state !== TypeSystemRelatedMemberFamilyReadState.Complete)
           ? SemanticRuntimeAnswerCoverage.Open
@@ -382,7 +385,16 @@ export class SemanticAppTemplateQueries {
         null,
       );
     }
-    const { context, activeSource } = selected;
+    const { context, activeSource, activeRow } = selected;
+    if (activeRow.referenceKind === SemanticTemplateReferenceKind.BindableAttribute
+      && activeRow.bindableAttributeSourceKind === SemanticTemplateBindableAttributeSourceKind.ExplicitAlias
+      && context.renameSurface !== TemplateRenameSurface.BindableAttributeAlias) {
+      return templateRenameUnavailable(
+        SemanticTemplateRenameUnavailableReason.NoSourceBackedMember,
+        'The public attribute has no single editable alias declaration. To rename its backing property, select the member instead.',
+        context.selectedMemberName, context.targetSource, activeSource,
+      );
+    }
 
     if (context.renameSurface === TemplateRenameSurface.UnsupportedResource) {
       return templateRenameUnavailable(
@@ -424,9 +436,6 @@ export class SemanticAppTemplateQueries {
     }
 
     const placeholder = context.selectedMemberName;
-    const renameCoverage = context.candidateRows.length > 0
-      ? SemanticRuntimeAnswerCoverage.Open
-      : SemanticRuntimeAnswerCoverage.Complete;
     const newName = query.newName ?? null;
     if (newName != null && !isValidRenameName(newName, context.renameSurface)) {
       return templateRenameUnavailable(
@@ -446,7 +455,7 @@ export class SemanticAppTemplateQueries {
           typeScriptRelatedMemberFamilyRead(this.emission, targetSource, newName == null ? undefined : `${newName}Changed`)
         )
       : [];
-    if (context.candidateRows.length > 0) {
+    if (context.candidateRows.length > 0 || context.openBindableAttribute) {
       return templateRenameUnavailable(
         SemanticTemplateRenameUnavailableReason.UnresolvedCandidates,
         unresolvedCandidateRenameSummary(placeholder, context.candidateRows),
@@ -516,7 +525,7 @@ export class SemanticAppTemplateQueries {
         },
         {
           selection: SemanticRuntimeAnswerSelection.Exact,
-          coverage: renameCoverage,
+          coverage: SemanticRuntimeAnswerCoverage.Complete,
         },
       );
     }
@@ -577,7 +586,7 @@ export class SemanticAppTemplateQueries {
       },
       {
         selection: SemanticRuntimeAnswerSelection.Exact,
-        coverage: renameCoverage,
+        coverage: SemanticRuntimeAnswerCoverage.Complete,
       },
     );
   }
@@ -682,9 +691,6 @@ export class SemanticAppTemplateQueries {
     }
 
     const placeholder = context.selectedMemberName;
-    const propagationCoverage = context.candidateRows.length > 0
-      ? SemanticRuntimeAnswerCoverage.Open
-      : SemanticRuntimeAnswerCoverage.Complete;
     const newName = query.newName ?? null;
     if (newName != null && !isValidRenameIdentifier(newName)) {
       return templateRenameUnavailable(
@@ -700,7 +706,7 @@ export class SemanticAppTemplateQueries {
     const callbackFamilyReads = context.bindableConventionCallbackTargetSources.map((targetSource) =>
       typeScriptRelatedMemberFamilyRead(this.emission, targetSource, newName == null ? undefined : `${newName}Changed`)
     );
-    if (context.candidateRows.length > 0) {
+    if (context.candidateRows.length > 0 || context.openBindableAttribute) {
       return templateRenameUnavailable(
         SemanticTemplateRenameUnavailableReason.UnresolvedCandidates,
         unresolvedCandidateRenameSummary(placeholder, context.candidateRows),
@@ -789,11 +795,15 @@ export class SemanticAppTemplateQueries {
         },
         {
           selection: SemanticRuntimeAnswerSelection.Exact,
-          coverage: propagationCoverage,
+          coverage: SemanticRuntimeAnswerCoverage.Complete,
         },
       );
     }
 
+    const preservedAliases = context.templateUsageRows.filter(row =>
+      row.referenceKind === SemanticTemplateReferenceKind.BindableAttribute
+      && row.bindableAttributeSourceKind === SemanticTemplateBindableAttributeSourceKind.ExplicitAlias
+    );
     const aureliaEdits = propagationRows
       .map((row) =>
         templateRenameEditRow(
@@ -831,13 +841,14 @@ export class SemanticAppTemplateQueries {
         targetSource: context.targetSource,
         activeSource: context.activeSource,
         edits: uniqueEdits,
+        preservedAliases: { total: preservedAliases.length, rows: preservedAliases.slice(0, 3) },
         candidateRows: context.candidateRows,
         templateReferenceCount: context.templateUsageRows.length,
         typeScriptReferenceCount: typeScriptLikeEdits.length,
       },
       {
         selection: SemanticRuntimeAnswerSelection.Exact,
-        coverage: propagationCoverage,
+        coverage: SemanticRuntimeAnswerCoverage.Complete,
       },
     );
   }
@@ -1320,7 +1331,7 @@ export class SemanticAppTemplateQueries {
       return null;
     }
 
-    const templateUsageRows = bindableAttributeReferenceRows(
+    const { templateUsageRows, candidateRows } = bindableAttributeReferenceRows(
       this.store,
       [...this.emission.templates.resources, ...this.emission.templates.authoringResources],
       {
@@ -1354,7 +1365,7 @@ export class SemanticAppTemplateQueries {
         ),
       ],
       templateUsageRows,
-      candidateRows: [],
+      candidateRows,
     });
   }
 
@@ -1557,10 +1568,10 @@ export class SemanticAppTemplateQueries {
           target.bindableAttributeTarget,
           handles,
         )
-      : [];
+      : { templateUsageRows: [], candidateRows: [] };
     const templateUsageRows = uniqueSortedTemplateReferenceRows([
       ...references.templateUsageRows,
-      ...bindableAttributeRows,
+      ...bindableAttributeRows.templateUsageRows,
     ]);
     return templateReferenceContextFromRows({
       selectedMemberName: target.selectedMemberName,
@@ -1570,6 +1581,7 @@ export class SemanticAppTemplateQueries {
       hasDeclarationSource: target.declarationSource != null,
       hasEditableDeclarationSource: semanticEditSourceIsEditable(this.emission, target.declarationSource),
       bindableConventionCallbackTargetSources: bindableEvidence.callbackTargetSources,
+      openBindableAttribute: bindableEvidence.openAttribute,
       declarationRows: [
         templateReferenceDeclarationRow(
           target.declarationSource,
@@ -1581,7 +1593,7 @@ export class SemanticAppTemplateQueries {
         ...bindableEvidence.metadataDeclarationRows,
       ],
       templateUsageRows,
-      candidateRows: references.candidateRows,
+      candidateRows: [...references.candidateRows, ...bindableAttributeRows.candidateRows],
     });
   }
 
@@ -1593,6 +1605,7 @@ export class SemanticAppTemplateQueries {
   ): BindablePropertyReferenceEvidence {
     const metadataDeclarationRows: SemanticTemplateReferenceRow[] = [];
     const callbackTargetSources: SemanticSourceReference[] = [];
+    let openAttribute = false;
     for (const definition of this.emission.resources.readDefinitions()) {
       if (!('bindables' in definition)) {
         continue;
@@ -1619,6 +1632,7 @@ export class SemanticAppTemplateQueries {
         )) {
           continue;
         }
+        openAttribute ||= bindable.attributeOrigin === 'open';
         if (!sourceReferencesMatchExactSpan(metadataSource, propertyTargetSource)) {
           metadataDeclarationRows.push(templateReferenceDeclarationRow(
             metadataSource,
@@ -1646,6 +1660,7 @@ export class SemanticAppTemplateQueries {
     return {
       metadataDeclarationRows: uniqueSortedTemplateReferenceRows(metadataDeclarationRows),
       callbackTargetSources: uniqueSourceReferences(callbackTargetSources),
+      openAttribute,
     };
   }
 
@@ -1757,6 +1772,7 @@ export class SemanticAppTemplateQueries {
     }
     return templateReferenceContextFromRows({
       origin: 'typescript-member',
+      openBindableAttribute: tsContext.openBindableAttribute,
       selectedMemberName: tsContext.selectedMemberName,
       targetSource: tsContext.targetSource,
       renameSurface: TemplateRenameSurface.Member,
@@ -1831,10 +1847,11 @@ export class SemanticAppTemplateQueries {
       templateUsageRows: uniqueSortedTemplateReferenceRows([
         ...bindableEvidence.metadataDeclarationRows,
         ...references.templateUsageRows,
-        ...bindableAttributeRows,
+        ...bindableAttributeRows.templateUsageRows,
       ]),
       bindableConventionCallbackTargetSources: bindableEvidence.callbackTargetSources,
-      candidateRows: references.candidateRows,
+      openBindableAttribute: bindableEvidence.openAttribute,
+      candidateRows: [...references.candidateRows, ...bindableAttributeRows.candidateRows],
     };
   }
 
@@ -1883,6 +1900,7 @@ const enum TemplateRenameSurface {
 
 interface TemplateReferenceContext {
   readonly origin?: SemanticTemplateReferencesResult['origin'];
+  readonly openBindableAttribute?: boolean;
   readonly selectedMemberName: string;
   readonly targetSource: SemanticSourceReference;
   readonly renameSurface: TemplateRenameSurface;
@@ -1968,12 +1986,14 @@ interface BindableAttributeReferenceTarget {
 }
 
 interface BindablePropertyReferenceEvidence {
+  readonly openAttribute: boolean;
   readonly metadataDeclarationRows: readonly SemanticTemplateReferenceRow[];
   readonly callbackTargetSources: readonly SemanticSourceReference[];
 }
 
 function emptyBindablePropertyReferenceEvidence(): BindablePropertyReferenceEvidence {
   return {
+    openAttribute: false,
     metadataDeclarationRows: [],
     callbackTargetSources: [],
   };
@@ -2149,6 +2169,7 @@ interface TemplateRuntimeExpressionAccessSite {
 }
 
 interface TypeScriptReferenceContext {
+  readonly openBindableAttribute: boolean;
   readonly selectedMemberName: string;
   readonly targetSource: SemanticSourceReference;
   readonly activeSource: SemanticSourceReference | null;
@@ -2692,6 +2713,12 @@ function unresolvedCandidateRenameSummary(
   selectedMemberName: string,
   candidates: readonly SemanticTemplateReferenceRow[],
 ): string {
+  if (candidates.length === 0) {
+    return `Rename for '${selectedMemberName}' was refused because its public bindable attribute name is unresolved. Check the bindable configuration before editing.`;
+  }
+  if (candidates.some(row => row.referenceKind === SemanticTemplateReferenceKind.BindableAttribute)) {
+    return `Rename for '${selectedMemberName}' was refused because the public attribute mapping is unresolved or differs across template owners. Check the locations in candidateRows before editing.`;
+  }
   const count = candidates.length;
   return `Rename for '${selectedMemberName}' was refused because ${count} same-name authored ${
     count === 1 ? 'location has' : 'locations have'
@@ -3228,6 +3255,7 @@ function uniqueTemplateRenameEditRows(
 
 function templateReferenceContextFromRows(input: {
   readonly origin?: SemanticTemplateReferencesResult['origin'];
+  readonly openBindableAttribute?: boolean;
   readonly selectedMemberName: string;
   readonly targetSource: SemanticSourceReference;
   readonly renameSurface: TemplateRenameSurface;
@@ -3244,6 +3272,7 @@ function templateReferenceContextFromRows(input: {
   const rows = uniqueSortedTemplateReferenceRows([...input.declarationRows, ...input.templateUsageRows]);
   return {
     origin: input.origin,
+    openBindableAttribute: input.openBindableAttribute,
     selectedMemberName: input.selectedMemberName,
     targetSource: input.targetSource,
     renameSurface: input.renameSurface,
@@ -3304,54 +3333,66 @@ function bindableAttributeReferenceRows(
   resources: readonly TemplateResourceEmission[],
   target: BindableAttributeReferenceTarget,
   handles: boolean,
-): readonly SemanticTemplateReferenceRow[] {
-  const rows: SemanticTemplateReferenceRow[] = [];
+): ReferenceRowsForTarget {
+  const rows = new Map<string, SemanticTemplateReferenceRow>();
+  const add = (row: SemanticTemplateReferenceRow | null) => {
+    if (row == null) return;
+    // A shared physical token can target one inherited property in two
+    // compiler scopes, but only one of those scopes may derive its name.
+    const key = templateReferenceRowKey(row);
+    const previous = rows.get(key);
+    if (previous == null) {
+      rows.set(key, row);
+    } else if (previous.bindableAttributeSourceKind !== row.bindableAttributeSourceKind) {
+      rows.set(key, {
+        ...previous, candidateReason: SemanticTemplateReferenceCandidateReason.TargetOpen,
+        bindableAttributeSourceKind: null, bindableAttributeSource: null,
+      });
+    } else if (previous.bindableAttributeSource != null
+      && !sourceReferencesMatchExactSpan(previous.bindableAttributeSource, row.bindableAttributeSource ?? null)) {
+      rows.set(key, { ...previous, bindableAttributeSource: null });
+    }
+  };
   for (const resource of resources) {
     const syntaxByProduct = new Map(resource.compilation.attributeSyntax.syntaxes.map((syntax) => [syntax.productHandle, syntax]));
     const compilerReachableAttributes = resourceLocalCompilerReachableHtmlAttributeProductHandles(resource);
     for (const classification of resource.compilation.attributeClassification.classifications) {
-      const bindable = classification.bindable?.reference ?? null;
+      const bindable = classification.bindable;
       const syntax = syntaxByProduct.get(classification.syntaxProductHandle) ?? null;
       if (
         syntax?.attribute.productHandle == null
         || !compilerReachableAttributes.has(syntax.attribute.productHandle)
         || bindable == null
-        || !bindableReferenceMatchesTarget(store, bindable, target)
+        || !bindableReferenceMatchesTarget(store, bindable.reference, target)
       ) {
         continue;
       }
-      const token = bindableAttributeTokenSource(store, syntax, bindable.attribute);
-      const row = token == null
-        ? null
-        : bindableAttributeReferenceRow(resource, bindable, target, token, handles);
-      if (row != null) {
-        rows.push(row);
-      }
+      const token = bindableAttributeTokenSource(store, syntax, bindable.reference.attribute);
+      if (token != null) add(bindableAttributeReferenceRow(store, resource, bindable, target, token, handles));
     }
     for (const segment of resource.compilation.bindingCommandLowering.multiBindingSegments) {
-      const bindable = segment.bindable?.reference ?? null;
+      const bindable = segment.bindable;
       if (
         segment.attribute.productHandle == null
         || !compilerReachableAttributes.has(segment.attribute.productHandle)
         || bindable == null
-        || !bindableReferenceMatchesTarget(store, bindable, target)
+        || !bindableReferenceMatchesTarget(store, bindable.reference, target)
       ) {
         continue;
       }
-      const token = multiBindingSegmentTargetTokenSource(store, segment, bindable.attribute);
-      const row = token == null
-        ? null
-        : bindableAttributeReferenceRow(resource, bindable, target, token, handles);
-      if (row != null) {
-        rows.push(row);
-      }
+      const token = multiBindingSegmentTargetTokenSource(store, segment, bindable.reference.attribute);
+      if (token != null) add(bindableAttributeReferenceRow(store, resource, bindable, target, token, handles));
     }
   }
-  return [...uniqueTemplateReferenceRows(rows)]
+  const sorted = [...rows.values()]
     .sort((left, right) =>
       (left.source?.path ?? '').localeCompare(right.source?.path ?? '')
       || (left.source?.start ?? -1) - (right.source?.start ?? -1)
     );
+  return {
+    templateUsageRows: sorted.filter(row => row.candidateReason == null),
+    candidateRows: sorted.filter(row => row.candidateReason != null),
+  };
 }
 
 function bindableReferenceMatchesTarget(
@@ -3382,8 +3423,9 @@ function bindableReferenceMatchesTarget(
 }
 
 function bindableAttributeReferenceRow(
+  store: KernelStore,
   resource: TemplateResourceEmission,
-  bindable: BindableDefinitionReference,
+  { definition, reference: bindable }: TemplateBindableReference,
   target: BindableAttributeReferenceTarget,
   token: { readonly source: SemanticSourceReference; readonly text: string; readonly sourceAddressHandle: AddressHandle | null },
   handles: boolean,
@@ -3405,7 +3447,13 @@ function bindableAttributeReferenceRow(
     definitionName: resource.compilation.definition.name,
     bindingKind: null,
     dependencyKinds: [],
-    bindableAttributeSourceKind: bindableAttributeSourceKind(bindable),
+    bindableAttributeSourceKind: bindable.isImplicitDefault ? SemanticTemplateBindableAttributeSourceKind.ImplicitDefault
+      : definition.attributeOrigin === 'default' ? SemanticTemplateBindableAttributeSourceKind.DefaultDerived
+      : definition.attributeOrigin === 'explicit' ? SemanticTemplateBindableAttributeSourceKind.ExplicitAlias : null,
+    ...(definition.attributeOrigin === 'explicit'
+      ? { bindableAttributeSource: semanticExactSourceReference(describeAddress(store, bindable.attributeSourceAddressHandle)) }
+      : {}),
+    ...(definition.attributeOrigin === 'open' ? { candidateReason: SemanticTemplateReferenceCandidateReason.TargetOpen } : {}),
     source: token.source,
     targetSource,
     ...(handles ? {
@@ -3421,17 +3469,6 @@ function bindableAttributeReferenceRow(
       },
     } : {}),
   };
-}
-
-function bindableAttributeSourceKind(
-  bindable: BindableDefinitionReference,
-): SemanticTemplateBindableAttributeSourceKind {
-  if (bindable.isImplicitDefault) {
-    return SemanticTemplateBindableAttributeSourceKind.ImplicitDefault;
-  }
-  return bindable.attributeSourceAddressHandle == null
-    ? SemanticTemplateBindableAttributeSourceKind.DefaultDerived
-    : SemanticTemplateBindableAttributeSourceKind.ExplicitAlias;
 }
 
 function resourceReferenceRows(
@@ -4148,21 +4185,20 @@ function unprovenRuntimeBindingExpressionAccessContainsCursor(
   ) && semanticSourceReferenceContainsFileOffset(source, cursor.filePath, cursor.offset);
 }
 
+function templateReferenceRowKey(row: SemanticTemplateReferenceRow): string {
+  return JSON.stringify([
+    row.referenceKind, row.source?.path, row.source?.start, row.source?.end,
+    row.targetSource?.path, row.targetSource?.start, row.targetSource?.end,
+  ]);
+}
+
 function uniqueTemplateReferenceRows(
   rows: readonly SemanticTemplateReferenceRow[],
 ): readonly SemanticTemplateReferenceRow[] {
   const seen = new Set<string>();
   const unique: SemanticTemplateReferenceRow[] = [];
   for (const row of rows) {
-    const key = [
-      row.referenceKind,
-      row.source?.path ?? '',
-      row.source?.start ?? '',
-      row.source?.end ?? '',
-      row.targetSource?.path ?? '',
-      row.targetSource?.start ?? '',
-      row.targetSource?.end ?? '',
-    ].join(':');
+    const key = templateReferenceRowKey(row);
     if (seen.has(key)) {
       continue;
     }
