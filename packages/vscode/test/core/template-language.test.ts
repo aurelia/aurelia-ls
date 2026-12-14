@@ -923,6 +923,60 @@ describe("owned template language containment", () => {
     ]);
   });
 
+  test.each(["closed", "plaintext"])(
+    "withdraws embedded Problems when a pending native restoration loses the document: %s", async outcome => {
+      const uri = "file:///workspace/src/embedded.html";
+      const text = '<p style="width: ${n}%; color: #12zz34"></p>';
+      const start = text.indexOf("#12zz34");
+      const harness = createHarness([[uri, "html"]], key => ownership(key, true), {
+        suppressNative: false,
+        embedded: request => ({
+          revision: request.revision,
+          diagnostics: [{
+            source: "css", message: "Invalid color",
+            range: { start: { line: 0, character: start }, end: { line: 0, character: start + 7 } },
+          }],
+        }),
+      });
+      const problems = new Map<string, readonly unknown[]>();
+      Object.assign(harness.vscode, { Diagnostic: class {} });
+      Object.assign(harness.vscode.languages, {
+        createDiagnosticCollection: () => ({
+          set: (key: { toString(): string }, items: readonly unknown[]) => problems.set(key.toString(), items),
+          delete: (key: { toString(): string }) => problems.delete(key.toString()),
+          dispose: () => problems.clear(),
+        }),
+      });
+      const initial = harness.vscode.workspace.textDocuments[0]!;
+      initial.text = text;
+      harness.controller.start();
+      await vi.waitFor(() => expect(problems.get(uri)).toMatchObject([{ source: "css" }]));
+
+      const restore = deferred<void>();
+      const original = harness.vscode.languages.setTextDocumentLanguage;
+      const pending = vi.fn<typeof original>(async (document, languageId) => {
+        await restore.promise;
+        return original(document, languageId);
+      });
+      harness.vscode.languages.setTextDocumentLanguage = pending;
+      try {
+        harness.setSession(false);
+        await vi.waitFor(() => expect(pending).toHaveBeenCalledOnce());
+        const displaced = harness.vscode.workspace.textDocuments[0]!;
+        harness.recorded.fireDocumentClosed(displaced);
+        if (outcome === "plaintext") harness.recorded.fireDocumentOpened({ ...displaced, languageId: "plaintext" });
+        expect(problems.has(uri)).toBe(false);
+        restore.resolve(undefined);
+        await settleAsyncWork();
+        expect(problems.has(uri)).toBe(false);
+        expect(harness.languageIds()).toEqual(outcome === "closed" ? [] : ["plaintext"]);
+      } finally {
+        restore.resolve(undefined);
+        await harness.controller.disposeAsync();
+      }
+    },
+  );
+
   test("drops controller ownership when a genuine close displaces an in-flight restore", async () => {
     let owned = true;
     const harness = createHarness(

@@ -529,6 +529,33 @@ suite("extension-host product surface", () => {
         "restoring script validation should republish the original JavaScript fault", 60_000,
       );
 
+      // Only CSS has an interpolation. With styles disabled the ordinary HTML
+      // service must take the script back, not lose it with the embedded collection.
+      const stylesBefore = htmlValidation.inspect("validate.styles")?.workspaceFolderValue;
+      try {
+        await htmlValidation.update("validate.styles", false, vscode.ConfigurationTarget.WorkspaceFolder);
+        owned = await waitForExactDocumentLanguage(
+          vscode.workspace, ownedUri, "html", "the template with only script validation enabled", waitFor,
+        );
+        await waitFor(
+          () => nativeCssDiagnostics(ownedUri).length === 0
+            && diagnosticsTouchingText(owned, nativeJavaScriptDiagnostics(ownedUri), nativeJavaScriptProbe).length > 0,
+          () => `styles off should retain the genuine script fault in HTML: ${diagnosticSummary(vscode.languages.getDiagnostics(ownedUri))}`,
+          60_000,
+        );
+      } finally {
+        await htmlValidation.update("validate.styles", stylesBefore, vscode.ConfigurationTarget.WorkspaceFolder);
+      }
+      owned = await waitForExactDocumentLanguage(
+        vscode.workspace, ownedUri, "aurelia-html", "the template after style validation returns", waitFor,
+      );
+      await waitFor(
+        () => interpolationCssDiagnostics(owned).length === 0
+          && diagnosticsTouchingText(owned, nativeCssDiagnostics(ownedUri), nativeCssProbe).length > 0
+          && diagnosticsTouchingText(owned, nativeJavaScriptDiagnostics(ownedUri), nativeJavaScriptProbe).length > 0,
+        "restored style validation should publish both authored faults without interpolation noise", 60_000,
+      );
+
       await suppression.update("suppressNative", true, vscode.ConfigurationTarget.WorkspaceFolder);
       await waitFor(
         () => templateDiagnosticsSuppressNative(ownedUri),
@@ -778,6 +805,11 @@ suite("extension-host product surface", () => {
           { phase: "open", languageId: "html" },
           { phase: "close", languageId: "html" },
           { phase: "open", languageId: "aurelia-html" },
+          // Disable and restore validation of the only interpolated language.
+          { phase: "close", languageId: "aurelia-html" },
+          { phase: "open", languageId: "html" },
+          { phase: "close", languageId: "html" },
+          { phase: "open", languageId: "aurelia-html" },
           { phase: "close", languageId: "aurelia-html" },
           { phase: "open", languageId: "html" },
           { phase: "close", languageId: "html" },
@@ -787,7 +819,7 @@ suite("extension-host product surface", () => {
           { phase: "close", languageId: "html" },
           { phase: "open", languageId: "aurelia-html" },
         ],
-        "ownership and edits to embedded interpolation should produce exact reversible language transitions",
+        "settings, ownership and edits to embedded interpolation should produce exact reversible language transitions",
       );
     } finally {
       if (owned != null && ownedBaseline != null && !owned.isClosed && owned.getText() !== ownedBaseline) {
@@ -2747,6 +2779,14 @@ suite("extension-host product surface", () => {
     const shimBaseline = shimDocument.getText();
     const marker = "a3RelatedInfoContract";
     const changed = `${baseline}\ninterface A3RequiredContract {\n  requiredName: string;\n}\n\nconst ${marker}: A3RequiredContract = {};\n`;
+    const markerProblems = items => items.filter(candidate =>
+      (diagnosticCode(candidate) === 2741 || diagnosticCode(candidate) === "TS2741")
+      && document.getText(candidate.range) === marker
+    );
+    const hasOneNativeMarker = items => {
+      const matches = markerProblems(items);
+      return matches.length === 1 && matches[0].source === "ts";
+    };
 
     try {
       let observationStart = extensionHostObservations.length;
@@ -2759,10 +2799,7 @@ suite("extension-host product surface", () => {
       assert.strictEqual(receipt.itemCount, 0, `Aurelia must delegate this Program diagnostic; receipt ${JSON.stringify(receipt)}`);
       let matchingDiagnostics = [];
       await waitFor(() => {
-        matchingDiagnostics = vscode.languages.getDiagnostics(document.uri).filter((diagnostic) =>
-          (diagnosticCode(diagnostic) === 2741 || diagnosticCode(diagnostic) === "TS2741")
-          && document.getText(diagnostic.range) === marker
-        );
+        matchingDiagnostics = markerProblems(vscode.languages.getDiagnostics(document.uri));
         return matchingDiagnostics.length === 1;
       }, () => `the TS2741 ownership canary should settle through VS Code's native provider; observed ${diagnosticSummary(vscode.languages.getDiagnostics(document.uri))}`, 120_000);
 
@@ -2796,14 +2833,16 @@ suite("extension-host product surface", () => {
         120_000,
       );
 
-      const correlated = baseline.replace(
+      // Keep a separate Program error beside the decorator while providers
+      // trade ownership. A native toggle must not promote it to a framework error.
+      const correlated = changed.replace(
         "import { customElement } from 'aurelia';",
         "import { bindable, customElement } from 'aurelia';",
       ).replace(
           "@customElement({",
           "@bindable(null as unknown as { name: string })\n@customElement({",
       );
-      assert.notStrictEqual(correlated, baseline);
+      assert.notStrictEqual(correlated, changed);
       const decoratorArgument = "null as unknown as { name: string }";
       const typedShim = shimBaseline.replace(
         "  export const bindable: any;",
@@ -2838,7 +2877,8 @@ suite("extension-host product surface", () => {
         aureliaDecoratorProblems = current.filter((candidate) =>
           candidate.source === "aurelia" && diagnosticCode(candidate) === "AUR0228"
         );
-        return nativeDecoratorProblems.length === 1 && aureliaDecoratorProblems.length === 0;
+        return hasOneNativeMarker(current)
+          && nativeDecoratorProblems.length === 1 && aureliaDecoratorProblems.length === 0;
       }, () => `the correlated decorator case should publish one native TS Problem; observed ${diagnosticSummary(vscode.languages.getDiagnostics(document.uri))}`, 120_000);
 
       const nativeDecorator = nativeDecoratorProblems[0];
@@ -2853,7 +2893,8 @@ suite("extension-host product surface", () => {
         await validation.update(validationKey, false, vscode.ConfigurationTarget.Workspace);
         await waitFor(() => {
           const items = vscode.languages.getDiagnostics(document.uri);
-          return !items.some(item => item.source === "ts" && diagnosticCode(item) === 2769)
+          return markerProblems(items).length === 0
+            && !items.some(item => item.source === "ts" && diagnosticCode(item) === 2769)
             && items.filter(item => item.source === "aurelia" && diagnosticCode(item) === "AUR0228").length === 1;
         }, () => `Aurelia must retain the standalone decorator Problem when native validation is disabled: ${diagnosticSummary(vscode.languages.getDiagnostics(document.uri))}`, 120_000);
       } finally {
@@ -2861,7 +2902,8 @@ suite("extension-host product surface", () => {
       }
       await waitFor(() => {
         const items = vscode.languages.getDiagnostics(document.uri);
-        return items.some(item => item.source === "ts" && diagnosticCode(item) === 2769
+        return hasOneNativeMarker(items)
+          && items.some(item => item.source === "ts" && diagnosticCode(item) === 2769
           && document.getText(item.range) === decoratorArgument)
           && !items.some(item => item.source === "aurelia" && diagnosticCode(item) === "AUR0228");
       }, () => `Restoring native validation must restore native ownership: ${diagnosticSummary(vscode.languages.getDiagnostics(document.uri))}`, 120_000);

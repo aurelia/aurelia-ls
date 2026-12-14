@@ -195,11 +195,14 @@ export class OwnedTemplateLanguageController implements Disposable {
   #handleClose(document: TextDocument): void {
     const key = documentUriIdentityKey(this.#ctx.vscode, document.uri);
     if (key == null) return;
+    // The old projection never survives a close, even during a mode switch.
+    // A successful switch republishes for its replacement; a real close or a
+    // competing language change may never produce another template event.
+    this.#diagnostics?.delete(document.uri);
     // A language change also closes the original document. Defer deciding
     // whether that close was self-induced until the API returns its exact
     // replacement; failed or displaced transitions clean the mark below.
     if (this.#modeChanges.has(key)) return;
-    this.#diagnostics?.delete(document.uri);
     this.#controllerOwnedDocuments.delete(key);
     this.#settledOwnershipDocuments.delete(key);
     this.#dirtyOwnershipDocuments.delete(key);
