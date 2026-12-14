@@ -118,6 +118,24 @@ describe('resource discovery package origin', () => {
       writeText(view, markup);
       expect(await select(view, markup)).toMatchObject(expected);
 
+      // Consuming only the preprocessor's default export supplies the
+      // template string, not its separately exported dependencies.
+      const owner = path.join(app, 'src/app.ts');
+      const valueOnly = [
+        "import { customElement } from 'aurelia';",
+        "import template from './app.html';",
+        "@customElement({ name: 'board-app', template }) export class App {}",
+      ].join('\n');
+      writeText(owner, valueOnly);
+      expect(await select(view, markup)).toBeNull();
+      writeText(owner, "import { ReleaseCard } from '@release/card-kit';\n"
+        + valueOnly.replace('template })', 'template, dependencies: [ReleaseCard] })'));
+      expect(await select(view, markup)).toMatchObject(expected);
+      writeText(owner, valueOnly);
+      expect(await select(view, markup)).toBeNull();
+      writeText(owner, 'export class App {}');
+      expect(await select(view, markup)).toMatchObject(expected);
+
       // The script-import control no longer needs a template import. A
       // declaration beside yesterday's .js must not stand in for today's
       // advertised runtime implementation once the manifest changes.

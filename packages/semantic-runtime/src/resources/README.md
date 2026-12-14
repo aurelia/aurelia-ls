@@ -26,6 +26,8 @@ template, use the same evaluator host and package resolver as for script edges, 
 target against the actual admitted source. Directly exported classes from a source-shipped JS entry can then
 participate in ordinary resource recognition. A neighboring declaration, barrel, ambiguous condition or custom
 registry is not proof of those registrations. This does not make the package an app entrypoint or editable source.
+Reading only the default HTML export for an explicit `template` field consumes the markup string, not the
+preprocessor's separate `dependencies` export. In that case the component must supply its own registrations.
 
 In a mounted app the template dependency belongs to the importing component, even when it is the root:
 `AppRoot` creates a child container and the controller registers definition dependencies there. Don't place

@@ -1988,7 +1988,12 @@ function readAdmittedHtmlTemplate(
       moduleRole === CustomElementTemplateModuleRole.DefinitionModule ? metadata.firstDefinitionDeclaration : null,
     ),
     source.records,
-    readHtmlTemplateDependencies(context, admission, metadata.imports),
+    // The preprocessor exports markup as the default value, but exposes
+    // dependencies separately. Only the definition consumes both; an
+    // explicit template value still needs the carrier's own dependencies.
+    moduleRole === CustomElementTemplateModuleRole.DefinitionModule
+      ? readHtmlTemplateDependencies(context, admission, metadata.imports)
+      : new ResourceDependenciesRead([], []),
   );
 }
 
