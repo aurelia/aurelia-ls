@@ -1,4 +1,8 @@
-import type { EmbeddedValidationRequest, SourceOwnershipResponse } from '@aurelia-ls/language-server/protocol';
+import {
+  aureliaWorkspaceEditContentRevision,
+  type EmbeddedValidationRequest,
+  type SourceOwnershipResponse,
+} from "@aurelia-ls/language-server/protocol";
 import { describe, expect, test, vi } from "vitest";
 import type { VscodeApi } from "../../out/vscode-api.js";
 import { OwnedTemplateLanguageController } from "../../out/template-language.js";
@@ -68,6 +72,111 @@ describe("owned template language containment", () => {
     stale = false;
     harness.fireAnalysis("source-text", "file:///workspace", [uri]);
     await vi.waitFor(() => expect(harness.languageIds()).toEqual(["aurelia-html"]));
+    await harness.controller.disposeAsync();
+  });
+
+  test.each(["active", "removed"])("coalesces embedded edits into one latest proof with the hole %s", async state => {
+    const uri = "file:///workspace/src/burst.html";
+    const first = deferred<ReturnType<typeof ownership>>();
+    const revisions: string[] = [];
+    let calls = 0;
+    const harness = createHarness([[uri, "html"]], key => ++calls === 1 ? first.promise : ownership(key, true), {
+      suppressNative: false,
+      embedded: request => {
+        revisions.push(request.revision);
+        return { revision: request.revision, diagnostics: [] };
+      },
+    });
+    const doc = harness.vscode.workspace.textDocuments[0]!;
+    const original = '<i style="width: ${width}%"></i>';
+    doc.text = original;
+    harness.controller.start();
+    for (let i = 1; i <= 25; ++i) {
+      doc.text = original + `<p>${i}</p>`;
+      harness.recorded.fireDocumentChanged(doc);
+    }
+    if (state === "removed") {
+      doc.text = "<p>static</p>";
+      harness.recorded.fireDocumentChanged(doc);
+    }
+    await settleAsyncWork();
+    expect(harness.requests).toHaveBeenCalledTimes(1);
+    first.resolve(ownership(uri, true));
+    await settleAsyncWork();
+    const expected = state === "active" ? [original, doc.text] : [original];
+    expect(revisions).toEqual(expected.map(text => aureliaWorkspaceEditContentRevision(text)));
+    expect(harness.languageIds()).toEqual([state === "active" ? "aurelia-html" : "html"]);
+    expect(harness.recorded.languageChanges).toHaveLength(state === "active" ? 1 : 0);
+    await harness.controller.disposeAsync();
+  });
+
+  test.each(["reject", "no-op"])("reports a host mode %s once and waits for a new input before retrying", async outcome => {
+    const uri = "file:///workspace/src/mode.html";
+    const harness = createHarness([[uri, "html"]], key => ownership(key, true));
+    const original = harness.vscode.languages.setTextDocumentLanguage;
+    let attempts = 0;
+    harness.vscode.languages.setTextDocumentLanguage = async (document, languageId) => {
+      if (++attempts > 1) return original(document, languageId);
+      if (outcome === "reject") throw new Error("mode unavailable");
+      return document;
+    };
+    harness.controller.start();
+    await settleAsyncWork();
+    expect(attempts).toBe(1);
+    expect(harness.requests).toHaveBeenCalledTimes(1);
+    expect(harness.warn).toHaveBeenCalledOnce();
+    expect(harness.warn).toHaveBeenCalledWith(expect.stringContaining("could not set aurelia-html"));
+    expect(harness.languageIds()).toEqual(["html"]);
+
+    harness.fireAnalysis("source-text", "file:///workspace", [uri]);
+    await vi.waitFor(() => expect(harness.languageIds()).toEqual(["aurelia-html"]));
+    expect(attempts).toBe(2);
+    await harness.controller.disposeAsync();
+  });
+
+  test("does not retry a refused restoration as though ownership had failed", async () => {
+    const uri = "file:///workspace/src/restore.html";
+    const harness = createHarness([[uri, "html"]], key => ownership(key, true));
+    harness.controller.start();
+    await vi.waitFor(() => expect(harness.languageIds()).toEqual(["aurelia-html"]));
+    const original = harness.vscode.languages.setTextDocumentLanguage;
+    let attempts = 0;
+    harness.vscode.languages.setTextDocumentLanguage = async (document, languageId) => {
+      if (++attempts === 1) throw new Error("HTML unavailable");
+      return original(document, languageId);
+    };
+    harness.setSuppressNative(false);
+    await settleAsyncWork();
+    expect(attempts).toBe(1);
+    expect(harness.warn).toHaveBeenCalledOnce();
+    expect(harness.languageIds()).toEqual(["aurelia-html"]);
+    harness.fireTopology();
+    await vi.waitFor(() => expect(harness.languageIds()).toEqual(["html"]));
+    expect(attempts).toBe(2);
+    await harness.controller.disposeAsync();
+  });
+
+  test("re-proves after a real input change during a rejected language switch", async () => {
+    const uri = "file:///workspace/src/switch.html";
+    const harness = createHarness([[uri, "html"]], key => ownership(key, true));
+    const original = harness.vscode.languages.setTextDocumentLanguage;
+    const first = deferred<void>();
+    let attempts = 0;
+    harness.vscode.languages.setTextDocumentLanguage = async (document, languageId) => {
+      if (++attempts === 1) {
+        await first.promise;
+        throw new Error("superseded switch");
+      }
+      return original(document, languageId);
+    };
+    harness.controller.start();
+    await vi.waitFor(() => expect(attempts).toBe(1));
+    harness.fireTopology();
+    harness.fireTopology();
+    first.resolve();
+    await vi.waitFor(() => expect(harness.languageIds()).toEqual(["aurelia-html"]));
+    expect(harness.requests).toHaveBeenCalledTimes(2);
+    expect(attempts).toBe(2);
     await harness.controller.disposeAsync();
   });
 
@@ -921,6 +1030,7 @@ function createHarness(
   const controller = new OwnedTemplateLanguageController(ctx as never);
   return {
     controller,
+    warn: ctx.logger.warn,
     recorded,
     requests,
     vscode,

@@ -73,7 +73,7 @@ export class OwnedTemplateLanguageController implements Disposable {
       if (key == null || templateDiagnosticsSuppressNative(ctx, document)) return;
       this.#diagnostics?.delete(document.uri);
       if (this.#controllerOwnedDocuments.has(key) || this.#cancellationByDocument.has(key) || embeddedCandidate(document.getText())) {
-        this.#schedule(document);
+        this.#scheduleLatest(key, document);
       }
     }));
     this.#subscriptions.push(ctx.vscode.workspace.onDidCloseTextDocument((document) => {
@@ -120,7 +120,7 @@ export class OwnedTemplateLanguageController implements Disposable {
         continue;
       }
       if (!reproveSettled && this.#settledOwnershipDocuments.has(key)) continue;
-      this.#scheduleAfterSettledNotification(key, document);
+      this.#scheduleLatest(key, document);
     }
   }
 
@@ -139,15 +139,14 @@ export class OwnedTemplateLanguageController implements Disposable {
     }
   }
 
-  #scheduleAfterSettledNotification(key: string, document: TextDocument): void {
+  #scheduleLatest(key: string, document: TextDocument): void {
     const inFlight = this.#cancellationByDocument.get(key);
     if (inFlight == null) {
       this.#schedule(document);
       return;
     }
-    // A settled notification makes an older in-flight answer unusable. Cancel
-    // it once and conserve one newest retry instead of starting one request per
-    // notification while the previous transport call is still unwinding.
+    // Both an embedded edit and a settled notification invalidate the old proof.
+    // Conserve one newest retry while the previous transport call is unwinding.
     this.#settledOwnershipDocuments.delete(key);
     this.#dirtyOwnershipDocuments.add(key);
     inFlight.cancel();
@@ -278,22 +277,7 @@ export class OwnedTemplateLanguageController implements Disposable {
     this.#diagnostics?.delete(request.document.uri);
     if (!this.#controllerOwnedDocuments.has(key)) return;
     if (request.document.languageId !== AURELIA_HTML_LANGUAGE_ID) return;
-    const attempted = await this.#setLanguage(
-      request.document,
-      HTML_LANGUAGE_ID,
-      () => this.#isCurrent(key, request),
-    );
-    if (!attempted) return;
-    const current = this.#ctx.vscode.workspace.textDocuments.find((document) =>
-      sameDocumentUri(this.#ctx.vscode, document.uri, request.document.uri)
-    );
-    if (
-      !this.#disposed
-      && current != null
-      && !this.#isCurrentMode(key, request, HTML_LANGUAGE_ID)
-    ) {
-      this.#schedule(current);
-    }
+    await this.#projectLanguage(key, request, HTML_LANGUAGE_ID);
   }
 
   async #resolve(key: string, request: LanguageRequest): Promise<boolean> {
@@ -316,24 +300,7 @@ export class OwnedTemplateLanguageController implements Disposable {
       ? AURELIA_HTML_LANGUAGE_ID : HTML_LANGUAGE_ID;
     const mayRestore = languageId !== HTML_LANGUAGE_ID || this.#controllerOwnedDocuments.has(key);
     if (mayRestore && request.document.languageId !== languageId) {
-      try {
-        await this.#setLanguage(
-          request.document,
-          languageId,
-          () => this.#isCurrent(key, request),
-        );
-      } finally {
-        const current = this.#ctx.vscode.workspace.textDocuments.find((document) =>
-          sameDocumentUri(this.#ctx.vscode, document.uri, request.document.uri)
-        );
-        if (
-          !this.#disposed
-          && current != null
-          && !this.#isCurrentMode(key, request, languageId)
-        ) {
-          this.#schedule(current);
-        }
-      }
+      await this.#projectLanguage(key, request, languageId);
       if (!this.#isCurrentMode(key, request, languageId)) return false;
     }
     if (diagnostics?.length) {
@@ -352,6 +319,30 @@ export class OwnedTemplateLanguageController implements Disposable {
       this.#diagnostics?.delete(request.document.uri);
     }
     return true;
+  }
+
+  async #projectLanguage(key: string, request: LanguageRequest, languageId: string): Promise<void> {
+    let failure = "the host retained the previous language";
+    try {
+      await this.#setLanguage(request.document, languageId, () => this.#isCurrent(key, request));
+    } catch (error) {
+      failure = errorMessage(error);
+    }
+    if (this.#disposed || this.#isCurrentMode(key, request, languageId)) return;
+    if (this.#isCurrent(key, request)) {
+      // Failing to install a mode does not invalidate the ownership inputs. Leave the proof
+      // unsettled for the next event instead of immediately retrying the same rejected switch.
+      this.#diagnostics?.delete(request.document.uri);
+      this.#ctx.logger.warn(`[client] could not set ${languageId} for ${request.uri}: ${failure}`);
+      return;
+    }
+    // The host can replace a document, or inputs can change while a switch cannot be
+    // cancelled. Reconcile the current document only if no newer request already owns it.
+    const active = this.#cancellationByDocument.get(key);
+    if (active != null && (active !== request.cancellation || this.#dirtyOwnershipDocuments.has(key))) return;
+    const current = this.#ctx.vscode.workspace.textDocuments.find(document =>
+      sameDocumentUri(this.#ctx.vscode, document.uri, request.document.uri));
+    if (current != null && isTemplateLanguageId(current.languageId)) this.#schedule(current);
   }
 
   #isCurrent(key: string, request: LanguageRequest): boolean {
@@ -382,17 +373,15 @@ export class OwnedTemplateLanguageController implements Disposable {
     document: TextDocument,
     languageId: string,
     isCurrent: (() => boolean) | null = null,
-  ): Promise<boolean> {
+  ): Promise<void> {
     const key = documentUriIdentityKey(this.#ctx.vscode, document.uri);
-    if (key == null || document.languageId === languageId) return false;
+    if (key == null || document.languageId === languageId) return;
     const previous = this.#modeChangeTailByDocument.get(key) ?? Promise.resolve();
     const owner = Symbol(key);
-    let attempted = false;
     const transition = previous
       .catch(() => {})
       .then(async () => {
         if (isCurrent != null && !isCurrent()) return;
-        attempted = true;
         await this.#setLanguageNow(key, document, languageId);
       })
       .finally(() => {
@@ -404,7 +393,6 @@ export class OwnedTemplateLanguageController implements Disposable {
     this.#modeChangeTailByDocument.set(key, transition);
     this.#modeChangeOwnerByDocument.set(key, owner);
     await transition;
-    return attempted;
   }
 
   async #setLanguageNow(key: string, document: TextDocument, languageId: string): Promise<void> {
