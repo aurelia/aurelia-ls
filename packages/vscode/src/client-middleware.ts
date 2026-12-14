@@ -12,6 +12,7 @@ import {
   nextExtensionHostObservationId,
 } from "./extension-host-observation.js";
 import type { ClientLogger } from "./log.js";
+import { hasSynchronizedLanguage } from "./client-languages.js";
 import type { VscodeApi } from "./vscode-api.js";
 import type { NativeTypeScriptProblemOwnership } from "./native-typescript-problem-ownership.js";
 import {
@@ -50,7 +51,16 @@ export function createMiddleware(
   return {
     ...providerMiddleware(vscode, client, () => inputRevision, nativeOwnership),
     didOpen: (document, next) => {
-      if (document.isDirty) inputRevision++;
+      // A clean presentation can displace a linked dirty dependency. Directory links
+      // preserve the leaf name; use that as a conservative invalidation filter only.
+      // Physical identity and overlay authority remain the server's responsibility.
+      const leaf = document.uri.path.split("/").at(-1)?.toLowerCase();
+      const raw = client.client;
+      if (document.isDirty || vscode.workspace.textDocuments.some(open =>
+        open !== document && open.isDirty && !open.isClosed
+        && open.uri.path.split("/").at(-1)?.toLowerCase() === leaf
+        && (!raw || client.currentIncarnation(raw, open.uri.toString()) === client.currentIncarnation(raw, document.uri.toString()))
+      )) inputRevision++;
       return next(document);
     },
     didChange: (event, next) => {
@@ -171,6 +181,9 @@ function providerMiddleware(
     // Bind to the actual live instance before capturing its version; never inherit a retired result id.
     const find = () => vscode.workspace.textDocuments.find(open => !open.isClosed && open.uri.toString() === key);
     const visible = find();
+    // SDK cancellation can retry by URI without re-running the document selector.
+    // A switch to Plain Text relinquishes diagnostics, even if the model stayed visible.
+    if (visible && !hasSynchronizedLanguage(visible)) return undefined;
     const active = visible ?? (requested?.isClosed ? undefined : requested);
     const version = active?.version;
     const previous = active !== requested ? undefined
@@ -178,11 +191,23 @@ function providerMiddleware(
     const raw = client.client;
     const incarnation = raw && client.currentIncarnation(raw, key);
     const revision = inputRevision();
-    const report = await next(active ?? uri, previous, token);
+    let report;
+    try {
+      report = await next(active ?? uri, previous, token);
+    } catch (error) {
+      // didClose already marked this pull outdated. Re-throwing SDK cancellation here
+      // would override that state, retry the same URI in Plain Text and mark the version
+      // as pulled, suppressing the next genuine HTML didOpen at the same version.
+      const current = find();
+      if (current && !hasSynchronizedLanguage(current) && error instanceof vscode.CancellationError) return undefined;
+      throw error;
+    }
+    const now = find();
+    if (now && !hasSynchronizedLanguage(now)) return undefined;
     // Pull-on-change is deliberately disabled. Before the settled refresh arrives the SDK's
     // token may still be live while the converted report already describes obsolete text.
     // Cancellation reschedules a pull; an empty/unchanged substitute would silently lose work.
-    if (token.isCancellationRequested || active?.isClosed || active?.version !== version || find() !== visible
+    if (token.isCancellationRequested || active?.isClosed || active?.version !== version || now !== visible
       || revision !== inputRevision() || raw !== client.client
       || (raw && incarnation != null && client.currentIncarnation(raw, key) !== incarnation)) {
       throw new vscode.CancellationError();

@@ -31,6 +31,7 @@ import type {
 } from "@aurelia-ls/language-server/protocol";
 import type { AureliaWorkspaceIdentity } from "./types.js";
 import { createMiddleware } from "./client-middleware.js";
+import { SCRIPT_LANGUAGE_IDS, TEMPLATE_LANGUAGE_IDS, workspaceDocumentSelector } from "./client-languages.js";
 import { NativeTypeScriptProblemOwnership } from "./native-typescript-problem-ownership.js";
 import { type ClientLogger } from "./log.js";
 import type { SupportReportService } from "./support-report.js";
@@ -212,25 +213,6 @@ interface PendingTopologyChange {
 type LifecycleAwaitResult<T> =
   | { readonly status: "completed"; readonly value: T }
   | { readonly status: "invalidated" };
-
-const SCRIPT_LANGUAGE_IDS = new Set([
-  "typescript",
-  "typescriptreact",
-  "javascript",
-  "javascriptreact",
-]);
-
-const TEMPLATE_LANGUAGE_IDS = new Set(["html", "aurelia-html"]);
-
-const ANALYZED_DOCUMENT_LANGUAGE_IDS = [
-  "html",
-  "aurelia-html",
-  "typescript",
-  "typescriptreact",
-  "javascript",
-  "javascriptreact",
-  "css",
-] as const;
 
 // vscode-languageclient defaults to two seconds, which is shorter than one cold
 // semantic-runtime compilation. Session reconciliation does not wait on this
@@ -1938,32 +1920,6 @@ export class AureliaLanguageClient {
     }
     return [...byIdentity.values()].sort((left, right) => left.toString().localeCompare(right.toString()));
   }
-}
-
-function workspaceDocumentSelector(
-  folder: WorkspaceFolder,
-): LanguageClientOptions["documentSelector"] {
-  // LanguageClientOptions uses protocol document selectors, not VS Code's
-  // structurally similar RelativePattern. The client converts this URI-backed
-  // protocol shape into a real vscode.RelativePattern before registration.
-  const workspacePattern = { baseUri: folder.uri.toString(), pattern: "**/*" };
-  const projectConfigurationPattern = {
-    baseUri: folder.uri.toString(),
-    pattern: "**/aurelia.project.json",
-  };
-  return [...ANALYZED_DOCUMENT_LANGUAGE_IDS.map((language) => ({
-    scheme: folder.uri.scheme,
-    language,
-    pattern: workspacePattern,
-  })), {
-    scheme: folder.uri.scheme,
-    language: "jsonc",
-    pattern: projectConfigurationPattern,
-  }, {
-    scheme: folder.uri.scheme,
-    language: "json",
-    pattern: projectConfigurationPattern,
-  }];
 }
 
 async function readWorkspaceStatus(

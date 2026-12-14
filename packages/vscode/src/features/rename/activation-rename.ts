@@ -66,7 +66,7 @@ export function registerActivationRename(vscode: VscodeApi) {
         // or a failed lookup would make the built-in provider eligible again.
         if (location && !disposed && !token.isCancellationRequested && !document.isClosed) {
           let locations = prepared.get(document);
-          if (!locations) prepared.set(document, locations = new Map());
+          if (!locations) prepared.set(document, locations = new Map<string, Selection>());
           locations.set(renamePositionKey(position), { provider, language: document.languageId });
           close ??= vscode.workspace.onDidCloseTextDocument(closed => {
             // A language-mode switch also emits close/open on the same live document.

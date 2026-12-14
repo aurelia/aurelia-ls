@@ -53,7 +53,7 @@ export function nativeRenameBoundary(vscode: VscodeApi) {
       const key = renamePositionKey(position);
       const remember = (claim: Claim) => {
         let locations = claims.get(document);
-        if (!locations) claims.set(document, locations = new Map());
+        if (!locations) claims.set(document, locations = new Map<string, Claim>());
         locations.set(key, claim);
       };
       try {
@@ -61,7 +61,11 @@ export function nativeRenameBoundary(vscode: VscodeApi) {
         if (token?.isCancellationRequested) return undefined;
         if (document.isClosed || document.version !== version) throw new Error(changed);
         if (location == null) {
-          claims.get(document)?.delete(key);
+          // A second consumer can probe the same position while F2 still owns its
+          // widget. "No provider" during retirement is not a new semantic decision
+          // about the old input. Keep its one-shot veto until submit or re-prepare.
+          const previous = claims.get(document)?.get(key);
+          if (previous && (previous.version !== version || previous.current())) claims.get(document)?.delete(key);
           return undefined;
         }
         if (!current()) throw new Error(changed);

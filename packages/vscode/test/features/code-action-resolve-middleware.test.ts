@@ -413,6 +413,47 @@ describe("Extension Host tail observation middleware", () => {
     },
   );
 
+  test.each(["late response", "SDK cancellation"])("does not resurrect Problems after a language switch: %s", async outcome => {
+    const { middleware, vscode } = createHarness();
+    const active = vscode.workspace.textDocuments[0]!;
+    const provide = middleware.provideDiagnostics!;
+    const token = { isCancellationRequested: false };
+    const stale = { kind: "full", resultId: "old", items: [{ message: "withdrawn" }] };
+    const pending = provide(active as never, "older", token as never, (async () => {
+      active.languageId = "plaintext";
+      await middleware.didClose!(active as never, vi.fn());
+      if (outcome === "SDK cancellation") throw new vscode.CancellationError();
+      return stale;
+    }) as never);
+    await expect(pending).resolves.toBeUndefined();
+    const next = vi.fn(async () => stale);
+    await expect(provide(active as never, "older", token as never, next as never)).resolves.toBeUndefined();
+    expect(next).not.toHaveBeenCalled();
+    active.languageId = "typescript";
+    await middleware.didOpen!(active as never, vi.fn());
+    const current = { ...stale, items: [], resultId: "current" };
+    await expect(provide(active as never, undefined, token as never, (async () => current) as never)).resolves.toBe(current);
+  });
+
+  test.each(["index.d.ts", "unrelated.d.ts"])(
+    "guards a pending empty repair when a clean presentation opens beside a dirty dependency: %s", async name => {
+      const { middleware, vscode } = createHarness();
+      const active = vscode.workspace.textDocuments[0]!;
+      const locator = { ...active, uri: new StubUri("file:///work/node_modules/state/index.d.ts"), isDirty: true };
+      vscode.workspace.textDocuments.push(locator);
+      const empty = { kind: "full", resultId: "repair", items: [] };
+      const conversion = middleware.provideDiagnostics!(active as never, "older", { isCancellationRequested: false } as never,
+        (async () => {
+          await middleware.didOpen!({
+            ...active, uri: new StubUri(`file:///work/shared/${name}`), isDirty: false,
+          } as never, vi.fn());
+          return empty;
+        }) as never);
+      if (name === "index.d.ts") await expect(conversion).rejects.toMatchObject({ name: "Canceled" });
+      else await expect(conversion).resolves.toBe(empty);
+    },
+  );
+
   test("does not invalidate a live pull for a sibling client, metadata-only change or clean file opening", async () => {
     const { middleware, vscode } = createHarness();
     const sibling = createHarness().middleware;

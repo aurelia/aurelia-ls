@@ -6,8 +6,9 @@ import type { RenameFromTsResponse } from "../../types.js";
 import { assertWorkspaceEditTransactionCurrent } from "../../workspace-edit-versions.js";
 import { assertRenamePlan, nativeRenameBoundary } from "./native-rename.js";
 import { AureliaSemanticSessionState, type AureliaLanguageClientSession } from "../../client-core.js";
+import { SCRIPT_LANGUAGE_IDS, TEMPLATE_LANGUAGE_IDS } from "../../client-languages.js";
 
-export const renameLanguages = ["typescript", "typescriptreact", "javascript", "javascriptreact", "html", "aurelia-html"];
+export const renameLanguages = [...SCRIPT_LANGUAGE_IDS, ...TEMPLATE_LANGUAGE_IDS];
 
 /**
  * VS Code snapshots provider handles before showing the rename input. A LanguageClient-owned
@@ -49,7 +50,7 @@ export function createRenameProvider(ctx: ClientContext): RenameProvider {
       };
       return boundary.prepare(document, position, token, current, async () => {
         if (token?.isCancellationRequested || !ownerFor(document)) return undefined;
-        const prepared = isScriptDocument(document)
+        const prepared = SCRIPT_LANGUAGE_IDS.has(document.languageId)
           ? await prepareScript(ctx, document, position, token)
           : await lsp.prepareTemplateRename(document.uri.toString(), position, token);
         if (!current()) throw new Error("The Aurelia workspace session changed; retry the rename.");
@@ -70,7 +71,7 @@ export function createRenameProvider(ctx: ClientContext): RenameProvider {
         const incarnation = session.incarnation;
         const uri = document.uri.toString();
         const version = document.version;
-        const script = isScriptDocument(document);
+        const script = SCRIPT_LANGUAGE_IDS.has(document.languageId);
         // VS Code can restart at the first provider if a later HTML provider doesn't offer
         // preparation. A plain tag returned null from prepare; a direct rename request would
         // instead receive RequestFailed and incorrectly consume the built-in HTML operation.
@@ -149,13 +150,6 @@ function assertSessionCurrent(
   ) {
     throw new Error("Aurelia cross-domain rename was blocked because the workspace session changed; retry the rename.");
   }
-}
-
-function isScriptDocument(document: TextDocument): boolean {
-  return document.languageId === "typescript"
-    || document.languageId === "typescriptreact"
-    || document.languageId === "javascript"
-    || document.languageId === "javascriptreact";
 }
 
 function renameFailureMessage(response: Extract<RenameFromTsResponse, { status: "blocked" | "refused" }>): string {

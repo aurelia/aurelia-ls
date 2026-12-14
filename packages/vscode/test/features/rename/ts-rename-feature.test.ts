@@ -393,6 +393,22 @@ describe("RenameFeature", () => {
     expect(h.warnings.at(-1)).toContain("changed");
   });
 
+  test("an unowned probe during retirement cannot release an F2 widget at the same coordinate", async () => {
+    const h = createContext();
+    await activateFeature(h.ctx);
+    const document = createDocument("html", "file:///app.html", 7, templateText);
+    const position = new StubPosition(0, 4);
+    const provider = h.providers[0]!;
+    expect(await provider.prepareRename(document, position)).toBeDefined();
+    Object.assign(h.ctx.languageClient, { sessionForUri: () => undefined, semanticSessionStateForUri: () => "unowned" });
+    expect(await provider.prepareRename(document, position)).toBeUndefined();
+    expect(await provider.provideRenameEdits(document, position, "heading")).toEqual(new StubWorkspaceEdit());
+    expect(h.warnings.at(-1)).toContain("changed");
+    // A genuinely new invocation after submission can fall through normally.
+    expect(await provider.prepareRename(document, position)).toBeUndefined();
+    expect(await provider.provideRenameEdits(document, position, "heading")).toBeUndefined();
+  });
+
   test("a native HTML tag remains unclaimed before and after a previous refusal", async () => {
     const h = createContext();
     await activateFeature(h.ctx);

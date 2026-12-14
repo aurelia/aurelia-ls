@@ -40,6 +40,19 @@ still tolerate at runtime. Information is reserved for exact, actionable
 incomplete-analysis loci. Broad ownership/admission uncertainty and operational
 failures stay out of standalone Problems.
 
+Problems refresh when a series of edits settles. An existing squiggle can remain
+briefly while you type. If the template or a synchronized dependency changes
+during a pull, Aurelia discards the obsolete response and requests current results
+instead of publishing the old message or a temporary empty report.
+
+For a directory-linked package **inside the same workspace**, a single open
+declaration can supply unsaved text to the importing template. Go to Definition
+can follow that live editor rather than opening a second copy from disk. This
+doesn't grant permission to edit through an alias. Avoid editing both spellings:
+if they disagree, the editor at the requested path wins, and Aurelia won't pick
+between competing aliases for a third path. If you repoint a link, preserve any
+unsaved work separately and reopen the locator to work against the new target.
+
 VS Code's native TypeScript/JavaScript provider owns ordinary Program
 diagnostics. For invalid Aurelia decorators, the extension checks the native
 Problems currently visible in the same document for the related checker code and
@@ -220,6 +233,9 @@ For example, given `@bindable({ attribute: 'display-label' }) labelText`:
 Use **F2** for an immediate rename. A refused Aurelia rename shows a warning and
 returns no edits rather than falling through to a script-only or tag-only change.
 Ordinary TypeScript symbols without Aurelia references still use the built-in provider.
+If the Aurelia Worker restarts or you change the workspace's activation mode while
+the F2 input is open, an already claimed rename can no longer be submitted.
+Wait for the project to reopen, then invoke F2 again.
 Outside an active Aurelia workspace, or when the Aurelia Worker is unavailable,
 an unclaimed native rename cannot promise template propagation. Restore Aurelia
 support before renaming a symbol used across files.
