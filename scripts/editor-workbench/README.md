@@ -39,7 +39,7 @@ journey stops the run. The temporary area includes package links.
 | `retire` | Disable and reactivate the extension's analysis in the disposable folder while HTML F2 is open. The old request must not fall through to a local tag edit, and the next valid F2 must change both tags and the declaration. |
 | `focus` | Type in a sibling editor, close an inactive rename diff and keep typing. The previous picker must not return or consume any of the new text. |
 | `review` | Change a closed route declaration after the picker opens. Recheck instead of presenting the obsolete explanation, and verify the new destination. |
-| `review-search` | Search across 60 identically spelled sites for the last location, navigate to the correct line and resume there. |
+| `review-search` | Check that 60 identical links share URL entry checks but remain 60 separate sites. Search for the last location, navigate to the correct line and resume there. |
 | `review-choice` | Compare the historical read-only router pin, then switch to an independently owned sibling app with the same file names and a different route table. |
 | `review-guide` | Open the bundled guide, close its tab, return to the project and cancel without writing. |
 | `review-history` | Mark and reopen a manual check. Apply a change that takes the site out of Changed. Its old link and old written address must still be visible as historical reminders, without carrying forward a checkmark. Undo and verify the file. |

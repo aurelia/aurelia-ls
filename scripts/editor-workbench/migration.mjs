@@ -218,7 +218,7 @@ async function checkRouteReview({ page, read, write, snap }) {
   const original = read(app);
   const updated = original.replace("id: 'reports'", "id: 'records'");
   assert.notEqual(updated, original);
-  const { launch, row, picker, choice } = reviewUI(page);
+  const { launch, row, choice } = reviewUI(page);
   const bare = row('load="reports"').first();
   await launch();
   await bare.waitFor();
@@ -254,10 +254,18 @@ function manyLinks(context) {
 }
 
 async function lastLink({ page, read, snap }) {
-  const { launch, picker, input, choice, row } = reviewUI(page);
+  const { launch, picker, input, choice, row, action } = reviewUI(page);
   const original = current(read);
   await launch();
   assert.match(await picker.innerText(), /60 of 60 sites changed/u);
+  // The sites are independent, but opening the very same URL in a new tab
+  // does not require checking off sixty copies of the same entry test.
+  await action("Manual Checks");
+  await row("/reports", "60 sites · entry only").first().waitFor();
+  await row("/archive", "60 sites · entry only").first().waitFor();
+  await snap("shared-entry");
+  await page.keyboard.press("Escape");
+  await row("app.html:2:4").first().waitFor();
   // The text is identical in every row. Only the location distinguishes this
   // occurrence, which wasn't even on the first two old placement pages.
   await input.fill("app.html:61:4");
@@ -271,6 +279,7 @@ async function lastLink({ page, read, snap }) {
   await snap("source");
   await launch();
   await row("app.html:61:4").first().waitFor();
+  assert.match(await picker.innerText(), /Last reviewed/u);
   await snap("returned");
   await page.keyboard.press("Escape");
   assert.deepEqual(current(read), original);
