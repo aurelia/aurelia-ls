@@ -1,5 +1,6 @@
 import ts from 'typescript';
 import { compareRouterLink } from './router-comparison.js';
+import type { SemanticRuntimeProjectInputRead } from '../kernel/project-input.js';
 import type { SemanticRouterMigrationTarget } from '../framework/versions.js';
 
 import {
@@ -276,7 +277,10 @@ import { exactTemplateSourceTextForSourceSpan } from '../resources/template-sour
 
 type TemplateCompilationLane = SemanticTemplateCompilationRow['compilationLane'];
 
-const templateOverlayDiagnosticsByEmission = new WeakMap<AureliaAppWorldProjectEmission, TemplateOverlayDiagnosticCache>();
+const templateOverlayDiagnosticsByEmission = new WeakMap<AureliaAppWorldProjectEmission, {
+  result: TemplateOverlayDiagnosticCache;
+  reads: readonly SemanticRuntimeProjectInputRead[];
+}>();
 
 interface TemplateDiagnosticExpectedValueType {
   readonly display: string;
@@ -1798,10 +1802,25 @@ function templateOverlayDiagnosticCache(
   store: KernelStore,
   emission: AureliaAppWorldProjectEmission,
 ): TemplateOverlayDiagnosticCache {
+  const generation = emission.project.inputGeneration;
   const cached = templateOverlayDiagnosticsByEmission.get(emission);
   if (cached != null) {
-    return cached;
+    // The overlay checker can resolve additional imports and negative probes
+    // not in the base Program. A hit must prove them just like the first read.
+    generation.requireCurrent();
+    for (const read of cached.reads) generation.observeScopedRead(read);
+    return cached.result;
   }
+  const scope = generation.createReadScope('template-overlay-diagnostics');
+  const result = generation.withReadScope(scope, () => buildTemplateOverlayDiagnostics(store, emission));
+  templateOverlayDiagnosticsByEmission.set(emission, { result, reads: scope.readRegisteredInputs() });
+  return result;
+}
+
+function buildTemplateOverlayDiagnostics(
+  store: KernelStore,
+  emission: AureliaAppWorldProjectEmission,
+): TemplateOverlayDiagnosticCache {
   const builder = new TemplateTypeSystemOverlayBuilder(store, emission.project, emission.typeSystem);
   const overlaySelections: TemplateOverlayDiagnosticSelection[] = templateResourceSelections(store, emission)
     .map((selection): TemplateOverlayDiagnosticSelection => ({
@@ -1810,14 +1829,12 @@ function templateOverlayDiagnosticCache(
     }))
     .filter((selection) => selection.emission.overlaySource != null);
   if (overlaySelections.length === 0) {
-    const empty = {
+    return {
       allDiagnostics: [],
       diagnostics: [],
       selectionsByOriginKey: new Map(),
       typeSystem: null,
     };
-    templateOverlayDiagnosticsByEmission.set(emission, empty);
-    return empty;
   }
   const overlaySources = overlaySelections.flatMap((selection) =>
     selection.emission.overlaySource == null ? [] : [selection.emission.overlaySource]
@@ -1835,7 +1852,7 @@ function templateOverlayDiagnosticCache(
     }
   }
   const allDiagnostics = readTypeSystemOverlayDiagnostics(overlayTypeSystem);
-  const result = {
+  return {
     allDiagnostics,
     diagnostics: allDiagnostics
       .filter((diagnostic) =>
@@ -1845,8 +1862,6 @@ function templateOverlayDiagnosticCache(
     selectionsByOriginKey,
     typeSystem: overlayTypeSystem,
   };
-  templateOverlayDiagnosticsByEmission.set(emission, result);
-  return result;
 }
 
 function templateOverlayOriginKey(

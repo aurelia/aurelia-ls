@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
@@ -60,6 +60,7 @@ function workspace() {
       @customElement({name:'product-card', template})
       export class Card {
         @bindable({ attribute: 'display-label' }) labelText = '${projectKey}';
+        produce(amount: number) { return amount; }
         state!: State;
         get summary() { return this.state.title; }
       }
@@ -100,6 +101,56 @@ function workspace() {
     authority, host, buffer, file, write, statePath, state, link, unlinkNorth, cursor, select, rename,
   };
 }
+
+test('nested projects project the same authored expression and call as a standalone app, including warm proof and undo', async () => {
+  const w = workspace();
+  const html = '<!-- 🧭 -->\r\n<strong>${produce(labelText)}</strong>';
+  const app = w.file('north', 'app.ts'), card = w.file('north', 'card.html');
+  const original = readFileSync(app, 'utf8');
+  w.write(card, html);
+  w.write(w.file('south', 'card.html'), html.replace('labelText', '42'));
+  const alone = await createSemanticRuntime({ workspaceRoot: w.file('north') });
+  const runtime = await createSemanticRuntime(w.options);
+  const diagnostics = (owner: typeof runtime, filePath: string) => owner.answerAppQuery({
+    ...request, kind: 'app-diagnostics', sourceFilePath: filePath, sourceFile: { filePath },
+  });
+  try {
+    const standalone = await diagnostics(alone, card);
+    const first = await diagnostics(runtime, card);
+    const start = html.indexOf('labelText');
+    const diagnostic = {
+      diagnosticKind: 'template-expression-typescript-diagnostic', summary: expect.stringContaining('TS2345'),
+      source: { start, end: start + 'labelText'.length },
+    };
+    expect(standalone.value).toMatchObject({ rows: [diagnostic] });
+    expect(first.value).toMatchObject({ rows: [{ ...diagnostic, source: { ...diagnostic.source, path: 'north/card.html' } }] });
+    const warm = await diagnostics(runtime, card);
+    expect(warm.value).toEqual(first.value);
+    expect(warm.analysisBasis).toEqual(first.analysisBasis);
+    const call = (filePath = card) => runtime.answerAppQuery({
+      ...request, kind: 'template-cursor-info', cursor: { filePath, line: 1, character: 12 },
+    });
+    // A type-error call must not claim an exact overload. The same spelling
+    // in the neighboring valid application must point to its own declaration.
+    expect((await call()).value).toMatchObject({
+      selectedCall: { status: 'open', signatureName: 'produce', signatureTail: null },
+    });
+    const neighbor = await diagnostics(runtime, w.file('south', 'card.html'));
+    expect(neighbor.value).toMatchObject({ rows: [] });
+    expect((await call(w.file('south', 'card.html'))).value).toMatchObject({
+      selectedCall: { status: 'exact', signatureTail: expect.stringContaining('number'), declarationSource: { path: 'south/app.ts' } },
+    });
+    w.buffer(app, original.replace('amount: number', 'amount: string'));
+    expect(receipt(warm)!.isCurrent()).toBe(false);
+    expect(receipt(neighbor)!.isCurrent()).toBe(true);
+    expect((await diagnostics(runtime, card)).value).toMatchObject({ rows: [] });
+    expect((await call()).value).toMatchObject({
+      selectedCall: { status: 'exact', signatureTail: expect.stringContaining('string'), declarationSource: { path: 'north/app.ts' } },
+    });
+    w.buffer(app);
+    expect((await diagnostics(runtime, card)).value).toEqual(first.value);
+  } finally { runtime.retireWorkspaceIncarnation(); alone.retireWorkspaceIncarnation(); }
+}, 90_000);
 
 test('typing, saving, closing and reopening a view neither polls nor rebuilds a matching independent app', async () => {
   const w = workspace();

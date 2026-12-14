@@ -13,6 +13,8 @@ import {
 } from '../kernel/handles.js';
 import type { KernelStore } from '../kernel/store.js';
 import type { ProjectBootFrame } from '../boot/frames.js';
+import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
+import { sourceFileAddressForAddress } from '../kernel/source-address.js';
 import type { ProductDetailReadView } from '../kernel/product-details.js';
 import {
   BindingContextKind,
@@ -365,7 +367,7 @@ export class TemplateTypeSystemOverlayBuilder {
     readonly typeSystem: TypeSystemProject,
   ) {
     this.expressions = new TemplateTypeSystemOverlayExpressionProjector(
-      project.rootDir,
+      project.workspaceRootDir,
       project.inputGeneration.host,
     );
   }
@@ -1003,7 +1005,7 @@ export class TemplateTypeSystemOverlayBuilder {
     target: ResourceTargetReference,
     overlayFileName: string,
   ): OverlayTypeExpression | null {
-    const fromIdentity = resourceTargetTypeExpressionFromIdentity(this.store, target, overlayFileName, this.project.rootDir);
+    const fromIdentity = resourceTargetTypeExpressionFromIdentity(this.store, target, overlayFileName, this.project);
     if (fromIdentity != null) {
       return fromIdentity;
     }
@@ -2203,7 +2205,8 @@ export class TemplateTypeSystemOverlayBuilder {
     if (!(identity instanceof TypeScriptDeclarationIdentity) || identity.moduleKey == null || identity.localName == null) {
       return null;
     }
-    const targetFileName = path.resolve(this.project.rootDir, identity.moduleKey);
+    const targetFileName = declarationFileName(this.store, this.project, identity);
+    if (targetFileName == null) return null;
     return {
       typeName: identity.exportedName ?? identity.localName,
       sourceFile: targetFileName,
@@ -2482,24 +2485,37 @@ function overlayValueConverterResource(
     : undefined;
 }
 
+/** A checker declaration's stored address (and the parser's authored spans)
+ * uses the workspace domain. A module key alone can also be evaluator-relative. */
+function declarationFileName(
+  store: KernelStore,
+  project: ProjectBootFrame,
+  identity: TypeScriptDeclarationIdentity,
+): string | null {
+  const file = sourceFileAddressForAddress(store, identity.declarationAddressHandle);
+  if (file != null) return sourceFileAddressHostPath(project.workspaceRootDir, file);
+  return identity.moduleKey == null ? null : path.resolve(project.rootDir, identity.moduleKey);
+}
+
 function resourceTargetTypeExpressionFromIdentity(
   store: KernelStore,
   target: ResourceTargetReference,
   overlayFileName: string,
-  rootDir: string,
+  project: ProjectBootFrame,
 ): OverlayTypeExpression | null {
   const identity = target.identityHandle == null ? null : store.readIdentity(target.identityHandle);
   if (!(identity instanceof TypeScriptDeclarationIdentity) || identity.moduleKey == null) {
     return null;
   }
   const typeName = identity.exportedName ?? identity.localName;
-  if (typeName == null || !isIdentifierName(typeName)) {
+  const fileName = declarationFileName(store, project, identity);
+  if (fileName == null || typeName == null || !isIdentifierName(typeName)) {
     return null;
   }
   return {
     typeExpression: typeImportExpression(
       overlayFileName,
-      path.resolve(rootDir, identity.moduleKey),
+      fileName,
       typeName,
     ),
   };
