@@ -58,9 +58,21 @@ test('diagnostic scope follows a newly installed, dirty or relinked workspace Ty
     expect(receipt(distinct)!.isCurrent()).toBe(false);
     const shared = await ask();
     expect(info(shared).versionRelation).toBe('same-package');
+    // The disk package may be replaced in place while the analyzer is running.
+    // Use only an overlay here: this junction points to the real compiler.
+    overlay.write(file, manifest('5.8.2'));
+    expect(receipt(shared)!.isCurrent()).toBe(false);
+    const replaced = await ask();
+    expect(info(replaced)).toMatchObject({
+      analyzer: { version: ts.version }, workspace: { version: '5.8.2' }, versionRelation: 'different-version',
+    });
+    overlay.write(file, manifest(ts.version));
+    expect(receipt(replaced)!.isCurrent()).toBe(false);
+    const restored = await ask();
+    expect(info(restored)).toEqual(info(shared));
     unlinkSync(folder);
     link(other);
-    expect(receipt(shared)!.isCurrent()).toBe(false);
+    expect(receipt(restored)!.isCurrent()).toBe(false);
     expect(info(await ask())).toEqual(info(distinct));
   } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
 }, 90_000);

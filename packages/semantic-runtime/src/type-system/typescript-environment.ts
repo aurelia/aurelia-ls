@@ -7,7 +7,7 @@ const requireFromThisModule = createRequire(import.meta.url);
 
 /** Relationship between the TypeScript module used by semantic-runtime and the app workspace's visible TypeScript package. */
 export enum TypeSystemTypeScriptVersionRelation {
-  /** The analyzer and workspace resolve to the same TypeScript package.json path. */
+  /** The workspace manifest matches both the loaded compiler version and the package location. */
   SamePackage = 'same-package',
   /** The analyzer and workspace resolve different TypeScript packages with the same version. */
   SameVersionDifferentPackage = 'same-version-different-package',
@@ -54,23 +54,19 @@ function typeScriptVersionRelation(
   if (workspace == null) {
     return TypeSystemTypeScriptVersionRelation.WorkspaceNotFound;
   }
-  if (
-    analyzer.packageJsonPath != null
+  const sameLocation = analyzer.packageJsonPath != null
     && workspace.packageJsonPath != null
-    && normalizeComparablePackagePath(analyzer.packageJsonPath) === normalizeComparablePackagePath(host.realpath(workspace.packageJsonPath))
-  ) {
-    return TypeSystemTypeScriptVersionRelation.SamePackage;
-  }
-  return workspace.version === analyzer.version
-    ? TypeSystemTypeScriptVersionRelation.SameVersionDifferentPackage
-    : TypeSystemTypeScriptVersionRelation.DifferentVersion;
+    && normalizeComparablePackagePath(analyzer.packageJsonPath) === normalizeComparablePackagePath(host.realpath(workspace.packageJsonPath));
+  // Reinstalling at the same path does not replace the module already in memory.
+  if (workspace.version !== analyzer.version) return TypeSystemTypeScriptVersionRelation.DifferentVersion;
+  return sameLocation
+    ? TypeSystemTypeScriptVersionRelation.SamePackage
+    : TypeSystemTypeScriptVersionRelation.SameVersionDifferentPackage;
 }
 
 function normalizeComparablePackagePath(packageJsonPath: string): string {
   const normalized = path.resolve(packageJsonPath);
-  return process.platform === 'win32'
-    ? normalized.toLowerCase()
-    : normalized;
+  return ts.sys.useCaseSensitiveFileNames ? normalized : normalized.toLowerCase();
 }
 
 function resolveAnalyzerTypeScriptPackageJsonPath(): string | null {

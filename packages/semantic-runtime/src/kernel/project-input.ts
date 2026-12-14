@@ -1376,7 +1376,9 @@ function resolveProjectInputPath(fileName: string): string {
 }
 
 function projectInputPathKey(fileName: string): string {
-  return process.platform === 'win32' ? fileName.toLowerCase() : fileName;
+  // Exact push events must address the same input as the checker and editor,
+  // including on case-insensitive hosts other than Windows.
+  return ts.sys.useCaseSensitiveFileNames ? fileName : fileName.toLowerCase();
 }
 
 function freezeProjectInputReadValue(value: ProjectInputReadValue): ProjectInputReadValue {

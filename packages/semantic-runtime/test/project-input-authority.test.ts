@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 
 import { describe, expect, test, vi } from 'vitest';
 
@@ -739,6 +740,23 @@ describe('SemanticRuntimeProjectInputAuthority', () => {
     const generation = authority.capture({ projectKey: 'app', rootDir });
 
     expect(() => generation.host.readFile(sourceFile)).toThrow(/non-empty snapshotIdentity/);
+  });
+
+  test('same-name case variants follow the checker host for the owner and an external consumer', () => {
+    const owner = { projectKey: 'owner', rootDir: path.resolve('workspace/North') };
+    const other = { projectKey: 'other', rootDir: path.resolve('workspace/South') };
+    const file = path.join(owner.rootDir, 'card.ts');
+    const host = new MutableProjectInputHost();
+    host.write(file, 'export class Card {}');
+    const authority = new SemanticRuntimeProjectInputAuthority(host, pushObservedFileContentPolicy(file));
+    const north = authority.capture(owner);
+    const south = authority.capture(other);
+    expect(south.host.readFile(file)).toContain('class Card');
+    authority.advance([new SemanticRuntimeProjectInputChange(
+      SemanticRuntimeProjectInputChangeKind.FileValue, path.resolve('workspace/north/card.ts'),
+    )]);
+    expect(north.isCurrent()).toBe(ts.sys.useCaseSensitiveFileNames);
+    expect(south.isCurrent()).toBe(ts.sys.useCaseSensitiveFileNames);
   });
 
   test('rebases unaffected consumer reads without polling after an exact file event', () => {
