@@ -185,7 +185,7 @@ export async function handleDefinition(
   if (!doc) return null;
   if (!isTemplateDocument(doc)) return null;
 
-  const lookupDocument: LookupReadableDocumentFn = (uri) => operation.documents.lookupReadableDocument(uri);
+  const lookupDocument: LookupReadableDocumentFn = (uri) => operation.documents.lookupReadableDocument(uri, "definition");
   const response = await operation.templateCursorInfo(
     doc.uri,
     params.position,

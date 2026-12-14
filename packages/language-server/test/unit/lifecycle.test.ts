@@ -1,3 +1,5 @@
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -145,6 +147,7 @@ function createLifecycleHarness() {
     openWorkspaceDocument: (uri: string) => documentUris.workspaceHostPath(uri) == null
       ? null
       : openDocuments.get(documentUris.key(uri)) ?? null,
+    synchronizedInputs: (_document: TextDocument, fileName: string) => ({ paths: [fileName], competingAlias: false }),
     readWorkspaceHostFile: vi.fn((filePath: string) => hostFiles.get(path.resolve(filePath))),
     openDocument: (uri: string) => documentUris.ownsDocument(uri)
       ? openDocuments.get(documentUris.key(uri)) ?? null
@@ -238,7 +241,17 @@ describe("initialization", () => {
       resolveProvider: true,
     });
     expect(result.capabilities.inlayHintProvider).toBe(true);
+    expect(result.capabilities.renameProvider).toEqual({ prepareProvider: true });
     expect(result.capabilities.semanticTokensProvider).toEqual(expect.objectContaining({ full: true }));
+  });
+
+  test("only omits SDK rename registration for a host explicitly owning F2", () => {
+    const initialize = (clientRegistersRename: unknown) => handleInitialize(createLifecycleHarness().ctx as never, {
+      rootUri: workspaceUri, initializationOptions: { clientRegistersRename }, capabilities: {},
+    } as never).capabilities;
+    expect(initialize(true)).not.toHaveProperty("renameProvider");
+    expect(initialize(false).renameProvider).toEqual({ prepareProvider: true });
+    expect(() => initialize("true")).toThrowError(expect.objectContaining({ code: ErrorCodes.InvalidParams }));
   });
 
   test("rejects initialization without a filesystem-backed workspace root", () => {
@@ -685,6 +698,85 @@ describe("document source authority", () => {
     }
   });
 
+  test.each(["discovery-first", "edit-first"] as const)(
+    "keeps unscoped source movement broad for one coalesced wave (%s)",
+    async order => {
+      vi.useFakeTimers();
+      try {
+        const harness = createLifecycleHarness();
+        harness.clientSupport.diagnosticRefresh = true;
+        const discover = () => scheduleAnalysisRefreshForRequestCurrentness(harness.ctx as never, managedStaleError());
+        const view = document();
+        if (order === "discovery-first") discover();
+        harness.synchronize(view);
+        if (order === "edit-first") discover();
+        await vi.advanceTimersByTimeAsync(300);
+        await settleAsyncWork();
+
+        expect(harness.connection.sendNotification).toHaveBeenCalledOnce();
+        expect(harness.connection.sendNotification).toHaveBeenCalledWith(
+          "aurelia/analysisChanged",
+          expect.objectContaining({ changeKind: "source-text", changedSourceUris: [] }),
+        );
+        expect(harness.connection.languages.diagnostics.refresh).toHaveBeenCalledOnce();
+
+        // A subsequent ordinary edit can once again publish its exact, deduplicated scope.
+        harness.synchronize(document(view.uri, 2, "<p>second</p>"));
+        harness.synchronize(document(view.uri, 3, "<p>third</p>"));
+        await vi.advanceTimersByTimeAsync(300);
+        await settleAsyncWork();
+        expect(harness.connection.sendNotification).toHaveBeenCalledTimes(2);
+        expect(harness.connection.sendNotification).toHaveBeenLastCalledWith(
+          "aurelia/analysisChanged",
+          expect.objectContaining({ changeKind: "source-text", changedSourceUris: [view.uri] }),
+        );
+      } finally {
+        vi.clearAllTimers();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  test.each(["initial", "retry", "pending"] as const)(
+    "conserves unknown source breadth across a stale retry when discovered in the %s wave",
+    async phase => {
+      vi.useFakeTimers();
+      try {
+        const harness = createLifecycleHarness();
+        harness.clientSupport.diagnosticRefresh = true;
+        const gate = deferred<void>();
+        harness.semanticRuntime.runRequest.mockImplementationOnce(async () => {
+          await gate.promise;
+          throw phase === "retry" ? lspStaleError(managedStaleError()) : new SemanticRuntimeLspRequestAbortedError("stale");
+        });
+        const discover = () => scheduleAnalysisRefreshForRequestCurrentness(harness.ctx as never, managedStaleError());
+        if (phase === "initial") discover();
+        else harness.synchronize(document());
+        await vi.advanceTimersByTimeAsync(300);
+
+        // A second source event has scheduled a wave before the first one's egress fails.
+        harness.synchronize(document(workspaceFileUri("src/other.html")));
+        if (phase === "pending") discover();
+        gate.resolve(undefined);
+        await settleAsyncWork();
+        await vi.advanceTimersByTimeAsync(600);
+        await settleAsyncWork();
+
+        expect(harness.semanticRuntime.runRequest).toHaveBeenCalledTimes(2);
+        expect(harness.connection.sendNotification).toHaveBeenCalledOnce();
+        expect(harness.connection.sendNotification).toHaveBeenCalledWith(
+          "aurelia/analysisChanged",
+          expect.objectContaining({ changeKind: "source-text", changedSourceUris: [] }),
+        );
+        expect(harness.connection.languages.diagnostics.refresh).toHaveBeenCalledOnce();
+        expect(readLifecycleSupportSnapshot(harness.ctx as never).counters.analysisWaveStaleRetries).toBe(1);
+      } finally {
+        vi.clearAllTimers();
+        vi.useRealTimers();
+      }
+    },
+  );
+
   test("hands request-discovered managed staleness to the registered lifecycle owner", async () => {
     vi.useFakeTimers();
     try {
@@ -849,6 +941,35 @@ describe("workspace source events", () => {
     } finally {
       vi.clearAllTimers();
       vi.useRealTimers();
+    }
+  });
+
+  test("a watcher reporting only a package link still invalidates its captured workspace target", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "aurelia-watch-alias-"));
+    vi.useFakeTimers();
+    try {
+      const harness = createLifecycleHarness();
+      harness.ctx.configureWorkspace(pathToFileURL(root).href);
+      const real = path.join(root, "shared");
+      const target = path.join(real, "index.d.ts");
+      const link = path.join(root, "dependency");
+      mkdirSync(real);
+      writeFileSync(target, "export {};");
+      symlinkSync(real, link, process.platform === "win32" ? "junction" : "dir");
+      const event = { uri: pathToFileURL(path.join(link, "index.d.ts")).href, type: FileChangeType.Changed } as const;
+      harness.semanticRuntime.mayDependOnFileContent.mockImplementation(filePath =>
+        harness.ctx.documentUris.sameDocument(filePath, target));
+      harness.watch([event]);
+      expect(harness.semanticRuntime.recordSourceTextChanged).toHaveBeenNthCalledWith(1, [target]);
+      harness.watch([event, { uri: pathToFileURL(target).href, type: FileChangeType.Changed }]);
+      expect(harness.semanticRuntime.recordSourceTextChanged).toHaveBeenNthCalledWith(2, [target]);
+      harness.emitOpen(document(pathToFileURL(target).href, 1, "export {};"));
+      harness.watch([event]);
+      expect(harness.semanticRuntime.recordSourceTextChanged).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+      rmSync(root, { recursive: true, force: true });
     }
   });
 

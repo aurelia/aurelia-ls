@@ -15,6 +15,8 @@ import {
   SemanticRuntimeProjectInputAuthority,
   SemanticRuntimeProjectInputChange,
   SemanticRuntimeProjectInputChangeKind,
+  SemanticRuntimeProjectInputCurrentnessMode,
+  SemanticRuntimeProjectInputReadKind,
   SemanticAppQueryKind,
   type SemanticAttributeInterpretationExplanationResult,
   type SemanticAnalysisLimitationsResult,
@@ -94,7 +96,7 @@ export interface SemanticRuntimeLspOperationDocuments {
   ensureProgramDocument(uri: DocumentUri): TextDocument | null;
   lookupDocumentSnapshot(uri: DocumentUri): SemanticRuntimeLspDocumentSnapshot | null;
   lookupWorkspaceDocumentSnapshot(uri: DocumentUri): SemanticRuntimeLspDocumentSnapshot | null;
-  lookupReadableDocument(uri: DocumentUri): SourceDocument | null;
+  lookupReadableDocument(uri: DocumentUri, purpose?: "definition"): SourceDocument | null;
 }
 
 export interface SemanticRuntimeLspOperation {
@@ -169,6 +171,8 @@ export interface SemanticRuntimeLspSessionOptions {
   readonly projectInputCurrentnessPolicy?: SemanticRuntimeProjectInputCurrentnessPolicy | null;
   /** Presentation metadata only; operation text always comes from the managed exact-read authority. */
   readonly openDocumentMetadata: (uri: DocumentUri) => SemanticRuntimeLspOpenDocumentMetadata | null;
+  /** A linked editor may provide semantic input without owning the requested document URI. */
+  readonly linkedPresentationUri?: (fileName: string) => DocumentUri | null | undefined;
   /** Publish one typed effect after the managed operation has passed final egress validation. */
   readonly publishEffect: (effect: SemanticRuntimeLspDeferredEffect) => void | PromiseLike<void>;
 }
@@ -478,8 +482,10 @@ export class SemanticRuntimeLspReentrantLifecycleError extends Error {
 export class SemanticRuntimeLspSession {
   private readonly sessionIdentity = randomUUID();
   private readonly projectInputAuthority: SemanticRuntimeProjectInputAuthority;
+  private readonly synchronizedReads = new Set<string>();
   private readonly documentUris: WorkspaceDocumentUris;
   private readonly openDocumentMetadata: SemanticRuntimeLspSessionOptions["openDocumentMetadata"];
+  private readonly linkedPresentationUri: SemanticRuntimeLspSessionOptions["linkedPresentationUri"];
   private readonly publishEffect: SemanticRuntimeLspSessionOptions["publishEffect"];
   private readonly retiringSessions = new Set<Promise<void>>();
   private readonly retirementFailures: unknown[] = [];
@@ -497,14 +503,28 @@ export class SemanticRuntimeLspSession {
   ) {
     this.documentUris = options.documentUris;
     this.openDocumentMetadata = options.openDocumentMetadata;
+    this.linkedPresentationUri = options.linkedPresentationUri;
     this.publishEffect = options.publishEffect;
     const boundary = semanticWorkspaceBoundary(options.documentUris, []);
     this.workspaceBoundaryKey = boundary.key;
     // Only reads explicitly proved by the host policy may trust document/event push. Every other mutable input remains
     // pull-validated, including dependencies and filesystem structure outside complete watcher coverage.
+    const policy = options.projectInputCurrentnessPolicy;
     this.projectInputAuthority = new SemanticRuntimeProjectInputAuthority(
       options.projectInputHost,
-      options.projectInputCurrentnessPolicy,
+      policy == null ? null : {
+        authorityForRead: descriptor => {
+          const currentness = policy.authorityForRead(descriptor);
+          if (!this.closing && currentness?.mode === SemanticRuntimeProjectInputCurrentnessMode.PushObserved
+            && (descriptor.kind === SemanticRuntimeProjectInputReadKind.FileContent
+              || descriptor.kind === SemanticRuntimeProjectInputReadKind.FileExistence)) {
+            // An operation-local read or a retained older lease need not appear in the latest
+            // project generation. Remember the push grant, not the current generation's manifest.
+            this.synchronizedReads.add(this.documentUris.key(descriptor.fileName));
+          }
+          return currentness;
+        },
+      },
     );
     this.workspace = this.createManagedWorkspace(boundary);
   }
@@ -521,6 +541,7 @@ export class SemanticRuntimeLspSession {
     this.workspaceBoundaryKey = boundary.key;
     this.requestEpoch += 1;
     this.workspaceGeneration += 1;
+    this.synchronizedReads.clear();
     this.projectInputAuthority.advance(null);
     const retired = this.workspace;
     this.workspace = replacement;
@@ -534,6 +555,7 @@ export class SemanticRuntimeLspSession {
     this.clearDiagnosticCache();
     this.requestEpoch += 1;
     this.workspaceGeneration += 1;
+    this.synchronizedReads.clear();
     this.projectInputAuthority.advance(filePaths.length === 0
       ? null
       : filePaths.map((filePath) => new SemanticRuntimeProjectInputChange(
@@ -554,7 +576,7 @@ export class SemanticRuntimeLspSession {
   /** Retire the push-only witness on final close, independently of any change to the editor-visible text. */
   releaseSynchronizedFile(filePath: string): void {
     this.assertOpen();
-    if (!this.projectInputAuthority.hasCapturedFileContent(filePath)) return;
+    if (!this.synchronizedReads.delete(this.documentUris.key(filePath))) return;
     this.projectInputAuthority.advance([
       new SemanticRuntimeProjectInputChange(SemanticRuntimeProjectInputChangeKind.FileValue, filePath),
     ]);
@@ -582,6 +604,7 @@ export class SemanticRuntimeLspSession {
 
   private recordFileValuesChanged(filePaths: readonly string[]): void {
     this.assertOpen();
+    for (const filePath of filePaths) this.synchronizedReads.delete(this.documentUris.key(filePath));
     this.projectInputAuthority.advance(filePaths.map((filePath) =>
       new SemanticRuntimeProjectInputChange(SemanticRuntimeProjectInputChangeKind.FileValue, filePath)));
     this.requestEpoch += 1;
@@ -598,6 +621,7 @@ export class SemanticRuntimeLspSession {
       return this.disposal;
     }
     this.closing = true;
+    this.synchronizedReads.clear();
     this.requestEpoch += 1;
     this.clearDiagnosticCache();
     const activeWorkspace = this.workspace;
@@ -947,6 +971,7 @@ export class SemanticRuntimeLspSession {
     const documents = new SemanticRuntimeLspOperationDocumentsScope(
       this.documentUris,
       this.openDocumentMetadata,
+      this.linkedPresentationUri,
       context,
       () => this.assertRequestTokenActive(token),
       (error) => this.throwOperationFailure(token, error),
@@ -1722,6 +1747,7 @@ class SemanticRuntimeLspOperationDocumentsScope implements SemanticRuntimeLspOpe
   constructor(
     private readonly documentUris: WorkspaceDocumentUris,
     private readonly openDocumentMetadata: SemanticRuntimeLspSessionOptions["openDocumentMetadata"],
+    private readonly linkedPresentationUri: SemanticRuntimeLspSessionOptions["linkedPresentationUri"],
     private readonly context: ManagedSemanticWorkspaceOperationContext,
     private readonly assertRequestActive: () => void,
     private readonly throwOperationFailure: (error: unknown) => never,
@@ -1775,6 +1801,12 @@ class SemanticRuntimeLspOperationDocumentsScope implements SemanticRuntimeLspOpe
       return null;
     }
     const metadata = this.readOpenDocumentMetadata(canonical);
+    // A linked dirty dependency is authoritative for analysis, but its text cannot establish
+    // cursor coordinates or a versionless workspace edit against the other path on disk.
+    if (metadata == null && this.linkedPresentationUri?.(filePath) !== undefined) {
+      this.workspaceSnapshots.set(canonical, null);
+      return null;
+    }
     const text = this.readSourceText(filePath);
     const snapshot = text == null
       ? null
@@ -1788,7 +1820,7 @@ class SemanticRuntimeLspOperationDocumentsScope implements SemanticRuntimeLspOpe
     return snapshot;
   }
 
-  lookupReadableDocument(uri: DocumentUri): SourceDocument | null {
+  lookupReadableDocument(uri: DocumentUri, purpose?: "definition"): SourceDocument | null {
     this.assertActive();
     const workspaceSnapshot = this.lookupWorkspaceDocumentSnapshot(uri);
     if (workspaceSnapshot != null) {
@@ -1796,9 +1828,17 @@ class SemanticRuntimeLspOperationDocumentsScope implements SemanticRuntimeLspOpe
     }
     const resolved = this.documentUris.resolve(uri);
     const canonical = resolved.uri;
-    if (resolved.hostPath == null || this.documentUris.workspaceHostPath(canonical) != null) {
-      return null;
+    if (resolved.hostPath == null) return null;
+    const presentation = this.linkedPresentationUri?.(resolved.hostPath);
+    if (presentation !== undefined) {
+      // F12 can follow a unique live alias, but never invent coordinates on the saved dependency.
+      // Do not change the document lookup used for edits, diagnostics or request admission.
+      if (purpose !== "definition" || !presentation) return null;
+      const live = this.lookupDocumentSnapshot(presentation);
+      return live?.version != null && live.text === this.readSourceText(resolved.hostPath)
+        ? new SourceDocument(live) : null;
     }
+    if (this.documentUris.workspaceHostPath(canonical) != null) return null;
     if (!this.externalSourceTextByUri.has(canonical)) {
       this.externalSourceTextByUri.set(canonical, this.readSourceText(resolved.hostPath) ?? null);
     }

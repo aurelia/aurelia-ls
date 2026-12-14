@@ -3256,7 +3256,7 @@ function mapDefinitionTarget(
 
   return {
     value: {
-      targetUri,
+      targetUri: targetDocument.uri,
       targetRange,
       targetSelectionRange,
     },

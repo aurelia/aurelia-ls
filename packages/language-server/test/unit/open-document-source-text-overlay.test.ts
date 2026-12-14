@@ -135,6 +135,118 @@ describe("OpenDocumentSourceTextOverlay", () => {
     expect(overlay.readFile(fileName)).toBe("export class App {}");
   });
 
+  test("shares one live same-workspace dependency in either direction without granting URI or push authority", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "aurelia-linked-source-"));
+    temporaryRoots.push(root);
+    const uris = new WorkspaceDocumentUris();
+    uris.configure(pathToFileURL(root).href);
+    const store = new DirectDocumentStore();
+    const overlay = new OpenDocumentSourceTextOverlay(store, uris);
+    const host = new NodeSemanticRuntimeProjectInputHost(overlay);
+    const authority = new SemanticRuntimeProjectInputAuthority(host, overlay);
+    for (const dir of ["first", "second"]) {
+      fs.mkdirSync(path.join(root, dir));
+      fs.writeFileSync(path.join(root, dir, "state.ts"), dir);
+    }
+    const link = (name: string, dir: string) => fs.symlinkSync(
+      path.join(root, dir), path.join(root, name), process.platform === "win32" ? "junction" : "dir",
+    );
+    link("alias", "first");
+    link("other-alias", "first");
+    const file = (name: string) => path.join(root, name, "state.ts");
+    const uri = (name: string) => uris.uriForHostPath(file(name));
+    store.add(TextDocument.create(uri("alias"), "typescript", 1, "unsaved"));
+    expect(overlay.openDocument(uri("first"))).toBeNull();
+    expect(overlay.linkedPresentationUri(file("first"))).toBeDefined();
+    expect(overlay.fileExists(file("first"))).toBeUndefined();
+    const read = authority.captureExactFileContentRead(file("first"));
+    expect(read.currentnessAuthority.mode).toBe(SemanticRuntimeProjectInputCurrentnessMode.PullValidated);
+    expect(host.readFile(file("first"))).toBe("unsaved");
+    expect(host.readFile(file("second"))).toBe("second");
+    store.add(TextDocument.create(uri("alias"), "typescript", 2, "edited"));
+    expect(read.validateObservedValue().isCurrent).toBe(false);
+    store.add(TextDocument.create(uri("other-alias"), "typescript", 1, "conflict"));
+    expect(overlay.synchronizedInputs(store.get(uri("alias"))!, file("alias")).competingAlias).toBe(true);
+    expect(host.readFile(file("first"))).toBe("first");
+    expect(host.readFile(file("alias"))).toBe("edited");
+    expect(host.readFile(file("other-alias"))).toBe("conflict");
+    store.remove(uri("other-alias"));
+    expect(host.readFile(file("first"))).toBe("edited");
+    fs.unlinkSync(path.join(root, "alias"));
+    link("alias", "second");
+    const stale = TextDocument.create(uri("alias"), "typescript", 3, "old buffer");
+    store.add(stale);
+    expect(host.readFile(file("first"))).toBe("first");
+    expect(host.readFile(file("second"))).toBe("second");
+    store.remove(uri("alias"));
+    // didClose must still invalidate the original target, not grant the new one a stale overlay.
+    const closed = overlay.synchronizedInputs(stale, file("alias"));
+    expect(closed.paths.map(input => uris.key(input))).toEqual([uris.key(file("alias")), uris.key(file("first"))]);
+    expect(closed.competingAlias).toBe(false);
+    const live = TextDocument.create(uri("second"), "typescript", 1, "new buffer");
+    store.add(live);
+    expect(host.readFile(file("alias"))).toBe("new buffer");
+    expect(overlay.synchronizedInputs(live, file("second")).paths).toContain(file("alias"));
+    store.remove(uri("second"));
+    expect(host.readFile(file("alias"))).toBe("second");
+    expect(store.allCalls).toBe(1);
+  });
+
+  test("a logical dependency cannot project unsaved text into an excluded or separate workspace root", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "aurelia-linked-roots-"));
+    temporaryRoots.push(root);
+    const rootA = path.join(root, "app");
+    const excluded = path.join(rootA, "excluded");
+    const sibling = path.join(root, "sibling");
+    fs.mkdirSync(excluded, { recursive: true });
+    fs.mkdirSync(sibling);
+    const uris = new WorkspaceDocumentUris();
+    uris.configure(pathToFileURL(rootA).href, [pathToFileURL(excluded).href]);
+    const store = new DirectDocumentStore();
+    const overlay = new OpenDocumentSourceTextOverlay(store, uris);
+    for (const other of [excluded, sibling]) {
+      const link = path.join(rootA, "to-" + path.basename(other));
+      const file = path.join(other, "state.ts");
+      fs.writeFileSync(file, "disk");
+      fs.symlinkSync(other, link, process.platform === "win32" ? "junction" : "dir");
+      const uri = uris.uriForHostPath(path.join(link, "state.ts"));
+      store.add(TextDocument.create(uri, "typescript", 1, "unsaved"));
+      expect(overlay.readFile(file)).toBeUndefined();
+      expect(overlay.linkedPresentationUri(file)).toBeUndefined();
+    }
+  });
+
+  test("a junction-backed workspace accepts a physical sibling read but reindex never moves an open buffer", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "aurelia-workspace-locator-"));
+    temporaryRoots.push(root);
+    const workspace = path.join(root, "workspace");
+    const target = (name: string) => path.join(root, name, "shared", "state.ts");
+    for (const name of ["first", "replacement"]) {
+      fs.mkdirSync(path.dirname(target(name)), { recursive: true });
+      fs.writeFileSync(target(name), "on disk");
+    }
+    const link = (name: string) => fs.symlinkSync(
+      path.join(root, name), workspace, process.platform === "win32" ? "junction" : "dir",
+    );
+    link("first");
+    const uris = new WorkspaceDocumentUris();
+    uris.configure(pathToFileURL(workspace).href);
+    const store = new DirectDocumentStore();
+    const overlay = new OpenDocumentSourceTextOverlay(store, uris);
+    const uri = pathToFileURL(path.join(workspace, "shared", "state.ts")).href;
+    store.add(TextDocument.create(uri, "typescript", 1, "unsaved"));
+    expect(overlay.readFile(fs.realpathSync.native(target("first")))).toBe("unsaved");
+    fs.unlinkSync(workspace);
+    link("replacement");
+    overlay.reindexOpenDocuments();
+    expect(overlay.readFile(fs.realpathSync.native(target("first")))).toBeUndefined();
+    expect(overlay.readFile(fs.realpathSync.native(target("replacement")))).toBeUndefined();
+    expect(overlay.openDocument(uri)?.getText()).toBe("unsaved");
+    store.remove(uri);
+    store.add(TextDocument.create(uri, "typescript", 1, "new buffer"));
+    expect(overlay.readFile(fs.realpathSync.native(target("replacement")))).toBe("new buffer");
+  });
+
   test("tracks dynamic equivalent remote aliases without caching misses", () => {
     const rootUri = "vscode-remote://ssh-remote+dev/home/user/my%20app";
     const canonicalUri = `${rootUri}/src/app.ts`;

@@ -29,6 +29,7 @@ import type {
   AureliaSupportLifecycleSnapshot,
 } from "../protocol.js";
 import { isAnalyzedSourceDocumentUri } from "../utils/document-kind.js";
+import { linkedWorkspaceTarget } from "../runtime/open-document-source-text-overlay.js";
 import {
   isSemanticRuntimeLspRequestAborted,
   type SemanticRuntimeLspGeneration,
@@ -42,7 +43,8 @@ const MAX_ANALYSIS_REFRESH_WAIT_MS = 1_000;
 interface LifecycleRefreshState {
   readonly tasks: Set<Promise<unknown>>;
   readonly openDocumentEffectiveValues: Map<string, { readonly text: string | undefined }>;
-  readonly pendingAnalysisChangedSourceUris: Map<string, string>;
+  /** null means movement outside the synchronized event set; no exact URI list can cover this wave. */
+  pendingAnalysisChangedSourceUris: Map<string, string> | null;
   lifecycleRegistered: boolean;
   pendingAnalysisRefresh: ReturnType<typeof setTimeout> | null;
   analysisRefreshDeadline: number;
@@ -75,7 +77,7 @@ function closedAnalyzedSourceContentPaths(
   ctx: ServerContext,
   changes: readonly FileEvent[],
 ): readonly string[] {
-  const filePaths: string[] = [];
+  const filePaths = new Set<string>();
   for (const change of changes) {
     if (change.type !== FileChangeType.Changed) continue;
     if (!isAnalyzedSourceDocumentUri(change.uri)) continue;
@@ -85,10 +87,12 @@ function closedAnalyzedSourceContentPaths(
     if (ctx.openWorkspaceDocument(change.uri) != null) continue;
     const filePath = ctx.documentUris.workspaceHostPath(change.uri);
     if (filePath == null || isProjectTopologyConfigurationPath(filePath)) continue;
-    if (!ctx.semanticRuntime.mayDependOnFileContent(filePath)) continue;
-    filePaths.push(filePath);
+    if (ctx.semanticRuntime.mayDependOnFileContent(filePath)) filePaths.add(filePath);
+    const dependency = linkedWorkspaceTarget(ctx.documentUris, filePath);
+    if (dependency != null && ctx.openWorkspaceDocument(ctx.documentUris.uriForHostPath(dependency)) == null
+      && ctx.semanticRuntime.mayDependOnFileContent(dependency)) filePaths.add(dependency);
   }
-  return filePaths;
+  return [...filePaths];
 }
 
 function projectTopologyConfigurationChangePaths(
@@ -191,8 +195,14 @@ function scheduleAnalysisRefresh(
   if (state.shutdown != null) return;
   state.supportCounters.analysisRefreshSchedules += 1;
   if (changeKind === "source-text") {
-    for (const uri of changedSourceUris) {
-      state.pendingAnalysisChangedSourceUris.set(ctx.documentUris.key(uri), uri);
+    // An empty list tells clients to re-prove ownership. Never narrow that signal to a
+    // coincident HTML/CSS edit, even if the exact edit arrived before the unknown one.
+    if (changedSourceUris.length === 0) {
+      state.pendingAnalysisChangedSourceUris = null;
+    } else if (state.pendingAnalysisChangedSourceUris != null) {
+      for (const uri of changedSourceUris) {
+        state.pendingAnalysisChangedSourceUris.set(ctx.documentUris.key(uri), uri);
+      }
     }
   }
   state.pendingAnalysisChangeKind = dominantAnalysisChangeKind(
@@ -208,10 +218,10 @@ function scheduleAnalysisRefresh(
   state.pendingAnalysisRefresh = setTimeout(() => {
     state.pendingAnalysisRefresh = null;
     const settledChangeKind = state.pendingAnalysisChangeKind ?? changeKind;
-    const settledChangedSourceUris = [...state.pendingAnalysisChangedSourceUris.values()]
+    const settledChangedSourceUris = [...(state.pendingAnalysisChangedSourceUris?.values() ?? [])]
       .sort((left, right) => left < right ? -1 : left > right ? 1 : 0);
     state.pendingAnalysisChangeKind = null;
-    state.pendingAnalysisChangedSourceUris.clear();
+    state.pendingAnalysisChangedSourceUris = new Map();
     state.supportCounters.analysisWavesStarted += 1;
     ctx.logger.log(`[workspace] processing settled analysis (${reason})`);
     runLifecycleTask(ctx, "workspace analysis refresh", () =>
@@ -234,18 +244,10 @@ export function scheduleAnalysisRefreshForRequestCurrentness(
   error: unknown,
 ): boolean {
   if (!lifecycleRefreshState(ctx).lifecycleRegistered) return false;
-  const managedStale = managedOperationStaleCause(error);
-  const analysisCurrentness = isSemanticRuntimeLspRequestAborted(error)
-    && isSemanticRuntimeAnalysisCurrentnessError(error.cause);
-  if (managedStale == null && !analysisCurrentness) return false;
+  const discovered = discoveredAnalysisChangeKind(error);
+  if (discovered == null) return false;
   lifecycleRefreshState(ctx).supportCounters.requestCurrentnessRefreshes += 1;
-  scheduleAnalysisRefresh(
-    ctx,
-    "request-discovered semantic currentness",
-    managedStale?.currentnessKind === SemanticSourceWorldCurrentnessKind.FreshBootRequired
-      ? "topology"
-      : "source-text",
-  );
+  scheduleAnalysisRefresh(ctx, "request-discovered semantic currentness", discovered);
   return true;
 }
 
@@ -293,7 +295,7 @@ export function handleInitialize(ctx: ServerContext, params: InitializeParams): 
       definitionProvider: { workDoneProgress: false },
       documentHighlightProvider: true,
       referencesProvider: true,
-      renameProvider: { prepareProvider: true },
+      ...(options.clientRegistersRename ? {} : { renameProvider: { prepareProvider: true } }),
       codeActionProvider: {
         codeActionKinds: [CodeActionKind.QuickFix],
         resolveProvider: true,
@@ -330,6 +332,10 @@ function initializeOptions(value: unknown): AureliaInitializeOptions {
     throw new ResponseError(ErrorCodes.InvalidParams, "Aurelia initialization options must be an object.");
   }
   const options = value as Record<string, unknown>;
+  const clientRegistersRename = options["clientRegistersRename"];
+  if (clientRegistersRename !== undefined && typeof clientRegistersRename !== "boolean") {
+    throw new ResponseError(ErrorCodes.InvalidParams, "Aurelia clientRegistersRename must be a boolean.");
+  }
   const comparison = options["routerComparison"];
   const routerComparison = isRouterRedesignProfile(comparison) ? comparison : undefined;
   if (comparison != null && comparison !== "off" && routerComparison == null) {
@@ -338,6 +344,7 @@ function initializeOptions(value: unknown): AureliaInitializeOptions {
   }
   return {
     routerComparison,
+    clientRegistersRename,
     excludedWorkspaceRootUris: initializeUriArrayOption(options, "excludedWorkspaceRootUris"),
     projectRootHintUris: initializeUriArrayOption(options, "projectRootHintUris"),
     projectConfigurationParserDiagnostics: initializeProjectConfigurationParserDiagnosticsOption(options),
@@ -416,10 +423,13 @@ function rememberOpenDocumentHostValue(
   ctx: ServerContext,
   uri: string,
   filePath: string,
+  competingAlias: boolean,
 ): void {
   const values = lifecycleRefreshState(ctx).openDocumentEffectiveValues;
   const key = ctx.documentUris.key(uri);
-  if (!values.has(key)) values.set(key, { text: editorComparableWorkspaceHostText(ctx, filePath) });
+  // A second clean alias can withdraw a dirty input at a third spelling even when
+  // the new editor itself perfectly matches the saved bytes.
+  if (!values.has(key)) values.set(key, { text: competingAlias ? undefined : editorComparableWorkspaceHostText(ctx, filePath) });
 }
 
 function synchronizedDocumentValueChanged(
@@ -476,7 +486,7 @@ export function registerLifecycleHandlers(ctx: ServerContext): void {
     if (filePath == null || !tracksSynchronizedDocumentValue(e.document.uri, filePath)) return;
     const state = lifecycleRefreshState(ctx);
     if (state.shutdown != null) return;
-    rememberOpenDocumentHostValue(ctx, e.document.uri, filePath);
+    rememberOpenDocumentHostValue(ctx, e.document.uri, filePath, ctx.synchronizedInputs(e.document, filePath).competingAlias);
     ctx.logger.log(`didOpen ${e.document.uri}`);
   });
 
@@ -532,11 +542,12 @@ export function registerLifecycleHandlers(ctx: ServerContext): void {
       ctx.logger.log(`document text synchronization retained host value ${uri}`);
       return;
     }
+    const { paths } = ctx.synchronizedInputs(e.document, filePath);
     if (isProjectTopologyConfigurationPath(filePath)) {
-      recordProjectConfigurationChanged(ctx, "project configuration text synchronization", [filePath]);
+      recordProjectConfigurationChanged(ctx, "project configuration text synchronization", paths);
       return;
     }
-    recordSourceTextChanged(ctx, "document text synchronization", [filePath]);
+    recordSourceTextChanged(ctx, "document text synchronization", paths);
   });
 
   ctx.documents.onDidClose((e) => {
@@ -552,16 +563,17 @@ export function registerLifecycleHandlers(ctx: ServerContext): void {
     // have used the synchronized buffer's push guarantee; they must now validate disk (including BOM).
     // This is not a user edit and must not schedule an analysis/diagnostics wave.
     if (!tracksSynchronizedDocumentValue(uri, filePath)) return;
-    if (!closedDocumentValueChanged(ctx, uri, filePath, e.document.getText())) {
+    const { paths, competingAlias } = ctx.synchronizedInputs(e.document, filePath);
+    if (!closedDocumentValueChanged(ctx, uri, filePath, e.document.getText()) && !competingAlias) {
       if (ctx.openWorkspaceDocument(uri) == null) ctx.semanticRuntime.releaseSynchronizedFile(filePath);
       ctx.logger.log(`document close retained host value ${uri}`);
       return;
     }
     if (isProjectTopologyConfigurationPath(filePath)) {
-      recordProjectConfigurationChanged(ctx, "project configuration close", [filePath]);
+      recordProjectConfigurationChanged(ctx, "project configuration close", paths);
       return;
     }
-    recordSourceTextChanged(ctx, "document close", [filePath]);
+    recordSourceTextChanged(ctx, "document close", paths);
   });
 }
 
@@ -593,11 +605,12 @@ async function notifyAnalysisChanged(
     // A pull can discover source-world movement which did not arrive through the
     // editor event stream. Retry from a new managed ingress instead of publishing
     // or logging a generation which failed egress currentness.
+    const discovered = discoveredAnalysisChangeKind(error);
     scheduleAnalysisRefresh(
       ctx,
       "managed analysis currentness retry",
-      retryAnalysisChangeKind(error, changeKind),
-      changedSourceUris,
+      discovered === "topology" ? "topology" : changeKind,
+      discovered == null ? changedSourceUris : [],
     );
     return;
   }
@@ -642,14 +655,13 @@ function isSettledAnalysisStale(error: unknown): boolean {
     || (isSemanticRuntimeLspRequestAborted(error) && error.reason === "stale");
 }
 
-function retryAnalysisChangeKind(
-  error: unknown,
-  fallback: AnalysisChangedPayload["changeKind"],
-): AnalysisChangedPayload["changeKind"] {
+/** A plain epoch retry preserves the original scope. A managed discovery cannot name all changed files. */
+function discoveredAnalysisChangeKind(error: unknown): AnalysisChangedPayload["changeKind"] | null {
   const managedStale = managedOperationStaleCause(error);
-  return managedStale?.currentnessKind === SemanticSourceWorldCurrentnessKind.FreshBootRequired
-    ? "topology"
-    : fallback;
+  if (managedStale?.currentnessKind === SemanticSourceWorldCurrentnessKind.FreshBootRequired) return "topology";
+  if (managedStale != null || (isSemanticRuntimeLspRequestAborted(error)
+    && isSemanticRuntimeAnalysisCurrentnessError(error.cause))) return "source-text";
+  return null;
 }
 
 function managedOperationStaleCause(
@@ -693,7 +705,7 @@ export function shutdownLifecycle(ctx: ServerContext): Promise<void> {
       state.pendingAnalysisRefresh = null;
     }
     state.pendingAnalysisChangeKind = null;
-    state.pendingAnalysisChangedSourceUris.clear();
+    state.pendingAnalysisChangedSourceUris = null;
     state.openDocumentEffectiveValues.clear();
     ctx.semanticRuntime.invalidateRequests();
 
@@ -778,7 +790,7 @@ export function readLifecycleSupportSnapshot(ctx: ServerContext): AureliaSupport
     trackedOpenDocumentCount: state.openDocumentEffectiveValues.size,
     pendingAnalysisRefresh: state.pendingAnalysisRefresh != null,
     pendingAnalysisChangeKind: state.pendingAnalysisChangeKind,
-    pendingChangedSourceCount: state.pendingAnalysisChangedSourceUris.size,
+    pendingChangedSourceCount: state.pendingAnalysisChangedSourceUris?.size ?? 0,
     counters: Object.freeze({ ...state.supportCounters }),
   });
 }

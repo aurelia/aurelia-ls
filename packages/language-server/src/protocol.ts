@@ -431,6 +431,8 @@ export type RouterComparison = NonNullable<SemanticAppQuery["routerComparison"]>
 
 /** Client-owned workspace topology supplied before the server admits documents or projects. */
 export interface AureliaInitializeOptions {
+  /** This host registers an extension-lifetime F2 provider and calls the standard rename requests itself. */
+  readonly clientRegistersRename?: boolean;
   /** Explicit hover preview for clients without resource-scoped workspace/configuration. */
   readonly routerComparison?: RouterComparison;
   readonly excludedWorkspaceRootUris: readonly string[];

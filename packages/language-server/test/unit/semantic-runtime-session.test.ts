@@ -11,6 +11,7 @@ import {
   FrameworkRegistrationCapability,
   ManagedSemanticWorkspaceOperationReceipt,
   NodeSemanticRuntimeProjectInputHost,
+  SemanticRuntimeProjectInputAuthority,
   SEMANTIC_RUNTIME_API_VERSION,
   SemanticAppQueryKind,
   SemanticApplicationEntrypointPolicy,
@@ -752,6 +753,13 @@ class TestDocumentStore implements OpenTextDocumentStore {
       for (const listener of this.openListeners) listener({ document });
     }
     for (const listener of this.changeListeners) listener({ document });
+  }
+
+  remove(uri: string): void {
+    const document = this.documents.get(uri);
+    if (!document) return;
+    this.documents.delete(uri);
+    for (const listener of this.closeListeners) listener({ document });
   }
 
   get(uri: string): TextDocument | undefined {
@@ -2741,6 +2749,74 @@ describe("SemanticRuntimeLspSession", () => {
 });
 
 describe("SemanticRuntimeLspSession diagnostic receipt cache", () => {
+  test("a linked open buffer never becomes a versionless cursor or edit target at another URI", async () => {
+    const { workspaceRoot, nestedRoot, nestedSourcePath } = createNestedMarkerWorkspace();
+    const link = path.join(workspaceRoot, "node_modules", "state");
+    fs.mkdirSync(path.dirname(link));
+    fs.symlinkSync(nestedRoot, link, process.platform === "win32" ? "junction" : "dir");
+    const logical = pathToFileURL(path.join(link, "src", "feature.ts")).href;
+    const physical = pathToFileURL(nestedSourcePath).href;
+    const documents = new TestDocumentStore();
+    documents.add(TextDocument.create(logical, "typescript", 3, "export const unsaved = 1;"));
+    const session = createSession(workspaceRoot, documents);
+    try {
+      await session.runRequest(null, ({ documents }) => {
+        expect(documents.openDocument(logical)?.version).toBe(3);
+        expect(documents.openDocument(physical)).toBeNull();
+        expect(documents.lookupReadableDocument(physical)).toBeNull();
+        expect(documents.lookupReadableDocument(physical, "definition")?.uri).toBe(logical);
+        expect(documents.lookupReadableDocument(physical, "definition")?.version).toBe(3);
+        expect(documents.lookupDocumentSnapshot(physical)).toBeNull();
+      });
+      documents.remove(logical);
+      session.recordSourceTextChanged([path.join(link, "src", "feature.ts")]);
+      await session.runRequest(null, ({ documents }) => {
+        expect(documents.lookupReadableDocument(physical)?.getText()).toContain("feature = true");
+      });
+    } finally {
+      await session.dispose();
+    }
+  });
+
+  test("clean close revokes a mapping-only push lease before the same version reopens on changed disk", async () => {
+    const { workspaceRoot } = createNestedMarkerWorkspace();
+    const main = pathToFileURL(path.join(workspaceRoot, "src/main.ts")).href;
+    const file = path.join(workspaceRoot, "node_modules", "state", "index.d.ts");
+    const uri = pathToFileURL(file).href;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const original = "export type Name = string;";
+    const changed = "export type Name = number;";
+    fs.writeFileSync(file, original);
+    const documents = new TestDocumentStore();
+    documents.add(TextDocument.create(uri, "typescript", 1, original));
+    const session = createSession(workspaceRoot, documents);
+    const render = vi.fn((operation: SemanticRuntimeLspOperation) =>
+      [operation.documents.lookupReadableDocument(uri)?.getText()]);
+    try {
+      const first = await session.runDiagnosticRequest(null, diagnosticRequest(main), render);
+      if (first.kind !== "full") throw new Error("Missing first diagnostic");
+      expect(first.items).toEqual([original]);
+      const advance = vi.spyOn(SemanticRuntimeProjectInputAuthority.prototype, "advance");
+      try {
+        session.releaseSynchronizedFile(path.join(workspaceRoot, "unobserved.ts"));
+        expect(advance).not.toHaveBeenCalled();
+        documents.remove(uri);
+        session.releaseSynchronizedFile(file);
+        session.releaseSynchronizedFile(file);
+        expect(advance).toHaveBeenCalledTimes(1);
+      } finally {
+        advance.mockRestore();
+      }
+      fs.writeFileSync(file, changed);
+      documents.add(TextDocument.create(uri, "typescript", 1, changed));
+      const second = await session.runDiagnosticRequest(null, diagnosticRequest(main, first.resultId), render);
+      expect(second).toMatchObject({ kind: "full", items: [changed] });
+      expect(render).toHaveBeenCalledTimes(2);
+    } finally {
+      await session.dispose();
+    }
+  });
+
   test("does not retain a proof when the final deferred effect closes the session", async () => {
     const fixtureRoot = minimalFixtureRoot();
     const htmlPath = path.join(fixtureRoot, "src/app.html");
@@ -4020,6 +4096,7 @@ function createSession(
             version: document.version,
           };
     },
+    linkedPresentationUri: fileName => sourceTextOverlay.linkedPresentationUri(fileName),
     publishEffect,
   });
 }
