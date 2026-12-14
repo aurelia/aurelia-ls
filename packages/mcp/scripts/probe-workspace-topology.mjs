@@ -34,6 +34,38 @@ export async function probeWorkspaceTopology(client, workspaceRoot, { convention
   const workspace = { workspaceRoot, projectRootHints: [conventionRoot, inlineRoot, libraryRoot] };
   const query = (projectKey, queryKind, options = {}, expected) =>
     answer('aurelia_app_query', { ...workspace, projectKey, queryKind, ...options }, expected);
+  const cachedProjects = async () => {
+    const cache = await value('aurelia_analysis_cache_overview', { workspace });
+    return cache.sessions.flatMap(s => s.analysisCache.value.cachedApps.map(app => app.projectKey)).sort();
+  };
+
+  // An explicit page keeps its issuing generation available for continuation.
+  // Exercise the one-off default before any page can warm the inline app.
+  const retained = await query(convention, 'resource-definitions', { detail: 'handles', appRetention: 'retain-app' });
+  assert(retained.value.rows.some(row => row.name === 'my-app' && row.source?.path === 'apps/convention/src/my-app.ts'
+    && row.handles?.definitionProductHandle));
+  assert(!retained.value.rows.some(row => row.name === 'release-card' || row.name === 'inline-app'));
+  const other = await query(inline, 'resource-definitions');
+  assert(other.value.rows.some(row => row.name === 'inline-app' && row.source?.path === 'apps/inline/src/app.ts'));
+  const vendor = other.value.rows.find(row => row.name === 'release-card');
+  assert.equal(vendor?.targetName, 'ReleaseCard');
+  assert.equal(vendor.source?.path, 'vendor/card-kit/src/index.js');
+  assert(!other.value.rows.some(row => row.name === 'my-app'));
+  const oneOff = await cachedProjects();
+  assert.deepEqual(oneOff, [convention],
+    'A one-off resource query on the inline app should leave only its explicitly retained neighbor cached.');
+
+  const start = await query(inline, 'resource-definitions', { page: { size: 1 } });
+  assert.equal(typeof start.page.nextCursor, 'string');
+  const paged = await cachedProjects();
+  assert.deepEqual(paged, [convention, inline].sort(), 'An explicit page must retain its issuing app.');
+  const tail = await query(inline, 'resource-definitions', { page: { size: 50, cursor: start.page.nextCursor } });
+  assert.equal(tail.page.exhausted, true);
+  const released = await query(inline, 'resource-definitions', { appRetention: 'dispose-app', page: { size: 50 } });
+  assert.deepEqual([...start.value.rows, ...tail.value.rows], released.value.rows);
+  const disposed = await cachedProjects();
+  assert.deepEqual(disposed, [convention], 'Explicit disposal must override page retention only for the selected app.');
+
   const sources = (projectKey, size, cursor, expected) => query(projectKey, 'source-files', { page: { size, cursor } }, expected);
 
   // "start" formerly collided with a missing cursor. Exercise both orders in independent project claims.
@@ -57,20 +89,6 @@ export async function probeWorkspaceTopology(client, workspaceRoot, { convention
   assert.deepEqual((await sources(inline, 1)).value.rows, inlineFirst.value.rows);
   assert.equal((await sources(inline, 1, first.page.nextCursor, 'invalid')).page.cursorProblem.kind, 'query-mismatch');
 
-  const retained = await query(convention, 'resource-definitions', { detail: 'handles', appRetention: 'retain-app', page: { size: 50 } });
-  assert(retained.value.rows.some(row => row.name === 'my-app' && row.source?.path === 'apps/convention/src/my-app.ts'
-    && row.handles?.definitionProductHandle));
-  assert(!retained.value.rows.some(row => row.name === 'release-card' || row.name === 'inline-app'));
-  const other = await query(inline, 'resource-definitions', { page: { size: 50 } });
-  assert(other.value.rows.some(row => row.name === 'inline-app' && row.source?.path === 'apps/inline/src/app.ts'));
-  const vendor = other.value.rows.find(row => row.name === 'release-card');
-  assert.equal(vendor?.targetName, 'ReleaseCard');
-  assert.equal(vendor.source?.path, 'vendor/card-kit/src/index.js');
-  assert(!other.value.rows.some(row => row.name === 'my-app'));
-  const cache = await value('aurelia_analysis_cache_overview', { workspace });
-  assert.deepEqual(cache.sessions.flatMap(s => s.analysisCache.value.cachedApps.map(app => app.projectKey)), [convention],
-    'A one-off resource query on the inline app should leave only its explicitly retained neighbor cached.');
-
   const excluded = { workspaceRoot, excludedWorkspaceRoots: [inlineRoot] };
   const restricted = await overview(excluded);
   assert.deepEqual(restricted.value.appCandidates.map(p => p.projectKey), [convention]);
@@ -82,7 +100,7 @@ export async function probeWorkspaceTopology(client, workspaceRoot, { convention
 
   const standalone = await probeStandaloneLibrary(workspaceRoot, conventionRoot, call, answer, overview);
   return { appProjects: [convention, inline], vendorSource: vendor.source.path, pagedSources: all.page.totalRows,
-    retainedProject: convention, excludedProject: inline, standalone };
+    retainedProject: convention, retention: { oneOff, paged, disposed }, excludedProject: inline, standalone };
 }
 
 async function probeStandaloneLibrary(workspaceRoot, conventionRoot, call, answer, overview) {
