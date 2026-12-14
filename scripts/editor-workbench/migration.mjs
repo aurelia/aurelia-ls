@@ -5,6 +5,29 @@ const app = "app.ts";
 const caller = "app.html";
 const current = read => Object.fromEntries([app, caller, "main.ts"].map(name => [name, read(name)]));
 
+// Use the same search box an author uses. A virtualized list only contains the
+// visible rows, even when the command has collected the entire project.
+function reviewUI(page) {
+  const picker = page.locator(".quick-input-widget:visible").first();
+  // The minimum host also keeps a hidden toggle-all checkbox in this widget.
+  const input = picker.locator("input:visible:not([type=checkbox])").first();
+  const choice = title => picker.getByText(title, { exact: true }).first();
+  const row = (...terms) => terms.reduce((rows, hasText) => rows.filter({ hasText }), picker.locator(".monaco-list-row"));
+  const launch = async () => {
+    await command(page, "Aurelia: Review Router Migration to #2595");
+    await until("project review", async () => await picker.isVisible() && /\bplacements?\b/u.test(await picker.innerText()));
+  };
+  const action = async title => {
+    await input.fill(title);
+    await choice(title).click();
+  };
+  const changed = async () => {
+    await action("Filter Results…");
+    await choice("Changed").click();
+  };
+  return { picker, input, choice, row, launch, action, changed };
+}
+
 export function routeSetup({ read, write }) {
   write("main.ts", "import { RouterConfiguration } from '@aurelia/router';\n"
     + read("main.ts").replace("Aurelia.app(", "Aurelia.register(RouterConfiguration).app("));
@@ -44,12 +67,12 @@ async function migration(context, stale) {
     await page.locator(".tab.dirty").first().waitFor();
   }
   const after = { ...original, [caller]: original[caller].replace('load="reports"', 'load="route: reports"') };
-  const picker = page.locator(".quick-input-widget:visible");
+  const { picker, launch, row, choice } = reviewUI(page);
   const dialog = page.locator(".monaco-dialog-box:visible");
   const toast = page.locator(".notifications-toasts");
-  await command(page, "Aurelia: Review Router Migration to #2595");
-  await picker.locator(".monaco-list-row").filter({ hasText: 'load="reports"' }).first().click();
-  await dialog.getByText("Review Change", { exact: true }).click();
+  await launch();
+  await row('load="reports"', "app.html:2:").first().click();
+  await choice("Review Change").click();
   const preview = picker.getByText("Preview Change", { exact: true });
   await preview.waitFor();
   assert.match(await picker.innerText(), /1 placement\b/u);
@@ -86,9 +109,9 @@ async function migration(context, stale) {
     await toast.getByText(/No router change applied/u).first().waitFor();
     await snap("blocked");
     await toast.getByText("Recheck", { exact: true }).first().click();
-    const row = picker.locator(".monaco-list-row").filter({ hasText: 'load="reports"' }).first();
-    await row.waitFor();
-    assert.doesNotMatch(await row.innerText(), /selects Archive/u);
+    const link = row('load="reports"', "app.html:2:").first();
+    await link.waitFor();
+    assert.doesNotMatch(await link.innerText(), /Archive → Report/u);
     await snap("fresh");
     await page.keyboard.press("Escape");
     await saveAll(page);
@@ -138,20 +161,22 @@ export class Section {
 }
 
 async function shared({ page, read, snap }) {
-  const picker = page.locator(".quick-input-widget:visible");
+  const { picker, launch, changed, row, choice } = reviewUI(page);
   const dialog = page.locator(".monaco-dialog-box:visible");
   const snapshot = () => ({ ...current(read), template: read("section.html"), script: read("section.ts") });
   const before = snapshot();
   const exact = label => page.getByText(label, { exact: true }).first();
-  const review = async token => {
-    await command(page, "Aurelia: Review Router Migration to #2595");
-    await exact("Filter results…").click();
-    await exact("Changed").click();
-    const row = picker.locator(".monaco-list-row").filter({ hasText: token }).filter({ hasText: "/north" }).first();
-    await row.click();
-    await dialog.getByText("Review Change", { exact: true }).click();
+  const review = async (token, file, label) => {
+    await launch();
+    await changed();
+    const site = row(token, file);
+    await site.first().waitFor();
+    assert.equal(await site.count(), 1);
+    await snap(label);
+    await site.click();
+    await choice("Review Change").click();
   };
-  await review('load="reports"');
+  await review('load="reports"', "section.html", "filtered");
   await dialog.getByText(/Review only/u).first().waitFor();
   assert.match(await dialog.innerText(), /south/iu, "The hidden unchanged placement must veto the edit");
   assert.equal(await exact("Apply Change").isVisible(), false);
@@ -161,7 +186,7 @@ async function shared({ page, read, snap }) {
   assert.deepEqual(snapshot(), before);
 
   // The root call is shared too, but uses the same root from both parents.
-  await review("'reports'");
+  await review("'reports'", "section.ts", "root");
   await exact("Preview Change").waitFor();
   const scope = await picker.innerText();
   assert.match(scope, /2 placements/u);
@@ -193,11 +218,11 @@ async function checkRouteReview({ page, read, write, snap }) {
   const original = read(app);
   const updated = original.replace("id: 'reports'", "id: 'records'");
   assert.notEqual(updated, original);
-  const bare = page.locator(".quick-input-widget:visible .monaco-list-row")
-    .filter({ hasText: 'load="reports"' }).first();
-  await command(page, "Aurelia: Review Router Migration to #2595");
+  const { launch, row, picker, choice } = reviewUI(page);
+  const bare = row('load="reports"').first();
+  await launch();
   await bare.waitFor();
-  assert.match(await bare.innerText(), /selects Archive/u);
+  assert.match(await bare.innerText(), /Archive → Report/u);
   await snap("original");
   write(app, updated);
   await bare.click();
@@ -207,10 +232,11 @@ async function checkRouteReview({ page, read, write, snap }) {
   await snap("invalidated");
   await recheck.click();
   await bare.waitFor();
-  assert.doesNotMatch(await bare.innerText(), /selects Archive/u);
+  assert.doesNotMatch(await bare.innerText(), /Archive → Report/u);
   await bare.click();
-  await page.getByText("Open Source", { exact: true }).first().waitFor();
-  const detail = await page.locator(".monaco-dialog-box").innerText();
+  await choice("Open Source").waitFor();
+  await row("Unchanged · App /").first().click();
+  const detail = await page.locator(".monaco-dialog-box:visible").innerText();
   assert.match(detail, /Report via path/u);
   assert.doesNotMatch(detail, /Archive via id/u);
   await snap("rechecked");
@@ -218,8 +244,154 @@ async function checkRouteReview({ page, read, write, snap }) {
   assert.equal(read(app), updated);
 }
 
+const projectChoice = "Choose App or Target…";
+
+function manyLinks(context) {
+  routeSetup(context);
+  const links = Array.from({ length: 60 }, (_, i) => '<a load="reports">Report ' + (i + 1) + '</a>');
+  context.write(caller, ["<!-- 📊 -->", ...links, "<au-viewport></au-viewport>", ""].join("\r\n"));
+  return { file: app, anchor: "report-list" };
+}
+
+async function lastLink({ page, read, snap }) {
+  const { launch, picker, input, choice, row } = reviewUI(page);
+  const original = current(read);
+  await launch();
+  assert.match(await picker.innerText(), /60 of 60 sites changed/u);
+  // The text is identical in every row. Only the location distinguishes this
+  // occurrence, which wasn't even on the first two old placement pages.
+  await input.fill("app.html:61:4");
+  const site = row("app.html:61:4");
+  await site.first().waitFor();
+  await snap("last");
+  await site.click();
+  await choice("Open Source").click();
+  await until("last occurrence", async () =>
+    (await page.title()).includes(caller) && (await page.locator(".part.statusbar").innerText()).includes("Ln 61,"));
+  await snap("source");
+  await launch();
+  await row("app.html:61:4").first().waitFor();
+  await snap("returned");
+  await page.keyboard.press("Escape");
+  assert.deepEqual(current(read), original);
+}
+
+async function choose({ page, snap, read, sibling }) {
+  const { launch, picker, action, choice, row } = reviewUI(page);
+  const north = current(read), south = current(sibling.read);
+  await launch();
+  const link = row('load="reports"').first();
+  assert.match(await link.innerText(), /Archive → Report/u);
+  await action(projectChoice);
+  await choice("south").waitFor();
+  await snap("choices");
+  await choice("Original #2595 · 1f1641b78b").click();
+  await link.waitFor();
+  assert.match(await picker.innerText(), /1f1641b78b/u);
+  await link.click();
+  await choice("Open Source").waitFor();
+  assert.equal(await choice("Review Change").count(), 0, "Historical comparison must be read-only");
+  await snap("historical");
+  await choice("Back to Project").click();
+  await link.waitFor();
+  await action(projectChoice);
+  await choice("south").click();
+  await until("sibling app", async () => await link.isVisible() && (await picker.innerText()).includes("south"));
+  assert.doesNotMatch(await link.innerText(), /Archive → Report/u);
+  await snap("switched");
+  await page.keyboard.press("Escape");
+  assert.deepEqual(current(read), north);
+  assert.deepEqual(current(sibling.read), south);
+}
+
+async function openGuide({ page, read, snap }) {
+  const { launch, action, row } = reviewUI(page);
+  const original = current(read);
+  await launch();
+  await action("Open Guide");
+  await until("local migration guide", async () =>
+    (await page.title()).includes("Router Migration.md") &&
+    /Router\s+migration\s+to\s+#2595/u.test(await page.locator(".part.editor .view-lines").first().innerText()));
+  await snap("guide");
+  await page.keyboard.press("Control+w");
+  await row('load="reports"').first().waitFor();
+  await snap("resume");
+  await page.keyboard.press("Escape");
+  await saveAll(page);
+  assert.deepEqual(current(read), original);
+}
+
+async function publishedLink({ page, read, snap }) {
+  const { launch, changed, choice, row, action, picker } = reviewUI(page);
+  const original = current(read);
+  await launch();
+  await action("Manual Checks");
+  await row("/reports").first().waitFor();
+  // Space in the search box is just a space. Move into the list first.
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Space");
+  await picker.getByText("1 Selected", { exact: true }).waitFor();
+  await page.keyboard.press("Enter");
+  await row('href="reports"').first().waitFor();
+  await action("Manual Checks");
+  await picker.getByText("1 Selected", { exact: true }).waitFor();
+  await snap("kept");
+  await page.keyboard.press("Escape");
+  await row('href="reports"').first().waitFor();
+  await changed();
+  await row('href="reports"').first().click();
+  await choice("Review Change").click();
+  await choice("Preview Change").click();
+  const diff = page.locator(".part.editor .monaco-diff-editor:visible").first();
+  await until("bound href diff", async () => await diff.isVisible() && (await diff.innerText()).includes("href.bind"));
+  await page.keyboard.press("Control+w");
+  await page.locator(".monaco-dialog-box:visible").getByText("Apply Change", { exact: true }).click();
+  await page.locator(".notifications-toasts").getByText("Recheck", { exact: true }).first().click();
+  // Both versions now render /archive. The original /reports has vanished
+  // from the active href, but a person who copied it can still use it.
+  await row("href.bind").first().waitFor();
+  assert.match(await picker.innerText(), /Outside filter/u);
+  await snap("outside");
+  await action("Manual Checks");
+  await row("old copied link", "/reports").first().waitFor();
+  const checks = await picker.innerText();
+  assert.match(checks, /old written address.*\/archive/u);
+  assert.match(checks, /0 Selected/u, "Marks from before the edit must not certify the new review");
+  await snap("history");
+  await page.keyboard.press("Escape");
+  await row("href.bind").first().waitFor();
+  await page.keyboard.press("Escape");
+  await saveAll(page);
+  const after = original[caller].replace('href="reports"', 'href.bind="{ component: \'reports\' }"');
+  await until("one reviewed attribute", () => read(caller) === after);
+  await page.keyboard.press("Control+z");
+  await until("original link", async () => !(await page.locator(".part.editor .view-lines").first().innerText()).includes("href.bind"));
+  await saveAll(page);
+  await until("original markup", () => read(caller) === original[caller]);
+  assert.deepEqual(current(read), original);
+}
+
 export const migrationJourneys = {
   review: { setup: routeSetup, check: checkRouteReview },
+  "review-search": { setup: manyLinks, check: lastLink },
+  "review-guide": { setup: routeSetup, check: openGuide },
+  "review-history": {
+    setup(context) {
+      routeSetup(context);
+      context.write(caller, '<a href="reports">Reports</a>\n<au-viewport></au-viewport>\n');
+      return { file: caller, anchor: "reports" };
+    },
+    check: publishedLink,
+  },
+  "review-choice": {
+    nested: true,
+    setup(context) {
+      const start = routeSetup(context);
+      if (context.name === "south") context.write(app, context.read(app).replace("id: 'reports'", "id: 'records'"));
+      return start;
+    },
+    check: choose,
+  },
   migrate: { setup: migrationSetup, check: context => migration(context, false) },
   "migration-stale": { setup: migrationSetup, check: context => migration(context, true) },
   "migration-shared": { setup: sharedSetup, check: shared },
