@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 
 import * as aureliaPluginModule from '@aurelia/vite-plugin';
 import { build, type Plugin, type PluginOption } from 'vite';
+import { frameworkEsmAliases } from './framework-esm.js';
 import { createG0RuntimeProbePlugin } from './g0-runtime-probe.js';
 
 import type {
@@ -153,38 +154,7 @@ async function buildLane(
     logLevel: 'warn',
     plugins: [laneDefinitionPlugin(lane), plugins],
     resolve: {
-      alias: {
-        aurelia: resolve(import.meta.dirname, '..', 'node_modules', 'aurelia', 'dist', 'esm', 'index.mjs'),
-        '@aurelia/runtime-html': resolve(
-          import.meta.dirname,
-          '..',
-          'node_modules',
-          '@aurelia',
-          'runtime-html',
-          'dist',
-          'esm',
-          'index.mjs',
-        ),
-        '@aurelia/kernel': frameworkEsmPackage('kernel'),
-        '@aurelia/expression-parser': frameworkEsmPackage('expression-parser'),
-        '@aurelia/platform-browser': frameworkEsmPackage('platform-browser'),
-        '@aurelia/runtime': frameworkEsmPackage('runtime'),
-        '@aurelia/template-compiler': frameworkEsmPackage('template-compiler'),
-        '@aurelia/state': frameworkEsmPackage('state'),
-        '@aurelia/i18n': frameworkEsmPackage('i18n'),
-        '@aurelia/router': resolve(
-          import.meta.dirname,
-          '..',
-          '..',
-          '..',
-          'aurelia',
-          'packages',
-          'router',
-          'dist',
-          'esm',
-          'index.mjs',
-        ),
-      },
+      alias: frameworkEsmAliases('state', 'i18n', 'router'),
     },
     define: {
       __AOT_ASSURANCE_LANE__: JSON.stringify(lane),
@@ -207,20 +177,6 @@ async function buildLane(
   };
 }
 
-function frameworkEsmPackage(packageName: string): string {
-  return resolve(
-    import.meta.dirname,
-    '..',
-    '..',
-    '..',
-    'aurelia',
-    'packages',
-    packageName,
-    'dist',
-    'esm',
-    'index.mjs',
-  );
-}
 
 function laneDefinitionPlugin(lane: 'jit' | 'aot'): Plugin {
   let buildStarts = 0;

@@ -6,8 +6,8 @@ import test from 'node:test';
 import { SemanticAotArtifactProvider } from '@aurelia-ls/aot';
 import { aureliaAot } from '@aurelia-ls/aot-vite';
 import { build } from 'vite';
+import { frameworkEsmAliases, frameworkPackages as framework } from '../out/framework-esm.js';
 
-const framework = resolve(import.meta.dirname, '../../../aurelia/packages');
 const fixture = resolve(import.meta.dirname, '../fixtures/hybrid-runtime');
 const panel = 'src/runtime-panel.html';
 
@@ -52,9 +52,7 @@ test('a late runtime-source refusal or a failing receipt callback retires build 
     root, configFile: false, mode: 'production', logLevel: 'silent',
     plugins: [...preset, control],
     resolve: {
-      alias: Object.fromEntries([
-        'aurelia', 'kernel', 'runtime-html', 'expression-parser', 'runtime', 'template-compiler', 'platform', 'platform-browser',
-      ].map(name => [name === 'aurelia' ? name : '@aurelia/' + name, resolve(framework, name, 'dist/esm/index.mjs')])),
+      alias: frameworkEsmAliases(),
     },
     build: { write: false, sourcemap: true },
   });

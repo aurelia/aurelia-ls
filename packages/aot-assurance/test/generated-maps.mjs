@@ -8,9 +8,9 @@ import test from 'node:test';
 import { SemanticAotArtifactProvider } from '@aurelia-ls/aot';
 import { aureliaAot } from '@aurelia-ls/aot-vite';
 import { build } from 'vite';
+import { frameworkEsmAliases, frameworkPackages as framework } from '../out/framework-esm.js';
 
 const fixture = resolve(import.meta.dirname, '../fixtures/local-templates');
-const framework = resolve(import.meta.dirname, '../../../aurelia/packages');
 const patch = 'local-aot-app.html';
 const complete = 'convention-local-app.html';
 const inline = 'owned-dependency.ts';
@@ -65,8 +65,7 @@ test('minified Vite maps keep authored operations across patches, locals, moves 
       },
     }),
     resolve: {
-      alias: Object.fromEntries(['aurelia', 'kernel', 'runtime-html', 'expression-parser', 'runtime'].map(name =>
-        [name === 'aurelia' ? name : '@aurelia/' + name, resolve(framework, name, 'dist/esm/index.mjs')])),
+      alias: frameworkEsmAliases(),
     },
     define: { __AOT_ASSURANCE_LANE__: JSON.stringify('aot') },
     build: { write: false, minify: true, sourcemap: true, assetsInlineLimit: 0 },

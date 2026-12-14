@@ -8,9 +8,9 @@ import { aureliaAot } from '@aurelia-ls/aot-vite';
 import official from '@aurelia/vite-plugin';
 import { chromium } from 'playwright';
 import { build } from 'vite';
+import { frameworkEsmAliases, frameworkPackages as framework } from '../out/framework-esm.js';
 import { StaticBuildServer } from '../out/server.js';
 
-const framework = resolve(import.meta.dirname, '../../../aurelia/packages');
 
 test('a separate resource script cannot rename a selected or newly visible attribute after admission', async t => {
   const root = await mkdtemp(resolve(tmpdir(), 'aot-attribute-revision-'));
@@ -65,8 +65,7 @@ export class MyApp {}`);
         provider, runtimeConfiguration: 'require-replaceable', conventions,
       }),
       resolve: {
-        alias: Object.fromEntries(['aurelia', 'kernel', 'runtime-html', 'expression-parser', 'runtime', 'template-compiler', 'platform', 'platform-browser']
-          .map(name => [name === 'aurelia' ? name : '@aurelia/' + name, resolve(framework, name, 'dist/esm/index.mjs')])),
+        alias: frameworkEsmAliases(),
       },
       build: { outDir, sourcemap: true, minify: true },
     });

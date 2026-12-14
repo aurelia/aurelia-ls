@@ -9,6 +9,7 @@ import test from 'node:test';
 import official from '@aurelia/vite-plugin';
 import { chromium } from 'playwright';
 import { build as buildVite } from 'vite';
+import { frameworkEsmAliases } from '../out/framework-esm.js';
 import { ProductionBuildBatch } from '../out/build.js';
 import { assertAotBuildEvidence } from '../out/evidence.js';
 import { StaticBuildServer } from '../out/server.js';
@@ -318,9 +319,7 @@ async function expectRecursiveRefusal(t, source, journey, reason) {
   await buildVite({
     root, configFile: false, mode: 'production', logLevel: 'silent',
     plugins: [official({ include: '**/src/**/*.{ts,js,html}', transformStandardDecorators: true })],
-    resolve: { alias: {
-      '@aurelia/runtime-html': resolve(import.meta.dirname, '../../../aurelia/packages/runtime-html/dist/esm/index.mjs'),
-    } },
+    resolve: { alias: frameworkEsmAliases() },
     build: { outDir, minify: false },
   });
   const browser = await chromium.launch();

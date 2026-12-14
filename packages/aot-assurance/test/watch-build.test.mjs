@@ -10,12 +10,10 @@ import { SemanticAotArtifactProvider } from '@aurelia-ls/aot';
 import { AOT_RECEIPT_FILE, aureliaAot } from '@aurelia-ls/aot-vite';
 import { chromium } from 'playwright';
 import { build } from 'vite';
+import { frameworkEsmAliases, frameworkPackages as framework } from '../out/framework-esm.js';
 import { StaticBuildServer } from '../out/server.js';
 
-const framework = resolve(import.meta.dirname, '../../../aurelia/packages');
-const alias = Object.fromEntries([
-  'aurelia', 'kernel', 'runtime-html', 'expression-parser', 'runtime', 'template-compiler', 'platform', 'platform-browser',
-].map(name => [name === 'aurelia' ? name : '@aurelia/' + name, resolve(framework, name, 'dist/esm/index.mjs')]));
+const alias = frameworkEsmAliases();
 
 const main = registered => `import { Aurelia, StandardConfiguration } from '@aurelia/runtime-html';
 import { MyApp } from './my-app';

@@ -10,9 +10,9 @@ import { aureliaAot } from '@aurelia-ls/aot-vite';
 import official from '@aurelia/vite-plugin';
 import { chromium } from 'playwright';
 import { build } from 'vite';
+import { frameworkEsmAliases, frameworkPackages as framework } from '../out/framework-esm.js';
 import { StaticBuildServer } from '../out/server.js';
 
-const framework = resolve(import.meta.dirname, '../../../aurelia/packages');
 const fixture = resolve(import.meta.dirname, '../fixtures/hybrid-runtime');
 const panel = 'src/runtime-panel.html';
 const setterDeclaration = '@bindable({ set: (value: unknown) => String(value).trim() })';
@@ -83,9 +83,7 @@ async function deliver(root, mode, { runtimeConfiguration = 'preserve', afterOpe
     root, configFile: false, mode: 'production', logLevel: 'silent',
     plugins: [beforeLoader, plugins, compilerProbe(root)],
     resolve: {
-      alias: Object.fromEntries(['aurelia', 'kernel', 'runtime-html', 'expression-parser', 'runtime',
-        'template-compiler', 'platform', 'platform-browser'].map(name =>
-        [name === 'aurelia' ? name : '@aurelia/' + name, resolve(framework, name, 'dist/esm/index.mjs')])),
+      alias: frameworkEsmAliases(),
     },
     build: { outDir, minify: true },
   });
