@@ -3,17 +3,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type {
   CorpusFile,
-  CorpusFileKind,
   DocsCorpus,
   DuplicateNavigationTarget,
   GitBookNavigation,
   NavigationNode
 } from './corpus-types.js';
 import { normalizeMarkdownPath, parseMarkdownDocument } from './markdown-parser.js';
+import { classifyFileKind, discoverCorpusFiles } from './corpus-files.js';
 
 export function readDocsCorpusFromFileSystem(rootDir: string): DocsCorpus {
   const absoluteRoot = path.resolve(rootDir);
-  const discoveredPaths = discoverFiles(absoluteRoot);
+  const discoveredPaths = discoverCorpusFiles(absoluteRoot);
   const files = discoveredPaths.map((relativePath) => readCorpusFile(absoluteRoot, relativePath));
   const markdownPaths = files
     .filter((file) => file.kind === 'markdown')
@@ -110,28 +110,6 @@ export function parseGitBookNavigation(
   };
 }
 
-function discoverFiles(rootDir: string): string[] {
-  const results: string[] = [];
-
-  const visit = (absoluteDir: string): void => {
-    const entries = fs.readdirSync(absoluteDir, { withFileTypes: true })
-      .sort((left, right) => left.name.localeCompare(right.name));
-    for (const entry of entries) {
-      const absolutePath = path.join(absoluteDir, entry.name);
-      if (entry.isDirectory()) {
-        visit(absolutePath);
-        continue;
-      }
-      if (entry.isFile()) {
-        results.push(normalizeMarkdownPath(path.relative(rootDir, absolutePath)));
-      }
-    }
-  };
-
-  visit(rootDir);
-  return results;
-}
-
 function readCorpusFile(rootDir: string, relativePath: string): CorpusFile {
   const absolutePath = path.join(rootDir, relativePath);
   const bytes = fs.readFileSync(absolutePath);
@@ -141,17 +119,6 @@ function readCorpusFile(rootDir: string, relativePath: string): CorpusFile {
     byteLength: bytes.byteLength,
     sha256: createHash('sha256').update(bytes).digest('hex')
   };
-}
-
-function classifyFileKind(relativePath: string): CorpusFileKind {
-  const extension = path.extname(relativePath).toLowerCase();
-  if (extension === '.md') {
-    return 'markdown';
-  }
-  if (extension === '.png' || extension === '.jpg' || extension === '.jpeg' || extension === '.webp') {
-    return 'image';
-  }
-  return 'other';
 }
 
 function parseNavigationTarget(link: string): { targetPath?: string; targetAnchor?: string } {

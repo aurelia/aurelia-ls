@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { CorpusFileKind } from './corpus-types.js';
 import { readDocsCorpusFromFileSystem } from './file-system-corpus.js';
-import { normalizeMarkdownPath } from './markdown-parser.js';
+import { classifyFileKind, discoverCorpusFiles } from './corpus-files.js';
 
 export const AURELIA_USER_DOCS_CORPUS_ID = 'aurelia-user-docs';
 export const AURELIA_USER_DOCS_SNAPSHOT_ROOT = 'docs/aurelia-user-docs';
@@ -72,7 +72,7 @@ export function createAureliaUserDocsSnapshot(options: DocsSnapshotOptions): Doc
     fs.rmSync(manifestPath, { force: true });
   }
 
-  const relativePaths = discoverFiles(sourceRootDir);
+  const relativePaths = discoverCorpusFiles(sourceRootDir);
   const files: DocsSnapshotFile[] = [];
   let totalBytes = 0;
   let markdownFileCount = 0;
@@ -162,39 +162,6 @@ export function readGitRevisionForPath(rootDir: string): string | undefined {
 
 function defaultPackageRoot(): string {
   return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-}
-
-function discoverFiles(rootDir: string): string[] {
-  const results: string[] = [];
-
-  const visit = (absoluteDir: string): void => {
-    const entries = fs.readdirSync(absoluteDir, { withFileTypes: true })
-      .sort((left, right) => left.name.localeCompare(right.name));
-    for (const entry of entries) {
-      const absolutePath = path.join(absoluteDir, entry.name);
-      if (entry.isDirectory()) {
-        visit(absolutePath);
-        continue;
-      }
-      if (entry.isFile()) {
-        results.push(normalizeMarkdownPath(path.relative(rootDir, absolutePath)));
-      }
-    }
-  };
-
-  visit(rootDir);
-  return results;
-}
-
-function classifyFileKind(relativePath: string): CorpusFileKind {
-  const extension = path.extname(relativePath).toLowerCase();
-  if (extension === '.md') {
-    return 'markdown';
-  }
-  if (extension === '.png' || extension === '.jpg' || extension === '.jpeg' || extension === '.webp') {
-    return 'image';
-  }
-  return 'other';
 }
 
 function ensureDirectoryContains(parent: string, child: string, label: string): void {

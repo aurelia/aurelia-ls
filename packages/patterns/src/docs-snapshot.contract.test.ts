@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { readDocsCorpusFromFileSystem } from './corpus/file-system-corpus.js';
 import {
   AURELIA_USER_DOCS_MANIFEST_FILE,
   AURELIA_USER_DOCS_SNAPSHOT_ROOT,
@@ -10,6 +11,43 @@ import {
   readBundledAureliaUserDocsCorpus,
   readBundledAureliaUserDocsManifest
 } from './corpus/docs-snapshot.js';
+
+test('snapshot and live docs keep regular reparse files without following links', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'patterns-docs-reparse-'));
+  const source = path.join(root, 'source');
+  const output = path.join(root, 'package');
+  const other = path.join(root, 'outside');
+  try {
+    fs.mkdirSync(source);
+    fs.mkdirSync(other);
+    fs.writeFileSync(path.join(source, 'TOC.md'), '- [Guide](guide.md)\n');
+    fs.writeFileSync(path.join(source, 'guide.md'), '# Guide\n');
+    fs.writeFileSync(path.join(other, 'not-bundled.md'), '# Outside\n');
+    fs.symlinkSync(other, path.join(source, 'external'), 'junction');
+    if (process.platform !== 'win32') {
+      fs.symlinkSync(path.join(other, 'not-bundled.md'), path.join(source, 'alias.md'));
+    }
+
+    // On Windows a regular file can have a reparse tag that makes the
+    // directory listing report a symlink. lstat still sees the file itself.
+    const { isFile, isSymbolicLink } = fs.Dirent.prototype;
+    t.mock.method(fs.Dirent.prototype, 'isFile', function (this: fs.Dirent) {
+      return this.name !== 'TOC.md' && isFile.call(this);
+    });
+    t.mock.method(fs.Dirent.prototype, 'isSymbolicLink', function (this: fs.Dirent) {
+      return this.name === 'TOC.md' || isSymbolicLink.call(this);
+    });
+    const manifest = createAureliaUserDocsSnapshot({ sourceRootDir: source, outputRootDir: output });
+    assert.deepEqual(manifest.files.map(file => file.relativePath).sort(), ['TOC.md', 'guide.md']);
+    for (const corpus of [readDocsCorpusFromFileSystem(source), readBundledAureliaUserDocsCorpus(output)]) {
+      assert.deepEqual(corpus.files, manifest.files);
+      assert.deepEqual(corpus.navigation.targetPaths, ['guide.md']);
+    }
+  } finally {
+    t.mock.restoreAll();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('docs snapshot copies corpus files and writes a manifest', () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'patterns-docs-snapshot-'));
