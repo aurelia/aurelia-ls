@@ -4,6 +4,8 @@ import type { ClientContext } from "../../core/context.js";
 import type { OwnContribution } from "../../core/feature.js";
 import { documentUriIdentityKey, sameDocumentUri } from "../../core/uri-identity.js";
 import { workspaceFolderContainsUri } from "../../workspace-activation.js";
+import { hasSynchronizedLanguage } from "../../client-languages.js";
+import { capturePreviewReturn } from "./edit-preview.js";
 
 // All reviews on this extension instance compete for the same picker. A slow
 // response must not replace another command's newer UI, even in another root.
@@ -19,10 +21,13 @@ export function projectReviewCommand(
   let pending: CancellationTokenSource | undefined;
   own({ dispose: () => pending?.cancel() });
   return async () => {
-    activeReviews.get(ctx)?.cancel();
+    const previous = activeReviews.get(ctx);
     const cancellation = pending = new ctx.vscode.CancellationTokenSource();
     activeReviews.set(ctx, cancellation);
     try {
+      const resume = previous && capturePreviewReturn(ctx, cancellation.token);
+      previous?.cancel();
+      if (resume && (!await resume.ready || !resume.current())) return false;
       return await run(cancellation);
     } catch (error) {
       if (!cancellation.token.isCancellationRequested) {
@@ -57,6 +62,46 @@ export function projectReviewSession(
   const sameOrigin = () => !token.isCancellationRequested && !document.isClosed
     && vscode.window.activeTextEditor?.document === document && sameSession(document.uri);
   const current = () => sameOrigin() && document.version === params.documentVersion;
+  // A project review may sit in a picker or a native diff after its last read.
+  // Losing that Worker must revoke the UI as well as requests. Do not bind this
+  // lease to editor focus: inspecting a read-only diff deliberately changes it.
+  const watchProject = () => {
+    let revision = 0;
+    const observed = new WeakMap<TextDocument, number>();
+    const input = (uri: Uri) => /\.(?:[cm]?[jt]sx?|html|jsonc?|css)$/iu.test(uri.path) && sameSession(uri);
+    for (const open of vscode.workspace.textDocuments) {
+      if (input(open.uri)) observed.set(open, open.version);
+    }
+    const change = (uri: Uri) => { if (input(uri)) revision++; };
+    const subscriptions = [
+      languageClient.onDidChangeSessions(() => { if (!sameSession(document.uri)) cancellation.cancel(); }),
+      vscode.workspace.onDidOpenTextDocument(open => {
+        if (open === document && !hasSynchronizedLanguage(open)) cancellation.cancel();
+        if (input(open.uri)) {
+          observed.set(open, open.version);
+          revision++;
+        }
+      }),
+      vscode.workspace.onDidChangeTextDocument(({ document: open }) => {
+        if (observed.get(open) !== open.version && input(open.uri)) {
+          observed.set(open, open.version);
+          revision++;
+        }
+      }),
+      vscode.workspace.onDidCloseTextDocument(open => {
+        if (open === document && open.isClosed) cancellation.cancel();
+        if (observed.delete(open)) revision++;
+      }),
+      ...session.fileEvents.flatMap(watcher => [
+        watcher.onDidCreate(change), watcher.onDidChange(change), watcher.onDidDelete(change),
+      ]),
+    ];
+    // A non-modal notification can outlive cancellation until the user responds.
+    // Release our observers immediately, not only on command settlement.
+    const dispose = () => { for (const subscription of subscriptions.splice(0)) subscription.dispose(); };
+    subscriptions.push(token.onCancellationRequested(dispose));
+    return { get revision() { return revision; }, dispose };
+  };
   const read = <T>(request: () => Promise<T>) => vscode.window.withProgress({
     location: vscode.ProgressLocation.Notification, title, cancellable: true,
   }, async (_, progress) => {
@@ -158,5 +203,5 @@ export function projectReviewSession(
     };
     return { ready: () => ready(), unsaved, navigate };
   };
-  return { params, current, sameOrigin, read, guard };
+  return { params, current, sameOrigin, read, guard, watchProject };
 }

@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
-import type { CancellationToken, Disposable, QuickPickItem } from "vscode";
+import type { CancellationToken, Disposable, QuickPickItem, Uri } from "vscode";
 import { expect, test, vi } from "vitest";
 import {
-  aureliaWorkspaceEditContentRevision, type ReviewLocation, type RouterMigrationEntry, type RouterMigrationParams,
+  AURELIA_WORKSPACE_EDIT_TRANSACTION_SCHEMA, aureliaWorkspaceEditContentRevision,
+  type ReviewLocation, type RouterMigrationEntry, type RouterMigrationParams,
   type RouterMigrationEditParams, type RouterMigrationEditResponse, type RouterMigrationResponse, type RouterMigrationReview,
   type RouterMigrationSite, type RouterMigrationSiteReview, type RouterMigrationSitesParams, type RouterMigrationSitesResponse,
   type RouterProjectsResponse,
@@ -118,8 +119,11 @@ function harness() {
   const active = buffer(origin, 1);
   const config = { ...buffer(configuration.uri, 7), languageId: "jsonc", isDirty: true };
   const sibling = buffer("file:///repo/app/dependency.ts", 3);
-  const session = { client: {}, incarnation: 1, folder: { uri: vscode.Uri.parse("file:///repo") },
+  const watcher = vscode.workspace.createFileSystemWatcher("**/*");
+  const sessionsChanged = new vscode.EventEmitter<void>();
+  const session = { client: {}, incarnation: 1, fileEvents: [watcher], folder: { uri: vscode.Uri.parse("file:///repo") },
     workspace: { key: "repo", name: "Repository", uri: "file:///repo" } };
+  const sessionForUri = vi.fn((_uri: string | Uri): typeof session | undefined => session);
   type Catalog = typeof session & RouterProjectsResponse & { failed: boolean };
   const getRouterProjects = vi.fn(async (_token: CancellationToken, _workspaceKey?: string): Promise<Catalog[]> => []);
   const getRouterMigrationSites = vi.fn(async (
@@ -135,7 +139,7 @@ function harness() {
     vscode: api, extension: stubExtensionContext(vscode), errors, logger,
     lsp: { getRouterMigrationSites, getRouterMigration, getRouterMigrationEdit, getRouterProjects,
       onAnalysisChanged: subscription },
-    languageClient: { sessions: [], sessionForUri: () => session, onDidChangeSessions: subscription },
+    languageClient: { sessions: [], sessionForUri, onDidChangeSessions: sessionsChanged.event },
   } as never, contribution => { contributions.push(contribution); return contribution; });
   const progress = new vscode.CancellationTokenSource();
   const pick = vi.fn<(items: readonly Item[], picker?: Picker) => Item | typeof waitForInput | undefined>();
@@ -185,7 +189,7 @@ function harness() {
     getRouterMigration.mockResolvedValue({ ...review, rows: review.rows.map(row => ({ ...row, source })) });
   };
   return { run, pick, checks, message, getRouterProjects, getRouterMigrationSites, getRouterMigration, getRouterMigrationEdit, useSource,
-    recorded, active, config, session, sibling, open, progress, buffer, vscode,
+    recorded, active, config, session, sibling, open, progress, buffer, vscode, watcher, sessionsChanged, sessionForUri,
     dispose: () => contributions.forEach(item => item.dispose()) };
 }
 
@@ -642,11 +646,120 @@ test("typing in the source cancels the scan, not the next review", async () => {
     h.sibling.version++;
     h.recorded.fireDocumentChanged(h.sibling);
     return { ...index, documentVersion: h.active.version };
-  });
+  }).mockResolvedValueOnce({ ...index, documentVersion: h.active.version });
   await h.run();
   expect(h.getRouterMigrationSites.mock.calls[1]?.[1].isCancellationRequested).toBe(false);
+  // An unrelated version that moved during the read is not itself proof of
+  // stale evidence. The same key still authorizes a fresh result.
+  expect(h.getRouterMigrationSites.mock.calls[2]?.[0]).toMatchObject({
+    uri: origin, documentVersion: 2, reviewKey: index.reviewKey, page: { size: 1 },
+  });
   expect(h.pick).toHaveBeenCalledOnce();
 });
+
+test.each(["registration", "closed route", "dirty open", "close and reopen", "another edit during recheck"])(
+  "withdraws the first index before it can appear over a newer input: %s", async outcome => {
+    const h = harness();
+    const route = h.vscode.Uri.parse("file:///repo/app/off-page.ts");
+    h.getRouterMigrationSites.mockImplementationOnce(async () => {
+      if (outcome === "closed route") h.watcher.fireChange(route);
+      else if (outcome === "dirty open") {
+        const dirty = { ...h.buffer(route.toString(), 1), isDirty: true };
+        h.recorded.fireDocumentOpened(dirty);
+      } else if (outcome === "close and reopen") {
+        h.recorded.fireDocumentClosed(h.sibling);
+        h.recorded.fireDocumentOpened({ ...h.sibling });
+      } else {
+        h.sibling.version++;
+        h.recorded.fireDocumentChanged(h.sibling);
+      }
+      return index;
+    }).mockImplementationOnce(async () => {
+      if (outcome !== "another edit during recheck") return { status: "stale" };
+      h.watcher.fireChange(route);
+      return index;
+    });
+    await h.run();
+    expect(h.getRouterMigrationSites.mock.calls[1]?.[0]).toMatchObject({ reviewKey: index.reviewKey, page: { size: 1 } });
+    expect(h.pick).not.toHaveBeenCalled();
+    expect(h.message.mock.calls[0]?.[0]).toContain("changed");
+    expect(h.getRouterMigrationEdit).not.toHaveBeenCalled();
+    await h.run();
+    expect(h.getRouterMigrationSites.mock.calls[2]?.[0]).toEqual(siteRequest);
+    expect(h.pick).toHaveBeenCalledOnce();
+  },
+);
+
+test("metadata-only notifications and another client's activity do not replay a pending read", async () => {
+  const h = harness();
+  h.sessionForUri.mockImplementation(uri => uri.toString().startsWith("file:///other/") ? undefined : h.session);
+  h.getRouterMigrationSites.mockImplementationOnce(async () => {
+    h.recorded.fireDocumentChanged(h.sibling);
+    const other = h.buffer("file:///other/app/main.ts", 4);
+    h.recorded.fireDocumentOpened(other);
+    h.recorded.fireDocumentChanged(other);
+    h.recorded.fireDocumentClosed(other);
+    h.watcher.fireChange(other.uri);
+    h.sessionsChanged.fire();
+    return index;
+  });
+  await h.run();
+  expect(h.getRouterMigrationSites).toHaveBeenCalledOnce();
+  expect(h.pick).toHaveBeenCalledOnce();
+});
+
+test.each(["scan", "pending placement", "project picker", "site picker", "origin closed"])(
+  "releases the old command on withdrawal without hiding the next picker: %s", async phase => {
+    const h = harness();
+    const withdraw = () => {
+      if (phase === "origin closed") {
+        h.active.isClosed = true;
+        h.recorded.fireDocumentClosed(h.active);
+      } else {
+        h.session.incarnation++;
+        h.sessionsChanged.fire();
+      }
+    };
+    if (phase === "scan") h.getRouterMigrationSites.mockImplementationOnce(async () => { withdraw(); return index; });
+    else if (phase === "pending placement") {
+      h.pick.mockImplementationOnce(pickAction("site"));
+      h.getRouterMigration.mockImplementationOnce(async () => { withdraw(); return review; });
+    } else {
+      if (phase === "site picker") h.pick.mockImplementationOnce(pickAction("site"));
+      h.pick.mockReturnValueOnce(waitForInput);
+    }
+    const pending = h.run();
+    if (phase === "scan" || phase === "pending placement") {
+      await pending;
+      expect(h.pick).toHaveBeenCalledTimes(phase === "scan" ? 0 : 1);
+    } else {
+      await vi.waitFor(() => expect(h.recorded.quickPicks.at(-1)?.visible).toBe(true));
+      const old = h.recorded.quickPicks.at(-1)!;
+      h.sessionsChanged.fire(); // same client and incarnation
+      expect(old.visible).toBe(true);
+      withdraw();
+      expect(old.visible).toBe(false);
+      old.accept(1);
+    }
+    expect(h.getRouterMigrationSites.mock.calls[0]?.[1].isCancellationRequested).toBe(true);
+    if (phase === "origin closed") {
+      const reopened = { ...h.active, isClosed: false };
+      h.vscode.workspace.textDocuments[0] = reopened;
+      h.vscode.window.activeTextEditor = { document: reopened };
+    }
+    h.pick.mockReturnValueOnce(waitForInput);
+    const replacement = h.run();
+    await pending;
+    await vi.waitFor(() => expect(h.recorded.quickPicks.at(-1)?.visible).toBe(true));
+    const latest = h.recorded.quickPicks.at(-1)!;
+    expect(h.getRouterMigrationSites.mock.calls.at(-1)?.[1].isCancellationRequested).toBe(false);
+    latest.hide();
+    await replacement;
+    expect(h.open).not.toHaveBeenCalled();
+    expect(h.message).not.toHaveBeenCalled();
+    expect(h.getRouterMigrationEdit).not.toHaveBeenCalled();
+  },
+);
 
 test.each(["detail", "outcomes", "related", "related destination", "filter", "more"])(
   "never presents obsolete closed-file evidence when opening %s", async destination => {
@@ -693,6 +806,62 @@ test("a second review cancels a visible site picker without accepting its select
   stale.accept(1);
   expect(h.open).not.toHaveBeenCalled();
   expect(h.getRouterMigrationEdit).not.toHaveBeenCalled();
+  expect(h.message).not.toHaveBeenCalled();
+});
+
+test("withdrawal closes only the old router preview without replaying or confirming it", async () => {
+  const h = harness();
+  h.active.isDirty = true;
+  const selected = entry.registration!;
+  h.useSource(selected);
+  const replacement = "{ component: 'reports' }";
+  h.getRouterMigrationEdit.mockImplementation(async params => ({
+    ...params, status: "proposed", oldText: entry.text, newText: replacement, source: selected,
+    projectKey: review.projectKey, projectRootUri: review.projectRootUri, targetRevision: review.targetRevision,
+    planKey: "verified", proposalId: "proof", reason: "Changed destination.", preserves: [], tradeoffs: [], manualChecks: [],
+    placements: review.rows.map(row => ({
+      rowId: row.id, placement: row.placement ?? null, owner: row.owner, placementSource: row.placementSource,
+      before: null, after: null, legacy: null, editedBefore: null, editedAfter: null, editedLegacy: null,
+    })),
+    workspaceEdit: {
+      documentChanges: [{ textDocument: { uri: origin, version: 1 }, edits: [{ range, newText: replacement }] }],
+      aureliaWorkspaceEditTransaction: {
+        schema: AURELIA_WORKSPACE_EDIT_TRANSACTION_SCHEMA,
+        documents: [{ uri: origin, version: 1, contentRevision: selected.contentRevision, physicalPath: null }],
+      },
+    },
+  }));
+  class Diff {
+    constructor(readonly original: Uri, readonly modified: Uri) {}
+  }
+  const tabs = [{ input: new Diff(h.active.uri as unknown as Uri, h.config.uri as unknown as Uri) }];
+  const confirm = vi.fn();
+  const close = vi.fn(async () => true);
+  Object.assign(h.vscode, { TabInputTextDiff: Diff });
+  Object.assign(h.vscode.window, {
+    showWarningMessage: confirm,
+    tabGroups: { activeTabGroup: { viewColumn: 1 }, all: [{ tabs }], close, onDidChangeTabs: () => ({ dispose() {} }) },
+  });
+  Object.assign(h.vscode.commands, { executeCommand: async (method: string, a: Uri, b: Uri) => {
+    if (method !== "vscode.diff") return;
+    tabs.push({ input: new Diff(a, b) });
+    h.vscode.window.activeTextEditor = { document: { uri: b } };
+  } });
+  h.pick.mockImplementationOnce(pickAction("site")).mockImplementationOnce(pickAction("change"))
+    .mockImplementationOnce(items => items.find(item => item.label === "Preview Change"));
+  const pending = h.run();
+  await vi.waitFor(() => expect(tabs).toHaveLength(2));
+  const reads = h.getRouterMigrationEdit.mock.calls.length;
+  const token = h.getRouterMigrationEdit.mock.calls.at(-1)![1];
+  h.sessionsChanged.fire(); // An unrelated transition is not a reason to interrupt the diff.
+  expect(token.isCancellationRequested).toBe(false);
+  h.session.incarnation++;
+  h.sessionsChanged.fire();
+  await pending;
+  expect(token.isCancellationRequested).toBe(true);
+  expect(close).toHaveBeenCalledExactlyOnceWith([tabs[1]], true);
+  expect(h.getRouterMigrationEdit).toHaveBeenCalledTimes(reads);
+  expect(confirm).not.toHaveBeenCalled();
   expect(h.message).not.toHaveBeenCalled();
 });
 

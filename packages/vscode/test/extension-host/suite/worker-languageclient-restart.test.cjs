@@ -281,12 +281,25 @@ suite("Worker LanguageClient restart", () => {
       );
 
       const restartStart = observations.length;
-      process.emit(workerRestartHostControlEvent, {
-        schemaVersion: workerRestartHostControlSchema,
-        action: "crash-active-worker",
-        controlId,
-        workspaceKey,
-      });
+      // Start a real review and retire the Worker after computing the index but
+      // before delivering it. The abandoned command may not open a stale picker
+      // or keep the new session waiting for user interaction.
+      await holdWorkerResult(
+        document, "aurelia/routerMigrationSites", result => result?.status === "review",
+        "the live router review", async received => {
+          const pending = vscode.commands.executeCommand("aurelia.reviewRouterMigration");
+          await received();
+          process.emit(workerRestartHostControlEvent, {
+            schemaVersion: workerRestartHostControlSchema,
+            action: "crash-active-worker",
+            controlId,
+            workspaceKey,
+          });
+          const interrupted = await pending;
+          assert.strictEqual(interrupted?.ok, true);
+          assert.strictEqual(interrupted.value, false, "an interrupted review must not consume evidence from a retired Worker");
+        },
+      );
       const withdrawn = await waitForObservation(
         observations,
         restartStart,
@@ -445,23 +458,30 @@ suite("Worker LanguageClient restart", () => {
   });
 });
 
+function holdDiagnostic(target, member, work) {
+  return holdWorkerResult(
+    target, "textDocument/diagnostic", result => result?.items?.some(item => item.message.includes(member)),
+    `a full report for ${member}`, work,
+  );
+}
+
 // Delay one genuine Worker result without changing its id, token or payload. Worker request
 // ids are connection-local, so never intercept a response from an unrelated Worker.
-async function holdDiagnostic(target, member, work) {
+async function holdWorkerResult(target, method, matches, description, work) {
   const post = Worker.prototype.postMessage;
   const emit = Worker.prototype.emit;
   const pending = new Map();
   let release;
   Worker.prototype.postMessage = function(message, ...rest) {
-    if (message?.method === "textDocument/diagnostic" && message.params?.identifier === "aurelia"
-      && vscode.Uri.parse(message.params.textDocument.uri).toString() === target.uri.toString()) {
+    if (message?.method === method && (method !== "textDocument/diagnostic" || message.params?.identifier === "aurelia")
+      && vscode.Uri.parse(message.params.textDocument?.uri ?? message.params.uri).toString() === target.uri.toString()) {
       pending.set(this, message.id);
     }
     return post.call(this, message, ...rest);
   };
   Worker.prototype.emit = function(event, message, ...rest) {
     if (event === "message" && pending.has(this) && pending.get(this) === message?.id
-      && message.result?.items?.some(item => item.message.includes(member))) {
+      && matches(message.result)) {
       release = () => emit.call(this, event, message, ...rest);
       Worker.prototype.postMessage = post;
       Worker.prototype.emit = emit;
@@ -470,7 +490,7 @@ async function holdDiagnostic(target, member, work) {
     return emit.call(this, event, message, ...rest);
   };
   try {
-    await work(() => waitFor(() => release != null, `a full report for ${member}`, 30_000));
+    await work(() => waitFor(() => release != null, description, 30_000));
   } finally {
     Worker.prototype.postMessage = post;
     Worker.prototype.emit = emit;

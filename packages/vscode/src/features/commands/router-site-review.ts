@@ -59,7 +59,10 @@ export async function inspectRouterSite(
     if (!picked) return "cancelled";
     const { item } = picked;
     if (item.action === "back") return "back";
-    if (item.action === "recheck") return "recheck";
+    if (item.action === "recheck") {
+      if (!session.sameOrigin()) throw new ReviewChanged();
+      return "recheck";
+    }
     if (item.action === "change" && index.target === corrected) {
       // The selected row is the matching placement for the compact consent.
       // It never narrows the planner's full-site scope.

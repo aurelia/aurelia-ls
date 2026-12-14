@@ -55,11 +55,12 @@ function harness(origin = script) {
   const html = buffer(template, 1, "aurelia-html", templateText);
   const document = origin === script ? ts : html;
   const selection = { active: origin === script ? { line: 1, character: 15 } : { line: 0, character: 7 } };
-  const session = { client: {}, incarnation: 2, workspace: { key: "repo" } };
+  const session = { client: {}, incarnation: 2, workspace: { key: "repo" }, fileEvents: [] };
   const prepared = { status: "available", placeholder: "label", selectionKey: "card.label" };
   const readPlan = vi.fn(async () => plan());
   const renameFromTs = vi.fn(async (_uri: string, _position: unknown, name?: string) =>
     name == null ? prepared : { status: "success", workspaceEdit: await readPlan(), candidateCount: 0 });
+  const getRouterMigrationSites = vi.fn(async () => ({ status: "unowned" }));
   const prepareTemplateRename = vi.fn(async () => prepared);
   const converted = { entries: () => plan().documentChanges!.map(change => {
     if (!("textDocument" in change)) throw new Error("Expected text edit");
@@ -91,12 +92,13 @@ function harness(origin = script) {
   UserCommandsFeature.activate({
     vscode: api, extension: stubExtensionContext(vscode), errors, logger,
     lsp: { renameFromTs, prepareTemplateRename, renameTemplate: readPlan, convertWorkspaceEdit,
-      getRouterMigration: async () => ({ status: "unowned" }), onAnalysisChanged: subscribe },
+      getRouterMigrationSites, onAnalysisChanged: subscribe },
     languageClient: { sessions: [], sessionForUri: () => session, onDidChangeSessions: subscribe },
   } as never, contribution => { contributions.push(contribution); return contribution; });
   const run = () => recorded.commandHandlers.get(AureliaCommand.PreviewRename)!({ uri: "file:///other.ts", newName: "wrong" });
   return { vscode, recorded, run, ts, html, session, input, pick, warn, apply, converted, readPlan, renameFromTs, prepareTemplateRename,
-    convertWorkspaceEdit, progress, selection, tabs, group, closeTabs, close: (input: Diff) => tabChanged({ closed: [{ input }] }),
+    convertWorkspaceEdit, progress, selection, tabs, group, closeTabs, getRouterMigrationSites,
+    close: (input: Diff) => tabChanged({ closed: [{ input }] }),
     dispose: () => contributions.forEach(item => item.dispose()) };
 }
 
@@ -217,6 +219,51 @@ test("another review retires only the pending rename's snapshot tabs", async () 
   expect(h.apply).not.toHaveBeenCalled();
   expect(h.recorded.shownDocuments).toEqual([]);
 });
+
+test.each(["restored", "switched", "late switch", "edited", "superseded again", "no focus event"])(
+  "starting a new review from inside a foreground diff: %s", async outcome => {
+    const h = harness();
+    const origin = h.vscode.window.activeTextEditor;
+    h.pick.mockImplementationOnce(items => items.find(i => i.action === "diff"));
+    Object.assign(h.vscode.commands, { executeCommand: async (_name: string, a: Uri, b: Uri) => {
+      h.tabs.push({ input: new Diff(a, b) });
+      h.recorded.fireActiveTextEditorChanged({ document: { uri: b, languageId: "html" } });
+    } });
+    const old = h.run();
+    await vi.waitFor(() => expect(h.tabs).toHaveLength(1));
+    const next = h.recorded.commandHandlers.get(AureliaCommand.ReviewRouterMigration)!;
+    if (outcome === "no focus event") vi.useFakeTimers();
+    try {
+      const replacement = next();
+      await old;
+      expect(h.closeTabs).toHaveBeenCalledExactlyOnceWith([h.tabs[0]], true);
+      expect(h.getRouterMigrationSites).not.toHaveBeenCalled();
+      const latest = outcome === "superseded again" ? next() : null;
+      if (outcome === "no focus event") {
+        await vi.runAllTimersAsync();
+      } else {
+        h.recorded.fireActiveTextEditorChanged(undefined);
+        await new Promise(resolve => setImmediate(resolve));
+        expect(h.getRouterMigrationSites).not.toHaveBeenCalled();
+        if (outcome === "edited") h.ts.version++;
+        h.recorded.fireActiveTextEditorChanged(outcome === "switched" ? { document: h.html } : origin);
+        if (outcome === "late switch") h.recorded.fireActiveTextEditorChanged({ document: h.html });
+      }
+      await Promise.all([replacement, latest]);
+      if (outcome === "restored" || outcome === "superseded again") {
+        expect(h.getRouterMigrationSites).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ uri: script, documentVersion: 3 }), expect.anything(),
+        );
+      } else {
+        expect(h.getRouterMigrationSites).not.toHaveBeenCalled();
+      }
+      expect(h.apply).not.toHaveBeenCalled();
+      expect(h.recorded.shownDocuments).toEqual([]);
+    } finally {
+      if (outcome === "no focus event") vi.useRealTimers();
+    }
+  },
+);
 
 test("moving the caret before preparation settles must not open the old input", async () => {
   const h = harness(template);

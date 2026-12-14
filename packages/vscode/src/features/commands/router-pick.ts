@@ -46,12 +46,20 @@ export async function routerPick(
   const subscriptions: { dispose(): void }[] = [];
   try {
     return await new Promise<{ item: MigrationItem; search: string } | undefined>(resolve => {
-      const finish = (item?: MigrationItem) => resolve(item && !token.isCancellationRequested
-        ? { item, search: picker.value } : undefined);
+      let done = false;
+      const finish = (item?: MigrationItem, hidden = false) => {
+        if (done) return;
+        done = true;
+        const result = item && !token.isCancellationRequested ? { item, search: picker.value } : undefined;
+        // Dismiss on this picker's own event. A later finally can run after a
+        // superseding review has already acquired the window's quick input.
+        if (!hidden) picker.hide();
+        resolve(result);
+      };
       subscriptions.push(
         picker.onDidChangeValue(value => { picker.items = searchItems(items, value); }),
         picker.onDidAccept(() => finish(picker.selectedItems[0])),
-        picker.onDidHide(() => finish()),
+        picker.onDidHide(() => finish(undefined, true)),
         picker.onDidTriggerButton(button => finish(actions.get(button))),
         token.onCancellationRequested(() => finish()),
       );
@@ -59,7 +67,6 @@ export async function routerPick(
     });
   } finally {
     for (const subscription of subscriptions) subscription.dispose();
-    picker.hide();
     picker.dispose();
   }
 }

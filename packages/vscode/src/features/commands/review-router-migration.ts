@@ -103,9 +103,11 @@ async function reviewProject(
     return true;
   };
 
+  const inputs = session.watchProject();
   try {
     const blocked = unsynced();
-    if (blocked) return retry(blocked);
+    if (blocked) return await retry(blocked);
+    let verified = inputs.revision;
     const index = await session.read(() => readRouterSites(lsp, params, token));
     if (!session.current()) throw new ReviewChanged();
     if (index.status === "ambiguous" || index.status === "unowned" || index.status === "unavailable") {
@@ -126,11 +128,13 @@ async function reviewProject(
     const ready = () => guard.ready() && !unsynced();
     const fresh = async () => {
       if (!ready()) throw new ReviewChanged();
+      const observed = inputs.revision;
       const value = await session.read(() => lsp.getRouterMigrationSites({
         ...params, reviewKey: first.reviewKey, page: { size: 1, cursor: null },
       }, token));
-      if (!ready() || value?.status !== "review" || value.reviewKey !== first.reviewKey
+      if (!ready() || inputs.revision !== observed || value?.status !== "review" || value.reviewKey !== first.reviewKey
         || value.target !== first.target || value.revision !== first.revision) throw new ReviewChanged();
+      verified = observed;
       return true;
     };
     const checks = tools.checks.forReview(vscode, owner, index, tools.memory.history(owner, first));
@@ -142,6 +146,10 @@ async function reviewProject(
     let resume = true;
     while (ready()) {
       if (list.status !== "review") throw new ReviewChanged();
+      // The guard was created *after* reading the index. A registration or
+      // dependency without any router site may already have changed in flight.
+      // Recheck the whole key rather than assuming every file event mattered.
+      if (inputs.revision !== verified) await fresh();
       const previous = resume ? tools.memory.recover(owner, first, index.rows) : null;
       const model = projectItems(vscode, list, scope.filter, guard.unsaved, checks.label(),
         previous?.status === "matched" ? previous.site : previous?.status === "unmatched" ? "unmatched" : null, index.rows);
@@ -203,6 +211,8 @@ async function reviewProject(
   } catch (error) {
     if (token.isCancellationRequested) return false;
     if (!(error instanceof ReviewChanged)) throw error;
-    return retry(unsynced() ?? "Router evidence changed. Discard these results and recheck?");
+    return await retry(unsynced() ?? "Router evidence changed. Discard these results and recheck?");
+  } finally {
+    inputs.dispose();
   }
 }

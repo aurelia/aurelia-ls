@@ -1,12 +1,56 @@
 import { randomUUID } from "node:crypto";
 import type { ProtocolWorkspaceEdit } from "@aurelia-ls/language-server/protocol";
-import type { CancellationToken, Tab } from "vscode";
+import type { CancellationToken, Tab, TextDocument } from "vscode";
 import type { ClientContext } from "../../core/context.js";
 import type { OwnContribution } from "../../core/feature.js";
 import type { VscodeApi } from "../../vscode-api.js";
 
 export type FilePreview = { name: string; before: string; after: string };
 export type PreviewDiff = (file: FilePreview, line: number, token: CancellationToken) => Promise<boolean>;
+
+const previews = new WeakMap<ClientContext, {
+  origin: TextDocument;
+  focused: () => boolean;
+}>();
+
+/**
+ * Starting a new review while the prior diff is focused cancels that diff.
+ * The workbench closes it asynchronously. Never use the temporary snapshot
+ * as the new command's origin or silently switch to another editor on close.
+ */
+export function capturePreviewReturn(ctx: ClientContext, token: CancellationToken) {
+  const preview = previews.get(ctx);
+  if (!preview?.focused()) return undefined;
+  // The host can report the tab closed before publishing the replacement editor.
+  // A second supersession in this gap must still recognize the retiring snapshot.
+  const pending = { ...preview };
+  previews.set(ctx, pending);
+  const { window } = ctx.vscode;
+  const { origin } = preview;
+  const version = origin.version;
+  const column = window.tabGroups.activeTabGroup.viewColumn;
+  const current = () => !token.isCancellationRequested && window.activeTextEditor?.document === origin
+    && !origin.isClosed && origin.version === version && window.tabGroups.activeTabGroup.viewColumn === column;
+  const subscriptions: { dispose(): void }[] = [];
+  let deadline: ReturnType<typeof setTimeout>;
+  const ready = new Promise<boolean>(resolve => {
+    // A failed native close must not strand the replacement command. Only
+    // an actual return to the same live document can authorize a restart.
+    deadline = setTimeout(() => resolve(false), 5_000);
+    subscriptions.push(
+      token.onCancellationRequested(() => resolve(false)),
+      window.onDidChangeActiveTextEditor(editor => {
+        if (!editor || preview.focused()) return;
+        resolve(editor.document === origin && current());
+      }),
+    );
+  }).finally(() => {
+    if (previews.get(ctx) === pending) previews.delete(ctx);
+    clearTimeout(deadline);
+    for (const subscription of subscriptions) subscription.dispose();
+  });
+  return { ready, current };
+}
 
 /** Only render text edits authenticated by assertWorkspaceEditTransactionCurrent. */
 export function* previewFiles(
@@ -56,6 +100,11 @@ export function createPreviewDiff(ctx: ClientContext, own: OwnContribution, sche
     const before = snapshot("before");
     const after = snapshot("after");
     const origin = vscode.window.activeTextEditor;
+    const focused = () => {
+      const uri = vscode.window.activeTextEditor?.document.uri.toString();
+      return uri === before.toString() || uri === after.toString();
+    };
+    const preview = origin && { origin: origin.document, focused };
     const groups = vscode.window.tabGroups;
     const column = groups.activeTabGroup.viewColumn;
     const matches = ({ input }: Tab) => input instanceof vscode.TabInputTextDiff
@@ -64,23 +113,22 @@ export function createPreviewDiff(ctx: ClientContext, own: OwnContribution, sche
     const subscriptions: { dispose(): void }[] = [];
     const closed = new Promise<boolean>(resolve => {
       let lastClosed = false;
-      let focused = true;
+      let wasFocused = true;
       // VS Code can publish a tab close before switching the active text
       // editor from the snapshot to the previous buffer. Wait for that event,
       // not a timer or a forced showTextDocument that might interrupt typing.
       const onFocus = () => {
         const editor = vscode.window.activeTextEditor;
-        const uri = editor?.document.uri.toString();
-        const snapshot = uri === before.toString() || uri === after.toString();
+        const snapshot = focused();
         if (!lastClosed) {
-          if (editor && remaining().length) focused = snapshot;
+          if (editor && remaining().length) wasFocused = snapshot;
           return;
         }
         // The minimum host can replace the Tab object for an unchanged
         // editor. Compare the group and the live document instead.
         const group = groups.activeTabGroup;
         const tab = group.activeTab;
-        if (!focused || !tab || group.viewColumn !== column) resolve(false);
+        if (!wasFocused || !tab || group.viewColumn !== column) resolve(false);
         else if (editor && !snapshot) resolve(editor.document === origin?.document);
         else if (!(tab.input instanceof vscode.TabInputText || tab.input instanceof vscode.TabInputTextDiff)) {
           resolve(false);
@@ -94,6 +142,7 @@ export function createPreviewDiff(ctx: ClientContext, own: OwnContribution, sche
       }));
     });
     try {
+      if (preview) previews.set(ctx, preview);
       await vscode.commands.executeCommand("vscode.diff", before, after, `${label} · ${file.name} · Close preview to continue`, {
         viewColumn: vscode.ViewColumn.Active, preserveFocus: false, preview: false,
         selection: new vscode.Range(line, 0, line, 0),
@@ -106,6 +155,7 @@ export function createPreviewDiff(ctx: ClientContext, own: OwnContribution, sche
       }
       return resume;
     } finally {
+      if (previews.get(ctx) === preview) previews.delete(ctx);
       for (const subscription of subscriptions) subscription.dispose();
       snapshots.delete(before.toString());
       snapshots.delete(after.toString());
