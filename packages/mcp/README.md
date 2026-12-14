@@ -62,6 +62,26 @@ install lets the analyzer use the workspace's TypeScript package. Then call
 `aurelia_app_query` with `queryKind=typescript-diagnostic-summary` and prefer
 `relation=same-package`.
 
+### If the app uses TypeScript 7
+
+Installing the server in a separate tools directory with TypeScript 6 can
+let it run alongside a TypeScript 7 project. **That does not give the server
+a TypeScript 7 checker.** A successful install, or even a correct rename,
+doesn't establish that the diagnostics agree.
+
+For example, the [checker rehearsal](../../scripts/release-hosts/checker.mjs)
+uses a conditional type that takes the first character of a string. With
+an emoji first, the 7.0.2 compiler and the 6.0.3 checker select different
+members. A template can then report a missing member even though the app
+typechecks. Replacing the emoji with an ASCII character removes the
+disagreement in this example.
+
+Check the compiler actually used by the app and the analyzer and workspace
+versions in the diagnostic answer. A package alias can make the manifest
+version differ from the loaded API. For a TypeScript 7 build, verify findings
+with that build rather than changing working code to satisfy a different
+checker. The supported MCP peer range remains `>=5.9 <7`.
+
 ## Tool Surface
 
 The server registers 19 tools:
@@ -92,7 +112,9 @@ inspection, and feature authoring.
   Exceptional states include unsupported/invalid/failed results,
   absent/ambiguous/rerouted selections, and open/truncated coverage.
 - Paged answers return opaque cursors. Follow `nextCursor` when a row or byte
-  limit stops the current page.
+  limit stops the current page. In the development build, explicitly requesting
+  a page of app-query results keeps the issuing app available for the next
+  request by default. Don't request disposal between pages.
 - In the **unreleased** build, [review framework versions](./docs/reference-v0.3.0.md#review-framework-versions-development-preview)
   with `aurelia_project_configurations`, `view: "framework"` and the selected
   `projectKey`. Inspect installed packages and active policy first. Add

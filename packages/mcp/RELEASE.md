@@ -72,6 +72,15 @@ project-scoped retention, paging, and rejected cursors. In each app it saves a t
 template's member token, checks the exact finding in the same process and a fresh process,
 checks the unaffected app, and restores the original source.
 
+The retention check first issues an unpaged one-off query. It then requests
+an explicit page, follows its cursor and checks that disposing the selected
+app leaves its retained neighbor intact. A page request is not a one-off
+control, even if the answer fits on a single page.
+
+For a comparison with an installed extension, use the
+[release host rehearsal](../../scripts/release-hosts/README.md). Keep
+TypeScript 7 coexistence results separate from the supported checker cases.
+
 The default checker is TypeScript 5.9.3. Set `AURELIA_MCP_PROJECT_LOCAL_TYPESCRIPT_VERSION` to
 select another supported checker, such as `6.0.3`. To save a JSON receipt for specific release
 bytes, run the script from the repository root and pass the tarball and receipt paths.
