@@ -309,3 +309,80 @@ test('site review and flat placement pages share one managed proof without shari
     } finally { first.receipt.dispose(); }
   } finally { await session.dispose(); dispose(); }
 }, 120_000);
+
+test('oversized placement evidence scans once for a retained site traversal and is never substituted for detail', async () => {
+  const { options, file, collect, overlay, lateProbe, dispose } = controlled();
+  const runtime = await createSemanticRuntime(options);
+  const template = collect.getMockImplementation()!;
+  const input = { ...request, inquiryProfile: 'lsp-cursor' } as const;
+  const length = 1101;
+  collect.mockImplementation((...args) => {
+    const [base] = template(...args);
+    const before = {
+      summary: 'x'.repeat(4096), address: null, destination: null, href: null,
+      reload: null, copied: null, disposition: 'unknown',
+    };
+    return Array.from({ length }, (_, i) => ({ ...base!, before, source: { filePath: file, start: i, end: i + 1 } }));
+  });
+  try {
+    expect(4096 * length).toBeGreaterThan(4 * 1024 * 1024);
+    const initial = runtime.routerMigrationSites({ ...input, page: { size: 0 } });
+    const first = initial.page!.nextCursor;
+    let cursor = first;
+    const offsets: number[] = [];
+    while (cursor != null) {
+      const current = runtime.routerMigrationSites({ ...input, page: { size: 50, cursor } });
+      expect(current.result).toBe('answered');
+      expect(current.analysisBasis).toEqual(initial.analysisBasis);
+      offsets.push(...current.value.rows.map(row => row.source.start));
+      cursor = current.page!.nextCursor;
+    }
+    expect(offsets).toEqual(Array.from({ length }, (_, i) => i));
+    expect(collect).toHaveBeenCalledTimes(1);
+    // Changing selector scope cannot borrow the previous selection; a detail
+    // request needs full evidence and may not consume the compact cache.
+    expect(runtime.routerMigrationSites({ ...input, status: 'changed' }).value.rows).toHaveLength(0);
+    const detail = runtime.routerMigration({ ...input, page: { size: 1 } });
+    expect(detail.value.rows[0]!.before?.summary).toHaveLength(4096);
+    expect(collect).toHaveBeenCalledTimes(3);
+    const warm = runtime.routerMigrationSites({ ...input, page: { size: 1, cursor: first } });
+    expect(warm.value.rows[0]!.rowId).toBe(detail.value.rows[0]!.id);
+    expect(collect).toHaveBeenCalledTimes(3);
+    overlay.write(lateProbe, 'off-page changed input');
+    const invalid = runtime.routerMigrationSites({ ...input, page: { size: 1, cursor: first } });
+    expect(invalid.page?.cursorProblem?.kind).toBe('stale');
+    expect(invalid.value.rows).toEqual([]);
+    expect(collect).toHaveBeenCalledTimes(4);
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 120_000);
+
+test('the site index can disclose a wide disagreement without bypassing the one-edit evidence boundary', async () => {
+  const { options, collect, dispose } = controlled();
+  const template = collect.getMockImplementation()!;
+  collect.mockImplementation((...args) => {
+    const [base] = template(...args);
+    return Array.from({ length: 60 }, (_, i) => ({
+      ...base!, placement: 'mount ' + i, status: i === 59 ? 'unchanged' as const : 'changed' as const,
+    }));
+  });
+  const runtime = await createSemanticRuntime(options);
+  const input = { ...request, target: LATEST_ROUTER_MIGRATION_TARGET, inquiryProfile: 'lsp-cursor' } as const;
+  try {
+    const sites = runtime.routerMigrationSites({ ...input, status: 'changed' });
+    expect(sites.coverage).toBe('truncated');
+    expect(sites.value.manualChecks.join(' ')).toContain('abbreviated');
+    expect(sites.value.rows).toHaveLength(1);
+    const group = sites.value.rows[0]!;
+    expect(group.omissions).toContain('placements');
+    expect(group.counts.rows).toBe(60);
+    expect(group.matching.changed).toBe(59);
+    const siteId = group.siteId;
+    const detail = runtime.routerMigration({ ...input, siteId, page: { size: 100 } });
+    expect(detail.coverage).toBe('complete');
+    expect(detail.value.rows).toHaveLength(60);
+    expect(detail.value.rows.filter(row => row.status === 'unchanged')).toHaveLength(1);
+    const decision = runtime.routerMigrationEdit({ ...input, siteId, revision: sites.value.revision }).value;
+    expect(decision).toMatchObject({ status: 'refused', edit: null, reason: expect.stringMatching(/60 placements.*50/) });
+    expect(collect).toHaveBeenCalledTimes(1);
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 90_000);

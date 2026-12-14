@@ -13,7 +13,7 @@ import type { KernelStoreReadView } from '../kernel/store.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import {
   answer, assertSemanticRuntimePageInput, bindSemanticRuntimePageInput, COMPLETE_COLLECTION_ANSWER_OPTIONS,
-  NON_APPLICABLE_ANSWER_OPTIONS, pageProjectedRows, pageRows,
+  NON_APPLICABLE_ANSWER_OPTIONS, pageRows,
 } from './answer-helpers.js';
 import type { SemanticRuntimeAnalysisReceipt, SemanticRuntimeAnalysisReceiptBuilder } from './analysis-receipt.js';
 import { SemanticRuntimeAnswerCoverage, SemanticRuntimeAnswerResult, type SemanticRuntimeAnswer } from './contracts.js';
@@ -24,10 +24,10 @@ import {
   type SemanticRouterMigrationResult, type SemanticRouterMigrationRow, type SemanticRouterMigrationSource,
   type SemanticRouterMigrationSitesResult,
 } from './router-migration.js';
-import { groupMigrationSites, projectMigrationSite, type MigrationSiteGroup } from './router-migration-sites.js';
+import { groupMigrationSites, projectMigrationSite, RouterMigrationSiteIndex } from './router-migration-sites.js';
 
 const order = 'router-migration:source-placement:1';
-const siteOrder = 'router-migration:source-site:1';
+const retentionLimit = 4 * 1024 * 1024;
 const ownerLimit = 512;
 
 function digest(value: string): string {
@@ -184,7 +184,7 @@ export class RouterMigrationInventory {
   private readonly rows: readonly SemanticRouterMigrationEntry[];
   private readonly manualChecks: readonly string[];
   private readonly siteEvidence = new Map<string, RouterMigrationSiteEvidence>();
-  private sites?: readonly MigrationSiteGroup[];
+  private siteIndex?: RouterMigrationSiteIndex;
   private readonly abbreviatedOwners = new Map<string, string>();
   private readonly truncated: boolean;
   private readonly sourceSummary: string;
@@ -326,41 +326,35 @@ export class RouterMigrationInventory {
   ): SemanticRuntimeAnswer<SemanticRouterMigrationSitesResult> {
     if (request.rowId != null) throw new TypeError('Select a complete router site, not a placement row.');
     const { signal } = request;
+    if (this.siteIndex?.selector === queryKey) return this.siteIndex.sitePage(request, queryKey);
     const { selected, unfiltered, selectionProblem } = this.select(request, authoredSource);
-    const sites = this.sites ??= groupMigrationSites(this.rows, this.siteEvidence, signal);
+    const groups = groupMigrationSites(this.rows, this.siteEvidence, signal);
     const matches = unfiltered ? null : new Set(selected);
-    const groups = matches == null ? sites : sites.filter(group => {
-      signal?.throwIfAborted();
-      return group.all.some(row => matches.has(row));
-    });
-    const onPage = (group: MigrationSiteGroup) => matches == null ? group.all : group.all.filter(row => matches.has(row));
-    const { page, rows } = pageProjectedRows(groups, bindSemanticRuntimePageInput(request.page, {
-      queryKey, epochKey: this.revision, orderingKey: siteOrder,
-    }, {
-      maxSize: Math.min(request.pagePolicy?.maxSize ?? 200, 200),
-      maxRowsJsonBytes: Math.min(request.pagePolicy?.maxRowsJsonBytes ?? 256 * 1024, 256 * 1024),
-    }), group => {
-      signal?.throwIfAborted();
-      return projectMigrationSite(group, onPage(group), count);
-    }, { unboundCursorBasis: () => this.revision });
-    const shown = new Set(rows.map(row => row.siteId));
-    const pageRows = groups.filter(group => shown.has(group.all[0]!.siteId)).flatMap(group => onPage(group));
-    const totals = this.totals;
-    const selection = unfiltered ? totals : count(selected);
-    const invalid = selectionProblem != null || page.cursorProblem != null;
-    const summary = page.cursorProblem?.message ?? (selectionProblem != null
-      ? 'This site is not part of the current review. Restart without an identifier or cursor.'
-      : `${semanticFrameworkProfileLabel(this.activeProfile)} → ${semanticFrameworkProfileLabel(this.target)}: `
-        + `${totals.sites} site(s), ${totals.rows} placement(s); ${totals.sitesByStatus.changed} site(s) with changed placements. `
-        + `Showing ${rows.length} of ${selection.sites} selected site(s).${this.sourceSummary}`);
-    const value: SemanticRouterMigrationSitesResult = {
+    function* project() {
+      for (const group of groups) {
+        signal?.throwIfAborted();
+        const matching = matches == null ? group.all : group.all.filter(row => matches.has(row));
+        if (matching.length) yield projectMigrationSite(group, matching, count);
+      }
+    }
+    const index = new RouterMigrationSiteIndex(queryKey, {
       projectKey: this.projectKey, projectRoot: this.projectRoot, activeProfile: this.activeProfile,
       target: this.target, targetRevision: frameworkRevision(this.target)!, revision: this.revision,
-      inventoryBasisRevision: this.basisRevision, totals, selected: selection, pageCounts: count(pageRows),
-      rows, selectionProblem, manualChecks: invalid ? [] : this.manualChecks, summary,
-    };
-    return answer(invalid ? SemanticRuntimeAnswerResult.Invalid : SemanticRuntimeAnswerResult.Answered, summary, value,
-      { ...this.coverage(invalid), page });
+      inventoryBasisRevision: this.basisRevision, totals: this.totals, selected: unfiltered ? this.totals : count(selected),
+      selectionProblem, manualChecks: this.manualChecks,
+    }, this.sourceSummary, this.coverage(false).coverage, project());
+    const result = index.sitePage(request, queryKey);
+    if (result.result === SemanticRuntimeAnswerResult.Answered
+      && (this.bytes > retentionLimit || this.bytes + index.bytes <= retentionLimit)) {
+      this.siteIndex = index;
+    }
+    return result;
+  }
+
+  /** If the full evidence cannot fit, retain only the detached selection.
+   * It cannot satisfy a different filter, a placement page or an edit. */
+  retainedView(): RouterMigrationInventory | RouterMigrationSiteIndex {
+    return this.bytes > retentionLimit && this.siteIndex ? this.siteIndex : this;
   }
 
   private coverage(invalid: boolean) {
@@ -390,7 +384,7 @@ export class RouterMigrationCache<T extends { readonly projectKey: string; reado
   publish(key: string, inventory: T, receipt: SemanticRuntimeAnalysisReceipt): void {
     this.drop(key);
     // At most two projects, 4 MiB of serialized entries each. Larger reviews remain fully pageable.
-    if (inventory.bytes > 4 * 1024 * 1024) return;
+    if (inventory.bytes > retentionLimit) return;
     if (this.entries.size === 2) this.drop(this.entries.keys().next().value!);
     this.entries.set(key, { inventory, proof: receipt.fork() });
   }

@@ -142,6 +142,10 @@ export interface SemanticRouterMigrationSite {
   readonly matching: SemanticRouterMigrationCounts;
   readonly owners: readonly string[];
   readonly placements: readonly string[];
+  /** Distinct registration observations, not paired or project-wide.
+   * [] means none observed; null means unresolved at a registration. */
+  readonly installedVersions: readonly (string | null)[];
+  readonly activeProfiles: readonly (SemanticFrameworkTarget | null)[];
   readonly differences: readonly SemanticRouterMigrationDifference[];
   /** Bounded distinct destinations, ids, parameters, viewports and URLs across placements. */
   readonly searchTerms: readonly string[];

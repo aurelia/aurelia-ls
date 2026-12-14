@@ -194,6 +194,8 @@ test('a source with hundreds of placements is paged once with bounded summaries 
   expect(next.page?.estimatedRowsJsonBytes).toBe(Buffer.byteLength(JSON.stringify(next.value.rows)));
   const summary = next.value.rows[0]!;
   expect(summary.counts.rows).toBe(205);
+  expect(next.coverage).toBe('truncated');
+  expect(next.value.manualChecks.join(' ')).toContain('abbreviated');
   expect(summary.omissions).toEqual(expect.arrayContaining(['owners', 'placements', 'manualChecks']));
   expect(summary.omissions).not.toContain('text');
   const first = ask(inventory, { siteId: summary.siteId, page: { size: 200 } });
@@ -223,4 +225,19 @@ test('placement cursors and site cursors have independent domains and preserve t
     expect(result.page?.cursorProblem).toBeDefined();
   }
   expect(() => sites(inventory, { rowId: 'not-a-site-selector' })).toThrow(/placement/);
+});
+
+test('unowned operations do not invent an unknown installation; incomplete registrations remain explicit', () => {
+  const unknown = { ...base, installedVersion: null, activeProfile: null, status: 'unknown' } as const;
+  const inventory = build([
+    { ...unknown, registration: null, status: 'gap' },
+    { ...unknown, source: at(11), registration: at(88) },
+    { ...base, source: at(21) },
+    { ...unknown, source: at(21), owner: 'unowned', registration: null, status: 'not-ours' },
+  ]);
+  const rows = sites(inventory).value.rows;
+  const atOffset = (offset: number) => rows.find(row => row.source.start === offset);
+  expect(atOffset(1)).toMatchObject({ installedVersions: [], activeProfiles: [] });
+  expect(atOffset(11)).toMatchObject({ installedVersions: [null], activeProfiles: [null] });
+  expect(atOffset(21)).toMatchObject({ installedVersions: ['2.0.0-rc.2'], activeProfiles: ['2.0.0-rc.2'] });
 });

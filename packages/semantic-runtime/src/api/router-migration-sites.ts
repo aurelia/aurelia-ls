@@ -1,7 +1,14 @@
+import { semanticFrameworkProfileLabel } from '../framework/versions.js';
+import {
+  answer, bindSemanticRuntimePageInput, COMPLETE_COLLECTION_ANSWER_OPTIONS,
+  NON_APPLICABLE_ANSWER_OPTIONS, pageProjectedRows,
+} from './answer-helpers.js';
+import { SemanticRuntimeAnswerCoverage, SemanticRuntimeAnswerResult, type SemanticRuntimeAnswer } from './contracts.js';
 import type { RouterMigrationSiteEvidence } from '../router/migration.js';
 import type {
   SemanticRouterMigrationCounts as Counts, SemanticRouterMigrationDifference as Difference,
   SemanticRouterMigrationEntry as Entry, SemanticRouterMigrationSite as Site,
+  SemanticRouterMigrationRequest, SemanticRouterMigrationSitesResult,
 } from './router-migration.js';
 
 /** Prioritize changed destinations and ambiguous evidence over URL-only
@@ -13,7 +20,7 @@ const priority: readonly Difference[] = [
 export interface MigrationSiteGroup {
   readonly all: readonly Entry[];
   readonly differences: readonly Difference[];
-  readonly history: readonly string[];
+  readonly checks: readonly string[];
   readonly descriptions: readonly string[];
   readonly order: number;
 }
@@ -31,21 +38,29 @@ export function groupMigrationSites(
   return [...groups.values()].map(all => {
     const channels = new Set<Difference>();
     const checks = new Set<string>();
-    const descriptions = new Set<string>();
+    const descriptions = new Map<string, number>();
     for (const entry of all) {
       const facts = evidence.get(entry.id);
       if (entry.status === 'changed') {
-        descriptions.add(describe(entry, facts?.differences ?? []));
-        if (facts?.differences.length) for (const kind of facts.differences) channels.add(kind);
-        else channels.add('other');
+        const description = describe(entry, facts?.differences ?? []);
+        const rank = priority.findIndex(kind => facts?.differences.includes(kind));
+        descriptions.set(description, Math.min(descriptions.get(description) ?? priority.length,
+          rank < 0 ? priority.length : rank));
+        if (facts?.differences.length) {
+          for (const kind of facts.differences) channels.add(kind);
+        } else channels.add('other');
       }
       for (const check of facts?.history ?? []) checks.add(check);
+      entry.manualChecks.forEach((text, index) => {
+        if (index !== facts?.reminder) checks.add(text);
+      });
     }
     const differences = priority.filter(kind => channels.has(kind));
     const uncertain = all.some(entry => entry.status === 'gap' || entry.status === 'unknown');
     const order = differences.length ? priority.indexOf(differences[0]!)
       : uncertain ? priority.length : all.some(entry => entry.status === 'unchanged') ? priority.length + 1 : priority.length + 2;
-    return { all, differences, history: [...checks], descriptions: [...descriptions], order };
+    const sorted = [...descriptions].sort((a, b) => a[1] - b[1]).map(([text]) => text);
+    return { all, differences, checks: [...checks], descriptions: sorted, order };
   }).sort((a, b) => a.order - b.order);
 }
 
@@ -109,8 +124,8 @@ function summary(group: MigrationSiteGroup, counts: Counts): string {
     }
     return all.length === 1 ? all[0]!.reason : 'No modeled difference across placements.';
   }
-  const lead = counts.changed < counts.rows ? `${counts.changed} of ${counts.rows} change · ` : '';
-  const others = descriptions.length > 1 ? ` · +${descriptions.length - 1} other outcomes` : '';
+  const lead = counts.changed < counts.rows ? `${counts.changed} of ${counts.rows} placements changed · ` : '';
+  const others = descriptions.length > 1 ? ` · +${descriptions.length - 1} other outcome${descriptions.length === 2 ? '' : 's'}` : '';
   return lead + descriptions[0]! + others + (partial ? ' · Additional unresolved placements' : '');
 }
 
@@ -136,7 +151,7 @@ function* searchable(rows: readonly Entry[]) {
 export function projectMigrationSite(
   group: MigrationSiteGroup, matching: readonly Entry[], count: (rows: readonly Entry[]) => Counts,
 ): Site {
-  const { all, differences, history } = group;
+  const { all, differences, checks } = group;
   const row = matching[0]!;
   const omissions = new Set(all.flatMap(entry => entry.omissions));
   const distinct = (key: string, values: Iterable<string | null | undefined>, max: number, budget = 4096) => {
@@ -152,16 +167,124 @@ export function projectMigrationSite(
     }
     return [...kept];
   };
+  const observations = <T>(key: string, values: readonly (T | null)[]) => {
+    const distinct = [...new Set(values)];
+    if (distinct.length > 8) omissions.add(key);
+    return distinct.slice(0, 8);
+  };
+  // A non-router or unidentified call need not have a registration at
+  // all. Do not present missing ownership as another unknown installation.
+  const registrations = all.filter(entry => entry.registration != null
+    || entry.installedVersion != null || entry.activeProfile != null);
   const counts = count(all);
-  const owners = distinct('owners', all.map(entry => entry.owner), 8);
+  const owners = distinct('owners', all.map(entry => entry.omissions.includes('owner') ? null : entry.owner), 8);
   const placements = distinct('placements', all.map(entry => entry.placement), 8);
   const searchTerms = distinct('searchTerms', searchable(all), 32, 2048);
   const title = summary(group, counts);
   if (title.length > 256) omissions.add('summary');
-  const manualChecks = distinct('manualChecks', [...history, ...all.flatMap(entry => entry.manualChecks)], 10);
+  const manualChecks = distinct('manualChecks', checks, 10);
   return {
     siteId: row.siteId, rowId: row.id, source: row.source, kind: row.kind, operation: row.operation, text: row.text,
     counts, matching: all === matching ? counts : count(matching), owners, placements, differences,
+    installedVersions: observations('installedVersions', registrations.map(entry =>
+      entry.omissions.includes('installedVersion') ? null : entry.installedVersion)),
+    activeProfiles: observations('activeProfiles', registrations.map(entry => entry.activeProfile)),
     summary: title.length > 256 ? 'See placement details for this comparison.' : title, searchTerms, manualChecks, omissions: [...omissions],
   };
+}
+
+/** Sites are disjoint, so matching placement counts (including overlap
+ * across status buckets) can be combined without retaining each member. */
+function pageCounts(rows: readonly Site[]): Counts {
+  const sitesByStatus = { changed: 0, unchanged: 0, unknown: 0, notOurs: 0, gap: 0 };
+  const total = { ...sitesByStatus, sitesByStatus, rows: 0, sites: 0, template: 0, imperative: 0, guard: 0 };
+  const statuses = ['changed', 'unchanged', 'unknown', 'notOurs', 'gap'] as const;
+  for (const { matching } of rows) {
+    total.rows += matching.rows;
+    total.sites += matching.sites;
+    total.template += matching.template;
+    total.imperative += matching.imperative;
+    total.guard += matching.guard;
+    for (const key of statuses) {
+      total[key] += matching[key];
+      sitesByStatus[key] += matching.sitesByStatus[key];
+    }
+  }
+  return total;
+}
+
+type SiteBody = Omit<Site, 'siteId' | 'rowId' | 'source'>;
+type SiteLocation = Pick<Site, 'siteId' | 'rowId' | 'source'> & { readonly body: number };
+type SiteHeader = Omit<SemanticRouterMigrationSitesResult, 'rows' | 'pageCounts' | 'summary'>;
+
+/** A single filter's detached, source-addressed projection. The full inventory
+ * can be too large to retain. Share repeated descriptions, never locations,
+ * and never use this index in place of a placement proof or an edit trial. */
+export class RouterMigrationSiteIndex {
+  readonly bytes: number;
+  readonly projectKey: string;
+  private readonly locations: SiteLocation[] = [];
+  private readonly bodies: SiteBody[] = [];
+  private readonly limited: boolean;
+
+  constructor(
+    readonly selector: string,
+    private readonly header: SiteHeader,
+    private readonly sourceSummary: string,
+    private readonly coverage: SemanticRuntimeAnswerCoverage,
+    sites: Iterable<Site>,
+  ) {
+    this.projectKey = header.projectKey;
+    let bytes = 0;
+    const table = new Map<string, number>();
+    for (const { siteId, rowId, source, ...body } of sites) {
+      const encoded = JSON.stringify(body);
+      let index = table.get(encoded);
+      if (index == null) {
+        index = this.bodies.length;
+        this.bodies.push(body);
+        table.set(encoded, index);
+        bytes += Buffer.byteLength(encoded);
+      }
+      const location = { siteId, rowId, source, body: index };
+      this.locations.push(location);
+      bytes += Buffer.byteLength(JSON.stringify(location));
+    }
+    this.bytes = bytes;
+    this.limited = this.bodies.some(body => body.omissions.length > 0);
+  }
+
+  sitePage(
+    request: SemanticRouterMigrationRequest,
+    queryKey: string,
+  ): SemanticRuntimeAnswer<SemanticRouterMigrationSitesResult> {
+    if (queryKey !== this.selector) throw new Error('Router site index belongs to a different selection.');
+    const { revision, target, activeProfile, totals, selected, selectionProblem } = this.header;
+    const { page, rows } = pageProjectedRows(this.locations, bindSemanticRuntimePageInput(request.page, {
+      queryKey, epochKey: revision, orderingKey: 'router-migration:source-site:1',
+    }, {
+      maxSize: Math.min(request.pagePolicy?.maxSize ?? 200, 200),
+      maxRowsJsonBytes: Math.min(request.pagePolicy?.maxRowsJsonBytes ?? 256 * 1024, 256 * 1024),
+    }), ({ siteId, rowId, source, body }) => {
+      request.signal?.throwIfAborted();
+      return { siteId, rowId, source, ...structuredClone(this.bodies[body]!) };
+    }, { unboundCursorBasis: () => revision });
+    const invalid = selectionProblem != null || page.cursorProblem != null;
+    const summary = page.cursorProblem?.message ?? (selectionProblem != null
+      ? 'This site is not part of the current review. Restart without an identifier or cursor.'
+      : `${semanticFrameworkProfileLabel(activeProfile)} → ${semanticFrameworkProfileLabel(target)}: `
+        + `${totals.sites} site(s), ${totals.rows} placement(s); ${totals.sitesByStatus.changed} site(s) with changed placements. `
+        + `Showing ${rows.length} of ${selected.sites} selected site(s).${this.sourceSummary}`);
+    const manualChecks = this.limited ? [
+      ...this.header.manualChecks,
+      'Some site summaries are abbreviated. Open all placements for the available evidence and check any remaining omissions.',
+    ] : this.header.manualChecks;
+    const coverage = this.limited && this.coverage === SemanticRuntimeAnswerCoverage.Complete
+      ? SemanticRuntimeAnswerCoverage.Truncated : this.coverage;
+    return answer(invalid ? SemanticRuntimeAnswerResult.Invalid : SemanticRuntimeAnswerResult.Answered, summary, {
+      ...this.header, rows, pageCounts: pageCounts(rows), manualChecks: invalid ? [] : manualChecks, summary,
+    }, {
+      ...(invalid ? NON_APPLICABLE_ANSWER_OPTIONS : { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, coverage }), page,
+    });
+  }
 }

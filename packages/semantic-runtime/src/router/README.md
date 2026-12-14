@@ -67,6 +67,23 @@ forecast. See the [migration guide](../../../../docs/router-migration.md) and
   page-relative behavior from an unmerged successor. Review alternatives only after checking
   every placement of that source, before filtering and paging. No edit is applied.
 
+### Site index and placement detail
+
+`runtime.routerMigrationSites` groups by authored source occurrence and operation *before*
+paging. `page.totalRows` counts sites. A site matches only if one placement satisfies all
+the filters together. Its `matching` counts describe the filter intersection; `counts`,
+`differences`, labels and URL checks still cover the whole group. Compact fields may have
+explicit `omissions`. Registration observations distinguish no observed registration
+(`[]`) from an unresolved version (`[null]`). A previous href and written URL can be
+different, including after an edit that preserves the click.
+
+The index shares the inventory revision, input proof and current site ids with
+`runtime.routerMigration`, **not** its page cursors. Use the latter with just the app,
+target and current `siteId` to read all placement pages. Never use a representative
+placement, a matching string, or a remembered location as evidence that another
+placement agrees. An oversized inventory may retain only the bounded projection of
+a particular selection; detail and edit requests still require the full evidence.
+
 ### Single-site edit review
 
 A review alternative compares one spelling under the proposal. It is not a request to

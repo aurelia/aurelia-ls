@@ -56,8 +56,16 @@ export function migrationEditProblem(
     return 'The selected aurelia.project.json was not fully applied. Resolve its configuration diagnostics and review again.';
   }
   if (project.sourceDiscovery?.truncated) return 'Source discovery stopped early. Review the complete project before changing a shared source.';
-  if (!rows.length || rows.length !== selected.rows || selected.sites !== 1 || rows.some(row => row.omissions.length)) {
-    return 'A single exact source with complete evidence for every placement is required.';
+  if (selected.sites !== 1 || !rows.length) return 'No single authored operation was selected.';
+  if (rows.length !== selected.rows) {
+    const limit = review.page?.size;
+    return limit != null && selected.rows > limit
+      ? `This site has ${selected.rows} placements. One edit review supports at most ${limit}; inspect the full placement list manually.`
+      : `Only ${rows.length} of ${selected.rows} placements fit the edit evidence budget. Review all placements before changing this site.`;
+  }
+  const omissions = [...new Set(rows.flatMap(row => row.omissions))];
+  if (omissions.length) {
+    return `The placement evidence omits or shortens ${omissions.join(', ')}. A change requires complete evidence at every mount.`;
   }
   const rejected = rows.find(row => row.status !== 'changed' && row.status !== 'unchanged');
   if (rejected) return rejected.reason;

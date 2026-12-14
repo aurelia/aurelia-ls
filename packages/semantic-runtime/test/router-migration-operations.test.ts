@@ -1,7 +1,7 @@
 import { routerReviewApp } from './support/router-review-app.js';
 import { beforeAll, expect, test } from 'vitest';
 
-import type { SemanticRouterMigrationEntry } from '../src/api/router-migration.js';
+import type { SemanticRouterMigrationEntry, SemanticRouterMigrationSite } from '../src/api/router-migration.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { LATEST_ROUTER_MIGRATION_TARGET } from '../src/framework/versions.js';
 
@@ -81,13 +81,16 @@ new Aurelia().register(StandardConfiguration, RouterConfiguration).app({ host: d
 `;
 
 let rows: readonly SemanticRouterMigrationEntry[];
+let summaries: readonly SemanticRouterMigrationSite[];
 beforeAll(async () => {
   const app = routerReviewApp('installed');
   try {
     app.save('app.ts', source);
     const runtime = await createSemanticRuntime({ workspaceRoot: app.root, projects: [{ projectKey: 'one', rootDir: app.root }] });
     try {
-      rows = runtime.routerMigration({ projectKey: 'one', target: LATEST_ROUTER_MIGRATION_TARGET, page: { size: 50 } }).value.rows;
+      const options = { projectKey: 'one', target: LATEST_ROUTER_MIGRATION_TARGET, inquiryProfile: 'lsp-cursor', page: { size: 50 } } as const;
+      rows = runtime.routerMigration(options).value.rows;
+      summaries = runtime.routerMigrationSites(options).value.rows;
     } finally { runtime.retireWorkspaceIncarnation(); }
   } finally {
     app.dispose();
@@ -104,6 +107,21 @@ function site(method: string, branch?: string): SemanticRouterMigrationEntry {
   expect(source.slice(entry.source.start, entry.source.end)).toBe(entry.text);
   return entry;
 }
+
+test('triage distinguishes new lookup, direct change, generated text and failure without inventing a prior URL', () => {
+  const item = (method: string) => summaries.find(row => row.siteId === site(method).siteId)!;
+  const array = item('scalarArray');
+  expect(array.differences).toEqual(['reentry']);
+  expect(array.summary).toMatch(/Reload Archive.*→ Report/);
+  const child = item('child');
+  expect(child.summary).toMatch(/BranchReport → BranchArchive/);
+  expect(child.manualChecks.join(' ')).toMatch(/old written URL \/north\/reports: active → BranchArchive.*#2595 → BranchReport.*LegacyUrlSyntax → BranchArchive/);
+  expect(item('generated').differences).toEqual(['generation']);
+  expect(item('generateRoute').differences).toEqual(expect.arrayContaining(['failure', 'generation']));
+  for (const method of ['denied', 'guarded', 'generated', 'missing', 'generateRoute']) {
+    expect(item(method).manualChecks.join(' '), method).not.toContain('Reopen old');
+  }
+});
 
 test('scalar, object, singleton array and nested instructions have different eager lookup rules', () => {
   for (const [method, status, oldTarget, newTarget] of [

@@ -99,6 +99,19 @@ export class Desk {
     overlay.write(path.join(root, 'app.html'), markup);
     overlay.write(path.join(root, 'desk.ts'), desk);
     expect(changed().value).toEqual(first.value);
+
+    // North now only changes its preferred alias. A different destination
+    // in the later South mount must still lead this grouped description.
+    overlay.write(path.join(root, 'app.ts'), app
+      .replace("path: 'summary', component: NorthArchive", "path: ['summary', 'reports'], component: NorthArchive")
+      .replace("{ id: 'today', path: 'reports', component: NorthReport }", '')
+      .replace("{ id: 'today', path: 'reports', component: SouthReport }",
+        "{ id: 'reports', path: 'summary', component: Archive }, { id: 'today', path: 'reports', component: SouthReport }"));
+    const mixed = changed().value.rows.find(row => row.source.filePath.endsWith('desk.html'))!;
+    expect(mixed.counts.changed).toBe(2);
+    expect(mixed.differences).toEqual(expect.arrayContaining(['destination', 'address']));
+    expect(mixed.summary).toMatch(/^Archive → SouthReport/);
+    expect(mixed.searchTerms).toContain('NorthArchive');
   } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
 }, 120_000);
 

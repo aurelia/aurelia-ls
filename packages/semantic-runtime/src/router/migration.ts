@@ -53,6 +53,8 @@ export interface MigrationReview {
   readonly before?: Effect;
   readonly after?: Effect;
   readonly legacy?: Effect;
+  readonly differences?: readonly SemanticRouterMigrationDifference[];
+  readonly reminder?: number;
 }
 
 function common(input: MigrationInput, index: MigrationContexts) {
@@ -67,9 +69,12 @@ function common(input: MigrationInput, index: MigrationContexts) {
   };
 }
 
+function parameterKey(destination: Destination): string {
+  return JSON.stringify(Object.entries(destination.parameters).sort(([a], [b]) => a.localeCompare(b)));
+}
+
 function destinationKey(destination: Destination | null | undefined): string {
-  return destination == null ? '' : JSON.stringify([destination.component, destination.viewport,
-    Object.entries(destination.parameters).sort(([a], [b]) => a.localeCompare(b))]);
+  return destination == null ? '' : JSON.stringify([destination.component, destination.viewport, parameterKey(destination)]);
 }
 
 function sameDestination(a: Effect, b: Effect): boolean {
@@ -78,12 +83,37 @@ function sameDestination(a: Effect, b: Effect): boolean {
     && destinationKey(a.outcome.destination) === destinationKey(b.outcome.destination);
 }
 
-function comparable(effect: Effect): string {
-  const { outcome, reentry } = effect;
-  const failure = effect.attempt.kind === 'match' || outcome.disposition === 'generated'
-    || outcome.disposition.startsWith('native-') ? null : effect.attempt.kind;
-  return JSON.stringify([reentry, failure, outcome.disposition, outcome.href, outcome.address,
-    destinationKey(outcome.destination), destinationKey(outcome.copied), destinationKey(outcome.reload)]);
+function failureKind(effect: Effect) {
+  const { outcome, attempt } = effect;
+  return attempt.kind === 'match' || outcome.disposition === 'generated'
+    || outcome.disposition.startsWith('native-') ? null : attempt.kind;
+}
+
+/** One comparison defines both the inventory status and the site index.
+ * A lookup spelling, id or declaration span alone need not mean another mount. */
+function differencesBetween(input: MigrationInput, before: Effect, after: Effect): SemanticRouterMigrationDifference[] {
+  const differences: SemanticRouterMigrationDifference[] = [];
+  const old = before.outcome;
+  const next = after.outcome;
+  if (old.destination && next.destination) {
+    if (old.destination.component !== next.destination.component
+      || (before.attempt.kind === 'match' && after.attempt.kind === 'match'
+        && before.attempt.config.identityHandle !== after.attempt.config.identityHandle)) differences.push('destination');
+    if (parameterKey(old.destination) !== parameterKey(next.destination)) differences.push('parameters');
+    if (old.destination.viewport !== next.destination.viewport) differences.push('viewport');
+  } else if (old.destination !== next.destination) {
+    differences.push('failure');
+  }
+  if (old.disposition !== next.disposition || failureKind(before) !== failureKind(after)) {
+    if (!input.native && !differences.includes('failure')) differences.push('failure');
+    if (input.native && old.href === next.href) differences.push('other');
+  }
+  if (old.href !== next.href) differences.push('href');
+  if (old.address !== next.address && !generator(input)) differences.push('address');
+  if (destinationKey(old.copied) !== destinationKey(next.copied) || destinationKey(old.reload) !== destinationKey(next.reload)
+    || before.reentry?.[0] !== after.reentry?.[0] || before.reentry?.[1] !== after.reentry?.[1]) differences.push('reentry');
+  if (generator(input) && (differences.length || old.address !== next.address)) differences.push('generation');
+  return differences;
 }
 
 function reasonFor(input: MigrationInput, before: Effect, after: Effect, changed: boolean): string {
@@ -149,9 +179,8 @@ function assess(resolver: NavigationResolver, input: MigrationInput): MigrationR
   const after = evaluate(resolver, input, true, false, saved);
   const legacy = evaluate(resolver, input, true, true, saved);
   const open = before.uncertain != null || after.uncertain != null;
-  const changed = comparable(before) !== comparable(after)
-    || (before.attempt.kind === 'match' && after.attempt.kind === 'match'
-      && before.outcome.destination != null && !sameDestination(before, after));
+  const differences = differencesBetween(input, before, after);
+  const changed = differences.length > 0;
   const reason = reasonFor(input, before, after, changed);
   const manualChecks: string[] = [];
   if (open) manualChecks.push(reason);
@@ -163,14 +192,16 @@ function assess(resolver: NavigationResolver, input: MigrationInput): MigrationR
   }
   if (input.contract) manualChecks.push('Assumes the caller supplies this app’s registered IRouter, as declared.');
   if (input.kind === 'guard') manualChecks.push('Check the guard branch, cancellation and redirected navigation at runtime.');
+  let reminder: number | undefined;
   if (saved != null && (changed || destinationKey(legacy.outcome.saved) !== destinationKey(after.outcome.saved))) {
+    reminder = manualChecks.length;
     manualChecks.push(`Open ${saved} directly with and without LegacyUrlSyntax. Check real bookmarks, reload and Back separately.`);
   }
   if (input.native != null) manualChecks.push('Test a native or modified click and inspect the rendered attribute in the deployed document.');
   if (input.placement?.parent != null && input.placement.children.length === 0) {
     manualChecks.push('Check the displayed page in the intended build. No implicit sibling or host-relative page rule is assumed.');
   }
-  return { input, before, after, legacy, row: { ...base, status: open ? 'unknown' : changed ? 'changed' : 'unchanged',
+  return { input, before, after, legacy, differences, reminder, row: { ...base, status: open ? 'unknown' : changed ? 'changed' : 'unchanged',
     before: before.outcome, after: after.outcome, legacy: legacy.outcome, reason, alternatives: [], manualChecks } };
 }
 
@@ -179,33 +210,16 @@ function assess(resolver: NavigationResolver, input: MigrationInput): MigrationR
 export interface RouterMigrationSiteEvidence {
   readonly differences: readonly SemanticRouterMigrationDifference[];
   readonly history: readonly string[];
+  /** A generic placement reminder superseded by the explicit entry readings. */
+  readonly reminder?: number;
 }
 
 function siteEvidence(resolver: NavigationResolver, review: MigrationReview): RouterMigrationSiteEvidence {
-  const { row, input, before, after, legacy } = review;
-  const differences: SemanticRouterMigrationDifference[] = [];
+  const { row, input, before, after, legacy, differences = [] } = review;
   const history: string[] = [];
   if (!before || !after || !legacy) return { differences, history };
   const old = before.outcome;
   const next = after.outcome;
-  if (row.status === 'changed') {
-    const generating = generator(input);
-    if (old.destination && next.destination && before.attempt.kind === 'match' && after.attempt.kind === 'match') {
-      if (before.attempt.config.identityHandle !== after.attempt.config.identityHandle) differences.push('destination');
-      if (JSON.stringify(Object.entries(old.destination.parameters).sort()) !==
-          JSON.stringify(Object.entries(next.destination.parameters).sort())) differences.push('parameters');
-      if (old.destination.viewport !== next.destination.viewport) differences.push('viewport');
-    }
-    if (old.disposition !== next.disposition || (old.disposition !== 'generated' && before.attempt.kind !== after.attempt.kind)) {
-      if (!input.native) differences.push('failure');
-    }
-    if (old.href !== next.href) differences.push('href');
-    if (old.address !== next.address && !generating) differences.push('address');
-    if (generating) differences.push('generation');
-    if (destinationKey(old.copied) !== destinationKey(next.copied) || destinationKey(old.reload) !== destinationKey(next.reload)
-      || before.reentry?.[0] !== after.reentry?.[0] || before.reentry?.[1] !== after.reentry?.[1]) differences.push('reentry');
-    if (!differences.length) differences.push('other');
-  }
   if (!input.placement || old.disposition !== 'planned') return { differences, history };
   // Each is a fresh lookup at the root. The prior rendered href can differ
   // from the prior address after a successful navigation, even at one site.
@@ -222,13 +236,17 @@ function siteEvidence(resolver: NavigationResolver, review: MigrationReview): Ro
       : readAddress(resolver, input.placement, address, true, false)?.destination;
     const compatible = address === (old.href ?? old.address) ? legacy.outcome.saved
       : readAddress(resolver, input.placement, address, true, true)?.destination;
-    if (row.status === 'unchanged' && previous && proposed && compatible
-      && describe(previous) === describe(proposed) && describe(previous) === describe(compatible)
-      && describe(previous) === describe(old.destination)) continue;
+    const roleIndex = address === old.href ? 0 : 1;
+    if (row.status === 'unchanged' && previous && proposed && compatible && before.attempt.kind === 'match'
+      && before.reentry?.[roleIndex] === before.attempt.config.identityHandle
+      && legacy.reentry?.[roleIndex] === before.reentry[roleIndex]
+      && (address === old.href ? legacy.outcome.href : legacy.outcome.address) === address
+      && destinationKey(previous) === destinationKey(compatible)
+      && destinationKey(previous) === destinationKey(old.destination)) continue;
     const role = address === old.href ? address === old.address ? 'href and written URL' : 'href' : 'written URL';
     history.push(`Reopen old ${role} ${address}: active → ${describe(previous)}; #2595 → ${describe(proposed)}; with LegacyUrlSyntax → ${describe(compatible)}.`);
   }
-  return { differences, history };
+  return { differences, history, reminder: history.length ? review.reminder : undefined };
 }
 
 interface Proposal {

@@ -56,6 +56,7 @@ import {
   type SemanticFrameworkReport, type SemanticFrameworkReportRequest,
 } from './framework-report.js';
 import { routerFrameworkObservations } from './router-comparison.js';
+import { RouterMigrationSiteIndex } from './router-migration-sites.js';
 import { collectRouterMigrationRows, type RouterMigrationSiteEvidence } from '../router/migration.js';
 import { inspectMigrationSite, verifyMigrationChange } from '../router/migration-edit.js';
 import { migrationEditProblem, migrationEditResult, migrationTrialProject } from './router-migration-edit.js';
@@ -665,7 +666,7 @@ function answerSemanticAppQuerySelectorProblem(
 
 /** Booted workspace facade. It owns source admission and app-world opening. */
 export class SemanticRuntime {
-  private readonly migrationCache = new RouterMigrationCache();
+  private readonly migrationCache = new RouterMigrationCache<RouterMigrationInventory | RouterMigrationSiteIndex>();
   private readonly migrationEditCache = new RouterMigrationCache<{
     projectKey: string; bytes: number; value: SemanticRouterMigrationEditResult;
   }>();
@@ -976,7 +977,8 @@ export class SemanticRuntime {
     const request = captureMigrationRequest(input);
     if (request.rowId != null) throw new TypeError('Select a complete router site, not a placement row.');
     return this.readMigrationInventory(request, 'router-migration-sites',
-      (inventory, selection, selector, authored) => inventory.sitePage(selection, selector, authored));
+      (inventory, selection, selector, authored) => inventory.sitePage(selection, selector, authored),
+      (index, selection, selector) => index.sitePage(selection, selector));
   }
 
   private readMigrationInventory<T>(
@@ -984,6 +986,8 @@ export class SemanticRuntime {
     queryKind: 'router-migration' | 'router-migration-sites',
     projectPage: (inventory: RouterMigrationInventory, selection: SemanticRouterMigrationRequest,
       selector: string, authored: boolean) => SemanticRuntimeAnswer<T>,
+    sitePage?: (index: RouterMigrationSiteIndex, selection: SemanticRouterMigrationRequest,
+      selector: string) => SemanticRuntimeAnswer<T>,
   ): SemanticRuntimeAnswer<T> {
     const { projectKey, signal, page, pagePolicy } = request;
     signal?.throwIfAborted();
@@ -1002,7 +1006,8 @@ export class SemanticRuntime {
     const authoredSource = request.source == null || project.sourceOwnership.resolvePath(request.source.filePath).kind === 'resolved';
     const key = JSON.stringify([projectKey, request.target, project.projectConfiguration.frameworkProfile, this.frameworkSupport.buildCompilerTarget]);
     const retain = queryClaimRetentionPolicyForProfile(inquiryProfile).retentionKind === QueryClaimRetentionKind.RetainForSession;
-    let prepared: RouterMigrationInventory | null = null;
+    const scopedKey = JSON.stringify([key, selector]);
+    const prepared: { view?: RouterMigrationInventory | RouterMigrationSiteIndex } = {};
     const result = this.answerRuntimeQuery({
       inquiryProfile, signal, isolatedAppEpoch: true,
       queryKind,
@@ -1020,7 +1025,11 @@ export class SemanticRuntime {
     }, (_transaction, receipt) => {
       signal?.throwIfAborted();
       const cached = retain ? this.migrationCache.read(key, receipt) : null;
-      if (cached != null) return projectPage(cached, request, selector, authoredSource);
+      if (cached instanceof RouterMigrationInventory) return projectPage(cached, request, selector, authoredSource);
+      if (retain && sitePage) {
+        const index = this.migrationCache.read(scopedKey, receipt);
+        if (index instanceof RouterMigrationSiteIndex) return sitePage(index, request, selector);
+      }
 
       // Capture late source/target reads before deriving any identifier. A normal answer scope would
       // register these only after the materializer returned, too late to scope its own page cursors.
@@ -1036,18 +1045,21 @@ export class SemanticRuntime {
       receipt.observeProjectInputReads(scope.readRegisteredInputs());
       const proof = receipt.seal();
       try {
-        prepared = new RouterMigrationInventory(
+        const inventory = new RouterMigrationInventory(
           projectKey, project.rootDir, scan.profile, request.target, proof.basis.revision, scan.rows, signal, scan.sources, evidence,
         );
-        return projectPage(prepared, request, selector, authoredSource);
+        const response = projectPage(inventory, request, selector, authoredSource);
+        prepared.view = inventory.retainedView();
+        return response;
       } finally {
         proof.dispose();
       }
     });
     // Nothing escapes a failed, stale, or cancelled transaction. The managed facade will revoke
     // the answer's borrowed proof; the bounded inventory needs an independent validated lease.
-    if (retain && prepared != null && result.result === SemanticRuntimeAnswerResult.Answered) {
-      this.migrationCache.publish(key, prepared, semanticRuntimeAnalysisReceiptFor(result)!);
+    if (retain && prepared.view != null && result.result === SemanticRuntimeAnswerResult.Answered) {
+      const viewKey = prepared.view instanceof RouterMigrationSiteIndex ? scopedKey : key;
+      this.migrationCache.publish(viewKey, prepared.view, semanticRuntimeAnalysisReceiptFor(result)!);
     }
     return { ...result, value: structuredClone(result.value), page: structuredClone(result.page) };
   }
