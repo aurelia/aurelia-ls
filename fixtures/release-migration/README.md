@@ -93,3 +93,14 @@ against `examples.json`. A static plan to enter a guarded route is not proof
 that the guard permits it. The guard return has its own check. An in-memory
 registration edit also tests browser-owned href, stale selection refusal and
 recovery. Re-run from fresh stages after changing the fixture or its packages.
+
+With the updated pin present, the same command requests a single-site
+decision for **each** RC.2 site. In this fixture, 14 edits across 16
+placements match independently authored controls. The test hashes the
+entire file after the proposed splice and compares it to the browser
+input, then checks the placements and outcomes before and after the edit
+on RC.2 and on the updated proposal with and without `LegacyUrlSyntax`.
+It also checks refusals (including both shared counterexamples), that
+reviewing changes leaves the live inventory untouched, and that changing
+only the registration makes an earlier proposal stale. See
+`comparison.json` → `corrected.edits` for the decisions.

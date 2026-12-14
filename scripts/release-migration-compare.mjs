@@ -9,6 +9,7 @@ import {
   ManagedSemanticWorkspaceSession, NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority,
 } from '../packages/semantic-runtime/out/index.js';
 import { verifyMigration } from './release-migration-check.mjs';
+import { compareEdits } from './release-migration-edits.mjs';
 
 const base = path.resolve(process.argv[2] ?? '');
 const read = file => JSON.parse(readFileSync(path.join(base, file), 'utf8'));
@@ -287,6 +288,13 @@ try {
     receipt[label] = { ...proof, report };
     console.log(report.summary, proof.checked, 'checks,', proof.mismatches.length, 'mismatches');
     save();
+    if (label === 'corrected') {
+      const edits = await session.run(({ runtime }) => compareEdits(runtime, report, runs, examples.runs, components));
+      receipt[label].edits = edits;
+      save();
+      assert.deepEqual(edits.mismatches, []);
+      assert.deepEqual(await review(report.target), report, 'A proposal changed the live inventory');
+    }
   }
   const target = targets[labels[0]];
   const otherApp = await sibling(target);
@@ -307,6 +315,15 @@ try {
     const report = await review(target);
     const previous = receipt[label].report;
     assert.notEqual(report.revision, previous.revision);
+    if (label === 'corrected') {
+      const { siteId } = receipt[label].edits.decisions.find(d => d.key === 'App.link.bare').plan;
+      const stale = await session.run(({ runtime }) => runtime.routerMigrationEdit({
+        projectKey: report.projectKey, target, siteId, revision: previous.revision,
+      }));
+      assert.equal(stale.value.status, 'stale');
+      assert.equal(stale.value.edit, null);
+      assert.equal(stale.value.proposalId, null);
+    }
     const stale = await session.run(({ runtime }) => runtime.routerMigration({
       projectKey: report.projectKey, target, rowId: previous.rows[0].id,
     }));
