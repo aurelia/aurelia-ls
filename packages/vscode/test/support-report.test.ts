@@ -11,6 +11,7 @@ import {
   SupportReportService,
 } from "../out/support-report.js";
 import type { VscodeApi } from "../out/vscode-api.js";
+import { createMiddleware } from "../out/client-middleware.js";
 import { createVscodeApi, stubExtensionContext } from "./helpers/vscode-stub.js";
 
 const temporaryDirectories: string[] = [];
@@ -22,6 +23,80 @@ afterEach(async () => {
 });
 
 describe("SupportReportService", () => {
+  test("does not copy arbitrary prose or third-party error fields into a shareable report", async () => {
+    const secret = "CobaltJetty42 https://private.example/callback?token=TinySecret Bearer a.b.c <b>quay</b> NoticesTable";
+    const workspace = "file:///private/CustomerHaven";
+    const uri = workspace + "/src/card.html";
+    const { vscode } = createVscodeApi({
+      workspaceFolders: [{ name: "CustomerHaven", uri: workspace }],
+      openDocuments: [{ uri, languageId: "CustomerEditor", text: secret }],
+    });
+    const logger = { warn: vi.fn() };
+    const fault = Object.assign(new Error(secret), { name: "CustomerFault", code: "ERR_CUSTOMER_SECRET" });
+    const service = new SupportReportService(stubExtensionContext(vscode), vscode as unknown as VscodeApi, {
+      transportMode: "worker", readLogTails: async () => ({
+        tails: [{ channelName: "CustomerHaven", text: "[error] Diagnostic failed: " + secret + "\n" + workspace,
+          sourceBytes: 120, returnedBytes: 120, truncated: false }],
+        failures: [secret],
+      }),
+    });
+    service.registerResourceExplorerState(() => { throw fault; });
+    service.recordWorkerTransportEvent({ id: "CustomerHaven", name: secret }, { type: "error", error: fault });
+    const send = service.diagnosticRequestMiddleware(workspace, () => 1, logger);
+    await expect(send("textDocument/diagnostic", { textDocument: { uri } }, undefined, () => Promise.reject(fault)))
+      .rejects.toBe(fault);
+    const report = await service.createReport();
+    expect(report.persistedLogs).toMatchObject([{ lines: [
+      expect.stringMatching(/^\[error\] diagnostics <log-line:[a-f0-9]+>$/u), expect.stringContaining("<log-line:"),
+    ] }]);
+    expect(report.worker).toMatchObject({ recentEvents: [{ error: { name: "Error", code: null } }] });
+    for (const marker of ["CobaltJetty42", "TinySecret", "private.example", "Bearer a.b.c", "<b>quay</b>",
+      "NoticesTable", "CustomerEditor", "CustomerHaven", "CustomerFault", "ERR_CUSTOMER_SECRET", workspace]) {
+      expect(JSON.stringify({ report, warnings: logger.warn.mock.calls })).not.toContain(marker);
+    }
+    service.dispose();
+  });
+
+  test("only a genuine accepted conversion can recover a failed pull, even after a Worker replacement", async () => {
+    const uri = "file:///project/view.html";
+    const { vscode } = createVscodeApi({ openDocuments: [{ uri, languageId: "html", text: "" }] });
+    Object.assign(vscode, { CancellationError: class extends Error {} });
+    Object.assign(vscode.workspace.textDocuments[0]!, { version: 1 });
+    const api = vscode as unknown as VscodeApi;
+    const service = new SupportReportService(stubExtensionContext(vscode), api, {
+      transportMode: "worker", readLogTails: async () => ({ tails: [], failures: [] }),
+    });
+    let incarnation = 1;
+    const logger = { warn: vi.fn() };
+    const send = service.diagnosticRequestMiddleware("file:///project", () => incarnation, logger);
+    const middleware = createMiddleware(api, logger as never, {
+      client: {} as never, currentIncarnation: () => incarnation,
+    }, undefined, service);
+    const fail = async () => { throw Object.assign(new Error("first"), { code: -32603 }); };
+    const params = { textDocument: { uri } };
+    await expect(send("textDocument/diagnostic", params, undefined, fail)).rejects.toThrow("first");
+    const full = { kind: "full", items: [] };
+    const read = async (control: "fallback" | "late" | "restart" | "current") => {
+      const { token } = new api.CancellationTokenSource();
+      return middleware.provideDiagnostics!(api.workspace.textDocuments[0]!, undefined, token, async () => {
+        await send("textDocument/diagnostic", params, token, control === "fallback" ? fail : async () => full)
+          .catch(() => undefined);
+        if (control === "late") await middleware.didChange!({ contentChanges: [{}] } as never, vi.fn());
+        if (control === "restart") incarnation++;
+        return full as never;
+      });
+    };
+    await read("fallback");
+    await expect(read("late")).rejects.toBeInstanceOf(api.CancellationError);
+    await expect(read("restart")).rejects.toBeInstanceOf(api.CancellationError);
+    expect((await service.createReport()).firstDiagnosticFailure).toMatchObject({ nextSuccessfulPull: null });
+    await expect(read("current")).resolves.toBe(full);
+    expect((await service.createReport()).firstDiagnosticFailure).toMatchObject({
+      code: -32603, incarnation: 1, nextSuccessfulPull: { kind: "full", incarnation: 2 },
+    });
+    service.dispose();
+  });
+
   test("keeps the first failed diagnostic response and its next successful pull for the same document", async () => {
     vi.stubEnv("AURELIA_LS_SERVER_PATH", "/private/override.cjs");
     const workspace = "file:///work/private-project";
@@ -70,10 +145,15 @@ describe("SupportReportService", () => {
       method: "textDocument/diagnostic", documentId: partial.workspace.activeDocument.documentId,
       workspaceId: partial.workspace.folders[0].workspaceId, documentVersion: 2, incarnation: 1,
       code: -32603, connectionClosed: false, serverIncident: null,
-      message: expect.stringMatching(/^Missing compiler mapping in source=<path:[a-f0-9]+>$/u),
+      message: "The language server reported an internal diagnostic error.",
       nextSuccessfulPull: null,
     });
+    // A real wire result discarded before projection must not establish recovery.
     await expect(pull(uri, () => Promise.resolve(full))).resolves.toBe(full);
+    expect((await service.createReport()).firstDiagnosticFailure).toMatchObject({ nextSuccessfulPull: null });
+    const accepted = { isCancellationRequested: false, onCancellationRequested: vi.fn() };
+    await send("textDocument/diagnostic", { textDocument: { uri } }, accepted, async () => full);
+    service.acceptDiagnosticResult(accepted, uri, document.version, 1);
     document.version = 4;
     await pull(uri, async () => ({ kind: "unchanged", resultId: "next-id" }));
     const recovered = await service.createReport() as any;
@@ -86,7 +166,7 @@ describe("SupportReportService", () => {
     service.dispose();
   });
 
-  test("retains bounded diagnostic text and only validated server incident fields without a live server", async () => {
+  test("retains the diagnostic classification and validated server incident fields without a live server", async () => {
     const uri = "file:///private/app.html";
     const { vscode } = createVscodeApi({ openDocuments: [{ uri, languageId: "html", text: "" }] });
     vscode.window.activeTextEditor = { document: vscode.workspace.textDocuments[0]! };
@@ -116,9 +196,8 @@ describe("SupportReportService", () => {
     expect(report.worker.recentEvents).toHaveLength(64);
     expect(first.documentId).toBe(report.workspace.activeDocument.documentId);
     expect(first.serverIncident).toEqual(incident);
-    expect(first.message).toHaveLength(512);
-    expect(first.message).toMatch(/^failed to evaluate/u);
-    expect(first.message).toMatch(/…$/u);
+    expect(first.message).toBe("Aurelia diagnostics failed during analysis.");
+    expect(first.message).not.toContain("failed to evaluate");
     for (const secret of ["private tail", "private noise", "secret stack", "/private"]) expect(JSON.stringify(report)).not.toContain(secret);
     service.dispose();
   });
@@ -268,7 +347,7 @@ describe("SupportReportService", () => {
         sourceFilesRead: false,
         configurationFilesRead: false,
         packageManifestsRead: false,
-        persistedLogCaveat: expect.stringContaining("may still contain authored identifiers or short text"),
+        persistedLogCaveat: expect.stringContaining("Their messages are not included"),
         reviewBeforeSharing: true,
       },
       worker: {
@@ -300,7 +379,7 @@ describe("SupportReportService", () => {
       expect(serialized).not.toContain(secret);
     }
     expect(serialized).toContain("workspace:");
-    expect(serialized).toContain("<source-name:");
+    expect(serialized).toContain("<log-line:");
   });
 
   test("uses a fresh identity domain for every report", async () => {
@@ -718,8 +797,9 @@ describe("persisted support log tails", () => {
     expect(first).not.toContain("secret-project");
     expect(first).not.toContain("private-server");
     expect(first).not.toContain("SECRET42");
-    expect(first).toContain("<path:");
-    expect(first).toContain("<source-name:");
-    expect(first).toContain("<log-identifier:");
+    expect(first).toContain("<log-line:");
+    expect(first).not.toContain("unquoted");
+    const next = new SupportReportIdentities(new Uint8Array(32).fill(10));
+    expect(JSON.stringify(sanitizePersistedLogText(input, next))).not.toEqual(first);
   });
 });

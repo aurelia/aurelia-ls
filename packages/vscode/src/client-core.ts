@@ -383,11 +383,16 @@ export class AureliaLanguageClient {
           ? null
           : {
               fingerprintId: identify("semantic-fingerprint", session.status.fingerprint),
-              projectAnalysisCounts: session.status.projectAnalysisCounts.map((row) => ({ ...row })),
+              // Only local, bounded facts: an override can supply extra properties
+              // or arbitrary strings even in a structurally valid workspace status.
+              projectAnalysisCounts: session.status.projectAnalysisCounts.flatMap(({ analysisKind, count }) =>
+                ["app-world", "resource-library-authoring", "aurelia-package-inspection", "outside-aurelia"].includes(analysisKind)
+                  && Number.isSafeInteger(count) && count >= 0 ? [{ analysisKind, count }] : []),
               nativeProjectConfigurationCount: session.status.nativeProjectConfigurations.rows.length,
               nativeProjectConfigurationDiagnosticCount:
                 session.status.nativeProjectConfigurations.rows.reduce(
-                  (count, row) => count + row.diagnosticCount,
+                  (count, row) => Number.isSafeInteger(row.diagnosticCount) && row.diagnosticCount >= 0
+                    ? count + row.diagnosticCount : count,
                   0,
                 ),
             },
@@ -1238,7 +1243,7 @@ export class AureliaLanguageClient {
       diagnosticPullOptions: { onChange: false, onFocus: true },
       errorHandler: restartControl.handler,
       middleware: {
-        ...createMiddleware(this.#vscode, this.#logger, middlewareClient, nativeOwnership),
+        ...createMiddleware(this.#vscode, this.#logger, middlewareClient, nativeOwnership, this.#supportReport),
         ...(this.#supportReport == null ? {} : {
           sendRequest: this.#supportReport.diagnosticRequestMiddleware(
             admission.folder.uri.toString(),

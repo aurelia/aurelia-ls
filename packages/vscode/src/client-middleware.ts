@@ -12,6 +12,7 @@ import {
   nextExtensionHostObservationId,
 } from "./extension-host-observation.js";
 import type { ClientLogger } from "./log.js";
+import type { SupportReportService } from "./support-report.js";
 import { hasSynchronizedLanguage } from "./client-languages.js";
 import type { VscodeApi } from "./vscode-api.js";
 import type { NativeTypeScriptProblemOwnership } from "./native-typescript-problem-ownership.js";
@@ -44,12 +45,13 @@ export function createMiddleware(
   logger: ClientLogger,
   client: MiddlewareLanguageClient,
   nativeOwnership?: NativeTypeScriptProblemOwnership,
+  support?: Pick<SupportReportService, "acceptDiagnosticResult">,
 ): Middleware {
   // A dependent template can still have the same version when its owner changes.
   // Count this client's synchronized inputs, not all edits in the VS Code window.
   let inputRevision = 0;
   return {
-    ...providerMiddleware(vscode, client, () => inputRevision, nativeOwnership),
+    ...providerMiddleware(vscode, client, () => inputRevision, nativeOwnership, support),
     didOpen: (document, next) => {
       // A clean presentation can displace a linked dirty dependency. Directory links
       // preserve the leaf name; use that as a conservative invalidation filter only.
@@ -172,6 +174,7 @@ function providerMiddleware(
   client: MiddlewareLanguageClient,
   inputRevision: () => number,
   nativeOwnership?: NativeTypeScriptProblemOwnership,
+  support?: Pick<SupportReportService, "acceptDiagnosticResult">,
 ): Pick<Middleware, "provideDiagnostics" | "provideCompletionItem"> {
   const provideDiagnostics: NonNullable<Middleware["provideDiagnostics"]> = async (document, previousResultId, token, next) => {
     const requested = "uri" in document ? document : undefined;
@@ -212,7 +215,9 @@ function providerMiddleware(
       || (raw && incarnation != null && client.currentIncarnation(raw, key) !== incarnation)) {
       throw new vscode.CancellationError();
     }
-    return nativeOwnership == null ? report : nativeOwnership.project(uri, report);
+    const projected = nativeOwnership == null ? report : nativeOwnership.project(uri, report);
+    if (projected && raw) support?.acceptDiagnosticResult(token, key, version, client.currentIncarnation(raw, key));
+    return projected;
   };
   if (!extensionHostTailObservationEnabled()) return { provideDiagnostics };
   return {

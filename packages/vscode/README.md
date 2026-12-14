@@ -580,11 +580,12 @@ If a framework version is relevant, include the installed version of `aurelia` o
 for the affected project. The report does not inspect workspace dependencies.
 
 The command opens a local JSON document with extension and VS Code versions, session and Worker status,
-and recent log excerpts. It keeps the first diagnostic request error since the extension started, including
-a short excerpt of its message and any server incident ID. It also records the next successful diagnostic
-request for the same file, if one has completed. Workspace and document identities are masked. Error messages
-and logs can still contain project names or snippets. Review the document and remove private text before
-attaching it to an issue. The command does not upload the report.
+and classifications and masked fingerprints of recent log lines. It keeps the first diagnostic request
+failure since the extension started, including the error code and any validated server incident ID.
+`firstDiagnosticFailure.message` is a description, not a copy of the original error. Its
+`nextSuccessfulPull` records the next real response the editor accepted for that file, not a stale
+result, cancelled conversion or fallback. Workspace and document identities are masked afresh in
+each report. Review the document before attaching it to an issue. The command does not upload it.
 
 For the original error, open **View → Output** and select **Aurelia Language Server (`<workspace-folder-name>`)**
 for the affected folder. Look for the request, message, and code around the time of the failure.

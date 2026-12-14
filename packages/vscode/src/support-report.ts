@@ -10,6 +10,7 @@ import type {
 } from "./client-core.js";
 import {
   AureliaProtocolRequest,
+  diagnosticSystemCode,
   readAureliaDiagnosticFailureData,
   readAureliaSupportDiagnosticFailure,
   readAureliaSupportRepeatedStaleDiagnostic,
@@ -36,8 +37,6 @@ const MAX_LOG_FILES = 8;
 const MAX_LOG_BYTES_PER_FILE = 64 * 1_024;
 const MAX_TOTAL_LOG_BYTES = 256 * 1_024;
 const MAX_LOG_LINES_PER_FILE = 240;
-const MAX_LOG_LINE_CHARACTERS = 1_000;
-const MAX_DIAGNOSTIC_MESSAGE_CHARACTERS = 512;
 const MAX_SERVER_SNAPSHOTS = 8;
 const DEFAULT_SERVER_SNAPSHOT_DEADLINE_MS = 2_500;
 const MAX_TOTAL_SERVER_SNAPSHOT_BYTES = 512 * 1_024;
@@ -62,7 +61,6 @@ interface DiagnosticFailureRecord {
   readonly incarnation: number | null;
   readonly recordedAt: string;
   readonly code: number | null;
-  readonly message: string;
   readonly serverIncident: AureliaDiagnosticFailureData | null;
   nextSuccessfulPull: {
     readonly recordedAt: string;
@@ -71,6 +69,8 @@ interface DiagnosticFailureRecord {
     readonly kind: "full" | "unchanged";
   } | null;
 }
+
+type AcceptedPull = NonNullable<DiagnosticFailureRecord["nextSuccessfulPull"]>;
 
 export interface ResourceExplorerProviderSupportState {
   readonly phase: "empty" | "loading" | "current" | "failed";
@@ -166,6 +166,9 @@ export class SupportReportService implements Disposable {
   readonly #workerProgress: WorkerEventRecord[] = [];
   #omittedWorkerProgressSamples = 0;
   #firstDiagnosticFailure: DiagnosticFailureRecord | null = null;
+  // SDK fallbacks and cancelled conversions are not recoveries. Correlate a
+  // genuine subsequent wire result with the provider's final publication guard.
+  readonly #recoveries = new WeakMap<CancellationToken, Omit<AcceptedPull, "recordedAt">>();
   #firstWorkspaceStartupFailure: WorkspaceStartupFailure | null = null;
   readonly #workerIdentityKey = randomBytes(32);
   #languageClient: AureliaLanguageClient | null = null;
@@ -236,11 +239,12 @@ export class SupportReportService implements Disposable {
       const version = this.#vscode.workspace.textDocuments.find((doc) => doc.uri.toString() === uri)?.version;
       const documentVersion = version != null && Number.isSafeInteger(version) ? version : null;
       const incarnation = currentIncarnation();
+      if (token) this.#recoveries.delete(token);
       return next(type, params, token).then((result) => {
-        if (first != null && first.nextSuccessfulPull == null && !token?.isCancellationRequested) {
+        if (first != null && first.nextSuccessfulPull == null && token && !token.isCancellationRequested && !this.#disposed) {
           const report = result as { kind?: unknown; items?: unknown; resultId?: unknown } | null;
           if ((report?.kind === "full" && Array.isArray(report.items)) || (report?.kind === "unchanged" && typeof report.resultId === "string")) {
-            first.nextSuccessfulPull = { recordedAt: this.#now().toISOString(), documentVersion, incarnation, kind: report.kind };
+            this.#recoveries.set(token, { documentVersion, incarnation, kind: report.kind });
           }
         }
         return result;
@@ -248,23 +252,32 @@ export class SupportReportService implements Disposable {
         const code = errorCode(error);
         if (!this.#disposed && this.#firstDiagnosticFailure == null
           && code !== LSPErrorCodes.RequestCancelled && code !== LSPErrorCodes.ServerCancelled && code !== LSPErrorCodes.ContentModified) {
-          const message = typeof error === "string" ? error : error instanceof Error ? error.message : "";
-          const excerpt = boundedText(message, MAX_DIAGNOSTIC_MESSAGE_CHARACTERS).split(/[\r\n]/u, 1)[0]!.replaceAll("\u0000", "");
           const serverIncident = readAureliaDiagnosticFailureData(
             error != null && typeof error === "object" && "data" in error ? error.data : null,
           );
           this.#firstDiagnosticFailure = {
             workspaceUri, documentUri: uri, documentVersion, incarnation, recordedAt: this.#now().toISOString(),
             code: typeof code === "number" && Number.isSafeInteger(code) ? code : null,
-            message: excerpt, serverIncident, nextSuccessfulPull: null,
+            serverIncident, nextSuccessfulPull: null,
           };
           logger.warn("Diagnostic pull failed. Run Aurelia: Create Support Report for the first error.", {
-            code: this.#firstDiagnosticFailure.code, incidentId: serverIncident?.incidentId, message: excerpt,
+            code: this.#firstDiagnosticFailure.code, incidentId: serverIncident?.incidentId, stage: serverIncident?.stage,
           });
         }
         throw error;
       });
     };
+  }
+
+  /** Called after conversion, currentness and native diagnostic ownership checks. */
+  acceptDiagnosticResult(token: CancellationToken, uri: string, version: number | undefined, incarnation: number | null): void {
+    const first = this.#firstDiagnosticFailure;
+    const recovery = this.#recoveries.get(token);
+    this.#recoveries.delete(token);
+    if (!first || first.nextSuccessfulPull || !recovery || token.isCancellationRequested || this.#disposed
+      || uri !== first.documentUri || recovery.documentVersion !== version
+      || incarnation == null || recovery.incarnation !== incarnation) return;
+    first.nextSuccessfulPull = { ...recovery, recordedAt: this.#now().toISOString() };
   }
 
   registerResourceExplorerState(
@@ -340,10 +353,10 @@ export class SupportReportService implements Disposable {
         liveServerSnapshots:
           "Bounded counters and classified diagnostic failure details, including the server bundle hash and frame coordinates. Collection is skipped for explicit server overrides.",
         workerProgress: "bounded phase labels and heap counters retained across Worker failures",
-        persistedLogs: "bounded tails with paths, URIs, and source-like file names pseudonymized",
+        persistedLogs: "bounded log classifications and per-report line fingerprints, without log message text",
         persistedLogCaveat:
-          "Log messages are not source files, but may still contain authored identifiers or short text emitted by an error. Review the report before sharing.",
-        diagnosticFailure: "First diagnostic error of this extension activation, with at most 512 characters from its first message line. Paths are pseudonymized. Review the excerpt for authored text before sharing.",
+          "Local Output channels can contain project data. Their messages are not included here. Review the report before sharing.",
+        diagnosticFailure: "First failed diagnostic request this activation and the next accepted pull for that document. No error message text is copied.",
         reviewBeforeSharing: true,
       },
       product: this.#productState(),
@@ -366,7 +379,7 @@ export class SupportReportService implements Disposable {
         incarnation: first.incarnation,
         code: first.code,
         connectionClosed: first.code === ErrorCodes.PendingResponseRejected || first.code === ErrorCodes.ConnectionInactive,
-        message: boundedText(sanitizeLogLine(first.message, identities), MAX_DIAGNOSTIC_MESSAGE_CHARACTERS),
+        message: diagnosticFailureSummary(first),
         serverIncident: first.serverIncident,
         nextSuccessfulPull: first.nextSuccessfulPull,
       },
@@ -536,7 +549,8 @@ export class SupportReportService implements Disposable {
       return [];
     }
     for (const reason of read.failures) {
-      failures.push({ section: "persistedLogs", reason: boundedText(reason, 200) });
+      failures.push({ section: "persistedLogs", reason: reason.startsWith("Could not enumerate")
+        ? "LogDirectoryUnavailable" : "LogFileUnavailable" });
     }
     return read.tails.map((tail) => ({
       channelId: identities.id("log-channel", tail.channelName),
@@ -556,8 +570,10 @@ export class SupportReportService implements Disposable {
     })).sort((left, right) => left.workspaceId.localeCompare(right.workspaceId));
     const documents = this.#vscode.workspace.textDocuments;
     const languageCounts = new Map<string, number>();
+    const language = (id: string) => standardLanguages.has(id) ? id : identities.id("language", id);
     for (const document of documents) {
-      languageCounts.set(document.languageId, (languageCounts.get(document.languageId) ?? 0) + 1);
+      const id = language(document.languageId);
+      languageCounts.set(id, (languageCounts.get(id) ?? 0) + 1);
     }
     const active = this.#vscode.window.activeTextEditor?.document;
     const activeFolder = active == null ? undefined : topology.owningFolder(active.uri);
@@ -573,7 +589,7 @@ export class SupportReportService implements Disposable {
         : {
             documentId: identities.id("document", active.uri.toString()),
             workspaceId: activeFolder == null ? null : identities.id("workspace", workspaceFolderKey(activeFolder)),
-            languageId: active.languageId,
+            languageId: language(active.languageId),
             version: Number.isSafeInteger(active.version) ? active.version : null,
             semanticSessionState: this.#languageClient?.semanticSessionStateForUri(active.uri) ?? "unavailable",
           },
@@ -1072,7 +1088,7 @@ function projectWorkerEventAtIngress(event: WorkerTransportEvent): WorkerEventEv
         type: event.type,
         ...(event.lastProgress == null ? {} : { lastProgress: projectWorkerProgress(event.lastProgress) }),
         error: {
-          name: /^[A-Za-z][A-Za-z0-9_.-]{0,99}$/.test(event.error.name) ? event.error.name : "Error",
+          name: safeErrorName(event.error.name),
           code,
           messageKind: code === "ERR_WORKER_OUT_OF_MEMORY"
             || /(?:heap out of memory|reaching memory limit)/iu.test(event.error.message)
@@ -1099,7 +1115,7 @@ function projectWorkerProgress(value: WorkerProgressEvidence): WorkerProgressEvi
 
 function safeWorkerErrorCode(code: string | number | null): string | number | null {
   if (typeof code === "number") return Number.isSafeInteger(code) ? code : null;
-  return typeof code === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : null;
+  return diagnosticSystemCode(code);
 }
 
 function privateIngressIdentity(key: Uint8Array, kind: string, value: string): string {
@@ -1111,61 +1127,49 @@ function privateIngressIdentity(key: Uint8Array, kind: string, value: string): s
     .slice(0, 20);
 }
 
+const standardLanguages = new Set([
+  "html", "aurelia-html", "typescript", "typescriptreact", "javascript", "javascriptreact",
+  "json", "jsonc", "css", "scss", "less", "plaintext", "markdown",
+]);
+const errorNames = new Set(["Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "ResponseError"]);
+const supportCodes = new Set([
+  "SUPPORT_SNAPSHOT_TIMEOUT", "SUPPORT_SNAPSHOT_INCOMPATIBLE", "SUPPORT_SNAPSHOT_SESSION_CHANGED",
+]);
+
+function diagnosticFailureSummary(first: DiagnosticFailureRecord): string {
+  if (first.serverIncident) return "Aurelia diagnostics failed during " + first.serverIncident.stage + ".";
+  if (first.code === ErrorCodes.PendingResponseRejected || first.code === ErrorCodes.ConnectionInactive) {
+    return "The language server connection closed during diagnostics.";
+  }
+  return first.code === ErrorCodes.InternalError
+    ? "The language server reported an internal diagnostic error."
+    : "The diagnostic request failed.";
+}
+
+function safeErrorName(name: string): string {
+  return errorNames.has(name) ? name : "Error";
+}
+
+// Error and log prose may contain arbitrary user content, including short values
+// that look just like ordinary words. Export classifications, never excerpts.
 function sanitizeLogLine(line: string, identities: SupportReportIdentities): string {
-  let result = boundedText(line, MAX_LOG_LINE_CHARACTERS);
-  result = result.replace(
-    /(["'`])([A-Za-z]:[\\/][^\r\n]*?|\/(?!\/)[^\r\n]*?)\1/gu,
-    (_value, quote: string, value: string) =>
-      `${quote}<${identities.id("path", value)}>${quote}`,
-  );
-  result = result.replace(
-    /\b[A-Za-z]:[\\/][^\r\n]*?\.(?:html?|tsx?|jsx?|mts|cts|mjs|cjs|jsonc?|css|less|scss)\b/giu,
-    (value) => `<${identities.id("path", value)}>`,
-  );
-  result = result.replace(
-    /(^|[\s(=:[{"'`])\/(?!\/)[^\r\n]*?\.(?:html?|tsx?|jsx?|mts|cts|mjs|cjs|jsonc?|css|less|scss)\b/giu,
-    (_value, prefix: string) => `${prefix}<${identities.id("path", _value.slice(prefix.length))}>`,
-  );
-  result = result.replace(
-    /\b(?:file|vscode-remote):\/\/[^\s"'`<>\])}]+/giu,
-    (value) => `<${identities.id("uri", value)}>`,
-  );
-  result = result.replace(
-    /\b[A-Za-z]:[\\/][^\r\n"'`<>|]*/gu,
-    (value) => `<${identities.id("path", value)}>`,
-  );
-  result = result.replace(
-    /\\\\[^\r\n"'`<>|]*/gu,
-    (value) => `<${identities.id("path", value)}>`,
-  );
-  result = result.replace(
-    /(^|[\s(=:[{"'`])\/(?!\/)[^\r\n"'`<>|]*/gu,
-    (_value, prefix: string) => `${prefix}<${identities.id("path", _value.slice(prefix.length))}>`,
-  );
-  result = result.replace(
-    /\b[A-Za-z0-9_.-]+\.(?:html?|tsx?|jsx?|mts|cts|mjs|cjs|jsonc?|css|less|scss)\b/giu,
-    (value) => {
-      const extension = value.slice(value.lastIndexOf(".")).toLowerCase();
-      return `<${identities.id("source-name", value)}>${extension}`;
-    },
-  );
-  result = result.replace(/<(?!\/?(?:path|uri|source-name|log-text|log-identifier|log-markup):)[^>\r\n]{16,}>/gu, (value) =>
-    `<${identities.id("log-markup", value)}>`);
-  result = result.replace(/(["'`])([^\r\n]{80,}?)\1/gu, (_value, quote: string, body: string) =>
-    `${quote}<${identities.id("log-text", body)}>${quote}`);
-  result = result.replace(
-    /\b(?!ERR_[A-Z0-9_]*\b)(?!AURELIA_[A-Z0-9_]*\b)[A-Z][A-Z0-9_]{7,}\b/gu,
-    (value) => `<${identities.id("log-identifier", value)}>`,
-  );
-  return result;
+  const match = /^(?:\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} )?\[(trace|debug|info|warn|warning|error)\]\s*/iu.exec(line);
+  const level = match?.[1]?.toLowerCase() ?? "other";
+  const text = line.slice(match?.[0].length ?? 0);
+  const category = /diagnostic/iu.test(text) ? "diagnostics"
+    : /worker/iu.test(text) ? "worker"
+    : /workspace/iu.test(text) ? "workspace"
+    : /language server/iu.test(text) ? "server"
+    : "other";
+  return "[" + level + "] " + category + " <" + identities.id("log-line", text) + ">";
 }
 
 function safeFailureReason(error: unknown): string {
-  if (error instanceof Error) {
-    const code = errorCode(error);
-    return code == null ? error.name : `${error.name} (${code})`;
-  }
-  return "UnknownError";
+  if (!(error instanceof Error)) return "UnknownError";
+  const raw = errorCode(error);
+  const code = typeof raw === "string" && supportCodes.has(raw) ? raw : diagnosticSystemCode(raw);
+  const name = safeErrorName(error.name);
+  return code == null ? name : name + " (" + code + ")";
 }
 
 function errorCode(error: unknown): string | number | null {
@@ -1187,11 +1191,6 @@ const WORKSPACE_STARTUP_CODES = new Set([
 function lineCount(text: string): number {
   if (text.length === 0) return 0;
   return text.split(/\r?\n/u).length;
-}
-
-function boundedText(value: string, limit: number): string {
-  if (value.length <= limit) return value;
-  return `${value.slice(0, limit - 1)}…`;
 }
 
 function safeIdentityKind(kind: string): string {
