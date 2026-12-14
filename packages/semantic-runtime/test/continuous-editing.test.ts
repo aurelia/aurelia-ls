@@ -26,7 +26,7 @@ afterEach(() => {
   for (const root of workspaces.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function workspace() {
+function workspace(checkpoint?: () => void) {
   const workspaceRoot = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'au-continuous-')));
   workspaces.push(workspaceRoot);
   const file = (...parts: string[]) => path.join(workspaceRoot, ...parts);
@@ -77,7 +77,7 @@ function workspace() {
   const host = new NodeSemanticRuntimeProjectInputHost({
     readFile: name => buffers.get(path.resolve(name)),
     fileExists: name => buffers.has(path.resolve(name)) ? true : undefined,
-  });
+  }, checkpoint);
   const authority = new SemanticRuntimeProjectInputAuthority(host, {
     authorityForRead: descriptor => descriptor.kind === SemanticRuntimeProjectInputReadKind.FileContent
       && buffers.has(path.resolve(descriptor.fileName)) ? { mode: SemanticRuntimeProjectInputCurrentnessMode.PushObserved } : null,
@@ -270,4 +270,38 @@ test('a late change during edit mapping invalidates the plan without replay or c
     expect(await session.run(({ runtime }) => runtime.answerAppQuery(w.rename())))
       .toMatchObject({ result: 'answered', value: { status: 'available' } });
   } finally { await session.dispose(); }
+}, 90_000);
+
+test('cancellation at final validation cannot publish a mapped edit or strand the next reader', async () => {
+  const stop = new Error('cancel during validation');
+  let signal: AbortSignal | undefined;
+  const w = workspace(() => signal?.throwIfAborted());
+  const session = new ManagedSemanticWorkspaceSession(w.options);
+  const controller = new AbortController();
+  const mapped = vi.fn();
+  try {
+    const first = await session.runWithReceipt(({ runtime }) => runtime.answerAppQuery(w.rename()));
+    const aborted = session.runWithReceipt(async ({ runtime }) => {
+      const selected = await runtime.answerAppQuery(w.rename());
+      expect(selected.value).toEqual(first.value.value);
+      mapped();
+      signal = controller.signal;
+      controller.abort(stop);
+      return selected.value;
+    });
+    await expect(aborted).rejects.toBe(stop);
+    signal = undefined;
+    expect(mapped).toHaveBeenCalledTimes(1);
+    expect(await session.run(context => context.tryAbsorbReceipt(first.receipt))).toBe(true);
+    const script = w.file('north', 'app.ts');
+    const original = readFileSync(script, 'utf8');
+    w.buffer(script, original.replace('state!: State;', "headlineText = 'occupied'; state!: State;"));
+    expect(await session.run(context => context.tryAbsorbReceipt(first.receipt))).toBe(false);
+    const blocked = await session.run(({ runtime }) => runtime.answerAppQuery(w.rename()));
+    expect(blocked.value).toMatchObject({ status: 'not-available', reason: 'name-conflict', edits: [] });
+    w.buffer(script);
+    const restored = await session.run(({ runtime }) => runtime.answerAppQuery(w.rename()));
+    expect(restored.value).toEqual(first.value.value);
+    first.receipt.dispose();
+  } finally { signal = undefined; await session.dispose(); }
 }, 90_000);

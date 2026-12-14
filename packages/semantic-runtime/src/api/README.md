@@ -229,6 +229,11 @@ that is the managed session's ingress/egress responsibility. Equivalent source-w
 fresh runtime replacement or `clearAnalysisCache()` invalidates old detached capabilities. This distinction lets IDE,
 MCP, and AOT compare the same semantic basis without treating store keys, handles, event ordinals, or currentness policy
 as portable semantics.
+Forking a receipt shares its frozen basis and sorted read arrays, not a validation result or a disposal flag.
+The first materialization and a cache hit must observe the same evidence, including imports and negative probes
+made only by a generated template checker. Its diagnostics cannot be reused without replaying those reads.
+Within one reference or edit query, all possible token interpretations use one cursor projection and one
+TypeScript symbol lookup. A subsequent query gets a new selection, including after a cancelled operation.
 Nested answer materialization uses one optimistic synchronous transaction across runtime and app query-claim graphs.
 Fresh child leases are observed into the root builder and may delegate their scan only when that builder exactly subsumes
 them; the root receipt validates once before any provisional answer becomes externally committed. Retained reuse first
@@ -306,6 +311,12 @@ One runtime instance memoizes opened app-worlds by project-input revision and se
 source/config edits should advance the shared `SemanticRuntimeProjectInputAuthority`; the next request captures one
 immutable host generation, rejects stale retained facades, and replaces only that project's app generation. Rebuild the
 runtime only when project discovery or source-admission membership changes.
+An exact `FileValue` notification revokes projects containing the path **and** any projects that read it,
+including an external dependency being sampled for the first time. An unrelated project keeps its generation
+and continuation ownership. A host transferring an open document between logical and physical locators needs
+to notify every affected input spelling; a content notification does not describe a junction retarget.
+Broad or structural changes revoke all lanes and drop their retained manifests. File ownership, the path
+used by the compiler, and whether a consumer may edit an external declaration are separate decisions.
 Long-lived adapters may attach a `SemanticRuntimeProjectInputCurrentnessPolicy` to that authority. The policy receives
 one frozen exact-read descriptor at a time. It may return `PushObserved` only for a request whose every mutation calls
 `advance()`, or `SessionSnapshot` with a non-empty immutable snapshot identity. Every unclassified read remains
