@@ -1,4 +1,4 @@
-import { cpSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -7,6 +7,7 @@ const conventionFixture = fileURLToPath(new URL(
   '../packages/semantic-runtime/fixtures/pressure/app-pattern-convention-minimal-app/', import.meta.url,
 ));
 const versionFixture = fileURLToPath(new URL('../fixtures/release-versions/app/', import.meta.url));
+const boardFixture = fileURLToPath(new URL('../fixtures/release-hosts/', import.meta.url));
 
 // Pin the entire closure per app. Pinning only the umbrella can split even one
 // RC into several copies of the kernel when npm hoists a different sibling.
@@ -42,9 +43,9 @@ export function stageReleaseWorkspace(workspaceRoot, { typeScriptVersion } = {})
 }
 
 /** Separate, opt-in routed fixture. Callers install in an empty external directory. */
-export function stageVersionApp(root, { version, overrides = {}, typeScriptVersion = '5.9.3' }) {
+export function stageVersionApp(root, { version, overrides = {}, typeScriptVersion = '5.9.3', fixture = versionFixture }) {
   const dependencies = Object.fromEntries(versionPackages.map(name => [name, overrides[name] ?? version]));
-  cpSync(versionFixture, root, { recursive: true, filter: file => path.basename(file) !== 'node_modules' });
+  cpSync(fixture, root, { recursive: true, filter: file => path.basename(file) !== 'node_modules' });
   writeFileSync(path.join(root, 'package.json'), JSON.stringify({
     name: 'review-' + path.basename(root),
     private: true,
@@ -65,4 +66,34 @@ export function stageVersionWorkspace(root, {
     name: 'release-versions', private: true, workspaces: ['apps/*'],
   }, null, 2) + '\n');
   return { alphaRoot, betaRoot };
+}
+
+/** Separate from the release-workspace smoke and compiler/version controls. */
+export function stageRoutedReleaseWorkspace(root, { typeScriptVersion = '5.9.3' } = {}) {
+  const { alphaRoot, betaRoot } = stageVersionWorkspace(root, {
+    alpha: { version: '2.0.0-rc.1', typeScriptVersion, fixture: boardFixture },
+    beta: { version: '2.0.0-rc.2', typeScriptVersion, fixture: boardFixture },
+  });
+  const libraryRoot = path.join(root, 'vendor/card-kit');
+  cpSync(path.join(workspaceFixture, 'vendor/card-kit'), libraryRoot, {
+    recursive: true, filter: file => path.basename(file) !== 'node_modules',
+  });
+  const manifest = path.join(alphaRoot, 'package.json');
+  const pkg = JSON.parse(readFileSync(manifest, 'utf8'));
+  pkg.dependencies['@release/card-kit'] = 'file:../../vendor/card-kit';
+  writeFileSync(manifest, JSON.stringify(pkg, null, 2) + '\n');
+  const script = path.join(alphaRoot, 'src/app.ts');
+  const view = path.join(alphaRoot, 'src/app.html');
+  const source = readFileSync(script, 'utf8');
+  const previous = "id: 'reports', path: 'archive'";
+  if (source.split(previous).length !== 2) throw new Error('Expected exactly one root collision');
+  writeFileSync(script, source.replace(previous, "id: 'records', path: 'archive'"));
+  const entry = path.join(alphaRoot, 'src/main.ts');
+  writeFileSync(entry, "import { ReleaseCard } from '@release/card-kit';\n" +
+    readFileSync(entry, 'utf8').replace('register(RouterConfiguration)', 'register(ReleaseCard, RouterConfiguration)'));
+  writeFileSync(view, '<release-card></release-card>\n' + readFileSync(view, 'utf8'));
+  const neighbor = path.join(root, 'plain/neighbor.html');
+  mkdirSync(path.dirname(neighbor));
+  writeFileSync(neighbor, '<!doctype html>\r\n<!-- 🌊 -->\r\n<p title="hello">Plain</p>\r\n');
+  return { alphaRoot, betaRoot, libraryRoot, neighbor };
 }

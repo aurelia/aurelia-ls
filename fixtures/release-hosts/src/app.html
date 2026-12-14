@@ -1,0 +1,20 @@
+<import from="./voyage-card"></import>
+<main>
+  <header><strong>Harbor Board</strong><span>Amsterdam · Ferry desk</span></header>
+  <section class="crossing">
+    <voyage-card display-label.bind="sailings[selected].destination"
+                 time.bind="sailings[selected].time"
+                 quay.bind="sailings[selected].quay">
+    </voyage-card>
+    <button click.trigger="next()">Next sailing <span>→</span></button>
+  </section>
+  <section class="panels">
+    <nav>
+      <a load="reports">Shift recap</a>
+      <a load="north">North desk</a>
+      <a load="south">South desk</a>
+      <a load="archive">Archive</a>
+    </nav>
+    <au-viewport></au-viewport>
+  </section>
+</main>

@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, realpathSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
+import { stageRoutedReleaseWorkspace, versionPackages } from '../release-workspace.mjs';
+import { install, read, sha, write } from './install.mjs';
+
+export function stage(typeScriptVersion) {
+  assert.ok(['5.9.3', '6.0.3'].includes(typeScriptVersion));
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aurelia boards-')));
+  const roots = stageRoutedReleaseWorkspace(root, { typeScriptVersion });
+  return { root, ...roots, typeScriptVersion };
+}
+
+export function installApps({ root, alphaRoot, betaRoot, libraryRoot, typeScriptVersion }, offline) {
+  install(root, offline);
+  const lock = path.join(root, 'package-lock.json');
+  const entries = read(lock).packages;
+  const packages = {};
+  for (const [label, app] of Object.entries({ alpha: alphaRoot, beta: betaRoot })) {
+    const resolve = createRequire(path.join(app, 'src/main.ts')).resolve;
+    const compiler = realpathSync(resolve('typescript/package.json'));
+    assert.equal(read(compiler).version, typeScriptVersion);
+    const version = label === 'alpha' ? '2.0.0-rc.1' : '2.0.0-rc.2';
+    const selected = {};
+    for (const name of versionPackages) {
+      const file = realpathSync(resolve(name));
+      const folder = path.resolve(path.dirname(file), '../..');
+      const key = path.relative(root, folder).split(path.sep).join('/');
+      const pkg = read(path.join(folder, 'package.json'));
+      assert.equal(pkg.name, name);
+      assert.equal(pkg.version, version);
+      assert.equal(entries[key]?.version, version);
+      assert.ok(!entries[key].link && entries[key].resolved.startsWith('https://registry.npmjs.org/' + name + '/-/'));
+      selected[name] = { key, version, integrity: entries[key].integrity, esm: sha(path.join(folder, pkg.module)) };
+    }
+    for (const [owner, dependency] of [['router', 'route-recognizer'], ['router', 'runtime-html'],
+      ['runtime-html', 'template-compiler'], ['vite-plugin', 'plugin-conventions']]) {
+      const importer = createRequire(resolve('@aurelia/' + owner));
+      const specifier = '@aurelia/' + dependency;
+      assert.equal(realpathSync(importer.resolve(specifier)), realpathSync(resolve(specifier)));
+    }
+    packages[label] = { compiler, selected, source: sha(path.join(app, 'src/app.html')) };
+  }
+  assert.equal(realpathSync(path.join(root, 'node_modules/@release/card-kit')), libraryRoot);
+  return { lock: sha(lock), packages };
+}
+
+if (existsSync(process.argv[1]) && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  const { values } = parseArgs({ options: {
+    typescript: { type: 'string', default: '5.9.3' }, offline: { type: 'boolean' },
+  } });
+  const app = stage(values.typescript);
+  const receipt = path.join(path.dirname(app.root), path.basename(app.root) + '.json');
+  write(receipt, { ...app, ...installApps(app, values.offline) });
+  console.log(JSON.stringify({ ...app, receipt }));
+}
