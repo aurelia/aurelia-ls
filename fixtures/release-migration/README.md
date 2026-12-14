@@ -94,6 +94,17 @@ that the guard permits it. The guard return has its own check. An in-memory
 registration edit also tests browser-owned href, stale selection refusal and
 recovery. Re-run from fresh stages after changing the fixture or its packages.
 
+The comparator also reconstructs every expected **site** from the checked
+placement ledger. For each proposal pin, see `sites.checks` and `sites.rows`
+in the receipt. The Changed filter matches 41 placements at 34 sites.
+Together those sites have **46** placements; the other five are unchanged.
+The same five sites appear under both statuses, so adding the per-status
+site counts would overcount. In the imperative-only ledger, the two uses
+of `Leaf.sibling` land on opposite sides of a 25-row page boundary. The
+site index must preserve both, return that method once, and let the reader
+retrieve both placements independently of the filter. Site and placement
+cursors aren't interchangeable.
+
 With the updated pin present, the same command requests a single-site
 decision for **each** RC.2 site. In this fixture, 14 edits across 16
 placements match independently authored controls. The test hashes the

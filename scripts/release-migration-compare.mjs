@@ -10,6 +10,7 @@ import {
 } from '../packages/semantic-runtime/out/index.js';
 import { verifyMigration } from './release-migration-check.mjs';
 import { compareEdits } from './release-migration-edits.mjs';
+import { compareSites } from './release-migration-sites.mjs';
 
 const base = path.resolve(process.argv[2] ?? '');
 const read = file => JSON.parse(readFileSync(path.join(base, file), 'utf8'));
@@ -285,7 +286,8 @@ try {
   for (const label of labels) {
     const report = await review(targets[label]);
     const proof = compare(report, label);
-    receipt[label] = { ...proof, report };
+    const sites = await session.run(({ runtime }) => compareSites(runtime, report));
+    receipt[label] = { ...proof, report, sites };
     console.log(report.summary, proof.checked, 'checks,', proof.mismatches.length, 'mismatches');
     save();
     if (label === 'corrected') {
@@ -328,6 +330,11 @@ try {
       projectKey: report.projectKey, target, rowId: previous.rows[0].id,
     }));
     assert.equal(stale.value.selectionProblem, 'row-not-found');
+    const oldSite = await session.run(({ runtime }) => runtime.routerMigrationSites({
+      projectKey: report.projectKey, target, siteId: previous.rows[0].siteId,
+    }));
+    assert.equal(oldSite.value.selectionProblem, 'site-not-found');
+    assert.deepEqual(oldSite.value.rows, []);
     const address = report.rows.find(row => row.text === 'href="reports"');
     assert.ok(address);
     for (const [side, key] of [['before', 'rc2'], ['after', label]]) {
