@@ -159,6 +159,11 @@ In the example above, after changing the anchor to
 | Open the **old copied link** `/reports` | Archive | Report | Archive |
 | Open the **old written address** `/archive` | Archive | Archive | Archive |
 
+After you apply this edit, **the link still appears under Changed**.
+The click now opens Archive on both routers, but the rendered `href` still
+differs between versions. That's a difference to review, not a second
+instruction to edit the same link.
+
 These are results for this route table, not a promise about compatibility
 mode. Add another route whose **id** is `archive` and whose path is
 `further`. A click that opens Archive and writes `/archive` can now
