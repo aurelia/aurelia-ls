@@ -210,6 +210,7 @@ async function previewRename(
   if (!session.current() || !edit) throw new Error(changed);
   assertRenamePlan(initial.selectionKey, edit, edit);
   const sources = await assertWorkspaceEditTransactionCurrent(vscode, edit, changed);
+  if (!sameCursor()) return false;
   for (const key of sources.keys()) {
     if (languageClient.sessionForUri(key)?.client !== owner.client) throw new Error(changed);
   }

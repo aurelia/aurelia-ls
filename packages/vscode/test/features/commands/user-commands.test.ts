@@ -381,7 +381,8 @@ function createHarness(input: {
     input.availability?.(...args) ?? exactAvailability()
   );
   const getRelatedFiles = vi.fn(async () => input.related ?? []);
-  const getBuildProfile = vi.fn(async (_params: unknown): Promise<BuildProfileResponse> => ({ status: "unowned" }));
+  const getBuildProfile = vi.fn(async (_params: unknown, _token: CancellationToken): Promise<BuildProfileResponse> =>
+    ({ status: "unowned" }));
   const getFrameworkReport = vi.fn(async (_params: FrameworkReportParams, _token: CancellationToken): Promise<FrameworkReportResponse> =>
     ({ status: "unowned" }));
   const languageSession = { workspace: { key: "repo" }, client: {}, incarnation: 1 };
@@ -580,7 +581,7 @@ describe("UserCommandsFeature", () => {
     }
   });
 
-  test.each(["current", "changed source", "changed evidence", "restarted worker", "cancelled"])(
+  test.each(["current", "changed source", "changed evidence", "restarted worker", "cancelled", "changed editor"])(
     "build review shows unsaved evidence and rechecks before opening a source: %s", async outcome => {
       const { getBuildProfile, vscode, recorded, languageSession } = createHarness();
       const uri = "file:///repo/vite.config.ts";
@@ -599,7 +600,14 @@ describe("UserCommandsFeature", () => {
           config: null, providerImport: null, options: null, source: null, diagnostics: [],
         }],
       };
-      getBuildProfile.mockResolvedValueOnce(review).mockResolvedValue({
+      getBuildProfile.mockImplementationOnce(async () => {
+        if (outcome === "changed editor") {
+          const previous = vscode.window.activeTextEditor;
+          recorded.fireActiveTextEditorChanged({ document: config });
+          recorded.fireActiveTextEditorChanged(previous);
+        }
+        return review;
+      }).mockResolvedValue({
         ...review, evidenceKey: outcome === "changed evidence" ? "after" : review.evidenceKey,
       });
       const show = vi.fn(async (_title: string, options: { detail?: string } | undefined, button?: unknown) => {
@@ -608,12 +616,23 @@ describe("UserCommandsFeature", () => {
         if (outcome === "restarted worker") languageSession.incarnation++;
         return outcome === "cancelled" ? undefined : button;
       });
-      Object.assign(vscode.window, { showInformationMessage: show });
+      const progress = new vscode.CancellationTokenSource();
+      Object.assign(vscode, { ProgressLocation: { Notification: 15 } });
+      Object.assign(vscode.window, {
+        withProgress: (_: unknown, task: (reporter: object, token: typeof progress.token) => Promise<unknown>) => task({}, progress.token),
+        showInformationMessage: show,
+      });
       Object.assign(vscode.workspace, {
         asRelativePath: () => "vite.config.ts", textDocuments: [config], openTextDocument: async () => config,
       });
       await recorded.commandHandlers.get(AureliaCommand.ReviewBuildProfile)!();
+      progress.dispose();
       expect(getBuildProfile).toHaveBeenCalledWith({ uri: "file:///repo/src/my-app.html", documentVersion: 7 }, expect.anything());
+      if (outcome === "changed editor") {
+        expect(getBuildProfile.mock.calls[0]?.[1].isCancellationRequested).toBe(true);
+        expect(show).not.toHaveBeenCalled();
+        return;
+      }
       const detail = show.mock.calls[0]?.[1]?.detail;
       expect(detail).toContain("unsaved configuration");
       expect(detail).toContain("AOT_PROVIDER_CONFLICT: Choose one provider.");

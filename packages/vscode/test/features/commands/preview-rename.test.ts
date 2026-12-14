@@ -229,6 +229,18 @@ test("moving the caret before preparation settles must not open the old input", 
   expect(h.apply).not.toHaveBeenCalled();
 });
 
+test("moving the caret during source validation must not open the old picker", async () => {
+  const h = harness();
+  h.html.getText = () => {
+    h.selection.active.character++;
+    return templateText;
+  };
+  await h.run();
+  expect(h.readPlan).toHaveBeenCalledOnce();
+  expect(h.pick).not.toHaveBeenCalled();
+  expect(h.apply).not.toHaveBeenCalled();
+});
+
 test("a change to an unrelated open file before final replay is not a stale edit target", async () => {
   const h = harness();
   const notes = { ...h.ts, uri: h.vscode.Uri.parse("file:///repo/notes.md") };
