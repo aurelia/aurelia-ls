@@ -210,6 +210,8 @@ same artifact after both lanes pass.
 
 To check the actual F2 input, picker, diff and confirmation dialogs on a
 local build, see the [installed workbench journeys](../scripts/editor-workbench/README.md).
+For a worked example with an upgrade target, a shared link and a change to
+one router call, see [reviewing a router migration](router-migration.md).
 
 For a support report that includes a bundled server stack location, download
 the `<vsix-name>-server-source-map` artifact from that release's packaging run.

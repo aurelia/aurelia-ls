@@ -3,7 +3,9 @@
 Use the development build of the language tools. The review asks what would
 change if this project used the path and identity rules from
 [#2595 at a46dfd2565](https://github.com/aurelia/aurelia/tree/a46dfd25650105672933a1769d71f0c33fce3a5c).
-It's a read-only comparison, not a GA prediction. It does not choose between
+You can compare the project without editing it. For some RC.2 sites VS Code
+can also preview and apply **one source change**. Neither is a GA prediction.
+The comparison does not choose between
 the [separate proposals for pages without child routes](https://github.com/aurelia/aurelia/issues/2598).
 
 ## Start with the project, not a search for strings
@@ -18,8 +20,8 @@ from the installed router would change.
 The inventory includes files that aren't open. Search in the picker narrows
 the current page; use the filters to narrow the project. Inspect the reason
 and related sources for a finding. If a route, registration, package or
-buffer changes, recheck before relying on a previous selection. Reviewing
-doesn't switch live diagnostics or apply fixes.
+buffer changes, recheck before relying on a previous selection. Starting
+a review doesn't switch the active router, install anything or apply fixes.
 
 For example, if a teammate changes a route declaration on disk while the
 list is open, selecting a row can offer **Recheck** instead of showing the
@@ -48,7 +50,7 @@ It can also identify an unrelated local `load` method. A declared router
 type is a contract, not proof of what the caller supplies. Check the
 assumptions on the individual finding.
 
-For MCP, save first. Get the exact project key for the app root from
+MCP remains read-only. Save first. Get the exact project key for the app root from
 `aurelia_workspace_overview`. Call `aurelia_project_configurations` with
 that key and the same workspace, for example:
 
@@ -112,7 +114,79 @@ the click does **not** keep the link people copied. If the intent is to open
 the page at the path `reports`, the bare string may already express it under
 the proposal.
 
+## Preview one change in VS Code
+
+The edit command is for projects with the installed and active RC.2
+router, comparing against the updated #2595 pin. It can handle selected
+literal links, router calls in TypeScript or JavaScript, and redirects
+returned from `canLoad`. A broader set of operations can be reviewed
+without offering edits.
+
+1. Select the finding and choose **Review Change**. Check the source file
+   and line: two identical links in one template are two separate decisions.
+   The command looks at the whole site, including placements outside the
+   current filter or page.
+2. Read **Effect and trade-offs**. Select **On #2595**, **On the active
+   router** or **With LegacyUrlSyntax** to compare the original source with
+   the edit at one placement. The aim is to preserve the installed router's
+   navigation, not to infer which page the author wanted.
+3. Choose **Preview Change**. Inspect the read-only diff, then close that tab
+   to return to the original editor. Choose **Apply Change** only if you
+   want that edit. Escape cancels. An alternative shown in the original
+   finding isn't itself an approved edit.
+4. Choose **Open Changed Site** and inspect the result. To undo, use Undo
+   once **in the changed file**, which may not be the file you started from.
+   Recheck the project after the edit or undo.
+
+The tools analyze the proposed source again before offering it. They check
+the operation and route at each placement, including the parameters and
+viewport, and compare the links and addresses the edit would produce.
+They don't run your application. If a route table, project setting,
+dependency or file changes during review, the old proposal may no longer
+apply even when its text still matches. Use **Recheck** for a fresh review
+or start again in the intended project. If the editor reports that it
+can't see an unsaved change, resolve that buffer first.
+
+### A change can preserve the click without repairing old links
+
+In the example above, after changing the anchor to
+`load="route: reports"`, compare these four actions:
+
+| Action after the edit | RC.2 | #2595 | #2595 with `LegacyUrlSyntax` |
+| --- | --- | --- | --- |
+| Click the link | Archive | Archive | Archive |
+| Copy the newly rendered link | `/reports` | `/archive` | `/archive` |
+| Open the **old copied link** `/reports` | Archive | Report | Archive |
+| Open the **old written address** `/archive` | Archive | Archive | Archive |
+
+These are results for this route table, not a promise about compatibility
+mode. Add another route whose **id** is `archive` and whose path is
+`further`. A click that opens Archive and writes `/archive` can now
+open that third page on reload. Check the old link and the address bar
+separately. Changing a source file can't update anyone's bookmarks.
+
+### Other input forms
+
+- A path in an identity slot, such as `{ component: 'items/42' }`, can be
+  replaced by a string path only if that path still selects the same route
+  and parameters. A different alias for the same component isn't enough.
+- In a single outlet named `main`, RC.2 can read `items/42@main` as
+  item `42` in that outlet. The proposal can read it as item `42@main`.
+  Removing the suffix may change which outlet is used in a different
+  layout. Don't strip it project-wide.
+- With a route `{ id: 'item', path: 'items/:id', component: Item }`, the
+  older `load="item(id=42)"` can become `load="items/42"`. Check that
+  the value received by the component is still `42`, not just that
+  the same component appeared.
+- A dynamic target, a path generator, an active check or a compound
+  instruction can require information the review doesn't have. The tools
+  don't replace the entire expression with a simpler one just because one
+  observed destination matches.
+
 ## Check all placements before changing a shared source
+
+**Review only** explains what prevents a change. Use **Compare Placements**
+when available.
 
 One template or method can be used under multiple mounts. Suppose Sales has
 the collision above and Staff has only the `reports` **path**. The app root
