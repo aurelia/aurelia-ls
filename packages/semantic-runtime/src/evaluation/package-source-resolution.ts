@@ -7,8 +7,10 @@ import {
   isHostPathWithin,
 } from '../boot/host-files.js';
 import { createResolvedPackageInstance } from '../project-analysis/package-identity.js';
+import { simplePackageImportTarget } from '../project-analysis/project-module-resolution.js';
 import {
   externalPackageRootForPath,
+  packageNameForBareModuleSpecifier,
   ProjectPackageLocator,
 } from '../project-analysis/package-topology.js';
 import { normalizeModuleKey } from './module-graph.js';
@@ -152,6 +154,11 @@ export class EvaluationPackageSourceResolver {
           false,
         )
       ) {
+        return packageBoundaryEvaluationModuleSourceResolution();
+      }
+      if (packageSourceScope === ResolvedEvaluationModuleSourceScope.ExternalDependency
+        && resolutionMode === ts.ModuleKind.ESNext
+        && this.conflictsWithShippedJavaScript(packageInstance, moduleSpecifier, sourcePath)) {
         return packageBoundaryEvaluationModuleSourceResolution();
       }
       const modulePath = this.packageSourceModuleIdentityPath(sourcePath, packageInstance);
@@ -401,6 +408,21 @@ export class EvaluationPackageSourceResolver {
     moduleSpecifier: string,
   ): string | null {
     return this.packageLocator.findBarePackageRoot(fromAbsolute, moduleSpecifier);
+  }
+
+  /** TS can substitute a sibling .js even when "types" selects an
+   * explicit .d.ts. Do not resurrect code the package's import target no
+   * longer names. Build-output bridges and TS mappings remain separate. */
+  private conflictsWithShippedJavaScript(instance: ResolvedPackageInstance, specifier: string, sourcePath: string): boolean {
+    if (!/\.[cm]?js$/u.test(sourcePath) || packageNameForBareModuleSpecifier(specifier) !== instance.name) return false;
+    const root = instance.physicalRootDir;
+    const manifest = this.sourceLayout.readPackageManifest(root);
+    const target = manifest && simplePackageImportTarget(manifest, specifier);
+    if (!target?.startsWith('./') || !/\.[cm]?js$/u.test(target)) return false;
+    const advertised = path.resolve(root, target);
+    if (!isAuthoredPackageSourceModule(advertised, root)) return false;
+    return !this.fileSystem.fileExists(advertised)
+      || evaluationModuleHostPathKey(this.fileSystem.realpath(advertised)) !== evaluationModuleHostPathKey(sourcePath);
   }
 
   private shouldAdmitResolvedSource(

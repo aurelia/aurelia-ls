@@ -117,6 +117,27 @@ describe('resource discovery package origin', () => {
       expect(await select(view, aliased)).toMatchObject({ name: 'release-card', matchedName: 'local-card' });
       writeText(view, markup);
       expect(await select(view, markup)).toMatchObject(expected);
+
+      // The script-import control no longer needs a template import. A
+      // declaration beside yesterday's .js must not stand in for today's
+      // advertised runtime implementation once the manifest changes.
+      writeText(view, plain);
+      writeText(path.join(app, 'src/main.ts'), [
+        "import Aurelia from 'aurelia'; import { App } from './app'; import { Peer } from './peer';",
+        "import { ReleaseCard } from '@release/card-kit';",
+        'Aurelia.register(ReleaseCard, Peer).app(App).start();',
+      ].join('\n'));
+      expect(await select(view, plain)).toMatchObject(expected);
+      expect(await select(sibling, plain)).toMatchObject(expected);
+      publish('./src/withdrawn.js');
+      expect(await select(view, plain)).toBeNull();
+      expect(await select(sibling, plain)).toBeNull();
+      publish('./src/other.js');
+      expect(await select(view, plain)).toBeNull();
+      expect(await select(sibling, plain)).toBeNull();
+      publish('./src/index.js');
+      expect(await select(view, plain)).toMatchObject(expected);
+      expect(await select(sibling, plain)).toMatchObject(expected);
     } finally { runtime.clearAnalysisCache(); }
   }, 90_000);
 
