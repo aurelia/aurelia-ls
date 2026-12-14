@@ -10,7 +10,6 @@ import type {
   ConfiguredBuiltInResourceCatalogEmission,
 } from '../resources/built-in-resource-catalog-materializer.js';
 import { CustomElementDefinition } from '../resources/custom-element-definition.js';
-import type { FullResourceDefinition } from '../resources/resource-definition.js';
 import type { ResourceDefinitionIndex } from '../resources/resource-definition-index.js';
 import {
   readRuntimeResourceKey,
@@ -30,9 +29,7 @@ import {
   TemplateVisibleResource,
 } from '../template/compiler-world-reference.js';
 import {
-  directDependencyRegistrations,
   visibleResourceForDefinition,
-  visibleResourceLookupKeys,
 } from '../template/resource-scope-builder.js';
 import type { AppRoot } from './app-root.js';
 
@@ -40,7 +37,8 @@ import type { AppRoot } from './app-root.js';
  * Computes the resource surface visible to one compiler world from DI resource slots plus app-local definitions.
  *
  * Configuration and DI decide which registration effects exist. This class only projects those effects into the
- * compiler-world resource scope shape, then adds the app root component and its declared local dependencies.
+ * compiler-world resource scope shape and retains the app root as an owner. AppRoot creates a child container;
+ * like any other component its dependencies belong to its own derived world, not the shared DI lookup table.
  */
 export class AppWorldResourceVisibilityComposer {
   construct(
@@ -60,7 +58,7 @@ export class AppWorldResourceVisibilityComposer {
     frame.addContainerResources();
     frame.addContainerBlockedLookups();
     frame.addContainerResourceExclusions();
-    frame.addRootAndDirectDependencyResources();
+    frame.retainRootOwnerResource();
     return frame.toResolution();
   }
 }
@@ -73,9 +71,6 @@ class AppWorldResourceVisibilityFrame {
   private readonly winnerByLookupKey = new Map<string, VisibleResourceWinner>();
   private readonly winnerByResourceProduct = new Map<ProductHandle, VisibleResourceWinner>();
   private readonly blockedByLookupKey = new Map<string, TemplateResourceScopeBlockedLookup>();
-  /** App-root controller dependencies occupy a child container and therefore overlay every baseline DI lookup. */
-  private readonly childWinnerByLookupKey = new Map<string, VisibleResourceWinner>();
-  private readonly childBlockedByLookupKey = new Map<string, TemplateResourceScopeBlockedLookup>();
   private readonly configuredResourceByProduct: ReadonlyMap<ProductHandle, BuiltInResourceEmission>;
 
   constructor(
@@ -108,23 +103,6 @@ class AppWorldResourceVisibilityFrame {
     for (const visibleExclusion of visibleResourceSlotExclusionsForContainer(this.container, this.diWorld)) {
       this.addVisibleSlotExclusion(visibleExclusion);
     }
-  }
-
-  addRootAndDirectDependencyResources(): void {
-    const rootDefinition = rootComponentDefinition(this.appRoot, this.resourceDefinitions);
-    if (rootDefinition == null) return;
-    // The preprocessor's namespace imports register in the root component's
-    // child container, not the application container used by other templates.
-    // The component compiler world admits those imports for the owner itself.
-    for (const { definition: dependency, registrationName } of directDependencyRegistrations(rootDefinition, this.resourceDefinitions, false)) {
-      this.addChildDefinitionResource(
-        dependency,
-        TemplateResourceVisibilityKind.Local,
-        dependency.sourceAddressHandle,
-        registrationName,
-      );
-    }
-    this.retainRootOwnerResource(rootDefinition);
   }
 
   toResolution(): TemplateResourceScopeResolution {
@@ -254,7 +232,9 @@ class AppWorldResourceVisibilityFrame {
     );
   }
 
-  private retainRootOwnerResource(rootDefinition: CustomElementDefinition): void {
+  retainRootOwnerResource(): void {
+    const rootDefinition = rootComponentDefinition(this.appRoot, this.resourceDefinitions);
+    if (rootDefinition == null) return;
     const root = visibleResourceForDefinition(
       rootDefinition,
       TemplateResourceVisibilityKind.AppRoot,
@@ -265,110 +245,6 @@ class AppWorldResourceVisibilityFrame {
       && resource.resourceProductHandle === root.resourceProductHandle
     )) return;
     this.resources.unshift(root);
-  }
-
-  private addChildDefinitionResource(
-    definition: FullResourceDefinition,
-    visibilityKind: TemplateResourceVisibilityKind,
-    fallbackSourceAddressHandle: TemplateVisibleResource['sourceAddressHandle'],
-    registrationName: string | null,
-  ): boolean {
-    const contender = visibleResourceForDefinition(definition, visibilityKind, fallbackSourceAddressHandle, registrationName);
-    if (contender == null) return false;
-    const lane = TemplateResourceScopeLane.Local;
-    const lookups = visibleResourceLookupKeys(contender).map((lookupKey) => new TemplateResourceScopeLookup(
-      lookupKey,
-      contender,
-      lane,
-      exactDefinitionLookupSource(definition, lookupKey, fallbackSourceAddressHandle),
-    ));
-    const primary = lookups[0] ?? null;
-    const localPrimary = primary == null ? null : this.childWinnerByLookupKey.get(primary.lookupKey) ?? null;
-    if (
-      primary != null
-      && (localPrimary != null || this.childBlockedByLookupKey.has(primary.lookupKey))
-    ) {
-      if (localPrimary != null && !sameResourceProduct(localPrimary.resource, contender)) {
-        this.exclusions.push(scopeExclusionFromWinner(localPrimary, contender, primary.lookupKey, primary.sourceAddressHandle));
-      }
-      if (isAttributeRegistrationResource(contender)) {
-        for (const alias of lookups.slice(1)) {
-          this.blockChildLookup(alias.lookupKey, alias.sourceAddressHandle);
-        }
-      }
-      return false;
-    }
-
-    let admitted = false;
-    for (const lookup of lookups) {
-      const existing = this.childWinnerByLookupKey.get(lookup.lookupKey) ?? null;
-      if (existing != null) {
-        if (!sameResourceProduct(existing.resource, contender)) {
-          this.exclusions.push(scopeExclusionFromWinner(
-            existing,
-            contender,
-            lookup.lookupKey,
-            lookup.sourceAddressHandle,
-          ));
-        }
-        continue;
-      }
-      if (this.childBlockedByLookupKey.has(lookup.lookupKey)) {
-        continue;
-      }
-      const baseline = this.winnerByLookupKey.get(lookup.lookupKey) ?? null;
-      if (baseline != null && !sameResourceProduct(baseline.resource, contender)) {
-        this.exclusions.push(scopeExclusionFromWinner(
-          new VisibleResourceWinner(contender, lane, lookup.sourceAddressHandle),
-          baseline.resource,
-          lookup.lookupKey,
-          baseline.sourceAddressHandle,
-          TemplateResourceScopeLane.Inherited,
-        ));
-      }
-      this.seenLookupKeys.add(lookup.lookupKey);
-      const winner = new VisibleResourceWinner(
-        contender,
-        lane,
-        lookup.sourceAddressHandle,
-      );
-      this.childWinnerByLookupKey.set(lookup.lookupKey, winner);
-      this.winnerByLookupKey.set(lookup.lookupKey, winner);
-      this.blockedByLookupKey.delete(lookup.lookupKey);
-      admitted = true;
-    }
-    if (admitted) {
-      const existingResource = this.resources.findIndex((resource) => sameResourceProduct(resource, contender));
-      if (existingResource >= 0) this.resources.splice(existingResource, 1);
-      this.resources.unshift(contender);
-      if (contender.resourceProductHandle != null) {
-        this.seenResourceProducts.add(contender.resourceProductHandle);
-        this.winnerByResourceProduct.set(contender.resourceProductHandle, new VisibleResourceWinner(
-          contender,
-          lane,
-          contender.sourceAddressHandle,
-        ));
-      }
-    }
-    return admitted;
-  }
-
-  private blockChildLookup(
-    lookupKey: string,
-    sourceAddressHandle: TemplateVisibleResource['sourceAddressHandle'],
-  ): void {
-    if (this.childWinnerByLookupKey.has(lookupKey) || this.childBlockedByLookupKey.has(lookupKey)) {
-      return;
-    }
-    const blocked = new TemplateResourceScopeBlockedLookup(
-      lookupKey,
-      TemplateResourceScopeLane.Local,
-      sourceAddressHandle,
-    );
-    this.childBlockedByLookupKey.set(lookupKey, blocked);
-    this.winnerByLookupKey.delete(lookupKey);
-    this.blockedByLookupKey.set(lookupKey, blocked);
-    this.seenLookupKeys.add(lookupKey);
   }
 
   private addVisibleSlotExclusion(visible: VisibleContainerResourceSlotExclusion): void {
@@ -541,30 +417,6 @@ function sameResourceProduct(
     && left.resourceProductHandle === right.resourceProductHandle;
 }
 
-function isAttributeRegistrationResource(resource: TemplateVisibleResource): boolean {
-  return resource.resourceKind === ResourceDefinitionKind.CustomAttribute
-    || resource.resourceKind === ResourceDefinitionKind.TemplateController;
-}
-
-function scopeExclusionFromWinner(
-  winner: VisibleResourceWinner,
-  loser: TemplateVisibleResource,
-  lookupKey: string,
-  loserSourceAddressHandle: TemplateVisibleResource['sourceAddressHandle'],
-  loserLane: TemplateResourceScopeLane = TemplateResourceScopeLane.Local,
-): TemplateResourceScopeExclusion {
-  return new TemplateResourceScopeExclusion(
-    TemplateResourceScopeExclusionReason.LookupKeyConflict,
-    winner.lane,
-    loserLane,
-    [lookupKey],
-    winner.resource,
-    loser,
-    winner.sourceAddressHandle,
-    loserSourceAddressHandle,
-  );
-}
-
 function terminalAppScopeExclusions(
   exclusions: readonly TemplateResourceScopeExclusion[],
   winners: ReadonlyMap<string, VisibleResourceWinner>,
@@ -597,21 +449,6 @@ function terminalAppScopeExclusions(
           )]
     );
   });
-}
-
-function exactDefinitionLookupSource(
-  definition: FullResourceDefinition,
-  lookupKey: string,
-  fallback: TemplateVisibleResource['sourceAddressHandle'],
-): TemplateVisibleResource['sourceAddressHandle'] {
-  if (definition.type === ResourceDefinitionKind.AttributePattern) return definition.sourceAddressHandle ?? fallback;
-  const parsed = readRuntimeResourceKey(lookupKey);
-  if (parsed?.name === definition.name) {
-    return definition.nameSourceAddressHandle ?? definition.sourceAddressHandle ?? fallback;
-  }
-  return definition.aliases.find((alias) => alias.name === parsed?.name)?.addressHandle
-    ?? definition.sourceAddressHandle
-    ?? fallback;
 }
 
 function configuredResourcesByProduct(

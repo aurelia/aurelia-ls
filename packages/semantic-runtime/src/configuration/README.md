@@ -154,9 +154,9 @@ The tooling model should keep that split:
   inputs and binding-command executables, then read ordinary named resource visibility from DI-produced container
   resource slots. They must not receive every framework catalog recognized in the project.
 - `app-world-resource-visibility.ts` owns the compiler-world resource-scope projection from DI resource slots,
-  configured framework resource catalogs, the app root component, and app-local component dependencies. Keep this
-  projection separate from app-world orchestration so future router, plugin, or view-factory visibility rules can land
-  as visibility semantics instead of private composer glue.
+  configured framework resource catalogs and the app root component. Retaining the app root as a compilation
+  owner does not grant lookup rights over its dependencies. The template cohort planner adds those to the
+  component's own world just as it does for other component owners.
 - `app-world-project-pass.ts` is the current whole-project orchestration pass: shared static evaluation, TypeChecker
   epoch construction, source-backed API issue lanes, resource recognition/convergence, resource indexing, configuration
   recognition, DI spending, compiler-world construction, template compilation-front-door materialization, renderer

@@ -53,10 +53,12 @@ describe('resource discovery package origin', () => {
       compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler' }, include: ['src'],
     });
     writeText(path.join(app, 'vite.config.ts'), "import aurelia from '@aurelia/vite-plugin'; export default { plugins: [aurelia()] };");
-    writeText(path.join(app, 'src/main.ts'), [
+    const main = path.join(app, 'src/main.ts');
+    const mounted = [
       "import Aurelia from 'aurelia'; import { App } from './app'; import { Peer } from './peer';",
       'Aurelia.register(Peer).app(App).start();',
-    ].join('\n'));
+    ].join('\n');
+    writeText(main, mounted);
     writeText(path.join(app, 'src/app.ts'), 'export class App {}');
     writeText(path.join(app, 'src/peer.ts'), 'export class Peer {}');
     writeText(view, markup);
@@ -131,6 +133,18 @@ describe('resource discovery package origin', () => {
       writeText(owner, "import { ReleaseCard } from '@release/card-kit';\n"
         + valueOnly.replace('template })', 'template, dependencies: [ReleaseCard] })'));
       expect(await select(view, markup)).toMatchObject(expected);
+      expect(await select(sibling, plain)).toBeNull();
+      writeText(owner, "import * as kit from '@release/card-kit';\n"
+        + valueOnly.replace('template })', 'template, dependencies: [kit.ReleaseCard] })'));
+      expect(await select(view, markup)).toMatchObject(expected);
+      expect(await select(sibling, plain)).toBeNull();
+      // The app component registers its dependencies in a child container.
+      // Only its own template shadows the root DI registration.
+      writeText(main, source.replace('ReleaseCard', 'FallbackCard') + '\n'
+        + mounted.replace('register(Peer)', 'register(FallbackCard, Peer)'));
+      expect(await select(view, markup)).toMatchObject(expected);
+      expect(await select(sibling, plain)).toMatchObject({ name: 'release-card', targetName: 'FallbackCard' });
+      writeText(main, mounted);
       writeText(owner, valueOnly);
       expect(await select(view, markup)).toBeNull();
       writeText(owner, 'export class App {}');
@@ -140,7 +154,7 @@ describe('resource discovery package origin', () => {
       // declaration beside yesterday's .js must not stand in for today's
       // advertised runtime implementation once the manifest changes.
       writeText(view, plain);
-      writeText(path.join(app, 'src/main.ts'), [
+      writeText(main, [
         "import Aurelia from 'aurelia'; import { App } from './app'; import { Peer } from './peer';",
         "import { ReleaseCard } from '@release/card-kit';",
         'Aurelia.register(ReleaseCard, Peer).app(App).start();',

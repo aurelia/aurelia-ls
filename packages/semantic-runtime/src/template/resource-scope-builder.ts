@@ -387,13 +387,11 @@ export function directDependencyDefinitions(
 export function directDependencyRegistrations(
   definition: FullResourceDefinition,
   resourceDefinitions: ResourceDefinitionIndex | null,
-  includeTemplateImports = true,
 ): readonly { readonly definition: FullResourceDefinition; readonly registrationName: string | null }[] {
   if (resourceDefinitions == null) return [];
   const registrations: { definition: FullResourceDefinition; registrationName: string | null }[] = [];
   const seen = new Map<ProductHandle, Set<string | null>>();
   for (const dependency of resourceDependencyReferences(definition)) {
-    if (!includeTemplateImports && dependency.htmlModule != null) continue;
     const aliases = dependency.htmlModule?.aliases;
     const entries = resourceDefinitions.lookupAllByDependencyReference(dependency);
     for (const [index, target] of entries.entries()) {
