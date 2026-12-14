@@ -489,6 +489,19 @@ export class SemanticRuntimeInputReadScope {
     return [...this.readsByKey.values()].sort((left, right) => left.readKey.localeCompare(right.readKey));
   }
 
+  /** Keep the compiler's ordinary host read (including currentness checks and
+   * scope registration), then use the content identity it just observed. */
+  readFileWithRevision(fileName: string): { readonly text: string; readonly revision: string } | undefined {
+    const text = this.host.readFile(fileName);
+    if (text === undefined) return undefined;
+    const key = semanticRuntimeProjectInputFileReadKey(SemanticRuntimeProjectInputReadKind.FileContent, fileName);
+    const read = this.readsByKey.get(key);
+    if (read == null || read.value !== text) {
+      throw new Error(`The captured host returned text without the corresponding file read for '${fileName}'.`);
+    }
+    return { text, revision: read.observedRevision };
+  }
+
   observe(read: SemanticRuntimeProjectInputRead): void {
     const existing = this.readsByKey.get(read.readKey);
     if (existing != null && existing.observedRevision !== read.observedRevision) {

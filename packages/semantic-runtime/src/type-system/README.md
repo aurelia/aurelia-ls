@@ -549,6 +549,11 @@ only its newest observed source-text revision: admitting a changed dependency re
 Programs that already own the old `SourceFile` continue to own it normally. This prevents dependency edit churn from
 becoming process-lifetime revision history without weakening current-Program source identity. Duplicate canonical-path
 entries are therefore visible as intentional parse-option separation, not hidden revision growth or stale source reuse.
+During structural reuse TypeScript can ask for the same dependency in its old-program check and again while
+building the new program. Each lookup still goes through the captured host. Its exact file-content revision
+already identifies the text and is spent directly; the host need not hash the same source again. A cache hit
+is a lookup, not a reparse. The analyzer version describes the loaded module. Nearest workspace TypeScript
+package existence, manifest content and physical location belong to the checker receipt, not process globals.
 Warm entries are also least-recently-used bounded at 2,048 entries and 32 Mi source-text characters. A carrier larger
 than the text budget is still returned to the Program that requested it but is not retained for a later Program. These
 fixed process ceilings avoid configuration sprawl while preserving the ordinary dependency-heavy warm-reuse case;

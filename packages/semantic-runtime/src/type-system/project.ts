@@ -21,7 +21,6 @@ import {
 } from '../kernel/address.js';
 import type { ComputationReadValidationScope } from '../kernel/computation-lifecycle.js';
 import type {
-  SemanticRuntimeProjectInputHost,
   SemanticRuntimeProjectInputGeneration,
   SemanticRuntimeProjectInputRead,
   SemanticRuntimeProjectInputReadScope,
@@ -896,7 +895,7 @@ export class TypeSystemProjectBuilder {
         sourceFiles.byPath,
         overlaySourcesByPath,
         project.rootDir,
-        inputReadScope.host,
+        inputReadScope,
         moduleResolver,
       ),
       () => sourceFiles.byPath.size,
@@ -1557,9 +1556,10 @@ function createTypeSystemCompilerHost(
   byPath: ReadonlyMap<string, ts.SourceFile>,
   overlaySourcesByPath: ReadonlyMap<string, TypeSystemOverlaySource>,
   projectRootDir: string,
-  inputHost: SemanticRuntimeProjectInputHost,
+  inputReadScope: SemanticRuntimeProjectInputReadScope,
   moduleResolver: ProjectModuleResolver,
 ): ts.CompilerHost {
+  const inputHost = inputReadScope.host;
   const compilerHost = ts.createCompilerHost(options, true);
   compilerHost.fileExists = (fileName) => inputHost.fileExists(fileName);
   compilerHost.readFile = (fileName) => inputHost.readFile(fileName);
@@ -1615,8 +1615,10 @@ function createTypeSystemCompilerHost(
           ?? scriptKindForTypeSystemPath(fileName),
       );
     }
-    const text = inputHost.readFile(fileName);
-    if (text === undefined) {
+    // Structural reuse can request the same dependencies again while rebuilding.
+    // Keep the host and parse-policy checks, not another digest of each file.
+    const source = inputReadScope.readFileWithRevision(fileName);
+    if (source === undefined) {
       onError?.(`Source file '${fileName}' is unavailable in the current project-input generation.`);
       return undefined;
     }
@@ -1626,10 +1628,10 @@ function createTypeSystemCompilerHost(
       options,
       projectRootDir,
       shouldCreateNewSourceFile,
-      sourceTextContentRevision(text),
+      source.revision,
       () => ts.createSourceFile(
         fileName,
-        text,
+        source.text,
         languageVersionOrOptions,
         true,
         scriptKindForTypeSystemPath(fileName),

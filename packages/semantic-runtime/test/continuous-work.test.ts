@@ -7,6 +7,7 @@ import { semanticRuntimeAnalysisReceiptFor as receipt, SemanticRuntimeAnalysisRe
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
 import { MutableProjectSourceOverlay } from './support/incremental-conformance.js';
+import { sharedCompilerHostSourceFileCache } from '../src/type-system/compiler-host-source-file-cache.js';
 
 const root = path.resolve(import.meta.dirname, '../fixtures/pressure/aliased-bindable-surfaces');
 const file = (name: string) => path.join(root, 'src', name);
@@ -20,6 +21,28 @@ const cursor = (filePath: string, text: string, token: string) => {
 const request = { inquiryProfile: 'lsp-cursor', appRetention: 'retain-app', includeAuthoringTemplates: true } as const;
 
 afterEach(() => { vi.restoreAllMocks(); });
+
+test('dependency parsing uses the exact input revision across base and template checker reads', async () => {
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  const cache = vi.spyOn(sharedCompilerHostSourceFileCache, 'readOrCreate');
+  try {
+    const result = await runtime.answerAppQuery({
+      ...request, kind: 'app-diagnostics', sourceFile: { filePath: file('product-card.html') },
+    });
+    const reads = new Map(receipt(result)!.projectInputReads.map(read => [read.readKey, read.observedRevision]));
+    const authority = runtime.workspace.sourceWorld.projectInputAuthority;
+    const seen = new Set<string>();
+    let revisited = 0;
+    for (const [fileName, , , , , revision] of cache.mock.calls) {
+      const key = authority.fileContentReadKey(fileName);
+      expect(revision, key).toBe(reads.get(key));
+      if (seen.has(key)) revisited++;
+      seen.add(key);
+    }
+    // Both Programs still enter the host; sharing a digest is not sharing a checker.
+    expect(revisited).toBeGreaterThan(0);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
 
 test('references and template rename resolve one selection per materialization without reusing it across changes', async () => {
   const overlay = new MutableProjectSourceOverlay();
