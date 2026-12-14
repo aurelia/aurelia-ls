@@ -18,6 +18,7 @@ import {
   aureliaWorkspaceEditContentRevision,
   type ProtocolWorkspaceEdit,
 } from "@aurelia-ls/language-server/protocol";
+import { createRenameProvider } from "../out/features/rename/rename-feature.js";
 import { createMiddleware } from "../out/client-middleware.js";
 import { canonicalWorkspaceHostPath } from "../out/core/uri-identity.js";
 
@@ -53,18 +54,16 @@ class StubUri {
 describe("rename transaction middleware", () => {
   test("returns one current open-and-closed workspace transaction", async () => {
     const harness = renameHarness();
-    const next = vi.fn();
 
-    const edit = await harness.middleware.provideRenameEdits?.(
+    const edit = await harness.rename.provideRenameEdits(
       harness.originDocument as never,
       { line: 0, character: 3 } as never,
       "heading",
       { isCancellationRequested: false } as never,
-      next,
     );
 
     expect(edit).toBe(harness.convertedEdit);
-    expect(next).not.toHaveBeenCalled();
+    expect(harness.rawClient.sendRequest).toHaveBeenCalledTimes(2);
     expect(harness.rawClient.sendRequest).toHaveBeenCalledWith(
       "textDocument/rename",
       {
@@ -79,12 +78,11 @@ describe("rename transaction middleware", () => {
   test("retains a closed UTF-8 BOM in the transaction content revision", async () => {
     const harness = renameHarness({ targetText: "\uFEFFexport const title = true;\n" });
 
-    await expect(harness.middleware.provideRenameEdits?.(
+    await expect(harness.rename.provideRenameEdits(
       harness.originDocument as never,
       { line: 0, character: 3 } as never,
       "heading",
       { isCancellationRequested: false } as never,
-      vi.fn(),
     )).resolves.toBe(harness.convertedEdit);
   });
 
@@ -93,17 +91,31 @@ describe("rename transaction middleware", () => {
       afterConversion: ({ targetPath }) => writeFileSync(targetPath, "export const changed = true;\n", "utf8"),
     });
 
-    await expect(harness.middleware.provideRenameEdits?.(
+    await expect(harness.rename.provideRenameEdits(
       harness.originDocument as never,
       { line: 0, character: 3 } as never,
       "heading",
       { isCancellationRequested: false } as never,
-      vi.fn(),
     )).resolves.toEqual(harness.veto);
     expect(harness.showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/target documents changed.*content changed/iu));
 
     expect(harness.originDocument.getText()).toBe("<p>title</p>\n");
     expect(readFileSync(harness.targetPath, "utf8")).toBe("export const changed = true;\n");
+  });
+
+  test("validates the closed target after the final semantic response, not before it", async () => {
+    const harness = renameHarness();
+    harness.rawClient.sendRequest.mockResolvedValueOnce(harness.protocolEdit).mockImplementationOnce(async () => {
+      writeFileSync(harness.targetPath, "export const moved = 1;\n");
+      return harness.protocolEdit;
+    });
+    await expect(harness.rename.provideRenameEdits(
+      harness.originDocument as never,
+      { line: 0, character: 3 } as never,
+      "heading",
+      { isCancellationRequested: false } as never,
+    )).resolves.toEqual(harness.veto);
+    expect(harness.showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/target documents changed.*content changed/iu));
   });
 
   test("refuses the whole rename when an open target version mutates during conversion", async () => {
@@ -113,12 +125,11 @@ describe("rename transaction middleware", () => {
       return harness.convertedEdit;
     });
 
-    await expect(harness.middleware.provideRenameEdits?.(
+    await expect(harness.rename.provideRenameEdits(
       harness.originDocument as never,
       { line: 0, character: 3 } as never,
       "heading",
       { isCancellationRequested: false } as never,
-      vi.fn(),
     )).resolves.toEqual(harness.veto);
     expect(harness.showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/target documents changed.*expected version 1.*editor has 2/iu));
   });
@@ -126,12 +137,11 @@ describe("rename transaction middleware", () => {
   test("refuses the whole rename when its originating client retires during conversion", async () => {
     const harness = renameHarness({ retireDuringConversion: true });
 
-    await expect(harness.middleware.provideRenameEdits?.(
+    await expect(harness.rename.provideRenameEdits(
       harness.originDocument as never,
       { line: 0, character: 3 } as never,
       "heading",
       { isCancellationRequested: false } as never,
-      vi.fn(),
     )).resolves.toEqual(harness.veto);
     expect(harness.showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/workspace session changed/iu));
 
@@ -184,12 +194,11 @@ describe("rename transaction middleware", () => {
       return harness.convertedEdit;
     });
 
-    await expect(harness.middleware.provideRenameEdits?.(
+    await expect(harness.rename.provideRenameEdits(
       harness.originDocument as never,
       { line: 0, character: 3 } as never,
       "heading",
       { isCancellationRequested: false } as never,
-      vi.fn(),
     )).resolves.toEqual(harness.veto);
     expect(harness.showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/target documents changed.*physical identity changed/iu));
   });
@@ -281,6 +290,21 @@ function renameHarness(options: {
     rawClient,
     logger,
     showWarningMessage,
+    rename: createRenameProvider({
+      vscode, logger,
+      languageClient: {
+        sessionForUri: () => currentIncarnation == null ? undefined : { client: rawClient, incarnation: currentIncarnation },
+        semanticSessionStateForUri: () => "active",
+      },
+      lsp: {
+        prepareTemplateRename: async () => ({ selectionKey: "title" }),
+        renameTemplate: (uri: string, position: unknown, newName: string, token: unknown) =>
+          (rawClient.sendRequest as (...args: unknown[]) => unknown)("textDocument/rename", {
+            textDocument: { uri }, position, newName,
+          }, token),
+        convertWorkspaceEdit: () => rawClient.protocol2CodeConverter.asWorkspaceEdit(),
+      },
+    } as never),
     middleware: createMiddleware(
       vscode as never,
       logger as never,

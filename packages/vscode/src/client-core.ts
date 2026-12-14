@@ -1243,6 +1243,9 @@ export class AureliaLanguageClient {
         projectRootHintUris: projectRootHintFolders.map((folder) => folder.uri.toString()),
         projectConfigurationParserDiagnostics: "client",
         typeScriptProgramDiagnostics: "client",
+        // A LanguageClient registration disappears when its Worker exits, even mid-F2.
+        // Keep the native handle on the extension's lifetime and issue the RPCs via our facade.
+        clientRegistersRename: true,
       } satisfies AureliaInitializeOptions,
       synchronize: { fileEvents },
       // The server requests one standard pull refresh after its semantic source

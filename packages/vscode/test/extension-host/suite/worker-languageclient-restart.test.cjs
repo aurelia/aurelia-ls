@@ -282,6 +282,66 @@ suite("Worker LanguageClient restart", () => {
     }
   });
 
+  test("never publishes a held full report over newer template or owner text", async function() {
+    this.timeout(180_000);
+    await vscode.extensions.getExtension(extensionId).activate();
+    const target = await vscode.workspace.openTextDocument(path.join(aureliaWorkspace, "src/my-app.html"));
+    const owner = await vscode.workspace.openTextDocument(path.join(aureliaWorkspace, "src/my-app.ts"));
+    await vscode.window.showTextDocument(target, { preview: false });
+    assert(!target.isDirty && !owner.isDirty);
+    const update = async (document, ...pairs) => {
+      const edit = new vscode.WorkspaceEdit();
+      for (const [from, to] of pairs) {
+        const offset = document.getText().indexOf(from);
+        assert.notStrictEqual(offset, -1, `Missing ${from} in ${document.fileName}`);
+        edit.replace(document.uri, new vscode.Range(document.positionAt(offset), document.positionAt(offset + from.length)), to);
+      }
+      assert(await vscode.workspace.applyEdit(edit));
+    };
+    const has = (word) => aureliaDiagnostics(target).some(row =>
+      target.getText(row.range) === word && row.message.includes(word));
+    const rejected = [];
+    let obsolete;
+    const changes = vscode.languages.onDidChangeDiagnostics(event => {
+      if (obsolete == null || !event.uris.some(uri => uri.toString() === target.uri.toString())) return;
+      for (const row of aureliaDiagnostics(target)) {
+        if (row.message.includes(obsolete)) rejected.push([target.version, target.getText(row.range), row.message]);
+      }
+    });
+    try {
+      await update(target, ["${heading}", "${initialProblem}"]);
+      await waitFor(() => has("initialProblem"), "the initial missing member", 60_000);
+      await holdDiagnostic(target, "obsoleteName", async received => {
+        await update(target, ["initialProblem", "obsoleteName"]);
+        await received();
+        await update(target, ["obsoleteName", "newestMember"]);
+        obsolete = "obsoleteName";
+      });
+      await waitFor(() => has("newestMember"), "the newest member after a late full report", 30_000);
+      await update(target, ["newestMember", "heading"]);
+      await waitFor(() => !aureliaDiagnostics(target).some(row => row.message.includes("newestMember")),
+        "the template repair", 30_000);
+
+      const version = target.version;
+      await holdDiagnostic(target, "heading", async received => {
+        await update(owner, ["readonly heading", "readonly hiddenHeading"]);
+        await received();
+        await update(owner, ["readonly hiddenHeading", "readonly heading"], ["clearSearch()", "otherAction()"]);
+        obsolete = "heading";
+      });
+      await waitFor(() => has("clearSearch"), "the latest owner change under an unchanged cursor", 30_000);
+      assert.strictEqual(target.version, version);
+      assert.deepStrictEqual(rejected, [], "Problems must not publish the obsolete message even temporarily");
+    } finally {
+      changes.dispose();
+      for (const document of [target, owner]) {
+        if (!document.isDirty) continue;
+        await vscode.window.showTextDocument(document);
+        await vscode.commands.executeCommand("workbench.action.files.revert");
+      }
+    }
+  });
+
   test("pulls fresh diagnostics after an ordinary request failure in a still-open editor", async function() {
     this.timeout(180_000);
     const target = await vscode.workspace.openTextDocument(path.join(aureliaWorkspace, "src/my-app.html"));
@@ -345,6 +405,39 @@ suite("Worker LanguageClient restart", () => {
     }
   });
 });
+
+// Delay one genuine Worker result without changing its id, token or payload. Worker request
+// ids are connection-local, so never intercept a response from an unrelated Worker.
+async function holdDiagnostic(target, member, work) {
+  const post = Worker.prototype.postMessage;
+  const emit = Worker.prototype.emit;
+  const pending = new Map();
+  let release;
+  Worker.prototype.postMessage = function(message, ...rest) {
+    if (message?.method === "textDocument/diagnostic" && message.params?.identifier === "aurelia"
+      && vscode.Uri.parse(message.params.textDocument.uri).toString() === target.uri.toString()) {
+      pending.set(this, message.id);
+    }
+    return post.call(this, message, ...rest);
+  };
+  Worker.prototype.emit = function(event, message, ...rest) {
+    if (event === "message" && pending.has(this) && pending.get(this) === message?.id
+      && message.result?.items?.some(item => item.message.includes(member))) {
+      release = () => emit.call(this, event, message, ...rest);
+      Worker.prototype.postMessage = post;
+      Worker.prototype.emit = emit;
+      return true;
+    }
+    return emit.call(this, event, message, ...rest);
+  };
+  try {
+    await work(() => waitFor(() => release != null, `a full report for ${member}`, 30_000));
+  } finally {
+    Worker.prototype.postMessage = post;
+    Worker.prototype.emit = emit;
+    release?.();
+  }
+}
 
 function isOwnedTemplateContext(event, workspaceKey, incarnation) {
   return event?.source === "worker-restart-context"

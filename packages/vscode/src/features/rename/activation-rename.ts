@@ -1,10 +1,10 @@
-import type { CancellationToken, Disposable, Position, RenameProvider, TextDocument } from "vscode";
+import type { CancellationToken, Disposable, RenameProvider, TextDocument } from "vscode";
 import type { ClientContext } from "../../core/context.js";
 import type { VscodeApi } from "../../vscode-api.js";
-import { nativeRenameBoundary } from "./native-rename.js";
-import { createTsRenameProvider } from "./ts-rename-feature.js";
+import { nativeRenameBoundary, renamePositionKey } from "./native-rename.js";
+import { createRenameProvider, renameLanguages } from "./rename-feature.js";
 
-type Selection = { readonly position: Position; readonly provider: RenameProvider | undefined; readonly language: string };
+type Selection = { readonly provider: RenameProvider | undefined; readonly language: string };
 
 /**
  * F2 snapshots the ordered providers before calling prepareRename. A user can
@@ -21,7 +21,7 @@ export function registerActivationRename(vscode: VscodeApi) {
   let starting = true;
   let disposed = false;
   let inFlight = 0;
-  const prepared = new Map<TextDocument, Selection>();
+  const prepared = new Map<TextDocument, Map<string, Selection>>();
   const boundary = nativeRenameBoundary(vscode);
   let close: Disposable | undefined;
 
@@ -47,18 +47,11 @@ export function registerActivationRename(vscode: VscodeApi) {
     });
     const ctx = await Promise.race([ready, cancelled]).finally(() => { subscription?.dispose(); });
     if (!ctx || disposed || document.isClosed || token.isCancellationRequested) return undefined;
-    if (document.languageId !== "html" && document.languageId !== "aurelia-html") {
-      return createTsRenameProvider(ctx);
-    }
-    const owner = ctx.languageClient.sessionForUri(document.uri);
-    return owner?.client.getFeature("textDocument/rename").getProvider(document);
+    return createRenameProvider(ctx);
   }
 
-  const registration = vscode.languages.registerRenameProvider([
-    "typescript", "typescriptreact", "javascript", "javascriptreact", "html", "aurelia-html",
-  ], {
+  const registration = vscode.languages.registerRenameProvider(renameLanguages, {
     async prepareRename(document, position, token) {
-      prepared.delete(document);
       if (!starting) { release(); return undefined; }
       inFlight++;
       try {
@@ -72,7 +65,9 @@ export function registerActivationRename(vscode: VscodeApi) {
         // Keep the refusal anchor, too. Disposing it on a stale selection
         // or a failed lookup would make the built-in provider eligible again.
         if (location && !disposed && !token.isCancellationRequested && !document.isClosed) {
-          prepared.set(document, { position, provider, language: document.languageId });
+          let locations = prepared.get(document);
+          if (!locations) prepared.set(document, locations = new Map());
+          locations.set(renamePositionKey(position), { provider, language: document.languageId });
           close ??= vscode.workspace.onDidCloseTextDocument(closed => {
             // A language-mode switch also emits close/open on the same live document.
             if (!closed.isClosed) return;
@@ -87,9 +82,12 @@ export function registerActivationRename(vscode: VscodeApi) {
       }
     },
     async provideRenameEdits(document, position, newName, token) {
-      const selected = prepared.get(document);
-      if (!starting && !selected?.position.isEqual(position)) return undefined;
-      prepared.delete(document);
+      const locations = prepared.get(document);
+      const key = renamePositionKey(position);
+      const selected = locations?.get(key);
+      if (!starting && !selected) return undefined;
+      locations?.delete(key);
+      if (!locations?.size) prepared.delete(document);
       inFlight++;
       try {
         const edit = await boundary.edits(document, position, newName, token, async () => {

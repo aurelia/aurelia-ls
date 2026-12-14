@@ -3,6 +3,7 @@ import { describe, expect, test, vi } from "vitest";
 import type { ClientContext } from "../../../out/core/context.js";
 import type { VscodeApi } from "../../../out/vscode-api.js";
 import { registerActivationRename } from "../../../out/features/rename/activation-rename.js";
+import { AURELIA_WORKSPACE_EDIT_TRANSACTION_SCHEMA, aureliaWorkspaceEditContentRevision } from "@aurelia-ls/language-server/protocol";
 
 function setup() {
   let registered!: RenameProvider;
@@ -12,9 +13,16 @@ function setup() {
   const disposeClose = vi.fn();
   const warn = vi.fn();
   const releaseToken = vi.fn();
-  class Edit {}
+  const uri = { path: "/app/src/card.html", scheme: "file", authority: "", query: "", fragment: "",
+    toString: () => "file:///app/src/card.html" };
+  class Point { constructor(readonly line: number, readonly character: number) {} }
+  class Span { constructor(readonly start: Point, readonly end: Point) {} }
+  const range = new Span(new Point(2, 1), new Point(2, 6));
+  const edits = [{ range, newText: "item" }];
+  class Edit { entries() { return [[uri, edits]]; } }
   const vscode = {
     WorkspaceEdit: Edit,
+    Position: Point, Range: Span, Uri: { parse: () => uri },
     languages: {
       registerRenameProvider: (_selector: unknown, provider: RenameProvider) => {
         registered = provider;
@@ -33,19 +41,29 @@ function setup() {
     cancel = listener;
     return { dispose: releaseToken };
   } };
-  const doc = { version: 1, isClosed: false, languageId: "html", uri: { path: "/app/src/card.html" },
+  const doc = { version: 1, isClosed: false, languageId: "html", uri,
+    getText: () => "\n\n label",
     getWordRangeAtPosition: () => ({}) };
+  Object.assign(vscode.workspace, { textDocuments: [doc] });
   const document = doc as unknown as TextDocument;
   const token = active as unknown as CancellationToken;
   const position = { line: 2, character: 4, isEqual: (other: Position) => other === position } as Position;
-  const location = { range: {}, placeholder: "label" };
+  const location = { range, placeholder: "label", selectionKey: "selected" };
   const prepareRename = vi.fn(async () => location);
-  const provideRenameEdits = vi.fn(async () => new Edit());
-  const getProvider = vi.fn(() => ({ prepareRename, provideRenameEdits }));
-  const owner = { client: { getFeature: () => ({ getProvider }) }, incarnation: 1 };
+  const provideRenameEdits = vi.fn(async () => ({
+    documentChanges: [{ textDocument: { uri: uri.toString(), version: 1 }, edits }],
+    aureliaRename: { selectionKey: "selected", planKey: "proof" },
+    aureliaWorkspaceEditTransaction: { schema: AURELIA_WORKSPACE_EDIT_TRANSACTION_SCHEMA, documents: [
+      { uri: uri.toString(), version: 1, contentRevision: aureliaWorkspaceEditContentRevision(doc.getText()), physicalPath: null },
+    ] },
+  }));
+  const owner = { client: {}, incarnation: 1 };
   const renameFromTs = vi.fn(async () => ({ status: "refused", message: "Captured name." }));
   const ctx = {
-    vscode, lsp: { renameFromTs }, logger: { debug: vi.fn(), warn: vi.fn() },
+    vscode, lsp: {
+      renameFromTs, prepareTemplateRename: prepareRename, renameTemplate: provideRenameEdits,
+      convertWorkspaceEdit: async () => new Edit(),
+    }, logger: { debug: vi.fn(), warn: vi.fn() },
     languageClient: { sessionForUri: () => owner, semanticSessionStateForUri: () => "active" },
   } as unknown as ClientContext;
   const activation = registerActivationRename(vscode);
@@ -73,10 +91,11 @@ describe("F2 while the extension is activating", () => {
     const first = h.prepare();
     expect(h.prepareRename).not.toHaveBeenCalled();
     h.activation.finish(h.ctx);
-    expect(await first).toBe(h.location);
+    expect(await first).toEqual(h.location);
     expect(h.dispose).not.toHaveBeenCalled();
     expect(await h.edit()).toBeInstanceOf(h.Edit);
-    expect(h.provideRenameEdits).toHaveBeenCalledOnce();
+    expect(h.provideRenameEdits).toHaveBeenCalledTimes(2);
+    expect(h.warn).not.toHaveBeenCalled();
     expect(h.dispose).toHaveBeenCalledOnce();
     expect(h.disposeClose).toHaveBeenCalledOnce();
   });

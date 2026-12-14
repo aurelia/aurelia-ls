@@ -4,7 +4,6 @@ import type { ProtocolWorkspaceEdit } from "@aurelia-ls/language-server/protocol
 
 type Location = Range | { range: Range; placeholder: string; selectionKey?: string };
 interface Claim {
-  readonly position: Position;
   readonly version: number;
   readonly current: () => boolean;
   readonly refusal?: string;
@@ -12,6 +11,10 @@ interface Claim {
 }
 
 const changed = "The source or Aurelia workspace changed. Retry the rename.";
+
+export function renamePositionKey(position: Position): string {
+  return `${position.line}:${position.character}`;
+}
 
 /** Recheck the whole semantic plan, not just hashes of the files it would edit. */
 export function assertRenamePlan(
@@ -32,7 +35,9 @@ export function assertRenamePlan(
  * No WorkspaceEdit is ever applied here: a successful provider returns its single plan to VS Code.
  */
 export function nativeRenameBoundary(vscode: VscodeApi) {
-  const claims = new WeakMap<TextDocument, Claim>();
+  // Another editor or command can prepare a different location while F2 still owns its
+  // input. Only a completed prepare at the same position can supersede an abandoned one.
+  const claims = new WeakMap<TextDocument, Map<string, Claim>>();
   const warn = (document: TextDocument, message: string, newName?: string) => {
     const file = document.uri.path.split("/").at(-1) || document.uri.toString();
     const to = newName == null ? "" : ` to “${newName}”`;
@@ -45,19 +50,27 @@ export function nativeRenameBoundary(vscode: VscodeApi) {
       current: () => boolean, work: () => ProviderResult<Location>,
     ): Promise<Location | undefined> {
       const version = document.version;
-      claims.delete(document);
+      const key = renamePositionKey(position);
+      const remember = (claim: Claim) => {
+        let locations = claims.get(document);
+        if (!locations) claims.set(document, locations = new Map());
+        locations.set(key, claim);
+      };
       try {
         const location = await work();
         if (token?.isCancellationRequested) return undefined;
         if (document.isClosed || document.version !== version) throw new Error(changed);
-        if (location == null) return undefined;
+        if (location == null) {
+          claims.get(document)?.delete(key);
+          return undefined;
+        }
         if (!current()) throw new Error(changed);
-        claims.set(document, { position, version, current, selectionKey: "selectionKey" in location ? location.selectionKey : undefined });
+        remember({ version, current, selectionKey: "selectionKey" in location ? location.selectionKey : undefined });
         return location;
       } catch (error) {
         if (token?.isCancellationRequested) return undefined;
         const refusal = error instanceof Error ? error.message : String(error);
-        claims.set(document, { position, version, current, refusal });
+        remember({ version, current, refusal });
         warn(document, refusal);
         // Rejecting prepare lets the built-in provider skip Aurelia altogether. The local word
         // is only a UI anchor for the refusal, not authority to generate a replacement.
@@ -69,9 +82,9 @@ export function nativeRenameBoundary(vscode: VscodeApi) {
       document: TextDocument, position: Position, newName: string, token: CancellationToken,
       work: (selectionKey?: string) => ProviderResult<WorkspaceEdit>,
     ): Promise<WorkspaceEdit | undefined> {
-      const prepared = claims.get(document);
-      const claim = prepared?.position.line === position.line && prepared.position.character === position.character
-        ? prepared : null;
+      const key = renamePositionKey(position);
+      const locations = claims.get(document);
+      const claim = locations?.get(key);
       const version = document.version;
       try {
         if (token?.isCancellationRequested) return undefined;
@@ -87,6 +100,8 @@ export function nativeRenameBoundary(vscode: VscodeApi) {
         if (token?.isCancellationRequested) return undefined;
         warn(document, error instanceof Error ? error.message : String(error), newName);
         return new vscode.WorkspaceEdit();
+      } finally {
+        if (claim && locations?.get(key) === claim && !token?.isCancellationRequested) locations.delete(key);
       }
     },
   };

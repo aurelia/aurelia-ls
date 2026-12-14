@@ -4,7 +4,7 @@ import {
   aureliaWorkspaceEditContentRevision,
 } from "@aurelia-ls/language-server/protocol";
 import type { ClientContext } from "../../../out/core/context.js";
-import { TsRenameFeature } from "../../../out/features/rename/ts-rename-feature.js";
+import { RenameFeature } from "../../../out/features/rename/rename-feature.js";
 
 type StubDisposable = { dispose(): void };
 type StubProvider = {
@@ -188,7 +188,13 @@ function createContext(options: {
       },
       languages: { registerRenameProvider },
     },
-    lsp: { renameFromTs, convertWorkspaceEdit },
+    lsp: { renameFromTs, convertWorkspaceEdit,
+      prepareTemplateRename: vi.fn(async () => availableResponse()),
+      renameTemplate: vi.fn(async () => {
+        const answer = successResponse();
+        return answer.status === "success" ? answer.workspaceEdit : null;
+      }),
+    },
     languageClient: {
       sessionForUri: () => options.ownsDocument === false ? undefined : languageSession,
       semanticSessionStateForUri: () => options.sessionState
@@ -316,7 +322,7 @@ function notApplicableResponse(candidateCount = 0): RenameResponse {
 
 async function activateFeature(ctx: ClientContext): Promise<StubDisposable> {
   const contributions: StubDisposable[] = [];
-  await TsRenameFeature.activate(ctx, (contribution) => {
+  await RenameFeature.activate(ctx, (contribution) => {
     contributions.push(contribution);
     return contribution;
   });
@@ -327,17 +333,14 @@ async function activateFeature(ctx: ClientContext): Promise<StubDisposable> {
   };
 }
 
-describe("TsRenameFeature", () => {
-  test("registers one stable provider for every TypeScript and JavaScript language form", async () => {
+describe("RenameFeature", () => {
+  test("registers one stable provider for templates and scripts", async () => {
     const harness = createContext();
     const activation = await activateFeature(harness.ctx);
 
-    expect(harness.selectors[0]).toEqual([
-      { language: "typescript" },
-      { language: "typescriptreact" },
-      { language: "javascript" },
-      { language: "javascriptreact" },
-    ]);
+    expect(harness.selectors).toEqual([[
+      "typescript", "typescriptreact", "javascript", "javascriptreact", "html", "aurelia-html",
+    ]]);
     activation.dispose();
     expect(harness.registrations[0]?.dispose).toHaveBeenCalledTimes(1);
   });
@@ -352,6 +355,70 @@ describe("TsRenameFeature", () => {
     );
 
     expect(harness.renameFromTs).toHaveBeenCalledTimes(1);
+  });
+
+  test.each(["restart", "retirement", "language change", "new owner with same incarnation"])(
+    "keeps the original template F2 claim and refuses %s", async outcome => {
+      const h = createContext();
+      await activateFeature(h.ctx);
+      const provider = h.providers[0]!;
+      const document = createDocument("html", "file:///app.html", 7, templateText);
+      const position = new StubPosition(0, 4);
+      expect(await provider.prepareRename(document, position)).toBeDefined();
+      if (outcome === "restart") h.languageSession.incarnation++;
+      if (outcome === "language change") document.languageId = "aurelia-html";
+      if (outcome === "retirement") Object.assign(h.ctx.languageClient, { sessionForUri: () => undefined });
+      if (outcome === "new owner with same incarnation") h.languageSession.client = {};
+      expect(await provider.provideRenameEdits(document, position, "heading")).toEqual(new StubWorkspaceEdit());
+      expect(h.ctx.lsp.renameTemplate).not.toHaveBeenCalled();
+      expect(h.warnings.at(-1)).toContain("changed");
+
+      Object.assign(h.ctx.languageClient, { sessionForUri: () => h.languageSession });
+      expect(await provider.prepareRename(document, position)).toBeDefined();
+      expect((await provider.provideRenameEdits(document, position, "heading"))?.replacements).toHaveLength(2);
+    },
+  );
+
+  test("a second prepare on an ordinary tag cannot discard an active claim during retirement", async () => {
+    const h = createContext();
+    await activateFeature(h.ctx);
+    const document = createDocument("html", "file:///app.html", 7, templateText);
+    const position = new StubPosition(0, 4);
+    const provider = h.providers[0]!;
+    expect(await provider.prepareRename(document, position)).toBeDefined();
+    vi.mocked(h.ctx.lsp.prepareTemplateRename).mockResolvedValueOnce(null);
+    expect(await provider.prepareRename(document, new StubPosition(0, 1))).toBeUndefined();
+    Object.assign(h.ctx.languageClient, { sessionForUri: () => undefined });
+    expect(await provider.provideRenameEdits(document, position, "heading")).toEqual(new StubWorkspaceEdit());
+    expect(h.warnings.at(-1)).toContain("changed");
+  });
+
+  test("a native HTML tag remains unclaimed before and after a previous refusal", async () => {
+    const h = createContext();
+    await activateFeature(h.ctx);
+    const document = createDocument("html", "file:///app.html", 7, templateText);
+    const position = new StubPosition(0, 1);
+    const provider = h.providers[0]!;
+    vi.mocked(h.ctx.lsp.prepareTemplateRename).mockRejectedValueOnce(new Error("Unsafe selection")).mockResolvedValue(null);
+    expect(await provider.prepareRename(document, position)).toBeDefined();
+    expect(await provider.provideRenameEdits(document, position, "span")).toEqual(new StubWorkspaceEdit());
+    expect(await provider.prepareRename(document, position)).toBeUndefined();
+    expect(await provider.provideRenameEdits(document, position, "span")).toBeUndefined();
+    expect(h.ctx.lsp.renameTemplate).not.toHaveBeenCalled();
+  });
+
+  test("does not submit after an unedited open caller changes during final semantic replay", async () => {
+    const caller = createDocument("typescript", "file:///consumer.ts");
+    const h = createContext({ renameResponse: successResponse(),
+      textDocuments: [createDocument(), createDocument("html", "file:///app.html", 7, templateText), caller] });
+    await activateFeature(h.ctx);
+    h.renameFromTs.mockResolvedValueOnce(successResponse()).mockImplementationOnce(async () => {
+      caller.version++;
+      return successResponse();
+    });
+    expect(await h.providers[0]!.provideRenameEdits(createDocument(), new StubPosition(2, 11), "heading"))
+      .toEqual(new StubWorkspaceEdit());
+    expect(h.warnings.at(-1)).toContain("changed");
   });
 
   test("claims preparation only for a proven Aurelia cross-domain symbol", async () => {

@@ -158,7 +158,10 @@ function createHarness(options: {
       currentIncarnation: () => currentIncarnation,
     } as never,
   );
-  return { action, convertedAction, logger, middleware, rawClient, showWarningMessage };
+  return {
+    action, convertedAction, logger, middleware, rawClient, showWarningMessage, vscode,
+    setIncarnation: (value: number | null) => { currentIncarnation = value; },
+  };
 }
 
 describe("code-action resolve middleware", () => {
@@ -371,6 +374,60 @@ describe("code-action resolve middleware", () => {
 });
 
 describe("Extension Host tail observation middleware", () => {
+  test.each(["typing", "owner", "closed dependency", "reopened", "replacement worker", "topology"])(
+    "withdraws stale diagnostic conversion even without SDK cancellation: %s", async change => {
+      const { middleware, vscode, setIncarnation } = createHarness({ workspaceUri: "file:///work" });
+      const active = { ...vscode.workspace.textDocuments[0]!, isClosed: false };
+      const owner = { ...active, uri: new StubUri("file:///owner.ts") };
+      vscode.workspace.textDocuments = [active, owner];
+      const token = { isCancellationRequested: false };
+      const request = middleware.provideDiagnostics!;
+      let finish!: () => void;
+      const converting = new Promise(resolve => {
+        finish = () => resolve({ kind: "full", resultId: "stale", items: [{ message: "no longer true" }] });
+      });
+      const pending = request(active as never, "older", token as never, () => converting as never);
+      if (change === "typing") active.version++;
+      if (change === "owner") {
+        await middleware.didChange!({ document: owner, contentChanges: [{}] } as never, vi.fn());
+      }
+      if (change === "closed dependency") await middleware.didClose!(owner as never, vi.fn());
+      if (change === "topology") {
+        const next = vi.fn();
+        await middleware.workspace!.didChangeWatchedFile!({ uri: "file:///work/package.json", type: 2 }, next);
+        expect(next).not.toHaveBeenCalled();
+      }
+      if (change === "reopened") {
+        active.isClosed = true;
+        vscode.workspace.textDocuments[0] = { ...active, isClosed: false } as typeof active;
+      }
+      if (change === "replacement worker") setIncarnation(2);
+      finish();
+      await expect(pending).rejects.toMatchObject({ name: "Canceled" });
+      expect(token.isCancellationRequested).toBe(false);
+      const report = { kind: "full", resultId: "fresh", items: [] };
+      const next = vi.fn(async () => report);
+      // The SDK can retry with the previous object even after a close and open with identical version.
+      await expect(request(active as never, "older", token as never, next as never)).resolves.toBe(report);
+      expect(next).toHaveBeenCalledWith(vscode.workspace.textDocuments[0], change === "reopened" ? undefined : "older", token);
+    },
+  );
+
+  test("does not invalidate a live pull for a sibling client, metadata-only change or clean file opening", async () => {
+    const { middleware, vscode } = createHarness();
+    const sibling = createHarness().middleware;
+    const active = vscode.workspace.textDocuments[0]!;
+    const response = { kind: "unchanged", resultId: "current" };
+    const result = await middleware.provideDiagnostics!(active as never, "current", { isCancellationRequested: false } as never,
+      (async () => {
+        await sibling.didChange!({ document: active, contentChanges: [{}] } as never, vi.fn());
+        await middleware.didChange!({ document: active, contentChanges: [] } as never, vi.fn());
+        await middleware.didOpen!({ ...active, isDirty: false } as never, vi.fn());
+        return response;
+      }) as never);
+    expect(result).toBe(response);
+  });
+
   test("guards diagnostics in production and installs provider observations only when both gates are enabled", () => {
     process.env[observationEnv] = "1";
     delete process.env[tailObservationEnv];
