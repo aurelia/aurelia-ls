@@ -6,6 +6,7 @@ import { describe, expect, test } from 'vitest';
 
 import { AureliaAppAnalysisPhase } from '../src/configuration/app-world-project-pass.js';
 import { ComputationChildTransitionKind } from '../src/kernel/computation-lifecycle.js';
+import { TemplateResourceScopeLane } from '../src/template/compiler-world.js';
 import {
   IncrementalConformanceHarness,
   type IncrementalConformanceChildTrace,
@@ -113,8 +114,12 @@ describe('incremental production conformance', () => {
     const chipLookup = () => {
       const compilation = harness.app.emission.templates.resources.find(resource =>
         resource.compilation.definition.name === 'secondary-host')!.compilation;
+      const ownerScope = compilation.parentCompilerWorld.resourceScope;
+      const appScope = harness.app.emission.appWorld.compilerWorlds[0]!.resourceScope;
+      expect(ownerScope.parent?.productHandle).toBe(appScope.productHandle);
       return {
-        parentScope: compilation.parentCompilerWorld.resourceScope.productHandle,
+        ownerScope: ownerScope.productHandle,
+        lane: ownerScope.lookups.find(row => row.lookupKey === 'au:resource:custom-element:local-chip')?.lane,
         registration: compilation.parentCompilerWorld.resourceResolver.el('local-chip')?.sourceAddressHandle,
         selectedDefinition: compilation.compilerWorld.resourceResolver.el('local-chip')?.definitionProductHandle,
       };
@@ -125,7 +130,11 @@ describe('incremental production conformance', () => {
     });
     expect(dependencyChange.equivalent).toBe(true);
     const afterDependency = chipLookup();
-    expect(afterDependency.parentScope).not.toBe(beforeDependency.parentScope);
+    // SecondaryHost is a dependency of the app component, not a global registration. Its
+    // component world already exists before the edit; the lookup changes within that world.
+    expect(afterDependency.ownerScope).toBe(beforeDependency.ownerScope);
+    expect(beforeDependency.lane).toBe(TemplateResourceScopeLane.Inherited);
+    expect(afterDependency.lane).toBe(TemplateResourceScopeLane.Local);
     expect(afterDependency.registration).not.toBe(beforeDependency.registration);
     expect(beforeDependency.selectedDefinition).toBeTruthy();
     expect(afterDependency.selectedDefinition).toBe(beforeDependency.selectedDefinition);
