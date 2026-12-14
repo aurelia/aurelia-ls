@@ -1059,12 +1059,14 @@ export class ResourceInventoryBuilder {
     const source = sources.implementation ?? sources.declaration ?? sources.publicName;
     const packageOrigin = declarationIdentity?.moduleKey == null
       ? null
-      : this.emission.evaluation.packageOriginForModuleKey(declarationIdentity.moduleKey);
+      : this.emission.evaluation.packageOriginForModuleKey(declarationIdentity.moduleKey)
+        ?? this.emission.resources.templatePackageOrigin(declarationIdentity.moduleKey);
     const sourceHostPath = semanticSourceReferenceHostPath(this.emission.project.workspaceRootDir, source);
     const authoritativePackageOrigin = packageOrigin
       ?? (sourceHostPath == null
         ? null
-        : this.emission.evaluation.packageOriginForModuleKey(sourceHostPath));
+        : this.emission.evaluation.packageOriginForModuleKey(sourceHostPath)
+          ?? this.emission.resources.templatePackageOrigin(sourceHostPath));
     const belongsToAuthoredProject = authoritativePackageOrigin == null
       ? sourceHostPath != null && this.emission.project.authoredSources.contains(sourceHostPath)
       : authoritativePackageOrigin.sourceScope === ResolvedEvaluationModuleSourceScope.AuthoredProject;

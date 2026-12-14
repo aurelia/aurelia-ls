@@ -1722,7 +1722,7 @@ function indexSourceAdmission(
   admissionsByModuleKey.set(normalizeModuleKey(path.resolve(project.rootDir, admission.path)), admission);
 }
 
-function linkedSourceAdmission(
+export function linkedSourceAdmission(
   store: KernelStore,
   project: ProjectBootFrame,
   sourceFile: ts.SourceFile,

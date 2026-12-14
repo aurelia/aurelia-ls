@@ -1988,7 +1988,7 @@ function readAdmittedHtmlTemplate(
       moduleRole === CustomElementTemplateModuleRole.DefinitionModule ? metadata.firstDefinitionDeclaration : null,
     ),
     source.records,
-    readHtmlTemplateDependencies(context, admission.path, metadata.imports),
+    readHtmlTemplateDependencies(context, admission, metadata.imports),
   );
 }
 
@@ -2582,7 +2582,7 @@ function mergeResourceDependencies(
 
 function readHtmlTemplateDependencies(
   context: ResourceRecognitionContext,
-  templatePath: string,
+  template: SourceFileAdmission,
   imports: readonly HtmlTemplateMetadataImport[],
 ): ResourceDependenciesRead {
   const mergedAliases = new Map<string, Map<string, string>>();
@@ -2596,7 +2596,7 @@ function readHtmlTemplateDependencies(
   }
   return new ResourceDependenciesRead(
     imports.map((htmlImport) => {
-      const moduleKey = resolveTemplateImportModuleKey(context, templatePath, htmlImport.specifier);
+      const moduleKey = resolveTemplateImportModuleKey(context, template.path, htmlImport.specifier);
       return new ResourceDependencyReference(
         null,
         moduleKey == null ? null : conventionalResourceNameForFilePath(moduleKey),
@@ -2607,7 +2607,9 @@ function readHtmlTemplateDependencies(
         null,
         new HtmlModuleDependency(
           htmlImport.specifier,
-          moduleKey == null ? [] : htmlModuleExportTargets(context, moduleKey),
+          moduleKey == null
+            ? context.templatePackageExports?.(template, htmlImport.specifier) ?? []
+            : htmlModuleExportTargets(context, moduleKey),
           mergedAliases.get(htmlImport.specifier) ?? htmlImport.aliases,
         ),
       );

@@ -10,6 +10,7 @@ import type { SemanticRuntimeProjectInputHost } from '../kernel/project-input.js
 import {
   ProjectModuleResolutionKind,
   ProjectModuleResolver,
+  simplePackageImportTarget,
 } from '../project-analysis/project-module-resolution.js';
 import {
   EvaluationModuleGraph,
@@ -407,6 +408,26 @@ export class FileSystemEvaluationModuleSourceHost implements EvaluationModuleSou
   /** Read resolver-owned package provenance for one reached logical or physical module without new host reads. */
   readPackageOrigin(moduleKey: string): ResolvedEvaluationModuleOrigin | null {
     return this.packageSources.originForModulePath(moduleKey);
+  }
+
+  /** A generated ES import needs an actual runtime entry, not just an
+   * evaluable source adjacent to a selected .d.ts or a package alias. */
+  resolveRuntimePackageSource(fromModuleKey: string, specifier: string): string | null {
+    const key = this.resolveModuleSpecifier(fromModuleKey, specifier, ts.ModuleKind.ESNext);
+    if (key == null) return null;
+    const origin = this.readPackageOrigin(key);
+    if (!origin) return null;
+    const edge = this.projectModules.resolvePackageEdge(
+      this.toAbsolutePath(fromModuleKey), specifier, ts.ModuleKind.ESNext,
+    );
+    if (edge.opening || !edge.runtimeFile || edge.instance?.instanceKey !== origin.packageInstance.instanceKey) return null;
+    const root = origin.packageInstance.physicalRootDir;
+    const manifest = this.fileSystem.readPackageManifest(root);
+    const target = manifest && simplePackageImportTarget(manifest, specifier);
+    if (!target?.startsWith('./') || target.includes('..') || !/\.[cm]?js$/u.test(target)) return null;
+    const physical = hostFileCacheKey(path.resolve(root, origin.packageRelativePath));
+    return hostFileCacheKey(path.resolve(root, target)) === physical
+      && hostFileCacheKey(this.fileSystem.realpath(edge.runtimeFile)) === physical ? key : null;
   }
 
   snapshotProfile(): EvaluationModuleSourceHostProfile {

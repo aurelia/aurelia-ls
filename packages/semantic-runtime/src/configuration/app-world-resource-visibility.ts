@@ -113,7 +113,10 @@ class AppWorldResourceVisibilityFrame {
   addRootAndDirectDependencyResources(): void {
     const rootDefinition = rootComponentDefinition(this.appRoot, this.resourceDefinitions);
     if (rootDefinition == null) return;
-    for (const { definition: dependency, registrationName } of directDependencyRegistrations(rootDefinition, this.resourceDefinitions)) {
+    // The preprocessor's namespace imports register in the root component's
+    // child container, not the application container used by other templates.
+    // The component compiler world admits those imports for the owner itself.
+    for (const { definition: dependency, registrationName } of directDependencyRegistrations(rootDefinition, this.resourceDefinitions, false)) {
       this.addChildDefinitionResource(
         dependency,
         TemplateResourceVisibilityKind.Local,

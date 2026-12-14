@@ -1,6 +1,8 @@
 import { performance } from 'node:perf_hooks';
 import type { SemanticFrameworkObservation, SemanticFrameworkSelection } from '../framework/versions.js';
 import { conventionVersionObservations } from './resource-convention.js';
+import { HtmlPackageImports } from './html-package-imports.js';
+import { evaluationModuleKey, type ResolvedEvaluationModuleOrigin } from '../evaluation/package-origin.js';
 
 import type { KernelStore } from '../kernel/store.js';
 import type { KernelPublicationContext } from '../kernel/publication.js';
@@ -119,6 +121,7 @@ export class ResourceRecognitionProjectResult {
     /** Aggregate resource-recognition timings for app-world pressure. */
     readonly profile: ResourceRecognitionProjectProfile,
     readonly frameworkObservations: readonly SemanticFrameworkObservation[] = [],
+    private readonly templatePackages: ReadonlyMap<string, ResolvedEvaluationModuleOrigin> = new Map(),
   ) {
     const sourceAttachments = new Map(
       sources.flatMap((source) => [...source.definitionSourceAttachments.entries()]),
@@ -134,6 +137,10 @@ export class ResourceRecognitionProjectResult {
 
   readObservations(): readonly ResourceRecognitionObservation[] {
     return this.sources.flatMap((source) => source.observations);
+  }
+
+  templatePackageOrigin(moduleKey: string): ResolvedEvaluationModuleOrigin | null {
+    return this.templatePackages.get(evaluationModuleKey(this.project.rootDir, moduleKey)) ?? null;
   }
 
   readDefinitionHeaders(): readonly ResourceDefinitionHeaderEmission[] {
@@ -309,15 +316,18 @@ export class ResourceRecognitionProjectPass {
         providerConventionTransforms,
         framework,
       );
+    const packages = new HtmlPackageImports(store, project);
     const contexts = evaluatedResourceRecognitionContexts(
       project,
-      evaluation,
+      evaluation.sources,
       typeSystem,
       sourceFiles,
       conventionTransforms,
+      packages,
     );
     const frameworkObservations: SemanticFrameworkObservation[] = [];
-    const sources = evaluation.sources.map((source) => {
+    const recognize = (source: StaticProjectEvaluationResult['sources'][number],
+      contexts: ReadonlyMap<string, ResourceRecognitionContext>) => {
       const sourceStarted = performance.now();
       const result = this.recognizeSource(
         store,
@@ -338,7 +348,17 @@ export class ResourceRecognitionProjectPass {
         frameworkObservations.push(...conventionVersionObservations(context, result.convergence.definitions));
       }
       return result;
-    });
+    };
+    const sources = evaluation.sources.map(source => recognize(source, contexts));
+    const templatePackages = new Map<string, ResolvedEvaluationModuleOrigin>();
+    const additional = [...packages.sources.values()].filter(source => !contexts.has(source.moduleKey));
+    if (additional.length) {
+      const local = evaluatedResourceRecognitionContexts(project, additional, typeSystem, sourceFiles, conventionTransforms);
+      for (const source of additional) {
+        sources.push(recognize(source, local));
+        templatePackages.set(evaluationModuleKey(project.rootDir, source.moduleKey), source.packageOrigin!);
+      }
+    }
     return new ResourceRecognitionProjectResult(
       project,
       sources,
@@ -347,6 +367,7 @@ export class ResourceRecognitionProjectPass {
         phases,
       },
       frameworkObservations,
+      templatePackages,
     );
   }
 
@@ -410,14 +431,15 @@ export class ResourceRecognitionProjectPass {
 
 function evaluatedResourceRecognitionContexts(
   project: ProjectBootFrame,
-  evaluation: StaticProjectEvaluationResult,
+  sources: StaticProjectEvaluationResult['sources'],
   typeSystem: TypeSystemProject | null,
   sourceFiles: readonly SourceFileAdmission[],
   conventionTransforms: ResourceConventionTransformAdmissionIndex,
+  packages?: HtmlPackageImports,
 ): ReadonlyMap<string, ResourceRecognitionContext> {
   const index = new ResourceRecognitionContextIndex();
   const contexts = new Map<string, ResourceRecognitionContext>();
-  for (const source of evaluation.sources) {
+  for (const source of sources) {
     if (!isEvaluatedProjectSource(source)) {
       continue;
     }
@@ -435,6 +457,9 @@ function evaluatedResourceRecognitionContexts(
       template => conventionTransforms.evidenceHandlesForSource(source.admission, template),
       conventionTransforms.exportedClassesOnly(source.admission),
       conventionTransforms.rulesForSource(source.admission),
+      packages && ((template, specifier) => conventionTransforms.evidenceHandlesForSource(source.admission, template).length
+        ? packages.resolve(template, specifier)
+        : []),
     );
     index.add(context);
     contexts.set(source.moduleKey, context);

@@ -17,8 +17,12 @@ import {
   SourceFileRole,
   type SemanticResourceInventoryResult,
   type SemanticRuntimeAnswer,
+  type SemanticTemplateCursorInfoResult,
+  type SemanticTemplateResourceAvailabilityResult,
 } from '../src/index.js';
 import { ResolvedEvaluationModuleSourceScope } from '../src/evaluation/package-origin.js';
+import { semanticRuntimeAnalysisReceiptFor as receipt } from '../src/api/analysis-receipt.js';
+import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
 
 const packageRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const temporaryRoots: string[] = [];
@@ -30,6 +34,92 @@ afterEach(() => {
 });
 
 describe('resource discovery package origin', () => {
+  test('a convention template imports a package namespace locally, not through its declaration or the app root', async () => {
+    const root = temporaryRoot();
+    const app = path.join(root, 'app');
+    const kit = path.join(root, 'vendor/card-kit');
+    const entry = path.join(kit, 'src/index.js');
+    const view = path.join(app, 'src/app.html');
+    const sibling = path.join(app, 'src/peer.html');
+    const markup = '<import from="@release/card-kit"></import>\n<release-card></release-card>';
+    const plain = '<release-card></release-card>';
+    const source = `export class ReleaseCard {
+      static $au = { type: 'custom-element', name: 'release-card', template: 'Package card' };
+    }`;
+    writeJson(path.join(app, 'package.json'), {
+      name: 'card-consumer', type: 'module', dependencies: { aurelia: '2.0.0-rc.2', '@release/card-kit': '1.0.0' },
+    });
+    writeJson(path.join(app, 'tsconfig.json'), {
+      compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler' }, include: ['src'],
+    });
+    writeText(path.join(app, 'vite.config.ts'), "import aurelia from '@aurelia/vite-plugin'; export default { plugins: [aurelia()] };");
+    writeText(path.join(app, 'src/main.ts'), [
+      "import Aurelia from 'aurelia'; import { App } from './app'; import { Peer } from './peer';",
+      'Aurelia.register(Peer).app(App).start();',
+    ].join('\n'));
+    writeText(path.join(app, 'src/app.ts'), 'export class App {}');
+    writeText(path.join(app, 'src/peer.ts'), 'export class Peer {}');
+    writeText(view, markup);
+    writeText(sibling, plain);
+    const publish = (runtimeFile: string) => writeJson(path.join(kit, 'package.json'), {
+      name: '@release/card-kit', version: '1.0.0', type: 'module',
+      exports: { '.': { types: './src/index.d.ts', import: runtimeFile } },
+    });
+    publish('./src/index.js');
+    writeText(entry, source);
+    writeText(path.join(kit, 'src/index.d.ts'), 'export declare class ReleaseCard { static $au: {name: string} }');
+    writeText(path.join(kit, 'src/other.js'), 'export class Unrelated {}');
+    linkDirectory(kit, path.join(app, 'node_modules/@release/card-kit'));
+    const runtime = await createSemanticRuntime({
+      workspaceRoot: app, projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost()),
+    });
+    const at = (filePath: string, text: string) => {
+      const offset = text.lastIndexOf('</') + 3;
+      const prefix = text.slice(0, offset).split('\n');
+      return { filePath, line: prefix.length - 1, character: prefix.at(-1)!.length, offset };
+    };
+    const select = async (file: string, text: string) => {
+      const result = await runtime.answerAppQuery({
+        kind: SemanticAppQueryKind.TemplateCursorInfo, sourceFilePath: file, cursor: at(file, text), appRetention: 'retain-app',
+      });
+      expect(result.result, result.summary).toBe('answered');
+      return (result.value as SemanticTemplateCursorInfoResult).selectedDefinition;
+    };
+    try {
+      const expected = { name: 'release-card', targetName: 'ReleaseCard', source: { sourceFileRole: 'external-source' } };
+      expect(await select(view, markup)).toMatchObject(expected);
+      expect(await select(sibling, plain)).toBeNull();
+      const available = await runtime.answerAppQuery({
+        kind: SemanticAppQueryKind.TemplateResourceAvailability, sourceFilePath: view, cursor: at(view, markup),
+        appRetention: 'retain-app',
+      });
+      expect((available.value as SemanticTemplateResourceAvailabilityResult).rows.find(
+        row => row.resource.name === 'release-card',
+      )).toMatchObject({ visibilityKind: 'local', resource: { origin: { kind: 'package', packageName: '@release/card-kit' } } });
+      expect(runtime.authoredSourceOwnership({ sourceFilePath: entry }).value.owners).toEqual([]);
+      publish('./src/other.js');
+      expect(receipt(available)!.isCurrent()).toBe(false);
+      expect(await select(view, markup)).toBeNull();
+      publish('./src/index.js');
+      expect(await select(view, markup)).toMatchObject(expected);
+      writeText(entry, source + '\nexport function register() {}');
+      expect(await select(view, markup)).toBeNull();
+      writeText(entry, source.replace('static $au', 'static register() {} static $au'));
+      expect(await select(view, markup)).toBeNull();
+      writeText(entry, source.replace('release-card', 'other-card'));
+      expect(await select(view, markup)).toBeNull();
+      writeText(entry, source);
+      expect(await select(view, markup)).toMatchObject(expected);
+      writeText(view, plain);
+      expect(await select(view, plain)).toBeNull();
+      const aliased = markup.replace('></import>', ' as="local-card"></import>').replaceAll('release-card', 'local-card');
+      writeText(view, aliased);
+      expect(await select(view, aliased)).toMatchObject({ name: 'release-card', matchedName: 'local-card' });
+      writeText(view, markup);
+      expect(await select(view, markup)).toMatchObject(expected);
+    } finally { runtime.clearAnalysisCache(); }
+  }, 90_000);
+
   test('keeps graph-linked resources in the current package project-owned without granting edit ownership', async () => {
     const appRoot = temporaryRoot();
     const mainSource = path.join(appRoot, 'src', 'main.ts');

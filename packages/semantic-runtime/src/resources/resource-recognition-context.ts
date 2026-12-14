@@ -6,6 +6,7 @@ import type { StaticModuleEvaluationResult } from '../evaluation/module-evaluati
 import type { TypeSystemProject } from '../type-system/project.js';
 import type { SourceFileAdmission } from '../boot/frames.js';
 import type { SemanticFrameworkRule } from '../framework/versions.js';
+import type { HtmlModuleDependency } from './resource-reference.js';
 
 /** Source-local recognition contexts for graph-linked modules inside one project pass. */
 export class ResourceRecognitionContextIndex {
@@ -68,6 +69,7 @@ export class ResourceRecognitionContext {
     providerExportedClassesOnly = false,
     /** Only rules reached through the selected conventions transform for this source. */
     conventionRules: readonly SemanticFrameworkRule[] = [],
+    readonly templatePackageExports?: (template: SourceFileAdmission, specifier: string) => HtmlModuleDependency['exportTargets'],
   ) {
     this.conventionExport = conventionRules.find(rule => rule.id === 'conventions-export')?.state ?? 'unknown';
     this.conventionStaticAu = conventionRules.find(rule => rule.id === 'conventions-static-au')?.state ?? 'unknown';

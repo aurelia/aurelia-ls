@@ -933,6 +933,22 @@ function packageSubpathForSpecifier(moduleSpecifier: string, packageName: string
   return moduleSpecifier === packageName ? '.' : `.${moduleSpecifier.slice(packageName.length)}`;
 }
 
+/** A generated ES import can rely on an unambiguous advertised runtime
+ * target. Merely hiding declarations in TS resolution is insufficient:
+ * TS can still substitute index.js for a "types": "./index.d.ts" target. */
+export function simplePackageImportTarget(manifest: BootPackageManifest, specifier: string): string | null {
+  if (typeof manifest.name !== 'string') return null;
+  const entry = packageExportsEntry(manifest.exports, packageSubpathForSpecifier(specifier, manifest.name));
+  if (typeof entry === 'string') return entry;
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+  for (const [condition, target] of Object.entries(entry)) {
+    if (condition === 'types' || condition === 'require') continue;
+    if (condition !== 'import' && condition !== 'default') return null;
+    return typeof target === 'string' ? target : null;
+  }
+  return null;
+}
+
 function advertisedDeclarationTargets(
   manifest: BootPackageManifest,
   packageSubpath: string,

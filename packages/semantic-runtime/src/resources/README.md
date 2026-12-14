@@ -18,6 +18,20 @@ execution edges, so resource files reached through `import './resource'` should 
 no value is imported. When static evaluation links additional local source
 modules or assets, the project-level pass threads those linked admissions back into resource recognition so imported
 HTML templates can keep precise template-file provenance instead of falling back to the component TypeScript span.
+
+An HTML convention import such as `<import from="@release/card-kit">` may be the only edge to a package.
+The convention preprocessor emits an ES namespace dependency (Aurelia's
+`packages-tooling/__tests__/src/plugin-conventions/preprocess-html-template.spec.ts`). For an admitted paired
+template, use the same evaluator host and package resolver as for script edges, checking the advertised ES runtime
+target against the actual admitted source. Directly exported classes from a source-shipped JS entry can then
+participate in ordinary resource recognition. A neighboring declaration, barrel, ambiguous condition or custom
+registry is not proof of those registrations. This does not make the package an app entrypoint or editable source.
+
+In a mounted app the template dependency belongs to the importing component, even when it is the root:
+`AppRoot` creates a child container and the controller registers definition dependencies there. Don't place
+that template import in the shared parent lookup used by sibling components. Unmounted authoring-only templates
+retain their intentionally broader discovery world; availability there is not proof of runtime registration.
+
 External conventional/imported template text is read through the shared kernel `AuthoredSourceTextCache`, not through
 resource-local filesystem helpers. Resource convergence needs decoded template metadata plus the original authored file
 length/source address; later template diagnostics, overlays, and cursor inquiries should spend the same authored-text
