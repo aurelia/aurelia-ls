@@ -10,24 +10,67 @@ the [separate proposals for pages without child routes](https://github.com/aurel
 
 ## Start with the project, not a search for strings
 
-Open an app template or script in VS Code and run **Aurelia: Review Router
-Migration to #2595**. Check the project and framework basis first. The review
-uses the [active interpretation](framework-versions.md), normally the
-installed packages. Don't activate the router proposal to preview it. If
-it's already active, comparing it with itself won't tell you what an upgrade
-from the installed router would change.
+Open a template, script or `aurelia.project.json` in VS Code and run
+**Aurelia: Review Router Migration to #2595**. The first row summarizes the
+project. Select it for review options, or type an action such as
+`filter`, `guide` or `recheck` in the picker. If the extension is already
+active but no app document is open, the command can start with the app
+chooser instead.
 
-The inventory includes files that aren't open. Search in the picker narrows
-the current page; use the filters to narrow the project. Inspect the reason
-and related sources for a finding. If a route, registration, package or
-buffer changes, recheck before relying on a previous selection. Starting
-a review doesn't switch the active router, install anything or apply fixes.
+Check the app and comparison in the title. **Choose App or Target…** lets
+you open a file in another discovered app or compare with the original
+proposal, `1f1641b78b` (read-only). The default is the updated proposal,
+`a46dfd2565`. Neither choice installs a package or switches the
+[active interpretation](framework-versions.md), normally the installed
+packages. Don't activate the proposal to preview it: comparing a router
+with itself won't show what an upgrade would change.
 
-For example, if a teammate changes a route declaration on disk while the
-list is open, selecting a row can offer **Recheck** instead of showing the
-old destination. Rechecking starts a fresh project review, without the
-old filter or page. If you switched projects, run the command again
-from a document in the project you intend to review.
+### Find the source behind a difference
+
+The list includes closed files. Search the whole list for a file, an
+instruction or a destination. **Filter Results…** narrows it by status,
+kind, file or owner. Select **Whole project** to clear the filters. Search
+uses the compact summaries; if some terms were omitted, inspect the
+placements. **Coverage and totals** explains what was examined and what
+couldn't be established.
+
+A **site** is one written operation, such as a link or the argument of a
+router call. A **placement** is one use of it in a routing context. Two
+links on different lines are separate sites even if the text is identical.
+One link in a template used under two parents is one site with two
+placements.
+
+For example, the [migration fixture](../fixtures/release-migration/README.md)
+has 65 sites and 81 placements. Select **Changed** and you'll see 34 sites
+with 41 of 46 placements matching. The other five placements are unchanged
+uses of the same sources. Select a site to compare **all** its placements.
+Use **Open Source** to inspect the operation or **Related Sources** to
+follow a mount, registration or route declaration. **Open Guide** opens a
+short local guide without contacting a server.
+
+### Recheck instead of resuming an old edit
+
+Suppose a teammate changes a route declaration while you're reading a link.
+The link text is identical, but its destination may no longer be the same.
+Choose **Recheck** when prompted, or **Recheck Project** from the review.
+The tools repeat the comparison, keeping the filters. Look for **Last
+reviewed**: the same site can now be outside the filter. If the editor
+can't identify it safely, choose it again. It won't assume the nearest
+identically spelled link is the right one.
+
+Use **Manual Checks** to track browser tests, not to dismiss findings.
+Compare the old copied link and the address written after navigation.
+Tick a check only after trying it. With the keyboard, move down into the
+list, use Space to toggle and Enter to keep the selection. Marks are
+temporary notes for the current review, not a compatibility score.
+After a source edit, an old URL may no longer occur anywhere in the
+project. The editor can retain reminders from a confirmed edit in this
+session. Record important published URLs separately; these reminders are
+neither a persistent history nor evidence about the new build. For a
+concrete example, see [the difference between a copied link and a written
+address](#a-change-can-preserve-the-click-without-repairing-old-links).
+
+## Compare on hover or from an agent
 
 For comparison directly in a template, set the following in the workspace
 folder's VS Code settings:
@@ -122,7 +165,7 @@ literal links, router calls in TypeScript or JavaScript, and redirects
 returned from `canLoad`. A broader set of operations can be reviewed
 without offering edits.
 
-1. Select the finding and choose **Review Change**. Check the source file
+1. Select the site and choose **Review Change**. Check the source file
    and line: two identical links in one template are two separate decisions.
    The command looks at the whole site, including placements outside the
    current filter or page.
