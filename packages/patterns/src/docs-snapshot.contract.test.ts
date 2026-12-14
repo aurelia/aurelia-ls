@@ -12,7 +12,7 @@ import {
   readBundledAureliaUserDocsManifest
 } from './corpus/docs-snapshot.js';
 
-test('snapshot and live docs keep regular reparse files without following links', t => {
+void test('snapshot and live docs keep regular reparse files without following links', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'patterns-docs-reparse-'));
   const source = path.join(root, 'source');
   const output = path.join(root, 'package');
@@ -30,13 +30,8 @@ test('snapshot and live docs keep regular reparse files without following links'
 
     // On Windows a regular file can have a reparse tag that makes the
     // directory listing report a symlink. lstat still sees the file itself.
-    const { isFile, isSymbolicLink } = fs.Dirent.prototype;
-    t.mock.method(fs.Dirent.prototype, 'isFile', function (this: fs.Dirent) {
-      return this.name !== 'TOC.md' && isFile.call(this);
-    });
-    t.mock.method(fs.Dirent.prototype, 'isSymbolicLink', function (this: fs.Dirent) {
-      return this.name === 'TOC.md' || isSymbolicLink.call(this);
-    });
+    t.mock.method(fs.Dirent.prototype, 'isFile', () => false);
+    t.mock.method(fs.Dirent.prototype, 'isSymbolicLink', () => true);
     const manifest = createAureliaUserDocsSnapshot({ sourceRootDir: source, outputRootDir: output });
     assert.deepEqual(manifest.files.map(file => file.relativePath).sort(), ['TOC.md', 'guide.md']);
     for (const corpus of [readDocsCorpusFromFileSystem(source), readBundledAureliaUserDocsCorpus(output)]) {
@@ -49,7 +44,7 @@ test('snapshot and live docs keep regular reparse files without following links'
   }
 });
 
-test('docs snapshot copies corpus files and writes a manifest', () => {
+void test('docs snapshot copies corpus files and writes a manifest', () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'patterns-docs-snapshot-'));
   try {
     const sourceRoot = path.join(tempRoot, 'source');

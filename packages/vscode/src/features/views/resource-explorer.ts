@@ -1553,7 +1553,7 @@ function admitResourceInventorySnapshot(
     // Validate collection boundaries before replacing the last good tree. A
     // failed render must not leave a server-supplied "length" in support counts.
     if (candidate.status !== "error" && (candidate.status !== "ready" || !Array.isArray(candidate.response.projects)
-      || candidate.response.projects.some(project => project.status !== "error"
+      || candidate.response.projects.some((project: ResourceInventoryProjectResult) => project.status !== "error"
         && (project.status !== "ready" || !Array.isArray(project.resources))))) {
       throw new TypeError("Malformed resource inventory.");
     }
