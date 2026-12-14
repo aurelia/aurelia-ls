@@ -1,0 +1,105 @@
+# Rehearse installed hosts
+
+These are opt-in functional probes, not a build, publish step or performance
+suite. Keep the existing VSIX artifact, installed extension, MCP release and
+project-local probes. The controls here use the **published 0.5.5 VSIX and
+0.3.4 MCP bytes**, not matching version strings. When advancing the baseline,
+change the two pinned digests in `paired.mjs` only after independently
+verifying both releases.
+
+Run from the repository root with installed development dependencies, Node
+with its matching npm, and tar. Use a disposable machine or private temp paths
+outside workspace resolution. npm uses `--ignore-scripts`. Add `--offline` to
+the install probes for a populated npm cache; this is **not** network denial
+for an application. Use only trusted artifacts: these checks execute code.
+Fresh JSON output paths are required; a partial file without `verified: true`
+is not a pass. Keep receipts private: they contain absolute paths, hashes and
+fixture text. Temporary installations remain for inspection and follow-ups.
+
+## Installed MCP and the checker boundary
+
+Use the SHA-256 from the release receipt. Generate the documentation
+reference from the full **bundled docs revision**, not the Aurelia working
+tree or the tarball's inventory. At the pinned baseline that revision is
+`4ff60906593bdedc9f9dc6003606ba138df87f0e`.
+
+```sh
+node scripts/release-hosts/corpus.mjs --reference aurelia "$docsRevision" > "$out/docs.json"
+node scripts/release-hosts/checker.mjs "$tarball" "$sha256" 5.9.3 "$out/local.json" --reference "$out/docs.json"
+node scripts/release-hosts/checker.mjs "$tarball" "$sha256" 6.0.3 "$out/tools.json" --layout sidecar --reference "$out/docs.json"
+node scripts/release-hosts/checker.mjs "$tarball" "$sha256" 7.0.2 "$out/reject.json" --layout negative
+node scripts/release-hosts/checker.mjs "$tarball" "$sha256" 7.0.2 "$out/separate.json" --layout sidecar --reference "$out/docs.json"
+node scripts/release-hosts/checker.mjs "$tarball" "$sha256" 7.0.2 "$out/alias.json" --layout dual --reference "$out/docs.json"
+```
+
+For a guest OS, copy just `checker.mjs`, `corpus.mjs`, `install.mjs`, the
+reference and the tarball. Use the guest's own Node, npm and temporary
+directory. A useful x64 Windows/Linux sample of the advertised range:
+22.13.0 × 5.9.2 and 5.9.3, 22.23.5 × 6.0.3, 23.11.1 × 5.9.3,
+24.14.0 × 6.0.3, 24.22.3 × 6.0.2. Repeat sidecar and experimental probes
+on 24.14.0. This samples versions, not every platform or peer combination.
+
+- **Local:** verify actual lock integrity and entry bytes, shim, checker
+  resolution, real stdio tools, section content, emoji/CRLF spans and repair.
+- **Sidecar:** start supported tools with a missing app installation, then
+  install without restarting. Compare TypeScript's actual module admission
+  and template diagnostics through a nearer mapping and restoration.
+- **Negative:** require missing-entry failure, native TS7 peer rejection and
+  failure on deliberately omitted checker. Do not bypass these for real use.
+- **TS7 sidecar / dual:** an independent native app or a TS6 compatibility
+  alias next to native TS7. Exercise both CLIs, rename, a removed option and
+  Unicode template-literal inference. **Green means the checker divergence
+  was reproduced**, not TS7 support. The alias's manifest and API versions can
+  differ. This is not a native TypeScript editor-provider test.
+
+## Installed editor server + installed MCP
+
+After separate private installation and verification on the same VS Code
+version, adapt each verified VSIX manifest and extension directory:
+
+```sh
+node scripts/release-hosts/editor-input.mjs "$manifest" "$vsix" "$extensionDir" "$vscodeVersion" > "$out/candidate.json"
+node scripts/release-hosts/editor-input.mjs "$releaseManifest" "$releaseVsix" "$releaseDir" "$vscodeVersion" > "$out/release.json"
+node scripts/release-hosts/paired.mjs --release "$out/release.json" --candidate "$out/candidate.json" \
+  --published "$publicTarball" --tarball "$tarball" --sha256 "$sha256" \
+  --typescript 5.9.3 --native --out "$out/paired.json"
+node scripts/release-hosts/checker-editor.mjs "$out/candidate.json" "$out/separate.json"
+node scripts/release-hosts/checker-editor.mjs "$out/candidate.json" "$out/alias.json"
+```
+
+Repeat with `6.0.3` and with current and minimum editor installations.
+The host labels and commit come from the supplied inputs; the probes
+independently compare actual archive payloads to installed server and checker
+bytes. Only the protocol client comes from the source checkout. These are
+Node stdio sessions, **not** installer, Electron, extension, UI, native
+provider or Worker acceptance. The last two commands consume a local TS7
+receipt and its still-intact fixture, using in-memory changes only.
+
+`paired.mjs` always stages clean RC.1 and RC.2 Harbor Board apps together.
+Add `--template-import` to replace alpha's global JavaScript registration
+with only a local HTML import of the linked package. The shipped control's
+definition, hover and inventory are recorded without assuming they work;
+the candidate must find the real implementation and exclude it from beta.
+Keep a run of each registration style. To get a separate workspace run
+`node scripts/release-hosts/stage.mjs --typescript 6.0.3`. Its receipt records
+importer-resolved package identities and lock evidence. The apps intentionally
+differ in registration and route IDs, so different outcomes do **not** by
+themselves establish a release regression.
+
+1. Optional `--native` uses installed tsc, production Vite and Playwright's
+   Chromium (already installed) with in-memory page responses to check the
+   linked card and observed click, address, reload and nested imperative
+   outcomes. It runs the published apps, **not** a proposed router.
+2. Both release and candidate compare ownership, definition, rename and
+   capture refusal, and dirty editor vs saved disk diagnostics. A disconnected
+   client must reject calls and a new process must recover.
+3. Candidate-only: explicit [pinned comparison](../../docs/router-migration.md),
+   no active upgrade. Check sibling scope, declarations, both placements and
+   history across different page sizes, and the precise one-edit proposal.
+   Change a closed route table, restore, then withhold just beta's nested
+   router to reveal the hoisted version. Both must invalidate old evidence
+   without a watcher or source edit at the selected site. The probe does not
+   apply the proposed edit.
+
+Fast controls without network or builds:
+`node --test scripts/release-hosts/*.test.mjs`.

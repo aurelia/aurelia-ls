@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, realpathSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -8,11 +8,18 @@ import { parseArgs } from 'node:util';
 import { stageRoutedReleaseWorkspace, versionPackages } from '../release-workspace.mjs';
 import { install, read, sha, write } from './install.mjs';
 
-export function stage(typeScriptVersion) {
+export function stage(typeScriptVersion, templateImport = false) {
   assert.ok(['5.9.3', '6.0.3'].includes(typeScriptVersion));
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aurelia boards-')));
   const roots = stageRoutedReleaseWorkspace(root, { typeScriptVersion });
-  return { root, ...roots, typeScriptVersion };
+  if (templateImport) {
+    const view = path.join(roots.alphaRoot, 'src/app.html');
+    const script = readFileSync(path.join(roots.betaRoot, 'src/main.ts'), 'utf8');
+    assert.ok(!script.includes('ReleaseCard'));
+    writeFileSync(path.join(roots.alphaRoot, 'src/main.ts'), script);
+    writeFileSync(view, '<import from="@release/card-kit"></import>\n' + readFileSync(view, 'utf8'));
+  }
+  return { root, ...roots, typeScriptVersion, templateImport };
 }
 
 export function installApps({ root, alphaRoot, betaRoot, libraryRoot, typeScriptVersion }, offline) {
@@ -51,9 +58,9 @@ export function installApps({ root, alphaRoot, betaRoot, libraryRoot, typeScript
 
 if (existsSync(process.argv[1]) && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const { values } = parseArgs({ options: {
-    typescript: { type: 'string', default: '5.9.3' }, offline: { type: 'boolean' },
+    typescript: { type: 'string', default: '5.9.3' }, offline: { type: 'boolean' }, 'template-import': { type: 'boolean' },
   } });
-  const app = stage(values.typescript);
+  const app = stage(values.typescript, values['template-import']);
   const receipt = path.join(path.dirname(app.root), path.basename(app.root) + '.json');
   write(receipt, { ...app, ...installApps(app, values.offline) });
   console.log(JSON.stringify({ ...app, receipt }));

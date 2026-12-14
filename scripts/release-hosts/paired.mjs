@@ -1,0 +1,294 @@
+// A protocol comparison, not a surrogate for the workbench/extension-host gates.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdtempSync, renameSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { archive, connectMcp, inspect, install, sha, write } from './install.mjs';
+import { connectEditor, inspectEditor, text, uri } from './lsp.mjs';
+import { cross, offset, plan, review, stale, target } from './review.mjs';
+import { installApps, stage } from './stage.mjs';
+
+const str = { type: 'string' };
+const { values } = parseArgs({ options: {
+  release: str, candidate: str, published: str, tarball: str, sha256: str,
+  typescript: { ...str, default: '5.9.3' }, offline: { type: 'boolean' }, native: { type: 'boolean' }, out: str,
+  'template-import': { type: 'boolean' },
+} });
+assert.ok(values.out && !existsSync(values.out), 'Provide a fresh output path');
+const shipped = {
+  archive: '4786c39f65ec0f152f511d87f8f40c5510cefb06d1498f8c88ff89d59c8da7c2',
+  tarball: '5c46e61dc5a84f2e361500d747bb85c03c2cd341c6ac4599640230359b329416',
+};
+const editors = { release: await inspectEditor(values.release), candidate: await inspectEditor(values.candidate) };
+assert.equal(editors.release.archive, shipped.archive);
+assert.notEqual(editors.candidate.archive, shipped.archive);
+assert.equal(editors.release.editor, editors.candidate.editor);
+const artifacts = {
+  release: archive(values.published, shipped.tarball), candidate: archive(values.tarball, values.sha256),
+};
+assert.notEqual(artifacts.candidate.sha256, shipped.tarball);
+const roots = stage(values.typescript, values['template-import']);
+const { root, alphaRoot, betaRoot, neighbor } = roots;
+const installed = installApps(roots, values.offline);
+const result = { node: process.version, roots, installed };
+const record = () => write(values.out, result);
+const view = app => path.join(app, 'src/app.html');
+const app = view(betaRoot), alpha = view(alphaRoot);
+const router = path.join(betaRoot, 'src/app.ts');
+const html = path.join(betaRoot, 'src/voyage-card.html');
+const ts = path.join(betaRoot, 'src/voyage-card.ts');
+const baseline = [alpha, app, router, html, ts].map(sha);
+const select = projectKey => ({ workspaceRoot: root, projectKey });
+const query = (mcp, queryKind, extra = {}) => mcp.answer('aurelia_app_query', {
+  ...select('review-beta'), queryKind, ...extra,
+});
+const relative = file => path.relative(root, file).split(path.sep).join('/');
+const position = (file, token) => {
+  const contents = text(file);
+  const start = contents.indexOf(token);
+  assert.notEqual(start, -1);
+  const prefix = contents.slice(0, start + 1).split('\n');
+  return { line: prefix.length - 1, character: prefix.at(-1).length };
+};
+const locate = (file, token) => ({ textDocument: { uri: uri(file) }, position: position(file, token) });
+const span = (contents, range) => [offset(contents, range.start), offset(contents, range.end)];
+
+async function ownership({ lsp, mcp }, side) {
+  const summary = await mcp.answer('aurelia_workspace_overview', { workspaceRoot: root, projectPage: { size: 10 } });
+  const projects = summary.value.appCandidates.map(row => [row.projectKey, row.rootDir]);
+  assert.deepEqual(projects.sort(), [['review-alpha', alphaRoot], ['review-beta', betaRoot]]);
+  const unsupported = await mcp.answer('aurelia_app_overview', { ...select('review-beta'), sourceFilePath: 'src/app.ts' });
+  assert.equal(unsupported.result, 'unsupported');
+  assert.deepEqual(unsupported.value.unsupportedFields, ['sourceFile']);
+  const plain = await lsp.ask('aurelia/sourceOwnership', { uri: uri(neighbor) });
+  assert.equal(plain.templateOwned, false);
+  assert.deepEqual((await lsp.diagnostics(neighbor)).items, []);
+  const request = locate(alpha, 'release-card');
+  const def = await lsp.ask('textDocument/definition', request);
+  const hover = await lsp.ask('textDocument/hover', request);
+  const vendor = 'vendor/card-kit/src/index.js';
+  const lookup = async projectKey => {
+    const report = await query(mcp, 'resource-definitions', { projectKey, page: { size: 100 } });
+    assert.equal(report.result, 'answered');
+    assert.equal(report.page.exhausted, true);
+    return report.value.rows.filter(row => row.name === 'release-card').map(row => row.source.path);
+  };
+  const card = result[side].linkedCard = {
+    definition: (def ?? []).map(row => relative(fileURLToPath(row.targetUri))),
+    hover: hover?.contents.value ?? null,
+    alpha: await lookup('review-alpha'), beta: await lookup('review-beta'),
+  };
+  assert.deepEqual(card.beta, []);
+  // The shipped server missed the HTML-only package import. Record its
+  // behavior; absence is never the expected result for a new build.
+  if (side === 'candidate' || !roots.templateImport) {
+    assert.deepEqual(card.definition, [vendor]);
+    assert.match(card.hover, /ReleaseCard/);
+    assert.deepEqual(card.alpha, [vendor]);
+  }
+  return { projects, unowned: relative(neighbor), unsupported: unsupported.value.unsupportedFields };
+}
+
+async function rename({ lsp, mcp }, candidate) {
+  const reference = locate(html, 'labelText');
+  const [definition] = await lsp.ask('textDocument/definition', reference);
+  assert.equal(fileURLToPath(definition.targetUri), ts);
+  const declaration = span(text(ts), definition.targetSelectionRange);
+  assert.equal(text(ts).slice(...declaration), 'labelText');
+  const hover = await lsp.ask('textDocument/hover', reference);
+  assert.match(hover.contents.value, /labelText: string/);
+  const edits = [];
+  for (const newName of ['destinationText', 'item']) {
+    const cursor = position(ts, 'labelText');
+    const editor = await lsp.ask('aurelia/renameFromTs', { ...lsp.params(ts), position: cursor, newName });
+    const { value: agent } = await query(mcp, 'template-rename-from-typescript', {
+      cursor: { filePath: 'src/voyage-card.ts', ...cursor }, newName,
+    });
+    if (newName === 'item') {
+      assert.deepEqual([editor.status, agent.status, editor.reason, agent.reason],
+        ['refused', 'not-available', 'name-conflict', 'name-conflict']);
+      assert.ok(!editor.workspaceEdit);
+      assert.deepEqual(agent.edits, []);
+      continue;
+    }
+    assert.equal(editor.status, 'success');
+    assert.equal(agent.status, 'available');
+    for (const change of editor.workspaceEdit.documentChanges) {
+      const file = fileURLToPath(change.textDocument.uri);
+      assert.equal(change.textDocument.version, lsp.params(file).documentVersion);
+      for (const edit of change.edits) edits.push([relative(file), ...span(text(file), edit.range), edit.newText]);
+    }
+    const expected = [html, ts].flatMap(file => Array.from(text(file).matchAll(/labelText/g),
+      match => [relative(file), match.index, match.index + 9, newName]));
+    assert.equal(expected.length, 3);
+    assert.deepEqual(edits.sort(), expected.sort());
+    assert.deepEqual(agent.edits.map(edit => [edit.source.path, edit.source.start, edit.source.end, edit.newText]).sort(), edits);
+    if (candidate) assert.deepEqual(agent.preservedAliases.rows.map(row => row.name), ['display-label']);
+  }
+  return { declaration, edits, conflict: 'item', preserved: 'display-label' };
+}
+
+async function diagnosticCycle({ lsp, mcp }) {
+  const disk = text(html);
+  const dirty = '<!-- 🌊 -->\r\n' + disk.replace(/\r?\n/g, '\r\n').replace('labelText', 'labelTypo');
+  const pos = dirty.indexOf('labelTypo');
+  const typo = [['missing-expression-member', pos, pos + 9]];
+  const phases = {};
+  const compare = async (label, current, expectedEditor, expectedAgent) => {
+    const local = await lsp.diagnostics(html);
+    const editor = local.items.map(row => [row.code, ...span(current, row.range)]);
+    const report = await query(mcp, 'app-diagnostics', { sourceFilePath: 'src/voyage-card.html', page: { size: 50 } });
+    assert.equal(report.result, 'answered');
+    assert.equal(report.value.typeScript.versionRelation, 'same-version-different-package');
+    assert.equal(report.value.typeScript.workspace.version, values.typescript);
+    const agent = report.value.rows.map(row => {
+      assert.equal(row.source.path, relative(html));
+      return [row.diagnosticKind, row.source.start, row.source.end];
+    });
+    assert.deepEqual(editor, expectedEditor);
+    assert.deepEqual(agent, expectedAgent);
+    phases[label] = { editor, agent };
+  };
+  try {
+    await compare('initial', disk, [], []);
+    await lsp.change(html, dirty);
+    await compare('dirty', dirty, typo, []);
+    writeFileSync(html, dirty);
+    await lsp.save(html);
+    await compare('saved', dirty, typo, typo);
+    const sibling = await query(mcp, 'app-diagnostics', {
+      projectKey: 'review-alpha', sourceFilePath: 'src/voyage-card.html', page: { size: 50 },
+    });
+    assert.deepEqual(sibling.value.rows, []);
+    assert.deepEqual((await lsp.diagnostics(alpha)).items, []);
+  } finally { writeFileSync(html, disk); }
+  await lsp.change(html, disk);
+  await lsp.save(html);
+  await compare('restored', disk, [], []);
+  return phases;
+}
+
+async function framework({ lsp, mcp, projectKey, app }, expected) {
+  const params = { ...lsp.params(view(app)), compareTo: target };
+  const editor = await lsp.ask('aurelia/frameworkReport', params);
+  const answer = await mcp.answer('aurelia_project_configurations', {
+    ...select(projectKey), view: 'framework', compareTo: target, page: { size: 100 },
+  });
+  assert.equal(editor.active.profile, 'installed');
+  assert.equal(answer.value.active.profile, 'installed');
+  assert.deepEqual(editor.active.packages, answer.value.active.packages);
+  const selected = editor.active.packages.find(row =>
+    row.name === '@aurelia/router' && row.importer === path.join(app, 'src/app.ts'));
+  // Node's own cached package.json survives a removed package directory.
+  // Ask a fresh process for independent resolution on each side of the swap.
+  const resolved = execFileSync(process.execPath, ['-e',
+    "console.log(require('node:module').createRequire(process.argv[1]).resolve('@aurelia/router'))",
+    selected.importer], { encoding: 'utf8', windowsHide: true }).trim();
+  assert.equal(selected.version, expected);
+  assert.equal(selected.manifest, path.resolve(path.dirname(resolved), '../../package.json'));
+  return selected;
+}
+
+async function migrate({ lsp, mcp }, report) {
+  const beta = { lsp, mcp, root, app: betaRoot, projectKey: 'review-beta' };
+  const sibling = { lsp, mcp, root, app: alphaRoot, projectKey: 'review-alpha' };
+  report.graph = {
+    alpha: await framework(sibling, '2.0.0-rc.1'),
+    beta: await framework(beta, '2.0.0-rc.2'),
+  };
+  const other = report.alpha = await review(sibling, 1);
+  const first = report.beta = await review(beta, 4);
+  record();
+  report.crossed = await cross(beta, first);
+  const preview = report.proposal = await plan(beta, first);
+  const saved = text(router);
+  try {
+    writeFileSync(router, saved.replace("id: 'reports', path: 'archive'", "id: 'records', path: 'archive'"));
+    report.routeChange = await stale(beta, first, preview);
+    const fresh = await review(beta, 1);
+    assert.notEqual(fresh.selection.revision, first.selection.revision);
+    assert.deepEqual((await review(sibling, 1)).rows, other.rows);
+  } finally { writeFileSync(router, saved); }
+  const restored = await review(beta, 4);
+  assert.deepEqual(restored.rows, first.rows);
+  const second = await plan(beta, restored);
+  // Only beta's real nested router is withheld. Its nearest replacement
+  // is the workspace-hoisted alpha router; no fake manifest edits.
+  const nested = path.join(betaRoot, 'node_modules/@aurelia/router');
+  assert.equal(path.dirname(report.graph.beta.manifest), nested);
+  const held = path.join(root, 'held-router');
+  assert.ok(!existsSync(held));
+  record();
+  renameSync(nested, held);
+  try {
+    report.splitChange = await stale(beta, restored, second);
+    report.split = await framework(beta, '2.0.0-rc.1');
+    assert.equal(report.split.manifest, report.graph.alpha.manifest);
+    assert.deepEqual((await review(sibling, 1)).rows, other.rows);
+  } finally { renameSync(held, nested); }
+  assert.deepEqual(await framework(beta, '2.0.0-rc.2'), report.graph.beta);
+  assert.deepEqual((await review(beta, 4)).rows, first.rows);
+  assert.deepEqual((await lsp.diagnostics(app)).items, []);
+  const cache = await lsp.ask('aurelia/supportSnapshot', { identitySalt: randomBytes(32).toString('base64url') });
+  const versions = report.checkers = cache.analysisCache.cachedApps.map(row => row.typeScript);
+  assert.ok(versions.length > 0);
+  for (const item of versions) {
+    assert.equal(item.analyzerVersion, editors.candidate.analyzer);
+    assert.equal(item.workspaceVersion, values.typescript);
+    assert.equal(item.versionRelation, values.typescript === item.analyzerVersion
+      ? 'same-version-different-package' : 'different-version');
+  }
+}
+
+async function paired(side) {
+  const editor = editors[side], artifact = artifacts[side];
+  const dir = mkdtempSync(path.join(tmpdir(), 'paired MCP-'));
+  write(path.join(dir, 'package.json'), { private: true, type: 'module', dependencies: {
+    '@aurelia-ls/mcp': artifact.specifier, typescript: values.typescript,
+  } });
+  install(dir, values.offline);
+  const tool = inspect(dir, artifact);
+  assert.equal(tool.analyzer, values.typescript);
+  const report = result[side] = { editor, artifact, tool };
+  record();
+  const lsp = await connectEditor(editor, root);
+  try {
+    for (const file of [app, html, ts, alpha, neighbor]) await lsp.open(file);
+    const mcp = await connectMcp(tool, root);
+    try {
+      const ctx = { lsp, mcp };
+      report.ownership = await ownership(ctx, side);
+      report.rename = await rename(ctx, side === 'candidate');
+      record();
+      report.cycle = await diagnosticCycle(ctx);
+      record();
+      if (side === 'candidate') await migrate(ctx, report);
+    } finally { await mcp.close(); }
+    await assert.rejects(mcp.client.listTools(), /not connected/i);
+    // Disconnect one host without restarting its peer.
+    const replacement = await connectMcp(tool, root);
+    try {
+      assert.notEqual(replacement.pid, mcp.pid);
+      assert.deepEqual(await rename({ lsp, mcp: replacement }, side === 'candidate'), report.rename);
+      if (side === 'candidate') {
+        const fresh = await review({ lsp, mcp: replacement, app: betaRoot, projectKey: 'review-beta', root }, 4);
+        assert.deepEqual(fresh.rows, report.beta.rows);
+      }
+      report.reconnected = true;
+    } finally { await replacement.close(); }
+  } finally { await lsp.close(); }
+  assert.deepEqual([alpha, app, router, html, ts].map(sha), baseline);
+  console.log(side + ' paired protocol checks passed');
+}
+
+try {
+  if (values.native) result.native = await (await import('./board.mjs')).witness(roots);
+  await paired('release');
+  await paired('candidate');
+  for (const key of ['ownership', 'rename', 'cycle']) assert.deepEqual(result.release[key], result.candidate[key]);
+  result.verified = true;
+} finally { record(); }
