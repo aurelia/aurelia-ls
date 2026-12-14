@@ -35,8 +35,10 @@ interface PhysicalSource {
   readonly key: string;
   readonly leaf: string;
   readonly fileName: string;
-  readonly workspacePath: string;
+  /** null pins a locator for direct reads only; it may never project into another root. */
+  readonly workspacePath: string | null;
   readonly resolvedPath: string;
+  readonly linked: boolean;
   /** Other spellings actually read while this editor owns the physical input. */
   readonly readers: Set<string>;
 }
@@ -111,7 +113,7 @@ export class OpenDocumentSourceTextOverlay implements
 
   readFile(fileName: string): string | undefined {
     const direct = this.openDocumentForFileName(fileName);
-    if (direct) return direct.getText();
+    if (direct) return this.retargeted(direct) ? undefined : direct.getText();
     const alternatives = this.linkedPresentations(fileName);
     // Two independently opened aliases need not even have the same text. Never
     // pick one by synchronization order for a third, otherwise closed location.
@@ -119,8 +121,10 @@ export class OpenDocumentSourceTextOverlay implements
     return alternatives.values().next().value!.document.getText();
   }
 
-  /** Undefined for a disk input, null for ambiguity, otherwise the single synchronized presentation. */
+  /** Undefined for a direct input, null for ambiguity or retargeting, otherwise the single live alias. */
   linkedPresentationUri(fileName: string): string | null | undefined {
+    const direct = this.documentsByCanonicalKey.get(this.documentUris.key(fileName))?.current;
+    if (direct) return this.retargeted(direct.document) ? null : undefined;
     const candidates = this.linkedPresentations(fileName);
     if (!candidates) return undefined;
     return candidates.size === 1 ? candidates.values().next().value!.document.uri : null;
@@ -129,7 +133,7 @@ export class OpenDocumentSourceTextOverlay implements
   /** Invalidate the editor path, its pinned target and known dependent spellings together. */
   synchronizedInputs(document: TextDocument, fileName: string): SynchronizedSourceInputs {
     const pin = this.pins.get(document);
-    if (!pin) return { paths: [fileName], competingAlias: false };
+    if (pin?.workspacePath == null) return { paths: [fileName], competingAlias: false };
     const key = this.documentUris.key(fileName);
     const paths = new Map([[key, fileName]]);
     for (const candidate of [pin.workspacePath, pin.resolvedPath, ...pin.readers]) {
@@ -152,12 +156,13 @@ export class OpenDocumentSourceTextOverlay implements
     let candidates = this.physicalDocuments.get(this.documentUris.key(fileName));
     if (!candidates) {
       const physical = workspacePhysicalSource(this.documentUris, fileName);
-      if (physical == null) return undefined;
+      if (physical?.workspacePath == null) return undefined;
       candidates = this.physicalDocuments.get(physical.key);
     }
     if (candidates?.size === 1) {
       const pin = candidates.values().next().value!.physical!;
-      if (workspacePhysicalSource(this.documentUris, pin.fileName)?.key !== pin.key) return undefined;
+      const current = workspacePhysicalSource(this.documentUris, pin.fileName);
+      if (current?.workspacePath == null || current.key !== pin.key) return undefined;
     }
     if (candidates) {
       for (const candidate of candidates) candidate.physical!.readers.add(fileName);
@@ -166,7 +171,8 @@ export class OpenDocumentSourceTextOverlay implements
   }
 
   fileExists(fileName: string): boolean | undefined {
-    return this.openDocumentForFileName(fileName) == null ? undefined : true;
+    const direct = this.openDocumentForFileName(fileName);
+    return direct && !this.retargeted(direct) ? true : undefined;
   }
 
   authorityForRead(descriptor: SemanticRuntimeProjectInputReadDescriptor) {
@@ -176,11 +182,17 @@ export class OpenDocumentSourceTextOverlay implements
     ) {
       return null;
     }
-    // An event for a logical link does not revoke a push witness on its physical
-    // path (or vice versa). Linked reads must keep the runtime's pull validation.
-    return this.openDocumentForFileName(descriptor.fileName) == null || !isAnalyzedSourceDocumentUri(descriptor.fileName)
+    // preserveSymlinks or a paths mapping can make the locator itself the checker's
+    // identity. A junction can move without a document event even for a direct hit.
+    const direct = this.openDocumentForFileName(descriptor.fileName);
+    return direct == null || this.pins.get(direct)?.linked || !isAnalyzedSourceDocumentUri(descriptor.fileName)
       ? null
       : { mode: SemanticRuntimeProjectInputCurrentnessMode.PushObserved } as const;
+  }
+
+  private retargeted(document: TextDocument): boolean {
+    const pin = this.pins.get(document);
+    return pin?.linked === true && workspacePhysicalSource(this.documentUris, pin.fileName)?.key !== pin.key;
   }
 
   private openDocumentForFileName(fileName: string): TextDocument | null {
@@ -202,14 +214,13 @@ export class OpenDocumentSourceTextOverlay implements
       sequence: ++this.sequence,
     };
     this.documentsByUri.set(document.uri, indexed);
-    if (physical != null) {
-      this.pins.set(document, physical);
+    if (physical) this.pins.set(document, physical);
+    else this.pins.delete(document);
+    if (physical?.workspacePath != null) {
       let linked = this.physicalDocuments.get(physical.key);
       if (linked == null) this.physicalDocuments.set(physical.key, linked = new Set());
       linked.add(indexed);
       this.openLeafCounts.set(physical.leaf, (this.openLeafCounts.get(physical.leaf) ?? 0) + 1);
-    } else {
-      this.pins.delete(document);
     }
 
     const bucket = this.documentsByCanonicalKey.get(canonicalKey);
@@ -229,7 +240,7 @@ export class OpenDocumentSourceTextOverlay implements
     if (indexed == null) return;
     this.documentsByUri.delete(uri);
     const physical = indexed.physical;
-    if (physical != null) {
+    if (physical?.workspacePath != null) {
       const linked = this.physicalDocuments.get(physical.key)!;
       linked.delete(indexed);
       if (linked.size === 0) this.physicalDocuments.delete(physical.key);
@@ -260,11 +271,13 @@ function workspacePhysicalSource(
   try {
     const real = realpathSync.native(fileName);
     const physicalRoot = realpathSync.native(root);
-    if (!isHostPathAtOrUnder(real, physicalRoot)) return null;
-    const workspacePath = path.join(root, path.relative(physicalRoot, real));
-    if (!uris.ownsDocument(workspacePath)) return null;
-    return { fileName, key: uris.key(real), leaf: path.basename(real).toLowerCase(), workspacePath,
-      resolvedPath: real, readers: new Set() };
+    const rebased = isHostPathAtOrUnder(real, physicalRoot)
+      ? path.join(root, path.relative(physicalRoot, real)) : null;
+    const workspacePath = rebased != null && uris.ownsDocument(rebased) ? rebased : null;
+    return {
+      fileName, key: uris.key(real), leaf: path.basename(real).toLowerCase(), workspacePath,
+      resolvedPath: real, linked: !uris.sameDocument(fileName, real), readers: new Set(),
+    };
   } catch {
     return null;
   }

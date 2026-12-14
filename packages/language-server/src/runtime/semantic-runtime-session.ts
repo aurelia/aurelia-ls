@@ -1808,7 +1808,8 @@ class SemanticRuntimeLspOperationDocumentsScope implements SemanticRuntimeLspOpe
     const metadata = this.readOpenDocumentMetadata(canonical);
     // A linked dirty dependency is authoritative for analysis, but its text cannot establish
     // cursor coordinates or a versionless workspace edit against the other path on disk.
-    if (metadata == null && this.linkedPresentationUri?.(filePath) !== undefined) {
+    // Nor can a dirty locator lend its version to new disk bytes after retargeting.
+    if (this.linkedPresentationUri?.(filePath) !== undefined) {
       this.workspaceSnapshots.set(canonical, null);
       return null;
     }

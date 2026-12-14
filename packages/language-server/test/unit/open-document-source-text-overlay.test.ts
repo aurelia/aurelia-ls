@@ -172,10 +172,17 @@ describe("OpenDocumentSourceTextOverlay", () => {
     expect(host.readFile(file("other-alias"))).toBe("conflict");
     store.remove(uri("other-alias"));
     expect(host.readFile(file("first"))).toBe("edited");
+    const locatorRead = authority.captureExactFileContentRead(file("alias"));
+    expect(locatorRead.currentnessAuthority.mode).toBe(SemanticRuntimeProjectInputCurrentnessMode.PullValidated);
     fs.unlinkSync(path.join(root, "alias"));
     link("alias", "second");
+    expect(locatorRead.validateObservedValue().isCurrent).toBe(false);
     const stale = TextDocument.create(uri("alias"), "typescript", 3, "old buffer");
     store.add(stale);
+    expect(overlay.openDocument(uri("alias"))).toBe(stale);
+    expect(overlay.linkedPresentationUri(file("alias"))).toBeNull();
+    expect(overlay.fileExists(file("alias"))).toBeUndefined();
+    expect(host.readFile(file("alias"))).toBe("second");
     expect(host.readFile(file("first"))).toBe("first");
     expect(host.readFile(file("second"))).toBe("second");
     store.remove(uri("alias"));
@@ -209,10 +216,18 @@ describe("OpenDocumentSourceTextOverlay", () => {
       const file = path.join(other, "state.ts");
       fs.writeFileSync(file, "disk");
       fs.symlinkSync(other, link, process.platform === "win32" ? "junction" : "dir");
-      const uri = uris.uriForHostPath(path.join(link, "state.ts"));
-      store.add(TextDocument.create(uri, "typescript", 1, "unsaved"));
+      const locator = path.join(link, "state.ts");
+      const uri = uris.uriForHostPath(locator);
+      const live = TextDocument.create(uri, "typescript", 1, "unsaved");
+      store.add(live);
       expect(overlay.readFile(file)).toBeUndefined();
       expect(overlay.linkedPresentationUri(file)).toBeUndefined();
+      expect(overlay.synchronizedInputs(live, locator).paths).toEqual([locator]);
+      expect(overlay.readFile(locator)).toBe("unsaved");
+      fs.unlinkSync(link);
+      fs.symlinkSync(other === excluded ? sibling : excluded, link, process.platform === "win32" ? "junction" : "dir");
+      expect(overlay.readFile(locator)).toBeUndefined();
+      expect(overlay.openDocument(uri)).toBe(live);
     }
   });
 

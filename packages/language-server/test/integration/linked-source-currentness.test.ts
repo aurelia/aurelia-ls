@@ -11,13 +11,15 @@ const missing = "export interface AppState { present: string; }\n";
 const repaired = "export interface AppState { present: string; required: string; }\n";
 const packageName = "@shared/state";
 
-function application(name: string) {
+function application(name: string, resolution: string) {
   return Object.entries({
     "package.json": JSON.stringify({ name, private: true, type: "module", dependencies: {
       aurelia: "2.0.0-rc.2", [packageName]: "1.0.0",
     } }),
     "tsconfig.json": JSON.stringify({ compilerOptions: {
       target: "ES2022", module: "ESNext", moduleResolution: "Bundler", types: [], strict: true, skipLibCheck: true,
+      preserveSymlinks: resolution === "preserved locator",
+      paths: resolution === "paths mapping" ? { [packageName]: ["./node_modules/@shared/state/index.d.ts"] } : undefined,
     }, include: ["src"] }),
     "src/main.ts": "import Aurelia from 'aurelia'; import { App } from './app'; Aurelia.app(App).start();",
     "src/app.ts": [
@@ -32,8 +34,14 @@ function application(name: string) {
   }).map(([file, value]) => [path.join(name, file), value]);
 }
 
-test("open package locators feed their importing app without transferring a dirty buffer to another link target", async () => {
-  const root = createFixture(Object.fromEntries([...application("north"), ...application("south")]));
+test.each(["real path", "preserved locator", "paths mapping"])(
+  "feeds only the current importing apps without transferring a dirty buffer after retargeting: %s",
+  checkLinkedInput,
+  120_000,
+);
+
+async function checkLinkedInput(resolution: string) {
+  const root = createFixture(Object.fromEntries([...application("north", resolution), ...application("south", resolution)]));
   const link = (app: string, dependency: string) => {
     const locator = path.join(root, app, "node_modules", packageName);
     mkdirSync(path.dirname(locator), { recursive: true });
@@ -102,4 +110,4 @@ test("open package locators feed their importing app without transferring a dirt
     await waitForExit(child);
     rmSync(root, { recursive: true, force: true });
   }
-}, 120_000);
+}

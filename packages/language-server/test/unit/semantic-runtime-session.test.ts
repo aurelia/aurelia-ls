@@ -2768,6 +2768,18 @@ describe("SemanticRuntimeLspSession diagnostic receipt cache", () => {
         expect(documents.lookupReadableDocument(physical, "definition")?.version).toBe(3);
         expect(documents.lookupDocumentSnapshot(physical)).toBeNull();
       });
+      const replacement = path.join(workspaceRoot, "replacement");
+      fs.mkdirSync(path.join(replacement, "src"), { recursive: true });
+      fs.writeFileSync(path.join(replacement, "src", "feature.ts"), "export const second = true;");
+      fs.unlinkSync(link);
+      fs.symlinkSync(replacement, link, process.platform === "win32" ? "junction" : "dir");
+      await session.runRequest(null, ({ documents }) => {
+        // The editor is still displaying its old text. Its version cannot authorize
+        // navigation or an edit into the replacement package's saved bytes.
+        expect(documents.openDocument(logical)).toBeNull();
+        expect(documents.lookupReadableDocument(logical, "definition")).toBeNull();
+        expect(documents.lookupDocumentSnapshot(logical)).toBeNull();
+      });
       documents.remove(logical);
       session.recordSourceTextChanged([path.join(link, "src", "feature.ts")]);
       await session.runRequest(null, ({ documents }) => {
