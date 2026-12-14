@@ -202,6 +202,8 @@ export function projectNavigationCall(
   }
   return {
     ...site, ...context, ownership: 'router', value,
-    reason: context.reason ?? (value.kind === 'unknown' ? value.reason : null),
+    reason: owner.receiverOverride
+      ? 'An inherited command can use an overridden service. Verify the receiver and context on this owner.'
+      : context.reason ?? (value.kind === 'unknown' ? value.reason : null),
   };
 }

@@ -4,7 +4,7 @@ import type { ProductHandle } from '../kernel/handles.js';
 import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
 import { AttributeClassificationKind } from '../template/attribute-syntax.js';
 import { bindingExpressionAstForProduct } from '../template/expression-parse-product.js';
-import { htmlElementAttributeOwnersByAttributeProduct, type HtmlElementAttributeOwner } from '../template/html-ir.js';
+import { HtmlNamespaceKind, htmlElementAttributeOwnersByAttributeProduct, type HtmlElementAttributeOwner } from '../template/html-ir.js';
 import {
   HydrateAttributeInstruction, MultiAttrInstruction, PropertyBindingInstruction, SetPropertyInstruction,
 } from '../template/instruction-ir.js';
@@ -107,6 +107,7 @@ export function* templateMigrationInputs(
     const ownerSource = index.source(target.declarationSourceAddressHandle);
     const owners = htmlElementAttributeOwnersByAttributeProduct(c.html.nodes, c.html.attributes);
     const reachable = resourceLocalCompilerReachableHtmlAttributeProductHandles(resource);
+    const targets = new Map(c.attributeSyntax.syntaxes.map(syntax => [syntax.attribute.productHandle, syntax.target]));
     const classifications = new Map(c.attributeClassification.classifications.map(row => [row.syntaxProductHandle, row]));
     const selected = new Map<ProductHandle, HydrateAttributeInstruction>();
     for (const instruction of resourceLocalTemplateInstructions(resource)) {
@@ -129,7 +130,7 @@ export function* templateMigrationInputs(
       const text = texts.read(source.filePath)?.text.slice(source.start, source.end);
       if (text == null) continue;
       const operation = kind ?? syntax.target;
-      const base = { source, owner, ownerSource, options, operation, kind: 'template' as const, text };
+      const base = { source, owner, ownerSource, ownerIdentity: target.identityHandle, options, operation, kind: 'template' as const, text };
       const classification = classifications.get(syntax.productHandle);
       const open = !reachable.has(handle) || classification?.classificationKind === AttributeClassificationKind.Captured
         || classification?.classificationKind === AttributeClassificationKind.Open;
@@ -180,8 +181,11 @@ export function* templateMigrationInputs(
         grouped.set(placement, group);
       }
       const behavior = hostBehavior(host, kind, options?.useHref ?? null);
-      const editProblem = host.attributes.some(other => other.productHandle !== handle
-        && /^(?:\.\.\.|(?:as-element|href|load|onclick|click|external|data-external|target|download)(?:\.|$))/iu.test(other.rawName))
+      const competing = /^(?:\.\.\.|(?:as-element|href|load|onclick|click|external|data-external|target|download)(?:\.|$))/iu;
+      const editProblem = host.namespace !== HtmlNamespaceKind.Html || host.element.recoveries.length > 0
+        ? 'The link is not an ordinary, unrecovered HTML anchor.'
+        : host.attributes.some(other => other.productHandle !== handle
+          && (competing.test(other.rawName) || competing.test(targets.get(other.productHandle) ?? '')))
         ? 'Another attribute may intercept the click or write the same address.'
         : attribute.recoveries.length || attribute.rawValue !== attribute.value || instruction.bindingInstructionProductHandles.length !== 1
           ? 'The compiler did not select a single unrecovered binding with exact source text.' : undefined;

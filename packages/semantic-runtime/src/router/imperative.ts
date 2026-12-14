@@ -36,7 +36,9 @@ export function routerProviderProblem(
   const resolvers = container.readResolverSlots(key);
   if (resolvers.length !== 1 || !(resolvers[0] instanceof ContainerResolverSlot)
     || resolvers[0].strategy !== ResolverStrategy.singleton) {
-    return 'The registered router does not have a unique default IRouter provider. Check custom DI registrations.';
+    return options.installedRouterVersion == null
+      ? 'Cannot resolve the installed @aurelia/router provider. Check the package entry and dependencies at the registration.'
+      : 'The registered router does not have a unique default IRouter provider. Check custom DI registrations.';
   }
   // An app-root context registered ahead of RouteContext.setRoot prevents startup.
   const bindings = app.appWorld.configuration.evaluationBindings;

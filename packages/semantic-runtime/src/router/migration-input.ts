@@ -1,6 +1,7 @@
 import type { SemanticRouterMigrationKind, SemanticRouterMigrationSource } from '../api/router-migration.js';
 import type { ImperativeNavigationInput, ImperativeNavigationValue } from './imperative-types.js';
 import type { RouterLinkSlot, RouterOptionsModel } from './model.js';
+import type { IdentityHandle } from '../kernel/handles.js';
 import type { Placement } from './migration-context.js';
 
 /** The same decoded value can occupy different authoring slots and routing contexts. */
@@ -10,6 +11,7 @@ export interface MigrationInput {
   readonly text: string;
   readonly source: SemanticRouterMigrationSource;
   readonly owner: string | null;
+  readonly ownerIdentity?: IdentityHandle | null;
   readonly ownerSource: SemanticRouterMigrationSource | null;
   readonly placement: Placement | null;
   readonly options: RouterOptionsModel | null;

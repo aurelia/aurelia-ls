@@ -67,6 +67,25 @@ forecast. See the [migration guide](../../../../docs/router-migration.md) and
   page-relative behavior from an unmerged successor. Review alternatives only after checking
   every placement of that source, before filtering and paging. No edit is applied.
 
+### Single-site edit review
+
+A review alternative compares one spelling under the proposal. It is not a request to
+apply that spelling. `runtime.routerMigrationEdit({projectKey, target, revision, siteId})`
+accepts the **inventory** revision and site id, not a row number, source path or replacement.
+The [planner](migration-edit.ts) restricts eligibility to installed and active RC.2 →
+`redesign-2595-a46dfd2565`. It rechecks the unfiltered placement group, then analyzes the
+exact replacement in a private application with a [one-source overlay](../api/router-migration-edit.ts)
+on the same captured inputs. The checker compares project errors for script edits: an
+inferred return type can break a caller in a different file.
+
+A proposal includes one exact source span, old and new spelling, all placements and six
+outcomes per placement (original and edited, each under active, corrected and corrected
+with legacy URL reads). Keep both the original rendered href and written URL: they can
+enter different routes. A refusal can still explain another mount that vetoed a change.
+The proof is not a target installation, a live activation or a server redirect. The runtime
+does not write. The host must authenticate the project, URI, bytes and versions, preview
+the precise diff, and revalidate the proposal and its dependencies before a user-confirmed edit.
+
 ## Responsibilities
 
 - Provide `auLink`-grounded model anchors for the public router runtime shapes.

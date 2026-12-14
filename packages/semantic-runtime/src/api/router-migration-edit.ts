@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
+import { SemanticProjectConfigurationApplicationState } from '../boot/project-configuration.js';
 import type { ProjectBootFrame } from '../boot/frames.js';
-import { LATEST_ROUTER_MIGRATION_TARGET } from '../framework/versions.js';
 import { SemanticRuntimeProjectInputAuthority } from '../kernel/project-input.js';
-import type { MigrationEditDecision, MigrationEditProof } from '../router/migration-edit.js';
+import { ROUTER_EDIT_TARGET, type MigrationEditDecision, type MigrationEditProof, type MigrationEditRefusal } from '../router/migration-edit.js';
 import { sameTypeSystemSourcePath } from '../type-system/source-file-path.js';
 import type { SemanticRuntimeAnswer } from './contracts.js';
 import type {
@@ -11,13 +11,13 @@ import type {
 
 export function migrationEditResult(
   review: SemanticRuntimeAnswer<SemanticRouterMigrationResult>, siteId: string, revision: string,
-  reason: string, proof?: MigrationEditProof, decision?: MigrationEditDecision,
+  reason: string, proof?: MigrationEditProof | MigrationEditRefusal, decision?: MigrationEditDecision,
 ): SemanticRouterMigrationEditResult {
   const { projectKey, projectRoot, activeProfile, totals, target, targetRevision, revision: current } = review.value;
   const stale = current !== revision || review.value.selectionProblem != null;
   const basis = { projectKey, projectRoot, activeProfile, totals, target, targetRevision, revision: current,
     inventoryBasisRevision: review.analysisBasis!.revision, siteId };
-  if (!stale && decision && proof) {
+  if (!stale && decision && proof && 'edit' in proof) {
     const evidence = { ...basis, ...decision, edit: proof.edit };
     const encoded = JSON.stringify(evidence);
     if (Buffer.byteLength(encoded) <= 128 * 1024) {
@@ -50,7 +50,11 @@ export function migrationEditProblem(
 ): string | null {
   const { rows, target, selected, selectionProblem } = review.value;
   if (selectionProblem != null || revision !== review.value.revision) return 'This site or revision is stale. Refresh the router review.';
-  if (target !== LATEST_ROUTER_MIGRATION_TARGET) return 'Edit review is only supported for the corrected #2595 revision a46dfd2565.';
+  if (target !== ROUTER_EDIT_TARGET) return 'Edit review is only supported for the corrected #2595 revision a46dfd2565.';
+  const config = project.projectConfiguration;
+  if (config.exists && config.applicationState !== SemanticProjectConfigurationApplicationState.Applied) {
+    return 'The selected aurelia.project.json was not fully applied. Resolve its configuration diagnostics and review again.';
+  }
   if (project.sourceDiscovery?.truncated) return 'Source discovery stopped early. Review the complete project before changing a shared source.';
   if (!rows.length || rows.length !== selected.rows || selected.sites !== 1 || rows.some(row => row.omissions.length)) {
     return 'A single exact source with complete evidence for every placement is required.';

@@ -125,15 +125,35 @@ export function createImperativeOwnerReader(
     if (owner.ownerIdentity == null || component.heritageClauses == null) continue;
     const types = app.typeSystem.forSourceFile(component.getSourceFile().fileName);
     const overridden = new Set<string>();
+    const instanceFields = new Set<string>();
     for (const base of types.readClassPrototypeChain(component)) {
       if (base !== component) {
         const list = inherited.get(base) ?? [];
-        list.push({ owner, overridden: new Set(overridden) });
+        const receiverOverride = base.members.some(member => {
+          if (hasStaticModifier(member)) return false;
+          if (ts.isConstructorDeclaration(member)) return member.parameters.some(parameter =>
+            ts.isParameterPropertyDeclaration(parameter, member) && ts.isIdentifier(parameter.name)
+            && instanceFields.has(parameter.name.text));
+          if (!member.name || ts.isMethodDeclaration(member)) return false;
+          const name = readPropertyName(member.name);
+          return name != null && instanceFields.has(name);
+        });
+        list.push({ owner: receiverOverride ? { ...owner, receiverOverride } : owner, overridden: new Set(overridden) });
         inherited.set(base, list);
       }
       for (const member of base.members) {
         const name = member.name != null && !hasStaticModifier(member) ? readPropertyName(member.name) : null;
-        if (name != null) overridden.add(name);
+        if (name != null) {
+          overridden.add(name);
+          instanceFields.add(name);
+        }
+        if (ts.isConstructorDeclaration(member)) {
+          for (const parameter of member.parameters) {
+            if (ts.isParameterPropertyDeclaration(parameter, member) && ts.isIdentifier(parameter.name)) {
+              instanceFields.add(parameter.name.text);
+            }
+          }
+        }
       }
       retainParentReferences(base, overridden);
     }

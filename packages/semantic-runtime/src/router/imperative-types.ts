@@ -11,6 +11,8 @@ export interface ImperativeNavigationSource {
 export interface ImperativeOwner {
   readonly ownerIdentity: IdentityHandle | null;
   readonly ownerName: string | null;
+  /** A subclass can replace an instance service used by an inherited command. */
+  readonly receiverOverride?: boolean;
   readonly ownerSource: ImperativeNavigationSource | null;
 }
 

@@ -84,6 +84,11 @@ import { Actions } from './calls';
     const result = plan(site, source);
     expect(result, result.reason).toMatchObject({ status: 'proposed', edit: { newText: expected } });
     const row = result.placements[0]!;
+    if (site.startsWith('canLoad')) {
+      const current = row.before?.destination?.declaration;
+      expect(current?.start).toBeGreaterThan(result.edit!.source.end);
+      expect(row.editedAfter?.destination?.declaration).toEqual(current);
+    }
     expect(row.editedAfter?.address).toBe(row.before?.address);
     expect(row.editedAfter?.destination?.parameters).toEqual(row.before?.destination?.parameters);
   }
@@ -123,4 +128,95 @@ class South extends Shared { go() { return super.go(); } }
   const refusal = plan("this.local.load('reports')");
   expect(refusal).toMatchObject({ status: 'refused', edit: null });
   expect(refusal.placements).toHaveLength(2);
+}, 90_000);
+
+test('a change in the inferred return type can break an unedited caller', async () => {
+  const app = routerReviewApp('installed');
+  dispose.push(app.dispose);
+  const script = `import { resolve } from '@aurelia/kernel';
+import { IRouter } from '@aurelia/router';
+` + declarations.replace('class App {}', `class App {
+  router = resolve(IRouter);
+  bare() { return this.router.load('reports'); }
+}`);
+  app.save('app.ts', script);
+  const consumer = "import type { App } from './app'; export function call(a: App){return a.bare().then(()=>true);}";
+  app.save('use.ts', consumer);
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root, projects: [{rootDir: app.root, projectKey: request.projectKey}] });
+  dispose.push(() => runtime.retireWorkspaceIncarnation());
+  const inspect = () => {
+    const { rows, revision } = runtime.routerMigration(request).value;
+    const siteId = rows.find(row => row.kind === 'imperative')!.siteId;
+    return runtime.routerMigrationEdit({ ...request, revision, siteId }).value;
+  };
+  expect(inspect()).toMatchObject({ status: 'refused', edit: null, reason: expect.stringMatching(/TypeScript/) });
+  app.save('use.ts', consumer.replace('a.bare().then(()=>true)', 'a.bare()'));
+  expect(inspect().status).toBe('proposed');
+  app.save('use.ts', consumer);
+  expect(inspect().status).toBe('refused');
+}, 120_000);
+
+test('inherited dispatch cannot assume a base receiver after the derived owner replaces it', async () => {
+  const script = `import { resolve } from '@aurelia/kernel';
+import { IContextRouter, IRouter } from '@aurelia/router';
+` + declarations.replace('@route({routes:[', `
+class Shared {
+  readonly target: Pick<IRouter, 'load'> = resolve(IRouter);
+  go() { return this.target.load('reports'); }
+}
+@customElement({name:'north-area', template:'north'})
+class North extends Shared {}
+@customElement({name:'south-area', template:'south'})
+class South extends Shared { override readonly target = resolve(IContextRouter); }
+@route({routes:[
+  {path:'north',component:North}, {path:'south',component:South},
+`);
+  const { rows, plan } = await open(script);
+  expect(rows.find(row => row.owner === 'South')).toMatchObject({
+    status: 'unknown', reason: expect.stringMatching(/overridden service/),
+  });
+  expect(plan("this.target.load('reports')")).toMatchObject({ status: 'refused', edit: null });
+}, 90_000);
+
+test('a DI registration inside the containing component can override the app router for a panel', async () => {
+  const script = `import { resolve, Registration } from '@aurelia/kernel';
+import { IRouter } from '@aurelia/router';
+` + declarations.replace('@route({routes:[', `
+@customElement({name:'nested-panel', template:'panel'})
+class Panel {
+  readonly target = resolve(IRouter);
+  cross() { return this.target.load('reports'); }
+}
+const fake = {load(input:string){ return input.toUpperCase(); }};
+@customElement({name:'panel-host', dependencies: [Panel, Registration.instance(IRouter, fake as any)],
+  template: '<nested-panel></nested-panel>'})
+class Host {}
+@route({routes:[
+  {path:'panel',component:Host},
+`);
+  const { rows, plan } = await open(script);
+  expect(rows.find(row => row.owner === 'Panel')).toMatchObject({
+    status: 'unknown', reason: expect.stringMatching(/provider|registry/),
+  });
+  expect(plan("this.target.load('reports')")).toMatchObject({ status: 'refused', edit: null });
+  // This registry is not in the host of the independent root link.
+  expect(rows.find(row => row.text === 'load="reports"')?.status).toBe('changed');
+}, 90_000);
+
+test('a named parent outlet makes the written prefix uncertain independently of the visible link', async () => {
+  const script = declarations.replace('@route({routes:[', `
+@customElement({name:'north-area', template:'<a load="reports">Reports</a><au-viewport></au-viewport>'})
+class North {}
+@route({routes:[
+  {path:'north',component:North,routes:[
+    {id:'reports',path:'north-only',component:Archive},
+    {id:'current',path:'reports',component:Report}
+  ]},
+`);
+  const { rows, plan } = await open(script, '<au-viewport name="main"></au-viewport>');
+  expect(rows[0]).toMatchObject({
+    status: 'unknown',
+    before: { href: '/north/reports', address: null, destination: { component: 'Archive' } },
+  });
+  expect(plan('load="reports"')).toMatchObject({ status: 'refused', edit: null, reason: expect.stringMatching(/ancestor viewport/) });
 }, 90_000);

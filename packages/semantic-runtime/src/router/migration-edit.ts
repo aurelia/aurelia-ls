@@ -4,14 +4,18 @@ import type {
   SemanticRouterMigrationSource as Source,
 } from '../api/router-migration.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
-import { LATEST_ROUTER_MIGRATION_TARGET } from '../framework/versions.js';
+import type { SemanticRouterMigrationTarget } from '../framework/versions.js';
 import type { KernelStore } from '../kernel/store.js';
-import { readTypeSystemProjectSourceDiagnostics } from '../type-system/diagnostics.js';
+import { readTypeSystemProjectDiagnostics } from '../type-system/diagnostics.js';
 import { collectMigrationGroups, type MigrationReview } from './migration.js';
 import type { Placement } from './migration-context.js';
 import { evaluate, generator, readAddress } from './migration-effect.js';
 import type { MigrationInput } from './migration-input.js';
 import type { Match, NavigationResolver } from './migration-resolution.js';
+
+/** Eligibility is qualified for a particular ruleset, never automatically
+ * extended to whatever revision the review menu selects in the future. */
+export const ROUTER_EDIT_TARGET = 'redesign-2595-a46dfd2565' satisfies SemanticRouterMigrationTarget;
 
 interface EffectProof {
   readonly outcome: Outcome;
@@ -26,6 +30,11 @@ interface PlacementProof {
   readonly before: EffectProof;
   readonly after: EffectProof;
   readonly legacy: EffectProof;
+}
+
+export interface MigrationEditRefusal {
+  readonly reason: string;
+  readonly placements: readonly PlacementProof[];
 }
 
 export interface MigrationEditProof {
@@ -55,10 +64,15 @@ function replacement(review: MigrationReview): string | null {
   // Paths in identity slots, old viewport suffixes and RC parameter notation
   // can be spelled as the actual resolved path instead. A slash in a literal
   // route id is not evidence that the route was reached by path.
-  const path = match.path;
+  // RC parses the query on an explicit template string, but not on an
+  // instruction object's component. Preserve a simple literal suffix verbatim.
+  const tail = input.slot === 'route' && !input.bound && match.destination.match === 'path'
+    && token.startsWith(match.path) ? token.slice(match.path.length) : '';
+  const query = /^\?[\w-]+=[\w.-]+(?:#[\w.-]+)?$/u.test(tail) ? tail : '';
+  const path = match.path + query;
   const plain = /^[\w-]+(?:\/[\w-]+)*$/u;
   const syntax = /^(?:\.{1,2}\/)*[\w-]+(?:\/[\w-]+)*(?:\([\w-]+=[\w-]+(?:,[\w-]+=[\w-]+)*\))?(?:@[\w-]+)?$/u;
-  if (!syntax.test(token) || !plain.test(path)) return null;
+  if (!syntax.test(query ? match.path : token) || !plain.test(match.path)) return null;
   const byId = id && !token.includes('@') && !token.includes('(');
   if (input.kind === 'template') {
     // Replace the exact carrier. Preserve spacing, quote style and any source
@@ -156,8 +170,12 @@ function effectProof(
   const { attempt, outcome } = evaluate(resolver, input, preview, legacy);
   const read = (address: string | null) => readAddress(resolver, input.placement!, address, preview, legacy);
   const old = entry.before!;
-  const previousHref = read(old.href)?.destination ?? null;
-  const previousAddress = read(old.address)?.destination ?? null;
+  // A proposal is inspected before the edit exists in the editor. A route
+  // declaration later in the same TS file must still point to current text.
+  const atSource = (value: Outcome['destination'] | undefined) => value == null ? null
+    : { ...value, declaration: original(value.declaration, edit) };
+  const previousHref = atSource(read(old.href)?.destination);
+  const previousAddress = atSource(read(old.address)?.destination);
   const describe = (destination: Outcome['destination']) => destination == null ? 'unresolved'
     : destination.component + Object.entries(destination.parameters).map(([key, value]) => ` ${key}=${value}`).join('');
   const oldSummary = [
@@ -165,7 +183,10 @@ function effectProof(
     old.address === old.href ? '' : `Old address ${old.address ?? ''} → ${describe(previousAddress)}.`,
   ].filter(Boolean).join(' ');
   return {
-    outcome: { ...outcome, previousHref, previousAddress, summary: outcome.summary + ' ' + oldSummary },
+    outcome: {
+      ...outcome, destination: atSource(outcome.destination), copied: atSource(outcome.copied),
+      reload: atSource(outcome.reload), previousHref, previousAddress, summary: outcome.summary + ' ' + oldSummary,
+    },
     target: targetKey(resolver, attempt.kind === 'match' ? attempt : null, edit),
     copy: targetKey(resolver, read(outcome.href), edit),
     reload: targetKey(resolver, read(outcome.address), edit),
@@ -178,8 +199,9 @@ function sameSource(a: Source | null | undefined, b: Source | null | undefined):
 
 function sourceErrors(app: AureliaAppWorldProjectEmission, source: Source, edit?: Edit): string[] {
   if (/\.html?$/iu.test(source.filePath)) return [];
-  const typeSystem = app.typeSystem.forSourceFile(source.filePath);
-  return readTypeSystemProjectSourceDiagnostics(typeSystem, source.filePath).flatMap(diagnostic => {
+  // A changed overload or inferred guard return type can invalidate a caller
+  // in another file even if the command's own file still checks cleanly.
+  return readTypeSystemProjectDiagnostics(app.typeSystem).flatMap(diagnostic => {
     if (diagnostic.category !== 'error') return [];
     const site = diagnostic.source;
     const location = site ? original({ filePath: site.fileName, start: site.start, end: site.end }, edit) : null;
@@ -191,10 +213,10 @@ function sourceErrors(app: AureliaAppWorldProjectEmission, source: Source, edit?
  * placement products are live. Only the exact proposed text can be replayed. */
 export function inspectMigrationSite(
   store: KernelStore, app: AureliaAppWorldProjectEmission, entries: readonly Entry[], signal?: AbortSignal, edit?: Edit,
-): MigrationEditProof | string {
+): MigrationEditProof | MigrationEditRefusal | string {
   const first = entries[0]!;
   const source = edit ? { ...edit.source, end: edit.source.start + edit.newText.length } : first.source;
-  const { groups, resolver } = collectMigrationGroups(store, app, signal, LATEST_ROUTER_MIGRATION_TARGET, source);
+  const { groups, resolver } = collectMigrationGroups(store, app, signal, ROUTER_EDIT_TARGET, source);
   const [group] = groups.values();
   if (groups.size !== 1 || !group || group.length !== entries.length) {
     return 'The compiler did not select the same single operation and all of its placements.';
@@ -234,9 +256,16 @@ export function inspectMigrationSite(
       rowId: entry.id, before, after, legacy,
     });
   }
-  if (!edit && proposals.size !== 1) return proposals.size > 1
-    ? 'This shared source would require different changes in different placements.'
-    : 'No direct destination or written address can be repaired here. Check copied links, old addresses and reloads separately.';
+  if (!edit && proposals.size !== 1) {
+    const named = placements.some(({ before }) => before.outcome.destination?.viewport !== 'default'
+      && before.outcome.address !== before.outcome.href);
+    return {
+      placements,
+      reason: proposals.size > 1 ? 'This shared source would require different changes in different placements.'
+        : named ? 'The source already selects the record. Check old addresses: the previously written viewport suffix can become parameter data.'
+        : 'No direct destination or written address can be repaired here. Check copied links, old addresses and reloads separately.',
+    };
+  }
   return {
     edit: edit ?? { source, oldText: first.text, newText: [...proposals][0]! },
     placements, errors: sourceErrors(app, source, edit),
@@ -260,7 +289,7 @@ export function verifyMigrationChange(
   entries: readonly Entry[], current: MigrationEditProof, edited: MigrationEditProof,
 ): MigrationEditDecision | string {
   if (JSON.stringify(current.errors) !== JSON.stringify(edited.errors)) {
-    return 'The replacement changes TypeScript errors in this file. Check the call or guard return type before editing.';
+    return 'The replacement changes TypeScript errors in this project. Check callers, overloads and guard return types before editing.';
   }
   const placements: PlacementReview[] = [];
   const tradeoffs = new Set<string>();
@@ -277,7 +306,7 @@ export function verifyMigrationChange(
         const name = result.outcome.destination?.component;
         return name != null
           ? `In ${label} the replacement selects ${name} instead of the original ${expected.outcome.destination?.component ?? 'route'} with its parameters and viewport.`
-          : `In ${label} the replacement cannot resolve the same destination.`;
+          : `In ${label} the replacement cannot resolve the same destination. ${result.outcome.summary}`;
       }
       const problem = checkIssued(result, label);
       if (problem) return problem;

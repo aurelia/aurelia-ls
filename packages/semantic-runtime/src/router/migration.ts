@@ -19,7 +19,7 @@ function* imperativeInputs(index: MigrationContexts): Iterable<MigrationInput> {
   for (const input of collectImperativeNavigation(index.store, index.app, index.signal, index.guardOwners)) {
     const base = {
       kind: input.kind, operation: input.operation, text: input.text, source: input.source,
-      owner: input.ownerName, ownerSource: input.ownerSource, value: input.value, slot: null,
+      owner: input.ownerName, ownerSource: input.ownerSource, ownerIdentity: input.ownerIdentity, value: input.value, slot: null,
       context: input.context, contract: input.contract,
     };
     if (input.ownership !== 'router') {
@@ -133,7 +133,9 @@ function reasonFor(input: MigrationInput, before: Effect, after: Effect, changed
 
 function assess(resolver: NavigationResolver, input: MigrationInput): MigrationReview {
   const base = common(input, resolver.index);
-  const provider = input.options == null ? null : routerProviderProblem(resolver.index.app, input.options);
+  const provider = input.options == null ? null : resolver.index.hasLocalRegistry(input.placement, input.ownerIdentity)
+    ? 'A local dependency registry may override the router or context in this component tree. Check its DI provider.'
+    : routerProviderProblem(resolver.index.app, input.options);
   if (input.excluded != null || provider != null) {
     const status = input.excluded ?? 'unknown';
     const reason = input.reason ?? provider ?? 'This source is not proved to be a router instruction.';
@@ -224,9 +226,9 @@ function alternatives(resolver: NavigationResolver, group: readonly MigrationRev
       return true;
     });
     if (valid) accepted.push({ value: candidate.value,
-      preserves: dropsViewport
+      preserves: 'On #2595 only; not a verified source edit. ' + (dropsViewport
         ? 'Keeps the planned destination, viewport and parameters in every evaluated placement.'
-        : 'Keeps the planned destination, parameters and written address in every evaluated placement.',
+        : 'Keeps the planned destination, parameters and written address in every evaluated placement.'),
       tradeoff: dropsViewport
         ? 'Drops the viewport suffix from the written address' + (changesHref ? ' and changes the rendered href.' : '.') + ' Check old bookmarks separately.'
         : changesHref ? 'Changes the rendered href. It does not repair previously shared URLs.'

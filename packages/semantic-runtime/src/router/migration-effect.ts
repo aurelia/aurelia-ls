@@ -303,7 +303,9 @@ function generate(resolver: NavigationResolver, input: MigrationInput, start: Pl
   if (result.rendered == null) return effect(result.attempt, 'throws', 'Generation throws. ' +
     (result.attempt.kind === 'match' ? '' : result.attempt.reason));
   const rooted = input.operation === 'generateRootedPath';
-  if (rooted && result.scope.prefix == null) return unknown('Generating the rooted address requires the active parent path.');
+  if (rooted && (result.scope.prefix == null || hasNamedAncestor(result.scope))) {
+    return unknown('Generating the rooted address requires the active parent path and viewport.');
+  }
   const written = (result.scope.options.useUrlFragmentHash && (rooted || result.scope.parent == null) ? '/#/' : '')
     + (rooted ? joinRoutePath(result.scope.prefix ?? '', result.rendered) : result.rendered) + result.suffix;
   return effect(result.attempt, 'generated', `Generates "${written}" without navigating or validating a click.`,
@@ -348,6 +350,13 @@ function label(target: Destination): string {
   return target.component + params;
 }
 
+function hasNamedAncestor(scope: Placement): boolean {
+  for (let parent = scope.parent; parent; parent = parent.parent) {
+    if (parent.viewports.some(view => view.name !== 'default')) return true;
+  }
+  return false;
+}
+
 function navigation(
   resolver: NavigationResolver, input: MigrationInput, scope: Placement, preview: boolean,
   legacy: boolean, oldAddress: string | null,
@@ -385,6 +394,8 @@ function navigation(
       ? 'A default viewport or empty child can add another destination. Inspect the complete navigation.'
     : multiple(pick.selected)
       ? 'Multiple viewports affect URL order and which destinations survive reload. Test the complete layout.'
+    : hasNamedAncestor(pick.selected)
+      ? 'A named ancestor viewport can add a qualifier to a parent segment of the written URL. Check the entire address, not just the link.'
       : pick.scope.prefix == null ? 'A parent alias or parameter determines the written address and reload.' : null;
   if (limitation != null) {
     return { ...effect(pick, 'conditional', `Planned target: ${label(pick.destination)}. ${limitation}`, { href: legacy && input.value.kind !== 'string' ? null : href }),

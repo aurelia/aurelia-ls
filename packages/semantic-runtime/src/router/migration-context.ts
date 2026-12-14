@@ -5,6 +5,7 @@ import type { SemanticRouterMigrationTarget } from '../framework/versions.js';
 import type { AddressHandle, IdentityHandle, ProductHandle } from '../kernel/handles.js';
 import { sourceFileAddressForAddress, sourceSpanAddressForAddress } from '../kernel/source-address.js';
 import type { KernelStore } from '../kernel/store.js';
+import { ResourceRegistryDependencyKind } from '../resources/resource-reference.js';
 import { RuntimeControllerCreationKind } from '../template/runtime-controller.js';
 import {
   type RouteConfigContextModel,
@@ -50,6 +51,7 @@ export class MigrationContexts {
   readonly occurrences = new Map<ProductHandle, RouteInstructionOccurrence[]>();
   readonly guardOwners = new Map<IdentityHandle, Set<ProductHandle>>();
   readonly roots: Placement[] = [];
+  private readonly localRegistries = new Set<IdentityHandle>();
 
   constructor(
     readonly store: KernelStore, readonly app: AureliaAppWorldProjectEmission,
@@ -94,6 +96,18 @@ export class MigrationContexts {
       if (parent == null) this.roots.push(placement);
       this.addOwner(owner.component?.resolvedIdentityHandle, placement);
     }
+    // A local opaque registry spends its dependencies in a child
+    // container. A unique app-root singleton does not prove which router
+    // its descendants receive. Include inherited template hosts too.
+    const registries = new Set<IdentityHandle>();
+    for (const resource of app.templates.resources) {
+      const definition = resource.compilation.definition;
+      if (definition.target.identityHandle != null && definition.dependencies.some(dep =>
+        dep.registryKind === ResourceRegistryDependencyKind.OpaqueRegistry)) {
+        registries.add(definition.target.identityHandle);
+        this.localRegistries.add(definition.target.identityHandle);
+      }
+    }
     // A component rendered in a layout inherits that routed context. Merely
     // being visible in its compiler world is not evidence that it is hosted there.
     for (const resource of app.templates.resources) {
@@ -104,10 +118,28 @@ export class MigrationContexts {
         placement.options.appRoot.productHandle === root && placement.owner.component?.resolvedIdentityHandle === definition);
       for (const controller of resource.runtimeAnalysis.runtimeRendering.controllers) {
         if (controller.creationKind !== RuntimeControllerCreationKind.CustomElement) continue;
-        for (const host of hosts) this.addOwner(controller.viewModel?.identityHandle, host);
+        const child = controller.viewModel?.identityHandle;
+        if (child != null && registries.size > 0) {
+          for (let parent = controller.parent; parent != null; parent = parent.parent) {
+            if (parent.viewModel?.identityHandle != null && registries.has(parent.viewModel.identityHandle)) {
+              this.localRegistries.add(child);
+              break;
+            }
+          }
+        }
+        for (const host of hosts) this.addOwner(child, host);
       }
     }
     for (const occurrence of app.routeInstructions.occurrences) append(this.occurrences, occurrence.attribute, occurrence);
+  }
+
+  hasLocalRegistry(placement: Placement | null, owner: IdentityHandle | null | undefined): boolean {
+    if (owner != null && this.localRegistries.has(owner)) return true;
+    for (let cursor = placement; cursor != null; cursor = cursor.parent) {
+      const id = cursor.owner.component?.resolvedIdentityHandle;
+      if (id != null && this.localRegistries.has(id)) return true;
+    }
+    return false;
   }
 
   private addOwner(identity: IdentityHandle | null | undefined, placement: Placement): void {

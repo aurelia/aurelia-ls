@@ -1081,12 +1081,14 @@ export class SemanticRuntime {
       const value = project.inputGeneration.withReadScope(scope, () => {
         const original = inspect();
         if (typeof original === 'string') return refuse(original);
+        if ('reason' in original) return migrationEditResult(review, siteId, revision, original.reason, original);
         const { edit } = original;
         const { filePath, start, end } = edit.source;
         const text = project.inputGeneration.host.readFile(filePath);
         if (!text || text.slice(start, end) !== edit.oldText) return refuse('The source no longer matches the original navigation.');
         const trial = inspect(edit, text);
         if (typeof trial === 'string') return migrationEditResult(review, siteId, revision, trial, original);
+        if ('reason' in trial) return migrationEditResult(review, siteId, revision, trial.reason, original);
         const decision = verifyMigrationChange(rows, original, trial);
         return typeof decision === 'string' ? migrationEditResult(review, siteId, revision, decision, original)
           : migrationEditResult(review, siteId, revision, decision.reason, original, decision);
