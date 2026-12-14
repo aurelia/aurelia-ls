@@ -285,6 +285,41 @@ async function lastLink({ page, read, snap }) {
   assert.deepEqual(current(read), original);
 }
 
+async function interrupt({ page, read, snap }) {
+  const { picker, launch } = reviewUI(page);
+  const before = current(read);
+  const key = name => page.keyboard.press(name);
+  const progress = page.locator(".notifications-toasts").getByText(/Reviewing router migration to #2595/u).first();
+  await key("Control+d");
+  await until("route id selected", async () =>
+    (await page.locator(".part.statusbar").innerText()).includes("(7 selected)"));
+  await command(page, "Aurelia: Review Router Migration to #2595");
+  await progress.waitFor();
+  // Don't wait for the results to be published. Every keystroke must stay
+  // in the source, not a delayed QuickPick, and invalidate the old read.
+  await page.keyboard.type("records");
+  await progress.waitFor({ state: "hidden" });
+  const editor = page.locator(".part.editor .view-lines").first();
+  await until("complete draft id", async () => (await editor.innerText()).includes("'records'"));
+  assert.equal(await picker.isVisible(), false);
+  await key("Escape"); // dismiss any TypeScript suggestions
+  await snap("interrupted");
+  assert.deepEqual(current(read), before);
+  await launch();
+  assert.match(await picker.innerText(), /0 of 60 sites changed/u);
+  assert.match(await picker.innerText(), /unsaved/iu);
+  await snap("draft");
+  await key("Escape");
+  await key("Control+z");
+  await until("undo draft", async () => !(await editor.innerText()).includes("'records'"));
+  await saveAll(page);
+  assert.deepEqual(current(read), before);
+  await launch();
+  assert.match(await picker.innerText(), /60 of 60 sites changed/u);
+  await snap("restored");
+  await key("Escape");
+}
+
 async function choose({ page, snap, read, sibling }) {
   const { launch, picker, action, choice, row } = reviewUI(page);
   const north = current(read), south = current(sibling.read);
@@ -383,6 +418,13 @@ async function publishedLink({ page, read, snap }) {
 export const migrationJourneys = {
   review: { setup: routeSetup, check: checkRouteReview },
   "review-search": { setup: manyLinks, check: lastLink },
+  "review-interrupt": {
+    setup(context) {
+      manyLinks(context);
+      return { file: app, anchor: "id: 'reports'", offset: 7 };
+    },
+    check: interrupt,
+  },
   "review-guide": { setup: routeSetup, check: openGuide },
   "review-history": {
     setup(context) {

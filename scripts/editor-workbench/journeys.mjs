@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { until, saveAll } from "./window.mjs";
 import { migrationJourneys, routeSetup } from "./migration.mjs";
 import { continuous } from "./continuous.mjs";
+import { authoring } from "./authoring.mjs";
 
 const model = "product-card.ts";
 const view = "product-card.html";
@@ -14,7 +15,7 @@ function current(read) {
   return Object.fromEntries([model, view, app, caller, hint].map(name => [name, read(name)]));
 }
 
-async function f2(page, oldName, newName) {
+export async function f2(page, oldName, newName) {
   await page.keyboard.press("F2");
   const input = page.locator(".rename-box input:visible, .rename-box textarea:visible, input.rename-input:visible").first();
   await input.waitFor();
@@ -116,6 +117,7 @@ async function preview(context, { changeOtherFile }) {
 }
 
 export const journeys = {
+  ...authoring,
   ...migrationJourneys,
   ...continuous,
   opening: {

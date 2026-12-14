@@ -32,8 +32,42 @@ The console prints the temporary output root; inspect `result.json`, the
 per-window screenshots, UI text, application and logs there. A failed
 journey stops the run. The temporary area includes package links.
 
+## Compare a published build with a candidate
+
+Use the **trusted release archive and the matching packaging receipt**, not a
+rebuild of its tag. The version number alone doesn't identify either artifact.
+For example, with `$release`, `$receipt` and `$vsix` pointing to those local files:
+
+~~~powershell
+node scripts/editor-workbench/compare.mjs --code $code --vsix $vsix --reference $release --receipt $receipt
+~~~
+
+This installs each package separately. It checks the reference digest and
+verifies the installer's manifest transformation against the archived
+`package.json`, not today's source. The candidate must still match its own
+build (use `--extension-root` as above). The executable and starting fixture
+hashes must match across runs. Keep `result.json` with both screenshot trees.
+
+The comparison uses only shared capabilities. It records whether a known
+argument error survives opening an app directly (`single`) versus opening
+its parent (`nested`), whether renaming the primary bindable updates
+`defaultProperty`, and which files a refused rename actually changed. It
+doesn't assume the release has any particular bug. The candidate must meet
+the current behavior checks. Host failures, missing unrelated diagnostics
+and timeouts fail the run rather than counting as improvements.
+
+Use `--only` with `single`, `nested`, `typing`, `primary`, `capture`, `resource`,
+`available`, `related` or `explain` to isolate a comparison. The full candidate
+run below also covers newer commands the published extension may not have.
+
+## Candidate journeys
+
 | Journey | What to look for |
 |---|---|
+| `related` | With Find active, Alt+R toggles regex. With Find closed, it opens the related script and returns to the template. |
+| `explain` | Use Ctrl+. on `value.bind`, read the real explanation dialog, dismiss it, type, undo and save without changing source. |
+| `available` | Remove a resource registration with the picker open. The old selection must not navigate. Open an unaffected attribute, restore the registration and navigate to the component. |
+| `review-interrupt` | Type over a route id during a multi-page review. No obsolete picker may take the keystrokes. The new review must use unsaved input, and Undo must restore all 60 changed links. |
 | `typing` | Type successive incomplete and incorrect member names, repair, undo, redo, save a mistake, close, reopen and repair again. Keep the unrelated Problem and exact UTF-16 locations; verify hover and F12 on the corrected file with its original BOM and CRLF. |
 | `nested` | Open the parent of two projects with identical file and component names. A string argument is wrong in one but a number is correct in the other. Repair one, navigate in the other and undo in the first. |
 | `retire` | Disable and reactivate the extension's analysis in the disposable folder while HTML F2 is open. The old request must not fall through to a local tag edit, and the next valid F2 must change both tags and the declaration. |

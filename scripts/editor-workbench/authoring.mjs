@@ -1,0 +1,137 @@
+import assert from "node:assert/strict";
+import { saveAll, until } from "./window.mjs";
+
+const view = "app.html";
+const owner = "app.ts";
+const setup = () => ({ file: view, anchor: "product-card", offset: 3 });
+const inFile = (page, file) => until(file + " focused", async () => (await page.title()).startsWith(file));
+
+// A programmatic command invocation doesn't test the keybinding's when clause.
+async function related({ page, snap, read }) {
+  const before = read(view);
+  const press = key => page.keyboard.press(key);
+  await press("Control+f");
+  const regex = page.locator(".find-widget:visible .codicon-regex:not([aria-disabled=true])").first();
+  await regex.waitFor();
+  const checked = await regex.getAttribute("aria-checked");
+  assert.ok(checked === "true" || checked === "false");
+  await press("Alt+r");
+  await until("Find's regex toggle", async () => await regex.getAttribute("aria-checked") !== checked);
+  assert.ok((await page.title()).startsWith(view));
+  await snap("find");
+  await press("Escape");
+  await regex.waitFor({ state: "hidden" });
+  await press("Alt+r");
+  await inFile(page, owner);
+  await snap("owner");
+  await press("Alt+r");
+  await inFile(page, view);
+  assert.equal(read(view), before);
+}
+
+// The extension-host API can see this action, but not its actual modal.
+async function explain({ page, snap, read }) {
+  const before = read(view);
+  await page.keyboard.press("Control+.");
+  const item = page.getByText("Explain how Aurelia uses this attribute", { exact: true }).first();
+  await item.waitFor();
+  await snap("action");
+  // The minimum host guards a newly opened Quick Fix menu against stray
+  // pointer events. Accept its focused action with the keyboard.
+  await page.keyboard.press("Enter");
+  const dialog = page.locator(".monaco-dialog-box:visible").first();
+  await dialog.waitFor();
+  assert.match(await dialog.innerText(), /Aurelia gives value\.bind one runtime effect/u);
+  await snap("effect");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await page.keyboard.press("Control+End");
+  await page.keyboard.insertText("draft");
+  await page.locator(".tab.dirty").first().waitFor();
+  await page.keyboard.press("Control+z");
+  await saveAll(page);
+  assert.equal(read(view), before);
+}
+
+async function available({ page, snap, read, write }) {
+  const before = read(view);
+  const original = read(owner);
+  const changed = original.replace("[ProductCard, DisplayHint]", "[DisplayHint]");
+  assert.notEqual(changed, original);
+  const picker = page.locator(".quick-input-widget:visible").first();
+  const search = picker.locator("input:visible:not([type=checkbox])").first();
+  const discover = async () => {
+    const name = "Aurelia: Go to Resource Available to Active Template...";
+    // The palette snapshots command contexts on open. Reopen it if the
+    // asynchronous template-ownership check hasn't populated the menu yet.
+    await until("template command available", async () => {
+      await page.keyboard.press("F1");
+      await search.fill(">" + name);
+      const offered = picker.getByText(name, { exact: true }).first();
+      try {
+        await offered.waitFor({ timeout: 1_000 });
+        return true;
+      } catch (error) {
+        if (error.name !== "TimeoutError") throw error;
+      }
+      await page.keyboard.press("Escape");
+      await picker.waitFor({ state: "hidden" });
+      return false;
+    });
+    await search.press("Enter");
+    await until("resource discovery", async () => await picker.isVisible()
+      && (await picker.innerText()).includes("Resources available to app-root"));
+  };
+  const select = async name => {
+    await search.fill(name);
+    const resource = picker.locator(".monaco-list-row").filter({ hasText: name }).first();
+    await resource.waitFor();
+    return resource;
+  };
+  await discover();
+  const target = await select("product-card");
+  await snap("available");
+  // Keep the class and import; remove only its admission to this template.
+  write(owner, changed);
+  await target.click();
+  // A change to the whole scope can restart discovery, while loss of the
+  // selected resource alone can dismiss it with a refusal.
+  const notice = page.locator(".notifications-toasts").getByText(/no longer available/iu).first();
+  await until("stale resource withdrawn", async () =>
+    await notice.isVisible() || (await picker.isVisible() && (await picker.innerText()).includes("display-hint")
+      && !(await picker.innerText()).includes("product-card")));
+  await snap("withdrawn");
+  assert.ok((await page.title()).startsWith(view));
+  if (!await picker.isVisible()) await discover();
+  await (await select("display-hint")).click();
+  await inFile(page, "display-hint.ts");
+  await snap("unaffected");
+  await page.keyboard.press("Control+w");
+  await inFile(page, view);
+  write(owner, original);
+  // The palette is populated at open time. First check that this editor
+  // has regained the component, not just focus after closing the script.
+  await page.keyboard.press("Control+k");
+  await page.keyboard.press("Control+i");
+  await page.locator(".monaco-hover:visible").filter({ hasText: /product.?card/iu }).first().waitFor();
+  await snap("recognized");
+  await page.keyboard.press("Escape");
+  await discover();
+  await (await select("product-card")).click();
+  await inFile(page, "product-card.ts");
+  await snap("restored");
+  assert.equal(read(view), before);
+  assert.equal(read(owner), original);
+}
+
+export const authoring = {
+  related: { setup, check: related },
+  explain: {
+    setup({ read, write }) {
+      write(view, read(view).replace("<main>", '<main>\n  <input value.bind="titleText">'));
+      return { file: view, anchor: "value.bind", offset: 3 };
+    },
+    check: explain,
+  },
+  available: { setup, check: available },
+};
