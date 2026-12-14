@@ -3,7 +3,7 @@ import type { CancellationToken, Disposable, QuickPickItem } from "vscode";
 import { expect, test, vi } from "vitest";
 import {
   aureliaWorkspaceEditContentRevision, type ReviewLocation, type RouterMigrationEntry, type RouterMigrationParams,
-  type RouterMigrationResponse, type RouterMigrationReview,
+  type RouterMigrationEditParams, type RouterMigrationEditResponse, type RouterMigrationResponse, type RouterMigrationReview,
 } from "@aurelia-ls/language-server/protocol";
 import { UserCommandsFeature } from "../../../out/features/commands/user-commands.js";
 import type { MigrationFilter, MigrationItem } from "../../../out/features/commands/router-migration-items.js";
@@ -69,11 +69,14 @@ function harness() {
   const sibling = buffer("file:///repo/app/dependency.ts", 3);
   const session = { client: {}, incarnation: 1, folder: { uri: vscode.Uri.parse("file:///repo") } };
   const getRouterMigration = vi.fn(async (_params: RouterMigrationParams, _token: CancellationToken): Promise<RouterMigrationResponse> => review);
+  const getRouterMigrationEdit = vi.fn(async (
+    _params: RouterMigrationEditParams, _token: CancellationToken,
+  ): Promise<RouterMigrationEditResponse> => ({ status: "unavailable" }));
   const subscription = () => ({ dispose() {} });
   const contributions: Disposable[] = [];
   UserCommandsFeature.activate({
     vscode: api, extension: stubExtensionContext(vscode), errors, logger,
-    lsp: { getRouterMigration, onAnalysisChanged: subscription },
+    lsp: { getRouterMigration, getRouterMigrationEdit, onAnalysisChanged: subscription },
     languageClient: { sessions: [], sessionForUri: () => session, onDidChangeSessions: subscription },
   } as never, contribution => { contributions.push(contribution); return contribution; });
   const progress = new vscode.CancellationTokenSource();
@@ -93,9 +96,27 @@ function harness() {
   const run = () => recorded.commandHandlers.get(AureliaCommand.ReviewRouterMigration)!({
     uri: "file:///other/override.ts", target: "redesign-2595", page: { cursor: "foreign" },
   });
-  return { run, pick, message, getRouterMigration, recorded, active, config, session, sibling, open, progress, buffer, vscode,
+  return { run, pick, message, getRouterMigration, getRouterMigrationEdit, recorded, active, config, session, sibling, open, progress, buffer, vscode,
     dispose: () => contributions.forEach(item => item.dispose()) };
 }
+
+test.each([
+  ["app.html", "plaintext"], ["app.ts", "plaintext"], ["package.json", "json"], ["tsconfig.app.json", "jsonc"],
+  ["node_modules/@aurelia/router/package.json", "json"], ["aurelia.project.json", "plaintext"],
+])("does not mistake an unsynchronized dirty %s for captured evidence", async (file, languageId) => {
+  const h = harness();
+  const buffer = file === "aurelia.project.json" ? h.config : h.sibling;
+  Object.assign(buffer, { uri: h.vscode.Uri.parse("file:///repo/app/" + file), isDirty: true, languageId });
+  h.message.mockImplementationOnce((_, __) => {
+    buffer.isDirty = false;
+    return { title: "Recheck" };
+  });
+  await h.run();
+  expect(h.message.mock.calls[0]?.[0]).toContain("cannot see unsaved changes");
+  expect(h.message.mock.calls[0]?.[0]).toContain(buffer.uri.fsPath);
+  expect(h.getRouterMigration).toHaveBeenCalledOnce();
+  expect(h.pick).toHaveBeenCalledOnce();
+});
 
 test("the opt-in inventory command is available from template, script and native config", () => {
   const manifest = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8"));
@@ -106,15 +127,41 @@ test("the opt-in inventory command is available from template, script and native
   });
 });
 
+test("Review Change uses the original app and whole site even after narrowing to changed placements", async () => {
+  const h = harness();
+  h.pick.mockImplementationOnce(pickAction("filter"))
+    .mockImplementationOnce(items => items.find(item => item.filter?.status === "changed"))
+    .mockImplementationOnce(pickAction("finding"));
+  h.getRouterMigration.mockImplementation(async request =>
+    request.status === "changed" ? { ...review, rows: [entry] } : review);
+  h.message.mockImplementationOnce((_, __, ...buttons) => buttons.find(button => button.title === "Review Change"));
+  h.getRouterMigrationEdit.mockImplementationOnce(async params => ({
+    ...params, targetRevision: review.targetRevision, projectKey: review.projectKey, projectRootUri: review.projectRootUri,
+    status: "refused", reason: "The South mount would change.", placements: [],
+    preserves: [], tradeoffs: [], manualChecks: ["Verify old links."],
+  }));
+  await h.run();
+  expect(h.getRouterMigrationEdit).toHaveBeenCalledExactlyOnceWith({
+    uri: origin, documentVersion: 1, target, reviewKey: "review", revision: "inventory", siteId: "shared",
+  }, expect.anything());
+  expect(h.message.mock.calls.at(-1)?.[0]).toContain("Review only");
+  expect(h.message.mock.calls.at(-1)?.[1]?.detail).toContain("South");
+  expect(h.open).not.toHaveBeenCalled();
+});
+
 test("shows full project counts and placement evidence, then revalidates the page before navigating a closed JS site", async () => {
   const h = harness();
   h.pick.mockImplementationOnce(pickAction("finding"));
-  h.message.mockImplementationOnce((_, __, ...buttons) => buttons.find(button => button.title === "Outcomes"));
+  h.message.mockImplementation((_, __, ...buttons) => buttons.find(button => button.title === "More")
+    ?? buttons.find(button => button.title === "Outcomes") ?? buttons.find(button => button.title === "Open Source"));
   await h.run();
   const params = { uri: origin, documentVersion: 1, target, page: { size: 25, cursor: null } };
-  // The list, explanation and outcomes are distinct waits for user input.
+  // The list, explanation and each page of outcomes are distinct waits for user input.
   const replay = { ...params, reviewKey: "review" };
-  expect(h.getRouterMigration.mock.calls.map(([request]) => request)).toEqual([params, replay, replay, replay]);
+  expect(h.message.mock.calls.length).toBeGreaterThan(2);
+  expect(h.getRouterMigration.mock.calls.map(([request]) => request)).toEqual([
+    params, ...Array(h.message.mock.calls.length + 1).fill(replay),
+  ]);
   const items = h.pick.mock.calls[0]![0];
   expect(items[0]).toMatchObject({ label: "5 placements at 4 sites", description: expect.stringContaining("unsaved"),
     detail: "1 changed · 1 unchanged · 1 unresolved · 1 not ours · 1 gap" });
@@ -193,6 +240,21 @@ test("a stale continuation can restart without leaking its cursor, filter, evide
   expect(h.getRouterMigration.mock.calls[1]?.[0]).toMatchObject({ reviewKey: "review", page: { cursor: "second" } });
   expect(h.getRouterMigration.mock.calls[2]?.[0]).toEqual(h.getRouterMigration.mock.calls[0]?.[0]);
   expect(h.open).not.toHaveBeenCalled();
+});
+
+test("recheck rebinds the changed origin version and does not inherit the previous selection", async () => {
+  const h = harness();
+  h.pick.mockImplementationOnce(items => {
+    h.active.version++;
+    h.getRouterMigration.mockResolvedValue({ ...review, documentVersion: h.active.version, rows: [] });
+    return pickAction("recheck")(items);
+  });
+  await h.run();
+  expect(h.getRouterMigration.mock.calls.map(([params]) => params)).toEqual([
+    { uri: origin, documentVersion: 1, target, page: { size: 25, cursor: null } },
+    { uri: origin, documentVersion: 2, target, page: { size: 25, cursor: null } },
+  ]);
+  expect(h.message).not.toHaveBeenCalled();
 });
 
 test("all placements uses the site ID; filters and previous pages reuse the same inventory, recheck starts fresh", async () => {
@@ -324,7 +386,7 @@ test("typing in the source cancels the scan, not the next review", async () => {
   expect(h.pick).toHaveBeenCalledOnce();
 });
 
-test.each(["detail", "outcomes", "related", "filter"])(
+test.each(["detail", "outcomes", "related", "filter", "more"])(
   "never presents obsolete closed-file evidence when opening %s", async destination => {
     const h = harness();
     h.pick.mockImplementationOnce(items => {
@@ -334,7 +396,8 @@ test.each(["detail", "outcomes", "related", "filter"])(
     h.message.mockImplementation((_title, options, ...buttons) => {
       if (!options?.detail) return;
       h.getRouterMigration.mockResolvedValue({ ...review, evidenceKey: "external-change" });
-      return buttons.find(button => button.title === (destination === "outcomes" ? "Outcomes" : "Related Sources"));
+      return buttons.find(button => button.title === (destination === "outcomes" ? "Outcomes"
+        : destination === "more" ? "More" : "Related Sources"));
     });
     await h.run();
     expect(h.pick).toHaveBeenCalledOnce();

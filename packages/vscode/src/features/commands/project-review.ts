@@ -54,9 +54,9 @@ export function projectReviewSession(
     const owner = languageClient.sessionForUri(uri);
     return owner != null && owner.client === client && owner.incarnation === incarnation;
   };
-  const current = () => !token.isCancellationRequested && !document.isClosed
-    && vscode.window.activeTextEditor?.document === document
-    && document.version === params.documentVersion && sameSession(document.uri);
+  const sameOrigin = () => !token.isCancellationRequested && !document.isClosed
+    && vscode.window.activeTextEditor?.document === document && sameSession(document.uri);
+  const current = () => sameOrigin() && document.version === params.documentVersion;
   const read = <T>(request: () => Promise<T>) => vscode.window.withProgress({
     location: vscode.ProgressLocation.Notification, title, cancellable: true,
   }, async (_, progress) => {
@@ -158,5 +158,5 @@ export function projectReviewSession(
     };
     return { ready: () => ready(), unsaved, navigate };
   };
-  return { params, current, read, guard };
+  return { params, current, sameOrigin, read, guard };
 }

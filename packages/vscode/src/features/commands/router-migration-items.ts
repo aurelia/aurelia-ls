@@ -1,5 +1,5 @@
 import type {
-  ReviewLocation, RouterMigrationDestination, RouterMigrationEntry, RouterMigrationOutcome,
+  ReviewLocation, RouterMigrationDestination, RouterMigrationEntry, RouterMigrationOutcome, RouterMigrationEditOutcome,
   RouterMigrationParams, RouterMigrationReview,
 } from "@aurelia-ls/language-server/protocol";
 import type { QuickPickItem } from "vscode";
@@ -26,7 +26,7 @@ const statuses = [
 const kinds = [["template", "Templates"], ["imperative", "Imperative calls"], ["guard", "Guard returns"]] as const;
 const singleLine = (text: string) => text.replace(/\s+/gu, " ").trim();
 
-function location(vscode: VscodeApi, source: ReviewLocation | null): string {
+export function location(vscode: VscodeApi, source: ReviewLocation | null): string {
   if (!source) return "Source unavailable";
   const file = vscode.workspace.asRelativePath(vscode.Uri.parse(source.uri, true), true);
   const position = source.range?.start;
@@ -85,7 +85,7 @@ function describeDestination(destination: RouterMigrationDestination): string {
   ].filter(Boolean).join(" · ");
 }
 
-function behavior(label: string, value: RouterMigrationOutcome | null): string | null {
+export function behavior(label: string, value: RouterMigrationOutcome | RouterMigrationEditOutcome | null): string | null {
   if (!value) return null;
   return [
     `${label}: ${value.summary}`,
@@ -94,14 +94,20 @@ function behavior(label: string, value: RouterMigrationOutcome | null): string |
     value.address != null && `Address / generated text: ${JSON.stringify(value.address)}`,
     value.copied && `Open copied link: ${describeDestination(value.copied)}`,
     value.reload && `Reload: ${describeDestination(value.reload)}`,
-    value.saved && `Open previous address: ${describeDestination(value.saved)}`,
+    ...("previousHref" in value ? [
+      value.previousHref && `Open original link: ${describeDestination(value.previousHref)}`,
+      value.previousAddress && `Open original address: ${describeDestination(value.previousAddress)}`,
+    ] : [value.saved && `Open previous address: ${describeDestination(value.saved)}`]),
   ].filter(Boolean).join("\n");
 }
 
 function finding(vscode: VscodeApi, row: RouterMigrationEntry, group: string, pin: string): MigrationItem {
   const { source, placement, owner, text, operation, kind, reason, activeProfile, installedVersion } = row;
-  const placementLabel = [owner, placement, row.placementSource && location(vscode, row.placementSource)].filter(Boolean).join(" · ");
+  const placementLabel = [owner && !placement?.startsWith(owner + " ") ? owner : null, placement,
+    row.placementSource && location(vscode, row.placementSource)].filter(Boolean).join(" · ");
   const sides = [["Active", row.before], [`#2595 at ${pin}`, row.after], ["With LegacyUrlSyntax", row.legacy]] as const;
+  const comparison = sides.slice(0, 2).flatMap(([label, value]) => value?.destination
+    ? [`${label}: ${value.destination.component} via ${value.destination.match}`] : []).join(" · ");
   const manual = row.manualChecks.filter(check => check !== reason);
   const limits = row.omissions.length ? `Limited evidence: ${row.omissions.join(", ")}` : "";
   return {
@@ -116,10 +122,10 @@ function finding(vscode: VscodeApi, row: RouterMigrationEntry, group: string, pi
       [`${group} · ${kind} · ${location(vscode, source)}`, placementLabel && `Owner / placement: ${placementLabel}`,
         row.registration && `Registration: ${location(vscode, row.registration)}`,
         `Installed router: ${installedVersion ?? "not established"} · Active: ${activeProfile ?? "not established"}`,
+        comparison,
       ].filter(Boolean).join("\n"),
       source?.workspaceDependency && "This site is in a shared workspace dependency. Review it in each importing app.",
       reason,
-      sides.flatMap(([label, value]) => value && value.summary !== reason ? [`${label}: ${value.summary}`] : []).join("\n"),
       ...row.alternatives.map(option => `Alternative: ${option.value}\nPreserves: ${option.preserves}\nTrade-off: ${option.tradeoff}`),
       manual.length && `Manual checks\n${manual.map(check => "• " + check).join("\n")}`,
       limits,
@@ -145,12 +151,12 @@ export function migrationItems(
       detail: totalsText(totals),
       explanation: [
         `${review.projectKey} · Active: ${review.activeProfile} → router proposal #2595 at ${review.targetRevision}`,
+        `Coverage: ${review.coverage}. Absence from the inventory does not establish compatibility. Reviewing does not edit sources or change Problems.`,
         review.summary, `Distinct sites: ${totalsText(totals.sitesByStatus)}`,
         `${totals.template} template · ${totals.imperative} imperative · ${totals.guard} guard`,
         `${scope}: ${countText(selected.rows, "placement")} at ${countText(selected.sites, "site")}\n${totalsText(selected)}`,
         `Page ${pageNumber} · ${countText(rows.length, "placement")}. A site may have different outcomes under different owners.`,
         configuration && `aurelia.project.json: ${configuration.applicationState} · ${countText(configuration.diagnosticCount, "diagnostic")}`,
-        `Coverage: ${review.coverage}. Absence from the inventory does not establish compatibility. No edits or changes to Problems.`,
       ].filter(Boolean).join("\n\n"),
     },
     { action: "manual", label: "Manual checks", description: "Published URLs and runtime behavior",

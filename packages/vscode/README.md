@@ -321,8 +321,9 @@ given target. They are disabled by default and can be enabled per workspace fold
 Open an app's TypeScript, JavaScript, template or `aurelia.project.json` and run
 **Aurelia: Review Router Migration to #2595**. This compares the active interpretation
 against the [proposal at a46dfd2565](https://github.com/aurelia/aurelia/commit/a46dfd25650105672933a1769d71f0c33fce3a5c).
-It does not switch profiles, run the app, change Problems or make edits. If that
-proposal is already active, return the project to `"installed"` to review an upgrade.
+The inventory and preview do not switch profiles, run the app, add hypothetical
+Problems or edit the source. If that proposal is already active, return the
+project to `"installed"` to review an upgrade.
 
 - The first row shows **project totals**. One authored site can appear under more
   than one owner or mount. Inspect each placement; identical calls can have different outcomes.
@@ -334,7 +335,8 @@ proposal is already active, return the project to `"installed"` to review an upg
   alternatives and checks. **Outcomes** expands destination, parameter and address
   details where known. **Open Source** selects the authored range. **Related Sources**
   can open an owner, mount, registration or destination declaration. **All Placements**
-  isolates one site in projects with shared placements. Escape dismisses the review.
+  isolates one site in projects with shared placements. Choose **More** to page
+  through longer explanations. Escape dismisses the review.
 - **Recheck project** starts over, including unsaved edits and closed files. If the
   project changes during review, the command refuses stale navigation. Recheck instead
   of relying on an old selection. Save before comparing with a disk-only tool.
@@ -344,6 +346,33 @@ path `reports`. Compare both `<a load="reports">` and a root router's
 `load('reports')`. On RC.2 the id can win; on the proposal the path can win.
 An identical rendered href does not mean an identical click. Check the written
 address, copied links and direct entry separately.
+
+#### Review one change
+
+1. Select the occurrence you want, then **Review Change**. For the collision
+   above, a candidate might replace `load="reports"` with `load="route: reports"`
+   to keep opening the archive. A repeated link elsewhere is a different site.
+2. Read **Effect and trade-offs**. Select a placement's **On #2595**, **On the
+   active router** or **With LegacyUrlSyntax** row to compare both versions of
+   the source. A change can preserve the destination but change the rendered
+   link. A copied URL and a previously written address are separate ways to
+   enter the app. No code change proves that every old bookmark still works.
+3. Choose **Preview Change**. Both sides of the diff are read-only. Close the
+   foreground diff to return to the original editor. Choose **Apply Change**
+   to recheck and submit just that replacement, or cancel to leave it untouched.
+   The edit affects the current app now; it does not install a different router.
+4. Choose **Open Changed Site** to inspect the result. To reverse it, use **Undo**
+   once in that editor. Choose **Recheck** or rerun the command to inspect the
+   current project. Test the changed app and representative old addresses.
+
+**Review only** means the planner could not prove one change across all
+placements, including those hidden by a filter. Use **Compare Placements** when
+available to see why. A shared file, an unresolved receiver or another writer
+on the same link can rule out an edit. If a route, dependency, open editor or
+registration changes while reviewing, discard the preview and recheck. For a
+dirty source in an unsynchronized language mode, restore its usual mode, save
+or discard those changes first. Check mixed line endings and uncertain file
+encodings explicitly; the extension won't normalize a file as part of this edit.
 
 **Unchanged** means positive evidence for that placement. **Unresolved** means a
 specific interpretation is uncertain; **Coverage gaps** flag limits such as unproven
@@ -358,6 +387,17 @@ Other LSP clients can send `aurelia/routerMigration` with `uri`, `documentVersio
 and `page.nextCursor` as `page.cursor` with the same filters; discard stale results
 and restart without keys or cursor. Re-read the same page and compare `evidenceKey`
 before navigating. Do not mix cursors between apps, filters or pins.
+
+For the corrected pin only, `aurelia/routerMigrationEdit` accepts the same
+open `uri`, `documentVersion` and `target`, the inventory's `revision` and
+`reviewKey`, and the selected row's `siteId`. Do not send a project, filter,
+path, range or replacement. This request is read-only. For a `proposed` result,
+review the complete placement evidence and diff, then repeat the exact request
+with its `planKey`. Require the identical proposal, including its `proposalId`,
+verify the current editor buffers, target version, physical identity and bytes
+against the workspace edit transaction, and reject partial conversions. The
+client owns explicit confirmation, application and undo. A `refused`, stale,
+unavailable or ambiguous answer never authorizes an edit.
 
 ### Review a router link
 

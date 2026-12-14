@@ -25,7 +25,7 @@ export function* previewFiles(
       const { start, end } = edit.range;
       return {
         start: starts[start.line]! + start.character, end: starts[end.line]! + end.character,
-        position: start, newText: edit.newText,
+        position: start, range: edit.range, newText: edit.newText,
       };
     }).sort((a, b) => a.start - b.start);
     const parts: string[] = [];

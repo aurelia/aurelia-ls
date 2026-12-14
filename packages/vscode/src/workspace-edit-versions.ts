@@ -311,7 +311,7 @@ function isFileBuffer(uri: Uri): boolean {
   return uri.scheme === "file" || uri.scheme === "vscode-remote";
 }
 
-async function physicalPathForUri(
+export async function physicalPathForUri(
   vscode: Pick<VscodeApi, "Uri">,
   input: string | Uri,
 ): Promise<string | null> {
