@@ -238,13 +238,13 @@ export function discoverInstalledProduct(extensionsDirectory, identity) {
     const entryPath = path.join(extensionsDirectory, entry.name);
     const info = lstatSync(entryPath);
     if (info.isSymbolicLink()) throw new Error(`Installed extensions root contains a symbolic link: ${entryPath}`);
-    if (entry.isFile()) {
+    if (info.isFile()) {
       if (!allowedExtensionsRootMetadata.has(entry.name)) {
         throw new Error(`Unexpected installer metadata in extensions root: ${entry.name}`);
       }
       continue;
     }
-    if (!entry.isDirectory()) throw new Error(`Unsupported extensions-root entry: ${entry.name}`);
+    if (!info.isDirectory()) throw new Error(`Unsupported extensions-root entry: ${entry.name}`);
     assertRegularRealDirectory(entryPath, "Installed extension directory");
     const packagePath = path.join(entryPath, "package.json");
     if (!existsSync(packagePath)) throw new Error(`Installed extension directory has no package.json: ${entryPath}`);
@@ -286,6 +286,33 @@ export function discoverInstalledProduct(extensionsDirectory, identity) {
 }
 
 export function verifyInstalledInventory(receipt, extensionPath, installWindow, installerVersion, metadataProfile) {
+  return verifyInventory(receipt, extensionPath, installWindow, installerVersion, metadataProfile, readLocalManifest);
+}
+
+function readLocalManifest(source) {
+  const sourcePath = path.resolve(repoRoot, source.path);
+  assertStrictChild(repoRoot, sourcePath, "Installed package.json archive authority");
+  assertRegularRealFile(sourcePath, "Installed package.json archive authority");
+  return readFileSync(sourcePath);
+}
+
+// For comparisons only. A published extension's package.json is not the one
+// in this checkout. Bind it to the recorded archive and keep the installation
+// checks identical, including the host-specific package.json transformation.
+export async function archivedInventoryVerifier(receipt, archive) {
+  if (receipt.schemaVersion !== artifactSchemaVersion || !Buffer.isBuffer(archive)
+    || archive.length !== receipt.artifact?.bytes || sha256(archive) !== receipt.artifact.sha256) {
+    throw new Error("Reference VSIX does not match the recorded artifact.");
+  }
+  const zip = await createRequire(import.meta.url)("jszip").loadAsync(archive, { checkCRC32: true });
+  const entry = zip.file("extension/package.json");
+  if (!entry) throw new Error("Reference VSIX has no package manifest.");
+  const bytes = await entry.async("nodebuffer");
+  return (extensionPath, installWindow, installerVersion, metadataProfile) =>
+    verifyInventory(receipt, extensionPath, installWindow, installerVersion, metadataProfile, () => bytes);
+}
+
+function verifyInventory(receipt, extensionPath, installWindow, installerVersion, metadataProfile, readManifest) {
   requireInstallWindow(installWindow);
   requireInstallerContext(installerVersion, metadataProfile);
   const payload = receipt.entries
@@ -360,6 +387,7 @@ export function verifyInstalledInventory(receipt, extensionPath, installWindow, 
         installWindow,
         installerVersion,
         metadataProfile,
+        readManifest,
       );
     }
     const digest = sha256(bytes);
@@ -394,7 +422,7 @@ function requireInstallWindow(installWindow) {
   }
 }
 
-function verifyInstalledPackageManifest(receipt, entry, installedBytes, installWindow, installerVersion, metadataProfile) {
+function verifyInstalledPackageManifest(receipt, entry, installedBytes, installWindow, installerVersion, metadataProfile, readManifest) {
   const source = entry.source;
   if (
     source?.kind !== "local"
@@ -405,10 +433,7 @@ function verifyInstalledPackageManifest(receipt, entry, installedBytes, installW
   ) {
     throw new Error("Installed package.json requires an exact local archive authority.");
   }
-  const sourcePath = path.resolve(repoRoot, source.path);
-  assertStrictChild(repoRoot, sourcePath, "Installed package.json archive authority");
-  assertRegularRealFile(sourcePath, "Installed package.json archive authority");
-  const sourceBytes = readFileSync(sourcePath);
+  const sourceBytes = readManifest(source);
   const sourceDigest = sha256(sourceBytes);
   if (
     sourceBytes.length !== source.bytes
@@ -1439,10 +1464,12 @@ function regularTree(root, ignoredTopLevel = new Set()) {
       const candidate = path.join(directory, entry.name);
       const info = lstatSync(candidate);
       if (info.isSymbolicLink()) throw new Error(`Installed payload contains a symbolic link: ${candidate}`);
-      if (entry.isDirectory()) {
+      // Use the non-following stat here too: Dirent can classify a regular
+      // Windows file carrying a reparse tag as a link.
+      if (info.isDirectory()) {
         directories.push(candidate);
         visit(candidate, depth + 1);
-      } else if (entry.isFile()) {
+      } else if (info.isFile()) {
         files.push(candidate);
       } else {
         throw new Error(`Installed payload contains an unsupported filesystem entry: ${candidate}`);

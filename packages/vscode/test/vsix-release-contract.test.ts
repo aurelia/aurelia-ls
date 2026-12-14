@@ -1,5 +1,6 @@
 import {
   appendFileSync,
+  Dirent,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -15,7 +16,7 @@ import {
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import JSZip from "jszip";
 
 interface ExpectedEntry {
@@ -815,6 +816,21 @@ describe("VSIX release surface", () => {
       expect(entries.has(required), `missing canonical archive input ${required}`).toBe(true);
     }
     expect([...entries.keys()]).not.toContain(expect.stringMatching(/\.map$/u));
+  });
+
+  test("checks actual TypeScript files even when directory listings suggest a link", async () => {
+    const artifact = await loadArtifactModule();
+    const fixture = canonicalInputFixture();
+    const isLink = Dirent.prototype.isSymbolicLink;
+    const listing = vi.spyOn(Dirent.prototype, "isSymbolicLink").mockImplementation(function (this: Dirent) {
+      return this.name === "typescript.js" || isLink.call(this);
+    });
+    try {
+      const entries = artifact.expectedArchiveEntries(fixture.extensionRoot, fixture.options);
+      expect(entries.has("extension/dist/node_modules/typescript/lib/typescript.js")).toBe(true);
+    } finally {
+      listing.mockRestore();
+    }
   });
 
   test("rejects missing canonical TypeScript inputs and unexpected dist files", async () => {

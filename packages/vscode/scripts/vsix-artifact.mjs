@@ -138,11 +138,15 @@ function walkRegularFiles(root) {
     if (directoryInfo.isSymbolicLink() || !directoryInfo.isDirectory()) {
       throw new Error(`Release input directory must be a regular directory: ${directory}`);
     }
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const absolute = path.join(directory, entry.name);
+    // On Windows a directory listing can label a regular reparse file as a
+    // symlink. Inspect the entry itself, without following a link.
+    for (const name of readdirSync(directory)) {
+      const absolute = path.join(directory, name);
+      const entry = lstatSync(absolute);
       if (entry.isSymbolicLink()) {
         throw new Error(`Release input must not contain symlinks: ${absolute}`);
       }
+      assertCanonicalDescendant(root, absolute, "Release input");
       if (entry.isDirectory()) {
         visit(absolute);
       } else if (entry.isFile()) {

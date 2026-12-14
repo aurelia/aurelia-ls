@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "vitest";
+import JSZip from "jszip";
 import {
   existsSync,
   cpSync,
@@ -771,7 +772,24 @@ describe("installed VSIX release gate", () => {
         equal: true,
       },
     });
+    const zip = new JSZip();
+    zip.file("extension/package.json", sourcePackageBytes);
+    zip.file("extension.vsixmanifest", manifestBytes);
+    const archive = await zip.generateAsync({ type: "nodebuffer" });
+    const published = {
+      ...receipt, schemaVersion: "aurelia-ls/vscode-vsix-artifact/v1",
+      artifact: { bytes: archive.length, sha256: gate.sha256(archive) },
+    };
+    const reference = await gate.archivedInventoryVerifier(published, archive);
+    const checkReference = () => reference(payloadRoot, installWindow, "1.135.0", gate.installedPackageManifestProfile.Current);
+    const verified = verifyInventory();
+    writeFileSync(packageAuthorityPath, '{"development":true}\n');
+    expect(checkReference()).toEqual(verified);
+    expect(() => verifyInventory()).toThrow(/authority bytes drifted/u);
+    writeFileSync(packageAuthorityPath, sourcePackageBytes);
+    await expect(gate.archivedInventoryVerifier(published, Buffer.alloc(archive.length))).rejects.toThrow(/recorded artifact/u);
     writeFileSync(path.join(payloadRoot, "stale.js"), "stale\n");
+    expect(checkReference).toThrow(/inventory mismatch/u);
     expect(() => verifyInventory()).toThrow(/inventory mismatch/u);
     unlinkSync(path.join(payloadRoot, "stale.js"));
     writeFileSync(path.join(payloadRoot, ".vsixmanifest"), "wrong control\n");
