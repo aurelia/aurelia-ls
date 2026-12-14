@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { until } from "./window.mjs";
+import { until, command, saveAll as save } from "./window.mjs";
 
 const model = "product-card.ts";
 const view = "product-card.html";
@@ -8,49 +8,6 @@ const source = "app.ts";
 const nativeRename = page => page.locator(".rename-box input:visible, .rename-box textarea:visible, input.rename-input:visible").first();
 const quickInput = page => page.locator(".quick-input-widget input:visible").first();
 const panel = page => page.locator(".part.panel").first();
-
-async function command(page, name) {
-  await page.keyboard.press("F1");
-  const input = quickInput(page);
-  await input.fill(">" + name);
-  await page.locator(".quick-input-widget:visible").getByText(name, { exact: true }).first().waitFor();
-  await input.press("Enter");
-}
-
-export async function checkRouteReview({ page, read, write, snap }) {
-  const original = read(source);
-  const updated = original.replace("id: 'reports'", "id: 'records'");
-  assert.notEqual(updated, original);
-  const bare = page.locator(".quick-input-widget:visible .monaco-list-row")
-    .filter({ hasText: 'load="reports"' }).first();
-  await command(page, "Aurelia: Review Router Migration to #2595");
-  await bare.waitFor();
-  assert.match(await bare.innerText(), /selects Archive/u);
-  await snap("original");
-  write(source, updated);
-  await bare.click();
-  const recheck = page.locator(".notifications-toasts").getByText("Recheck", { exact: true }).first();
-  await recheck.waitFor();
-  assert.equal(await page.getByText("Open Source", { exact: true }).count(), 0);
-  await snap("invalidated");
-  await recheck.click();
-  await bare.waitFor();
-  assert.doesNotMatch(await bare.innerText(), /selects Archive/u);
-  await bare.click();
-  await page.getByText("Open Source", { exact: true }).first().waitFor();
-  const detail = await page.locator(".monaco-dialog-box").innerText();
-  assert.match(detail, /Report via path/u);
-  assert.doesNotMatch(detail, /Archive via id/u);
-  await snap("rechecked");
-  await page.keyboard.press("Escape");
-  assert.equal(read(source), updated);
-}
-
-async function save(page) {
-  await page.keyboard.press("Control+k");
-  await page.keyboard.press("s");
-  await page.locator(".tab.dirty").first().waitFor({ state: "hidden" });
-}
 
 async function expectProblems(page, name) {
   // A second, unrelated error must not vanish when the edited one is repaired.

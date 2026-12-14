@@ -33,6 +33,20 @@ export async function until(description, read) {
   throw new Error("Timed out waiting for " + description);
 }
 
+export async function command(page, name) {
+  await page.keyboard.press("F1");
+  const input = page.locator(".quick-input-widget input:visible").first();
+  await input.fill(">" + name);
+  await page.locator(".quick-input-widget:visible").getByText(name, { exact: true }).first().waitFor();
+  await input.press("Enter");
+}
+
+export async function saveAll(page) {
+  await page.keyboard.press("Control+k");
+  await page.keyboard.press("s");
+  await page.locator(".tabs-container .tab.dirty").first().waitFor({ state: "hidden" });
+}
+
 // Only the new process's own private data directory / captured stderr can
 // supply the ephemeral endpoint. Never attach to a user's existing session.
 function endpoint(data, log) {

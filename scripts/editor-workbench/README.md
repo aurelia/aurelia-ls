@@ -39,6 +39,9 @@ journey stops the run. The temporary area includes package links.
 | `retire` | Disable and reactivate the extension's analysis in the disposable folder while HTML F2 is open. The old request must not fall through to a local tag edit, and the next valid F2 must change both tags and the declaration. |
 | `focus` | Type in a sibling editor, close an inactive rename diff and keep typing. The previous picker must not return or consume any of the new text. |
 | `review` | Change a closed route declaration after the picker opens. Recheck instead of presenting the obsolete explanation, and verify the new destination. |
+| `migrate` | Review a link with an unsaved line in the file. Inspect different results for the original link and written address. Preview, confirm and save one of two identical links, then undo once without losing the draft. |
+| `migration-stale` | Change only the route table during final confirmation. Check refusal, fresh results and exact source after saving. |
+| `migration-shared` | Filter to changed placements. Verify that a hidden unchanged placement blocks a shared template edit. Preview the root router call across both placements, apply to a closed TS file, open the changed method and undo there. |
 | `opening` | F2 as soon as the extension starts loading its server. A TS edit alone is insufficient. `phase.txt` records whether normal registration was already logged; the [unit tests](../../packages/vscode/test/features/rename/activation-rename.test.ts) control the race deterministically. |
 | `capture`, `resource` | TS rename into a template local and an invalid HTML component rename. Both must visibly refuse without a built-in fallback edit. |
 | `primary` | Renaming a custom attribute's primary bindable from a named option also moves its literal `defaultProperty`. The unqualified `display-hint.bind` stays as written. Check all five edits and undo once. |

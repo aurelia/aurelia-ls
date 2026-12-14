@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { until } from "./window.mjs";
-import { checkRouteReview, continuous } from "./continuous.mjs";
+import { until, saveAll } from "./window.mjs";
+import { migrationJourneys, routeSetup } from "./migration.mjs";
+import { continuous } from "./continuous.mjs";
 
 const model = "product-card.ts";
 const view = "product-card.html";
@@ -11,12 +12,6 @@ const active = { file: model, anchor: "labelText", offset: 3 };
 
 function current(read) {
   return Object.fromEntries([model, view, app, caller, hint].map(name => [name, read(name)]));
-}
-
-async function saveAll(page) {
-  await page.keyboard.press("Control+k");
-  await page.keyboard.press("s");
-  await page.locator(".tabs-container .tab.dirty").first().waitFor({ state: "hidden" });
 }
 
 async function f2(page, oldName, newName) {
@@ -120,28 +115,8 @@ async function preview(context, { changeOtherFile }) {
   }
 }
 
-function routeSetup({ read, write }) {
-  write("main.ts", "import { RouterConfiguration } from '@aurelia/router';\n"
-    + read("main.ts").replace("Aurelia.app(", "Aurelia.register(RouterConfiguration).app("));
-  write(app, `import { route } from '@aurelia/router';
-import { customElement } from 'aurelia';
-import template from './app.html';
-@customElement({ name: 'archive-page', template: 'Archive' }) export class Archive {}
-@customElement({ name: 'report-page', template: 'Report' }) export class Report {}
-@route({ routes: [
-  { id: 'reports', path: 'archive', component: Archive },
-  { id: 'report-list', path: 'reports', component: Report },
-] })
-@customElement({ name: 'route-lab', template })
-export class App {}
-`);
-  write(caller, '<!-- 📊 -->\r\n<a load="reports">Open</a>\r\n'
-    + '<a load="rep?ref=123#frag">Filtered</a>\r\n<au-viewport></au-viewport>\r\n');
-  return { file: caller, anchor: "rep?", offset: 3 };
-}
-
 export const journeys = {
-  review: { setup: routeSetup, check: checkRouteReview },
+  ...migrationJourneys,
   ...continuous,
   opening: {
     onOpen: true,
