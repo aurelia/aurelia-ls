@@ -951,7 +951,7 @@ export class TypeSystemProjectBuilder {
       {
         totalMilliseconds: performance.now() - started,
         phases,
-        typeScript: readTypeSystemTypeScriptEnvironment(project.rootDir, project.workspaceRootDir),
+        typeScript: readTypeSystemTypeScriptEnvironment(project.rootDir, project.workspaceRootDir, inputReadScope.host),
         compilerOptions: typeSystemProjectCompilerOptionsProfile(options),
         hostSourceFileCache: diffCompilerHostSourceFileCacheStats(
           sharedCompilerHostSourceFileCache.snapshot(),

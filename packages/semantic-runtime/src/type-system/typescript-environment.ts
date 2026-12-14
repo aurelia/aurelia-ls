@@ -1,7 +1,7 @@
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import ts from 'typescript';
+import type { SemanticRuntimeProjectInputHost } from '../kernel/project-input.js';
 
 const requireFromThisModule = createRequire(import.meta.url);
 
@@ -32,18 +32,22 @@ export interface TypeSystemTypeScriptEnvironment {
 export function readTypeSystemTypeScriptEnvironment(
   projectRootDir: string,
   workspaceRootDir: string,
+  host: SemanticRuntimeProjectInputHost,
 ): TypeSystemTypeScriptEnvironment {
-  const analyzer = readAnalyzerTypeScriptPackage();
-  const workspace = readWorkspaceTypeScriptPackage(projectRootDir)
-    ?? readWorkspaceTypeScriptPackage(workspaceRootDir);
+  // The compiler is the loaded module. Only the workspace side is mutable
+  // project input, including a nearer package appearing or a junction moving.
+  const analyzer = { version: ts.version, packageJsonPath: resolveAnalyzerTypeScriptPackageJsonPath() };
+  const workspace = readWorkspaceTypeScriptPackage(host, projectRootDir)
+    ?? readWorkspaceTypeScriptPackage(host, workspaceRootDir);
   return {
     analyzer,
     workspace,
-    versionRelation: typeScriptVersionRelation(analyzer, workspace),
+    versionRelation: typeScriptVersionRelation(host, analyzer, workspace),
   };
 }
 
 function typeScriptVersionRelation(
+  host: SemanticRuntimeProjectInputHost,
   analyzer: TypeSystemTypeScriptPackageSummary,
   workspace: TypeSystemTypeScriptPackageSummary | null,
 ): TypeSystemTypeScriptVersionRelation {
@@ -53,7 +57,7 @@ function typeScriptVersionRelation(
   if (
     analyzer.packageJsonPath != null
     && workspace.packageJsonPath != null
-    && normalizeComparablePackagePath(analyzer.packageJsonPath) === normalizeComparablePackagePath(workspace.packageJsonPath)
+    && normalizeComparablePackagePath(analyzer.packageJsonPath) === normalizeComparablePackagePath(host.realpath(workspace.packageJsonPath))
   ) {
     return TypeSystemTypeScriptVersionRelation.SamePackage;
   }
@@ -63,29 +67,10 @@ function typeScriptVersionRelation(
 }
 
 function normalizeComparablePackagePath(packageJsonPath: string): string {
-  const normalized = readRealPackagePath(packageJsonPath);
+  const normalized = path.resolve(packageJsonPath);
   return process.platform === 'win32'
     ? normalized.toLowerCase()
     : normalized;
-}
-
-function readRealPackagePath(packageJsonPath: string): string {
-  try {
-    return realpathSync.native(packageJsonPath);
-  } catch {
-    return path.resolve(packageJsonPath);
-  }
-}
-
-function readAnalyzerTypeScriptPackage(): TypeSystemTypeScriptPackageSummary {
-  const packageJsonPath = resolveAnalyzerTypeScriptPackageJsonPath();
-  const version = packageJsonPath == null
-    ? ts.version
-    : readPackageJsonVersion(packageJsonPath) ?? ts.version;
-  return {
-    version,
-    packageJsonPath,
-  };
 }
 
 function resolveAnalyzerTypeScriptPackageJsonPath(): string | null {
@@ -97,13 +82,14 @@ function resolveAnalyzerTypeScriptPackageJsonPath(): string | null {
 }
 
 function readWorkspaceTypeScriptPackage(
+  host: SemanticRuntimeProjectInputHost,
   rootDir: string,
 ): TypeSystemTypeScriptPackageSummary | null {
-  const packageJsonPath = findAncestorPackageJson(rootDir, path.join('node_modules', 'typescript', 'package.json'));
+  const packageJsonPath = findAncestorPackageJson(host, rootDir, path.join('node_modules', 'typescript', 'package.json'));
   if (packageJsonPath == null) {
     return null;
   }
-  const version = readPackageJsonVersion(packageJsonPath);
+  const version = readPackageJsonVersion(host.readFile(packageJsonPath));
   return version == null
     ? null
     : {
@@ -113,13 +99,14 @@ function readWorkspaceTypeScriptPackage(
 }
 
 function findAncestorPackageJson(
+  host: SemanticRuntimeProjectInputHost,
   rootDir: string,
   relativePackageJsonPath: string,
 ): string | null {
   let current = path.resolve(rootDir);
   while (true) {
     const candidate = path.join(current, relativePackageJsonPath);
-    if (existsSync(candidate)) {
+    if (host.fileExists(candidate)) {
       return candidate;
     }
     const parent = path.dirname(current);
@@ -130,9 +117,10 @@ function findAncestorPackageJson(
   }
 }
 
-function readPackageJsonVersion(packageJsonPath: string): string | null {
+function readPackageJsonVersion(text: string | undefined): string | null {
+  if (text == null) return null;
   try {
-    const parsed = JSON.parse(readFileSync(packageJsonPath, 'utf8')) as { readonly version?: unknown };
+    const parsed = JSON.parse(text) as { readonly version?: unknown };
     return typeof parsed.version === 'string' && parsed.version.length > 0
       ? parsed.version
       : null;

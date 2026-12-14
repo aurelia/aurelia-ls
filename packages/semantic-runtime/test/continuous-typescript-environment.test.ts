@@ -1,0 +1,66 @@
+import { mkdirSync, symlinkSync, unlinkSync } from 'node:fs';
+import path from 'node:path';
+import ts from 'typescript';
+import { expect, test } from 'vitest';
+
+import { semanticRuntimeAnalysisReceiptFor as receipt } from '../src/api/analysis-receipt.js';
+import type { SemanticTypeScriptDiagnosticsResult } from '../src/api/contracts.js';
+import { createSemanticRuntime } from '../src/api/runtime.js';
+import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
+import { MutableProjectSourceOverlay } from './support/incremental-conformance.js';
+import { routerReviewApp } from './support/router-review-app.js';
+
+test('diagnostic scope follows a newly installed, dirty or relinked workspace TypeScript without source edits', async () => {
+  const { root, save, dispose } = routerReviewApp();
+  const folder = path.join(root, 'node_modules', 'typescript');
+  const file = path.join(folder, 'package.json');
+  const other = path.join(root, '.alternate');
+  const link = (target: string) => symlinkSync(target, folder, process.platform === 'win32' ? 'junction' : 'dir');
+  mkdirSync(path.dirname(folder));
+  mkdirSync(other);
+  const manifest = (version: string) => JSON.stringify({ name: 'typescript', version });
+  save('.alternate/package.json', manifest('5.8.2'));
+  const overlay = new MutableProjectSourceOverlay();
+  const runtime = await createSemanticRuntime({
+    workspaceRoot: root,
+    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(overlay)),
+  });
+  const ask = () => runtime.answerAppQuery({
+    kind: 'typescript-diagnostics', page: { size: 0 }, inquiryProfile: 'lsp-cursor', appRetention: 'retain-app',
+  });
+  const info = (result: Awaited<ReturnType<typeof ask>>) => (result.value as SemanticTypeScriptDiagnosticsResult).typeScript;
+  try {
+    const initial = await ask();
+    link(other);
+    expect(receipt(initial)!.isCurrent()).toBe(false);
+    const installed = await ask();
+    expect(info(installed).workspace).toMatchObject({ version: '5.8.2', packageJsonPath: file });
+    save('.alternate/package.json', manifest('5.9.3'));
+    expect(receipt(installed)!.isCurrent()).toBe(false);
+    const changed = await ask();
+    expect(info(changed).workspace?.version).toBe('5.9.3');
+    overlay.write(file, manifest('5.7.1'));
+    expect(receipt(changed)!.isCurrent()).toBe(false);
+    const dirty = await ask();
+    expect(info(dirty).workspace?.version).toBe('5.7.1');
+    overlay.write(file, manifest('5.9.3'));
+    expect(receipt(dirty)!.isCurrent()).toBe(false);
+    expect(info(await ask())).toEqual(info(changed));
+
+    // Same visible version and logical locator, different physical package.
+    overlay.write(file, manifest(ts.version));
+    save('.alternate/package.json', manifest(ts.version));
+    const distinct = await ask();
+    expect(info(distinct).versionRelation).toBe('same-version-different-package');
+    const analyzer = info(distinct).analyzer.packageJsonPath!;
+    unlinkSync(folder);
+    link(path.dirname(analyzer));
+    expect(receipt(distinct)!.isCurrent()).toBe(false);
+    const shared = await ask();
+    expect(info(shared).versionRelation).toBe('same-package');
+    unlinkSync(folder);
+    link(other);
+    expect(receipt(shared)!.isCurrent()).toBe(false);
+    expect(info(await ask())).toEqual(info(distinct));
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 90_000);
