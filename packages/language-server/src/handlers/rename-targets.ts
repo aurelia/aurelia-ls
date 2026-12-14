@@ -12,12 +12,22 @@ export async function renameTargetProblem(
   origin: string,
   edit: ProtocolWorkspaceEdit,
 ): Promise<string | null> {
-  const { documentUris } = ctx;
   const { owners } = (await operation.authoredSourceOwnership(origin)).value;
   if (owners.length !== 1) return "The selected source does not have a unique Aurelia project.";
-  const { projectKey, projectRootDir } = owners[0]!;
+  if (!edit.aureliaRename) return "The rename has no verifiable project evidence.";
+  return projectEditTargetProblem(ctx, operation, owners[0]!, edit);
+}
+
+/** Project ownership must come from the current managed read, never a project id supplied by the editor. */
+export async function projectEditTargetProblem(
+  ctx: ServerContext,
+  operation: SemanticRuntimeLspOperation,
+  { projectKey, projectRootDir }: { readonly projectKey: string; readonly projectRootDir: string },
+  edit: ProtocolWorkspaceEdit,
+): Promise<string | null> {
+  const { documentUris } = ctx;
   const transaction = edit.aureliaWorkspaceEditTransaction;
-  if (!transaction?.documents.length || !edit.aureliaRename) return "The rename has no verifiable project evidence.";
+  if (!transaction?.documents.length) return "The edit has no verifiable source transaction.";
   let physicalRoot: string;
   try {
     physicalRoot = realpathSync.native(projectRootDir);

@@ -3562,8 +3562,8 @@ export function mapSemanticRuntimeTemplatePrepareRename(
   };
 }
 
-/** Rename mapping result: a complete WorkspaceEdit or the reasons no edit may be applied. */
-export interface SemanticRuntimeRenameEditMapping {
+/** A complete WorkspaceEdit or the reasons no edit may be applied. */
+export interface SemanticRuntimeEditMapping {
   readonly edit: ProtocolWorkspaceEdit | null;
   /** Human-readable reasons for rows that could not be mapped or failed old-text validation. */
   readonly failures: readonly string[];
@@ -3596,7 +3596,7 @@ export function mapSemanticRuntimeTemplateRenameEdit(
     readonly documentUris: WorkspaceDocumentUris;
     readonly originDocument: TextDocument;
   },
-): SemanticRuntimeRenameEditMapping {
+): SemanticRuntimeEditMapping {
   if (answer.value.status !== "available" || answer.value.edits.length === 0) {
     return { edit: null, failures: ["The rename answer carries no applicable edits."] };
   }
@@ -3621,7 +3621,7 @@ export function mapSemanticRuntimeTemplateRenameEdit(
   return { ...mapped, edit: { ...mapped.edit, aureliaRename: { selectionKey, planKey, preservedAliases } } };
 }
 
-function mapSemanticRuntimeWorkspaceEditRows(
+export function mapSemanticRuntimeWorkspaceEditRows(
   rows: readonly SemanticRuntimeWorkspaceEditRow[],
   options: {
     readonly documentUris: WorkspaceDocumentUris;
@@ -3629,7 +3629,7 @@ function mapSemanticRuntimeWorkspaceEditRows(
     readonly lookupDocumentSnapshot: LookupDocumentSnapshotFn;
     readonly emptyFailure: string;
   },
-): SemanticRuntimeRenameEditMapping {
+): SemanticRuntimeEditMapping {
   const documentChanges = new Map<string, {
     textDocument: { uri: string; version: number | null };
     edits: MappedSemanticRuntimeWorkspaceEdit[];

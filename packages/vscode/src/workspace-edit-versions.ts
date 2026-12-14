@@ -155,7 +155,7 @@ export async function workspaceEditTransactionMismatches(
     }
     const text = open?.getText() ?? closedText.get(key);
     if (text != null && aureliaWorkspaceEditContentRevision(text) !== expected.contentRevision) {
-      mismatches.push(`${expected.uri} content changed after the rename was planned`);
+      mismatches.push(`${expected.uri} content changed after the edit was planned`);
     } else if (text != null) {
       const visible = open ? text : text.replace(/^\uFEFF/u, "");
       if (!validEditRanges(targets.get(key)!.ranges, visible)) {
@@ -168,7 +168,7 @@ export async function workspaceEditTransactionMismatches(
     if (expected.physicalPath != null && physical == null) {
       mismatches.push(`${expected.uri} physical identity is no longer readable`);
     } else if (physical != null && physical !== expected.physicalPath) {
-      mismatches.push(`${expected.uri} physical identity changed after the rename was planned`);
+      mismatches.push(`${expected.uri} physical identity changed after the edit was planned`);
     }
   }
   return mismatches;
@@ -186,7 +186,7 @@ export async function assertWorkspaceEditTransactionCurrent(
     throw new Error(`${messagePrefix}: ${mismatches.join("; ")}`);
   }
   if (converted && !sameTextEdits(vscode, workspaceEdit, converted)) {
-    throw new Error("The editor did not preserve the complete Aurelia rename. No changes were applied.");
+    throw new Error("The editor did not preserve the complete Aurelia edit. No changes were applied.");
   }
   return editorText;
 }

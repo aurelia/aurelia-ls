@@ -1,6 +1,5 @@
-import { randomUUID } from "node:crypto";
 import type { ProtocolWorkspaceEdit, RenamePreparation } from "@aurelia-ls/language-server/protocol";
-import type { CancellationToken, CancellationTokenSource, QuickPickItem, Tab } from "vscode";
+import type { CancellationTokenSource, QuickPickItem } from "vscode";
 import type { ClientContext } from "../../core/context.js";
 import type { OwnContribution } from "../../core/feature.js";
 import { documentUriIdentityKey } from "../../core/uri-identity.js";
@@ -8,12 +7,11 @@ import type { VscodeApi } from "../../vscode-api.js";
 import { assertWorkspaceEditTransactionCurrent } from "../../workspace-edit-versions.js";
 import { assertRenamePlan } from "../rename/native-rename.js";
 import { projectReviewCommand, projectReviewSession } from "./project-review.js";
+import { createPreviewDiff, previewFiles, type FilePreview, type PreviewDiff } from "./edit-preview.js";
 
-const scheme = "aurelia-rename-preview";
 const changed = "The source, rename targets or project inputs changed. Run Preview Rename again.";
 const unavailable = "Place the cursor on an Aurelia symbol in a project template or script.";
 const cancelled = "No rename was applied.";
-type FilePreview = { name: string; before: string; after: string };
 type Item = QuickPickItem & (
   | { action: "apply" | "aliases" | "separator" }
   | { action: "diff"; file: FilePreview; line: number }
@@ -23,29 +21,8 @@ type Item = QuickPickItem & (
 function previewItems(vscode: VscodeApi, edit: ProtocolWorkspaceEdit, sources: ReadonlyMap<string, string>) {
   const items: Item[] = [];
   let count = 0;
-  for (const change of edit.documentChanges ?? []) {
-    if (!("textDocument" in change)) throw new Error(changed);
-    const uri = change.textDocument.uri;
-    const before = sources.get(uri);
-    if (before == null) throw new Error(changed);
-    const name = vscode.workspace.asRelativePath(vscode.Uri.parse(uri, true), true);
-    const starts = [0];
-    for (const match of before.matchAll(/\r\n?|\n/gu)) starts.push(match.index + match[0].length);
-    const edits = change.edits.map(edit => {
-      if (!("newText" in edit)) throw new Error(changed);
-      const { start, end } = edit.range;
-      return {
-        start: starts[start.line]! + start.character, end: starts[end.line]! + end.character,
-        position: start, newText: edit.newText,
-      };
-    }).sort((a, b) => a.start - b.start);
-    const parts: string[] = [];
-    let offset = 0;
-    for (const row of edits) {
-      parts.push(before.slice(offset, row.start), row.newText);
-      offset = row.end;
-    }
-    const file = { name, before, after: parts.join("") + before.slice(offset) };
+  for (const { file, starts, edits } of previewFiles(vscode, edit, sources, changed)) {
+    const { name, before } = file;
     items.push({ action: "separator", kind: vscode.QuickPickItemKind.Separator, label: name });
     for (const { start, end, position, newText } of edits) {
       const line = position.line;
@@ -69,78 +46,9 @@ function previewItems(vscode: VscodeApi, edit: ProtocolWorkspaceEdit, sources: R
   return { items, summary, preserved };
 }
 
-/** Both sides are read-only snapshots, so inspecting a diff never opens a closed edit target. */
 export function createRenamePreview(ctx: ClientContext, own: OwnContribution) {
   const { vscode } = ctx;
-  const snapshots = new Map<string, string>();
-  own(vscode.workspace.registerTextDocumentContentProvider(scheme, {
-    provideTextDocumentContent: uri => snapshots.get(uri.toString()),
-  }));
-  const compare = async (file: FilePreview, line: number, token: CancellationToken) => {
-    const id = randomUUID();
-    const snapshot = (side: "before" | "after") => {
-      const uri = vscode.Uri.parse(`${scheme}:/${id}/${side}/${encodeURIComponent(file.name.split(/[\\/]/u).at(-1)!)}`, true);
-      snapshots.set(uri.toString(), file[side]);
-      return uri;
-    };
-    const before = snapshot("before");
-    const after = snapshot("after");
-    const origin = vscode.window.activeTextEditor;
-    const groups = vscode.window.tabGroups;
-    const column = groups.activeTabGroup.viewColumn;
-    const matches = ({ input }: Tab) => input instanceof vscode.TabInputTextDiff
-      && input.original.toString() === before.toString() && input.modified.toString() === after.toString();
-    const remaining = () => groups.all.flatMap(group => group.tabs.filter(matches));
-    const subscriptions: { dispose(): void }[] = [];
-    const closed = new Promise<boolean>(resolve => {
-      let lastClosed = false;
-      let focused = true;
-      // VS Code can publish a tab close before switching the active text
-      // editor from the snapshot to the previous buffer. Wait for that event,
-      // not a timer or a forced showTextDocument that might interrupt typing.
-      const onFocus = () => {
-        const editor = vscode.window.activeTextEditor;
-        const uri = editor?.document.uri.toString();
-        const snapshot = uri === before.toString() || uri === after.toString();
-        if (!lastClosed) {
-          if (editor && remaining().length) focused = snapshot;
-          return;
-        }
-        // The minimum host can replace the Tab object for an unchanged
-        // editor. Compare the group and the live document instead.
-        const group = groups.activeTabGroup;
-        const tab = group.activeTab;
-        if (!focused || !tab || group.viewColumn !== column) resolve(false);
-        else if (editor && !snapshot) resolve(editor.document === origin?.document);
-        else if (!(tab.input instanceof vscode.TabInputText || tab.input instanceof vscode.TabInputTextDiff)) {
-          resolve(false);
-        }
-      };
-      subscriptions.push(token.onCancellationRequested(() => resolve(false)));
-      subscriptions.push(vscode.window.onDidChangeActiveTextEditor(onFocus));
-      subscriptions.push(groups.onDidChangeTabs(event => {
-        if (event.closed.some(matches) && !remaining().length) lastClosed = true;
-        if (lastClosed) onFocus();
-      }));
-    });
-    try {
-      await vscode.commands.executeCommand("vscode.diff", before, after, `Rename · ${file.name} · Close preview to continue`, {
-        viewColumn: vscode.ViewColumn.Active, preserveFocus: false, preview: false,
-        selection: new vscode.Range(line, 0, line, 0),
-      });
-      const resume = await closed;
-      if (token.isCancellationRequested) {
-        const tabs = remaining();
-        if (tabs.length) await groups.close(tabs, true);
-        return false;
-      }
-      return resume;
-    } finally {
-      for (const subscription of subscriptions) subscription.dispose();
-      snapshots.delete(before.toString());
-      snapshots.delete(after.toString());
-    }
-  };
+  const compare = createPreviewDiff(ctx, own, "aurelia-rename-preview", "Rename");
   return projectReviewCommand(ctx, own, "Could not preview this rename. Check Aurelia Output.", async cancellation => {
     try {
       return await previewRename(ctx, cancellation, compare);
@@ -156,7 +64,7 @@ export function createRenamePreview(ctx: ClientContext, own: OwnContribution) {
 
 async function previewRename(
   ctx: ClientContext, cancellation: CancellationTokenSource,
-  compare: (file: FilePreview, line: number, token: CancellationToken) => Promise<boolean>,
+  compare: PreviewDiff,
 ): Promise<boolean> {
   const { vscode, lsp, languageClient } = ctx;
   const { token } = cancellation;
