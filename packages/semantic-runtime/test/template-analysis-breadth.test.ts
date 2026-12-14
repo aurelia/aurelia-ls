@@ -25,7 +25,9 @@ import {
 } from '../src/api/app-query-policy.js';
 import { semanticAppQueryCatalogRow } from '../src/api/app-query-catalog.js';
 import { resourceLocalRuntimeBindings } from '../src/template/runtime-resource-ownership.js';
+import type { TemplateCompilationProjectEmission } from '../src/template/template-compilation-project-pass.js';
 import { OpenSeamReasonKind } from '../src/kernel/open-seam.js';
+import type { KernelStoreReadView } from '../src/kernel/store.js';
 
 const packageRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -155,9 +157,9 @@ describe('template analysis breadth', () => {
     // The AOT branch publishes projection-provider definitions and their exact products explicitly; retain tight
     // pressure bounds without treating the richer topology as the older pre-provider counts.
     expect(local.pressure.controllers).toBeLessThanOrEqual(105);
-    // The three guarded collection-observation phases of content/interpolation results add 1,152 kernel
-    // records on this workload. Omitting just those operations gives 13,371 and the same 101 controllers.
-    expect(local.pressure.records).toBeLessThanOrEqual(13_500 + 1_152);
+    // Isolating the root's dependencies changed only compiler worlds. Keep all other records at the
+    // pre-isolation count (14,648 total minus 587 world records), including collection observation.
+    expect(local.pressure.records - local.pressure.worldRecords).toBeLessThanOrEqual(14_648 - 587);
   }, 60_000);
 
   test('preserves parent bindable targets and global public binding rows', async () => {
@@ -418,8 +420,60 @@ async function projectedAnswers(
         0,
       ),
       records: runtime.workspace.store.readTelemetrySnapshot().totalRecords,
+      worldRecords: assertProjectionCompilerWorlds(app.emission.templates, runtime.workspace.store),
     },
   };
+}
+
+function assertProjectionCompilerWorlds(templates: TemplateCompilationProjectEmission, store: KernelStoreReadView) {
+  const compilationFor = (target: string) => {
+    const matches = templates.resources.filter(({ compilation }) => compilation.definition.target.localName === target);
+    expect(matches, target).toHaveLength(1);
+    return matches[0]!.compilation;
+  };
+  expect(templates.appWorld.compilerWorlds).toHaveLength(1);
+  const app = templates.appWorld.compilerWorlds[0]!;
+  const root = compilationFor('ContentProjectionTopologyApp').compilerWorld;
+  const receiver = compilationFor('ProjectionReceiver').compilerWorld;
+  const worlds = templates.compilerWorlds;
+  const expected = [app, root, receiver];
+
+  // The shared DI world costs at most 143 records. Root and receiver each add three local resource
+  // claims. A dependency-only owner adds just its own context claim, never a lookup for itself.
+  const base = 143;
+  expect(app.records.length).toBeLessThanOrEqual(base);
+  expect(root.records.length).toBeLessThanOrEqual(base + 3);
+  expect(receiver.records.length).toBeLessThanOrEqual(base + 3);
+  for (const [target, provider] of [
+    ['DeclaringComposeWidget', root],
+    ['OpaqueContentShell', root],
+    ['ReceivingComposeWidget', receiver],
+  ] as const) {
+    const { definition, compilerWorld } = compilationFor(target);
+    expected.push(compilerWorld);
+    expect(compilerWorld.records.length, target).toBeLessThanOrEqual(base + 1);
+    // Both widgets are named scoped-compose-widget: compare products, not just lookup names.
+    const product = definition.productHandle;
+    expect(product).not.toBeNull();
+    expect(provider.resourceResolver.el(definition.name)?.definitionProductHandle).toBe(product);
+    const members = worlds.flatMap(({ world, resourceScope }) => resourceScope.resources
+      .filter(resource => resource.definitionProductHandle === product).map(() => world.productHandle));
+    const lookups = worlds.flatMap(({ world, resourceScope }) => resourceScope.lookups
+      .filter(lookup => lookup.winner.definitionProductHandle === product).map(() => world.productHandle));
+    expect(members.sort(), target).toEqual([provider.world.productHandle, compilerWorld.world.productHandle].sort());
+    expect(lookups, target).toEqual([provider.world.productHandle]);
+  }
+  expect(worlds).toHaveLength(6);
+  expect(worlds.map(w => w.world.productHandle).sort()).toEqual(expected.map(w => w.world.productHandle).sort());
+  for (const { resourceScope } of worlds) {
+    const keys = resourceScope.lookups.map(lookup => lookup.lookupKey);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(resourceScope.exclusions).toHaveLength(0);
+  }
+  const records = worlds.flatMap(world => world.records);
+  expect(new Set(records.map(record => record.handle)).size).toBe(records.length);
+  expect(records.every(record => store.read(record.handle) != null)).toBe(true);
+  return records.length;
 }
 
 async function bindingDataFlows(
