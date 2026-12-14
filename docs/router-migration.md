@@ -21,6 +21,12 @@ and related sources for a finding. If a route, registration, package or
 buffer changes, recheck before relying on a previous selection. Reviewing
 doesn't switch live diagnostics or apply fixes.
 
+For example, if a teammate changes a route declaration on disk while the
+list is open, selecting a row can offer **Recheck** instead of showing the
+old destination. Rechecking starts a fresh project review, without the
+old filter or page. If you switched projects, run the command again
+from a document in the project you intend to review.
+
 For comparison directly in a template, set the following in the workspace
 folder's VS Code settings:
 

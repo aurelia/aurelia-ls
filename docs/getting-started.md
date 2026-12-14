@@ -66,12 +66,18 @@ Open an app with a bindable such as
 member name. The class and template read should change, but a consumer's
 `display-label.bind` is a public name, not another spelling to replace.
 
-Select a replacement to compare the file. Close the diff tab to return,
+Select a replacement to compare the file. Close the active diff tab to return,
 then choose **Apply All Changes** and **Apply Rename**, or cancel. If you
 changed a dependency during review, the command can refuse the old plan.
 Start a fresh preview rather than applying the old edits by hand.
 For immediate editing, use F2. See [Rename](../packages/vscode/README.md#rename)
 for the distinction from VS Code's built-in Refactor Preview.
+
+If you switch to another file and close the preview in the background,
+the picker stays closed so you can keep typing. Starting another Aurelia
+project review also cancels the previous one. If the language service
+restarts while F2 is open, dismiss the old input and start a fresh rename
+once the project is active again.
 
 ### Reviewing a framework upgrade in a source build
 
