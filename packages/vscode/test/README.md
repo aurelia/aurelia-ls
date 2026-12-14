@@ -56,6 +56,10 @@ Guidelines:
   iterating on one host journey, or pass
   `--shard=worker-lifecycle|rename-reliability|product-support` directly to the
   package runner after building and bundling.
+- The disposable product/support workspace sets `files.enableTrash: false`.
+  The Problems lifecycle test checks that workspace setting and still uses
+  VS Code's real workspace edit to delete and recreate the test file. It
+  needs neither a system recycle bin nor changes to a user's settings.
 - The Worker lifecycle shard tests a real review interrupted during its initial
   response. It also supplies a synthetic JSON-RPC diagnostic failure and delays
   a genuine retry across a source edit. Check the local support document for

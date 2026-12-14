@@ -180,6 +180,10 @@ async function renameWorkspaceResource(oldUri, newUri) {
 }
 
 async function deleteWorkspaceResource(uri) {
+  const files = vscode.workspace.getConfiguration("files", uri);
+  assert.strictEqual(files.inspect("enableTrash")?.workspaceValue, false,
+    "The disposable product-support workspace must not require a system recycle bin.");
+  assert.strictEqual(files.get("enableTrash"), false);
   const edit = new vscode.WorkspaceEdit();
   edit.deleteFile(uri, { recursive: false, ignoreIfNotExists: false });
   assert.strictEqual(

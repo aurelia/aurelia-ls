@@ -700,6 +700,10 @@ function prepareTestWorkspace(shard, lane) {
     "export const standaloneName = 1;\nconsole.log(standaloneName);\n",
   );
   writeFileSync(testWorkspace, JSON.stringify({
+    // The Problems lifecycle test deletes a disposable file via WorkspaceEdit.
+    // Some volumes have no OS trash. Keep that dependency out of this shard
+    // without changing the user profile or bypassing VS Code's edit handling.
+    ...(shard === "product-support" ? { settings: { "files.enableTrash": false } } : {}),
     folders: [
       { name: "hello-world", path: "hello-world" },
       ...(routedAureliaWorkspace == null
