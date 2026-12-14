@@ -694,6 +694,7 @@ async function runRenameProbe(client, fixtureRoot, probe, readFixtureText, openF
     renameNotificationCursor,
     "window/showMessage",
   );
+  requireMatchingRenameSelection(prepareResponse.result, renameResponse.result);
 
   const apply = renameResponse.error
     ? emptyApplyResult("rename-error", expectedOldTexts)
@@ -716,6 +717,19 @@ async function runRenameProbe(client, fixtureRoot, probe, readFixtureText, openF
     expectedOldTexts,
     apply,
   };
+}
+
+// A proposed name can be refused even after a successful prepare. An actual
+// edit, however, must still select exactly the subject prepared in this lane.
+export function requireMatchingRenameSelection(prepared, edit) {
+  if (prepared == null && edit == null) return;
+  const key = prepared?.selectionKey;
+  if (typeof key !== "string" || !/^[a-f0-9]{64}$/u.test(key)) {
+    throw new HarnessError("Expected a complete prepareRename selection key.");
+  }
+  if (edit != null && edit.aureliaRename?.selectionKey !== key) {
+    throw new HarnessError("Rename edit does not match the prepared selection.");
+  }
 }
 
 async function runReferencesProbe(client, fixtureRoot, probe, readFixtureText) {

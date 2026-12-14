@@ -14,7 +14,12 @@ import {
   laneDetectionPlanReceipt,
   parseLaneDetectionArguments,
 } from "../scripts/detect-lanes.mjs";
-import { laneStartupTimeoutMs, requireCurrentLaneTransaction, snapshotForProbe } from "../scripts/run-lane.mjs";
+import {
+  laneStartupTimeoutMs,
+  requireCurrentLaneTransaction,
+  requireMatchingRenameSelection,
+  snapshotForProbe,
+} from "../scripts/run-lane.mjs";
 import { AURELIA_WORKSPACE_EDIT_TRANSACTION_SCHEMA, aureliaWorkspaceEditContentRevision } from "../../language-server/out/protocol.js";
 
 const temporaryRoots: string[] = [];
@@ -28,6 +33,20 @@ afterEach(async () => {
 });
 
 describe("aggregate lane detection", () => {
+  test("requires identity continuity between a prepared subject and the actual rename edit", () => {
+    const prepared = { selectionKey: "a".repeat(64) };
+    const edit = { aureliaRename: { ...prepared } };
+    requireMatchingRenameSelection(prepared, edit);
+    requireMatchingRenameSelection(prepared, null);
+    requireMatchingRenameSelection(null, undefined);
+    expect(() => requireMatchingRenameSelection(null, edit)).toThrow(/prepareRename selection key/u);
+    expect(() => requireMatchingRenameSelection({}, null)).toThrow(/prepareRename selection key/u);
+    expect(() => requireMatchingRenameSelection({ selectionKey: "bad" }, null)).toThrow(/prepareRename selection key/u);
+    expect(() => requireMatchingRenameSelection(prepared, {})).toThrow(/does not match/u);
+    expect(() => requireMatchingRenameSelection(prepared, { aureliaRename: { selectionKey: "b".repeat(64) } }))
+      .toThrow(/does not match/u);
+  });
+
   test("checks the resolved edit against the fixture snapshot before applying it", async () => {
     const root = await mkdtemp(join(tmpdir(), "aurelia-lane-edit-"));
     temporaryRoots.push(root);

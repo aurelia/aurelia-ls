@@ -42,7 +42,8 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         "character": 3,
         "line": 1
       }
-    }
+    },
+    "selectionKey": "7796ce1f0767b56ffee683e08db8a1ba5afc582a4ff3487a8283d8c475bdc063"
   }
 }
 ```
@@ -355,7 +356,8 @@ diff --git a/src/template-local-template-semantics-app.html b/src/template-local
         "character": 20,
         "line": 23
       }
-    }
+    },
+    "selectionKey": "6d75451028beeae0cbe8c176efe78a79a63617ae410c50e266181ffea277a922"
   }
 }
 ```
@@ -605,7 +607,8 @@ diff --git a/src/template-local-template-semantics-app.html b/src/template-local
         "character": 45,
         "line": 23
       }
-    }
+    },
+    "selectionKey": "8472de4846ce4a953a455bee195a50df772e6cf16f71a09ba68c87e514a651f1"
   }
 }
 ```
@@ -930,7 +933,8 @@ _No in-memory diff._
         "character": 7,
         "line": 40
       }
-    }
+    },
+    "selectionKey": "15a99a47f6c22ea821e9cc8c242ac4152ca97293b5ebb5ff6c3ece267a1947ea"
   }
 }
 ```

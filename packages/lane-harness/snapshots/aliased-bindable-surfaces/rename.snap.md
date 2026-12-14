@@ -42,7 +42,8 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         "character": 7,
         "line": 2
       }
-    }
+    },
+    "selectionKey": "1775c70f2657687889ceba8dd7d211c62a41be928ce257eaf6a165f649d77019"
   }
 }
 ```
@@ -231,7 +232,8 @@ diff --git a/src/product-card.ts b/src/product-card.ts
         "character": 4,
         "line": 3
       }
-    }
+    },
+    "selectionKey": "c05eed42783878a04abe847fb01cba650bfaaa6f029518aeb31efcaf1ef12e1c"
   }
 }
 ```
@@ -425,7 +427,8 @@ diff --git a/src/product-card.ts b/src/product-card.ts
         "character": 25,
         "line": 7
       }
-    }
+    },
+    "selectionKey": "fe8bf3abdc5f13a912c2978f62705a530ac601860820689a30896a368bbd2924"
   }
 }
 ```

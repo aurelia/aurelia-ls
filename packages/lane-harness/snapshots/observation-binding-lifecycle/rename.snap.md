@@ -42,7 +42,8 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         "character": 60,
         "line": 7
       }
-    }
+    },
+    "selectionKey": "acb804dceb303da028c67488282f8a74abe6defade5600c6225205374e2a752b"
   }
 }
 ```

@@ -56,7 +56,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         "subject": null,
         "typeScriptDiagnosticCode": null
       },
-      "message": "Invalid [else] usage. The previous controller sibling is not [if].",
+      "message": "Invalid [else] usage. The previous controller sibling does not start or continue a conditional branch.",
       "range": {
         "end": {
           "character": 14,

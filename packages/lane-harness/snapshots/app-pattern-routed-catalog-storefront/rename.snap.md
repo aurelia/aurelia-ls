@@ -42,7 +42,8 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         "character": 53,
         "line": 7
       }
-    }
+    },
+    "selectionKey": "120c7d0790ce5a3286ddeaf36f8e34a92cbbbb7fea0189abb2d6bf9474a95933"
   }
 }
 ```
@@ -369,7 +370,8 @@ diff --git a/src/state/catalog-state.ts b/src/state/catalog-state.ts
         "character": 57,
         "line": 10
       }
-    }
+    },
+    "selectionKey": "3de56ea5a5c6d279ae766c1e391ffa34a9bcfaeea4486247d760b574834b617e"
   }
 }
 ```
@@ -696,7 +698,8 @@ diff --git a/src/state/catalog-state.ts b/src/state/catalog-state.ts
         "character": 44,
         "line": 24
       }
-    }
+    },
+    "selectionKey": "939a9d3d9a79f594282c494ac7892ecfcb8cb40a7e43560b765f4ee7f4d94039"
   }
 }
 ```
@@ -1023,7 +1026,8 @@ diff --git a/src/state/catalog-state.ts b/src/state/catalog-state.ts
         "character": 24,
         "line": 24
       }
-    }
+    },
+    "selectionKey": "29a64d10da3e60ab854ee1842e80c7d1ab623c55e66fbb10cc07dacb32aa7c61"
   }
 }
 ```
@@ -1201,8 +1205,16 @@ diff --git a/src/routes/item-list-route.html b/src/routes/item-list-route.html
 
 ```json
 {
-  "outcome": "result",
-  "result": null
+  "error": {
+    "code": -32803,
+    "data": {
+      "candidates": [],
+      "mappingFailures": [],
+      "reason": "resource-name-has-no-authored-source"
+    },
+    "message": "Resource name 'repeat' is convention-derived or otherwise has no authored name token to rename."
+  },
+  "outcome": "error"
 }
 ```
 
@@ -1287,7 +1299,8 @@ _No in-memory diff._
         "character": 7,
         "line": 3
       }
-    }
+    },
+    "selectionKey": "7646321714068c5ca4111a015f60e43412ea407ffd481a76008bbe9ab4fe5d35"
   }
 }
 ```
@@ -1749,7 +1762,8 @@ diff --git a/src/routes/item-detail-route.html b/src/routes/item-detail-route.ht
         "character": 10,
         "line": 5
       }
-    }
+    },
+    "selectionKey": "f5ba7e38c2775cfa7b23bd54bfee7796cb10fb88bece7e1c1564e589615f46a7"
   }
 }
 ```
@@ -2211,7 +2225,8 @@ diff --git a/src/routes/item-detail-route.html b/src/routes/item-detail-route.ht
         "character": 21,
         "line": 25
       }
-    }
+    },
+    "selectionKey": "5af8de7ffdefc736c91e95b5c0cab5a0028c1ba0c70d762812e36f9f2d31070a"
   }
 }
 ```
@@ -2858,7 +2873,8 @@ diff --git a/src/routes/item-list-route.html b/src/routes/item-list-route.html
         "character": 11,
         "line": 25
       }
-    }
+    },
+    "selectionKey": "ec41c77d7499948d2e366bf572d51757fe507f334e3505964db994846d0b4be3"
   }
 }
 ```
@@ -3106,7 +3122,8 @@ diff --git a/src/routes/item-list-route.html b/src/routes/item-list-route.html
         "character": 11,
         "line": 25
       }
-    }
+    },
+    "selectionKey": "ec41c77d7499948d2e366bf572d51757fe507f334e3505964db994846d0b4be3"
   }
 }
 ```
@@ -3193,7 +3210,8 @@ _No in-memory diff._
         "character": 30,
         "line": 16
       }
-    }
+    },
+    "selectionKey": "05734bed34d377e9afc1433089b0007f33d4d79d63abb6b5082d31620c21de24"
   }
 }
 ```
@@ -3478,7 +3496,8 @@ _No in-memory diff._
         "character": 53,
         "line": 7
       }
-    }
+    },
+    "selectionKey": "120c7d0790ce5a3286ddeaf36f8e34a92cbbbb7fea0189abb2d6bf9474a95933"
   }
 }
 ```

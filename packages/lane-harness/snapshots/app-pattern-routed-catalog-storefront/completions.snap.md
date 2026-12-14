@@ -412,12 +412,12 @@ This snapshot records observed language-server behavior. Operator verdicts live 
   "invalidTextEditCount": 0,
   "isIncomplete": false,
   "kindCounts": {
-    "class": 7
+    "class": 6
   },
   "labelFallbackCount": 0,
   "outcome": "result",
-  "textEditCount": 7,
-  "totalItems": 7
+  "textEditCount": 6,
+  "totalItems": 6
 }
 ```
 
@@ -440,6 +440,13 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         "class"
       ],
       "label": "item-card"
+    },
+    {
+      "details": [],
+      "expectation": "absent",
+      "found": false,
+      "kinds": [],
+      "label": "item-detail-route"
     },
     {
       "details": [],

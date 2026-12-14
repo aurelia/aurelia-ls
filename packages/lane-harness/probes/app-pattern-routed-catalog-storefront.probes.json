@@ -558,12 +558,13 @@
             "item-card"
           ],
           "absent": [
+            "item-detail-route",
             "loose-picklist",
             "ticket-editor"
           ]
         },
         "verdict": "correct",
-        "reason": "",
+        "reason": "ItemListRoute declares ItemCard. Its sibling ItemDetailRoute is local to the app component, not a global registration inherited by this route.",
         "note": "Element tag completion. item-card is admitted via the route component's dependency graph; loose-picklist/ticket-editor exist only in a different fixture and must not leak across app worlds. Resource-admission territory. VERDICT (2026-07-07): dependency-admitted element present, cross-app-world resources absent."
       },
       {

@@ -42,7 +42,8 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         "character": 30,
         "line": 1
       }
-    }
+    },
+    "selectionKey": "f9f87637256df13ce1198e1ae31f9eb76b69f1a14fe260add871c7a7f23277b5"
   }
 }
 ```
@@ -581,7 +582,8 @@ diff --git a/src/template-spread-capture-semantics-app.ts b/src/template-spread-
         "character": 46,
         "line": 2
       }
-    }
+    },
+    "selectionKey": "8b564271ed795649d948f6d4e80de8a278f64e9ec615d16d41bbb1cf95b60bc6"
   }
 }
 ```
@@ -905,7 +907,8 @@ diff --git a/src/template-spread-capture-semantics-app.ts b/src/template-spread-
         "character": 51,
         "line": 8
       }
-    }
+    },
+    "selectionKey": "f3007c603a44bb0a14480c61866edf6ade3c0c2f2d88cb277c48ab46cfc3eef8"
   }
 }
 ```
@@ -1118,7 +1121,8 @@ diff --git a/src/template-spread-capture-semantics-app.html b/src/template-sprea
         "character": 44,
         "line": 6
       }
-    }
+    },
+    "selectionKey": "9f73f1e5e86d529bc9aa9bc593b77b1c51cf893200554d6be93e964d417bc7c4"
   }
 }
 ```
@@ -1383,7 +1387,8 @@ diff --git a/src/template-spread-capture-semantics-app.html b/src/template-sprea
         "character": 16,
         "line": 30
       }
-    }
+    },
+    "selectionKey": "4ada28fa7aa853e604e2f343e3620894ab623b57badc0a66ea9eb6c0a2c119d6"
   }
 }
 ```
@@ -1769,7 +1774,8 @@ diff --git a/src/template-spread-capture-semantics-app.ts b/src/template-spread-
         "character": 4,
         "line": 35
       }
-    }
+    },
+    "selectionKey": "30069ac3ecc94a4df786b8e2a9f8f1429ee9ae5301dd92b4178e55f90709a458"
   }
 }
 ```

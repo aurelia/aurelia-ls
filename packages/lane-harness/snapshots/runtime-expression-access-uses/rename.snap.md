@@ -42,7 +42,8 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         "character": 19,
         "line": 5
       }
-    }
+    },
+    "selectionKey": "adba45305e0fa1eb2813ac357fb0e97590b4f8e7a6dbaf41a4c3879c51826106"
   }
 }
 ```
@@ -232,7 +233,8 @@ diff --git a/src/runtime-expression-access-uses-app.html b/src/runtime-expressio
         "character": 51,
         "line": 17
       }
-    }
+    },
+    "selectionKey": "eae0c6861c675ec8c935013eab8f05267dab438b810f6258046420a5d90cbb76"
   }
 }
 ```

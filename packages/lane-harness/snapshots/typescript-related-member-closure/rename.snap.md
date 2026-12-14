@@ -42,7 +42,8 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         "character": 7,
         "line": 1
       }
-    }
+    },
+    "selectionKey": "54849fd8d8a7244db89aa39716dbecd97e30e4a86ebdd6d3084b4aa06722f29b"
   }
 }
 ```
@@ -652,7 +653,8 @@ diff --git a/src/contracts.ts b/src/contracts.ts
         "character": 7,
         "line": 3
       }
-    }
+    },
+    "selectionKey": "854567052a6320dfed0423cfa73da79a3136a84fd9a37cb0292fa6498cbd8237"
   }
 }
 ```
@@ -1045,7 +1047,8 @@ diff --git a/src/contracts.ts b/src/contracts.ts
         "character": 7,
         "line": 5
       }
-    }
+    },
+    "selectionKey": "7104ef0ea560f63ac906004aed6ffdb37fd641877c0f747688945e852ae669e3"
   }
 }
 ```
@@ -1469,7 +1472,8 @@ diff --git a/src/contracts.ts b/src/contracts.ts
         "character": 7,
         "line": 10
       }
-    }
+    },
+    "selectionKey": "f8f7bbe29d27ddc51c95bfbb1cd4e2625dd1a0e9cc9606a61808c59df29a88e6"
   }
 }
 ```
@@ -1912,8 +1916,16 @@ diff --git a/src/contracts.ts b/src/contracts.ts
 
 ```json
 {
-  "outcome": "result",
-  "result": null
+  "error": {
+    "code": -32803,
+    "data": {
+      "candidates": [],
+      "mappingFailures": [],
+      "reason": "typescript-rename-not-allowed"
+    },
+    "message": "TypeScript does not allow length to be renamed. You cannot rename elements that are defined in the standard TypeScript library."
+  },
+  "outcome": "error"
 }
 ```
 

@@ -42,7 +42,8 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         "character": 4,
         "line": 1
       }
-    }
+    },
+    "selectionKey": "82e48f2c71ef3bea3126fbaf43b31eefbaaf7cc613f48933207c5d87c8171a27"
   }
 }
 ```
@@ -347,7 +348,8 @@ diff --git a/src/components/ticket-editor.html b/src/components/ticket-editor.ht
         "character": 15,
         "line": 4
       }
-    }
+    },
+    "selectionKey": "9f63ecac28a416c43726581100ce005fb0729fff6b9d328103aff6f4f59432a0"
   }
 }
 ```
@@ -562,7 +564,8 @@ diff --git a/src/models/ticket.ts b/src/models/ticket.ts
         "character": 29,
         "line": 1
       }
-    }
+    },
+    "selectionKey": "4520edd561577b8027906c1b6c8b619d69270402aa5d265eab45bf2f44b30fda"
   }
 }
 ```

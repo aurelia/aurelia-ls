@@ -42,7 +42,8 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         "character": 23,
         "line": 38
       }
-    }
+    },
+    "selectionKey": "b61572e9ed134fbe11837ef26b64cdafbfccf5a2d73f484b1864d9bef3ef81d1"
   }
 }
 ```
@@ -445,7 +446,8 @@ diff --git a/src/binding-contract-surfaces.ts b/src/binding-contract-surfaces.ts
         "character": 26,
         "line": 30
       }
-    }
+    },
+    "selectionKey": "af4304c332b220f04e62ed67c531784c06f7ac80254ffb62a63e32617b9bd446"
   }
 }
 ```
@@ -848,7 +850,8 @@ diff --git a/src/binding-contract-surfaces.ts b/src/binding-contract-surfaces.ts
         "character": 4,
         "line": 34
       }
-    }
+    },
+    "selectionKey": "1848d784520eb9be61e3b93b64b1811b3c2c4aed85edec468f212149585a8dc1"
   }
 }
 ```
@@ -1220,7 +1223,8 @@ diff --git a/src/binding-contract-surfaces.ts b/src/binding-contract-surfaces.ts
         "character": 4,
         "line": 35
       }
-    }
+    },
+    "selectionKey": "e2285f1a6f271f0654b10fe21d29966a24101997379e46f5439a311ad9d68169"
   }
 }
 ```
@@ -1623,7 +1627,8 @@ diff --git a/src/binding-contract-surfaces.ts b/src/binding-contract-surfaces.ts
         "character": 4,
         "line": 36
       }
-    }
+    },
+    "selectionKey": "2905e0785ae1677eb0ebb4d388e4194960d69f471462d4ff198b4dc105518d96"
   }
 }
 ```
@@ -2014,8 +2019,16 @@ diff --git a/src/binding-contract-surfaces.ts b/src/binding-contract-surfaces.ts
 
 ```json
 {
-  "outcome": "result",
-  "result": null
+  "error": {
+    "code": -32803,
+    "data": {
+      "candidates": [],
+      "mappingFailures": [],
+      "reason": "unsupported-resource-kind"
+    },
+    "message": "Resource 'one-time' is not renameable from this template position."
+  },
+  "outcome": "error"
 }
 ```
 
