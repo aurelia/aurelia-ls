@@ -11,6 +11,7 @@ import {
   extensionHostTailObservationEnabled,
   nextExtensionHostObservationId,
 } from "./extension-host-observation.js";
+import { AureliaCommand } from "./product-contract.js";
 import type { ClientLogger } from "./log.js";
 import type { SupportReportService } from "./support-report.js";
 import { hasSynchronizedLanguage } from "./client-languages.js";
@@ -87,6 +88,16 @@ export function createMiddleware(
     },
     resolveCodeAction: async (action, token, next) => {
       if (!isAureliaTemplateCodeAction(action)) {
+        // These commands already have their complete seed. A redundant server
+        // resolve lets VS Code retire the action list (and its command arguments)
+        // while Enter is being handled. The command still checks the current
+        // document and asks the server for the explanation at invocation time.
+        const command = action.command?.command;
+        if (action.edit == null && (
+          command === AureliaCommand.ExplainAttributeInterpretation
+          || command === AureliaCommand.ExplainBindingUncertainty
+          || command === AureliaCommand.ExplainFrameworkCapability
+        )) return action;
         return next(action, token);
       }
       const rawClient = client.client;

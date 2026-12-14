@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { AureliaCommand } from "../../out/product-contract.js";
 import { createMiddleware } from "../../out/client-middleware.js";
 import { EXTENSION_HOST_OBSERVATION_EVENT } from "../../out/extension-host-observation.js";
 import { TEMPLATE_CODE_ACTION_RESOLVE_REFUSAL_REASONS } from "@aurelia-ls/language-server/protocol";
@@ -180,6 +181,41 @@ describe("code-action resolve middleware", () => {
     await middleware?.(ignoredTopology, next);
     expect(next).toHaveBeenNthCalledWith(1, ordinaryJson);
     expect(next).toHaveBeenNthCalledWith(2, ignoredTopology);
+  });
+
+  test.each([
+    AureliaCommand.ExplainAttributeInterpretation,
+    AureliaCommand.ExplainBindingUncertainty,
+    AureliaCommand.ExplainFrameworkCapability,
+  ])("returns the complete %s command without a redundant server resolve", async (command) => {
+    const { middleware, rawClient } = createHarness();
+    const seed = { uri: "file:///app.html", documentVersion: 4 };
+    const action = {
+      title: "Explain",
+      command: { title: "Explain", command, arguments: [seed] },
+      data: { semanticRuntime: { explanationSeed: seed } },
+    };
+    const next = vi.fn();
+    const result = await middleware.resolveCodeAction?.(action, { isCancellationRequested: false } as never, next);
+    expect(next).not.toHaveBeenCalled();
+    expect(rawClient.sendRequest).not.toHaveBeenCalled();
+    expect(result).toBe(action);
+    expect(result?.command?.arguments?.[0]).toBe(seed);
+  });
+
+  test("still delegates unknown commands and validates edit plans even with an explanation command", async () => {
+    const { middleware, rawClient, action, convertedAction } = createHarness();
+    const token = { isCancellationRequested: false } as never;
+    const next = vi.fn();
+    const other = { title: "Other", command: { title: "Other", command: "another.command" } };
+    await middleware.resolveCodeAction?.(other, token, next);
+    expect(next).toHaveBeenCalledWith(other, token);
+    const withPlan = {
+      ...action,
+      command: { title: "Explain", command: AureliaCommand.ExplainBindingUncertainty },
+    };
+    expect(await middleware.resolveCodeAction?.(withPlan, token, next)).toBe(convertedAction);
+    expect(rawClient.sendRequest).toHaveBeenCalledOnce();
   });
 
   test("returns a current resolved action after protocol conversion and version validation", async () => {
