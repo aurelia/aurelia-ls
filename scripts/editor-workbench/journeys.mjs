@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { until } from "./window.mjs";
+import { checkRouteReview, continuous } from "./continuous.mjs";
 
 const model = "product-card.ts";
 const view = "product-card.html";
@@ -119,7 +120,29 @@ async function preview(context, { changeOtherFile }) {
   }
 }
 
+function routeSetup({ read, write }) {
+  write("main.ts", "import { RouterConfiguration } from '@aurelia/router';\n"
+    + read("main.ts").replace("Aurelia.app(", "Aurelia.register(RouterConfiguration).app("));
+  write(app, `import { route } from '@aurelia/router';
+import { customElement } from 'aurelia';
+import template from './app.html';
+@customElement({ name: 'archive-page', template: 'Archive' }) export class Archive {}
+@customElement({ name: 'report-page', template: 'Report' }) export class Report {}
+@route({ routes: [
+  { id: 'reports', path: 'archive', component: Archive },
+  { id: 'report-list', path: 'reports', component: Report },
+] })
+@customElement({ name: 'route-lab', template })
+export class App {}
+`);
+  write(caller, '<!-- 📊 -->\r\n<a load="reports">Open</a>\r\n'
+    + '<a load="rep?ref=123#frag">Filtered</a>\r\n<au-viewport></au-viewport>\r\n');
+  return { file: caller, anchor: "rep?", offset: 3 };
+}
+
 export const journeys = {
+  review: { setup: routeSetup, check: checkRouteReview },
+  ...continuous,
   opening: {
     onOpen: true,
     setup: computedAlias,
@@ -133,25 +156,7 @@ export const journeys = {
   stale: { setup: computedAlias, check: context => preview(context, { changeOtherFile: true }) },
   route: {
     settings: { "aurelia.routerComparison": "redesign-2595-a46dfd2565", "editor.suggest.showWords": false },
-    setup({ read, write }) {
-      write("main.ts", "import { RouterConfiguration } from '@aurelia/router';\n"
-        + read("main.ts").replace("Aurelia.app(", "Aurelia.register(RouterConfiguration).app("));
-      write(app, `import { route } from '@aurelia/router';
-import { customElement } from 'aurelia';
-import template from './app.html';
-@customElement({ name: 'archive-page', template: 'Archive' }) export class Archive {}
-@customElement({ name: 'report-page', template: 'Report' }) export class Report {}
-@route({ routes: [
-  { id: 'reports', path: 'archive', component: Archive },
-  { id: 'report-list', path: 'reports', component: Report },
-] })
-@customElement({ name: 'route-lab', template })
-export class App {}
-`);
-      write(caller, '<!-- 📊 -->\r\n<a load="reports">Open</a>\r\n'
-        + '<a load="rep?ref=123#frag">Filtered</a>\r\n<au-viewport></au-viewport>\r\n');
-      return { file: caller, anchor: "rep?", offset: 3 };
-    },
+    setup: routeSetup,
     async check({ page, read, snap }) {
       const before = current(read);
       await page.keyboard.press("Control+Space");

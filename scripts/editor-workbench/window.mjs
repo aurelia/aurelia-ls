@@ -50,18 +50,28 @@ export async function runWindow(install, name, journey) {
   const workspace = { outputRoot, sampleRoot, workspaceRoot, userDataDirectory };
   mkdirSync(sampleRoot);
   mkdirSync(workspaceRoot);
-  for (const file of ["package.json", "tsconfig.json", "src"]) {
-    cpSync(path.join(fixture, file), path.join(workspaceRoot, file), { recursive: true });
-  }
-  prepareWorkspaceDependencies(workspace);
-  const read = rel => readFileSync(path.join(workspaceRoot, "src", rel), "utf8");
-  const write = (rel, text) => writeFileSync(path.join(workspaceRoot, "src", rel), text);
-  const { file, anchor, offset = 1 } = journey.setup({ read, write });
+  const stage = name => {
+    const root = path.join(workspaceRoot, name);
+    if (name) mkdirSync(root);
+    for (const file of ["package.json", "tsconfig.json", "src"]) {
+      cpSync(path.join(fixture, file), path.join(root, file), { recursive: true });
+    }
+    if (name) {
+      const file = path.join(root, "package.json");
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), name }));
+    }
+    prepareWorkspaceDependencies({ ...workspace, workspaceRoot: root });
+    const read = rel => readFileSync(path.join(root, "src", rel), "utf8");
+    const write = (rel, text) => writeFileSync(path.join(root, "src", rel), text);
+    return { root, read, write, ...journey.setup({ read, write, name }) };
+  };
+  const { root, file, anchor, offset = 1, read, write } = stage(journey.nested ? "north" : "");
+  const sibling = journey.nested ? stage("south") : null;
   const start = read(file);
   const index = start.indexOf(anchor);
   assert.notEqual(index, -1, "Missing cursor anchor: " + anchor);
   const prefix = start.slice(0, index + offset).split("\n");
-  const at = path.join(workspaceRoot, "src", file) + ":" + prefix.length + ":" + (prefix.at(-1).length + 1);
+  const at = path.join(root, "src", file) + ":" + prefix.length + ":" + (prefix.at(-1).length + 1);
   mkdirSync(path.join(userDataDirectory, "User"), { recursive: true });
   writeFileSync(path.join(userDataDirectory, "User/settings.json"), JSON.stringify({ ...settings, ...journey.settings }, null, 2));
   const args = [
@@ -70,8 +80,8 @@ export async function runWindow(install, name, journey) {
     "--user-data-dir=" + userDataDirectory, "--extensions-dir=" + extensionsDirectory,
     "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
   ];
-  const env = { ...process.env, AURELIA_LS_FORCE_IPC_TRANSPORT: "0", AURELIA_LS_SERVER_PATH: "" };
-  for (const key of ["ELECTRON_RUN_AS_NODE", "VSCODE_IPC_HOOK_CLI", "VSCODE_CWD", "VSCODE_NLS_CONFIG"]) {
+  const env = { ...process.env, AURELIA_LS_FORCE_IPC_TRANSPORT: "0" };
+  for (const key of ["ELECTRON_RUN_AS_NODE", "VSCODE_IPC_HOOK_CLI", "VSCODE_CWD", "VSCODE_NLS_CONFIG", "AURELIA_LS_SERVER_PATH"]) {
     delete env[key];
   }
   const log = path.join(sampleRoot, "code.log");
@@ -106,7 +116,12 @@ export async function runWindow(install, name, journey) {
     await snap("start");
     if (journey.onOpen) writeFileSync(path.join(sampleRoot, "phase.txt"),
       active() ? "normal registration already logged" : "before normal registration log");
-    await journey.check({ page, read, write, snap });
+    const changeActivation = mode => {
+      const config = path.join(workspaceRoot, ".vscode");
+      mkdirSync(config, { recursive: true });
+      writeFileSync(path.join(config, "settings.json"), JSON.stringify({ "aurelia.activationMode": mode }));
+    };
+    await journey.check({ page, read, write, snap, sibling, changeActivation, clientLog: () => readClientLogEvidence(workspace).raw });
   } catch (error) {
     if (page) await snap("failed").catch(() => undefined);
     throw error;

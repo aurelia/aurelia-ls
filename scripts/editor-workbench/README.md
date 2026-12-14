@@ -34,6 +34,11 @@ journey stops the run. The temporary area includes package links.
 
 | Journey | What to look for |
 |---|---|
+| `typing` | Type successive incomplete and incorrect member names, repair, undo, redo, save a mistake, close, reopen and repair again. Keep the unrelated Problem and exact UTF-16 locations; verify hover and F12 on the corrected file with its original BOM and CRLF. |
+| `nested` | Open the parent of two projects with identical file and component names. A string argument is wrong in one but a number is correct in the other. Repair one, navigate in the other and undo in the first. |
+| `retire` | Disable and reactivate the extension's analysis in the disposable folder while HTML F2 is open. The old request must not fall through to a local tag edit, and the next valid F2 must change both tags and the declaration. |
+| `focus` | Type in a sibling editor, close an inactive rename diff and keep typing. The previous picker must not return or consume any of the new text. |
+| `review` | Change a closed route declaration after the picker opens. Recheck instead of presenting the obsolete explanation, and verify the new destination. |
 | `opening` | F2 as soon as the extension starts loading its server. A TS edit alone is insufficient. `phase.txt` records whether normal registration was already logged; the [unit tests](../../packages/vscode/test/features/rename/activation-rename.test.ts) control the race deterministically. |
 | `capture`, `resource` | TS rename into a template local and an invalid HTML component rename. Both must visibly refuse without a built-in fallback edit. |
 | `primary` | Renaming a custom attribute's primary bindable from a named option also moves its literal `defaultProperty`. The unqualified `display-hint.bind` stays as written. Check all five edits and undo once. |
@@ -46,3 +51,5 @@ journey stops the run. The temporary area includes package links.
 The checks use Playwright against the launched workbench. DOM or keyboard
 changes can break the driver: review the failing snapshot instead of
 substituting a direct provider request or trusting a success notification.
+These journeys assert visible transitions and recovery, not elapsed time or
+the number of internal requests per keystroke.
