@@ -5,7 +5,11 @@ import type { OwnContribution } from "../../core/feature.js";
 import { documentUriIdentityKey, sameDocumentUri } from "../../core/uri-identity.js";
 import { workspaceFolderContainsUri } from "../../workspace-activation.js";
 
-/** Only one invocation owns editor focus. Neither command arguments nor old reviews supply the origin. */
+// All reviews on this extension instance compete for the same picker. A slow
+// response must not replace another command's newer UI, even in another root.
+const activeReviews = new WeakMap<ClientContext, CancellationTokenSource>();
+
+/** Neither command arguments nor old reviews supply the origin. */
 export function projectReviewCommand(
   ctx: ClientContext,
   own: OwnContribution,
@@ -15,8 +19,9 @@ export function projectReviewCommand(
   let pending: CancellationTokenSource | undefined;
   own({ dispose: () => pending?.cancel() });
   return async () => {
-    pending?.cancel();
+    activeReviews.get(ctx)?.cancel();
     const cancellation = pending = new ctx.vscode.CancellationTokenSource();
+    activeReviews.set(ctx, cancellation);
     try {
       return await run(cancellation);
     } catch (error) {
@@ -27,6 +32,7 @@ export function projectReviewCommand(
       return false;
     } finally {
       if (pending === cancellation) pending = undefined;
+      if (activeReviews.get(ctx) === cancellation) activeReviews.delete(ctx);
       cancellation.dispose();
     }
   };
@@ -54,11 +60,22 @@ export function projectReviewSession(
   const read = <T>(request: () => Promise<T>) => vscode.window.withProgress({
     location: vscode.ProgressLocation.Notification, title, cancellable: true,
   }, async (_, progress) => {
-    const subscription = progress.onCancellationRequested(() => cancellation.cancel());
+    // Cancel speculative reads when typing or switching editors, but don't
+    // listen while a command intentionally opens a diff or a destination.
+    const subscriptions = [
+      progress.onCancellationRequested(() => cancellation.cancel()),
+      vscode.window.onDidChangeActiveTextEditor(editor => {
+        if (editor?.document !== document) cancellation.cancel();
+      }),
+      vscode.workspace.onDidChangeTextDocument(event => {
+        if (event.document === document && document.version !== params.documentVersion) cancellation.cancel();
+      }),
+      languageClient.onDidChangeSessions(() => { if (!sameSession(document.uri)) cancellation.cancel(); }),
+    ];
     try {
       return await request();
     } finally {
-      subscription.dispose();
+      for (const subscription of subscriptions) subscription.dispose();
     }
   });
 

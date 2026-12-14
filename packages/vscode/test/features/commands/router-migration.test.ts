@@ -62,7 +62,7 @@ function harness() {
   const api = vscode as unknown as VscodeApi;
   const { errors, logger } = createTestServices(api);
   const buffer = (uri: string, version: number) => ({
-    uri: vscode.Uri.parse(uri), version, isClosed: false, isDirty: false, getText: () => text,
+    uri: vscode.Uri.parse(uri), version, languageId: "typescript", text, isClosed: false, isDirty: false, getText: () => text,
   });
   const active = buffer(origin, 1);
   const config = { ...buffer(configuration.uri, 7), isDirty: true };
@@ -112,7 +112,9 @@ test("shows full project counts and placement evidence, then revalidates the pag
   h.message.mockImplementationOnce((_, __, ...buttons) => buttons.find(button => button.title === "Outcomes"));
   await h.run();
   const params = { uri: origin, documentVersion: 1, target, page: { size: 25, cursor: null } };
-  expect(h.getRouterMigration.mock.calls.map(([request]) => request)).toEqual([params, { ...params, reviewKey: "review" }]);
+  // The list, explanation and outcomes are distinct waits for user input.
+  const replay = { ...params, reviewKey: "review" };
+  expect(h.getRouterMigration.mock.calls.map(([request]) => request)).toEqual([params, replay, replay, replay]);
   const items = h.pick.mock.calls[0]![0];
   expect(items[0]).toMatchObject({ label: "5 placements at 4 sites", description: expect.stringContaining("unsaved"),
     detail: "1 changed · 1 unchanged · 1 unresolved · 1 not ours · 1 gap" });
@@ -206,12 +208,15 @@ test("all placements uses the site ID; filters and previous pages reuse the same
   h.message.mockImplementationOnce((_, __, ...buttons) => buttons.find(button => button.title === "All Placements"));
   await h.run();
   const requests = h.getRouterMigration.mock.calls.map(([params]) => params);
-  expect(requests.map(request => request.page?.cursor)).toEqual([null, "second", null, null, null, null, null]);
-  expect(requests.slice(1, -1).every(request => request.reviewKey === "review")).toBe(true);
-  expect(requests[3]?.siteId).toBe("shared");
-  expect(requests[5]).toMatchObject({ siteId: "shared", status: "unknown", kind: "imperative" });
-  expect(requests.at(-1)?.reviewKey).toBeUndefined();
-  expect(requests.at(-1)?.siteId).toBeUndefined();
+  expect(requests.map(request => request.page?.cursor)).toEqual([null, "second", ...Array(9).fill(null)]);
+  expect(requests.slice(1, 9).every(request => request.reviewKey === "review")).toBe(true);
+  expect(requests[3]).toEqual(requests[2]);
+  expect(requests[4]?.siteId).toBe("shared");
+  expect(requests[5]).toEqual(requests[4]);
+  expect(requests[7]).toEqual(requests[6]);
+  expect(requests[8]).toMatchObject({ siteId: "shared", status: "unknown", kind: "imperative" });
+  expect(requests[9]).toEqual(requests[0]);
+  expect(requests[10]).toEqual({ ...requests[0], reviewKey: "review" });
   expect(h.message.mock.calls.at(-1)?.[1]?.detail).toContain("Verify the old links.");
   expect(h.open).not.toHaveBeenCalled();
 });
@@ -219,14 +224,14 @@ test("all placements uses the site ID; filters and previous pages reuse the same
 test("owner filtering stays project-wide and an empty view is not clearance", async () => {
   const h = harness();
   const empty = { ...counts, sites: 0, rows: 0, changed: 0, unchanged: 0, unknown: 0, gap: 0, notOurs: 0 };
-  h.getRouterMigration.mockResolvedValueOnce(review).mockResolvedValueOnce({
+  h.getRouterMigration.mockResolvedValueOnce(review).mockResolvedValueOnce(review).mockResolvedValue({
     ...review, selected: empty, pageCounts: empty, rows: [], page: { ...review.page, nextCursor: null, exhausted: true, returnedRows: 0 },
   });
   h.pick.mockImplementationOnce(pickAction("filter"))
     .mockImplementationOnce(items => items.find(item => item.filter?.owner === "Leaf"))
     .mockImplementationOnce(pickAction("summary"));
   await h.run();
-  expect(h.getRouterMigration.mock.calls[1]?.[0]).toMatchObject({ owner: "Leaf", reviewKey: "review", page: { cursor: null } });
+  expect(h.getRouterMigration.mock.calls[2]?.[0]).toMatchObject({ owner: "Leaf", reviewKey: "review", page: { cursor: null } });
   const page = h.pick.mock.calls[2]![0];
   expect(page.map(item => item.label)).toContain("No matching placements");
   expect(page[0]?.detail).toContain("1 unresolved");
@@ -282,3 +287,61 @@ test("cancelling the scan revokes the request token and never shows results", as
   expect(h.pick).not.toHaveBeenCalled();
   expect(h.message).not.toHaveBeenCalled();
 });
+
+test("switching files while a scan runs cancels the request even if focus later returns", async () => {
+  const h = harness();
+  h.getRouterMigration.mockImplementationOnce(async (_request, token) => {
+    h.recorded.fireActiveTextEditorChanged({ document: h.sibling });
+    h.recorded.fireActiveTextEditorChanged({ document: h.active });
+    expect(token.isCancellationRequested).toBe(true);
+    return review;
+  });
+  await h.run();
+  expect(h.getRouterMigration.mock.calls[0]?.[1].isCancellationRequested).toBe(true);
+  expect(h.pick).not.toHaveBeenCalled();
+  expect(h.message).not.toHaveBeenCalled();
+});
+
+test("typing in the source cancels the scan, not the next review", async () => {
+  const h = harness();
+  h.getRouterMigration.mockImplementationOnce(async () => {
+    h.recorded.fireDocumentChanged(h.sibling);
+    h.active.version++;
+    h.recorded.fireDocumentChanged(h.active);
+    return review;
+  });
+  await h.run();
+  expect(h.getRouterMigration.mock.calls[0]?.[1].isCancellationRequested).toBe(true);
+  expect(h.pick).not.toHaveBeenCalled();
+  expect(h.message).not.toHaveBeenCalled();
+  h.getRouterMigration.mockImplementationOnce(async () => {
+    h.sibling.version++;
+    h.recorded.fireDocumentChanged(h.sibling);
+    return { ...review, documentVersion: h.active.version, rows: [] };
+  });
+  await h.run();
+  expect(h.getRouterMigration.mock.calls[1]?.[1].isCancellationRequested).toBe(false);
+  expect(h.pick).toHaveBeenCalledOnce();
+});
+
+test.each(["detail", "outcomes", "related", "filter"])(
+  "never presents obsolete closed-file evidence when opening %s", async destination => {
+    const h = harness();
+    h.pick.mockImplementationOnce(items => {
+      if (destination === "detail" || destination === "filter") h.getRouterMigration.mockResolvedValue({ status: "stale" });
+      return pickAction(destination === "filter" ? "filter" : "finding")(items);
+    });
+    h.message.mockImplementation((_title, options, ...buttons) => {
+      if (!options?.detail) return;
+      h.getRouterMigration.mockResolvedValue({ ...review, evidenceKey: "external-change" });
+      return buttons.find(button => button.title === (destination === "outcomes" ? "Outcomes" : "Related Sources"));
+    });
+    await h.run();
+    expect(h.pick).toHaveBeenCalledOnce();
+    expect(h.message.mock.calls.filter(([, options]) => options?.detail)).toHaveLength(
+      destination === "detail" || destination === "filter" ? 0 : 1,
+    );
+    expect(h.message.mock.calls.at(-1)?.[0]).toContain("changed");
+    expect(h.open).not.toHaveBeenCalled();
+  },
+);

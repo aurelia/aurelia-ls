@@ -69,10 +69,15 @@ function harness(origin = script) {
   const input = vi.fn((): string | undefined => "caption");
   const progress = new vscode.CancellationTokenSource();
   let tabChanged: (event: { closed: { input: Diff }[] }) => void;
+  const tabs: { input: Diff }[] = [];
+  const closeTabs = vi.fn(async () => true);
   Object.assign(vscode, { ProgressLocation: { Notification: 15 }, TabInputTextDiff: Diff });
   Object.assign(vscode.window, {
     activeTextEditor: { document, selection },
-    tabGroups: { onDidChangeTabs: (fn: typeof tabChanged) => { tabChanged = fn; return { dispose() {} }; } },
+    tabGroups: {
+      all: [{ tabs }], activeTabGroup: { activeTab: {} }, close: closeTabs,
+      onDidChangeTabs: (fn: typeof tabChanged) => { tabChanged = fn; return { dispose() {} }; },
+    },
     showInputBox: input, showQuickPick: pick, showWarningMessage: warn,
     withProgress: (_: unknown, task: (reporter: object, token: typeof progress.token) => Promise<unknown>) => task({}, progress.token),
   });
@@ -81,12 +86,13 @@ function harness(origin = script) {
   const subscribe = () => ({ dispose() {} });
   UserCommandsFeature.activate({
     vscode: api, extension: stubExtensionContext(vscode), errors, logger,
-    lsp: { renameFromTs, prepareTemplateRename, renameTemplate: readPlan, convertWorkspaceEdit, onAnalysisChanged: subscribe },
+    lsp: { renameFromTs, prepareTemplateRename, renameTemplate: readPlan, convertWorkspaceEdit,
+      getRouterMigration: async () => ({ status: "unowned" }), onAnalysisChanged: subscribe },
     languageClient: { sessions: [], sessionForUri: () => session, onDidChangeSessions: subscribe },
   } as never, contribution => { contributions.push(contribution); return contribution; });
   const run = () => recorded.commandHandlers.get(AureliaCommand.PreviewRename)!({ uri: "file:///other.ts", newName: "wrong" });
   return { vscode, recorded, run, ts, html, session, input, pick, warn, apply, converted, readPlan, renameFromTs, prepareTemplateRename,
-    convertWorkspaceEdit, progress, close: (input: Diff) => tabChanged({ closed: [{ input }] }),
+    convertWorkspaceEdit, progress, selection, tabs, closeTabs, close: (input: Diff) => tabChanged({ closed: [{ input }] }),
     dispose: () => contributions.forEach(item => item.dispose()) };
 }
 
@@ -135,6 +141,88 @@ test("shows both exact read-only snapshots, pauses until the matching tab closes
   expect(h.pick).toHaveBeenCalledTimes(2);
   expect(text(diff!.original)).toBeUndefined();
   expect(h.apply).not.toHaveBeenCalled();
+});
+
+test("closing an inactive preview leaves the user's new editor alone", async () => {
+  const h = harness();
+  h.pick.mockImplementationOnce(items => items.find(i => i.action === "diff"));
+  let diff: Diff | undefined;
+  Object.assign(h.vscode.commands, { executeCommand: async (_name: string, a: Uri, b: Uri) => { diff = new Diff(a, b); } });
+  const result = h.run();
+  await vi.waitFor(() => expect(diff).toBeDefined());
+  h.vscode.window.activeTextEditor = { document: h.html };
+  h.close(diff!);
+  await result;
+  expect(h.recorded.shownDocuments).toEqual([]);
+  expect(h.pick).toHaveBeenCalledOnce();
+  expect(h.warn).not.toHaveBeenCalled();
+  expect(h.apply).not.toHaveBeenCalled();
+});
+
+test("a split preview retains its snapshots until the final tab closes", async () => {
+  const h = harness();
+  h.pick.mockImplementationOnce(items => items.find(i => i.action === "diff")).mockReturnValueOnce(undefined);
+  let diff: Diff | undefined;
+  Object.assign(h.vscode.commands, { executeCommand: async (_name: string, a: Uri, b: Uri) => { diff = new Diff(a, b); } });
+  const result = h.run();
+  await vi.waitFor(() => expect(diff).toBeDefined());
+  h.tabs.push({ input: diff! });
+  h.close(diff!);
+  await new Promise(resolve => setImmediate(resolve));
+  expect(h.pick).toHaveBeenCalledOnce();
+  h.tabs.pop();
+  h.close(diff!);
+  await result;
+  expect(h.pick).toHaveBeenCalledTimes(2);
+});
+
+test("another review retires only the pending rename's snapshot tabs", async () => {
+  const h = harness();
+  h.pick.mockImplementationOnce(items => items.find(i => i.action === "diff"));
+  const unrelated = { input: new Diff(h.ts.uri as unknown as Uri, h.html.uri as unknown as Uri) };
+  Object.assign(h.vscode.commands, { executeCommand: async (_name: string, a: Uri, b: Uri) => {
+    h.tabs.push({ input: new Diff(a, b) }, unrelated);
+  } });
+  const result = h.run();
+  await vi.waitFor(() => expect(h.tabs).toHaveLength(2));
+  await h.recorded.commandHandlers.get(AureliaCommand.ReviewRouterMigration)!();
+  await vi.waitFor(() => expect(h.closeTabs).toHaveBeenCalledWith([h.tabs[0]], true));
+  await result;
+  expect(h.apply).not.toHaveBeenCalled();
+  expect(h.recorded.shownDocuments).toEqual([]);
+});
+
+test("moving the caret before preparation settles must not open the old input", async () => {
+  const h = harness(template);
+  h.prepareTemplateRename.mockImplementationOnce(async () => {
+    h.selection.active.character++;
+    return { status: "available", placeholder: "label", selectionKey: "card.label" };
+  });
+  await h.run();
+  expect(h.input).not.toHaveBeenCalled();
+  expect(h.apply).not.toHaveBeenCalled();
+});
+
+test("a change to an unrelated open file before final replay is not a stale edit target", async () => {
+  const h = harness();
+  const notes = { ...h.ts, uri: h.vscode.Uri.parse("file:///repo/notes.md") };
+  Object.assign(h.vscode.workspace, { textDocuments: [h.ts, h.html, notes] });
+  h.warn.mockImplementationOnce((_message, _options, button) => { notes.version++; return button; });
+  await h.run();
+  expect(h.readPlan).toHaveBeenCalledTimes(2);
+  expect(h.apply).toHaveBeenCalledOnce();
+});
+
+test("a new dirty dependency during final replay supersedes the plan", async () => {
+  const h = harness();
+  h.readPlan.mockResolvedValueOnce(plan()).mockImplementationOnce(async () => {
+    const newFile = { ...h.ts, uri: h.vscode.Uri.parse("file:///repo/other.ts") };
+    Object.assign(h.vscode.workspace, { textDocuments: [h.ts, h.html, newFile] });
+    return plan();
+  });
+  await h.run();
+  expect(h.apply).not.toHaveBeenCalled();
+  expect(h.warn.mock.calls.at(-1)?.[0]).toContain("changed");
 });
 
 test.each(["cancel name", "decline", "new evidence", "changed target", "discarded origin", "changed session", "cancel progress", "disposed"])(

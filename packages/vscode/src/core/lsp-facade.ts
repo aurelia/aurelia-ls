@@ -364,11 +364,11 @@ export class LspFacade implements Disposable {
     );
   }
 
-  async getBuildProfile(params: BuildProfileParams): Promise<BuildProfileResponse | null> {
+  async getBuildProfile(params: BuildProfileParams, token?: CancellationToken): Promise<BuildProfileResponse | null> {
     const session = this.#sessionForUri(params.uri);
     if (session == null) return null;
     return this.#sendRequest<BuildProfileResponse>(
-      session, AureliaProtocolRequest.BuildProfile, params, undefined, "read-currentness",
+      session, AureliaProtocolRequest.BuildProfile, params, token, "read-currentness",
     );
   }
 

@@ -44,36 +44,38 @@ async function reviewFramework(ctx: ClientContext, cancellation: CancellationTok
   if (!choice) return false;
   if (!initialGuard.ready()) return notice(changed);
   const request = choice.compareTo == null ? params : { ...params, compareTo: choice.compareTo };
-  const review = choice.compareTo == null ? initial : await read(request);
+  const review = await read(request);
   if (!current() || review?.status !== "review") return refusal(review);
   if (review.activeKey !== initial.activeKey || review.projectRootUri !== initial.projectRootUri
     || review.projectKey !== initial.projectKey || (review.proposed?.profile ?? null) !== choice.compareTo) {
     return notice(changed);
   }
 
-  const guard = review === initial ? initialGuard : session.guard(review, reviewLocations(review));
+  const guard = session.guard(review, reviewLocations(review));
   if (guard == null) return notice(changed);
   const { ready, unsaved } = guard;
   const subject = [review.active.label, review.proposed?.label].filter(Boolean).join(" → ");
   const title = `${review.projectKey} · ${subject}`;
   const items = frameworkReviewItems(vscode, review, unsaved);
+  const revalidate = async () => {
+    if (!ready()) return false;
+    const fresh = await read(request);
+    return ready() && fresh?.status === "review" && fresh.evidenceKey === review.evidenceKey;
+  };
   while (ready()) {
     const item = await vscode.window.showQuickPick(items, {
       title, placeHolder: "Select a row for details and source · comparisons do not affect Problems",
       matchOnDescription: true, matchOnDetail: true,
     }, token);
     if (!item?.explanation) return true;
-    if (!ready()) return notice(changed);
+    if (!await revalidate()) return notice(changed);
     const open = { title: "Open Source" };
     const back = { title: "Back" };
     const action = await vscode.window.showInformationMessage(
       item.label, { modal: true, detail: item.explanation }, ...(item.source ? [open, back] : [back]),
     );
     if (!action) return true;
-    if (!ready()) return notice(changed);
-    // Requery even when the editor hasn't changed. Package files, registrations and config can change independently.
-    const fresh = await read(request);
-    if (!ready() || fresh?.status !== "review" || fresh.evidenceKey !== review.evidenceKey) return notice(changed);
+    if (!await revalidate()) return notice(changed);
     if (action.title === back.title) continue;
     const source = item.source;
     if (action.title !== open.title || !source) return false;

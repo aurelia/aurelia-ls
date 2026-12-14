@@ -561,7 +561,7 @@ describe("UserCommandsFeature", () => {
       expect(getFrameworkReport.mock.calls[1]?.[0]).toEqual({ uri: origin, documentVersion: 7, compareTo: master });
     }
     if (outcome === "navigate") {
-      expect(getFrameworkReport).toHaveBeenCalledTimes(3);
+      expect(getFrameworkReport).toHaveBeenCalledTimes(4);
       expect(rows[0]?.description).toContain("unsaved");
       expect(rows.map(item => item.label)).toEqual(expect.arrayContaining([
         "Changes at authored sites", "Unchanged behavior", "Active · Needs review", "Installed · by importer", "textarea",
@@ -570,6 +570,9 @@ describe("UserCommandsFeature", () => {
       expect(recorded.shownDocuments[0]?.opts).toMatchObject({ selection: range });
     } else {
       expect(recorded.shownDocuments).toEqual([]);
+      if (outcome === "changed dependency") {
+        expect(show.mock.calls.some(([, options]) => options?.detail)).toBe(false);
+      }
       if (outcome === "back") expect(pick).toHaveBeenCalledTimes(3);
       else if (outcome === "disposed") expect(getFrameworkReport.mock.calls[1]?.[1].isCancellationRequested).toBe(true);
       else if (outcome !== "cancel") expect(show.mock.calls.at(-1)?.[0]).toContain("changed");
@@ -610,7 +613,7 @@ describe("UserCommandsFeature", () => {
         asRelativePath: () => "vite.config.ts", textDocuments: [config], openTextDocument: async () => config,
       });
       await recorded.commandHandlers.get(AureliaCommand.ReviewBuildProfile)!();
-      expect(getBuildProfile).toHaveBeenCalledWith({ uri: "file:///repo/src/my-app.html", documentVersion: 7 });
+      expect(getBuildProfile).toHaveBeenCalledWith({ uri: "file:///repo/src/my-app.html", documentVersion: 7 }, expect.anything());
       const detail = show.mock.calls[0]?.[1]?.detail;
       expect(detail).toContain("unsaved configuration");
       expect(detail).toContain("AOT_PROVIDER_CONFLICT: Choose one provider.");

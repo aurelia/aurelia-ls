@@ -3,9 +3,11 @@ import {
   type BuildProfileLocation,
   type BuildProfileReview,
 } from "@aurelia-ls/language-server/protocol";
-import type { MessageItem } from "vscode";
+import type { CancellationToken, MessageItem } from "vscode";
 import type { ClientContext } from "../../core/context.js";
+import type { OwnContribution } from "../../core/feature.js";
 import { sameDocumentUri } from "../../core/uri-identity.js";
+import { projectReviewCommand } from "./project-review.js";
 
 interface Destination extends MessageItem {
   readonly source: BuildProfileLocation;
@@ -14,10 +16,15 @@ interface Destination extends MessageItem {
 const changed = "The active source or build configuration changed. Run Review Build Profile again.";
 const unavailable = "Open an authored document in an active Aurelia project to review its build profile.";
 
+export function createBuildReview(ctx: ClientContext, own: OwnContribution) {
+  return projectReviewCommand(ctx, own, "Aurelia could not review the build profile. Check Aurelia Output and retry.",
+    cancellation => reviewBuildProfile(ctx, cancellation.token));
+}
+
 /** The server owns provider selection and policy. The client owns unsaved state and navigation. */
-export async function reviewBuildProfile({ vscode, lsp, languageClient }: ClientContext): Promise<boolean> {
+async function reviewBuildProfile({ vscode, lsp, languageClient }: ClientContext, token: CancellationToken): Promise<boolean> {
   const notice = async (message: string) => {
-    await vscode.window.showInformationMessage(message);
+    if (!token.isCancellationRequested) await vscode.window.showInformationMessage(message);
     return false;
   };
   const document = vscode.window.activeTextEditor?.document;
@@ -28,12 +35,12 @@ export async function reviewBuildProfile({ vscode, lsp, languageClient }: Client
   const params = { uri: document.uri.toString(), documentVersion: document.version };
   const current = () => {
     const owner = languageClient.sessionForUri(document.uri);
-    return vscode.window.activeTextEditor?.document === document && !document.isClosed
+    return !token.isCancellationRequested && vscode.window.activeTextEditor?.document === document && !document.isClosed
       && document.version === params.documentVersion
       && owner != null && owner.client === client && owner.incarnation === incarnation;
   };
 
-  const review = await lsp.getBuildProfile(params);
+  const review = await lsp.getBuildProfile(params, token);
   if (!current() || review?.status === "stale") return notice(changed);
   if (review?.status === "ambiguous") return notice("Several projects own this source. Open the intended project's Vite configuration instead.");
   if (review?.status === "unavailable") return notice("Aurelia could not determine the current build profile. Check Aurelia Output and retry.");
@@ -69,7 +76,7 @@ export async function reviewBuildProfile({ vscode, lsp, languageClient }: Client
   );
   if (!selected) return true;
   if (!current() || !matches()) return notice(changed);
-  const fresh = await lsp.getBuildProfile(params);
+  const fresh = await lsp.getBuildProfile(params, token);
   if (!current() || !matches() || fresh?.status !== "review" || fresh.evidenceKey !== review.evidenceKey) {
     return notice(changed);
   }

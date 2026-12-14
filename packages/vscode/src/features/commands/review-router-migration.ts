@@ -88,6 +88,23 @@ async function reviewRouterMigration(ctx: ClientContext, cancellation: Cancellat
       cursors.pop();
       continue;
     }
+    // A user can leave a picker or dialog open across changes to closed
+    // registrations, manifests and routes. Check the same page before
+    // presenting its next surface, not just when jumping to source.
+    const revalidate = async () => {
+      if (!guard.ready()) return notice(changed);
+      const fresh = await read({ ...params, reviewKey: review.reviewKey });
+      if (!guard.ready()) return notice(changed);
+      if (fresh == null || fresh.status === "unavailable") return notice(failed);
+      if (fresh.status !== "review" || fresh.target !== review.target
+        || fresh.evidenceKey !== review.evidenceKey || fresh.reviewKey !== review.reviewKey) {
+        return await retryChanged() ? "restart" : false;
+      }
+      return true;
+    };
+    const valid = await revalidate();
+    if (valid === "restart") continue;
+    if (!valid) return false;
     if (item.action === "filter") {
       const config = review.configuration?.source;
       const fromConfig = config != null && sameDocumentUri(vscode, config.uri, params.uri);
@@ -114,7 +131,9 @@ async function reviewRouterMigration(ctx: ClientContext, cancellation: Cancellat
     let button = await vscode.window.showInformationMessage(item.label, { modal: true, detail: item.explanation },
       ...actions, ...(item.outcomes ? [details] : []), back);
     if (item.outcomes && button?.title === details.title) {
-      if (!guard.ready()) return notice(changed);
+      const valid = await revalidate();
+      if (valid === "restart") continue;
+      if (!valid) return false;
       button = await vscode.window.showInformationMessage(item.label, { modal: true, detail: item.outcomes }, ...actions, back);
     }
     if (!button || token.isCancellationRequested) return true;
@@ -126,20 +145,18 @@ async function reviewRouterMigration(ctx: ClientContext, cancellation: Cancellat
       continue;
     }
     if (button.title !== open.title && button.title !== other.title) return false;
-    const source = button.title === other.title
-      ? (await vscode.window.showQuickPick(more, { title, placeHolder: "Open an owner, registration or declaration" }, token))?.source
-      : item.source;
-    if (!source) continue;
-    if (!guard.ready()) return notice(changed);
-    // Requery before moving focus. A closed file, manifest or registration outside this page may have changed.
-    const fresh = await read({ ...params, reviewKey });
-    if (!guard.ready()) return notice(changed);
-    if (fresh?.status === "unavailable" || fresh == null) return notice(failed);
-    if (fresh.status !== "review" || fresh.evidenceKey !== review.evidenceKey || fresh.reviewKey !== reviewKey) {
-      if (await retryChanged()) continue;
-      return false;
+    const current = await revalidate();
+    if (current === "restart") continue;
+    if (!current) return false;
+    let source = item.source;
+    if (button.title === other.title) {
+      source = (await vscode.window.showQuickPick(more, { title, placeHolder: "Open an owner, registration or declaration" }, token))?.source;
+      if (!source) continue;
+      const fresh = await revalidate();
+      if (fresh === "restart") continue;
+      if (!fresh) return false;
     }
-    if (!await guard.navigate(source)) return notice(changed);
+    if (!source || !await guard.navigate(source)) return notice(changed);
     return true;
   }
   return notice(changed);

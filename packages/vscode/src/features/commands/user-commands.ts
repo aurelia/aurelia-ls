@@ -20,7 +20,7 @@ import {
   nextResourceDiscoveryHostObservationId,
 } from "../../resource-discovery-host-control.js";
 import { AureliaCommand } from "../../product-contract.js";
-import { reviewBuildProfile } from "./review-build-profile.js";
+import { createBuildReview } from "./review-build-profile.js";
 import { createFrameworkReview } from "./review-framework.js";
 import { createRenamePreview } from "./preview-rename.js";
 import { createRouterMigrationReview } from "./review-router-migration.js";
@@ -181,8 +181,9 @@ export const UserCommandsFeature: ClientFeature = {
     const run = <T>(id: string, fn: () => Promise<T>) =>
       errors.capture(`command.${id}`, fn, { context: { command: id } });
 
+    const reviewBuild = createBuildReview(ctx, own);
     own(vscode.commands.registerCommand(AureliaCommand.ReviewBuildProfile, () =>
-      run("reviewBuildProfile", () => reviewBuildProfile(ctx))));
+      run("reviewBuildProfile", reviewBuild)));
 
     const reviewFramework = createFrameworkReview(ctx, own);
     own(vscode.commands.registerCommand(AureliaCommand.ReviewFramework, () =>
