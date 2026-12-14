@@ -61,7 +61,10 @@ The test bundles fixed, hand-authored variations **in memory**. It never
 reads suggestions from an LS result, writes application files or evaluates
 user source. `examples.json` records each variation, its source and bundle
 digests and the actual click or call. It also checks changing only the
-registration to `useHref: false`.
+registration to `useHref: false`. In addition to testing the proposal, try
+the replacement **before** upgrading (RC.2) and with the updated proposal's
+`LegacyUrlSyntax` registration. Each variation reopens the original rendered
+link and the address RC.2 wrote, independently of the new click and reload.
 
 In the repeated leaf, compare `../reports` with `route: ../reports` or
 `{ component: '../reports' }`. Both identity alternatives keep North on

@@ -203,10 +203,10 @@ async function measure(browser, app, requests, scenario, legacy, historical) {
   return { proof, rows, inbound };
 }
 
-// Only the pre-authored alternatives test uses this. No selection text from
-// the migration API is ever compiled, executed or written to an app file.
-export function measureExample(browser, app, example, requests) {
-  return measure(browser, { ...app, example }, requests);
+// Only pre-authored controls. No selection text from the migration API is
+// ever compiled, executed or written to an app file.
+export function measureExample(browser, app, example, requests, { legacy, historical } = {}) {
+  return measure(browser, { ...app, example }, requests, null, legacy, historical);
 }
 
 async function pressure(browser, app, run, historical) {
