@@ -1,184 +1,208 @@
-import type { LatestRouterMigrationTarget, RouterMigrationParams } from "@aurelia-ls/language-server/protocol";
 import type { CancellationTokenSource } from "vscode";
+import type { RouterMigrationParams } from "@aurelia-ls/language-server/protocol";
 import type { ClientContext } from "../../core/context.js";
 import type { OwnContribution } from "../../core/feature.js";
 import { sameDocumentUri } from "../../core/uri-identity.js";
-import { projectReviewCommand, projectReviewSession } from "./project-review.js";
-import { migrationFilters, migrationItems, relatedSources, type MigrationFilter } from "./router-migration-items.js";
+import { hasSynchronizedLanguage } from "../../client-languages.js";
 import { createPreviewDiff, type PreviewDiff } from "./edit-preview.js";
-import { reviewRouterChange } from "./preview-router-change.js";
+import { projectReviewCommand, projectReviewSession } from "./project-review.js";
 import { unsynchronizedRouterInput } from "./router-change-inputs.js";
+import { RouterChecks } from "./router-checks.js";
 import { showRouterDetails } from "./router-details.js";
+import { createRouterGuide } from "./router-guide.js";
+import { showGuideAndReturn } from "./router-guide-return.js";
+import { migrationFilters, type MigrationFilter } from "./router-migration-items.js";
+import { routerPick } from "./router-pick.js";
+import { chooseRouterProject, corrected, type RouterApp } from "./router-project-switch.js";
+import { RouterReviewMemory } from "./router-review-memory.js";
+import { readRouterSites } from "./router-review-pages.js";
+import { projectItems } from "./router-site-items.js";
+import { inspectRouterSite, ReviewChanged } from "./router-site-review.js";
 
 const unavailable = "Open a template, script or aurelia.project.json in the Aurelia app to review.";
-// Checked against the catalog without bundling the semantic runtime into the client.
-const target: LatestRouterMigrationTarget = "redesign-2595-a46dfd2565";
 const failed = "Aurelia could not review this app's router migration. Check Aurelia Output and retry.";
 const changed = "The source, project or router evidence changed. Run Review Router Migration to #2595 again.";
 
+interface Tools {
+  memory: RouterReviewMemory;
+  checks: RouterChecks;
+  guide: ReturnType<typeof createRouterGuide>;
+  compare: PreviewDiff;
+}
+
+/** Never carry server ids, cursors, results or guards between reviews. */
+interface Scope {
+  target: RouterMigrationParams["target"];
+  filter: MigrationFilter;
+  app?: RouterApp;
+  applied: boolean;
+}
+
 export function createRouterMigrationReview(ctx: ClientContext, own: OwnContribution) {
-  const compare = createPreviewDiff(ctx, own, "aurelia-router-preview", "Router change");
+  const tools: Tools = {
+    compare: createPreviewDiff(ctx, own, "aurelia-router-preview", "Router change"),
+    guide: createRouterGuide(ctx, own),
+    memory: new RouterReviewMemory(ctx.vscode),
+    checks: new RouterChecks(),
+  };
   return projectReviewCommand(ctx, own, failed, async cancellation => {
-    let applied = false;
+    const scope: Scope = { target: corrected, filter: {}, applied: false };
     while (!cancellation.token.isCancellationRequested) {
-      const result = await reviewRouterMigration(ctx, cancellation, compare);
-      if (result === "applied-recheck") applied = true;
-      else if (result !== "recheck") return result || applied;
+      const result = await reviewProject(ctx, cancellation, scope, tools);
+      if (result !== "recheck") return scope.applied || result;
     }
-    return applied;
+    return scope.applied;
   });
 }
 
-/** The command is the opt-in. The active project, pinned target and destinations never come from its arguments. */
-async function reviewRouterMigration(
-  ctx: ClientContext, cancellation: CancellationTokenSource, compare: PreviewDiff,
-): Promise<boolean | "recheck" | "applied-recheck"> {
+/** The active editor selects the app. A switch opens an authenticated app
+ * document and starts here again; command arguments never select a path. */
+async function reviewProject(
+  ctx: ClientContext, cancellation: CancellationTokenSource, scope: Scope, tools: Tools,
+): Promise<boolean | "recheck"> {
   const { vscode, lsp } = ctx;
   const { token } = cancellation;
-  const notice = async (message: string) => {
+  const notice = async (message: string): Promise<false> => {
     if (!token.isCancellationRequested) await vscode.window.showInformationMessage(message);
     return false;
   };
   const session = projectReviewSession(ctx, cancellation, "Reviewing router migration to #2595");
-  if (!session) return notice(unavailable);
-  const read = (params: RouterMigrationParams) => session.read(() => lsp.getRouterMigration(params, token));
-
-  // Retain cursors, not earlier page contents. Back/Previous are fresh reads of the same evidence.
-  let filter: MigrationFilter = {};
-  let cursors: (string | null)[] = [null];
-  let reviewKey: string | undefined;
-  const retryChanged = async (): Promise<"recheck" | false> => {
-    if (!session.sameOrigin()) {
-      await notice(changed);
-      return false;
-    }
-    const recheck = { title: "Recheck" };
-    const choice = await vscode.window.showInformationMessage("Router evidence changed. Discard these results and recheck?", recheck);
-    return session.sameOrigin() && choice?.title === recheck.title ? "recheck" : false;
+  const otherApp = { title: "Choose App…" };
+  const openGuide = { title: "Open Guide" };
+  const document = vscode.window.activeTextEditor?.document;
+  if (!session || !document || !hasSynchronizedLanguage(document)) {
+    // An unowned editor can launch discovery, but cannot supply an app identity.
+    const original = vscode.window.activeTextEditor?.document;
+    const version = original?.version;
+    const current = () => !token.isCancellationRequested && !original?.isClosed
+      && original === vscode.window.activeTextEditor?.document && original?.version === version;
+    const selected = await chooseRouterProject(ctx, { current, sameOrigin: current, read: request => request() },
+      token, scope.target, undefined, () => tools.guide("start", current));
+    if (!selected) return false;
+    scope.app = selected.app;
+    scope.filter = {};
+    return "recheck";
+  }
+  const owner = ctx.languageClient.sessionForUri(session.params.uri);
+  if (!owner) return notice(unavailable);
+  const params = { ...session.params, target: scope.target };
+  const unsynced = () => unsynchronizedRouterInput(ctx, params.uri);
+  const retry = async (reason: string): Promise<"recheck" | false> => {
+    if (!session.sameOrigin()) return notice(changed);
+    const choice = await vscode.window.showInformationMessage(reason, { title: "Recheck" }, otherApp, openGuide);
+    if (choice?.title === otherApp.title && session.current()) return await choose() ? "recheck" : false;
+    if (choice?.title === openGuide.title && session.current()) await tools.guide("start", session.current);
+    return choice?.title === "Recheck" && session.sameOrigin() ? "recheck" : false;
+  };
+  const choose = async (app?: RouterApp) => {
+    const selected = await chooseRouterProject(ctx, session, token, scope.target, app);
+    if (!selected) return false;
+    scope.target = selected.target;
+    scope.app = selected.app;
+    scope.filter = {};
+    return true;
   };
 
-  while (session.current()) {
-    const unavailableInput = unsynchronizedRouterInput(ctx, session.params.uri);
-    if (unavailableInput) {
-      const choice = await vscode.window.showInformationMessage(unavailableInput, { title: "Recheck" });
-      return choice?.title === "Recheck" && session.sameOrigin() ? "recheck" : false;
+  try {
+    const blocked = unsynced();
+    if (blocked) return retry(blocked);
+    const index = await session.read(() => readRouterSites(lsp, params, token));
+    if (!session.current()) throw new ReviewChanged();
+    if (index.status === "ambiguous" || index.status === "unowned" || index.status === "unavailable") {
+      const choice = await vscode.window.showInformationMessage(index.status === "ambiguous"
+        ? "Several apps own this file. Choose an app to review." : index.status === "unowned" ? unavailable : failed, otherApp, openGuide);
+      if (!session.current()) return false;
+      if (choice?.title === openGuide.title) return await tools.guide("start", session.current);
+      return choice?.title === otherApp.title && await choose() ? "recheck" : false;
     }
-    const params: RouterMigrationParams = {
-      ...session.params, ...filter, target, reviewKey,
-      page: { size: 25, cursor: cursors.at(-1) },
-    };
-    const review = await read(params);
-    if (!session.current()) return notice(changed);
-    if (unsynchronizedRouterInput(ctx, session.params.uri)) return "recheck";
-    if (review?.status === "ambiguous") return notice("Several projects own this file. Open the intended project's aurelia.project.json.");
-    if (review?.status === "unowned") return notice(unavailable);
-    if (review?.status === "stale") return retryChanged();
-    if (review?.status !== "review") return notice(failed);
-    if (review.target !== params.target || (reviewKey && review.reviewKey !== reviewKey)) return notice(changed);
-    reviewKey = review.reviewKey;
-    const related = new Map(review.rows.map(row => [row.id, relatedSources(vscode, row)]));
-    const guard = session.guard(review, [
-      review.configuration?.source, ...review.rows.map(row => row.source),
-      ...[...related.values()].flatMap(items => items.map(item => item.source)),
-    ]);
-    if (!guard?.ready()) return notice(changed);
-    const title = `${review.projectKey} · Router proposal #2595 · ${review.targetRevision.slice(0, 10)}`;
-    const items = migrationItems(vscode, review, filter, cursors.length, guard.unsaved);
-    const item = await vscode.window.showQuickPick(items, {
-      title, placeHolder: "Search this page or filter across the project · select a row for details",
-      matchOnDescription: true, matchOnDetail: true,
-    }, token);
-    if (!item || token.isCancellationRequested) return false;
-    if (item.action === "recheck") return session.sameOrigin() ? "recheck" : notice(changed);
-    if (!guard.ready()) return retryChanged();
-    if (item.action === "next" && review.page.nextCursor) {
-      cursors.push(review.page.nextCursor);
-      continue;
+    if (index.status !== "review") throw new ReviewChanged();
+    const { first } = index;
+    if (scope.app && (scope.app.projectKey !== first.projectKey || scope.app.projectRootUri !== first.projectRootUri)) {
+      return notice("The selected document no longer identifies that app. Open a file in the intended app and review again.");
     }
-    if (item.action === "previous" && cursors.length > 1) {
-      cursors.pop();
-      continue;
-    }
-    // A user can leave a picker or dialog open across changes to closed
-    // registrations, manifests and routes. Check the same page before
-    // presenting its next surface, not just when jumping to source.
-    const revalidate = async () => {
-      if (!guard.ready()) return notice(changed);
-      const fresh = await read({ ...params, reviewKey: review.reviewKey });
-      if (!guard.ready()) return notice(changed);
-      if (fresh == null || fresh.status === "unavailable") return notice(failed);
-      if (fresh.status !== "review" || fresh.target !== review.target
-        || fresh.evidenceKey !== review.evidenceKey || fresh.reviewKey !== review.reviewKey) {
-        return retryChanged();
-      }
+    scope.app = { projectKey: first.projectKey, projectRootUri: first.projectRootUri };
+    const guard = session.guard(first, [first.configuration?.source, ...index.rows.map(site => site.source)]);
+    if (!guard?.ready()) throw new ReviewChanged();
+    const ready = () => guard.ready() && !unsynced();
+    const fresh = async () => {
+      if (!ready()) throw new ReviewChanged();
+      const value = await session.read(() => lsp.getRouterMigrationSites({
+        ...params, reviewKey: first.reviewKey, page: { size: 1, cursor: null },
+      }, token));
+      if (!ready() || value?.status !== "review" || value.reviewKey !== first.reviewKey
+        || value.target !== first.target || value.revision !== first.revision) throw new ReviewChanged();
       return true;
     };
-    const valid = await revalidate();
-    if (valid === "recheck") return valid;
-    if (!valid) return false;
-    if (item.action === "filter") {
-      const config = review.configuration?.source;
-      const fromConfig = config != null && sameDocumentUri(vscode, config.uri, params.uri);
-      const selection = await vscode.window.showQuickPick(migrationFilters(review, filter, fromConfig), {
-        title, placeHolder: "Choose a status, kind, owner or file scope. Select a filter again to clear it.",
-      }, token);
-      if (!selection) continue;
-      if (!guard.ready()) return notice(changed);
-      filter = selection.filter;
-      cursors = [null];
-      continue;
+    const checks = tools.checks.forReview(vscode, owner, index, tools.memory.history(owner, first));
+    const readFilter = () => Object.values(scope.filter).some(Boolean)
+      ? session.read(() => readRouterSites(lsp, { ...params, ...scope.filter, reviewKey: first.reviewKey }, token))
+      : Promise.resolve(index);
+    let list = await readFilter();
+    let search = "";
+    let resume = true;
+    while (ready()) {
+      if (list.status !== "review") throw new ReviewChanged();
+      const previous = resume ? tools.memory.recover(owner, first, index.rows) : null;
+      const model = projectItems(vscode, list, scope.filter, guard.unsaved, checks.label(),
+        previous?.status === "matched" ? previous.site : previous?.status === "unmatched" ? "unmatched" : null, index.rows);
+      const picked = await routerPick(vscode, token, {
+        ...model, search, focus: model.resume,
+        placeholder: "Search all listed sites, files and actions · type filter, guide or recheck",
+      });
+      if (!picked || token.isCancellationRequested) return false;
+      search = picked.search;
+      let item = picked.item;
+      if (item.action === "summary") {
+        await fresh();
+        const action = await vscode.window.showQuickPick(model.actions, {
+          title: model.title, placeHolder: "Review options · checking an app never switches its router",
+        }, token);
+        if (!action) continue;
+        item = action;
+      }
+      if (item.action === "recheck") return session.sameOrigin() ? "recheck" : notice(changed);
+      if (!ready()) throw new ReviewChanged();
+      if (item.action === "site" && item.site) {
+        const outcome = await inspectRouterSite(ctx, session, cancellation, first, item.site, ready, { ...tools, checks });
+        if (outcome === "cancelled") return false;
+        if (outcome === "opened" || outcome === "applied") return true;
+        if (outcome === "applied-recheck") scope.applied = true;
+        if (outcome !== "back") return "recheck";
+        await fresh();
+        resume = true;
+        continue;
+      }
+
+      search = "";
+      if (item.action === "choose") {
+        if (await choose(scope.app)) return "recheck";
+      } else if (item.action === "guide") {
+        return await showGuideAndReturn(vscode, tools.guide, "start", session.current, token) ? "recheck" : false;
+      } else {
+        await fresh();
+        if (item.action === "manual") {
+          await checks.show(token, fresh);
+        } else if (item.action === "filter") {
+          const config = first.configuration?.source;
+          const fromConfig = config != null && sameDocumentUri(vscode, config.uri, params.uri);
+          const selection = await vscode.window.showQuickPick(migrationFilters(first, index.rows, scope.filter, fromConfig), {
+            title: model.title, placeHolder: "Filter across the project · select a filter again to clear it",
+          }, token);
+          if (selection) {
+            scope.filter = selection.filter;
+            resume = false;
+            list = await readFilter();
+          }
+        } else if (item.action === "coverage" && item.explanation) {
+          await showRouterDetails(vscode, item.label, item.explanation, [{ title: "Back" }], fresh);
+        }
+      }
+      await fresh();
     }
-    if (!item.explanation) return false;
-    const more = item.rowId ? related.get(item.rowId) ?? [] : [];
-    const open = { title: "Open Source" };
-    const other = { title: "Related Sources" };
-    const placements = { title: "All Placements" };
-    const change = { title: "Review Change" };
-    const back = { title: "Back" };
-    const details = { title: "Outcomes" };
-    const actions = [
-      ...(item.source ? [open] : []), ...(more.length ? [other] : []),
-      ...(item.entry && !filter.siteId && review.totals.rows > review.totals.sites ? [placements] : []),
-      ...(item.entry ? [change] : []),
-    ];
-    let button = await showRouterDetails(vscode, item.label, item.explanation,
-      [...actions, ...(item.outcomes ? [details] : []), back], revalidate);
-    if (button === "recheck") return button;
-    if (item.outcomes && button?.title === details.title) {
-      const valid = await revalidate();
-      if (valid === "recheck") return valid;
-      if (!valid) return false;
-      button = await showRouterDetails(vscode, item.label, item.outcomes, [...actions, back], revalidate);
-      if (button === "recheck") return button;
-    }
-    if (!button || token.isCancellationRequested) return true;
-    if (!guard.ready()) return retryChanged();
-    if (button.title === back.title) continue;
-    if (button.title === change.title && item.entry) {
-      const result = await reviewRouterChange(ctx, session, cancellation, compare, review, item.entry, target, guard.ready);
-      if (result === "back") continue;
-      if (result === "recheck" || result === "applied-recheck") return result;
-      return result === "applied";
-    }
-    if (button.title === placements.title && item.entry) {
-      filter = { siteId: item.entry.siteId };
-      cursors = [null];
-      continue;
-    }
-    if (button.title !== open.title && button.title !== other.title) return false;
-    const current = await revalidate();
-    if (current === "recheck") return current;
-    if (!current) return false;
-    let source = item.source;
-    if (button.title === other.title) {
-      source = (await vscode.window.showQuickPick(more, { title, placeHolder: "Open an owner, registration or declaration" }, token))?.source;
-      if (!source) continue;
-      const fresh = await revalidate();
-      if (fresh === "recheck") return fresh;
-      if (!fresh) return false;
-    }
-    if (!source || !await guard.navigate(source)) return notice(changed);
-    return true;
+    throw new ReviewChanged();
+  } catch (error) {
+    if (token.isCancellationRequested) return false;
+    if (!(error instanceof ReviewChanged)) throw error;
+    return retry(unsynced() ?? "Router evidence changed. Discard these results and recheck?");
   }
-  return notice(changed);
 }

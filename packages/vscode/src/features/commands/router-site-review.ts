@@ -1,0 +1,97 @@
+import { isDeepStrictEqual } from "node:util";
+import type { CancellationTokenSource } from "vscode";
+import type { RouterMigrationSite, RouterMigrationSiteReview } from "@aurelia-ls/language-server/protocol";
+import type { ClientContext } from "../../core/context.js";
+import type { PreviewDiff } from "./edit-preview.js";
+import type { projectReviewSession } from "./project-review.js";
+import { reviewRouterChange } from "./preview-router-change.js";
+import { corrected } from "./router-project-switch.js";
+import { showRouterDetails } from "./router-details.js";
+import { location, relatedSources } from "./router-migration-items.js";
+import { siteItems, guideTopic } from "./router-site-items.js";
+import { readRouterPlacements } from "./router-review-pages.js";
+import { routerPick } from "./router-pick.js";
+import { showGuideAndReturn } from "./router-guide-return.js";
+import type { createRouterGuide } from "./router-guide.js";
+import type { RouterReviewMemory } from "./router-review-memory.js";
+import type { RouterChecks } from "./router-checks.js";
+
+export class ReviewChanged extends Error {}
+
+export async function inspectRouterSite(
+  ctx: ClientContext, session: NonNullable<ReturnType<typeof projectReviewSession>>, cancellation: CancellationTokenSource,
+  index: RouterMigrationSiteReview, site: RouterMigrationSite, ready: () => boolean,
+  tools: {
+    memory: RouterReviewMemory; compare: PreviewDiff; guide: ReturnType<typeof createRouterGuide>;
+    checks: ReturnType<RouterChecks["forReview"]>;
+  },
+): Promise<"back" | "cancelled" | "recheck" | "applied-recheck" | "applied" | "opened"> {
+  const { vscode, lsp } = ctx;
+  const { token } = cancellation;
+  const owner = ctx.languageClient.sessionForUri(session.params.uri);
+  if (!owner || !ready()) throw new ReviewChanged();
+  const read = () => session.read(() => readRouterPlacements(lsp, {
+    ...session.params, target: index.target, reviewKey: index.reviewKey, siteId: site.siteId,
+  }, token));
+  const evidence = await read();
+  if (evidence.status !== "review" || !ready() || evidence.rows.length !== site.counts.rows) throw new ReviewChanged();
+  const { first, rows } = evidence;
+  const entry = rows.find(row => row.id === site.rowId);
+  if (!entry || !isDeepStrictEqual(entry.source, site.source)) throw new ReviewChanged();
+  tools.memory.select(owner, index, site);
+  const related = rows.flatMap(row => relatedSources(vscode, row).map(item => ({
+    ...item, detail: [row.owner, row.placement].filter(Boolean).join(" · "),
+  })));
+  const guard = session.guard(first, [first.configuration?.source, ...rows.map(row => row.source), ...related.map(item => item.source)]);
+  if (!guard?.ready()) throw new ReviewChanged();
+  const current = () => ready() && guard.ready();
+  const fresh = async () => {
+    if (!current() || !isDeepStrictEqual(evidence, await read()) || !current()) throw new ReviewChanged();
+    return true;
+  };
+  const items = siteItems(vscode, index, site, rows);
+  const title = `${location(vscode, site.source)} · ${rows.length} placement${rows.length === 1 ? "" : "s"} · #2595 ${index.targetRevision.slice(0, 10)}`;
+  const back = { title: "Back" };
+  while (current()) {
+    const picked = await routerPick(vscode, token, {
+      title, items, back: true, placeholder: "Select a placement to compare outcomes · all placements included",
+    });
+    if (!picked) return "cancelled";
+    const { item } = picked;
+    if (item.action === "back") return "back";
+    if (item.action === "recheck") return "recheck";
+    if (item.action === "change" && index.target === corrected) {
+      // The selected row is the matching placement for the compact consent.
+      // It never narrows the planner's full-site scope.
+      const result = await reviewRouterChange(ctx, session, cancellation, tools.compare, first, entry, corrected, current,
+        (change, after) => tools.memory.applied(owner, index, change, after));
+      if (result !== "back") return result;
+    } else if (item.action === "guide") {
+      return await showGuideAndReturn(vscode, tools.guide, guideTopic(site), current, token) ? "recheck" : "cancelled";
+    } else if (item.action === "manual") {
+      await fresh();
+      await tools.checks.show(token, fresh, site, tools.memory.history(owner, index, site));
+    } else if ((item.action === "placement" || item.action === "coverage") && item.explanation) {
+      await fresh();
+      const outcomes = { title: "Outcomes" };
+      const choice = await showRouterDetails(vscode, item.label, item.explanation,
+        [...(item.outcomes ? [outcomes] : []), back], fresh);
+      if (choice && choice !== "recheck" && choice.title === outcomes.title && item.outcomes) {
+        await fresh();
+        await showRouterDetails(vscode, item.label, item.outcomes, [back], fresh);
+      }
+    } else if (item.action === "related" || item.action === "open") {
+      await fresh();
+      const selected = item.action === "open" ? entry.source : (await vscode.window.showQuickPick(related, {
+        title, placeHolder: "Open an owner, mount, registration or destination", matchOnDescription: true, matchOnDetail: true,
+      }, token))?.source;
+      if (selected) {
+        if (item.action === "related") await fresh();
+        if (!await guard.navigate(selected)) throw new ReviewChanged();
+        return "opened";
+      }
+    }
+    await fresh();
+  }
+  throw new ReviewChanged();
+}

@@ -325,21 +325,39 @@ The inventory and preview do not switch profiles, run the app, add hypothetical
 Problems or edit the source. If that proposal is already active, return the
 project to `"installed"` to review an upgrade.
 
-- The first row shows **project totals**. One authored site can appear under more
-  than one owner or mount. Inspect each placement; identical calls can have different outcomes.
-- Type to search the current page. **Filter results…** works across pages and can
-  combine a status with templates, imperative calls or guard returns. Choose an owner
-  from this page to filter by that name across the project. **Whole project**
-  clears the filters. **Next page** and **Previous page** move through the selected results.
-- Select a finding for its reasoning, installed router and active interpretation,
-  alternatives and checks. **Outcomes** expands destination, parameter and address
-  details where known. **Open Source** selects the authored range. **Related Sources**
-  can open an owner, mount, registration or destination declaration. **All Placements**
-  isolates one site in projects with shared placements. Choose **More** to page
-  through longer explanations. Escape dismisses the review.
-- **Recheck project** starts over, including unsaved edits and closed files. If the
-  project changes during review, the command refuses stale navigation. Recheck instead
-  of relying on an old selection. Save before comparing with a disk-only tool.
+With an active Aurelia workspace you can also start without an editor. Choose an
+app to open one of its verified source files. To switch apps or compare the older
+read-only snapshot (`1f1641b78b`), use **Choose App or Target…**. The first row
+opens project options. You can also use the title buttons or type an action's name.
+
+- Search the entire list by file, authored text, component or address. Each
+  **site** is one authored occurrence, not a string or a single placement.
+  The same template can change under North but stay unchanged under South.
+  Both outcomes matter, and status totals can overlap.
+- Use **Filter Results…** to combine owner, kind, file and status. They must
+  match the same placement. Select **Whole project** to clear the filters.
+  **Coverage and totals** explains counts and limits. If the index reports
+  limited evidence, some names or search terms may not be listed.
+- Select a site for **all placements**, including any excluded by a filter.
+  Pick a placement to see the reason, installed router, active interpretation
+  and **Outcomes**. **More** pages through long explanations. **Open Source**
+  selects the occurrence. **Related Sources** can open an owner, registration,
+  mount or destination. Use **Back to Project** to resume or Escape to cancel.
+- Choose **Open Guide** for a local, read-only guide. Closing it in the foreground
+  can resume the review. After navigating to a source, run the command again
+  from the app. **Recheck Project** rereads open buffers and closed files. A
+  provable last site is shown separately if it no longer matches the filter;
+  otherwise choose it again. A nearby occurrence is never an automatic substitute.
+
+**Manual Checks** lists real examples where available, including old copied
+links and written addresses. In the project list this checklist covers the app,
+not just the filter. Identical URL entry tests show a site count: checking the
+URL once doesn't verify every click, guard or placement. Use ↓ to focus the
+list, Space to mark a test you ran,
+and Enter to keep marks for this review. A new review basis clears the marks.
+Recent **At edit** reminders are historical examples, not current conclusions.
+They stay only in this editor session for the same app, server, profile and pin.
+The list is bounded: keep your own record of published URLs.
 
 For example, consider an id `reports` on path `archive` and a different route on
 path `reports`. Compare both `<a load="reports">` and a root router's
@@ -363,7 +381,9 @@ address, copied links and direct entry separately.
    The edit affects the current app now; it does not install a different router.
 4. Choose **Open Changed Site** to inspect the result. To reverse it, use **Undo**
    once in that editor. Choose **Recheck** or rerun the command to inspect the
-   current project. Test the changed app and representative old addresses.
+   current project. A corrected site can still be **Changed**: opening the
+   archive on both routers need not make their rendered links identical.
+   Test the changed app and representative old addresses.
 
 **Review only** means the planner could not prove one change across all
 placements, including those hidden by a filter. Use **Compare Placements** when
@@ -377,16 +397,26 @@ encodings explicitly; the extension won't normalize a file as part of this edit.
 **Unchanged** means positive evidence for that placement. **Unresolved** means a
 specific interpretation is uncertain; **Coverage gaps** flag limits such as unproven
 receivers. A **Not router-owned** row is not a migration instruction. Absence of a
-finding cannot certify compatibility. Check the **Manual checks** row and test real
+finding cannot certify compatibility. Check **Manual Checks** and test real
 bookmarks, guards and activation in the browser. See the
 [router migration guide](https://github.com/aurelia/aurelia-ls/blob/main/docs/router-migration.md).
 
-Other LSP clients can send `aurelia/routerMigration` with `uri`, `documentVersion`,
+#### Other LSP clients
+
+`aurelia/routerProjects` with `{}` lists app candidates in that server session.
+Use only a fresh, verified `anchor` to open an app. Recheck its project identity,
+source and `scopeKey` before switching editors, then start a new review there.
+Discovery is not edit authority.
+
+Send `aurelia/routerMigrationSites` with `uri`, `documentVersion`,
 `target: "redesign-2595-a46dfd2565"` and optional `page: { size: 25 }`. The older
 `"redesign-2595"` target remains independently selectable. Use the returned `reviewKey`
 and `page.nextCursor` as `page.cursor` with the same filters; discard stale results
 and restart without keys or cursor. Re-read the same page and compare `evidenceKey`
-before navigating. Do not mix cursors between apps, filters or pins.
+before navigating. Do not mix cursors between apps, filters, pins or methods.
+Site pages count authored sites; each site's `matching` and `counts` describe
+matching and total placements. Use `aurelia/routerMigration` with the same
+origin, target, `reviewKey` and just `siteId` to page through **all** placements.
 
 For the corrected pin only, `aurelia/routerMigrationEdit` accepts the same
 open `uri`, `documentVersion` and `target`, the inventory's `revision` and

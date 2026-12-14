@@ -1,0 +1,178 @@
+import type { RouterMigrationEntry, RouterMigrationSite, RouterMigrationSiteReview } from "@aurelia-ls/language-server/protocol";
+import type { VscodeApi } from "../../vscode-api.js";
+import {
+  countText, location, placementItem, relatedSources, scopeText, totalsText, type MigrationFilter, type MigrationItem,
+} from "./router-migration-items.js";
+import { corrected } from "./router-project-switch.js";
+import type { RouterGuideTopic } from "./router-guide.js";
+
+export interface SiteIndex {
+  readonly first: RouterMigrationSiteReview;
+  readonly rows: readonly RouterMigrationSite[];
+}
+
+function routerBasis(sites: readonly RouterMigrationSite[]) {
+  const installed = new Set(sites.flatMap(site => site.installedVersions));
+  const unknown = installed.delete(null);
+  const versions = [...installed].join(", ");
+  const incomplete = unknown || sites.some(site => site.omissions.includes("installedVersions"));
+  return "Router: " + (versions ? versions + (incomplete ? " · some versions unconfirmed" : "") : "not established");
+}
+
+const groupNames = {
+  destination: "Destination changes", parameters: "Parameter changes", viewport: "Viewport changes",
+  failure: "Failure behavior changes", href: "Rendered links", address: "Written addresses", reentry: "Reopening an address",
+  generation: "Generated paths", other: "Other differences",
+  uncertain: "Unresolved and coverage gaps", control: "Unchanged", foreign: "Not router-owned",
+} as const;
+
+export function guideTopic(site: RouterMigrationSite): RouterGuideTopic {
+  if (site.counts.unknown || site.counts.gap || site.counts.notOurs) return "uncertainty";
+  if (site.differences.some(value => value === "destination" || value === "parameters" || value === "viewport")) return "destinations";
+  return site.differences.length ? "addresses" : "changes";
+}
+
+function group(site: RouterMigrationSite) {
+  return groupNames[site.differences[0] ?? (site.counts.unknown || site.counts.gap ? "uncertain"
+    : site.counts.unchanged ? "control" : "foreign")];
+}
+
+function siteLabel(site: RouterMigrationSite) {
+  return (site.kind === "template" && site.text ? site.text : [site.operation, site.text].filter(Boolean).join(" · "))
+    .replace(/\s+/gu, " ").trim();
+}
+
+function siteItem(vscode: VscodeApi, site: RouterMigrationSite): MigrationItem {
+  const count = site.counts.rows;
+  const compact = [
+    site.omissions.length ? "Limited evidence" : null,
+    site.summary, site.counts.unchanged && site.counts.changed ? `${site.counts.unchanged} unchanged` : null,
+  ].filter(Boolean).join(" · ");
+  const where = location(vscode, site.source);
+  const scope = site.matching.rows !== count ? `${site.matching.rows}/${count} match` : countText(count, "placement");
+  return {
+    action: "site", site, label: siteLabel(site),
+    description: `${where} · ${scope}`,
+    detail: [compact, count === 1 ? site.placements[0] ?? site.owners[0] : site.owners.join(", ")].filter(Boolean).join(" · "),
+  };
+}
+
+export const tools = [
+  { action: "filter", label: "Filter Results…", icon: "filter" },
+  { action: "choose", label: "Choose App or Target…", icon: "layers" },
+  { action: "manual", label: "Manual Checks", icon: "checklist" },
+  { action: "guide", label: "Open Guide", icon: "book" },
+  { action: "recheck", label: "Recheck Project", icon: "refresh" },
+] as const;
+
+export function projectActions(
+  review: RouterMigrationSiteReview, filter: MigrationFilter, placements: number, marks: string, limited: boolean,
+): MigrationItem[] {
+  const { totals, selected, configuration, targetRevision, projectKey, activeProfile } = review;
+  const scope = scopeText(filter);
+  const basis = `${projectKey} · Active: ${activeProfile} → #2595 at ${targetRevision.slice(0, 10)}`;
+  const actions: MigrationItem[] = [
+    { ...tools[0], description: scope, detail: "Combine status, site kind, file and owner across the project" },
+    { ...tools[1], description: projectKey, detail: basis },
+    { ...tools[2], description: marks, detail: "Test links, written addresses, history and behavior in the app" },
+    { ...tools[3], detail: "Read the local router guide · no network required" },
+    { ...tools[4], detail: "Check current inputs and try to find the same site" },
+    { action: "coverage", label: "Coverage and totals", description: review.coverage,
+      explanation: [
+        basis, `Coverage: ${review.coverage}. Absence from the inventory does not establish compatibility.`,
+        `${totals.sites} sites · ${totals.rows} placements\nSites: ${totalsText(totals.sitesByStatus)}\nPlacements: ${totalsText(totals)}`,
+        "A site can count in several groups. A filter must match one placement; it never narrows edit authority.",
+        `${scope}: ${selected.sites} sites · ${selected.rows} matching placements of ${placements} at those sites`,
+        limited && "Some evidence or search terms were omitted. Select a site for its full placement review.",
+        configuration && `aurelia.project.json: ${configuration.applicationState} · ${countText(configuration.diagnosticCount, "diagnostic")}`,
+        review.summary,
+      ].filter(Boolean).join("\n\n") },
+  ];
+  return actions;
+}
+
+export function projectItems(
+  vscode: VscodeApi, index: SiteIndex, filter: MigrationFilter, unsaved: boolean, marks: string,
+  recovered: RouterMigrationSite | "unmatched" | null,
+  wholeProject: readonly RouterMigrationSite[],
+) {
+  const { first: review, rows } = index;
+  const { totals, selected } = review;
+  const placements = rows.reduce((total, site) => total + site.counts.rows, 0);
+  const limited = wholeProject.some(site => site.omissions.length);
+  const actions = projectActions(review, filter, placements, marks, limited);
+  const filtered = selected.rows !== totals.rows || scopeText(filter) !== "Whole project";
+  const active = review.activeProfile === review.target ? "Proposal already active" : `Active: ${review.activeProfile}`;
+  const title = `${review.projectKey} · #2595 ${review.targetRevision.slice(0, 10)}${review.target !== corrected ? " · read-only" : ""}`;
+  const basis = [active, unsaved && "unsaved", review.configuration?.diagnosticCount && "check configuration",
+    limited && "limited search", routerBasis(wholeProject), review.coverage === "open" && "open coverage"].filter(Boolean).join(" · ");
+  const summary: MigrationItem = {
+    action: "summary",
+    label: filtered ? `${countText(selected.sites, "site")} · ${selected.rows} of ${placements} placements match`
+      : `${totals.sitesByStatus.changed} of ${countText(totals.sites, "site")} changed · ${totals.changed} of ${countText(totals.rows, "placement")}`,
+    description: filtered ? scopeText(filter) : "Project options",
+    detail: [basis, totals.unknown && `${totals.unknown} unresolved`, totals.gap && countText(totals.gap, "gap")].filter(Boolean).join(" · "),
+  };
+  const separator = (label: string): MigrationItem => ({ action: "separator", kind: vscode.QuickPickItemKind.Separator, label });
+  const items = [summary];
+  let resume: MigrationItem | undefined;
+  if (recovered === "unmatched") {
+    items.push({ action: "summary", label: "Previous site not identified", detail: "The source or its scope changed. Choose a site again." });
+  } else if (recovered) {
+    const found = rows.find(site => site.siteId === recovered.siteId);
+    items.push(separator(found ? "Last reviewed" : "Outside filter · last reviewed"));
+    resume = siteItem(vscode, found ?? recovered);
+    resume.detail = [!found && "Outside filter", group(recovered), resume.detail].filter(Boolean).join(" · ");
+    items.push(resume);
+  }
+  if (!rows.length) {
+    items.push({ action: totals.rows ? "filter" : "coverage", label: totals.rows ? "No matching placements" : "No sites reported",
+      detail: totals.rows ? "Clear filters to see the project." : "Check coverage and manual obligations before drawing conclusions.",
+      explanation: actions.at(-1)?.explanation });
+  }
+  const groups = new Map<string, RouterMigrationSite[]>();
+  for (const site of rows) {
+    if (site.siteId === resume?.site?.siteId) continue;
+    const label = group(site);
+    let list = groups.get(label);
+    if (!list) groups.set(label, list = []);
+    list.push(site);
+  }
+  for (const [label, sites] of groups) {
+    items.push(separator(`${label} · ${sites.length}`), ...sites.map(site => siteItem(vscode, site)));
+  }
+  items.push(separator("Project actions"), ...actions);
+  return { title, items, actions, resume };
+}
+
+export function siteItems(
+  vscode: VscodeApi, review: RouterMigrationSiteReview, site: RouterMigrationSite, rows: readonly RouterMigrationEntry[],
+) {
+  const items: MigrationItem[] = [];
+  if (review.target === corrected) items.push({
+    action: "change", label: "Review Change", description: countText(rows.length, "placement"),
+    detail: "Check one source edit across every placement or see why it cannot be proposed.",
+  });
+  if (site.source) items.push({ action: "open", label: "Open Source", description: location(vscode, site.source) });
+  if (rows.some(row => relatedSources(vscode, row).length)) {
+    items.push({ action: "related", label: "Related Sources", detail: "Owners, registrations, route declarations and mounts" });
+  }
+  if (site.omissions.length) {
+    items.push({
+      action: "coverage", label: "Limited index evidence", description: site.omissions.join(", "),
+      detail: "Some information did not fit in the index. All known placements are listed below.",
+      explanation: [
+        "Omitted or shortened in the index: " + site.omissions.join(", "),
+        "Searching the index and its list of owners may not find every term. The comparison below loads every known placement, even outside the filters.",
+        "Open each placement to see its own evidence limits. A short summary is never enough to authorize an edit.",
+      ].join("\n\n"),
+    });
+  }
+  items.push({ action: "separator", kind: vscode.QuickPickItemKind.Separator, label: "All placements" },
+    ...rows.map(row => placementItem(vscode, row, review.targetRevision.slice(0, 10))));
+  items.push({ action: "separator", kind: vscode.QuickPickItemKind.Separator, label: "Review" },
+    { action: "manual", label: "Manual Checks", detail: "Review this site's URLs and assumptions" },
+    { action: "guide", label: "Open Guide" }, { action: "recheck", label: "Recheck Project" },
+    { action: "back", label: "Back to Project" });
+  return items;
+}

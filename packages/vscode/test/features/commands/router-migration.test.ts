@@ -4,13 +4,15 @@ import { expect, test, vi } from "vitest";
 import {
   aureliaWorkspaceEditContentRevision, type ReviewLocation, type RouterMigrationEntry, type RouterMigrationParams,
   type RouterMigrationEditParams, type RouterMigrationEditResponse, type RouterMigrationResponse, type RouterMigrationReview,
+  type RouterMigrationSite, type RouterMigrationSiteReview, type RouterMigrationSitesParams, type RouterMigrationSitesResponse,
+  type RouterProjectsResponse,
 } from "@aurelia-ls/language-server/protocol";
 import { UserCommandsFeature } from "../../../out/features/commands/user-commands.js";
 import type { MigrationFilter, MigrationItem } from "../../../out/features/commands/router-migration-items.js";
 import { AureliaCommand } from "../../../out/product-contract.js";
 import type { VscodeApi } from "../../../out/vscode-api.js";
 import { createTestServices } from "../../helpers/test-helpers.js";
-import { createVscodeApi, stubExtensionContext } from "../../helpers/vscode-stub.js";
+import { createVscodeApi, stubExtensionContext, type StubQuickPick } from "../../helpers/vscode-stub.js";
 
 const target = "redesign-2595-a46dfd2565";
 const origin = "file:///repo/app/main.ts";
@@ -22,6 +24,7 @@ function source(file: string, version: number | null = null): ReviewLocation {
 const call = source("app/calls.js");
 const owner = source("app/routes.ts");
 const placement = source("app/north.ts");
+const south = source("app/south.ts");
 const configuration = source("app/aurelia.project.json", 7);
 const counts = {
   rows: 5, sites: 4, template: 2, imperative: 2, guard: 1,
@@ -44,18 +47,66 @@ const entry: RouterMigrationEntry = {
   alternatives: [{ value: "{ component: 'reports' }", preserves: "Archive", tradeoff: "New copied address" }],
   manualChecks: ["Verify bookmarks."], omissions: ["legacy"],
 };
+const groupCounts = {
+  ...counts, rows: 2, sites: 1, template: 0, guard: 0, unknown: 0, gap: 0, notOurs: 0,
+  sitesByStatus: { changed: 1, unchanged: 1, unknown: 0, notOurs: 0, gap: 0 },
+};
+const matching = { ...groupCounts, rows: 1, imperative: 1, unchanged: 0,
+  sitesByStatus: { ...groupCounts.sitesByStatus, unchanged: 0 } };
+const empty = { rows: 0, sites: 0, template: 0, imperative: 0, guard: 0,
+  changed: 0, unchanged: 0, unknown: 0, gap: 0, notOurs: 0,
+  sitesByStatus: { changed: 0, unchanged: 0, unknown: 0, gap: 0, notOurs: 0 } };
+
+function page(returnedRows: number, totalRows = returnedRows, cursor: string | null = null, nextCursor: string | null = null) {
+  return { size: 50, cursor, nextCursor, returnedRows, totalRows, exhausted: nextCursor == null };
+}
+
 const review: RouterMigrationReview = {
   status: "review", target, targetRevision: "a46dfd25650105672933a1769d71f0c33fce3a5c",
   projectRootUri: "file:///repo/app", documentVersion: 1, projectKey: "app", activeProfile: "installed",
   reviewKey: "review", evidenceKey: "page", revision: "inventory", coverage: "open", summary: "Review all sites.",
   configuration: { source: configuration, applicationState: "applied", diagnosticCount: 0 },
-  manualChecks: ["Verify the old links."], totals: counts, selected: counts, pageCounts: counts,
-  rows: [entry, { ...entry, id: "south-call", placement: "South", status: "unchanged" }],
-  page: { size: 2, cursor: null, nextCursor: "second", returnedRows: 2, totalRows: 5, exhausted: false },
+  manualChecks: ["Verify the old links."], totals: counts, selected: groupCounts, pageCounts: groupCounts,
+  rows: [entry, { ...entry, id: "south-call", placement: "South", placementSource: south, status: "unchanged",
+    reason: "South still opens Archive.", after: before, alternatives: [], omissions: [] }],
+  page: page(2),
 };
 
+const site: RouterMigrationSite = {
+  siteId: entry.siteId, rowId: entry.id, source: call, kind: entry.kind, operation: entry.operation, text: entry.text,
+  counts: groupCounts, matching: groupCounts, owners: ["Leaf"], placements: ["North", "South"],
+  installedVersions: [entry.installedVersion], activeProfiles: [entry.activeProfile],
+  differences: ["destination"], searchTerms: ["Archive", "Report", "/reports", "/archive"],
+  summary: "Destination changes in North.", manualChecks: ["Check copied /reports.", "Check written /archive."], omissions: [],
+};
+const controls = (["unknown", "gap", "notOurs"] as const).map((status): RouterMigrationSite => {
+  const kind = status === "unknown" ? "guard" : "template";
+  const statuses = { changed: 0, unchanged: 0, unknown: 0, gap: 0, notOurs: 0, [status]: 1 };
+  const single = {
+    ...statuses, rows: 1, sites: 1, imperative: 0, template: 0, guard: 0, [kind]: 1, sitesByStatus: statuses,
+  };
+  return {
+    siteId: status, rowId: status, source: source(kind === "guard" ? "app/gate.ts" : `app/${status}.html`),
+    kind, operation: kind === "guard" ? "canLoad" : "load", text: "value",
+    counts: single, matching: single, owners: ["Other"], placements: ["Root"], differences: [],
+    installedVersions: [entry.installedVersion], activeProfiles: [entry.activeProfile],
+    searchTerms: [], summary: status, manualChecks: [], omissions: [],
+  };
+});
+
+const index: RouterMigrationSiteReview = {
+  ...review, selected: counts, pageCounts: counts, rows: [site, ...controls], page: page(4),
+};
+const changedOnly: RouterMigrationSiteReview = {
+  ...index, selected: matching, pageCounts: matching, rows: [{ ...site, matching }], page: page(1),
+};
+const siteRequest = { uri: origin, documentVersion: 1, target, page: { size: 50, cursor: null } };
+const placementRequest = { ...siteRequest, reviewKey: review.reviewKey, siteId: site.siteId };
+
 type Item = QuickPickItem & Partial<MigrationItem> & { readonly filter?: MigrationFilter };
-const pickAction = (action: string) => (items: readonly Item[]) => items.find(item => item.action === action);
+const pickAction = (action: MigrationItem["action"]) => (items: readonly Item[]) => items.find(item => item.action === action);
+type Picker = StubQuickPick & { show(): void; value: string; activeItems?: readonly Item[] };
+const waitForInput = Symbol("wait for another command");
 
 function harness() {
   const { vscode, recorded } = createVscodeApi();
@@ -65,9 +116,15 @@ function harness() {
     uri: vscode.Uri.parse(uri), version, languageId: "typescript", text, isClosed: false, isDirty: false, getText: () => text,
   });
   const active = buffer(origin, 1);
-  const config = { ...buffer(configuration.uri, 7), isDirty: true };
+  const config = { ...buffer(configuration.uri, 7), languageId: "jsonc", isDirty: true };
   const sibling = buffer("file:///repo/app/dependency.ts", 3);
-  const session = { client: {}, incarnation: 1, folder: { uri: vscode.Uri.parse("file:///repo") } };
+  const session = { client: {}, incarnation: 1, folder: { uri: vscode.Uri.parse("file:///repo") },
+    workspace: { key: "repo", name: "Repository", uri: "file:///repo" } };
+  type Catalog = typeof session & RouterProjectsResponse & { failed: boolean };
+  const getRouterProjects = vi.fn(async (_token: CancellationToken, _workspaceKey?: string): Promise<Catalog[]> => []);
+  const getRouterMigrationSites = vi.fn(async (
+    _params: RouterMigrationSitesParams, _token: CancellationToken,
+  ): Promise<RouterMigrationSitesResponse> => index);
   const getRouterMigration = vi.fn(async (_params: RouterMigrationParams, _token: CancellationToken): Promise<RouterMigrationResponse> => review);
   const getRouterMigrationEdit = vi.fn(async (
     _params: RouterMigrationEditParams, _token: CancellationToken,
@@ -76,17 +133,44 @@ function harness() {
   const contributions: Disposable[] = [];
   UserCommandsFeature.activate({
     vscode: api, extension: stubExtensionContext(vscode), errors, logger,
-    lsp: { getRouterMigration, getRouterMigrationEdit, onAnalysisChanged: subscription },
+    lsp: { getRouterMigrationSites, getRouterMigration, getRouterMigrationEdit, getRouterProjects,
+      onAnalysisChanged: subscription },
     languageClient: { sessions: [], sessionForUri: () => session, onDidChangeSessions: subscription },
   } as never, contribution => { contributions.push(contribution); return contribution; });
   const progress = new vscode.CancellationTokenSource();
-  const pick = vi.fn<(items: readonly Item[]) => Item | undefined>();
+  const pick = vi.fn<(items: readonly Item[], picker?: Picker) => Item | typeof waitForInput | undefined>();
+  const checks = vi.fn<(items: readonly Item[]) => readonly Item[] | undefined>();
+  // Drive the real native-picker path, including toolbar and cancellation events.
+  // The shared stub supplies accept/hide, but doesn't model the search field.
+  const create = vscode.window.createQuickPick;
+  const createQuickPick = () => {
+    const picker = create() as Picker;
+    const changed = new vscode.EventEmitter<string>();
+    let value = "";
+    Object.defineProperty(picker, "value", {
+      get: () => value,
+      set: (input: string) => { value = input; changed.fire(input); },
+    });
+    const show = picker.show.bind(picker);
+    return Object.assign(picker, {
+      onDidChangeValue: changed.event,
+      show() {
+        show();
+        const items = picker.items as readonly Item[];
+        const selection = pick(items, picker);
+        if (selection === waitForInput) return;
+        if (!selection) picker.hide();
+        else picker.accept(items.indexOf(selection));
+      },
+    });
+  };
   const message = vi.fn((_label: string, _options?: { detail?: string }, ...buttons: { title: string }[]) =>
     buttons.find(button => button.title === "Open Source"));
   const open = vi.fn(async (uri: { toString(): string }) => buffer(uri.toString(), 1));
   Object.assign(vscode, { ProgressLocation: { Notification: 15 } });
   Object.assign(vscode.window, {
-    activeTextEditor: { document: active }, showQuickPick: pick, showInformationMessage: message,
+    activeTextEditor: { document: active }, createQuickPick, showInformationMessage: message,
+    showQuickPick: (items: readonly Item[], options: { canPickMany?: boolean }) => options.canPickMany ? checks(items) : pick(items),
     withProgress: (_: unknown, task: (reporter: object, token: typeof progress.token) => Promise<unknown>) => task({}, progress.token),
   });
   Object.assign(vscode.workspace, {
@@ -96,7 +180,12 @@ function harness() {
   const run = () => recorded.commandHandlers.get(AureliaCommand.ReviewRouterMigration)!({
     uri: "file:///other/override.ts", target: "redesign-2595", page: { cursor: "foreign" },
   });
-  return { run, pick, message, getRouterMigration, getRouterMigrationEdit, recorded, active, config, session, sibling, open, progress, buffer, vscode,
+  const useSource = (source: ReviewLocation) => {
+    getRouterMigrationSites.mockResolvedValue({ ...index, rows: [{ ...site, source }, ...controls] });
+    getRouterMigration.mockResolvedValue({ ...review, rows: review.rows.map(row => ({ ...row, source })) });
+  };
+  return { run, pick, checks, message, getRouterProjects, getRouterMigrationSites, getRouterMigration, getRouterMigrationEdit, useSource,
+    recorded, active, config, session, sibling, open, progress, buffer, vscode,
     dispose: () => contributions.forEach(item => item.dispose()) };
 }
 
@@ -114,33 +203,97 @@ test.each([
   await h.run();
   expect(h.message.mock.calls[0]?.[0]).toContain("cannot see unsaved changes");
   expect(h.message.mock.calls[0]?.[0]).toContain(buffer.uri.fsPath);
-  expect(h.getRouterMigration).toHaveBeenCalledOnce();
+  expect(h.getRouterMigrationSites).toHaveBeenCalledOnce();
+  expect(h.getRouterMigration).not.toHaveBeenCalled();
   expect(h.pick).toHaveBeenCalledOnce();
 });
 
-test("the opt-in inventory command is available from template, script and native config", () => {
+test("the opt-in inventory command remains available in an active workspace without a focused app editor", () => {
   const manifest = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8"));
   const command = AureliaCommand.ReviewRouterMigration;
   expect(manifest.contributes.commands).toContainEqual({ command, category: "Aurelia", title: "Review Router Migration to #2595" });
   expect(manifest.contributes.menus.commandPalette).toContainEqual({
-    command, when: expect.stringMatching(/aurelia.active.*aurelia\.project\.json.*html.*typescript.*javascript/),
+    command, when: "aurelia.active",
   });
 });
 
-test("Review Change uses the original app and whole site even after narrowing to changed placements", async () => {
+test.each(["current", "catalog changed", "other workspace", "content changed", "Worker restarted",
+  "old version", "owner changed", "retargeted during open"])(
+  "starting without an editor requires a fresh authenticated app anchor: %s", async outcome => {
+    const h = harness();
+    const { window, workspace } = h.vscode;
+    window.activeTextEditor = null;
+    const show = window.showTextDocument;
+    window.showTextDocument = async (document, options) => {
+      workspace.textDocuments.push(document);
+      const editor = await show(document, options);
+      window.activeTextEditor = editor;
+      return editor;
+    };
+    const anchor = { ...source("app/entry.ts"), range: null };
+    const project = { projectKey: review.projectKey, projectRootUri: review.projectRootUri,
+      key: "catalog-key", scopeKey: "physical-app", anchor, reason: null };
+    const group = { ...h.session, projects: [project], failed: false };
+    if (outcome === "other workspace") {
+      project.projectRootUri = "file:///other/app";
+      project.anchor.uri = "file:///other/app/entry.ts";
+    }
+    const updated = { ...project, key: "open-key", anchor: { ...anchor, documentVersion: 1 },
+      scopeKey: outcome === "retargeted during open" ? "different-app-with-same-bytes" : project.scopeKey };
+    h.getRouterProjects.mockResolvedValueOnce([group])
+      .mockResolvedValueOnce([outcome === "catalog changed" ? { ...group, projects: [{ ...project, key: "new-key" }] } : group])
+      .mockResolvedValueOnce([outcome === "old version" ? group : { ...group, projects: [updated] }]);
+    h.pick.mockImplementationOnce(items => items.find(item => item.label === project.projectKey));
+    h.open.mockImplementationOnce(async uri => {
+      if (outcome === "Worker restarted") h.session.incarnation++;
+      return { ...h.buffer(uri.toString(), 1), getText: () => outcome === "content changed" ? "unrelated" : text };
+    });
+    if (outcome === "owner changed") h.getRouterMigrationSites.mockResolvedValueOnce({ ...index, projectKey: "other" });
+    await h.run();
+    expect(h.pick.mock.calls[0]?.[0].map(item => item.label)).toEqual(expect.arrayContaining(["app", "Open Guide"]));
+    expect(h.getRouterProjects.mock.calls[0]?.[1]).toBeUndefined();
+    if (outcome !== "other workspace") expect(h.getRouterProjects.mock.calls[1]?.[1]).toBe(h.session.workspace.key);
+    if (outcome === "other workspace" || outcome === "catalog changed") expect(h.open).not.toHaveBeenCalled();
+    if (outcome === "retargeted during open") expect(h.getRouterProjects).toHaveBeenCalledTimes(3);
+    if (outcome === "current" || outcome === "owner changed") {
+      expect(h.getRouterProjects.mock.calls.map(([, key]) => key)).toEqual([undefined, "repo", "repo"]);
+      expect(h.recorded.shownDocuments[0]?.doc.uri.toString()).toBe(anchor.uri);
+      expect(h.getRouterMigrationSites.mock.calls[0]?.[0]).toEqual({ ...siteRequest, uri: anchor.uri });
+    } else {
+      expect(h.recorded.shownDocuments).toEqual([]);
+      expect(h.getRouterMigrationSites).not.toHaveBeenCalled();
+    }
+    if (outcome === "current") expect(h.pick.mock.calls[1]?.[0].some(item => item.site)).toBe(true);
+    else expect(h.pick).toHaveBeenCalledOnce();
+    expect(h.getRouterMigrationEdit).not.toHaveBeenCalled();
+  },
+);
+
+test("a changed-only filter still drills into every placement page and requests one whole-site change", async () => {
   const h = harness();
+  h.getRouterMigrationSites.mockImplementation(async request => request.status === "changed" ? changedOnly : index);
+  h.getRouterMigration.mockImplementation(async request => request.page?.cursor === "south"
+    ? { ...review, rows: review.rows.slice(1), page: page(1, 2, "south") }
+    : { ...review, rows: [entry], page: page(1, 2, null, "south") });
   h.pick.mockImplementationOnce(pickAction("filter"))
     .mockImplementationOnce(items => items.find(item => item.filter?.status === "changed"))
-    .mockImplementationOnce(pickAction("finding"));
-  h.getRouterMigration.mockImplementation(async request =>
-    request.status === "changed" ? { ...review, rows: [entry] } : review);
-  h.message.mockImplementationOnce((_, __, ...buttons) => buttons.find(button => button.title === "Review Change"));
+    .mockImplementationOnce(pickAction("site"))
+    .mockImplementationOnce(pickAction("change"));
   h.getRouterMigrationEdit.mockImplementationOnce(async params => ({
     ...params, targetRevision: review.targetRevision, projectKey: review.projectKey, projectRootUri: review.projectRootUri,
     status: "refused", reason: "The South mount would change.", placements: [],
     preserves: [], tradeoffs: [], manualChecks: ["Verify old links."],
   }));
   await h.run();
+  const project = h.pick.mock.calls[2]![0];
+  expect(project.filter(item => item.action === "site")).toHaveLength(1);
+  expect(project.find(item => item.site)?.description).toContain("1/2 match");
+  const placements = h.pick.mock.calls[3]![0].filter(item => item.action === "placement");
+  expect(placements.map(item => item.entry?.id)).toEqual(["north-call", "south-call"]);
+  expect(placements.map(item => item.label).join()).toMatch(/Changed.*North.*Unchanged.*South/u);
+  expect(h.getRouterMigration.mock.calls.map(([request]) => request)).toEqual([
+    placementRequest, { ...placementRequest, page: { size: 50, cursor: "south" } },
+  ]);
   expect(h.getRouterMigrationEdit).toHaveBeenCalledExactlyOnceWith({
     uri: origin, documentVersion: 1, target, reviewKey: "review", revision: "inventory", siteId: "shared",
   }, expect.anything());
@@ -149,23 +302,24 @@ test("Review Change uses the original app and whole site even after narrowing to
   expect(h.open).not.toHaveBeenCalled();
 });
 
-test("shows full project counts and placement evidence, then revalidates the page before navigating a closed JS site", async () => {
+test("shows full project counts and placement evidence, then revalidates the site before navigating a closed JS file", async () => {
   const h = harness();
-  h.pick.mockImplementationOnce(pickAction("finding"));
+  h.pick.mockImplementationOnce(pickAction("site")).mockImplementationOnce(pickAction("placement"))
+    .mockImplementationOnce(pickAction("open"));
   h.message.mockImplementation((_, __, ...buttons) => buttons.find(button => button.title === "More")
-    ?? buttons.find(button => button.title === "Outcomes") ?? buttons.find(button => button.title === "Open Source"));
+    ?? buttons.find(button => button.title === "Outcomes") ?? buttons.find(button => button.title === "Back"));
   await h.run();
-  const params = { uri: origin, documentVersion: 1, target, page: { size: 25, cursor: null } };
-  // The list, explanation and each page of outcomes are distinct waits for user input.
-  const replay = { ...params, reviewKey: "review" };
+  expect(h.getRouterMigrationSites.mock.calls[0]?.[0]).toEqual(siteRequest);
+  // Opening the site, showing each page, returning from the modal and navigating require fresh reads.
   expect(h.message.mock.calls.length).toBeGreaterThan(2);
-  expect(h.getRouterMigration.mock.calls.map(([request]) => request)).toEqual([
-    params, ...Array(h.message.mock.calls.length + 1).fill(replay),
-  ]);
+  expect(h.getRouterMigration.mock.calls.map(([request]) => request))
+    .toEqual(Array(h.message.mock.calls.length + 3).fill(placementRequest));
   const items = h.pick.mock.calls[0]![0];
-  expect(items[0]).toMatchObject({ label: "5 placements at 4 sites", description: expect.stringContaining("unsaved"),
-    detail: "1 changed · 1 unchanged · 1 unresolved · 1 not ours · 1 gap" });
-  expect(items.filter(item => item.action === "finding").map(item => item.rowId)).toEqual(["north-call", "south-call"]);
+  expect(items[0]).toMatchObject({ label: "1 of 4 sites changed · 1 of 5 placements",
+    detail: expect.stringMatching(/unsaved.*1 unresolved.*1 gap/u) });
+  expect(items.filter(item => item.action === "site")).toHaveLength(4);
+  expect(items.find(item => item.site?.siteId === "shared")?.description).toContain("calls.js:1:18");
+  expect(h.recorded.quickPicks.every(picker => picker.matchOnDescription && picker.matchOnDetail && !picker.visible)).toBe(true);
   const detail = h.message.mock.calls.map(([, options]) => options?.detail).join("\n");
   for (const phrase of ["Leaf", "North", "ID wins.", "Path wins.", "/reports", "/archive", "Third", "previous address",
     "New copied address", "Verify bookmarks.", "Limited evidence: legacy"]) expect(detail).toContain(phrase);
@@ -173,12 +327,13 @@ test("shows full project counts and placement evidence, then revalidates the pag
   expect(h.recorded.shownDocuments[0]?.opts).toMatchObject({ selection: range });
 });
 
-test("navigates a placement declaration, not just the first matching owner", async () => {
+test("navigates the second mount's declaration, not just the first matching owner", async () => {
   const h = harness();
-  h.pick.mockImplementationOnce(pickAction("finding")).mockImplementationOnce(items => items.find(item => item.label === "Placement"));
-  h.message.mockImplementationOnce((_, __, ...buttons) => buttons.find(button => button.title === "Related Sources"));
+  h.pick.mockImplementationOnce(pickAction("site")).mockImplementationOnce(pickAction("related"))
+    .mockImplementationOnce(items => items.find(item => item.label === "Placement" && item.detail?.includes("South")));
   await h.run();
-  expect(h.recorded.shownDocuments[0]?.doc.uri.toString()).toBe(placement.uri);
+  expect(h.recorded.shownDocuments[0]?.doc.uri.toString()).toBe(south.uri);
+  expect(h.getRouterMigration.mock.calls.map(([request]) => request)).toEqual(Array(3).fill(placementRequest));
 });
 
 test.each(["LF", "CRLF", "edited", "dirty", "disk changed", "line added", "live", "late change"])(
@@ -196,8 +351,8 @@ test.each(["LF", "CRLF", "edited", "dirty", "disk changed", "line added", "live"
     };
     const includeTarget = () => Object.assign(h.vscode.workspace, { textDocuments: [h.active, h.config, h.sibling, document] });
     if (outcome === "live") includeTarget();
-    h.getRouterMigration.mockResolvedValue({ ...review, rows: [{ ...entry, source: selected }] });
-    h.pick.mockImplementationOnce(pickAction("finding"));
+    h.useSource(selected);
+    h.pick.mockImplementationOnce(pickAction("site")).mockImplementationOnce(pickAction("open"));
     h.open.mockImplementationOnce(async () => { includeTarget(); return document; });
     Object.assign(h.vscode.workspace.fs, { readFile: async () => {
       if (outcome === "late change") document.version++;
@@ -217,8 +372,9 @@ test("accepts a proven shared module only inside the same workspace session", as
   for (const uri of ["file:///repo/common/shared.ts", "file:///unrelated/shared.ts"]) {
     const h = harness();
     const shared = { ...call, uri, workspaceDependency: true as const };
-    h.getRouterMigration.mockResolvedValue({ ...review, rows: [{ ...entry, source: shared }] });
-    h.pick.mockImplementationOnce(pickAction("finding"));
+    h.useSource(shared);
+    h.pick.mockImplementationOnce(pickAction("site")).mockImplementationOnce(pickAction("placement"))
+      .mockImplementationOnce(pickAction("open"));
     await h.run();
     if (uri.includes("common")) {
       expect(h.recorded.shownDocuments[0]?.doc.uri.toString()).toBe(uri);
@@ -230,97 +386,183 @@ test("accepts a proven shared module only inside the same workspace session", as
   }
 });
 
-test("a stale continuation can restart without leaking its cursor, filter, evidence or selected destination", async () => {
+test("searches all site pages before showing one picker; identical spellings remain independently navigable", async () => {
   const h = harness();
-  h.getRouterMigration.mockResolvedValueOnce(review).mockResolvedValueOnce({ status: "stale" })
-    .mockResolvedValueOnce({ ...review, reviewKey: "new", rows: [] });
-  h.pick.mockImplementationOnce(pickAction("next"));
+  const body = text + "\r\n" + text;
+  const line = (n: number) => ({ ...call, contentRevision: aureliaWorkspaceEditContentRevision(body),
+    range: { start: { ...range.start, line: n }, end: { ...range.end, line: n } } });
+  const changed = { changed: 1, unchanged: 0, unknown: 0, gap: 0, notOurs: 0 };
+  const one = { ...groupCounts, ...changed, rows: 1, imperative: 1, sitesByStatus: changed };
+  const both = { ...one, changed: 2, imperative: 2, rows: 2, sites: 2, sitesByStatus: { ...changed, changed: 2 } };
+  const first = { ...site, source: line(0), counts: one, matching: one, placements: ["North"] };
+  const second = { ...first, siteId: "copy", rowId: "north-copy", source: line(1) };
+  const basis = { ...index, selected: both, totals: both, pageCounts: one };
+  h.getRouterMigrationSites.mockResolvedValueOnce({ ...basis, rows: [first], page: page(1, 2, null, "continuation") })
+    .mockResolvedValueOnce({ ...basis, rows: [second], page: page(1, 2, "continuation") });
+  h.getRouterMigration.mockResolvedValue({
+    ...review, selected: one, totals: both, pageCounts: one,
+    rows: [{ ...entry, id: second.rowId, siteId: second.siteId, source: second.source }], page: page(1),
+  });
+  h.pick.mockImplementationOnce(items => items.find(item => item.site?.siteId === second.siteId))
+    .mockImplementationOnce(pickAction("open"));
+  h.open.mockImplementationOnce(async uri => ({ ...h.buffer(uri.toString(), 1), getText: () => body }));
+  await h.run();
+  expect(h.getRouterMigrationSites.mock.calls[1]?.[0]).toMatchObject({ reviewKey: "review", page: { cursor: "continuation" } });
+  expect(h.pick.mock.calls[0]![0].filter(item => item.site).map(item => item.site?.siteId)).toEqual(["shared", "copy"]);
+  expect(h.getRouterMigration.mock.calls[0]?.[0]).toEqual({ ...placementRequest, siteId: "copy" });
+  expect(h.recorded.shownDocuments[0]?.opts).toMatchObject({ selection: second.source.range });
+});
+
+test("a stale continuation restarts without publishing a prefix or carrying prior cursors and evidence", async () => {
+  const h = harness();
+  h.getRouterMigrationSites.mockResolvedValueOnce({ ...index, rows: [site], page: page(1, 4, null, "second") })
+    .mockResolvedValueOnce({ status: "stale" }).mockResolvedValueOnce({ ...index, reviewKey: "new" });
   h.message.mockImplementationOnce(() => ({ title: "Recheck" }));
   await h.run();
-  expect(h.getRouterMigration.mock.calls[1]?.[0]).toMatchObject({ reviewKey: "review", page: { cursor: "second" } });
-  expect(h.getRouterMigration.mock.calls[2]?.[0]).toEqual(h.getRouterMigration.mock.calls[0]?.[0]);
+  expect(h.getRouterMigrationSites.mock.calls[1]?.[0]).toMatchObject({ reviewKey: "review", page: { cursor: "second" } });
+  expect(h.getRouterMigrationSites.mock.calls[2]?.[0]).toEqual(siteRequest);
+  expect(h.pick).toHaveBeenCalledOnce();
+  expect(h.pick.mock.calls[0]![0].filter(item => item.site)).toHaveLength(4);
+  expect(h.getRouterMigration).not.toHaveBeenCalled();
   expect(h.open).not.toHaveBeenCalled();
 });
 
-test("recheck rebinds the changed origin version and does not inherit the previous selection", async () => {
+test("the Recheck title button rebinds the changed origin version without inheriting the old selection", async () => {
   const h = harness();
-  h.pick.mockImplementationOnce(items => {
+  h.pick.mockImplementationOnce((_, picker) => {
     h.active.version++;
-    h.getRouterMigration.mockResolvedValue({ ...review, documentVersion: h.active.version, rows: [] });
-    return pickAction("recheck")(items);
+    h.getRouterMigrationSites.mockResolvedValue({ ...index, documentVersion: h.active.version });
+    const button = picker!.buttons.findIndex(button => (button as { tooltip?: string }).tooltip === "Recheck Project");
+    picker!.triggerButton(button);
+    return undefined;
   });
   await h.run();
-  expect(h.getRouterMigration.mock.calls.map(([params]) => params)).toEqual([
-    { uri: origin, documentVersion: 1, target, page: { size: 25, cursor: null } },
-    { uri: origin, documentVersion: 2, target, page: { size: 25, cursor: null } },
+  expect(h.getRouterMigrationSites.mock.calls.map(([params]) => params)).toEqual([
+    siteRequest, { ...siteRequest, documentVersion: 2 },
   ]);
   expect(h.message).not.toHaveBeenCalled();
 });
 
-test("all placements uses the site ID; filters and previous pages reuse the same inventory, recheck starts fresh", async () => {
+test("filters reuse one inventory, recheck reapplies the filters to a fresh index, and manual checks remain project-wide", async () => {
   const h = harness();
-  h.getRouterMigration.mockImplementation(async request => ({
-    ...review, page: { ...review.page, cursor: request.page?.cursor ?? null, nextCursor: request.page?.cursor ? null : "second" },
-  }));
-  h.pick.mockImplementationOnce(pickAction("next")).mockImplementationOnce(pickAction("previous"))
-    .mockImplementationOnce(pickAction("finding")).mockImplementationOnce(pickAction("filter"))
+  const unknown = controls[0]!;
+  h.getRouterMigrationSites.mockImplementation(async request => request.status ? {
+    ...index, selected: unknown.counts, pageCounts: unknown.counts, rows: [unknown], page: page(1),
+  } : index);
+  h.pick.mockImplementationOnce(pickAction("filter"))
     .mockImplementationOnce(items => items.find(item => item.filter?.status === "unknown"))
-    .mockImplementationOnce(pickAction("filter")).mockImplementationOnce(items => items.find(item => item.filter?.kind === "imperative"))
+    .mockImplementationOnce(pickAction("filter"))
+    .mockImplementationOnce(items => items.find(item => item.filter?.kind === "guard"))
     .mockImplementationOnce(pickAction("recheck")).mockImplementationOnce(pickAction("manual"));
-  h.message.mockImplementationOnce((_, __, ...buttons) => buttons.find(button => button.title === "All Placements"));
+  h.checks.mockImplementationOnce(items => items.filter(item => item.label === "Check copied /reports."));
   await h.run();
-  const requests = h.getRouterMigration.mock.calls.map(([params]) => params);
-  expect(requests.map(request => request.page?.cursor)).toEqual([null, "second", ...Array(9).fill(null)]);
-  expect(requests.slice(1, 9).every(request => request.reviewKey === "review")).toBe(true);
-  expect(requests[3]).toEqual(requests[2]);
-  expect(requests[4]?.siteId).toBe("shared");
-  expect(requests[5]).toEqual(requests[4]);
-  expect(requests[7]).toEqual(requests[6]);
-  expect(requests[8]).toMatchObject({ siteId: "shared", status: "unknown", kind: "imperative" });
-  expect(requests[9]).toEqual(requests[0]);
-  expect(requests[10]).toEqual({ ...requests[0], reviewKey: "review" });
-  expect(h.message.mock.calls.at(-1)?.[1]?.detail).toContain("Verify the old links.");
+  const requests = h.getRouterMigrationSites.mock.calls.map(([params]) => params);
+  const loaded = requests.filter(request => request.page?.size === 50);
+  expect(loaded).toEqual([
+    siteRequest,
+    { ...siteRequest, reviewKey: "review", status: "unknown" },
+    { ...siteRequest, reviewKey: "review", status: "unknown", kind: "guard" },
+    siteRequest,
+    { ...siteRequest, reviewKey: "review", status: "unknown", kind: "guard" },
+  ]);
+  expect(requests.filter(request => request.page?.size === 1).every(request => request.reviewKey === "review")).toBe(true);
+  expect(h.checks.mock.calls[0]?.[0].map(item => item.label)).toEqual(expect.arrayContaining([
+    "Verify the old links.", "Check copied /reports.", "Check written /archive.",
+  ]));
+  expect(h.pick.mock.calls.at(-1)?.[0].find(item => item.action === "manual")?.description).toContain("1 marked");
   expect(h.open).not.toHaveBeenCalled();
+  h.getRouterMigrationSites.mockResolvedValue({ ...index, reviewKey: "changed" });
+  await h.run();
+  expect(h.pick.mock.calls.at(-1)?.[0].find(item => item.action === "manual")?.description).not.toContain("marked");
 });
 
-test("owner filtering stays project-wide and an empty view is not clearance", async () => {
+test("owner filtering stays project-wide and an empty intersection is not clearance", async () => {
   const h = harness();
-  const empty = { ...counts, sites: 0, rows: 0, changed: 0, unchanged: 0, unknown: 0, gap: 0, notOurs: 0 };
-  h.getRouterMigration.mockResolvedValueOnce(review).mockResolvedValueOnce(review).mockResolvedValue({
-    ...review, selected: empty, pageCounts: empty, rows: [], page: { ...review.page, nextCursor: null, exhausted: true, returnedRows: 0 },
+  h.getRouterMigrationSites.mockImplementation(async request => {
+    if (!request.owner) return index;
+    if (request.status) return { ...index, selected: empty, pageCounts: empty, rows: [], page: page(0) };
+    return { ...index, selected: groupCounts, pageCounts: groupCounts, rows: [site], page: page(1) };
   });
   h.pick.mockImplementationOnce(pickAction("filter"))
     .mockImplementationOnce(items => items.find(item => item.filter?.owner === "Leaf"))
-    .mockImplementationOnce(pickAction("summary"));
+    .mockImplementationOnce(pickAction("filter"))
+    .mockImplementationOnce(items => items.find(item => item.filter?.status === "unknown"))
+    .mockImplementationOnce(pickAction("summary"))
+    .mockImplementationOnce(pickAction("coverage"));
   await h.run();
-  expect(h.getRouterMigration.mock.calls[2]?.[0]).toMatchObject({ owner: "Leaf", reviewKey: "review", page: { cursor: null } });
-  const page = h.pick.mock.calls[2]![0];
-  expect(page.map(item => item.label)).toContain("No matching placements");
-  expect(page[0]?.detail).toContain("1 unresolved");
+  expect(h.getRouterMigrationSites.mock.calls.map(([request]) => request)).toContainEqual({
+    ...siteRequest, owner: "Leaf", reviewKey: "review", status: "unknown",
+  });
+  const items = h.pick.mock.calls[4]![0];
+  expect(items.map(item => item.label)).toContain("No matching placements");
+  expect(items[0]?.detail).toContain("2.0.0-rc.2");
+  expect(items[0]?.detail).toContain("1 unresolved");
   expect(h.message.mock.calls[0]?.[1]?.detail).toContain("does not establish compatibility");
+  expect(h.open).not.toHaveBeenCalled();
+});
+
+test("recheck pins the exact site outside Changed without counting it as a match", async () => {
+  const h = harness();
+  const allUnchanged = { ...groupCounts, changed: 0, unchanged: 2,
+    sitesByStatus: { ...groupCounts.sitesByStatus, changed: 0 } };
+  const updated: RouterMigrationSite = { ...site, siteId: "fresh", rowId: "fresh-north", counts: allUnchanged,
+    matching: allUnchanged, differences: [], summary: "Both placements still open Archive." };
+  const totals = { ...counts, changed: 0, unchanged: 2, sitesByStatus: { ...counts.sitesByStatus, changed: 0 } };
+  const next = { ...index, reviewKey: "new", revision: "inventory-2", totals, selected: totals, pageCounts: totals,
+    rows: [updated, ...controls] };
+  h.getRouterMigrationSites.mockImplementation(async request => request.status === "changed" ? changedOnly : index);
+  h.pick.mockImplementationOnce(pickAction("filter"))
+    .mockImplementationOnce(items => items.find(item => item.filter?.status === "changed"))
+    .mockImplementationOnce(pickAction("site"))
+    .mockImplementationOnce(items => {
+      h.getRouterMigrationSites.mockImplementation(async request => request.status === "changed"
+        ? { ...next, selected: empty, pageCounts: empty, rows: [], page: page(0) } : next);
+      return pickAction("recheck")(items);
+    });
+  await h.run();
+  expect(h.getRouterMigrationSites.mock.calls.at(-1)?.[0]).toEqual({ ...siteRequest, reviewKey: "new", status: "changed" });
+  const [items, picker] = h.pick.mock.calls[4]!;
+  expect(items[0]!.label).toContain("0 sites");
+  expect(picker?.activeItems?.[0]?.site?.siteId).toBe("fresh");
+  expect(picker?.activeItems?.[0]?.detail).toContain("Outside filter");
+  expect(h.getRouterMigration).toHaveBeenCalledOnce();
+  expect(h.getRouterMigrationEdit).not.toHaveBeenCalled();
 });
 
 test("an active proposal and a rejected configuration are visible before selecting a row", async () => {
   const h = harness();
-  h.getRouterMigration.mockResolvedValueOnce({ ...review, activeProfile: target });
+  h.getRouterMigrationSites.mockResolvedValueOnce({ ...index, activeProfile: target });
   await h.run();
-  expect(h.pick.mock.calls[0]?.[0][0]?.description).toContain("already active");
-  h.getRouterMigration.mockResolvedValueOnce({ ...review,
+  expect(h.pick.mock.calls[0]?.[0][0]?.detail).toContain("already active");
+  h.getRouterMigrationSites.mockResolvedValueOnce({ ...index,
     configuration: { applicationState: "rejected", diagnosticCount: 1, source: configuration } });
   await h.run();
-  expect(h.pick.mock.calls[1]?.[0][0]?.description).toContain("check configuration");
+  expect(h.pick.mock.calls[1]?.[0][0]?.detail).toContain("check configuration");
   expect(h.open).not.toHaveBeenCalled();
 });
+
+test("the original comparison requires explicit selection and never offers Review Change", async () => {
+  const h = harness();
+  const historical = { target: "redesign-2595", targetRevision: "1f1641b78b", reviewKey: "old" } as const;
+  h.getRouterMigrationSites.mockImplementation(async params => params.target === target ? index : { ...index, ...historical });
+  h.getRouterMigration.mockResolvedValue({ ...review, ...historical });
+  h.pick.mockImplementationOnce(pickAction("choose"))
+    .mockImplementationOnce(items => items.find(item => item.label.includes("1f1641b78b")))
+    .mockImplementationOnce(pickAction("site"));
+  await h.run();
+  expect(h.getRouterMigrationSites.mock.calls.map(([request]) => request.target)).toEqual([target, historical.target]);
+  expect(h.getRouterMigration.mock.calls[0]?.[0]).toEqual({ ...placementRequest, target: historical.target, reviewKey: "old" });
+  expect(h.pick.mock.calls[2]?.[1]?.title).toContain("read-only");
+  expect(h.pick.mock.calls[3]![0].some(item => item.action === "change")).toBe(false);
+  expect(h.getRouterMigrationEdit).not.toHaveBeenCalled();
+});
+
 test.each(["disk evidence", "stale cursor", "off-page script", "different editor", "config discarded",
   "Worker restart", "wrong opened content", "during open", "outside project", "cancel", "disposed"])(
   "vetoes obsolete or foreign navigation: %s", async outcome => {
     const h = harness();
-    h.pick.mockImplementationOnce(pickAction("finding"));
-    if (outcome === "outside project") h.getRouterMigration.mockResolvedValueOnce({
-      ...review, rows: [{ ...entry, source: source("other/file.ts") }],
-    });
-    h.message.mockImplementationOnce((_, options, ...buttons) => {
-      if (!options?.detail) return;
+    if (outcome === "outside project") h.useSource(source("other/file.ts"));
+    h.pick.mockImplementationOnce(pickAction("site")).mockImplementationOnce(items => {
       if (outcome === "disk evidence") h.getRouterMigration.mockResolvedValueOnce({ ...review, evidenceKey: "replaced" });
       if (outcome === "stale cursor") h.getRouterMigration.mockResolvedValueOnce({ status: "stale" });
       if (outcome === "off-page script") h.sibling.version++;
@@ -329,7 +571,7 @@ test.each(["disk evidence", "stale cursor", "off-page script", "different editor
       if (outcome === "Worker restart") h.session.incarnation++;
       if (outcome === "disposed") h.dispose();
       if (outcome === "cancel") return;
-      return buttons.find(button => button.title === "Open Source");
+      return pickAction("open")(items);
     });
     if (outcome === "wrong opened content" || outcome === "during open") h.open.mockImplementationOnce(async uri => {
       if (outcome === "during open") h.sibling.isClosed = true;
@@ -341,70 +583,150 @@ test.each(["disk evidence", "stale cursor", "off-page script", "different editor
   },
 );
 
+test.each(["missing mount", "different site", "mismatched source", "missing selection", "wrong key"])(
+  "rejects a detached or incomplete placement group before offering actions: %s", async outcome => {
+    const h = harness();
+    const rows = [...review.rows];
+    if (outcome === "missing mount") rows.pop();
+    if (outcome === "different site") rows[1] = { ...rows[1]!, siteId: "foreign" };
+    if (outcome === "mismatched source") rows[0] = { ...entry, source: source("app/copy.js") };
+    if (outcome === "missing selection") rows[0] = { ...entry, id: "another" };
+    h.getRouterMigration.mockResolvedValue({
+      ...review, rows, page: page(rows.length), reviewKey: outcome === "wrong key" ? "foreign" : review.reviewKey,
+    });
+    h.pick.mockImplementationOnce(pickAction("site"));
+    await h.run();
+    expect(h.pick).toHaveBeenCalledOnce();
+    expect(h.message.mock.calls.at(-1)?.[0]).toContain("changed");
+    expect(h.getRouterMigrationEdit).not.toHaveBeenCalled();
+    expect(h.open).not.toHaveBeenCalled();
+  },
+);
+
 test("cancelling the scan revokes the request token and never shows results", async () => {
   const h = harness();
-  h.getRouterMigration.mockImplementationOnce(async () => { h.progress.cancel(); return review; });
+  h.getRouterMigrationSites.mockImplementationOnce(async () => { h.progress.cancel(); return index; });
   await h.run();
-  expect(h.getRouterMigration.mock.calls[0]?.[1].isCancellationRequested).toBe(true);
+  expect(h.getRouterMigrationSites.mock.calls[0]?.[1].isCancellationRequested).toBe(true);
   expect(h.pick).not.toHaveBeenCalled();
   expect(h.message).not.toHaveBeenCalled();
 });
 
 test("switching files while a scan runs cancels the request even if focus later returns", async () => {
   const h = harness();
-  h.getRouterMigration.mockImplementationOnce(async (_request, token) => {
+  h.getRouterMigrationSites.mockImplementationOnce(async (_request, token) => {
     h.recorded.fireActiveTextEditorChanged({ document: h.sibling });
     h.recorded.fireActiveTextEditorChanged({ document: h.active });
     expect(token.isCancellationRequested).toBe(true);
-    return review;
+    return index;
   });
   await h.run();
-  expect(h.getRouterMigration.mock.calls[0]?.[1].isCancellationRequested).toBe(true);
+  expect(h.getRouterMigrationSites.mock.calls[0]?.[1].isCancellationRequested).toBe(true);
   expect(h.pick).not.toHaveBeenCalled();
   expect(h.message).not.toHaveBeenCalled();
 });
 
 test("typing in the source cancels the scan, not the next review", async () => {
   const h = harness();
-  h.getRouterMigration.mockImplementationOnce(async () => {
+  h.getRouterMigrationSites.mockImplementationOnce(async () => {
     h.recorded.fireDocumentChanged(h.sibling);
     h.active.version++;
     h.recorded.fireDocumentChanged(h.active);
-    return review;
+    return index;
   });
   await h.run();
-  expect(h.getRouterMigration.mock.calls[0]?.[1].isCancellationRequested).toBe(true);
+  expect(h.getRouterMigrationSites.mock.calls[0]?.[1].isCancellationRequested).toBe(true);
   expect(h.pick).not.toHaveBeenCalled();
   expect(h.message).not.toHaveBeenCalled();
-  h.getRouterMigration.mockImplementationOnce(async () => {
+  h.getRouterMigrationSites.mockImplementationOnce(async () => {
     h.sibling.version++;
     h.recorded.fireDocumentChanged(h.sibling);
-    return { ...review, documentVersion: h.active.version, rows: [] };
+    return { ...index, documentVersion: h.active.version };
   });
   await h.run();
-  expect(h.getRouterMigration.mock.calls[1]?.[1].isCancellationRequested).toBe(false);
+  expect(h.getRouterMigrationSites.mock.calls[1]?.[1].isCancellationRequested).toBe(false);
   expect(h.pick).toHaveBeenCalledOnce();
 });
 
-test.each(["detail", "outcomes", "related", "filter", "more"])(
+test.each(["detail", "outcomes", "related", "related destination", "filter", "more"])(
   "never presents obsolete closed-file evidence when opening %s", async destination => {
     const h = harness();
+    const drift = () => h.getRouterMigration.mockResolvedValue({ ...review, evidenceKey: "external-change" });
     h.pick.mockImplementationOnce(items => {
-      if (destination === "detail" || destination === "filter") h.getRouterMigration.mockResolvedValue({ status: "stale" });
-      return pickAction(destination === "filter" ? "filter" : "finding")(items);
+      if (destination === "detail") h.getRouterMigration.mockResolvedValue({ status: "stale" });
+      if (destination === "filter") h.getRouterMigrationSites.mockResolvedValue({ status: "stale" });
+      return pickAction(destination === "filter" ? "filter" : "site")(items);
+    }).mockImplementationOnce(items => {
+      if (destination === "related") drift();
+      return pickAction(destination.startsWith("related") ? "related" : "placement")(items);
+    }).mockImplementationOnce(items => {
+      drift();
+      return items.find(item => item.label === "Placement");
     });
     h.message.mockImplementation((_title, options, ...buttons) => {
       if (!options?.detail) return;
-      h.getRouterMigration.mockResolvedValue({ ...review, evidenceKey: "external-change" });
-      return buttons.find(button => button.title === (destination === "outcomes" ? "Outcomes"
-        : destination === "more" ? "More" : "Related Sources"));
+      drift();
+      return buttons.find(button => button.title === (destination === "outcomes" ? "Outcomes" : "More"));
     });
     await h.run();
-    expect(h.pick).toHaveBeenCalledOnce();
+    const count = destination === "detail" || destination === "filter" ? 1 : destination === "related destination" ? 3 : 2;
+    expect(h.pick).toHaveBeenCalledTimes(count);
     expect(h.message.mock.calls.filter(([, options]) => options?.detail)).toHaveLength(
-      destination === "detail" || destination === "filter" ? 0 : 1,
+      destination === "outcomes" || destination === "more" ? 1 : 0,
     );
     expect(h.message.mock.calls.at(-1)?.[0]).toContain("changed");
     expect(h.open).not.toHaveBeenCalled();
+  },
+);
+
+test("a second review cancels a visible site picker without accepting its selected source", async () => {
+  const h = harness();
+  h.pick.mockImplementationOnce(pickAction("site")).mockReturnValueOnce(waitForInput);
+  const pending = h.run();
+  await vi.waitFor(() => expect(h.recorded.quickPicks[1]?.visible).toBe(true));
+  const stale = h.recorded.quickPicks[1]!;
+  await h.run();
+  await pending;
+  expect(h.getRouterMigration.mock.calls[0]?.[1].isCancellationRequested).toBe(true);
+  expect(h.recorded.quickPicks).toHaveLength(3);
+  expect(h.recorded.quickPicks.every(picker => !picker.visible)).toBe(true);
+  stale.accept(1);
+  expect(h.open).not.toHaveBeenCalled();
+  expect(h.getRouterMigrationEdit).not.toHaveBeenCalled();
+  expect(h.message).not.toHaveBeenCalled();
+});
+
+test.each(["same document", "different bytes", "two candidates"] as const)(
+  "a recheck uses current evidence and never resumes by spelling alone: %s", async scenario => {
+    const h = harness();
+    const revised = { revision: "inventory-2", reviewKey: "review-2" };
+    const source = scenario === "different bytes"
+      ? { ...call, contentRevision: aureliaWorkspaceEditContentRevision(text + " ") } : call;
+    const candidate = { ...site, siteId: "new-site", rowId: "new-row", source };
+    const rows = scenario === "two candidates"
+      ? [candidate, { ...candidate, siteId: "other-site", rowId: "other-row" }, ...controls]
+      : [candidate, ...controls];
+    h.pick.mockImplementationOnce(pickAction("site")).mockImplementationOnce(items => {
+      h.getRouterMigrationSites.mockResolvedValue({ ...index, ...revised, rows, page: page(rows.length) });
+      h.getRouterMigration.mockResolvedValue({ ...review, ...revised, rows: review.rows.map((row, i) => ({
+        ...row, siteId: candidate.siteId, id: i === 0 ? candidate.rowId : "another-row", source,
+      })) });
+      return pickAction("recheck")(items);
+    }).mockImplementationOnce((_, picker) => picker?.activeItems?.[0])
+      .mockImplementationOnce(pickAction("open"));
+    await h.run();
+    const [items, picker] = h.pick.mock.calls[2]!;
+    if (scenario === "same document") {
+      expect(picker?.activeItems?.[0]?.site?.siteId).toBe(candidate.siteId);
+      expect(h.getRouterMigration.mock.calls[1]?.[0]).toEqual({
+        ...placementRequest, siteId: candidate.siteId, reviewKey: revised.reviewKey,
+      });
+      expect(h.recorded.shownDocuments[0]?.doc.uri.toString()).toBe(call.uri);
+    } else {
+      expect(items.map(item => item.label)).toContain("Previous site not identified");
+      expect(picker?.activeItems?.length ?? 0).toBe(0);
+      expect(h.getRouterMigration).toHaveBeenCalledOnce();
+      expect(h.open).not.toHaveBeenCalled();
+    }
   },
 );

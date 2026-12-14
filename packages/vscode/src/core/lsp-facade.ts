@@ -16,6 +16,9 @@ import {
   type FrameworkReportResponse,
   type RouterMigrationParams,
   type RouterMigrationResponse,
+  type RouterMigrationSitesParams,
+  type RouterMigrationSitesResponse,
+  type RouterProjectsResponse,
   type RouterMigrationEditParams,
   type RouterMigrationEditResponse,
   type RenamePreparation,
@@ -393,6 +396,42 @@ export class LspFacade implements Disposable {
       if (isContentModifiedError(error) || error instanceof StaleLanguageClientSessionError) return { status: "stale" };
       throw error;
     }
+  }
+
+  async getRouterMigrationSites(
+    params: RouterMigrationSitesParams, token: CancellationToken,
+  ): Promise<RouterMigrationSitesResponse | null> {
+    const session = this.#sessionForUri(params.uri);
+    if (session == null) return null;
+    try {
+      return await this.#sendRequest<RouterMigrationSitesResponse>(
+        session, AureliaProtocolRequest.RouterMigrationSites, params, token, "read-currentness",
+      );
+    } catch (error) {
+      if (isContentModifiedError(error) || error instanceof StaleLanguageClientSessionError) return { status: "stale" };
+      throw error;
+    }
+  }
+
+  /** Discovery is opt-in. A session supplies its own admissible entry documents;
+   * the caller cannot send arbitrary project keys or filesystem paths. */
+  async getRouterProjects(token: CancellationToken, workspaceKey?: string) {
+    const sessions = this.#clients.sessions.filter(session =>
+      workspaceKey == null || session.workspace.key === workspaceKey);
+    const result = await Promise.all(sessions.map(async session => {
+      const { workspace, client, incarnation } = session;
+      try {
+        const { projects } = await this.#sendRequest<RouterProjectsResponse>(
+          session, AureliaProtocolRequest.RouterProjects, {}, token, "read-currentness",
+        );
+        return { workspace, client, incarnation, projects, failed: false };
+      } catch (error) {
+        if (error instanceof StaleLanguageClientSessionError || isRequestCancelledError(error)) throw error;
+        return { workspace, client, incarnation, projects: [], failed: true };
+      }
+    }));
+    this.#assertSessionCohortCurrent(sessions, workspaceKey);
+    return result;
   }
 
   async getRouterMigrationEdit(

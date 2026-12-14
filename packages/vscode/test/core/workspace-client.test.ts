@@ -2805,6 +2805,18 @@ describe("LspFacade workspace routing", () => {
     await facade.getRouterMigration(migration, cancellation.token);
     expect(harness.clients[1]?.sendRequest).toHaveBeenCalledWith("aurelia/routerMigration", migration, cancellation.token);
     expect(harness.clients[0]?.sendRequest).not.toHaveBeenCalledWith("aurelia/routerMigration", migration, cancellation.token);
+    await facade.getRouterMigrationSites(migration, cancellation.token);
+    expect(harness.clients[1]?.sendRequest).toHaveBeenCalledWith("aurelia/routerMigrationSites", migration, cancellation.token);
+    expect(harness.clients[0]?.sendRequest).not.toHaveBeenCalledWith("aurelia/routerMigrationSites", migration, cancellation.token);
+    const groups = await facade.getRouterProjects(cancellation.token);
+    expect(groups.map(group => group.workspace.name)).toEqual(["a", "b"]);
+    expect(groups.every(group => !group.failed)).toBe(true);
+    const chosen = await facade.getRouterProjects(cancellation.token, "file:///work/b");
+    expect(chosen.map(group => group.workspace.name)).toEqual(["b"]);
+    for (const [index, client] of harness.clients.entries()) {
+      expect(client.sendRequest.mock.calls.filter(([method]) => method === "aurelia/routerProjects"))
+        .toEqual(Array(index + 1).fill(["aurelia/routerProjects", {}, cancellation.token]));
+    }
     cancellation.dispose();
 
     const explanationParams = {
@@ -3666,7 +3678,10 @@ function createClientHarness(
         case "aurelia/buildProfile":
         case "aurelia/frameworkReport":
         case "aurelia/routerMigration":
+        case "aurelia/routerMigrationSites":
           return { status: "unavailable" };
+        case "aurelia/routerProjects":
+          return { projects: [] };
         case "aurelia/sourceOwnership":
           return sourceOwnershipResponse(workspaceUri, (params as { uri: string }).uri);
         case "aurelia/frameworkCapabilityExplanation":

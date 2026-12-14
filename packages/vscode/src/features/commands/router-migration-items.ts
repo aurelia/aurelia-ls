@@ -1,21 +1,18 @@
 import type {
   ReviewLocation, RouterMigrationDestination, RouterMigrationEntry, RouterMigrationOutcome, RouterMigrationEditOutcome,
-  RouterMigrationParams, RouterMigrationReview,
+  RouterMigrationParams, RouterMigrationReview, RouterMigrationSite, RouterMigrationSiteReview,
 } from "@aurelia-ls/language-server/protocol";
 import type { QuickPickItem } from "vscode";
 import type { VscodeApi } from "../../vscode-api.js";
 
-type Status = RouterMigrationEntry["status"];
 type Counts = RouterMigrationReview["totals"];
-export type MigrationFilter = Pick<RouterMigrationParams, "status" | "kind" | "currentFile" | "siteId" | "owner">;
+export type MigrationFilter = Pick<RouterMigrationParams, "status" | "kind" | "currentFile" | "owner">;
 export interface MigrationItem extends QuickPickItem {
-  readonly action: "summary" | "manual" | "filter" | "next" | "previous" | "recheck" | "finding" | "separator";
+  readonly action: "summary" | "coverage" | "manual" | "guide" | "choose" | "filter" | "recheck"
+    | "site" | "separator" | "placement" | "related" | "open" | "change" | "back";
   readonly explanation?: string;
   readonly outcomes?: string;
-  readonly rowId?: string;
-  readonly outcome?: Status;
-  readonly siteKind?: RouterMigrationEntry["kind"];
-  readonly source?: ReviewLocation | null;
+  readonly site?: RouterMigrationSite;
   readonly entry?: RouterMigrationEntry;
 }
 
@@ -33,26 +30,29 @@ export function location(vscode: VscodeApi, source: ReviewLocation | null): stri
   return position == null ? file : `${file}:${position.line + 1}:${position.character + 1}`;
 }
 
-function totalsText(counts: Counts["sitesByStatus"]): string {
+export function totalsText(counts: Counts["sitesByStatus"]): string {
   return `${counts.changed} changed · ${counts.unchanged} unchanged · ${counts.unknown} unresolved · ${counts.notOurs} not ours · ${counts.gap} gap${counts.gap === 1 ? "" : "s"}`;
 }
 
-function countText(count: number, label: string): string {
+export function countText(count: number, label: string): string {
   return `${count} ${label}${count === 1 ? "" : "s"}`;
 }
 
-function scopeText(filter: MigrationFilter): string {
+export function scopeText(filter: MigrationFilter): string {
   return [
-    filter.currentFile ? "Current file" : null, filter.siteId ? "One site" : null, filter.owner,
+    filter.currentFile ? "Current file" : null, filter.owner,
     kinds.find(([value]) => value === filter.kind)?.[1],
     statuses.find(([value]) => value === filter.status)?.[1],
   ].filter(Boolean).join(" · ") || "Whole project";
 }
 
-/** Scope is sent back to SR. Local picker search narrows only the page currently on screen. */
-export function migrationFilters(review: RouterMigrationReview, filter: MigrationFilter, fromConfig: boolean): (QuickPickItem & { filter: MigrationFilter })[] {
+/** Every structured filter is evaluated per placement by SR, including intersections. */
+export function migrationFilters(
+  review: RouterMigrationSiteReview, sites: readonly RouterMigrationSite[], filter: MigrationFilter, fromConfig: boolean,
+): (QuickPickItem & { filter: MigrationFilter })[] {
   const counts = review.totals;
-  const owners = new Set(review.rows.flatMap(row => row.owner && !row.omissions.includes("owner") ? [row.owner] : []));
+  const owners = new Set(sites.flatMap(row => row.owners));
+  if (filter.owner) owners.add(filter.owner);
   return [
     { label: "Whole project", detail: "Clear all filters", filter: {} },
     ...(fromConfig ? [] : [{
@@ -62,17 +62,17 @@ export function migrationFilters(review: RouterMigrationReview, filter: Migratio
     ...statuses.map(([status, name]) => ({
       label: filter.status === status ? `Clear status: ${name}` : name,
       filter: { ...filter, status: filter.status === status ? undefined : status },
-      description: `${counts[status === "not-ours" ? "notOurs" : status]} in project`,
+      description: `${counts[status === "not-ours" ? "notOurs" : status]} placements in project`,
     })),
     ...kinds.map(([kind, name]) => ({
       label: filter.kind === kind ? `Clear kind: ${name}` : name,
       filter: { ...filter, kind: filter.kind === kind ? undefined : kind },
-      description: `${counts[kind]} in project`,
+      description: `${counts[kind]} placements in project`,
     })),
     ...[...owners].map(owner => ({
       label: filter.owner === owner ? `Clear owner: ${owner}` : `Owner: ${owner}`,
       filter: { ...filter, owner: filter.owner === owner ? undefined : owner },
-      description: "Owner on this page · filter by name across the project",
+      description: "Match this owner and the other filters in the same placement",
     })),
   ];
 }
@@ -101,8 +101,9 @@ export function behavior(label: string, value: RouterMigrationOutcome | RouterMi
   ].filter(Boolean).join("\n");
 }
 
-function finding(vscode: VscodeApi, row: RouterMigrationEntry, group: string, pin: string): MigrationItem {
-  const { source, placement, owner, text, operation, kind, reason, activeProfile, installedVersion } = row;
+export function placementItem(vscode: VscodeApi, row: RouterMigrationEntry, pin: string): MigrationItem {
+  const group = statuses.find(([status]) => status === row.status)![1];
+  const { source, placement, owner, kind, reason, activeProfile, installedVersion } = row;
   const placementLabel = [owner && !placement?.startsWith(owner + " ") ? owner : null, placement,
     row.placementSource && location(vscode, row.placementSource)].filter(Boolean).join(" · ");
   const sides = [["Active", row.before], [`#2595 at ${pin}`, row.after], ["With LegacyUrlSyntax", row.legacy]] as const;
@@ -110,11 +111,19 @@ function finding(vscode: VscodeApi, row: RouterMigrationEntry, group: string, pi
     ? [`${label}: ${value.destination.component} via ${value.destination.match}`] : []).join(" · ");
   const manual = row.manualChecks.filter(check => check !== reason);
   const limits = row.omissions.length ? `Limited evidence: ${row.omissions.join(", ")}` : "";
+  const left = row.before?.destination;
+  const right = row.after?.destination;
+  const delta = left && right ? [
+    left.component === right.component ? left.component : `${left.component} → ${right.component}`,
+    left.match !== right.match && `${left.match} → ${right.match}`,
+    row.before?.href !== row.after?.href && `href ${row.before?.href ?? "—"} → ${row.after?.href ?? "—"}`,
+    row.before?.address !== row.after?.address && `address ${row.before?.address ?? "—"} → ${row.after?.address ?? "—"}`,
+  ].filter(Boolean).join(" · ") : "";
   return {
-    action: "finding", rowId: row.id, siteKind: kind, outcome: row.status, source, entry: row,
-    label: singleLine([operation, text].filter(Boolean).join(" · ")),
-    description: location(vscode, source),
-    detail: singleLine([placementLabel, reason].filter(Boolean).join(" · ")),
+    action: "placement", entry: row,
+    label: singleLine([group, placement || owner || "Project context"].join(" · ")),
+    description: placement && owner && !placement.startsWith(owner + " ") ? owner : "",
+    detail: singleLine([delta, reason].filter(Boolean).join(" · ")),
     outcomes: sides.some(([, value]) => value != null)
       ? [...sides.map(([label, value]) => behavior(label, value)), limits].filter(Boolean).join("\n\n")
       : undefined,
@@ -131,55 +140,6 @@ function finding(vscode: VscodeApi, row: RouterMigrationEntry, group: string, pi
       limits,
     ].filter(Boolean).join("\n\n"),
   };
-}
-
-export function migrationItems(
-  vscode: VscodeApi,
-  review: RouterMigrationReview,
-  filter: MigrationFilter,
-  pageNumber: number,
-  unsaved: boolean,
-): MigrationItem[] {
-  const { totals, selected, rows, page, manualChecks, configuration } = review;
-  const scope = scopeText(filter);
-  const active = review.activeProfile === review.target
-    ? "Proposal already active" : `Active: ${review.activeProfile}`;
-  const items: MigrationItem[] = [
-    {
-      action: "summary", label: `${countText(totals.rows, "placement")} at ${countText(totals.sites, "site")}`,
-      description: [active, unsaved && "unsaved", configuration?.diagnosticCount && "check configuration"].filter(Boolean).join(" · "),
-      detail: totalsText(totals),
-      explanation: [
-        `${review.projectKey} · Active: ${review.activeProfile} → router proposal #2595 at ${review.targetRevision}`,
-        `Coverage: ${review.coverage}. Absence from the inventory does not establish compatibility. Reviewing does not edit sources or change Problems.`,
-        review.summary, `Distinct sites: ${totalsText(totals.sitesByStatus)}`,
-        `${totals.template} template · ${totals.imperative} imperative · ${totals.guard} guard`,
-        `${scope}: ${countText(selected.rows, "placement")} at ${countText(selected.sites, "site")}\n${totalsText(selected)}`,
-        `Page ${pageNumber} · ${countText(rows.length, "placement")}. A site may have different outcomes under different owners.`,
-        configuration && `aurelia.project.json: ${configuration.applicationState} · ${countText(configuration.diagnosticCount, "diagnostic")}`,
-      ].filter(Boolean).join("\n\n"),
-    },
-    { action: "manual", label: "Manual checks", description: "Published URLs and runtime behavior",
-      explanation: [
-        ...manualChecks, "Verify representative saved addresses and copied links in the browser, separately from clicks and reloads.",
-      ].join("\n\n") },
-    { action: "filter", label: "Filter results…", description: scope, detail: `${countText(selected.rows, "placement")} in this view · ${rows.length} on page ${pageNumber}` },
-    { action: "recheck", label: "Recheck project", description: "Start again with current inputs" },
-  ];
-  if (pageNumber > 1) items.push({ action: "previous", label: "Previous page" });
-  if (page.nextCursor) items.push({ action: "next", label: "Next page" });
-  if (!rows.length) {
-    items.push({ action: "summary", label: totals.rows ? "No matching placements" : "No sites reported",
-      detail: totals.rows ? "Clear filters to see the project." : "Check coverage and manual obligations before drawing conclusions.",
-      explanation: items[0]!.explanation });
-  }
-  for (const [status, group] of statuses) {
-    const matches = rows.filter(row => row.status === status);
-    if (!matches.length) continue;
-    items.push({ action: "separator", kind: vscode.QuickPickItemKind.Separator, label: `${group} · ${matches.length} on this page` });
-    for (const row of matches) items.push(finding(vscode, row, group, review.targetRevision.slice(0, 10)));
-  }
-  return items;
 }
 
 export interface RelatedSource extends QuickPickItem {

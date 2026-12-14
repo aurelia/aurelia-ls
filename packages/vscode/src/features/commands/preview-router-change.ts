@@ -14,6 +14,7 @@ import { changeEffects, consentDetail, routerChangeItems, scopeLabel, type Route
 import { location } from "./router-migration-items.js";
 import { unsynchronizedRouterInput, verifyRouterEditorText } from "./router-change-inputs.js";
 import { showRouterDetails } from "./router-details.js";
+import { postimageRange } from "./router-review-memory.js";
 
 type Session = NonNullable<ReturnType<typeof projectReviewSession>>;
 type Result = "back" | "cancelled" | "recheck" | "applied" | "applied-recheck";
@@ -65,12 +66,10 @@ async function afterApply(
   const target = change.source.uri;
   const current = projectReviewSession(ctx, cancellation, "Checking the changed site");
   const document = vscode.workspace.textDocuments.find(open => sameDocumentUri(vscode, open.uri, target));
-  const start = change.source.range!.start;
-  const lines = change.newText.split(/\r\n?|\n/u);
-  const end = { line: start.line + lines.length - 1, character: (lines.length === 1 ? start.character : 0) + lines.at(-1)!.length };
   const destination = {
     uri: target, documentVersion: document?.version ?? null,
-    contentRevision: aureliaWorkspaceEditContentRevision(file.after), range: { start, end },
+    contentRevision: aureliaWorkspaceEditContentRevision(file.after),
+    range: postimageRange(change.source.range!.start, change.newText),
   };
   const guard = current?.guard({
     projectRootUri: change.projectRootUri, documentVersion: current.params.documentVersion,
@@ -86,6 +85,7 @@ async function afterApply(
 export async function reviewRouterChange(
   ctx: ClientContext, session: Session, cancellation: CancellationTokenSource, compare: PreviewDiff,
   review: RouterMigrationReview, entry: RouterMigrationEntry, target: LatestRouterMigrationTarget, pageCurrent: () => boolean,
+  recordApplied?: (change: RouterMigrationProposal, after: string) => void,
 ): Promise<Result> {
   const { vscode, lsp, languageClient } = ctx;
   const { token } = cancellation;
@@ -205,5 +205,6 @@ export async function reviewRouterChange(
     const action = await vscode.window.showInformationMessage(`No router change applied. ${reason}`, retry);
     return action?.title === retry.title && session.sameOrigin() ? "recheck" : "cancelled";
   }
+  if (session.sameOrigin()) recordApplied?.(applied.change, applied.file.after);
   return afterApply(ctx, session, cancellation, applied.change, applied.file);
 }

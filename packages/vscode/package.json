@@ -397,7 +397,7 @@
         },
         {
           "command": "aurelia.reviewRouterMigration",
-          "when": "aurelia.active && (resourceFilename == aurelia.project.json || editorLangId == html || editorLangId == aurelia-html || editorLangId == typescript || editorLangId == typescriptreact || editorLangId == javascript || editorLangId == javascriptreact)"
+          "when": "aurelia.active"
         },
         {
           "command": "aurelia.goToResource",
