@@ -78,20 +78,20 @@ export class NavigationImports {
       return this.fromModule(node.argument.literal, node.qualifier.text, true);
     }
 
-    const checker = this.types.forSourceFile(node.getSourceFile().fileName).checker;
+    const types = this.types.forSourceFile(node.getSourceFile().fileName);
     if (ts.isQualifiedName(node) || ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
       const prefix = ts.isQualifiedName(node) ? node.left : node.expression;
       const member = ts.isQualifiedName(node) ? node.right : ts.isPropertyAccessExpression(node) ? node.name
         : node.argumentExpression;
       if (!ts.isIdentifier(prefix) || (ts.isElementAccessExpression(node) && !ts.isStringLiteralLike(member))) return null;
-      const namespace = checker.getSymbolAtLocation(prefix)?.declarations?.[0];
+      const namespace = types.readProgramSymbolAtLocation(prefix)?.declarations?.[0];
       if (namespace == null || !ts.isNamespaceImport(namespace)) return null;
       if (!ts.isStringLiteralLike(member) && !ts.isIdentifier(member)) return null;
       return this.fromSpecifier(namespace.parent.parent.moduleSpecifier, member.text, annotation, namespace.parent.isTypeOnly);
     }
 
     if (ts.isIdentifier(node)) {
-      const decl = checker.getSymbolAtLocation(node)?.declarations?.[0];
+      const decl = types.readProgramSymbolAtLocation(node)?.declarations?.[0];
       return decl == null ? null : this.read(decl, annotation);
     }
     if (ts.isImportClause(node) && node.name != null) {
@@ -109,7 +109,9 @@ export class NavigationImports {
       if (statement.moduleSpecifier != null) {
         return this.fromSpecifier(statement.moduleSpecifier, (node.propertyName ?? node.name).text, annotation, erased);
       }
-      const declaration = checker.getExportSpecifierLocalTargetSymbol(node)?.declarations?.[0];
+      const specifier = types.readProgramNode(node);
+      if (specifier == null) return null;
+      const declaration = types.checker.getExportSpecifierLocalTargetSymbol(specifier)?.declarations?.[0];
       return declaration == null ? null : qualify(this.read(declaration, annotation), !annotation && erased);
     }
     if (ts.isTypeAliasDeclaration(node) && annotation) return this.read(node.type, true);
@@ -129,7 +131,7 @@ export class NavigationImports {
     if (hops + this.depth >= DefaultStaticEvaluationGuardrails.maxExpressionDepth) return null;
     const types = this.types.forSourceFile(source.getSourceFile().fileName);
     const checker = types.checker;
-    const module = checker.getSymbolAtLocation(source);
+    const module = types.readProgramSymbolAtLocation(source);
     const offered = module == null ? null : checker.getExportsOfModule(module).find(item => item.name === name);
     const edge = types.readImportPackageEdge(source);
     const selected = edge.name ?? source.text;
@@ -169,7 +171,7 @@ export class NavigationImports {
     for (const statement of file.statements) {
       if (!ts.isExportDeclaration(statement) || statement.exportClause != null
         || statement.moduleSpecifier == null || !ts.isStringLiteralLike(statement.moduleSpecifier)) continue;
-      const provider = checker.getSymbolAtLocation(statement.moduleSpecifier);
+      const provider = types.readProgramSymbolAtLocation(statement.moduleSpecifier);
       if (provider == null || !checker.getExportsOfModule(provider).some(symbol => symbol === offered)) continue;
       if (star != null) return null;
       star = statement.moduleSpecifier;

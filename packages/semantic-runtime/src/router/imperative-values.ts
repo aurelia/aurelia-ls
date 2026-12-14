@@ -8,6 +8,7 @@ import {
 } from '../evaluation/ts-syntax.js';
 import { EvaluationValueKind } from '../evaluation/values.js';
 import { ResourceDefinitionKind } from '../resources/resource-kind.js';
+import type { TypeSystemProject } from '../type-system/project.js';
 import { imperativeOwner } from './imperative-owners.js';
 import type { ImperativeNavigationValue } from './imperative-types.js';
 
@@ -61,7 +62,7 @@ class NavigationValueReader {
     }
     if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
       const owner = unwrapExpression(node.expression);
-      const namespace = ts.isIdentifier(owner) && this.checker(owner).getSymbolAtLocation(owner)?.declarations
+      const namespace = ts.isIdentifier(owner) && this.types(owner).readProgramSymbolAtLocation(owner)?.declarations
         ?.some(d => ts.isNamespaceImport(d) && !d.parent.isTypeOnly);
       if (!namespace) {
         const base = this.expression(owner, depth + 1);
@@ -88,28 +89,31 @@ class NavigationValueReader {
     return value;
   }
 
-  private checker(node: ts.Node): ts.TypeChecker {
-    return this.app.typeSystem.forSourceFile(node.getSourceFile().fileName).checker;
+  private types(node: ts.Node): TypeSystemProject {
+    return this.app.typeSystem.forSourceFile(node.getSourceFile().fileName);
   }
 
-  private declaration(node: ts.Expression): ts.Declaration | null {
-    const checker = this.checker(node);
-    let symbol: ts.Symbol | undefined;
+  private declaration(input: ts.Expression): ts.Declaration | null {
+    const types = this.types(input);
+    const node = types.readProgramExpression(input);
+    if (node == null) return null;
+    const checker = types.checker;
+    let symbol: ts.Symbol | null | undefined;
     if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
-      const owner = checker.getSymbolAtLocation(unwrapExpression(node.expression))?.declarations?.[0];
+      const owner = types.readProgramSymbolAtLocation(unwrapExpression(node.expression))?.declarations?.[0];
       if (owner == null || !ts.isNamespaceImport(owner) || owner.parent.isTypeOnly) return null;
       const name = ts.isPropertyAccessExpression(node) ? node.name.text
         : ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : null;
       if (name == null) return null;
       const source = owner.parent.parent.moduleSpecifier;
-      const module = checker.getSymbolAtLocation(source);
+      const module = types.readProgramSymbolAtLocation(source);
       if (module == null) return null;
       symbol = checker.getExportsOfModule(module).find(candidate => candidate.name === name);
-      if (symbol == null || !this.valueExport(checker, source, symbol)) return null;
+      if (symbol == null || !this.valueExport(types, source, symbol)) return null;
     } else if (ts.isIdentifier(node)) {
       symbol = ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node
         ? checker.getShorthandAssignmentValueSymbol(node.parent)
-        : checker.getSymbolAtLocation(node);
+        : types.readProgramSymbolAtLocation(node);
     }
     // Inspect each import and re-export before unaliasing. A type-only barrel is not a value.
     while (symbol != null && symbol.flags & ts.SymbolFlags.Alias) {
@@ -120,31 +124,35 @@ class NavigationValueReader {
         : ts.isImportClause(alias) ? alias.parent.moduleSpecifier
         : ts.isExportSpecifier(alias) ? alias.parent.parent.moduleSpecifier : null;
       symbol = checker.getImmediateAliasedSymbol(symbol);
-      if (source != null && (symbol == null || !this.valueExport(checker, source, symbol))) return null;
+      if (source != null && (symbol == null || !this.valueExport(types, source, symbol))) return null;
     }
     const declaration = symbol?.valueDeclaration;
     if (declaration == null || symbol?.declarations?.length !== 1 || hasModifier(declaration, ts.SyntaxKind.DeclareKeyword)) return null;
     const file = declaration.getSourceFile();
     // The caller can be a shared workspace module in the already-admitted runtime graph.
     // Imported values need their own authored source; never take a dependency's literal type.
-    if (file.isDeclarationFile || (file !== node.getSourceFile() && !this.app.typeSystem.forSourceFile(file.fileName)
-      .isProjectEditableProgramSourceFileByHostPath(file.fileName))) return null;
-    return declaration;
+    if (file.isDeclarationFile) return null;
+    if (file === node.getSourceFile()) return declaration;
+    // Keep the entire alias walk in the importing Program. Switch to the declaration's
+    // own tree before inspecting its initializer, writes or shorthand references.
+    const owner = this.types(declaration);
+    return owner.isProjectEditableProgramSourceFileByHostPath(file.fileName)
+      ? owner.readProgramDeclaration(declaration) : null;
   }
 
   /** TS can skip an entire export-star chain and hand us the original symbol,
    * even across an erased `export type *`. Follow that concrete path too. */
-  private valueExport(checker: ts.TypeChecker, source: ts.Expression, target: ts.Symbol): boolean {
+  private valueExport(types: TypeSystemProject, source: ts.Expression, target: ts.Symbol): boolean {
     const seen = new Set<ts.SourceFile>();
     while (true) {
-      const file = checker.getSymbolAtLocation(source)?.declarations?.find(ts.isSourceFile);
+      const file = types.readProgramSymbolAtLocation(source)?.declarations?.find(ts.isSourceFile);
       if (file == null || file.isDeclarationFile || seen.has(file)) return false;
       if (target.declarations?.some(declaration => declaration.getSourceFile() === file)) return true;
       seen.add(file);
       const candidates = file.statements.filter((statement): statement is ts.ExportDeclaration => {
         if (!ts.isExportDeclaration(statement) || statement.exportClause != null || !statement.moduleSpecifier) return false;
-        const module = checker.getSymbolAtLocation(statement.moduleSpecifier);
-        return module != null && checker.getExportsOfModule(module).includes(target);
+        const module = types.readProgramSymbolAtLocation(statement.moduleSpecifier);
+        return module != null && types.checker.getExportsOfModule(module).includes(target);
       });
       if (candidates.length !== 1 || candidates[0]!.isTypeOnly) return false;
       source = candidates[0]!.moduleSpecifier!;
@@ -154,12 +162,13 @@ class NavigationValueReader {
   private reassigned(declaration: ts.ClassDeclaration): boolean {
     const name = declaration.name;
     if (name == null) return false;
-    const checker = this.checker(name);
-    const symbol = checker.getSymbolAtLocation(name);
+    const types = this.types(name);
+    const symbol = types.readProgramSymbolAtLocation(name);
+    if (symbol == null) return true;
     const write = (node: ts.Node): true | undefined => {
       if (ts.isIdentifier(node) && node !== name && node.text === name.text
         && (typescriptAccessModeForExpression(node) & TypeScriptAccessMode.Write)
-        && checker.getSymbolAtLocation(node) === symbol) return true;
+        && types.readProgramSymbolAtLocation(node) === symbol) return true;
       return ts.forEachChild(node, write);
     };
     return !!write(declaration.parent);
@@ -171,16 +180,16 @@ class NavigationValueReader {
     const statement = declaration.parent.parent;
     if (declaration.getSourceFile() !== use.getSourceFile() || !ts.isVariableStatement(statement)
       || hasModifier(statement, ts.SyntaxKind.ExportKeyword) || !ts.isIdentifier(declaration.name)) return false;
-    const checker = this.checker(use);
-    const binding = checker.getSymbolAtLocation(declaration.name);
+    const types = this.types(use);
+    const binding = types.readProgramSymbolAtLocation(declaration.name);
     if (binding == null) return false;
     const name = declaration.name.text;
     const otherUse = (node: ts.Node): true | undefined => {
       if (ts.isIdentifier(node) && node !== declaration.name && node !== use && node.text === name) {
         const symbol = ts.isShorthandPropertyAssignment(node.parent)
-          ? checker.getShorthandAssignmentValueSymbol(node.parent)
-          : ts.isExportSpecifier(node.parent) ? checker.getExportSpecifierLocalTargetSymbol(node.parent)
-          : checker.getSymbolAtLocation(node);
+          ? types.checker.getShorthandAssignmentValueSymbol(node.parent)
+          : ts.isExportSpecifier(node.parent) ? types.checker.getExportSpecifierLocalTargetSymbol(node.parent)
+          : types.readProgramSymbolAtLocation(node);
         if (symbol === binding) return true;
       }
       return ts.forEachChild(node, otherUse);

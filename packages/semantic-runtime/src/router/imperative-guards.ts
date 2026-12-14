@@ -212,8 +212,7 @@ function appendGuard(
   markGuarded?: (subset?: readonly ProductHandle[]) => void,
   guardRoots?: readonly ProductHandle[],
 ): void {
-  const types = app.typeSystem.forSourceFile(declaration.getSourceFile().fileName);
-  const ancestry = types.readClassPrototypeChain(declaration);
+  const ancestry = app.typeSystem.forSourceFile(declaration.getSourceFile().fileName).readClassPrototypeChain(declaration);
   const chain = ancestry.filter(type => authored.has(canonicalTypeSystemPath(type.getSourceFile().fileName)));
   // A base from a package can declare a guard even when its implementation
   // is outside this review. Read only the contract; never inventory that body.
@@ -255,7 +254,7 @@ function appendGuard(
       'The callable implementing this guard is not statically established.');
     return;
   }
-  const checker = app.typeSystem.forSourceFile(file.fileName).checker;
+  const types = app.typeSystem.forSourceFile(file.fileName);
   function result(expression: ts.Expression): void {
     const current = unwrapExpression(expression);
     if (ts.isAwaitExpression(current)) return result(current.expression);
@@ -268,7 +267,7 @@ function appendGuard(
       && current.expression.name.text === 'resolve' && current.arguments.length === 1) {
       const receiver = current.expression.expression;
       const declaration = ts.isIdentifier(receiver) && receiver.text === 'Promise'
-        ? checker.getSymbolAtLocation(receiver)?.valueDeclaration : null;
+        ? types.readProgramSymbolAtLocation(receiver)?.valueDeclaration : null;
       if (declaration != null && isDefaultLibrarySourceFile(normalizeTypeSystemPath(declaration.getSourceFile().fileName))) {
         return result(current.arguments[0]!);
       }
@@ -276,14 +275,15 @@ function appendGuard(
     if (ts.isBinaryExpression(current)
       && (current.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
         || current.operatorToken.kind === ts.SyntaxKind.BarBarToken)
-      && isDecision(checker.getTypeAtLocation(current.left))) {
+      && isDecision(types.readProgramTypeAtLocation(current.left))) {
       if ((current.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken && current.left.kind === ts.SyntaxKind.FalseKeyword)
         || (current.operatorToken.kind === ts.SyntaxKind.BarBarToken && current.left.kind === ts.SyntaxKind.TrueKeyword)) return;
       return result(current.right);
     }
     if (current.kind === ts.SyntaxKind.NullKeyword || current.kind === ts.SyntaxKind.TrueKeyword
-      || current.kind === ts.SyntaxKind.FalseKeyword || ts.isVoidExpression(current)
-      || isDecision(checker.getAwaitedType(checker.getTypeAtLocation(current)))) return;
+      || current.kind === ts.SyntaxKind.FalseKeyword || ts.isVoidExpression(current)) return;
+    const type = types.readProgramTypeAtLocation(current);
+    if (type != null && isDecision(types.checker.getAwaitedType(type))) return;
     record(expression, current, null);
   }
 
@@ -312,7 +312,7 @@ function appendGuard(
   else result(fn.body);
 }
 
-function isDecision(type: ts.Type | undefined): boolean {
+function isDecision(type: ts.Type | null | undefined): boolean {
   if (type == null) return false;
   if (type.isUnion()) return type.types.every(isDecision);
   return (type.flags & (ts.TypeFlags.BooleanLike | ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void)) !== 0;

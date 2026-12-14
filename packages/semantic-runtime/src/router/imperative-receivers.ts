@@ -8,6 +8,7 @@ import { readAureliaResolverWrapperCall } from '../di/resolver-wrapper-recogniti
 import { DefaultStaticEvaluationGuardrails } from '../evaluation/policy.js';
 import { isAssignmentOperator, unwrapExpression } from '../evaluation/ts-syntax.js';
 import { FrameworkServiceRootBasis } from '../framework/service-root.js';
+import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
 import { frameworkDeclarationSourceSpec, typeMatchesFrameworkDeclarationSource } from '../type-system/framework-declaration-source.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import { NavigationImports, type NavigationImport } from './imperative-imports.js';
@@ -48,8 +49,8 @@ function contract(key: ImperativeReceiver | null): ImperativeReceiver | null {
     : open(key, 'The receiver is typed, but the caller supplies its routing context.');
 }
 
-function symbolAt(checker: ts.TypeChecker, expression: ts.Expression): ts.Symbol | undefined {
-  return checker.getSymbolAtLocation(ts.isPropertyAccessExpression(expression) ? expression.name
+function symbolAt(types: TypeSystemProject, expression: ts.Expression): ts.Symbol | null {
+  return types.readProgramSymbolAtLocation(ts.isPropertyAccessExpression(expression) ? expression.name
     : ts.isElementAccessExpression(expression) ? expression.argumentExpression : expression);
 }
 
@@ -61,7 +62,7 @@ function receiverWrites(
   const writes = new Map<ts.Declaration, ts.Expression[]>();
   for (const source of sources) {
     signal?.throwIfAborted();
-    const { checker } = app.typeSystem.forSourceFile(source.fileName);
+    const types = app.typeSystem.forSourceFile(source.fileName);
     const record = (input: ts.Expression): void => {
       const target = unwrapExpression(input);
       if (ts.isObjectLiteralExpression(target)) {
@@ -73,7 +74,7 @@ function receiverWrites(
       } else if (ts.isArrayLiteralExpression(target)) {
         for (const element of target.elements) record(element);
       } else {
-        for (const declaration of symbolAt(checker, target)?.declarations ?? []) {
+        for (const declaration of symbolAt(types, target)?.declarations ?? []) {
           const values = writes.get(declaration) ?? [];
           values.push(target);
           writes.set(declaration, values);
@@ -202,8 +203,12 @@ export function createImperativeReceiverReader(
           ?? open(declared, 'The effective constructor dependency does not establish this router key.');
       }
     }
-    const task = roots.appTaskCallbackRoots.find(row => row.symbol === types(parameter).checker.getSymbolAtLocation(parameter.name));
-    if (task != null) return lookup(task.keyExpression);
+    if (roots.appTaskCallbackRoots.length > 0) {
+      // AppTask roots were captured in the aggregate Program, not the file's configured checker.
+      const symbol = app.typeSystem.readProgramSymbolAtLocation(parameter.name);
+      const task = roots.appTaskCallbackRoots.find(row => row.symbol === symbol);
+      if (task != null) return lookup(task.keyExpression);
+    }
     if (parameter.initializer != null) {
       const result = read(parameter.initializer);
       return ts.isConstructorDeclaration(parent) ? result : open(result ?? declared, 'The caller can override this default parameter.');
@@ -239,8 +244,9 @@ export function createImperativeReceiverReader(
         || variable.initializer?.kind !== ts.SyntaxKind.ThisKeyword) return null;
       const key = declaration.propertyName ?? declaration.name;
       if (!ts.isIdentifier(key)) return null;
-      const checker = types(variable).checker;
-      const member = checker.getPropertyOfType(checker.getTypeAtLocation(variable.initializer), key.text);
+      const owner = types(variable);
+      const type = owner.readProgramTypeAtLocation(variable.initializer);
+      const member = type == null ? null : checkerPropertySymbol(owner.checker, type, key.text);
       return member?.valueDeclaration == null ? null : declarationReceiver(member.valueDeclaration);
     }
     if (!ts.isParameter(declaration) && !ts.isPropertyDeclaration(declaration)
@@ -284,7 +290,7 @@ export function createImperativeReceiverReader(
       }
     }
     if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return null;
-    const symbol = symbolAt(types(node).checker, node);
+    const symbol = symbolAt(types(node), node);
     const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
     if (declaration == null) return null;
     const result = declarationReceiver(declaration);
@@ -304,10 +310,11 @@ export function createImperativeReceiverReader(
     // Nominal declaration ancestry can keep unsupported wrappers and calls
     // visible for review, but it never proves what the expression returned.
     if (result == null) {
-      const checker = types(node).checker;
-      const type = checker.getTypeAtLocation(node);
+      const owner = types(node);
+      const type = owner.readProgramTypeAtLocation(node);
+      if (type == null) return null;
       for (const { receiver, spec } of declarations) {
-        if (typeMatchesFrameworkDeclarationSource(type, checker, new Map(), spec)) {
+        if (typeMatchesFrameworkDeclarationSource(type, owner.checker, new Map(), spec)) {
           result = { receiver, routerManifest: null, reason: 'Router type found, but the supplied instance is not established.' };
           break;
         }
