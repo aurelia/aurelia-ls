@@ -40,6 +40,9 @@ type Item = { action: string; label: string; description?: string; file?: { name
 class Diff {
   constructor(readonly original: Uri, readonly modified: Uri) {}
 }
+class TextTab {
+  constructor(readonly uri: Uri) {}
+}
 
 function harness(origin = script) {
   const { vscode, recorded } = createVscodeApi();
@@ -71,11 +74,12 @@ function harness(origin = script) {
   let tabChanged: (event: { closed: { input: Diff }[] }) => void;
   const tabs: { input: Diff }[] = [];
   const closeTabs = vi.fn(async () => true);
-  Object.assign(vscode, { ProgressLocation: { Notification: 15 }, TabInputTextDiff: Diff });
+  const group = { viewColumn: 1, activeTab: { input: new TextTab(document.uri as unknown as Uri) } };
+  Object.assign(vscode, { ProgressLocation: { Notification: 15 }, TabInputTextDiff: Diff, TabInputText: TextTab });
   Object.assign(vscode.window, {
     activeTextEditor: { document, selection },
     tabGroups: {
-      all: [{ tabs }], activeTabGroup: { activeTab: {} }, close: closeTabs,
+      all: [{ tabs }], activeTabGroup: group, close: closeTabs,
       onDidChangeTabs: (fn: typeof tabChanged) => { tabChanged = fn; return { dispose() {} }; },
     },
     showInputBox: input, showQuickPick: pick, showWarningMessage: warn,
@@ -92,7 +96,7 @@ function harness(origin = script) {
   } as never, contribution => { contributions.push(contribution); return contribution; });
   const run = () => recorded.commandHandlers.get(AureliaCommand.PreviewRename)!({ uri: "file:///other.ts", newName: "wrong" });
   return { vscode, recorded, run, ts, html, session, input, pick, warn, apply, converted, readPlan, renameFromTs, prepareTemplateRename,
-    convertWorkspaceEdit, progress, selection, tabs, closeTabs, close: (input: Diff) => tabChanged({ closed: [{ input }] }),
+    convertWorkspaceEdit, progress, selection, tabs, group, closeTabs, close: (input: Diff) => tabChanged({ closed: [{ input }] }),
     dispose: () => contributions.forEach(item => item.dispose()) };
 }
 
@@ -157,6 +161,28 @@ test("closing an inactive preview leaves the user's new editor alone", async () 
   expect(h.pick).toHaveBeenCalledOnce();
   expect(h.warn).not.toHaveBeenCalled();
   expect(h.apply).not.toHaveBeenCalled();
+});
+
+test("the workbench can reconstruct the origin tab before restoring its active text editor", async () => {
+  const h = harness();
+  const origin = h.vscode.window.activeTextEditor;
+  h.pick.mockImplementationOnce(items => items.find(i => i.action === "diff")).mockReturnValueOnce(undefined);
+  let diff: Diff | undefined;
+  Object.assign(h.vscode.commands, { executeCommand: async (_name: string, a: Uri, b: Uri) => {
+    diff = new Diff(a, b);
+    h.recorded.fireActiveTextEditorChanged({ document: { uri: b } });
+  } });
+  const result = h.run();
+  await vi.waitFor(() => expect(diff).toBeDefined());
+  h.group.activeTab = { ...h.group.activeTab };
+  h.close(diff!);
+  h.recorded.fireActiveTextEditorChanged(undefined);
+  await new Promise(resolve => setImmediate(resolve));
+  expect(h.pick).toHaveBeenCalledOnce();
+  h.recorded.fireActiveTextEditorChanged(origin);
+  await result;
+  expect(h.pick).toHaveBeenCalledTimes(2);
+  expect(h.recorded.shownDocuments).toEqual([]);
 });
 
 test("a split preview retains its snapshots until the final tab closes", async () => {

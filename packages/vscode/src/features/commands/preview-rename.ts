@@ -87,7 +87,7 @@ export function createRenamePreview(ctx: ClientContext, own: OwnContribution) {
     const after = snapshot("after");
     const origin = vscode.window.activeTextEditor;
     const groups = vscode.window.tabGroups;
-    const originTab = groups.activeTabGroup.activeTab;
+    const column = groups.activeTabGroup.viewColumn;
     const matches = ({ input }: Tab) => input instanceof vscode.TabInputTextDiff
       && input.original.toString() === before.toString() && input.modified.toString() === after.toString();
     const remaining = () => groups.all.flatMap(group => group.tabs.filter(matches));
@@ -106,8 +106,15 @@ export function createRenamePreview(ctx: ClientContext, own: OwnContribution) {
           if (editor && remaining().length) focused = snapshot;
           return;
         }
-        if (!focused || groups.activeTabGroup.activeTab !== originTab) resolve(false);
+        // The minimum host can replace the Tab object for an unchanged
+        // editor. Compare the group and the live document instead.
+        const group = groups.activeTabGroup;
+        const tab = group.activeTab;
+        if (!focused || !tab || group.viewColumn !== column) resolve(false);
         else if (editor && !snapshot) resolve(editor.document === origin?.document);
+        else if (!(tab.input instanceof vscode.TabInputText || tab.input instanceof vscode.TabInputTextDiff)) {
+          resolve(false);
+        }
       };
       subscriptions.push(token.onCancellationRequested(() => resolve(false)));
       subscriptions.push(vscode.window.onDidChangeActiveTextEditor(onFocus));
