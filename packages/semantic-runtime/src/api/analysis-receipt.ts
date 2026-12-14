@@ -91,28 +91,36 @@ export class SemanticRuntimeAnalysisLifetimeAuthority {
  */
 export class SemanticRuntimeAnalysisReceipt implements QueryClaimAnswerLease {
   readonly kind = SEMANTIC_RUNTIME_ANALYSIS_RECEIPT_KIND;
-  readonly basis: SemanticRuntimeAnalysisBasis;
   private disposed = false;
 
-  constructor(
-    private readonly sourceWorld: SemanticRuntimeAnalysisSourceWorldStamp,
+  private constructor(
     private readonly projectInputAuthority: SemanticRuntimeProjectInputAuthority,
     private readonly lifetimeAuthority: SemanticRuntimeAnalysisLifetimeAuthority,
     private readonly lifetimeWitness: GenerationCurrentnessWitness,
     readonly projectInputReads: readonly SemanticRuntimeProjectInputRead[],
     readonly semanticFactReads: readonly ComputationRead[],
-  ) {
+    readonly basis: SemanticRuntimeAnalysisBasis,
+  ) {}
+
+  /** Take ownership of the builder's newly sorted arrays. Seal and hash the
+   * evidence once; forks own separate leases, not separate copies of the world. */
+  static seal(
+    sourceWorld: SemanticRuntimeAnalysisSourceWorldStamp,
+    projectInputAuthority: SemanticRuntimeProjectInputAuthority,
+    lifetimeAuthority: SemanticRuntimeAnalysisLifetimeAuthority,
+    lifetimeWitness: GenerationCurrentnessWitness,
+    projectInputReads: SemanticRuntimeProjectInputRead[],
+    semanticFactReads: ComputationRead[],
+  ): SemanticRuntimeAnalysisReceipt {
     for (const read of projectInputReads) {
       if (!read.belongsTo(projectInputAuthority)) {
         throw new Error('Semantic analysis receipt contains a read from another project-input authority.');
       }
     }
-    this.projectInputReads = Object.freeze([...projectInputReads]);
-    this.semanticFactReads = Object.freeze([...semanticFactReads]);
-    this.basis = semanticRuntimeAnalysisBasis(
-      sourceWorld,
-      this.projectInputReads,
-      this.semanticFactReads,
+    return new SemanticRuntimeAnalysisReceipt(
+      projectInputAuthority, lifetimeAuthority, lifetimeWitness,
+      Object.freeze(projectInputReads), Object.freeze(semanticFactReads),
+      semanticRuntimeAnalysisBasis(sourceWorld, projectInputReads, semanticFactReads),
     );
   }
 
@@ -138,41 +146,43 @@ export class SemanticRuntimeAnalysisReceipt implements QueryClaimAnswerLease {
       });
     }
     const projectInputEventSequence = this.projectInputAuthority.currentEventSequence;
-    const directlyChangedProjectInputReads = this.projectInputReads
-      .map((read) => ({ read, validation: read.validateObservedValue() }))
-      .filter(({ validation }) => !validation.isCurrent);
-    const changedSemanticFactReads = this.semanticFactReads
-      .map((read) => ({ read, validation: read.validate() }))
-      .filter(({ validation }) => !validation.isCurrent);
+    const changedReadKeys = new Set<string>();
+    const changedFacets = new Set<string>();
+    const changedSemanticFactKeys: string[] = [];
+    for (const read of this.projectInputReads) {
+      const validation = read.validateObservedValue();
+      if (!validation.isCurrent) {
+        changedReadKeys.add(read.readKey);
+        for (const facet of validation.changedFacets) changedFacets.add(facet);
+      }
+    }
+    for (const read of this.semanticFactReads) {
+      const validation = read.validate();
+      if (!validation.isCurrent) {
+        changedSemanticFactKeys.push(semanticFactKey(read));
+        for (const facet of validation.changedFacets) changedFacets.add(facet);
+      }
+    }
     validateSourceWorld?.();
-    const reentrantChangedProjectInputReads =
-      this.projectInputAuthority.currentEventSequence === projectInputEventSequence
-      ? []
-      : this.projectInputReads
-        .filter((read) => this.projectInputAuthority.mayHaveChanged(read.descriptor, projectInputEventSequence));
-    const changedReadKeys = [...new Set([
-      ...directlyChangedProjectInputReads.map(({ read }) => read.readKey),
-      ...reentrantChangedProjectInputReads.map((read) => read.readKey),
-    ])].sort();
-    const changedFacets = [...new Set([
-      ...directlyChangedProjectInputReads.flatMap(({ validation }) => validation.changedFacets),
-      ...changedSemanticFactReads.flatMap(({ validation }) => validation.changedFacets),
-      ...reentrantChangedProjectInputReads.map((read) => read.kind),
-    ])].sort();
-    const changedSemanticFactKeys = changedSemanticFactReads
-      .map(({ read }) => semanticFactKey(read))
-      .sort();
+    if (this.projectInputAuthority.currentEventSequence !== projectInputEventSequence) {
+      for (const read of this.projectInputReads) {
+        if (this.projectInputAuthority.mayHaveChanged(read.descriptor, projectInputEventSequence)) {
+          changedReadKeys.add(read.readKey);
+          changedFacets.add(read.kind);
+        }
+      }
+    }
     // Validation callbacks are allowed to re-enter the runtime. A cache clear or retirement during one of those
     // callbacks must invalidate this receipt even when every individual input still reports its observed value.
     const runtimeIncarnationCurrent = !this.disposed && this.lifetimeWitness.isCurrent();
     return Object.freeze({
       isCurrent: runtimeIncarnationCurrent
-        && changedReadKeys.length === 0
+        && changedReadKeys.size === 0
         && changedSemanticFactKeys.length === 0,
       runtimeIncarnationCurrent,
-      changedReadKeys: Object.freeze(changedReadKeys),
-      changedFacets: Object.freeze(changedFacets),
-      changedSemanticFactKeys: Object.freeze(changedSemanticFactKeys),
+      changedReadKeys: Object.freeze([...changedReadKeys].sort()),
+      changedFacets: Object.freeze([...changedFacets].sort()),
+      changedSemanticFactKeys: Object.freeze(changedSemanticFactKeys.sort()),
     });
   }
 
@@ -210,12 +220,12 @@ export class SemanticRuntimeAnalysisReceipt implements QueryClaimAnswerLease {
       throw new Error('Cannot fork a disposed semantic-runtime analysis receipt.');
     }
     return new SemanticRuntimeAnalysisReceipt(
-      this.sourceWorld,
       this.projectInputAuthority,
       this.lifetimeAuthority,
       this.lifetimeWitness,
       this.projectInputReads,
       this.semanticFactReads,
+      this.basis,
     );
   }
 
@@ -406,7 +416,7 @@ export class SemanticRuntimeAnalysisReceiptBuilder {
   }
 
   seal(): SemanticRuntimeAnalysisReceipt {
-    return new SemanticRuntimeAnalysisReceipt(
+    return SemanticRuntimeAnalysisReceipt.seal(
       this.sourceWorld,
       this.projectInputAuthority,
       this.lifetimeAuthority,

@@ -287,7 +287,7 @@ export class SemanticAppTemplateQueries {
     const query = this.queryWithResolvedCursor(input);
     const detail = query.detail ?? SemanticRuntimeDetail.Compact;
     const handles = includeHandles(detail);
-    const context = query.cursor == null ? null : this.templateReferenceContextForCursor(query, detail, handles);
+    const context = query.cursor == null ? null : this.templateReferenceContextForCursor(query, handles);
     const limitation = this.referenceCoverageLimit();
     if (context == null) {
       // Check the continuation even when an edit has removed the selected symbol.
@@ -373,7 +373,7 @@ export class SemanticAppTemplateQueries {
     if (query.cursor == null) return invalidRenameCursor();
     const detail = query.detail ?? SemanticRuntimeDetail.Compact;
     const handles = includeHandles(detail);
-    const contexts = this.templateReferenceContexts({ ...query, includeDeclaration: true }, detail, handles);
+    const { contexts } = this.templateReferenceContexts({ ...query, includeDeclaration: true }, handles);
     return this.planTemplateRename(query, contexts);
   }
 
@@ -727,7 +727,7 @@ export class SemanticAppTemplateQueries {
     if (query.cursor == null) return invalidRenameCursor();
     const detail = query.detail ?? SemanticRuntimeDetail.Compact;
     const handles = includeHandles(detail);
-    const context = this.typeScriptReferenceContext(query, handles);
+    const context = this.typeScriptReferenceContext(this.typeScriptSymbolCursor(query), handles);
     if (context == null) {
       const alias = this.bindableAliasDeclarationContext(query, handles);
       if (alias != null) return this.planTemplateRename(query, [alias]);
@@ -1069,22 +1069,11 @@ export class SemanticAppTemplateQueries {
   }
 
   private templateReferenceContext(
-    query: SemanticAppQuery,
-    detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}`,
+    selection: SemanticTemplateCursorInfoResult,
     handles: boolean,
   ): TemplateReferenceContext | null {
-    const cursorInfo = readSemanticTemplateCursorInfo(
-      this.store,
-      this.workspaceRootDir,
-      this.projectRootDir,
-      this.emission,
-      query.cursor,
-      // Reference identity joins always require handles; `handles` below still controls answer projection.
-      SemanticRuntimeDetail.Handles,
-      query.diagnosticProjection,
-    );
-    const selectedMember = cursorInfo.value.selectedMember;
-    const selectedMemberName = cursorInfo.value.selectedMemberName ?? selectedMember?.name ?? null;
+    const selectedMember = selection.selectedMember;
+    const selectedMemberName = selection.selectedMemberName ?? selectedMember?.name ?? null;
     const targetSource = semanticExactSourceReference(
       selectedMember?.declarationSource ?? selectedMember?.source ?? null,
     );
@@ -1137,22 +1126,30 @@ export class SemanticAppTemplateQueries {
 
   private templateReferenceContexts(
     query: SemanticAppQuery,
-    detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}`,
     handles: boolean,
-  ): readonly TemplateReferenceContext[] {
-    return [
-      this.templateLexicalReferenceContext(query, handles),
+  ) {
+    const lexical = this.templateLexicalReferenceContext(query, handles);
+    // All candidate families compete for the same authored token. Resolve it
+    // once inside this query, with identity handles even for compact output.
+    const selection = readSemanticTemplateCursorInfo(
+      this.store, this.workspaceRootDir, this.projectRootDir, this.emission,
+      query.cursor, SemanticRuntimeDetail.Handles, query.diagnosticProjection,
+    ).value;
+    const symbol = this.typeScriptSymbolCursor(query);
+    const contexts = [
+      lexical,
       // Template-origin first; TypeScript-origin cursors (Find References in a .ts file) fall back to
       // the TypeScript reference context so template usages of a view-model member are reachable from
       // the declaration side too. Reference providers merge client-side, so answering here is safe.
-      this.templateReferenceContext(query, detail, handles),
-      this.templateBindableAliasReferenceContext(query, detail, handles),
-      this.templateBindableReferenceContext(query, detail, handles),
-      this.templateResourceReferenceContext(query, handles),
+      this.templateReferenceContext(selection, handles),
+      this.templateBindableAliasReferenceContext(selection, handles),
+      this.templateBindableReferenceContext(selection, handles),
+      this.templateResourceReferenceContext(selection, handles),
       this.bindableAliasDeclarationContext(query, handles),
-      this.templateResourceReferenceContextFromTypeScript(query, handles),
-      this.templateReferenceContextFromTypeScript(query, handles),
+      this.templateResourceReferenceContextFromTypeScript(query, symbol, handles),
+      this.templateReferenceContextFromTypeScript(symbol, handles),
     ].filter((context): context is TemplateReferenceContext => context != null);
+    return { selection, contexts };
   }
 
   private templateLexicalReferenceContext(
@@ -1213,38 +1210,27 @@ export class SemanticAppTemplateQueries {
 
   private templateReferenceContextForCursor(
     query: SemanticAppQuery,
-    detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}`,
     handles: boolean,
   ): TemplateReferenceContext | null {
-    const contexts = this.templateReferenceContexts(query, detail, handles);
+    const { selection, contexts } = this.templateReferenceContexts(query, handles);
     return activeTemplateReferenceContext(contexts, query.cursor)
-      ?? this.templateOpenMemberReferenceContext(query, detail, handles)
-      ?? null;
+      ?? this.templateOpenMemberReferenceContext(query, selection, handles);
   }
 
   private templateOpenMemberReferenceContext(
     query: SemanticAppQuery,
-    detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}`,
+    selection: SemanticTemplateCursorInfoResult,
     handles: boolean,
   ): TemplateReferenceContext | null {
     const cursor = query.cursor;
     if (cursor == null || cursor.offset == null) {
       return null;
     }
-    const cursorInfo = readSemanticTemplateCursorInfo(
-      this.store,
-      this.workspaceRootDir,
-      this.projectRootDir,
-      this.emission,
-      cursor,
-      detail,
-      query.diagnosticProjection,
-    );
-    const selectedMemberName = cursorInfo.value.selectedMemberName;
+    const selectedMemberName = selection.selectedMemberName;
     if (
-      cursorInfo.value.siteKind !== 'expression-member'
+      selection.siteKind !== 'expression-member'
       || selectedMemberName == null
-      || cursorInfo.value.selectedMember != null
+      || selection.selectedMember != null
     ) {
       return null;
     }
@@ -1311,20 +1297,10 @@ export class SemanticAppTemplateQueries {
   }
 
   private templateBindableReferenceContext(
-    query: SemanticAppQuery,
-    detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}`,
+    selection: SemanticTemplateCursorInfoResult,
     handles: boolean,
   ): TemplateReferenceContext | null {
-    const cursorInfo = readSemanticTemplateCursorInfo(
-      this.store,
-      this.workspaceRootDir,
-      this.projectRootDir,
-      this.emission,
-      query.cursor,
-      SemanticRuntimeDetail.Handles,
-      query.diagnosticProjection,
-    );
-    const selectedBindable = cursorInfo.value.selectedBindable;
+    const selectedBindable = selection.selectedBindable;
     const selectedMemberName = selectedBindable?.name ?? null;
     const targetSource = semanticExactSourceReference(
       selectedBindable?.propertySource ?? selectedBindable?.nameSource ?? selectedBindable?.source ?? null,
@@ -1356,20 +1332,10 @@ export class SemanticAppTemplateQueries {
   }
 
   private templateBindableAliasReferenceContext(
-    query: SemanticAppQuery,
-    detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}`,
+    selection: SemanticTemplateCursorInfoResult,
     handles: boolean,
   ): TemplateReferenceContext | null {
-    const cursorInfo = readSemanticTemplateCursorInfo(
-      this.store,
-      this.workspaceRootDir,
-      this.projectRootDir,
-      this.emission,
-      query.cursor,
-      SemanticRuntimeDetail.Handles,
-      query.diagnosticProjection,
-    );
-    const selectedBindable = cursorInfo.value.selectedBindable;
+    const selectedBindable = selection.selectedBindable;
     const aliasName = selectedBindable?.attribute ?? null;
     const aliasTargetSource = semanticExactSourceReference(selectedBindable?.attributeSource ?? null);
     if (selectedBindable == null || aliasName == null || aliasTargetSource == null) {
@@ -1430,19 +1396,10 @@ export class SemanticAppTemplateQueries {
   }
 
   private templateResourceReferenceContext(
-    query: SemanticAppQuery,
+    selection: SemanticTemplateCursorInfoResult,
     handles: boolean,
   ): TemplateReferenceContext | null {
-    const cursorInfo = readSemanticTemplateCursorInfo(
-      this.store,
-      this.workspaceRootDir,
-      this.projectRootDir,
-      this.emission,
-      query.cursor,
-      SemanticRuntimeDetail.Handles,
-      query.diagnosticProjection,
-    );
-    const selectedDefinition = cursorInfo.value.selectedDefinition;
+    const selectedDefinition = selection.selectedDefinition;
     const canonicalName = selectedDefinition?.name ?? selectedDefinition?.targetName ?? null;
     const matchedName = selectedDefinition?.matchedName ?? canonicalName;
     const matchedAlias = canonicalName != null
@@ -1455,7 +1412,7 @@ export class SemanticAppTemplateQueries {
       : selectedDefinition?.nameSource ?? selectedDefinition?.targetSource ?? selectedDefinition?.source ?? null;
     const declarationTargetSource = semanticExactSourceReference(declarationSource);
     const targetSource = declarationTargetSource
-      ?? semanticExactSourceReference(cursorInfo.value.activeSource);
+      ?? semanticExactSourceReference(selection.activeSource);
     if (selectedDefinition == null || selectedName == null || targetSource == null) {
       return null;
     }
@@ -1499,9 +1456,10 @@ export class SemanticAppTemplateQueries {
 
   private templateResourceReferenceContextFromTypeScript(
     query: SemanticAppQuery,
+    symbol: TypeScriptSymbolCursor | null,
     handles: boolean,
   ): TemplateReferenceContext | null {
-    const selection = this.typeScriptResourceReferenceSelection(query);
+    const selection = this.typeScriptResourceReferenceSelection(query, symbol);
     return selection == null
       ? null
       : { ...this.templateResourceReferenceContextForSelection(selection, handles), origin: 'typescript-resource' };
@@ -1509,6 +1467,7 @@ export class SemanticAppTemplateQueries {
 
   private typeScriptResourceReferenceSelection(
     query: SemanticAppQuery,
+    symbolCursor: TypeScriptSymbolCursor | null,
   ): ResourceReferenceContextSelection | null {
     const cursor = query.cursor;
     if (cursor == null || cursor.offset == null) {
@@ -1525,7 +1484,6 @@ export class SemanticAppTemplateQueries {
       return null;
     }
 
-    const symbolCursor = this.typeScriptSymbolCursor(query);
     if (symbolCursor == null) {
       return null;
     }
@@ -1860,10 +1818,10 @@ export class SemanticAppTemplateQueries {
 
   /** Project the TypeScript-origin reference context into the template-origin context shape. */
   private templateReferenceContextFromTypeScript(
-    query: SemanticAppQuery,
+    symbol: TypeScriptSymbolCursor | null,
     handles: boolean,
   ): TemplateReferenceContext | null {
-    const tsContext = this.typeScriptReferenceContext(query, handles);
+    const tsContext = this.typeScriptReferenceContext(symbol, handles);
     if (tsContext == null) {
       return null;
     }
@@ -1893,10 +1851,9 @@ export class SemanticAppTemplateQueries {
   }
 
   private typeScriptReferenceContext(
-    query: SemanticAppQuery,
+    symbolCursor: TypeScriptSymbolCursor | null,
     handles: boolean,
   ): TypeScriptReferenceContext | null {
-    const symbolCursor = this.typeScriptSymbolCursor(query);
     if (symbolCursor == null) {
       return null;
     }
