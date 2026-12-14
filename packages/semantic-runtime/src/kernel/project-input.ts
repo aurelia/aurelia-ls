@@ -562,6 +562,7 @@ class CapturedSemanticRuntimeProjectInputHost implements SemanticRuntimeProjectI
     private readonly readsByKey: Map<string, SemanticRuntimeProjectInputRead> = new Map(),
     private readonly pullValidatedReadsByKey: Map<string, SemanticRuntimeProjectInputRead> = new Map(),
     private readonly observeRead: ((read: SemanticRuntimeProjectInputRead) => void) | null = null,
+    private readonly pendingFiles: string[] = [],
   ) {}
 
   withObserver(observeRead: (read: SemanticRuntimeProjectInputRead) => void): CapturedSemanticRuntimeProjectInputHost {
@@ -572,6 +573,7 @@ class CapturedSemanticRuntimeProjectInputHost implements SemanticRuntimeProjectI
       this.readsByKey,
       this.pullValidatedReadsByKey,
       observeRead,
+      this.pendingFiles,
     );
   }
 
@@ -631,7 +633,7 @@ class CapturedSemanticRuntimeProjectInputHost implements SemanticRuntimeProjectI
   }
 
   hasRead(readKey: string): boolean {
-    return this.readsByKey.has(readKey);
+    return this.readsByKey.has(readKey) || this.pendingFiles.includes(readKey);
   }
 
   validatePullValidatedInScope(validationScope: ComputationReadValidationScope): readonly ComputationReadValidation[] {
@@ -642,6 +644,20 @@ class CapturedSemanticRuntimeProjectInputHost implements SemanticRuntimeProjectI
 
   /** Reuse one generation-owned host sample across every consumer scope rebasing the same logical read. */
   tryRebaseRead(read: SemanticRuntimeProjectInputRead): SemanticRuntimeProjectInputRead | null {
+    // A linked dependency can be outside every authored root. A callback during
+    // the first sample must be able to invalidate this consumer before publication.
+    if (read.kind !== SemanticRuntimeProjectInputReadKind.FileContent || this.readsByKey.has(read.readKey)) {
+      return this.rebaseRead(read);
+    }
+    this.pendingFiles.push(read.readKey);
+    try {
+      return this.rebaseRead(read);
+    } finally {
+      this.pendingFiles.pop();
+    }
+  }
+
+  private rebaseRead(read: SemanticRuntimeProjectInputRead): SemanticRuntimeProjectInputRead | null {
     this.generation.requireCurrent();
     if (!read.belongsTo(this.authority)) {
       throw new Error(`Project-input read ${read.readKey} belongs to another input authority.`);
@@ -687,20 +703,29 @@ class CapturedSemanticRuntimeProjectInputHost implements SemanticRuntimeProjectI
       // Rebased reads retain this callback. Capture the long-lived authority and immutable descriptor, never this
       // generation-owned host or caller-owned match arrays.
       const readCurrent = projectInputValueReader(this.authority, descriptor);
-      const currentnessAuthority = this.authority.currentnessForRead(descriptor);
-      const value = freezeProjectInputReadValue(readCurrent());
-      this.valuesByReadKey.set(readKey, value);
-      read = new SemanticRuntimeProjectInputRead(
-        this.authority,
-        descriptor,
-        readKey,
-        readCurrent,
-        value,
-        currentnessAuthority,
-        this.generation.currentnessWitness,
-        this.authority.currentEventSequence,
-      );
-      this.registerRead(read);
+      const file = descriptor.kind === SemanticRuntimeProjectInputReadKind.FileContent;
+      if (file) this.pendingFiles.push(readKey);
+      try {
+        // Timestamp the observation before either callback. A concurrent file-value
+        // notification does not retire the workspace lane, but must revoke this read.
+        const sequence = this.authority.currentEventSequence;
+        const currentnessAuthority = this.authority.currentnessForRead(descriptor);
+        const value = freezeProjectInputReadValue(readCurrent());
+        this.valuesByReadKey.set(readKey, value);
+        read = new SemanticRuntimeProjectInputRead(
+          this.authority,
+          descriptor,
+          readKey,
+          readCurrent,
+          value,
+          currentnessAuthority,
+          this.generation.currentnessWitness,
+          sequence,
+        );
+        this.registerRead(read);
+      } finally {
+        if (file) this.pendingFiles.pop();
+      }
     }
     this.generation.observeScopedRead(read);
     this.observeRead?.(read);
@@ -952,7 +977,7 @@ export class SemanticRuntimeProjectInputAuthority {
   private readonly workspaceGenerationsByKey = new Map<string, SemanticRuntimeWorkspaceInputGeneration>();
   private readonly workspaceGenerationCurrentnessByKey = new Map<string, GenerationCurrentnessClock>();
   private readonly eventCurrentness = new GenerationCurrentnessClock();
-  private readonly workspaceStructuralCurrentness = new GenerationCurrentnessClock();
+  private readonly structuralCurrentness = new GenerationCurrentnessClock();
   private readonly fileContentChangeSequenceByPathKey = new Map<string, number>();
   private lastBroadChangeSequence = 0;
   private nextGenerationOrdinal = 1;
@@ -967,35 +992,37 @@ export class SemanticRuntimeProjectInputAuthority {
   /**
    * Synchronously revoke captured generations after owner-declared changes.
    *
-   * Exact file-value/currentness-transfer events leave the workspace source-world lane current. Structural membership
+   * File-value events revoke projects containing the path and every consumer that sampled it as a dependency.
+   * They leave unrelated projects and the workspace source-world lane current. Structural membership
    * events revoke it and conservatively affect every registered input shape. The null form remains the explicit broad
    * fallback for hosts that cannot classify an event.
    */
   advance(changes: readonly SemanticRuntimeProjectInputChange[] | null = null): number {
     const sequence = this.eventCurrentness.advance();
-    if (changes == null) {
+    if (changes == null || changes.some(change => change.kind === SemanticRuntimeProjectInputChangeKind.StructuralMembership)) {
       this.lastBroadChangeSequence = sequence;
       // The broad watermark supersedes every earlier path-local watermark. Reads captured before it are already
       // rejected by lastBroadChangeSequence; reads captured at or after it cannot be affected by an older exact event.
       this.fileContentChangeSequenceByPathKey.clear();
-      this.workspaceStructuralCurrentness.advance();
+      // Revoke first. Outstanding capabilities keep their own old witness and
+      // cannot be revived by later re-admission of the same workspace or key.
+      this.structuralCurrentness.advance();
+      this.generationsByProjectKey.clear();
+      this.generationCurrentnessByProjectKey.clear();
+      this.workspaceGenerationsByKey.clear();
+      this.workspaceGenerationCurrentnessByKey.clear();
       return sequence;
     }
-    let hasStructuralMembershipChange = false;
     for (const change of changes) {
-      switch (change.kind) {
-        case SemanticRuntimeProjectInputChangeKind.FileValue:
-          this.fileContentChangeSequenceByPathKey.set(change.pathKey, sequence);
-          break;
-        case SemanticRuntimeProjectInputChangeKind.StructuralMembership:
-          hasStructuralMembershipChange = true;
-          break;
-      }
+      this.fileContentChangeSequenceByPathKey.set(change.pathKey, sequence);
     }
-    if (hasStructuralMembershipChange) {
-      this.lastBroadChangeSequence = sequence;
-      this.fileContentChangeSequenceByPathKey.clear();
-      this.workspaceStructuralCurrentness.advance();
+    for (const [key, generation] of this.generationsByProjectKey) {
+      const root = projectInputPathKey(generation.rootDir);
+      const prefix = root.endsWith('/') ? root : root + '/';
+      if (changes.some(change => change.pathKey === root || change.pathKey.startsWith(prefix)
+        || generation.hasCapturedRead(this.fileContentReadKey(change.path)))) {
+        this.generationCurrentnessByProjectKey.get(key)!.advance();
+      }
     }
     return sequence;
   }
@@ -1106,7 +1133,6 @@ export class SemanticRuntimeProjectInputAuthority {
     if (
       current != null
       && current.rootDir === rootDir
-      && current.eventSequence === this.currentEventSequence
       && current.validate(validationScope).isCurrent
     ) {
       return current;
@@ -1125,7 +1151,7 @@ export class SemanticRuntimeProjectInputAuthority {
       this.currentEventSequence,
       this.nextGenerationOrdinal++,
       combineGenerationCurrentnessWitnesses([
-        this.eventCurrentness.capture(currentnessGuardKey),
+        this.structuralCurrentness.capture(currentnessGuardKey),
         projectCurrentness.capture(currentnessGuardKey),
       ]),
     );
@@ -1164,7 +1190,7 @@ export class SemanticRuntimeProjectInputAuthority {
       this.currentEventSequence,
       this.nextGenerationOrdinal++,
       combineGenerationCurrentnessWitnesses([
-        this.workspaceStructuralCurrentness.capture(currentnessGuardKey),
+        this.structuralCurrentness.capture(currentnessGuardKey),
         workspaceCurrentness.capture(currentnessGuardKey),
       ]),
     );

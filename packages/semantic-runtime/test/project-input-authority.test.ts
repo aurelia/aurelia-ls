@@ -363,6 +363,96 @@ describe('SemanticRuntimeProjectInputAuthority', () => {
     expect(authority.captureWorkspace({ workspaceInputKey: 'workspace', rootDir })).toBe(workspace);
   });
 
+  test('a reentrant edit cannot give a first push sample the newer event stamp', () => {
+    const rootDir = normalize('C:/workspace/app');
+    const file = normalize(`${rootDir}/package.json`);
+    const host = new MutableProjectInputHost();
+    const authority = new SemanticRuntimeProjectInputAuthority(host, pushObservedFileContentPolicy(file));
+    const scope = { workspaceInputKey: 'workspace', rootDir };
+    const first = authority.captureWorkspace(scope);
+    host.write(file, 'old');
+    const read = host.readFile.bind(host);
+    vi.spyOn(host, 'readFile').mockImplementationOnce(name => {
+      const value = read(name);
+      host.write(file, 'new');
+      authority.advance([new SemanticRuntimeProjectInputChange(SemanticRuntimeProjectInputChangeKind.FileValue, file)]);
+      return value;
+    });
+    expect(first.host.readFile(file)).toBe('old');
+    expect(first.validateRegisteredInputValues().isCurrent).toBe(false);
+    const second = authority.captureWorkspace(scope);
+    expect(second).not.toBe(first);
+    expect(second.host.readFile(file)).toBe('new');
+  });
+
+  test('file-value revocation follows project boundaries and exact external reads, including the first sample', () => {
+    const north = { projectKey: 'north', rootDir: normalize('C:/workspace/app') };
+    const south = { projectKey: 'south', rootDir: normalize('C:/workspace/app-extra') };
+    const file = normalize(`${south.rootDir}/card.ts`);
+    const shared = normalize('C:/elsewhere/shared.d.ts');
+    const host = new MutableProjectInputHost();
+    const authority = new SemanticRuntimeProjectInputAuthority(host, pushObservedFileContentPolicy(file, shared));
+    const advance = (name: string) => authority.advance([
+      new SemanticRuntimeProjectInputChange(SemanticRuntimeProjectInputChangeKind.FileValue, name),
+    ]);
+    host.write(file, 'first');
+    const a = authority.capture(north);
+    const b = authority.capture(south);
+    expect(a.host.fileExists(file)).toBe(true);
+    expect(b.host.readFile(file)).toBe('first');
+    host.write(file, 'second');
+    advance(file);
+    expect(b.isCurrent()).toBe(false);
+    expect(authority.capture(north)).toBe(a);
+    // A cross-root read first requested after the event sees the current text.
+    expect(a.host.readFile(file)).toBe('second');
+    const nextB = authority.capture(south);
+    advance(file);
+    expect(a.isCurrent()).toBe(false);
+    expect(nextB.isCurrent()).toBe(false);
+
+    const nextA = authority.capture(north);
+    const currentB = authority.capture(south);
+    expect(nextA.host.readFile(shared)).toBeUndefined();
+    host.write(shared, 'body');
+    const read = host.readFile.bind(host);
+    vi.spyOn(host, 'readFile').mockImplementationOnce(name => {
+      const value = read(name);
+      host.write(shared, 'replacement');
+      advance(shared);
+      return value;
+    });
+    currentB.createReadScope('check').host.readFile(shared);
+    expect(currentB.isCurrent()).toBe(false);
+    expect(nextA.isCurrent()).toBe(false);
+    expect(authority.capture(south).host.readFile(shared)).toBe('replacement');
+  });
+
+  test('a structural handoff releases retired root manifests without reviving an old witness', () => {
+    const host = new MutableProjectInputHost();
+    const authority = new SemanticRuntimeProjectInputAuthority(host);
+    for (let i = 0; i < 10; i++) {
+      const projectKey = 'app-' + i;
+      const rootDir = normalize('C:/workspace/' + projectKey);
+      const external = normalize('C:/shared/' + projectKey + '.ts');
+      const project = authority.capture({ projectKey, rootDir });
+      const workspace = authority.captureWorkspace({ workspaceInputKey: projectKey, rootDir });
+      project.host.readFile(external);
+      workspace.host.readFile(external);
+      expect(authority.hasCapturedFileContent(external)).toBe(true);
+      authority.advance(i % 2 === 0 ? null : [
+        new SemanticRuntimeProjectInputChange(SemanticRuntimeProjectInputChangeKind.StructuralMembership, rootDir),
+      ]);
+      expect(project.isCurrent()).toBe(false);
+      expect(workspace.isCurrent()).toBe(false);
+      expect(authority.currentRevision(projectKey)).toBe('absent');
+      expect(authority.currentWorkspaceRevision(projectKey)).toBe('absent');
+      expect(authority.hasCapturedFileContent(external)).toBe(false);
+      expect(authority.capture({ projectKey, rootDir })).not.toBe(project);
+      expect(project.isCurrent()).toBe(false);
+    }
+  });
+
   test('invalidates exact workspace values when a later validation callback publishes a relevant event', () => {
     const rootDir = normalize('C:/workspace/app');
     const pushedFile = normalize(`${rootDir}/src/pushed.ts`);

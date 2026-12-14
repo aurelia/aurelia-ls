@@ -2902,7 +2902,7 @@ export class SemanticRuntime {
         `App analysis for ${project.projectKey} did not commit: ${result.commit.state}.`,
       );
     }
-    this.retireStaleCachedApps(QueryClaimDisposalReason.AppEpochDisposed);
+    this.retireStaleCachedApps(project.projectKey, QueryClaimDisposalReason.AppEpochDisposed);
     const kernelMarker = this.workspace.store.markLifetime();
     const committedEmission = result.committedGeneration.readCommittedEmission();
     if (committedEmission.templateAnalysisBreadth !== templateAnalysisBreadth) {
@@ -2967,10 +2967,12 @@ export class SemanticRuntime {
     return [...this.appsByCacheKey.values()].some((app) => app.project.projectKey === projectKey);
   }
 
-  private retireStaleCachedApps(reason: QueryClaimDisposalReason): number {
+  private retireStaleCachedApps(projectKey: string, reason: QueryClaimDisposalReason): number {
     const staleApps = new Set<SemanticApp>();
     for (const [cacheKey, app] of this.appsByCacheKey) {
-      if (app.isCurrent()) {
+      // Only this project was replaced. Reclaim revoked siblings, but never poll
+      // their independent pull inputs on this path. Their own reads still validate.
+      if (app.project.projectKey === projectKey ? app.isCurrent() : app.project.inputGeneration.isCurrent()) {
         continue;
       }
       this.appsByCacheKey.delete(cacheKey);

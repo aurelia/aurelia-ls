@@ -600,10 +600,10 @@ describe('semantic answer receipts', () => {
 
     await runtime.openApp({ projectKey: 'first', analysisDepth: 'runtime-topology' });
 
-    // The unrelated cached app is touched only by post-publication stale retirement, not either cache lookup.
-    expect(validateSecond).toHaveBeenCalledTimes(1);
+    // Neither preflight nor post-publication retirement should poll a sibling's independent inputs.
+    expect(validateSecond).not.toHaveBeenCalled();
     const deep = await runtime.openApp({ projectKey: 'first', analysisDepth: 'binding-observation' });
-    validateSecond.mockClear();
+    expect(validateSecond).not.toHaveBeenCalled();
     const validateDeep = vi.spyOn(deep, 'isCurrent');
 
     const compatible = await runtime.openApp({ projectKey: 'first', analysisDepth: 'runtime-topology' });
