@@ -28,6 +28,8 @@ import {
   type SemanticFrameworkReport,
   type SemanticRouterMigrationRequest,
   type SemanticRouterMigrationResult,
+  type SemanticRouterMigrationEditRequest,
+  type SemanticRouterMigrationEditResult,
   type ManagedSemanticWorkspaceOperationContext,
   type ManagedSemanticWorkspaceOperationReceipt,
   type ManagedSemanticWorkspaceRuntimeReadFacade,
@@ -109,6 +111,7 @@ export interface SemanticRuntimeLspOperation {
   buildProfile(projectKey: string, command: "build" | "serve"): SemanticRuntimeAnswer<SemanticBuildProfile>;
   frameworkReport(projectKey: string, compareTo: SemanticFrameworkProfile | null): SemanticRuntimeAnswer<SemanticFrameworkReport>;
   routerMigration(request: Omit<SemanticRouterMigrationRequest, "inquiryProfile" | "signal">): SemanticRuntimeAnswer<SemanticRouterMigrationResult>;
+  routerMigrationEdit(request: Omit<SemanticRouterMigrationEditRequest, "inquiryProfile" | "signal">): SemanticRuntimeAnswer<SemanticRouterMigrationEditResult>;
   nativeProjectConfigurations(sourceUris: readonly DocumentUri[]): Promise<SemanticRuntimeAnswer<SemanticNativeProjectConfigurationsResult>>;
   analysisLimitations(projectKey: string): Promise<SemanticRuntimeAnswer<SemanticAnalysisLimitationsResult>>;
   frameworkCapabilityExplanation(
@@ -1016,6 +1019,9 @@ export class SemanticRuntimeLspSession {
         projectKey, compareTo, inquiryProfile: "lsp-cursor", signal: reviewSignal(),
       }),
       routerMigration: (request) => this.runtimeForOperation(token).routerMigration({
+        ...request, inquiryProfile: "lsp-cursor", signal: reviewSignal(),
+      }),
+      routerMigrationEdit: (request) => this.runtimeForOperation(token).routerMigrationEdit({
         ...request, inquiryProfile: "lsp-cursor", signal: reviewSignal(),
       }),
       nativeProjectConfigurations: (sourceUris) => this.nativeProjectConfigurations(sourceUris, token),

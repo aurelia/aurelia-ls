@@ -17,7 +17,7 @@ import {
   type LocationLink,
 } from "vscode-languageserver/node";
 import { declarations, links as shell, routerReviewApp } from "../../../semantic-runtime/test/support/router-review-app.js";
-import { AureliaProtocolRequest, type RouterMigrationResponse } from "../../src/protocol.js";
+import { AureliaProtocolRequest, type RouterMigrationEditResponse, type RouterMigrationResponse } from "../../src/protocol.js";
 import {
   changeDocument,
   decodeHover,
@@ -67,6 +67,21 @@ test("Worker polls shared cancellation for migration and preserves independent r
     cancelled.dispose();
     const recovered = await connection.sendRequest<RouterMigrationResponse>(AureliaProtocolRequest.RouterMigration, migration, token.token);
     expect(recovered).toMatchObject({ status: "review", page: { returnedRows: 1 } });
+    if (recovered.status !== "review") throw new Error(recovered.status);
+    const site = {
+      uri, documentVersion: 1, target: corrected, siteId: recovered.rows[0]!.siteId,
+      revision: recovered.revision, reviewKey: recovered.reviewKey,
+    };
+    const cancelEdit = new CancellationTokenSource();
+    const trial = connection.sendRequest(AureliaProtocolRequest.RouterMigrationEdit, site, cancelEdit.token);
+    cancelEdit.cancel();
+    await expect(trial).rejects.toMatchObject({ code: LSPErrorCodes.RequestCancelled });
+    cancelEdit.dispose();
+    const checked = await connection.sendRequest<RouterMigrationEditResponse>(
+      AureliaProtocolRequest.RouterMigrationEdit, site, token.token,
+    );
+    expect(checked).toMatchObject({ status: "proposed", oldText: 'load="reports"', newText: 'load="route: reports"' });
+    expect(readFileSync(path.join(app.root, "app.html"), "utf8")).toBe(shell);
     expect(await hover()).not.toContain("#2595");
   } finally {
     token.dispose();

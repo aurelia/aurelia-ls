@@ -1,11 +1,11 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
 import { DefinitionRequest, ErrorCodes, HoverRequest } from "vscode-languageserver/node";
 import { declarations, links } from "../../../semantic-runtime/test/support/router-review-app.js";
 import {
   AureliaProtocolRequest, aureliaWorkspaceEditContentRevision,
-  type RouterMigrationParams, type RouterMigrationResponse,
+  type RouterMigrationParams, type RouterMigrationResponse, type RouterMigrationEditParams, type RouterMigrationEditResponse,
 } from "../../src/protocol.js";
 import {
   changeDocument, createFixture, decodeHover, fileUri, initialize, normalizedUriPath,
@@ -82,6 +82,138 @@ export declare function customElement(value: unknown): ClassDecorator;`,
   }
   return Object.entries(files).map(([file, value]) => [`${name}/${file}`, value]);
 }
+
+test("proposes only a selected router site and rechecks untouched inputs before authorizing that exact edit", async () => {
+  const root = createFixture(Object.fromEntries([...fixture("one", script), ...fixture("two", alternate)]));
+  const { connection, child, dispose, getStderr } = startServer(root);
+  const settings = fileUri(root, "one/aurelia.project.json");
+  const template = fileUri(root, "one/src/app.html");
+  const sibling = fileUri(root, "two/src/app.html");
+  const owner = fileUri(root, "one/src/app.ts");
+  const load = (uri = settings, documentVersion = 1) =>
+    connection.sendRequest<RouterMigrationResponse>(AureliaProtocolRequest.RouterMigration, {
+      uri, documentVersion, target: newer, page: { size: 50 },
+    });
+  const request = (params: unknown) =>
+    connection.sendRequest<RouterMigrationEditResponse>(AureliaProtocolRequest.RouterMigrationEdit, params);
+  const select = async (uri = settings, documentVersion = 1) => {
+    const inventory = await load(uri, documentVersion);
+    if (inventory.status !== "review") throw new Error(inventory.status);
+    const selectSite = (siteId: string): RouterMigrationEditParams => ({
+      uri, documentVersion, target: newer, reviewKey: inventory.reviewKey, revision: inventory.revision, siteId,
+    });
+    const duplicate = inventory.rows.filter(row => row.text === 'load="reports"');
+    expect(duplicate).toHaveLength(2);
+    return { selectSite, rows: inventory.rows, first: selectSite(duplicate[0]!.siteId), second: selectSite(duplicate[1]!.siteId) };
+  };
+  const proposal = async (params: RouterMigrationEditParams) => {
+    const result = await request(params);
+    if (result.status !== "proposed") throw new Error(JSON.stringify(result) + "\n" + getStderr().slice(-800));
+    return result;
+  };
+  try {
+    await initialize(connection, child, getStderr, root, { projectRootHintUris: ["one", "two"].map(name => fileUri(root, name)) });
+    openDocument(connection, settings, "jsonc", config);
+    openDocument(connection, sibling, "html", html);
+    const sites = await select();
+    const plan = await proposal(sites.first);
+    const replay = { ...sites.first, planKey: plan.planKey };
+    expect(await request(replay)).toEqual(plan);
+    expect(plan).toMatchObject({
+      oldText: 'load="reports"', newText: 'load="route: reports"',
+      source: { uri: template, documentVersion: null, range: { start: positionAt(html, html.indexOf("load=")) } },
+      workspaceEdit: {
+        documentChanges: [{ textDocument: { uri: template, version: null },
+          edits: [{ range: plan.source.range, newText: plan.newText }] }],
+        aureliaWorkspaceEditTransaction: { documents: [{
+          uri: template, version: null, contentRevision: aureliaWorkspaceEditContentRevision("\uFEFF" + html),
+        }] },
+      },
+      placements: [{ before: { destination: { component: "Archive" } },
+        after: { destination: { component: "Report" } }, editedAfter: { destination: { component: "Archive" } } }],
+    });
+    expect(JSON.stringify(plan)).not.toContain("filePath");
+    const stale = { status: "stale" };
+    for (const invalid of [{ target }, { target: undefined }, { siteId: "" }, { revision: "" }, { planKey: null },
+      { reviewKey: "" }, { status: "changed" }, { projectKey: "two" }, { oldText: "reports" }, { newText: "foreign" }]) {
+      await expect(request({ ...sites.first, ...invalid })).rejects.toMatchObject({ code: ErrorCodes.InvalidParams });
+    }
+    expect(await request({ ...replay, uri: sibling })).toEqual(stale);
+    expect(await request({ ...replay, siteId: sites.second.siteId })).toEqual(stale);
+    const other = await proposal(sites.second);
+    expect(other.planKey).not.toBe(replay.planKey);
+    expect(other.source.range?.start.line).toBe(1);
+    const foreign = sites.rows.find(row => row.status === "not-ours")!;
+    const refusal = await request(sites.selectSite(foreign.siteId));
+    expect(refusal.status).toBe("refused");
+    expect(refusal).not.toHaveProperty("workspaceEdit");
+    expect(readFileSync(path.join(root, "one/src/app.html"), "utf8")).toBe("\uFEFF" + html);
+
+    const duplicatePath = path.join(root, "another-name");
+    linkSync(path.join(root, "one/src/app.html"), duplicatePath);
+    const linked = await request(sites.first);
+    expect(linked).toMatchObject({
+      status: "refused", reason: expect.stringMatching(/hard links/u), preserves: [], tradeoffs: [],
+      placements: [{ editedAfter: null, editedBefore: null, editedLegacy: null }],
+    });
+    expect(linked).not.toHaveProperty("workspaceEdit");
+    expect(await request(replay)).toEqual(stale);
+    unlinkSync(duplicatePath);
+    const js = fileUri(root, "one/src/calls.js");
+    const action = sites.rows.find(row => row.status === "changed" && row.source?.uri === js)!;
+    const call = await proposal(sites.selectSite(action.siteId));
+    expect(call).toMatchObject({
+      oldText: "'reports'", newText: "{ component: 'reports' }",
+      source: { uri: js, documentVersion: null, range: { start: positionAt(calls, calls.indexOf("'reports'")) } },
+    });
+
+    // Neither of these saved dependency changes is delivered through didChangeWatchedFiles.
+    const routes = path.join(root, "one/src/app.ts");
+    writeFileSync(routes, alternate);
+    expect(await request(replay)).toEqual(stale);
+    writeFileSync(routes, script);
+    const restored = await select();
+    const again = await proposal(restored.first);
+    const manifestFile = path.join(root, "one", installed);
+    writeFileSync(manifestFile, manifest("router", "9.0.0"));
+    expect(await request({ ...restored.first, planKey: again.planKey })).toEqual(stale);
+    writeFileSync(manifestFile, manifest("router", rc));
+
+    changeDocument(connection, settings, '{"version":2,"frameworkProfile":"master"}', 2);
+    const invalid = await select(settings, 2);
+    expect(await request(invalid.first)).toMatchObject({
+      status: "refused", reason: expect.stringContaining("aurelia.project.json"),
+    });
+    changeDocument(connection, settings, config, 3);
+    openDocument(connection, template, "html", html);
+    const dirty = "<!-- 🌿 live -->" + html;
+    changeDocument(connection, template, dirty, 2);
+    const buffer = await select(template, 2);
+    const live = await proposal(buffer.first);
+    expect(live.source).toMatchObject({ documentVersion: 2, range: { start: positionAt(dirty, dirty.indexOf("load=")) } });
+    const current = { ...buffer.first, planKey: live.planKey };
+    expect(await request(current)).toEqual(live);
+    openDocument(connection, owner, "typescript", script);
+    changeDocument(connection, owner, script.replace(",RouterConfiguration)", ")"), 2);
+    expect(await request(current)).toEqual(stale);
+    await connection.sendNotification("textDocument/didClose", { textDocument: { uri: owner } });
+    const recovered = await select(template, 2);
+    const recoveredPlan = await proposal(recovered.first);
+    expect(recoveredPlan.newText).toBe(plan.newText);
+    changeDocument(connection, template, dirty.replace(live.oldText, live.newText), 3);
+    expect(await request({ ...recovered.first, planKey: recoveredPlan.planKey })).toEqual(stale);
+    const fresh = await load(template, 3);
+    if (fresh.status !== "review") throw new Error(fresh.status);
+    expect(fresh.rows.filter(row => row.text === live.oldText)).toHaveLength(1);
+    expect(await waitForDiagnostics(connection, child, getStderr, template, 30_000)).toEqual([]);
+    expect(existsSync(path.join(root, "executed.txt"))).toBe(false);
+  } finally {
+    dispose();
+    child.kill("SIGKILL");
+    await waitForExit(child);
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 180_000);
 
 test("router migration pages follow the selected app, closed JS and TS sites, dirty buffers and dependency-only replacements", async () => {
   const root = createFixture(Object.fromEntries([...fixture("one", script), ...fixture("two", alternate)]));

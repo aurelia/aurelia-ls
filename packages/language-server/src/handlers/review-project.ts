@@ -87,7 +87,7 @@ export async function selectReviewProject(
   }
 
   return {
-    status: "ready", origin, fromConfig, locations,
+    status: "ready", origin, fromConfig, locations, projectRootDir,
     project: { projectKey, projectRootUri, documentVersion: document.version, configuration },
   } as const;
 }

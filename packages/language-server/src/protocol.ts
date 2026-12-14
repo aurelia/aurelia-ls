@@ -57,6 +57,7 @@ export const AureliaProtocolRequest = {
   BuildProfile: "aurelia/buildProfile",
   FrameworkReport: "aurelia/frameworkReport",
   RouterMigration: "aurelia/routerMigration",
+  RouterMigrationEdit: "aurelia/routerMigrationEdit",
   FrameworkCapabilityExplanation: "aurelia/frameworkCapabilityExplanation",
   BindingUncertaintyExplanation: "aurelia/bindingUncertaintyExplanation",
   AttributeInterpretationExplanation: "aurelia/attributeInterpretationExplanation",
@@ -603,6 +604,62 @@ export type RouterMigrationReview = Omit<SemanticRouterMigrationResult, "rows" |
 export type RouterMigrationResponse =
   | { readonly status: "unowned" | "ambiguous" | "stale" | "unavailable" }
   | RouterMigrationReview;
+
+/** Recompute one site, never accept a client-authored replacement or an inventory filter. */
+export interface RouterMigrationEditParams {
+  readonly uri: string;
+  readonly documentVersion: number;
+  readonly target: LatestRouterMigrationTarget;
+  readonly revision: string;
+  readonly reviewKey: string;
+  readonly siteId: string;
+  /** A replay must reproduce the whole host transaction and the semantic proof. */
+  readonly planKey?: string;
+}
+
+export interface RouterMigrationEditOutcome extends RouterMigrationOutcome {
+  readonly previousHref: RouterMigrationDestination | null;
+  readonly previousAddress: RouterMigrationDestination | null;
+}
+
+export interface RouterMigrationEditPlacement {
+  readonly rowId: string;
+  readonly owner: string | null;
+  readonly placement: string | null;
+  readonly placementSource: ReviewLocation | null;
+  readonly before: RouterMigrationEditOutcome | null;
+  readonly after: RouterMigrationEditOutcome | null;
+  readonly legacy: RouterMigrationEditOutcome | null;
+  readonly editedBefore: RouterMigrationEditOutcome | null;
+  readonly editedAfter: RouterMigrationEditOutcome | null;
+  readonly editedLegacy: RouterMigrationEditOutcome | null;
+}
+
+interface RouterMigrationEditEvidence extends Omit<RouterMigrationEditParams, "planKey"> {
+  readonly projectKey: string;
+  readonly projectRootUri: string;
+  readonly targetRevision: string;
+  readonly reason: string;
+  readonly preserves: readonly string[];
+  readonly tradeoffs: readonly string[];
+  readonly manualChecks: readonly string[];
+  readonly placements: readonly RouterMigrationEditPlacement[];
+}
+
+export interface RouterMigrationProposal extends RouterMigrationEditEvidence {
+  readonly status: "proposed";
+  readonly proposalId: string;
+  readonly planKey: string;
+  readonly source: ReviewLocation;
+  readonly oldText: string;
+  readonly newText: string;
+  readonly workspaceEdit: ProtocolWorkspaceEdit;
+}
+
+export type RouterMigrationEditResponse =
+  | { readonly status: "unowned" | "ambiguous" | "stale" | "unavailable" }
+  | (RouterMigrationEditEvidence & { readonly status: "refused" })
+  | RouterMigrationProposal;
 
 /** A newer semantic-runtime generation has settled and should replace cached client views. */
 export type AnalysisChangedPayload =

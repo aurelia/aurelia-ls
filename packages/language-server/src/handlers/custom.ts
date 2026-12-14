@@ -41,6 +41,7 @@ import type {
   BuildProfileParams,
   FrameworkReportParams,
   RouterMigrationParams,
+  RouterMigrationEditParams,
   DocumentUriParams,
   FrameworkCapabilityExplanationParams,
   FrameworkCapabilityExplanationAnswerTransport,
@@ -70,6 +71,7 @@ import { createLanguageServerSupportSnapshot } from "../support-snapshot.js";
 import { handleBuildProfile } from "./build-profile.js";
 import { handleFrameworkReport } from "./framework-report.js";
 import { handleRouterMigration } from "./router-migration.js";
+import { handleRouterMigrationEdit } from "./router-migration-edit.js";
 import { renameTargetProblem } from "./rename-targets.js";
 import {
   AppProjectSelection,
@@ -1215,6 +1217,9 @@ export function registerCustomHandlers(ctx: ServerContext): void {
   ctx.connection.onRequest(AureliaProtocolRequest.RouterMigration, (params: RouterMigrationParams, token: CancellationToken) =>
     request(ctx, "routerMigration", token, params?.uri,
       (guard) => handleRouterMigration(ctx, params, guard)));
+  ctx.connection.onRequest(AureliaProtocolRequest.RouterMigrationEdit, (params: RouterMigrationEditParams, token: CancellationToken) =>
+    request(ctx, "routerMigrationEdit", token, params?.uri,
+      (guard) => handleRouterMigrationEdit(ctx, params, guard)));
   ctx.connection.onRequest(AureliaProtocolRequest.SourceOwnership, (params: SourceOwnershipParams, token: CancellationToken) =>
     request(ctx, "sourceOwnership", token, params?.uri,
       (guard) => handleSourceOwnership(ctx, params, guard)));

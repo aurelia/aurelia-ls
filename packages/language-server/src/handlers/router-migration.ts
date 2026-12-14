@@ -10,13 +10,25 @@ import { ErrorCodes, ResponseError } from "vscode-languageserver/node";
 import type { ServerContext } from "../context.js";
 import type {
   RouterMigrationDestination, RouterMigrationEntry, RouterMigrationOutcome,
-  RouterMigrationParams, RouterMigrationResponse,
+  RouterMigrationParams, RouterMigrationResponse, RouterMigrationReview,
 } from "../protocol.js";
 import type { SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-session.js";
 import { stableDigest } from "../utils/stable-digest.js";
 import { selectReviewProject } from "./review-project.js";
 
 const pagePolicy = { maxSize: 50, maxRowsJsonBytes: 128 * 1024 };
+
+/** Covers the whole inventory and origin, independent of any page, filter or selected edit. */
+export function routerReviewIdentity(
+  project: Pick<RouterMigrationReview, "projectKey" | "projectRootUri" | "documentVersion" | "configuration">,
+  result: Pick<RouterMigrationReview, "target" | "targetRevision" | "activeProfile" | "revision" | "totals">,
+  origin: string,
+  revisionOfInputs: string,
+) {
+  const { target, targetRevision, activeProfile, revision, totals } = result;
+  const basis = { ...project, target, targetRevision, activeProfile, revision, totals };
+  return { ...basis, reviewKey: stableDigest({ ...basis, origin, revisionOfInputs }) };
+}
 
 function optionalText(value: unknown, limit: number): boolean {
   return value === undefined || typeof value === "string" && value.length > 0 && value.length <= limit;
@@ -86,14 +98,8 @@ export async function handleRouterMigration(
 
   // This key covers the entire inventory, not merely the page or selected source. A dependency-only edit
   // must not allow a continuation (or even a first-page navigation) to inherit earlier evidence.
-  const basis = {
-    ...scope.project, target, targetRevision: result.targetRevision, activeProfile: result.activeProfile,
-    revision: result.revision, totals: result.totals,
-  };
-  const reviewKey = stableDigest({
-    ...basis, origin: ctx.documentUris.key(params.uri), revisionOfInputs: answer.analysisBasis.revision,
-  });
-  if (params.reviewKey != null && params.reviewKey !== reviewKey) return { status: "stale" };
+  const basis = routerReviewIdentity(scope.project, result, ctx.documentUris.key(params.uri), answer.analysisBasis.revision);
+  if (params.reviewKey != null && params.reviewKey !== basis.reviewKey) return { status: "stale" };
 
   const observedModules = new Set(result.rows.filter(row => row.kind !== "template").map(row => row.source.filePath));
   const locate = await scope.locations(sourcePaths(result.rows), observedModules);
@@ -113,7 +119,7 @@ export async function handleRouterMigration(
     };
   });
   const review = {
-    ...basis, reviewKey, selected: result.selected, pageCounts: result.pageCounts,
+    ...basis, selected: result.selected, pageCounts: result.pageCounts,
     page, rows, manualChecks: result.manualChecks, summary: result.summary,
   };
   return {

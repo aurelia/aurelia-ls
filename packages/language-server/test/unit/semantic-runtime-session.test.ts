@@ -2250,29 +2250,31 @@ describe("SemanticRuntimeLspSession", () => {
     await expect(session.dispose()).resolves.toBeUndefined();
   });
 
-  test("polls a cancelled router review inside the synchronous runtime, before it can publish evidence", async () => {
-    const session = createSession(minimalFixtureRoot(), new TestDocumentStore());
-    let cancelled = false;
-    let signal: AbortSignal | undefined;
-    const spy = vi.spyOn(SemanticRuntime.prototype, "routerMigration").mockImplementationOnce(request => {
-      signal = request.signal;
-      signal?.throwIfAborted();
-      cancelled = true;
-      signal?.throwIfAborted();
-      throw new Error("Unobserved cancellation at the migration checkpoint.");
-    });
-    try {
-      await expect(session.runRequest(() => cancelled, operation =>
-        operation.routerMigration({ projectKey: "app", target: "redesign-2595-a46dfd2565" })))
-        .rejects.toMatchObject({ reason: "cancelled" });
-      expect(signal?.aborted).toBe(true);
-      expect(signal?.reason).toMatchObject({ reason: "cancelled" });
-      expect((await session.runRequest(null, operation => operation.workspaceSummary())).result).toBe("answered");
-    } finally {
-      spy.mockRestore();
-      await session.dispose();
-    }
-  });
+  test.each(["routerMigration", "routerMigrationEdit"] as const)(
+    "polls a cancelled router review inside %s before it can publish evidence", async method => {
+      const session = createSession(minimalFixtureRoot(), new TestDocumentStore());
+      let cancelled = false;
+      let signal: AbortSignal | undefined;
+      const spy = vi.spyOn(SemanticRuntime.prototype, method).mockImplementationOnce(request => {
+        signal = request.signal;
+        signal?.throwIfAborted();
+        cancelled = true;
+        signal?.throwIfAborted();
+        throw new Error("Unobserved cancellation at the migration checkpoint.");
+      });
+      try {
+        await expect(session.runRequest(() => cancelled, operation =>
+          operation[method]({ projectKey: "app", target: "redesign-2595-a46dfd2565", siteId: "example", revision: "inventory" })))
+          .rejects.toMatchObject({ reason: "cancelled" });
+        expect(signal?.aborted).toBe(true);
+        expect(signal?.reason).toMatchObject({ reason: "cancelled" });
+        expect((await session.runRequest(null, operation => operation.workspaceSummary())).result).toBe("answered");
+      } finally {
+        spy.mockRestore();
+        await session.dispose();
+      }
+    },
+  );
 
   test("keeps cold shared workspace admission independent from a cancelled leading request", async () => {
     const fixtureRoot = minimalFixtureRoot();
