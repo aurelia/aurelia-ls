@@ -23,6 +23,8 @@ export interface MigrationInput {
   readonly companionParams?: boolean;
   readonly compound?: boolean;
   readonly customAttribute?: boolean;
+  /** A reviewable expression need not be an independently editable source. */
+  readonly editProblem?: string;
   readonly native?: 'browser' | 'download' | 'new-window' | 'non-anchor' | 'disabled-href';
 }
 

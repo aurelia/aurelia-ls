@@ -180,6 +180,11 @@ export function* templateMigrationInputs(
         grouped.set(placement, group);
       }
       const behavior = hostBehavior(host, kind, options?.useHref ?? null);
+      const editProblem = host.attributes.some(other => other.productHandle !== handle
+        && /^(?:\.\.\.|(?:as-element|href|load|onclick|click|external|data-external|target|download)(?:\.|$))/iu.test(other.rawName))
+        ? 'Another attribute may intercept the click or write the same address.'
+        : attribute.recoveries.length || attribute.rawValue !== attribute.value || instruction.bindingInstructionProductHandles.length !== 1
+          ? 'The compiler did not select a single unrecovered binding with exact source text.' : undefined;
       if (slot === 'href' && literal != null && /^(?:[a-z][a-z0-9+.-]*:|\/\/)/iu.test(literal.trim())) {
         const reason = 'Absolute or external href, not an Aurelia navigation.';
         yield { ...base, slot, context, placement: null, value: openValue(reason), excluded: 'not-ours', reason };
@@ -192,7 +197,7 @@ export function* templateMigrationInputs(
       for (const [placement, occurrences] of grouped) {
         const value = dynamic ? openValue('The bound value may change before navigation. Check the live target and parameters.')
           : inputValue(occurrences, companionParams ? null : literal);
-        yield { ...base, slot, context, placement, value, bound, companionParams, compound, customAttribute, ...behavior };
+        yield { ...base, slot, context, placement, value, bound, companionParams, compound, customAttribute, editProblem, ...behavior };
       }
     }
   }

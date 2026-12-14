@@ -91,6 +91,22 @@ export function imperativeOwner(
   };
 }
 
+/** An override can still invoke its parent implementation. Keep the parent
+ * site for every class that can reach it via super, including method values. */
+function retainParentReferences(declaration: ts.ClassLikeDeclarationBase, overridden: Set<string>): void {
+  if (overridden.size === 0) return;
+  function visit(node: ts.Node): void {
+    if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword) {
+      overridden.delete(node.name.text);
+    } else if (ts.isElementAccessExpression(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword) {
+      if (ts.isStringLiteralLike(node.argumentExpression)) overridden.delete(node.argumentExpression.text);
+      else overridden.clear();
+    }
+    if (overridden.size > 0) ts.forEachChild(node, visit);
+  }
+  visit(declaration);
+}
+
 /** One inherited method can run with several component instances. Do not copy
  * the base call into a subclass that supplies a different implementation. */
 export function createImperativeOwnerReader(
@@ -119,6 +135,7 @@ export function createImperativeOwnerReader(
         const name = member.name != null && !hasStaticModifier(member) ? readPropertyName(member.name) : null;
         if (name != null) overridden.add(name);
       }
+      retainParentReferences(base, overridden);
     }
   }
   return (node: ts.Node): readonly ImperativeOwner[] => {

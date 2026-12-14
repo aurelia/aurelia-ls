@@ -327,7 +327,7 @@ function renderedHref(scope: Placement, path: string, suffix: string, input: Mig
   return address(scope, path, suffix);
 }
 
-function readAddress(resolver: NavigationResolver, origin: Placement, value: string | null, preview: boolean, legacy: boolean): Match | null {
+export function readAddress(resolver: NavigationResolver, origin: Placement, value: string | null, preview: boolean, legacy: boolean): Match | null {
   if (value == null) return null;
   const prefix = (origin.options.basePath ?? '').replace(/\/$/u, '') + (origin.options.useUrlFragmentHash ? '/#/' : '/');
   if (!value.startsWith(prefix)) return null;

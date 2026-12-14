@@ -165,3 +165,24 @@ test('a replacement cannot discard context, active binding or a non-href output 
   const attribute = rows.find(row => row.text === 'load="route: reports; attribute: data-go"');
   expect(attribute).toMatchObject({ alternatives: [], before: { href: null, copied: null }, after: { href: null, copied: null } });
 });
+
+test('plan every placement even from a changed-only page; expose a failed mount without an edit', () => {
+  for (const site of ['load="reports"', "this.local.load('reports')"]) {
+    const { sales, staff } = mounts(site);
+    const filtered = runtime.routerMigration({ ...request, siteId: sales.siteId, status: 'changed', page: { size: 1 } });
+    expect(filtered.value.rows).toEqual([sales]);
+    const refusal = runtime.routerMigrationEdit({ ...request, siteId: sales.siteId, revision: filtered.value.revision }).value;
+    expect(refusal).toMatchObject({ status: 'refused', edit: null, proposalId: null });
+    expect(refusal.placements).toHaveLength(2);
+    expect(refusal.placements.find(row => row.rowId === staff.id)).toMatchObject({
+      before: { destination: { component: 'StaffReports' } }, editedAfter: null,
+    });
+    expect(refusal.reason).toMatch(/staff.*CompanyArchive.*StaffReports/);
+  }
+  const { sales, staff } = mounts("this.root.load('reports')");
+  const { revision } = runtime.routerMigration({ ...request, page: { size: 0 } }).value;
+  const result = runtime.routerMigrationEdit({ ...request, revision, siteId: sales.siteId }).value;
+  expect(result).toMatchObject({ status: 'proposed', edit: { newText: "{ component: 'reports' }" } });
+  expect(result.placements.map(row => row.rowId).sort()).toEqual([sales.id, staff.id].sort());
+  expect(result.placements.every(row => row.editedAfter?.address === '/shared')).toBe(true);
+}, 120_000);

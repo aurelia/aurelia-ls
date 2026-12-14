@@ -57,7 +57,12 @@ import {
 } from './framework-report.js';
 import { routerFrameworkObservations } from './router-comparison.js';
 import { collectRouterMigrationRows } from '../router/migration.js';
-import type { SemanticRouterMigrationRequest, SemanticRouterMigrationResult } from './router-migration.js';
+import { inspectMigrationSite, verifyMigrationChange } from '../router/migration-edit.js';
+import { migrationEditProblem, migrationEditResult, migrationTrialProject } from './router-migration-edit.js';
+import type {
+  SemanticRouterMigrationEdit, SemanticRouterMigrationEditRequest, SemanticRouterMigrationEditResult,
+  SemanticRouterMigrationRequest, SemanticRouterMigrationResult,
+} from './router-migration.js';
 import {
   captureMigrationRequest, migrationSelectorKey, migrationSourceCoverage, RouterMigrationCache, RouterMigrationInventory,
 } from './router-migration-inventory.js';
@@ -660,6 +665,9 @@ function answerSemanticAppQuerySelectorProblem(
 /** Booted workspace facade. It owns source admission and app-world opening. */
 export class SemanticRuntime {
   private readonly migrationCache = new RouterMigrationCache();
+  private readonly migrationEditCache = new RouterMigrationCache<{
+    projectKey: string; bytes: number; value: SemanticRouterMigrationEditResult;
+  }>();
   private readonly appsByCacheKey = new Map<string, SemanticApp>();
   private readonly projectShapesByGenerationKey = new Map<string, SemanticProjectShapeCacheEntry>();
   private readonly queryClaimsByProfile = new Map<SemanticRuntimeInquiryProfile, QueryClaimGraph>();
@@ -773,6 +781,7 @@ export class SemanticRuntime {
   /** @internal Permanently revoke executable answer receipts before this runtime incarnation is retired. */
   retireWorkspaceIncarnation(): void {
     this.migrationCache.clear();
+    this.migrationEditCache.clear();
     this.analysisLifetime.close();
   }
 
@@ -1023,6 +1032,79 @@ export class SemanticRuntime {
     return { ...result, value: structuredClone(result.value), page: structuredClone(result.page) };
   }
 
+  /** Propose or refuse one inventory site. No caller-supplied path, range or free-form replacement. */
+  routerMigrationEdit(input: SemanticRouterMigrationEditRequest): SemanticRuntimeAnswer<SemanticRouterMigrationEditResult> {
+    const { projectKey, target, siteId, revision, signal, inquiryProfile: requestedProfile } = input;
+    if (typeof siteId !== 'string' || !siteId || typeof revision !== 'string' || !revision || revision.length > 128) {
+      throw new TypeError('Router edit review requires a current siteId and inventory revision.');
+    }
+    const inquiryProfile = normalizeSemanticRuntimeInquiryProfile(requestedProfile);
+    const review = this.routerMigration({ projectKey, target, siteId, signal, inquiryProfile, page: { size: 50 } });
+    const plan = this.planOpenApp({
+      projectKey, applicationEntrypointPolicy: SemanticApplicationEntrypointPolicy.AggregateIndependentGraphs,
+      analysisDepth: SemanticAppAnalysisDepth.BindingObservation,
+      templateAnalysisBreadth: SemanticTemplateAnalysisBreadth.AppAggregate,
+      includeAuthoringTemplates: true, telemetry: { inquiryProfile },
+    });
+    const { project } = plan;
+    const early = migrationEditProblem(review, revision, project, this.workspace.projects);
+    if (early != null) {
+      return { ...review, summary: early, page: null, value: migrationEditResult(review, siteId, revision, early) };
+    }
+    const key = JSON.stringify([projectKey, target, revision, siteId]);
+    const retain = queryClaimRetentionPolicyForProfile(inquiryProfile).retentionKind === QueryClaimRetentionKind.RetainForSession;
+    let prepared = false;
+    const result = this.answerRuntimeQuery({
+      inquiryProfile, signal, isolatedAppEpoch: true, kernelBoundary: 'observe-only',
+      queryKind: 'router-migration-edit', queryKey: key,
+      responsePolicyKey: 'one-site', locusKey: siteId,
+      epochKeys: [
+        semanticRuntimeWorkspaceEpochKey(this.workspace.workspaceKey),
+        semanticAppProjectEpochKey(projectKey),
+        semanticAppProjectInputEpochKey(projectKey, project.inputGeneration.revision),
+      ],
+      materializationPolicy: 'projection-only', planningReads: plan.planningReads,
+    }, (_transaction, receipt) => {
+      receipt.observeReceipt(semanticRuntimeAnalysisReceiptFor(review)!);
+      const cached = retain ? this.migrationEditCache.read(key, receipt) : null;
+      if (cached != null) return answer(SemanticRuntimeAnswerResult.Answered, cached.value.reason, cached.value, {
+        ...COMPLETE_COLLECTION_ANSWER_OPTIONS, coverage: review.coverage,
+      });
+      const scope = project.inputGeneration.createReadScope(`router-edit:${this.nextAnalysisReadScopeOrdinal++}`);
+      const rows = review.value.rows;
+      const inspect = (edit?: SemanticRouterMigrationEdit, text?: string) => this.withInspectionApp(
+        plan, receipt, signal, 'isolated',
+        (app, emission) => inspectMigrationSite(app.runtime.workspace.store, emission, rows, signal, edit),
+        edit && text != null ? { edit, text } : undefined,
+      );
+      const refuse = (reason: string) => migrationEditResult(review, siteId, revision, reason);
+      const value = project.inputGeneration.withReadScope(scope, () => {
+        const original = inspect();
+        if (typeof original === 'string') return refuse(original);
+        const { edit } = original;
+        const { filePath, start, end } = edit.source;
+        const text = project.inputGeneration.host.readFile(filePath);
+        if (!text || text.slice(start, end) !== edit.oldText) return refuse('The source no longer matches the original navigation.');
+        const trial = inspect(edit, text);
+        if (typeof trial === 'string') return migrationEditResult(review, siteId, revision, trial, original);
+        const decision = verifyMigrationChange(rows, original, trial);
+        return typeof decision === 'string' ? migrationEditResult(review, siteId, revision, decision, original)
+          : migrationEditResult(review, siteId, revision, decision.reason, original, decision);
+      });
+      receipt.observeProjectInputReads(scope.readRegisteredInputs());
+      prepared = true;
+      return answer(SemanticRuntimeAnswerResult.Answered, value.reason, value, {
+        ...COMPLETE_COLLECTION_ANSWER_OPTIONS, coverage: review.coverage,
+      });
+    });
+    if (prepared && retain && result.result === SemanticRuntimeAnswerResult.Answered) {
+      this.migrationEditCache.publish(key, {
+        projectKey, bytes: Buffer.byteLength(JSON.stringify(result.value)), value: result.value,
+      }, semanticRuntimeAnalysisReceiptFor(result)!);
+    }
+    return { ...result, value: structuredClone(result.value) };
+  }
+
   private readFrameworkSelection(
     plan: SemanticAppOpenPlan,
     receipt: SemanticRuntimeAnalysisReceiptBuilder,
@@ -1041,12 +1123,16 @@ export class SemanticRuntime {
     signal: AbortSignal | undefined,
     reuse: 'allow-exact' | 'isolated',
     projectFacts: (app: SemanticApp, emission: AureliaAppWorldProjectEmission) => T,
+    trial?: { edit: SemanticRouterMigrationEdit; text: string },
   ): T {
     const project = plan.project;
     const read = (app: SemanticApp): T => {
       signal?.throwIfAborted();
       const emission = app.emission;
       const facts = projectFacts(app, emission);
+      // The variant's source is deliberately not a live input. Its dependencies
+      // are observed by the parent generation's exact read scope instead.
+      if (trial) return facts;
       // Import only the portable reads while this world still owns its committed generation. A foreign
       // answer lease or generation handle would stop working as soon as the comparison is retired.
       receipt.observeCommittedGeneration(app.runtime.computationLifecycle, app.analysisGenerationReference);
@@ -1069,7 +1155,8 @@ export class SemanticRuntime {
       // Rebind boot addresses to the private store, never recapture input or substitute a fresh disk host.
       const frame = selectProject(sibling.workspace.projects, project.projectKey).forInputGeneration(project.inputGeneration);
       signal?.throwIfAborted();
-      return read(sibling.openPlannedApp({ ...plan, project: frame }));
+      const selected = trial ? migrationTrialProject(frame, trial.edit, trial.text) : frame;
+      return read(sibling.openPlannedApp({ ...plan, project: selected }));
     } finally {
       sibling.retireWorkspaceIncarnation();
       sibling.sessionAnalysisCacheClear();
@@ -1441,6 +1528,7 @@ export class SemanticRuntime {
     // Advance before the first mutation; a partial clear must not leave a pre-clear capability looking usable.
     this.analysisLifetime.advance();
     this.migrationCache.clear();
+    this.migrationEditCache.clear();
     const kernelBefore = this.workspace.store.readTelemetrySnapshot({ includeBreakdowns: false });
     const disposed = this.disposeCachedAppEpochs(QueryClaimDisposalReason.AppEpochDisposed);
     const disposedTypeSystemProjects = disposed.typeSystemProjects + this.typeSystemProjects.retireAll();

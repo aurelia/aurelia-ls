@@ -120,3 +120,53 @@ export interface SemanticRouterMigrationResult {
   readonly manualChecks: readonly string[];
   readonly summary: string;
 }
+
+/** A single authored operation from an existing, unfiltered placement inventory.
+ * Edits are proposals only. The caller must re-request and validate before writing. */
+export interface SemanticRouterMigrationEditRequest {
+  readonly projectKey: string;
+  readonly target: SemanticRouterMigrationTarget;
+  readonly siteId: string;
+  readonly revision: string;
+  readonly inquiryProfile?: SemanticRuntimeInquiryProfile | null;
+  readonly signal?: AbortSignal;
+}
+
+export interface SemanticRouterMigrationEdit {
+  readonly source: SemanticRouterMigrationSource;
+  readonly oldText: string;
+  readonly newText: string;
+}
+
+export interface SemanticRouterMigrationEditOutcome extends SemanticRouterMigrationOutcome {
+  /** Re-open the original, unedited link and committed address independently. */
+  readonly previousHref: SemanticRouterMigrationDestination | null;
+  readonly previousAddress: SemanticRouterMigrationDestination | null;
+}
+
+export interface SemanticRouterMigrationEditPlacement {
+  readonly rowId: string;
+  readonly owner: string | null;
+  readonly placement: string | null;
+  readonly placementSource: SemanticRouterMigrationSource | null;
+  readonly before: SemanticRouterMigrationEditOutcome | null;
+  readonly after: SemanticRouterMigrationEditOutcome | null;
+  readonly legacy: SemanticRouterMigrationEditOutcome | null;
+  readonly editedBefore: SemanticRouterMigrationEditOutcome | null;
+  readonly editedAfter: SemanticRouterMigrationEditOutcome | null;
+  readonly editedLegacy: SemanticRouterMigrationEditOutcome | null;
+}
+
+export interface SemanticRouterMigrationEditResult extends Pick<SemanticRouterMigrationResult,
+  'projectKey' | 'projectRoot' | 'target' | 'targetRevision' | 'activeProfile' | 'revision' | 'totals'> {
+  readonly inventoryBasisRevision: string;
+  readonly siteId: string;
+  readonly status: 'proposed' | 'refused' | 'stale';
+  readonly proposalId: string | null;
+  readonly reason: string;
+  readonly edit: SemanticRouterMigrationEdit | null;
+  readonly preserves: readonly string[];
+  readonly tradeoffs: readonly string[];
+  readonly manualChecks: readonly string[];
+  readonly placements: readonly SemanticRouterMigrationEditPlacement[];
+}

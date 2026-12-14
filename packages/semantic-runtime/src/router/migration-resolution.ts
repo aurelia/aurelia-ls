@@ -99,8 +99,12 @@ export class NavigationResolver {
 
   implicitChild(match: Match): boolean {
     const child = this.child({ ...match, scope: match.selected });
-    return child != null && (child.viewports.some(view => view.defaultComponent != null)
-      || child.children.some(config => config.paths.includes('')));
+    if (match.config.openFields.includes('children')) return true;
+    if (child == null) return match.config.childRoutes.length !== 0;
+    return !child.closed || child.viewports.some(view => view.defaultComponent != null
+      || view.fieldStates.some(field => field.field === 'default' && (field.stateKind === ViewportFieldStateKind.Open
+        || field.stateKind === ViewportFieldStateKind.Referential)))
+      || child.children.some(config => config.paths.includes(''));
   }
 
   child(match: Match): Placement | null {

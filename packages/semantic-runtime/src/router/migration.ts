@@ -47,7 +47,7 @@ function* imperativeInputs(index: MigrationContexts): Iterable<MigrationInput> {
   }
 }
 
-interface Review {
+export interface MigrationReview {
   readonly input: MigrationInput;
   readonly row: SemanticRouterMigrationRow;
   readonly before?: Effect;
@@ -131,7 +131,7 @@ function reasonFor(input: MigrationInput, before: Effect, after: Effect, changed
   return 'The generated path, query or written address changes.';
 }
 
-function assess(resolver: NavigationResolver, input: MigrationInput): Review {
+function assess(resolver: NavigationResolver, input: MigrationInput): MigrationReview {
   const base = common(input, resolver.index);
   const provider = input.options == null ? null : routerProviderProblem(resolver.index.app, input.options);
   if (input.excluded != null || provider != null) {
@@ -175,7 +175,7 @@ interface Proposal {
   readonly apply: (input: MigrationInput) => MigrationInput;
 }
 
-function proposal(review: Review): Proposal | null {
+function proposal(review: MigrationReview): Proposal | null {
   const { input, before } = review;
   if (review.row.status !== 'changed' || before?.attempt.kind !== 'match' || input.value.kind !== 'string'
     || input.native != null || input.bound || input.companionParams || input.compound || generator(input)) return null;
@@ -198,7 +198,7 @@ function proposal(review: Review): Proposal | null {
 }
 
 /** Never recommend a replacement for one mount based only on what it preserves there. */
-function alternatives(resolver: NavigationResolver, group: readonly Review[]): readonly SemanticRouterMigrationRow[] {
+function alternatives(resolver: NavigationResolver, group: readonly MigrationReview[]): readonly SemanticRouterMigrationRow[] {
   const candidates = group.map(proposal).filter((value): value is Proposal => value != null);
   const accepted: SemanticRouterMigrationAlternative[] = [];
   let conflict: string | null = null;
@@ -264,19 +264,30 @@ export function collectRouterMigrationRows(
   signal: AbortSignal | undefined,
   target: SemanticRouterMigrationTarget,
 ): readonly SemanticRouterMigrationRow[] {
+  const { groups, resolver } = collectMigrationGroups(store, app, signal, target);
+  return [...groups.values()].flatMap(group => alternatives(resolver, group));
+}
+
+/** The edit planner consumes the same unfiltered, unabridged semantic inputs
+ * as the review. It never interprets the text of an inventory alternative. */
+export function collectMigrationGroups(
+  store: KernelStore, app: AureliaAppWorldProjectEmission, signal: AbortSignal | undefined,
+  target: SemanticRouterMigrationTarget, selected?: SemanticRouterMigrationRow['source'],
+) {
   const index = new MigrationContexts(store, app, target, signal);
   const resolver = new NavigationResolver(index);
-  const groups = new Map<string, Review[]>();
+  const groups = new Map<string, MigrationReview[]>();
   // The imperative pass indexes guard declarations for both kinds of site.
   for (const inputs of [imperativeInputs(index), templateMigrationInputs(index)]) {
     for (const input of inputs) {
       signal?.throwIfAborted();
       const { source } = input;
+      if (selected != null && (source.filePath !== selected.filePath || source.end <= selected.start || source.start >= selected.end)) continue;
       const key = JSON.stringify([source.filePath, source.start, source.end, input.kind, input.operation]);
       const group = groups.get(key) ?? [];
       group.push(assess(resolver, input));
       groups.set(key, group);
     }
   }
-  return [...groups.values()].flatMap(group => alternatives(resolver, group));
+  return { groups, resolver };
 }

@@ -309,10 +309,10 @@ export class RouterMigrationInventory {
 }
 
 /** Session-owned evidence, never a live checker or app. A cache miss is always a valid recomputation. */
-export class RouterMigrationCache {
-  private readonly entries = new Map<string, { inventory: RouterMigrationInventory; proof: SemanticRuntimeAnalysisReceipt }>();
+export class RouterMigrationCache<T extends { readonly projectKey: string; readonly bytes: number } = RouterMigrationInventory> {
+  private readonly entries = new Map<string, { inventory: T; proof: SemanticRuntimeAnalysisReceipt }>();
 
-  read(key: string, receipt: SemanticRuntimeAnalysisReceiptBuilder): RouterMigrationInventory | null {
+  read(key: string, receipt: SemanticRuntimeAnalysisReceiptBuilder): T | null {
     const cached = this.entries.get(key);
     if (cached == null) return null;
     if (receipt.tryObserveReceipt(cached.proof)) return cached.inventory;
@@ -320,7 +320,7 @@ export class RouterMigrationCache {
     return null;
   }
 
-  publish(key: string, inventory: RouterMigrationInventory, receipt: SemanticRuntimeAnalysisReceipt): void {
+  publish(key: string, inventory: T, receipt: SemanticRuntimeAnalysisReceipt): void {
     this.drop(key);
     // At most two projects, 4 MiB of serialized entries each. Larger reviews remain fully pageable.
     if (inventory.bytes > 4 * 1024 * 1024) return;

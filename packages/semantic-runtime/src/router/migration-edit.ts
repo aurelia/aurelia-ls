@@ -1,0 +1,314 @@
+import type {
+  SemanticRouterMigrationEdit as Edit, SemanticRouterMigrationEditOutcome as Outcome,
+  SemanticRouterMigrationEditPlacement as PlacementReview, SemanticRouterMigrationEntry as Entry,
+  SemanticRouterMigrationSource as Source,
+} from '../api/router-migration.js';
+import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
+import { LATEST_ROUTER_MIGRATION_TARGET } from '../framework/versions.js';
+import type { KernelStore } from '../kernel/store.js';
+import { readTypeSystemProjectSourceDiagnostics } from '../type-system/diagnostics.js';
+import { collectMigrationGroups, type MigrationReview } from './migration.js';
+import type { Placement } from './migration-context.js';
+import { evaluate, generator, readAddress } from './migration-effect.js';
+import type { MigrationInput } from './migration-input.js';
+import type { Match, NavigationResolver } from './migration-resolution.js';
+
+interface EffectProof {
+  readonly outcome: Outcome;
+  readonly target: string | null;
+  readonly copy: string | null;
+  readonly reload: string | null;
+}
+
+interface PlacementProof {
+  readonly key: string;
+  readonly rowId: string;
+  readonly before: EffectProof;
+  readonly after: EffectProof;
+  readonly legacy: EffectProof;
+}
+
+export interface MigrationEditProof {
+  readonly edit: Edit;
+  readonly placements: readonly PlacementProof[];
+  readonly errors: readonly string[];
+}
+
+export interface MigrationEditDecision {
+  readonly reason: string;
+  readonly preserves: readonly string[];
+  readonly tradeoffs: readonly string[];
+  readonly manualChecks: readonly string[];
+  readonly placements: readonly PlacementReview[];
+}
+
+/** Accept literal spellings only after semantic selection. In particular don't
+ * edit a constant, spread, alias, computed property, escape or shared wrapper. */
+function replacement(review: MigrationReview): string | null {
+  const { input, before } = review;
+  const match = before?.attempt;
+  if (match?.kind !== 'match') return null;
+  const { text, value } = input;
+  if (value.kind !== 'string' && value.kind !== 'object') return null;
+  const token = value.value;
+  const id = match.destination.match === 'id';
+  // Paths in identity slots, old viewport suffixes and RC parameter notation
+  // can be spelled as the actual resolved path instead. A slash in a literal
+  // route id is not evidence that the route was reached by path.
+  const path = match.path;
+  const plain = /^[\w-]+(?:\/[\w-]+)*$/u;
+  const syntax = /^(?:\.{1,2}\/)*[\w-]+(?:\/[\w-]+)*(?:\([\w-]+=[\w-]+(?:,[\w-]+=[\w-]+)*\))?(?:@[\w-]+)?$/u;
+  if (!syntax.test(token) || !plain.test(path)) return null;
+  const byId = id && !token.includes('@') && !token.includes('(');
+  if (input.kind === 'template') {
+    // Replace the exact carrier. Preserve spacing, quote style and any source
+    // around it. The next compiler pass must rediscover the edited attribute.
+    const attribute = /^(load|href)(\.bind)?(\s*=\s*)(["'])([^\r\n]*)\4$/u.exec(text);
+    if (!attribute || attribute[1] !== input.operation) return null;
+    const [, name, command, equals, quote, literal] = attribute;
+    const inner = quote === '"' ? "'" : '"';
+    if (value.kind === 'string') {
+      if (command) {
+        if (literal !== inner + token + inner) return null;
+      } else if (input.slot === 'route' ? !/^route\s*:\s*/u.test(literal!)
+        || literal!.replace(/^route\s*:\s*/u, '') !== token : literal !== token) return null;
+    } else {
+      if (!command || value.slot !== 'component' || !singleComponent(literal!, token)) return null;
+    }
+    const identity = byId && (name === 'href' || command)
+      ? '{ component: ' + inner + token + inner + ' }' : 'route: ' + token;
+    const next = byId ? identity : command ? inner + path + inner : path;
+    return name + (command || (name === 'href' && byId) ? '.bind' : '') + equals! + quote! + next + quote!;
+  }
+  if (value.kind === 'object') {
+    if (value.slot !== 'component' || !singleComponent(text, token) || byId) return null;
+    const quote = text.includes('"') ? '"' : "'";
+    return quote + path + quote;
+  }
+  const quote = text[0];
+  if ((quote !== '"' && quote !== "'" && quote !== '`') || text !== quote + token + quote) return null;
+  if (!byId) return quote + path + quote;
+  const object = '{ component: ' + text + ' }';
+  return input.kind === 'guard' ? '(' + object + ')' : object;
+}
+
+function singleComponent(text: string, value: string): boolean {
+  const parsed = /^\{\s*component\s*:\s*(["'])([^"']+)\1\s*,?\s*\}$/u.exec(text);
+  return parsed?.[2] === value;
+}
+
+function limitation({ row, input, before }: MigrationReview): string | null {
+  if (row.status === 'not-ours' || row.status === 'gap') return row.reason;
+  if (input.contract) return 'The receiver is a caller-supplied service, not a proved registration.';
+  if (generator(input)) return 'Path generation does not establish a click. Check how the caller handles the value, timing and errors.';
+  if (input.compound || input.companionParams || input.customAttribute) {
+    return 'Keep context, parameters, active state and custom output options together. A simple replacement could discard them.';
+  }
+  if (input.editProblem) return input.editProblem;
+  if (row.status === 'unknown') return row.reason;
+  if (input.native != null) return 'The browser or host controls this interaction; a router change is not proved.';
+  if (input.kind === 'imperative' && input.operation !== 'load') return 'This method is not a navigation dispatch.';
+  if (row.activeProfile !== '2.0.0-rc.2' || row.installedVersion !== '2.0.0-rc.2') {
+    return 'A change requires installed and active RC.2 rules at the effective router registration.';
+  }
+  if (before?.attempt.kind !== 'match' || !row.before?.address) return 'There is no successful original destination to preserve.';
+  if (before.attempt.destination.match === 'fallback') return 'A fallback is not a proved author-selected route.';
+  if (!row.registration || !input.placement || !input.ownerSource) return 'The source owner or registration is not anchored in this project.';
+  if (input.value.kind === 'array') return 'Arrays have distinct dispatch and viewport ordering. Review the complete instruction.';
+  if ((input.value.kind === 'object' || input.value.kind === 'component')
+    && (input.value.hasParams || input.value.hasChildren || input.value.viewport || input.value.children?.length
+      || Object.keys(input.value.params ?? {}).length)) {
+    return 'Preserve the complete instruction tree, parameter values and viewport request; a scalar replacement is not proved.';
+  }
+  return null;
+}
+
+// Handles are private to each analysis. Join mounts across the one edit by
+// their source coordinates in the original document, not a friendly label.
+function original(source: Source | null | undefined, edit?: Edit): Source | null {
+  if (!source) return null;
+  if (!edit || source.filePath !== edit.source.filePath) return source;
+  const end = edit.source.start + edit.newText.length;
+  const offset = (n: number) => n >= end ? n - edit.newText.length + edit.oldText.length : n;
+  return { filePath: source.filePath, start: offset(source.start), end: offset(source.end) };
+}
+
+function ancestry(resolver: NavigationResolver, scope: Placement, edit?: Edit): readonly unknown[] {
+  const mounts = [];
+  for (let cursor: Placement | null = scope; cursor; cursor = cursor.parent) {
+    mounts.push([original(resolver.index.source(cursor.owner.sourceAddressHandle), edit), cursor.owner.paths, cursor.owner.id]);
+  }
+  return mounts;
+}
+
+function targetKey(resolver: NavigationResolver, match: Match | null, edit?: Edit): string | null {
+  if (!match) return null;
+  const anchor = original(resolver.index.source(match.config.sourceAddressHandle), edit);
+  if (!anchor || match.config.component?.resolvedIdentityHandle == null) return null;
+  const { component, viewport, parameters } = match.destination;
+  return JSON.stringify([ancestry(resolver, match.selected, edit), anchor, match.config.paths, component, viewport,
+    Object.entries(parameters).sort(([a], [b]) => a.localeCompare(b))]);
+}
+
+function effectProof(
+  resolver: NavigationResolver, input: MigrationInput, entry: Entry, preview: boolean, legacy: boolean, edit?: Edit,
+): EffectProof {
+  const { attempt, outcome } = evaluate(resolver, input, preview, legacy);
+  const read = (address: string | null) => readAddress(resolver, input.placement!, address, preview, legacy);
+  const old = entry.before!;
+  const previousHref = read(old.href)?.destination ?? null;
+  const previousAddress = read(old.address)?.destination ?? null;
+  const describe = (destination: Outcome['destination']) => destination == null ? 'unresolved'
+    : destination.component + Object.entries(destination.parameters).map(([key, value]) => ` ${key}=${value}`).join('');
+  const oldSummary = [
+    old.href == null ? '' : `Old link ${old.href} → ${describe(previousHref)}.`,
+    old.address === old.href ? '' : `Old address ${old.address ?? ''} → ${describe(previousAddress)}.`,
+  ].filter(Boolean).join(' ');
+  return {
+    outcome: { ...outcome, previousHref, previousAddress, summary: outcome.summary + ' ' + oldSummary },
+    target: targetKey(resolver, attempt.kind === 'match' ? attempt : null, edit),
+    copy: targetKey(resolver, read(outcome.href), edit),
+    reload: targetKey(resolver, read(outcome.address), edit),
+  };
+}
+
+function sameSource(a: Source | null | undefined, b: Source | null | undefined): boolean {
+  return a == null ? b == null : a.filePath === b?.filePath && a.start === b.start && a.end === b.end;
+}
+
+function sourceErrors(app: AureliaAppWorldProjectEmission, source: Source, edit?: Edit): string[] {
+  if (/\.html?$/iu.test(source.filePath)) return [];
+  const typeSystem = app.typeSystem.forSourceFile(source.filePath);
+  return readTypeSystemProjectSourceDiagnostics(typeSystem, source.filePath).flatMap(diagnostic => {
+    if (diagnostic.category !== 'error') return [];
+    const site = diagnostic.source;
+    const location = site ? original({ filePath: site.fileName, start: site.start, end: site.end }, edit) : null;
+    return [JSON.stringify([diagnostic.code, diagnostic.message, location])];
+  }).sort();
+}
+
+/** Project detached, source-addressed facts while the private checker and
+ * placement products are live. Only the exact proposed text can be replayed. */
+export function inspectMigrationSite(
+  store: KernelStore, app: AureliaAppWorldProjectEmission, entries: readonly Entry[], signal?: AbortSignal, edit?: Edit,
+): MigrationEditProof | string {
+  const first = entries[0]!;
+  const source = edit ? { ...edit.source, end: edit.source.start + edit.newText.length } : first.source;
+  const { groups, resolver } = collectMigrationGroups(store, app, signal, LATEST_ROUTER_MIGRATION_TARGET, source);
+  const [group] = groups.values();
+  if (groups.size !== 1 || !group || group.length !== entries.length) {
+    return 'The compiler did not select the same single operation and all of its placements.';
+  }
+  const placements: PlacementProof[] = [];
+  const seen = new Set<string>();
+  const proposals = new Set<string>();
+  for (const review of group) {
+    signal?.throwIfAborted();
+    const { input, row } = review;
+    const blocked = limitation(review);
+    if (blocked != null) return blocked;
+    if (row.operation !== first.operation || row.kind !== first.kind || !sameSource(source, row.source)
+      || row.text !== (edit?.newText ?? first.text)) {
+      return 'The authored operation is not an exact, isolated source span.';
+    }
+    const matches = entries.filter(entry => entry.owner === row.owner && entry.placement === row.placement
+      && sameSource(entry.placementSource, original(row.placementSource, edit))
+      && sameSource(entry.registration, original(row.registration, edit))
+      && sameSource(entry.ownerSource, original(row.ownerSource, edit)));
+    if (matches.length !== 1 || seen.has(matches[0]!.id)) {
+      return 'The source maps to an ambiguous owner, registration or mount. Review every placement manually.';
+    }
+    const entry = matches[0]!;
+    seen.add(entry.id);
+    const before = effectProof(resolver, input, entry, false, false, edit);
+    const after = effectProof(resolver, input, entry, true, false, edit);
+    const legacy = effectProof(resolver, input, entry, true, true, edit);
+    if (!edit && entry.status === 'changed'
+      && (before.target !== after.target || before.outcome.address !== after.outcome.address)) {
+      const proposed = replacement(review);
+      if (proposed == null) return 'No literal replacement is proved. Check prefixes, bindings, escaping and structured options at this source.';
+      if (proposed !== row.text) proposals.add(proposed);
+    }
+    placements.push({
+      key: JSON.stringify([input.context, ancestry(resolver, input.placement!, edit)]),
+      rowId: entry.id, before, after, legacy,
+    });
+  }
+  if (!edit && proposals.size !== 1) return proposals.size > 1
+    ? 'This shared source would require different changes in different placements.'
+    : 'No direct destination or written address can be repaired here. Check copied links, old addresses and reloads separately.';
+  return {
+    edit: edit ?? { source, oldText: first.text, newText: [...proposals][0]! },
+    placements, errors: sourceErrors(app, source, edit),
+  };
+}
+
+function checkIssued(effect: EffectProof, label: string): string | null {
+  if (effect.target == null || effect.outcome.address == null) return `The replacement has no proved destination in ${label}.`;
+  if (effect.outcome.href != null && effect.copy !== effect.target) {
+    return `Opening the new link in ${label} could reach a different route or parameters. Check for a shadowing id.`;
+  }
+  if (effect.reload !== effect.target) {
+    return `Reloading the written address in ${label} could reach a different route or parameters. Check for a shadowing id.`;
+  }
+  return null;
+}
+
+/** All placements must preserve the original selected mount, parameters and
+ * viewport. The only permitted address loss is an obsolete viewport suffix. */
+export function verifyMigrationChange(
+  entries: readonly Entry[], current: MigrationEditProof, edited: MigrationEditProof,
+): MigrationEditDecision | string {
+  if (JSON.stringify(current.errors) !== JSON.stringify(edited.errors)) {
+    return 'The replacement changes TypeScript errors in this file. Check the call or guard return type before editing.';
+  }
+  const placements: PlacementReview[] = [];
+  const tradeoffs = new Set<string>();
+  for (const entry of entries) {
+    const active = current.placements.find(row => row.rowId === entry.id);
+    const trial = edited.placements.find(row => row.rowId === entry.id);
+    const label = entry.placement ?? entry.owner ?? 'this placement';
+    if (!active || !trial || active.key !== trial.key) return `The proposed change alters the context or mount of ${label}.`;
+    const expected = active.before;
+    if (!expected.target) return 'A resolved route declaration is required to compare destinations across the edit.';
+    const view = expected.outcome.destination?.viewport;
+    for (const result of [trial.before, trial.after, trial.legacy]) {
+      if (result.target !== expected.target) {
+        const name = result.outcome.destination?.component;
+        return name != null
+          ? `In ${label} the replacement selects ${name} instead of the original ${expected.outcome.destination?.component ?? 'route'} with its parameters and viewport.`
+          : `In ${label} the replacement cannot resolve the same destination.`;
+      }
+      const problem = checkIssued(result, label);
+      if (problem) return problem;
+      if (result.outcome.address !== expected.outcome.address) {
+        if (!view || view === 'default' || result === trial.before
+          || expected.outcome.address !== (result.outcome.address ?? '') + '@' + view) {
+          return `The replacement changes the written address unexpectedly in ${label}.`;
+        }
+        tradeoffs.add('The corrected proposal drops the named viewport suffix from the written address.');
+      }
+      if (expected.outcome.href !== result.outcome.href) {
+        tradeoffs.add('The rendered href changes. Compare copying the link before and after the edit, not just clicking it.');
+      }
+    }
+    if (trial.after.outcome.previousAddress != null || trial.after.outcome.previousHref != null) {
+      tradeoffs.add('This edit does not migrate saved addresses. LegacyUrlSyntax affects URL entry, not authored clicks.');
+    }
+    placements.push({
+      rowId: entry.id, owner: entry.owner, placement: entry.placement ?? null, placementSource: entry.placementSource ?? null,
+      before: active.before.outcome, after: active.after.outcome, legacy: active.legacy.outcome,
+      editedBefore: trial.before.outcome, editedAfter: trial.after.outcome, editedLegacy: trial.legacy.outcome,
+    });
+  }
+  return {
+    reason: 'Keep the original navigation on RC.2 and the corrected #2595 proposal in every assessed placement.',
+    preserves: ['The planned route, parameters and viewport at every placement.', 'New links and reloads resolve to the planned route under the checked rules.'],
+    tradeoffs: [...tradeoffs],
+    manualChecks: [
+      'Test activation, Back, old links and bookmarks on both builds with the deployed base and URL configuration.',
+      'This is a static comparison, not a target build or a promise about guards, server redirects or user history.',
+    ],
+    placements,
+  };
+}
