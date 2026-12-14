@@ -41,6 +41,7 @@ import type {
   BuildProfileParams,
   FrameworkReportParams,
   RouterMigrationParams,
+  RouterMigrationSitesParams,
   RouterMigrationEditParams,
   DocumentUriParams,
   FrameworkCapabilityExplanationParams,
@@ -70,7 +71,8 @@ import type {
 import { createLanguageServerSupportSnapshot } from "../support-snapshot.js";
 import { handleBuildProfile } from "./build-profile.js";
 import { handleFrameworkReport } from "./framework-report.js";
-import { handleRouterMigration } from "./router-migration.js";
+import { handleRouterMigration, handleRouterMigrationSites } from "./router-migration.js";
+import { handleRouterProjects } from "./router-projects.js";
 import { handleRouterMigrationEdit } from "./router-migration-edit.js";
 import { renameTargetProblem } from "./rename-targets.js";
 import {
@@ -1217,6 +1219,16 @@ export function registerCustomHandlers(ctx: ServerContext): void {
   ctx.connection.onRequest(AureliaProtocolRequest.RouterMigration, (params: RouterMigrationParams, token: CancellationToken) =>
     request(ctx, "routerMigration", token, params?.uri,
       (guard) => handleRouterMigration(ctx, params, guard)));
+  ctx.connection.onRequest(AureliaProtocolRequest.RouterMigrationSites, (params: RouterMigrationSitesParams, token: CancellationToken) =>
+    request(ctx, "routerMigrationSites", token, params?.uri,
+      (guard) => handleRouterMigrationSites(ctx, params, guard)));
+  ctx.connection.onRequest(AureliaProtocolRequest.RouterProjects, (params: unknown, token: CancellationToken) =>
+    request(ctx, "routerProjects", token, undefined, guard => {
+      if (params != null && (typeof params !== "object" || Array.isArray(params) || Object.keys(params).length)) {
+        throw new ResponseError(ErrorCodes.InvalidParams, "Router project discovery does not accept a project or source path.");
+      }
+      return handleRouterProjects(ctx, guard);
+    }));
   ctx.connection.onRequest(AureliaProtocolRequest.RouterMigrationEdit, (params: RouterMigrationEditParams, token: CancellationToken) =>
     request(ctx, "routerMigrationEdit", token, params?.uri,
       (guard) => handleRouterMigrationEdit(ctx, params, guard)));

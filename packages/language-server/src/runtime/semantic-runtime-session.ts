@@ -28,6 +28,9 @@ import {
   type SemanticFrameworkReport,
   type SemanticRouterMigrationRequest,
   type SemanticRouterMigrationResult,
+  type SemanticRouterMigrationSitesRequest,
+  type SemanticRouterMigrationSitesResult,
+  type SemanticSourceFilesResult,
   type SemanticRouterMigrationEditRequest,
   type SemanticRouterMigrationEditResult,
   type ManagedSemanticWorkspaceOperationContext,
@@ -107,10 +110,12 @@ export interface SemanticRuntimeLspOperation {
 
   deferEffect(effect: SemanticRuntimeLspDeferredEffect): void;
   workspaceSummary(includeProjects?: boolean): Promise<SemanticRuntimeAnswer<SemanticRuntimeSummary>>;
+  sourceFiles(projectKey: string): Promise<SemanticRuntimeAnswer<SemanticSourceFilesResult>>;
   authoredSourceOwnership(uri: DocumentUri): Promise<SemanticRuntimeAnswer<SemanticAuthoredSourceOwnershipResult>>;
   buildProfile(projectKey: string, command: "build" | "serve"): SemanticRuntimeAnswer<SemanticBuildProfile>;
   frameworkReport(projectKey: string, compareTo: SemanticFrameworkProfile | null): SemanticRuntimeAnswer<SemanticFrameworkReport>;
   routerMigration(request: Omit<SemanticRouterMigrationRequest, "inquiryProfile" | "signal">): SemanticRuntimeAnswer<SemanticRouterMigrationResult>;
+  routerMigrationSites(request: Omit<SemanticRouterMigrationSitesRequest, "inquiryProfile" | "signal">): SemanticRuntimeAnswer<SemanticRouterMigrationSitesResult>;
   routerMigrationEdit(request: Omit<SemanticRouterMigrationEditRequest, "inquiryProfile" | "signal">): SemanticRuntimeAnswer<SemanticRouterMigrationEditResult>;
   nativeProjectConfigurations(sourceUris: readonly DocumentUri[]): Promise<SemanticRuntimeAnswer<SemanticNativeProjectConfigurationsResult>>;
   analysisLimitations(projectKey: string): Promise<SemanticRuntimeAnswer<SemanticAnalysisLimitationsResult>>;
@@ -1011,6 +1016,9 @@ export class SemanticRuntimeLspSession {
         token.effects.push(normalizeSemanticRuntimeLspDeferredEffect(effect));
       },
       workspaceSummary: (includeProjects) => this.workspaceSummary(token, includeProjects),
+      sourceFiles: projectKey => this.collectRows<SemanticSourceFilesResult>(
+        this.runtimeForOperation(token), SemanticAppQueryKind.SourceFiles, 200, { projectKey }, token,
+      ),
       authoredSourceOwnership: (uri) => this.authoredSourceOwnership(uri, token),
       buildProfile: (projectKey, command) => this.runtimeForOperation(token).buildProfile({
         projectKey, command, inquiryProfile: "lsp-cursor",
@@ -1019,6 +1027,9 @@ export class SemanticRuntimeLspSession {
         projectKey, compareTo, inquiryProfile: "lsp-cursor", signal: reviewSignal(),
       }),
       routerMigration: (request) => this.runtimeForOperation(token).routerMigration({
+        ...request, inquiryProfile: "lsp-cursor", signal: reviewSignal(),
+      }),
+      routerMigrationSites: request => this.runtimeForOperation(token).routerMigrationSites({
         ...request, inquiryProfile: "lsp-cursor", signal: reviewSignal(),
       }),
       routerMigrationEdit: (request) => this.runtimeForOperation(token).routerMigrationEdit({

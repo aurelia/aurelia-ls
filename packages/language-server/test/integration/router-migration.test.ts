@@ -6,6 +6,7 @@ import { declarations, links } from "../../../semantic-runtime/test/support/rout
 import {
   AureliaProtocolRequest, aureliaWorkspaceEditContentRevision,
   type RouterMigrationParams, type RouterMigrationResponse, type RouterMigrationEditParams, type RouterMigrationEditResponse,
+  type RouterProjectsResponse, type RouterMigrationSitesResponse,
 } from "../../src/protocol.js";
 import {
   changeDocument, createFixture, decodeHover, fileUri, initialize, normalizedUriPath,
@@ -82,6 +83,88 @@ export declare function customElement(value: unknown): ClassDecorator;`,
   }
   return Object.entries(files).map(([file, value]) => [`${name}/${file}`, value]);
 }
+
+test("discovers trusted sibling anchors and binds a multi-page site index to the same placement and edit proofs", async () => {
+  const files = Object.fromEntries([...fixture("one", script), ...fixture("two", alternate)]);
+  delete files["two/aurelia.project.json"];
+  const links = Array.from({ length: 60 }, (_, i) => `<a load="reports">#${i + 1}</a>`).join("\r\n") + "\n" + html;
+  files["one/src/app.html"] = "\uFEFF" + links;
+  const root = createFixture(files);
+  const { connection, child, dispose, getStderr } = startServer(root);
+  const origin = fileUri(root, "one/aurelia.project.json");
+  const params = { uri: origin, documentVersion: 1, target: newer };
+  const projects = () => connection.sendRequest<RouterProjectsResponse>(AureliaProtocolRequest.RouterProjects, {});
+  const sites = (options = {}) => connection.sendRequest<RouterMigrationSitesResponse>(
+    AureliaProtocolRequest.RouterMigrationSites, { ...params, ...options });
+  const flat = (options = {}) => connection.sendRequest<RouterMigrationResponse>(
+    AureliaProtocolRequest.RouterMigration, { ...params, ...options });
+  try {
+    await initialize(connection, child, getStderr, root, { projectRootHintUris: ["one", "two"].map(name => fileUri(root, name)) });
+    openDocument(connection, origin, "jsonc", config);
+    const catalog = await projects();
+    expect(catalog.projects.map(row => row.projectKey).sort()).toEqual(["one", "two"]);
+    expect(catalog.projects.find(row => row.projectKey === "one")?.anchor).toMatchObject({ uri: origin, documentVersion: 1 });
+    const other = catalog.projects.find(row => row.projectKey === "two")!;
+    expect(other.anchor, JSON.stringify(other)).not.toBeNull();
+    const sibling = other.anchor!.uri;
+    expect(normalizedUriPath(sibling)).toMatch(/two[\\/]src[\\/]/u);
+    await expect(connection.sendRequest(AureliaProtocolRequest.RouterProjects, { uri: sibling }))
+      .rejects.toMatchObject({ code: ErrorCodes.InvalidParams });
+    for (const invalid of [{ projectKey: "two" }, { rowId: "foreign" }, { source: { filePath: "foreign" } }, { target: "ga" }]) {
+      await expect(sites(invalid)).rejects.toMatchObject({ code: ErrorCodes.InvalidParams });
+    }
+
+    const first = await sites();
+    if (first.status !== "review") throw new Error(first.status);
+    expect(first.rows.length).toBeLessThanOrEqual(50);
+    expect(first.rows.length).toBeGreaterThan(0);
+    expect(first.page.totalRows).toBe(first.totals.sites);
+    expect(first.totals.sites).toBeGreaterThan(60);
+    const { reviewKey } = first;
+    const rows = [...first.rows];
+    let cursor = first.page.nextCursor;
+    expect(cursor).toBeTruthy();
+    expect(await flat({ reviewKey, page: { cursor } })).toEqual({ status: "stale" });
+    while (cursor) {
+      const next = await sites({ reviewKey, page: { cursor } });
+      if (next.status !== "review") throw new Error(next.status);
+      expect(next.reviewKey).toBe(reviewKey);
+      expect(next.rows.length).toBeGreaterThan(0);
+      rows.push(...next.rows);
+      expect(rows.length).toBeLessThanOrEqual(first.totals.sites);
+      cursor = next.page.nextCursor;
+    }
+    expect(new Set(rows.map(row => row.siteId)).size).toBe(first.totals.sites);
+    const duplicates = rows.filter(row => row.kind === "template" && row.text === 'load="reports"');
+    expect(duplicates).toHaveLength(62);
+    expect(new Set(duplicates.map(row => row.source?.range?.start.line)).size).toBe(62);
+    expect(JSON.stringify(rows)).not.toContain("filePath");
+    const { siteId, rowId } = duplicates[55]!;
+    const detail = await flat({ reviewKey, siteId });
+    expect(detail).toMatchObject({ status: "review", reviewKey, rows: [{ id: rowId, siteId }] });
+    const proposal = await connection.sendRequest<RouterMigrationEditResponse>(AureliaProtocolRequest.RouterMigrationEdit,
+      { ...params, siteId, reviewKey, revision: first.revision });
+    expect(proposal).toMatchObject({ status: "proposed", source: duplicates[55]!.source });
+    expect(await sites({ reviewKey, target })).toEqual({ status: "stale" });
+    const historical = await sites({ target });
+    expect(historical).toMatchObject({ status: "review", target, targetRevision: expect.stringMatching(/^1f1641b78b/u) });
+
+    const body = readFileSync(new URL(sibling), "utf8").replace(/^\uFEFF/u, "");
+    openDocument(connection, sibling, sibling.endsWith(".html") ? "html" : "typescript", body);
+    expect((await projects()).projects.find(row => row.projectKey === "two")?.key).not.toBe(other.key);
+    expect(await sites({ uri: sibling, reviewKey })).toEqual({ status: "stale" });
+    expect(await sites({ uri: sibling })).toMatchObject({ status: "review", projectKey: "two" });
+    writeFileSync(path.join(root, "one/src/app.ts"), alternate);
+    expect(await sites({ reviewKey, page: { cursor: first.page.nextCursor } })).toEqual({ status: "stale" });
+    expect(await flat({ reviewKey, siteId })).toEqual({ status: "stale" });
+    expect(existsSync(path.join(root, "executed.txt"))).toBe(false);
+  } finally {
+    dispose();
+    child.kill("SIGKILL");
+    await waitForExit(child);
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 180_000);
 
 test("proposes only a selected router site and rechecks untouched inputs before authorizing that exact edit", async () => {
   const root = createFixture(Object.fromEntries([...fixture("one", script), ...fixture("two", alternate)]));

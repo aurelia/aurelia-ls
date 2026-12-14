@@ -11,6 +11,7 @@ import type { ServerContext } from "../context.js";
 import type {
   RouterMigrationDestination, RouterMigrationEntry, RouterMigrationOutcome,
   RouterMigrationParams, RouterMigrationResponse, RouterMigrationReview,
+  RouterMigrationSitesParams, RouterMigrationSitesResponse,
 } from "../protocol.js";
 import type { SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-session.js";
 import { stableDigest } from "../utils/stable-digest.js";
@@ -50,6 +51,54 @@ function validateRequest(params: RouterMigrationParams): void {
       || !optionalText(page.cursor ?? undefined, 512)))) {
     throw new ResponseError(ErrorCodes.InvalidParams, "Invalid Aurelia router migration filter, review key or page.");
   }
+}
+
+/** The site index is a separate cursor domain. A site may span many placement
+ * pages; never infer its classification or ownership from the rows on a page. */
+export async function handleRouterMigrationSites(
+  ctx: ServerContext,
+  params: RouterMigrationSitesParams,
+  operation: SemanticRuntimeLspOperation,
+): Promise<RouterMigrationSitesResponse> {
+  validateRequest(params);
+  if ("rowId" in params || "projectKey" in params || "source" in params) {
+    throw new ResponseError(ErrorCodes.InvalidParams, "Choose an open origin and site filters, not a row, project or path.");
+  }
+  const scope = await selectReviewProject(ctx, params, operation);
+  if (scope.status !== "ready") return scope;
+  const { projectKey, projectRootUri } = scope.project;
+  const { target, kind, status, owner, siteId, currentFile } = params;
+  if (currentFile && scope.fromConfig) {
+    throw new ResponseError(ErrorCodes.InvalidParams, "Choose a template or script for a current-file review.");
+  }
+  const answer = operation.routerMigrationSites({
+    projectKey, target, kind, status, owner, siteId,
+    source: currentFile ? { filePath: scope.origin } : undefined,
+    page: { size: params.page?.size ?? 50, cursor: params.page?.cursor ?? null }, pagePolicy,
+  });
+  const { value: result, page } = answer;
+  if (page?.cursorProblem || result.selectionProblem) return { status: "stale" };
+  if (String(answer.result) !== "answered" || !page || !answer.analysisBasis || !result.inventoryBasisRevision
+    || result.projectKey !== projectKey || !ctx.documentUris.sameDocument(result.projectRoot, projectRootUri)
+    || result.target !== target || !result.targetRevision || !result.revision || result.rows.length !== page.returnedRows
+    || result.rows.length > pagePolicy.maxSize || page.totalRows !== result.selected.sites) {
+    return { status: "unavailable" };
+  }
+  const basis = routerReviewIdentity(scope.project, result, ctx.documentUris.key(params.uri), result.inventoryBasisRevision);
+  if (params.reviewKey != null && params.reviewKey !== basis.reviewKey) return { status: "stale" };
+  const observed = new Set(result.rows.filter(site => site.kind !== "template").map(site => site.source.filePath));
+  const locate = await scope.locations(result.rows.map(site => site.source.filePath), observed);
+  const rows = result.rows.map(site => ({
+    ...site, source: locate(site.source, site.kind === "template" ? undefined : site.source),
+  }));
+  const review = {
+    ...basis, page, rows, selected: result.selected, pageCounts: result.pageCounts,
+    manualChecks: result.manualChecks, summary: result.summary,
+  };
+  return {
+    ...review, status: "review", coverage: answer.coverage,
+    evidenceKey: stableDigest({ kind: "sites", review, filters: { kind, status, owner, siteId, currentFile } }),
+  };
 }
 
 /** Collect the unique file owners once for this page, including secondary destinations. */

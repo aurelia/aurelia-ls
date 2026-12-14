@@ -22,6 +22,7 @@ import type {
   SemanticFrameworkProfile,
   SemanticRouterMigrationRequest,
   SemanticRouterMigrationResult,
+  SemanticRouterMigrationSite,
   SemanticRouterMigrationEntry,
   SemanticRouterMigrationDestination,
   SemanticRouterMigrationOutcome,
@@ -57,6 +58,8 @@ export const AureliaProtocolRequest = {
   BuildProfile: "aurelia/buildProfile",
   FrameworkReport: "aurelia/frameworkReport",
   RouterMigration: "aurelia/routerMigration",
+  RouterMigrationSites: "aurelia/routerMigrationSites",
+  RouterProjects: "aurelia/routerProjects",
   RouterMigrationEdit: "aurelia/routerMigrationEdit",
   FrameworkCapabilityExplanation: "aurelia/frameworkCapabilityExplanation",
   BindingUncertaintyExplanation: "aurelia/bindingUncertaintyExplanation",
@@ -604,6 +607,31 @@ export type RouterMigrationReview = Omit<SemanticRouterMigrationResult, "rows" |
 export type RouterMigrationResponse =
   | { readonly status: "unowned" | "ambiguous" | "stale" | "unavailable" }
   | RouterMigrationReview;
+
+/** Server-selected way into an app. A caller never supplies a file to open in another project. */
+export interface RouterProject {
+  readonly projectKey: string;
+  readonly projectRootUri: string;
+  readonly key: string;
+  readonly anchor: ReviewLocation | null;
+  readonly reason: string | null;
+}
+
+export interface RouterProjectsResponse {
+  readonly projects: readonly RouterProject[];
+}
+
+export type RouterMigrationSitesParams = Omit<RouterMigrationParams, "rowId">;
+export type RouterMigrationSite = Omit<SemanticRouterMigrationSite, "source"> & {
+  readonly source: ReviewLocation | null;
+};
+/** Page boundaries count sites. The existing counts still describe their placements. */
+export type RouterMigrationSiteReview = Omit<RouterMigrationReview, "rows"> & {
+  readonly rows: readonly RouterMigrationSite[];
+};
+export type RouterMigrationSitesResponse =
+  | Exclude<RouterMigrationResponse, RouterMigrationReview>
+  | RouterMigrationSiteReview;
 
 /** Recompute one site, never accept a client-authored replacement or an inventory filter. */
 export interface RouterMigrationEditParams {
