@@ -98,6 +98,7 @@ test("resolves exact app anchors from native configuration or nested project-rel
   const changed = await catalog();
   expect(changed.projects[0]).toEqual(initial.projects[0]);
   expect(changed.projects[1]!.key).not.toBe(initial.projects[1]!.key);
+  expect(changed.projects[1]!.scopeKey).toBe(initial.projects[1]!.scopeKey);
   expect(changed.projects[1]!.anchor).toMatchObject({
     uri: html, documentVersion: 3, contentRevision: aureliaWorkspaceEditContentRevision("dirty"),
   });
@@ -178,4 +179,5 @@ test("a workspace junction supports a real authored script but retargeting inval
   const moved = await read();
   expect(moved.anchor).toEqual(original.anchor);
   expect(moved.key).not.toBe(original.key);
+  expect(moved.scopeKey).not.toBe(original.scopeKey);
 });

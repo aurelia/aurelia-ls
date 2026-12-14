@@ -612,6 +612,8 @@ export type RouterMigrationResponse =
 export interface RouterProject {
   readonly projectKey: string;
   readonly projectRootUri: string;
+  /** Physical workspace, project, role and URI. Stable across first open, not retargeting. */
+  readonly scopeKey: string;
   readonly key: string;
   readonly anchor: ReviewLocation | null;
   readonly reason: string | null;

@@ -110,8 +110,11 @@ export async function handleRouterProjects(
       : !selected ? "No uniquely owned script, template or usable aurelia.project.json was found in this app."
       : null;
     // Recomputed on selection; never use the request epoch or another project's edits as this anchor's identity.
-    const key = stableDigest({ workspaceKey, physicalWorkspace, projectKey, projectRootUri, selected, reason });
-    projects.push({ projectKey, projectRootUri, key, anchor: selected?.anchor ?? null, reason });
+    const scopeKey = stableDigest({
+      workspaceKey, physicalWorkspace, projectKey, projectRootUri, role: selected?.role, anchor: selected?.anchor.uri,
+    });
+    const key = stableDigest({ scopeKey, selected, reason });
+    projects.push({ projectKey, projectRootUri, scopeKey, key, anchor: selected?.anchor ?? null, reason });
   }
   return { projects };
 }
