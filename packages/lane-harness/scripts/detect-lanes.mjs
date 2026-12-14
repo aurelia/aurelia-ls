@@ -59,9 +59,11 @@ export async function discoverLaneDetectionPlan(options = {}) {
   await requireDirectory(repoRoot, "repository root");
   const repoRealRoot = await realpath(repoRoot);
   await requireRegularFile(runnerPath, "lane runner");
-  const probeEntries = (await readdir(probeRoot, { withFileTypes: true }))
-    .filter((entry) => entry.name.endsWith(PROBE_SUFFIX))
-    .sort((left, right) => compareText(left.name, right.name));
+  // On Windows a regular reparse file can look like a symbolic link in a
+  // directory listing. Check each path with lstat before reading it.
+  const probeEntries = (await readdir(probeRoot))
+    .filter((name) => name.endsWith(PROBE_SUFFIX))
+    .sort(compareText);
   if (probeEntries.length === 0) {
     throw new LaneDetectionError(`No ${PROBE_SUFFIX} files were found below ${probeRoot}.`);
   }
@@ -70,18 +72,16 @@ export async function discoverLaneDetectionPlan(options = {}) {
   const pairOwners = new Map();
   const authenticatedProbeFiles = new Set();
   let probeCount = 0;
-  for (const entry of probeEntries) {
-    const probeFile = join(probeRoot, entry.name);
-    if (!entry.isFile() || entry.isSymbolicLink()) {
-      throw new LaneDetectionError(`Probe sidecar must be a regular non-symbolic file: ${probeFile}`);
-    }
+  for (const sidecarName of probeEntries) {
+    const probeFile = join(probeRoot, sidecarName);
+    await requireRegularFile(probeFile, "Probe sidecar");
     const document = await readJsonObject(probeFile, "probe sidecar");
-    const fixture = requireNonemptyString(document.fixture, `${entry.name}.fixture`);
+    const fixture = requireNonemptyString(document.fixture, `${sidecarName}.fixture`);
     const fixtureRoot = resolve(repoRoot, fixture);
     if (!pathIsInsideOrEqual(repoRoot, fixtureRoot)) {
       throw new LaneDetectionError(`Fixture escapes the repository root in ${probeFile}: ${fixture}`);
     }
-    await requireNonSymbolicPath(repoRoot, fixtureRoot, `${entry.name} fixture`, "directory");
+    await requireNonSymbolicPath(repoRoot, fixtureRoot, `${sidecarName} fixture`, "directory");
     const fixtureRealRoot = await realpath(fixtureRoot);
     if (!pathIsInsideOrEqual(repoRealRoot, fixtureRealRoot)) {
       throw new LaneDetectionError(
@@ -91,22 +91,22 @@ export async function discoverLaneDetectionPlan(options = {}) {
 
     const fixtureName = fixtureRoot.split(/[\\/]/u).at(-1);
     if (!isRecord(document.lanes) || Object.keys(document.lanes).length === 0) {
-      throw new LaneDetectionError(`${entry.name}.lanes must be a nonempty object.`);
+      throw new LaneDetectionError(`${sidecarName}.lanes must be a nonempty object.`);
     }
 
     for (const lane of Object.keys(document.lanes).sort()) {
       if (!supportedLanes.has(lane)) {
         throw new LaneDetectionError(
-          `${entry.name} declares unsupported lane ${JSON.stringify(lane)}; supported lanes are ${supportedLaneNames.join(", ")}.`,
+          `${sidecarName} declares unsupported lane ${JSON.stringify(lane)}; supported lanes are ${supportedLaneNames.join(", ")}.`,
         );
       }
       const probes = document.lanes[lane];
       if (!Array.isArray(probes) || probes.length === 0) {
-        throw new LaneDetectionError(`${entry.name}.lanes.${lane} must be a nonempty array.`);
+        throw new LaneDetectionError(`${sidecarName}.lanes.${lane} must be a nonempty array.`);
       }
-      const declaredProbeFiles = validateProbes(probes, entry.name, lane);
+      const declaredProbeFiles = validateProbes(probes, sidecarName, lane);
       for (const declaredProbeFile of declaredProbeFiles) {
-        const sourceFile = resolveProbeSourceFile(fixtureRoot, declaredProbeFile, entry.name, lane);
+        const sourceFile = resolveProbeSourceFile(fixtureRoot, declaredProbeFile, sidecarName, lane);
         const sourceKey = `${normalizePathKey(fixtureRoot)}\u0000${normalizePathKey(sourceFile)}`;
         if (!authenticatedProbeFiles.has(sourceKey)) {
           await authenticateProbeSourceFile({
@@ -116,7 +116,7 @@ export async function discoverLaneDetectionPlan(options = {}) {
             fixtureRealRoot,
             sourceFile,
             declaredProbeFile,
-            sidecarName: entry.name,
+            sidecarName,
             lane,
           });
           authenticatedProbeFiles.add(sourceKey);
@@ -127,10 +127,10 @@ export async function discoverLaneDetectionPlan(options = {}) {
       const previousOwner = pairOwners.get(pairKey);
       if (previousOwner != null) {
         throw new LaneDetectionError(
-          `Lane pair ${pairKey} is owned by both ${previousOwner} and ${entry.name}.`,
+          `Lane pair ${pairKey} is owned by both ${previousOwner} and ${sidecarName}.`,
         );
       }
-      pairOwners.set(pairKey, entry.name);
+      pairOwners.set(pairKey, sidecarName);
       probeCount += probes.length;
       runs.push(Object.freeze({
         pairKey,
@@ -542,16 +542,15 @@ async function authenticateProbeSourceFile(input) {
 async function collectSnapshotFiles(snapshotRoot) {
   const files = [];
   const visit = async (directory) => {
-    const entries = (await readdir(directory, { withFileTypes: true }))
-      .sort((left, right) => compareText(left.name, right.name));
-    for (const entry of entries) {
-      const entryPath = join(directory, entry.name);
+    for (const name of (await readdir(directory)).sort(compareText)) {
+      const entryPath = join(directory, name);
+      const entry = await lstat(entryPath);
       if (entry.isSymbolicLink()) {
         throw new LaneDetectionError(`Lane snapshot inventory must not contain symbolic links: ${entryPath}`);
       }
       if (entry.isDirectory()) {
         await visit(entryPath);
-      } else if (entry.isFile() && entry.name.endsWith(SNAPSHOT_SUFFIX)) {
+      } else if (entry.isFile() && name.endsWith(SNAPSHOT_SUFFIX)) {
         files.push(entryPath);
       }
     }

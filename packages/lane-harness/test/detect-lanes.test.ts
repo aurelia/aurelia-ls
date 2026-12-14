@@ -158,6 +158,27 @@ describe("aggregate lane detection", () => {
     await expect(discoverLaneDetectionPlan(linked)).rejects.toThrow(/must not traverse a symbolic link/u);
   });
 
+  test("rejects links in probe and snapshot inventories before following them", async (context) => {
+    const fixture = await createFixture({ alpha: { hover: [probe("one")] } });
+    // Junctions work without file-symlink privileges on Windows.
+    const sidecar = join(fixture.probeRoot, "linked.probes.json");
+    const directory = join(fixture.snapshotRoot, "alpha");
+    const type = process.platform === "win32" ? "junction" : "dir";
+    try {
+      await symlink(directory, sidecar, type);
+      await symlink(directory, join(fixture.snapshotRoot, "linked"), type);
+    } catch (error) {
+      if (errorCode(error) === "EPERM" || errorCode(error) === "EACCES") {
+        context.skip();
+        return;
+      }
+      throw error;
+    }
+    await expect(discoverLaneDetectionPlan(fixture)).rejects.toThrow(/Probe sidecar must be a regular non-symbolic file/u);
+    await unlink(sidecar);
+    await expect(discoverLaneDetectionPlan(fixture)).rejects.toThrow(/snapshot inventory must not contain symbolic links/u);
+  });
+
   test("fails integrity on missing, orphaned, unsupported, and unreviewed probe evidence", async () => {
     const missing = await createFixture({ alpha: { hover: [probe("one")] } });
     await unlink(join(missing.snapshotRoot, "alpha", "hover.snap.md"));
