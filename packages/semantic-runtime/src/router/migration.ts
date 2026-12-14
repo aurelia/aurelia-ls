@@ -1,5 +1,5 @@
 import type {
-  SemanticRouterMigrationAlternative, SemanticRouterMigrationDestination as Destination,
+  SemanticRouterMigrationAlternative, SemanticRouterMigrationDestination as Destination, SemanticRouterMigrationDifference,
   SemanticRouterMigrationRow,
 } from '../api/router-migration.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
@@ -10,7 +10,7 @@ import type { TemplateResourceRuntimeAnalysisEmission } from '../template/templa
 import { collectGuardNavigation } from './imperative-guards.js';
 import { collectImperativeNavigation, imperativeRegistrationProblem, routerProviderProblem } from './imperative.js';
 import { MigrationContexts } from './migration-context.js';
-import { evaluate, generator, type Effect } from './migration-effect.js';
+import { evaluate, generator, readAddress, type Effect } from './migration-effect.js';
 import type { MigrationInput } from './migration-input.js';
 import { NavigationResolver } from './migration-resolution.js';
 import { templateMigrationInputs } from './migration-templates.js';
@@ -51,6 +51,8 @@ export interface MigrationReview {
   readonly input: MigrationInput;
   readonly row: SemanticRouterMigrationRow;
   readonly before?: Effect;
+  readonly after?: Effect;
+  readonly legacy?: Effect;
 }
 
 function common(input: MigrationInput, index: MigrationContexts) {
@@ -168,8 +170,65 @@ function assess(resolver: NavigationResolver, input: MigrationInput): MigrationR
   if (input.placement?.parent != null && input.placement.children.length === 0) {
     manualChecks.push('Check the displayed page in the intended build. No implicit sibling or host-relative page rule is assumed.');
   }
-  return { input, before, row: { ...base, status: open ? 'unknown' : changed ? 'changed' : 'unchanged',
+  return { input, before, after, legacy, row: { ...base, status: open ? 'unknown' : changed ? 'changed' : 'unchanged',
     before: before.outcome, after: after.outcome, legacy: legacy.outcome, reason, alternatives: [], manualChecks } };
+}
+
+/** Extra site-review evidence is detached before this private analysis is retired.
+ * Do not compare public spellings or declaration spans to decide route identity. */
+export interface RouterMigrationSiteEvidence {
+  readonly differences: readonly SemanticRouterMigrationDifference[];
+  readonly history: readonly string[];
+}
+
+function siteEvidence(resolver: NavigationResolver, review: MigrationReview): RouterMigrationSiteEvidence {
+  const { row, input, before, after, legacy } = review;
+  const differences: SemanticRouterMigrationDifference[] = [];
+  const history: string[] = [];
+  if (!before || !after || !legacy) return { differences, history };
+  const old = before.outcome;
+  const next = after.outcome;
+  if (row.status === 'changed') {
+    const generating = generator(input);
+    if (old.destination && next.destination && before.attempt.kind === 'match' && after.attempt.kind === 'match') {
+      if (before.attempt.config.identityHandle !== after.attempt.config.identityHandle) differences.push('destination');
+      if (JSON.stringify(Object.entries(old.destination.parameters).sort()) !==
+          JSON.stringify(Object.entries(next.destination.parameters).sort())) differences.push('parameters');
+      if (old.destination.viewport !== next.destination.viewport) differences.push('viewport');
+    }
+    if (old.disposition !== next.disposition || (old.disposition !== 'generated' && before.attempt.kind !== after.attempt.kind)) {
+      if (!input.native) differences.push('failure');
+    }
+    if (old.href !== next.href) differences.push('href');
+    if (old.address !== next.address && !generating) differences.push('address');
+    if (generating) differences.push('generation');
+    if (destinationKey(old.copied) !== destinationKey(next.copied) || destinationKey(old.reload) !== destinationKey(next.reload)
+      || before.reentry?.[0] !== after.reentry?.[0] || before.reentry?.[1] !== after.reentry?.[1]) differences.push('reentry');
+    if (!differences.length) differences.push('other');
+  }
+  if (!input.placement || old.disposition !== 'planned') return { differences, history };
+  // Each is a fresh lookup at the root. The prior rendered href can differ
+  // from the prior address after a successful navigation, even at one site.
+  const describe = (value: Destination | null | undefined) => {
+    if (!value) return 'unresolved';
+    const params = Object.entries(value.parameters).map(([name, v]) => ` ${name}=${v}`).join('');
+    return value.component + (value.id ? ` (${value.id})` : '') + params
+      + (value.viewport && value.viewport !== 'default' ? ' @' + value.viewport : '');
+  };
+  for (const address of new Set([old.href, old.address])) {
+    if (address == null) continue;
+    const previous = address === old.href ? old.copied : old.reload;
+    const proposed = address === (old.href ?? old.address) ? next.saved
+      : readAddress(resolver, input.placement, address, true, false)?.destination;
+    const compatible = address === (old.href ?? old.address) ? legacy.outcome.saved
+      : readAddress(resolver, input.placement, address, true, true)?.destination;
+    if (row.status === 'unchanged' && previous && proposed && compatible
+      && describe(previous) === describe(proposed) && describe(previous) === describe(compatible)
+      && describe(previous) === describe(old.destination)) continue;
+    const role = address === old.href ? address === old.address ? 'href and written URL' : 'href' : 'written URL';
+    history.push(`Reopen old ${role} ${address}: active → ${describe(previous)}; #2595 → ${describe(proposed)}; with LegacyUrlSyntax → ${describe(compatible)}.`);
+  }
+  return { differences, history };
 }
 
 interface Proposal {
@@ -265,9 +324,14 @@ export function collectRouterMigrationRows(
   app: AureliaAppWorldProjectEmission,
   signal: AbortSignal | undefined,
   target: SemanticRouterMigrationTarget,
+  evidence?: Map<SemanticRouterMigrationRow, RouterMigrationSiteEvidence>,
 ): readonly SemanticRouterMigrationRow[] {
   const { groups, resolver } = collectMigrationGroups(store, app, signal, target);
-  return [...groups.values()].flatMap(group => alternatives(resolver, group));
+  return [...groups.values()].flatMap(group => {
+    const rows = alternatives(resolver, group);
+    if (evidence) rows.forEach((row, i) => evidence.set(row, siteEvidence(resolver, group[i]!)));
+    return rows;
+  });
 }
 
 /** The edit planner consumes the same unfiltered, unabridged semantic inputs

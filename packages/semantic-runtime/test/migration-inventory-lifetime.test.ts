@@ -261,3 +261,51 @@ test('cancelled, failed and stale attempts cannot publish a scan, consume the li
     });
   } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
 }, 90_000);
+
+test('site review and flat placement pages share one managed proof without sharing cursors or mutable payloads', async () => {
+  const { options, collect, overlay, lateProbe, dispose } = controlled();
+  const session = new ManagedSemanticWorkspaceSession(options);
+  try {
+    const input = { ...request, inquiryProfile: 'lsp-cursor', page: { size: 1 } } as const;
+    const first = await session.runWithReceipt(({ runtime }) => runtime.routerMigrationSites(input));
+    try {
+      const row = first.value.value.rows[0]!;
+      const { revision, inventoryBasisRevision } = first.value.value;
+      expect(inventoryBasisRevision).toBe(first.value.analysisBasis!.revision);
+      expect(first.receipt.observesProjectInput(options.projectInputAuthority.fileContentReadKey(lateProbe))).toBe(true);
+      const page = { size: 1, cursor: first.value.page!.nextCursor };
+      const next = await session.run(({ runtime }) => runtime.routerMigrationSites({ ...input, page }));
+      expect(next.value.rows[0]!.siteId).not.toBe(row.siteId);
+      const detail = await session.run(({ runtime }) => runtime.routerMigration({ ...input, siteId: row.siteId }));
+      expect(detail.value.rows[0]!.id).toBe(row.rowId);
+      expect(detail.value.revision).toBe(revision);
+      expect(detail.analysisBasis).toEqual(first.value.analysisBasis);
+      expect(collect).toHaveBeenCalledTimes(1);
+      const other = await session.run(({ runtime }) => runtime.routerMigration({ ...input, page }));
+      expect(other.page?.cursorProblem?.kind).toBe('query-mismatch');
+      const otherPin = await session.run(({ runtime }) => runtime.routerMigrationSites({
+        ...input, target: LATEST_ROUTER_MIGRATION_TARGET, page,
+      }));
+      expect(otherPin.page?.cursorProblem?.kind).toBe('query-mismatch');
+      const exact = structuredClone(row);
+      (row.owners as string[]).push('other');
+      Object.assign(row.source, { start: 12345 });
+      Object.assign(row.counts, { rows: 98765 });
+      const warm = await session.run(({ runtime }) => runtime.routerMigrationSites(input));
+      expect(warm.value.rows).toEqual([exact]);
+      const cold = await session.run(({ runtime }) => runtime.routerMigrationSites({ ...input, inquiryProfile: 'fixture' }));
+      expect(cold.value).toEqual(warm.value);
+      expect(cold.analysisBasis).toEqual(warm.analysisBasis);
+      overlay.write(lateProbe, 'off-page dependency appeared');
+      expect(await session.run(({ tryAbsorbReceipt }) => tryAbsorbReceipt(first.receipt))).toBe(false);
+      const stale = await session.run(({ runtime }) => runtime.routerMigrationSites({ ...input, page }));
+      expect(stale.page?.cursorProblem?.kind).toBe('stale');
+      expect(stale.value).toMatchObject({ rows: [], manualChecks: [] });
+      const old = await session.run(({ runtime }) => runtime.routerMigrationSites({ ...input, siteId: row.siteId }));
+      expect(old).toMatchObject({ result: 'invalid', value: { selectionProblem: 'site-not-found', rows: [] } });
+      const fresh = await session.run(({ runtime }) => runtime.routerMigrationSites(input));
+      expect(fresh.value.revision).not.toBe(revision);
+      expect(fresh.value.rows[0]!.siteId).not.toBe(row.siteId);
+    } finally { first.receipt.dispose(); }
+  } finally { await session.dispose(); dispose(); }
+}, 120_000);

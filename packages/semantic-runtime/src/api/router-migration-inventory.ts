@@ -7,12 +7,13 @@ import {
   type SemanticFrameworkProfile, type SemanticRouterMigrationTarget,
 } from '../framework/versions.js';
 import { SourceFileRole, SourceLanguage } from '../kernel/address.js';
+import type { RouterMigrationSiteEvidence } from '../router/migration.js';
 import { sourceFileAddressForAddress } from '../kernel/source-address.js';
 import type { KernelStoreReadView } from '../kernel/store.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import {
   answer, assertSemanticRuntimePageInput, bindSemanticRuntimePageInput, COMPLETE_COLLECTION_ANSWER_OPTIONS,
-  NON_APPLICABLE_ANSWER_OPTIONS, pageRows,
+  NON_APPLICABLE_ANSWER_OPTIONS, pageProjectedRows, pageRows,
 } from './answer-helpers.js';
 import type { SemanticRuntimeAnalysisReceipt, SemanticRuntimeAnalysisReceiptBuilder } from './analysis-receipt.js';
 import { SemanticRuntimeAnswerCoverage, SemanticRuntimeAnswerResult, type SemanticRuntimeAnswer } from './contracts.js';
@@ -21,9 +22,12 @@ import {
   type SemanticRouterMigrationCounts, type SemanticRouterMigrationEntry,
   type SemanticRouterMigrationOutcome, type SemanticRouterMigrationRequest,
   type SemanticRouterMigrationResult, type SemanticRouterMigrationRow, type SemanticRouterMigrationSource,
+  type SemanticRouterMigrationSitesResult,
 } from './router-migration.js';
+import { groupMigrationSites, projectMigrationSite, type MigrationSiteGroup } from './router-migration-sites.js';
 
 const order = 'router-migration:source-placement:1';
+const siteOrder = 'router-migration:source-site:1';
 const ownerLimit = 512;
 
 function digest(value: string): string {
@@ -179,6 +183,8 @@ export class RouterMigrationInventory {
   readonly bytes: number;
   private readonly rows: readonly SemanticRouterMigrationEntry[];
   private readonly manualChecks: readonly string[];
+  private readonly siteEvidence = new Map<string, RouterMigrationSiteEvidence>();
+  private sites?: readonly MigrationSiteGroup[];
   private readonly abbreviatedOwners = new Map<string, string>();
   private readonly truncated: boolean;
   private readonly sourceSummary: string;
@@ -189,10 +195,11 @@ export class RouterMigrationInventory {
     private readonly projectRoot: string,
     private readonly activeProfile: SemanticFrameworkProfile,
     private readonly target: SemanticRouterMigrationTarget,
-    basisRevision: string,
+    private readonly basisRevision: string,
     rows: readonly SemanticRouterMigrationRow[],
     signal?: AbortSignal,
     sources?: MigrationSourceCoverage,
+    evidence?: ReadonlyMap<SemanticRouterMigrationRow, RouterMigrationSiteEvidence>,
   ) {
     const ordered = rows.map(row => {
       signal?.throwIfAborted();
@@ -224,6 +231,11 @@ export class RouterMigrationInventory {
         this.abbreviatedOwners.set(entry.id, digest(JSON.stringify(row.owner)));
       }
       bytes += Buffer.byteLength(JSON.stringify(entry));
+      const facts = evidence?.get(row);
+      if (facts) {
+        this.siteEvidence.set(entry.id, facts);
+        bytes += Buffer.byteLength(JSON.stringify(facts));
+      }
       return entry;
     });
     this.bytes = bytes;
@@ -249,12 +261,7 @@ export class RouterMigrationInventory {
     ];
   }
 
-  page(
-    request: SemanticRouterMigrationRequest,
-    queryKey: string,
-    authoredSource = true,
-  ): SemanticRuntimeAnswer<SemanticRouterMigrationResult> {
-    const target = this.target;
+  private select(request: SemanticRouterMigrationRequest, authoredSource: boolean) {
     const { source, status, kind, owner, rowId, siteId, signal } = request;
     const file = source == null ? null : canonicalTypeSystemPath(source.filePath);
     if (!authoredSource && !this.rows.some(row => canonicalTypeSystemPath(row.source.filePath) === file)) {
@@ -278,6 +285,16 @@ export class RouterMigrationInventory {
         && (offset == null || (row.source.start <= offset && offset < row.source.end));
     });
     const selectionProblem = !foundRow ? 'row-not-found' : !foundSite ? 'site-not-found' : null;
+    return { selected, unfiltered, selectionProblem } as const;
+  }
+
+  page(
+    request: SemanticRouterMigrationRequest,
+    queryKey: string,
+    authoredSource = true,
+  ): SemanticRuntimeAnswer<SemanticRouterMigrationResult> {
+    const target = this.target;
+    const { selected, unfiltered, selectionProblem } = this.select(request, authoredSource);
     const { page, rows } = pageRows(selected, bindSemanticRuntimePageInput(request.page, {
       queryKey, epochKey: this.revision, orderingKey: order,
     }, {
@@ -298,13 +315,63 @@ export class RouterMigrationInventory {
       totals, selected: unfiltered ? totals : count(selected), pageCounts: count(rows), rows, selectionProblem,
       manualChecks: invalid ? [] : this.manualChecks, summary,
     };
-    const open = totals.rows === 0 || totals.unknown > 0 || totals.gap > 0 || this.hasUnreviewedTemplates || this.activeProfile === target;
-    return answer(invalid ? SemanticRuntimeAnswerResult.Invalid : SemanticRuntimeAnswerResult.Answered, summary, value, {
+    return answer(invalid ? SemanticRuntimeAnswerResult.Invalid : SemanticRuntimeAnswerResult.Answered, summary, value,
+      { ...this.coverage(invalid), page });
+  }
+
+  sitePage(
+    request: SemanticRouterMigrationRequest,
+    queryKey: string,
+    authoredSource = true,
+  ): SemanticRuntimeAnswer<SemanticRouterMigrationSitesResult> {
+    if (request.rowId != null) throw new TypeError('Select a complete router site, not a placement row.');
+    const { signal } = request;
+    const { selected, unfiltered, selectionProblem } = this.select(request, authoredSource);
+    const sites = this.sites ??= groupMigrationSites(this.rows, this.siteEvidence, signal);
+    const matches = unfiltered ? null : new Set(selected);
+    const groups = matches == null ? sites : sites.filter(group => {
+      signal?.throwIfAborted();
+      return group.all.some(row => matches.has(row));
+    });
+    const onPage = (group: MigrationSiteGroup) => matches == null ? group.all : group.all.filter(row => matches.has(row));
+    const { page, rows } = pageProjectedRows(groups, bindSemanticRuntimePageInput(request.page, {
+      queryKey, epochKey: this.revision, orderingKey: siteOrder,
+    }, {
+      maxSize: Math.min(request.pagePolicy?.maxSize ?? 200, 200),
+      maxRowsJsonBytes: Math.min(request.pagePolicy?.maxRowsJsonBytes ?? 256 * 1024, 256 * 1024),
+    }), group => {
+      signal?.throwIfAborted();
+      return projectMigrationSite(group, onPage(group), count);
+    }, { unboundCursorBasis: () => this.revision });
+    const shown = new Set(rows.map(row => row.siteId));
+    const pageRows = groups.filter(group => shown.has(group.all[0]!.siteId)).flatMap(group => onPage(group));
+    const totals = this.totals;
+    const selection = unfiltered ? totals : count(selected);
+    const invalid = selectionProblem != null || page.cursorProblem != null;
+    const summary = page.cursorProblem?.message ?? (selectionProblem != null
+      ? 'This site is not part of the current review. Restart without an identifier or cursor.'
+      : `${semanticFrameworkProfileLabel(this.activeProfile)} → ${semanticFrameworkProfileLabel(this.target)}: `
+        + `${totals.sites} site(s), ${totals.rows} placement(s); ${totals.sitesByStatus.changed} site(s) with changed placements. `
+        + `Showing ${rows.length} of ${selection.sites} selected site(s).${this.sourceSummary}`);
+    const value: SemanticRouterMigrationSitesResult = {
+      projectKey: this.projectKey, projectRoot: this.projectRoot, activeProfile: this.activeProfile,
+      target: this.target, targetRevision: frameworkRevision(this.target)!, revision: this.revision,
+      inventoryBasisRevision: this.basisRevision, totals, selected: selection, pageCounts: count(pageRows),
+      rows, selectionProblem, manualChecks: invalid ? [] : this.manualChecks, summary,
+    };
+    return answer(invalid ? SemanticRuntimeAnswerResult.Invalid : SemanticRuntimeAnswerResult.Answered, summary, value,
+      { ...this.coverage(invalid), page });
+  }
+
+  private coverage(invalid: boolean) {
+    const { totals } = this;
+    const open = totals.rows === 0 || totals.unknown > 0 || totals.gap > 0 || this.hasUnreviewedTemplates
+      || this.activeProfile === this.target;
+    return {
       ...(invalid ? NON_APPLICABLE_ANSWER_OPTIONS : COMPLETE_COLLECTION_ANSWER_OPTIONS),
       ...(!invalid && open ? { coverage: SemanticRuntimeAnswerCoverage.Open }
         : !invalid && this.truncated ? { coverage: SemanticRuntimeAnswerCoverage.Truncated } : {}),
-      page,
-    });
+    };
   }
 }
 

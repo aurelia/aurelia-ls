@@ -51,6 +51,7 @@ export type ManagedSemanticWorkspaceRuntimeReadFacade = Pick<
   | 'buildProfile'
   | 'frameworkReport'
   | 'routerMigration'
+  | 'routerMigrationSites'
   | 'routerMigrationEdit'
   | 'nativeProjectConfigurations'
   | 'projectConfigurationDiagnostics'
@@ -1225,6 +1226,7 @@ const MANAGED_RUNTIME_READ_PROPERTIES = [
   'buildProfile',
   'frameworkReport',
   'routerMigration',
+  'routerMigrationSites',
   'routerMigrationEdit',
   'nativeProjectConfigurations',
   'projectConfigurationDiagnostics',

@@ -56,12 +56,13 @@ import {
   type SemanticFrameworkReport, type SemanticFrameworkReportRequest,
 } from './framework-report.js';
 import { routerFrameworkObservations } from './router-comparison.js';
-import { collectRouterMigrationRows } from '../router/migration.js';
+import { collectRouterMigrationRows, type RouterMigrationSiteEvidence } from '../router/migration.js';
 import { inspectMigrationSite, verifyMigrationChange } from '../router/migration-edit.js';
 import { migrationEditProblem, migrationEditResult, migrationTrialProject } from './router-migration-edit.js';
 import type {
   SemanticRouterMigrationEdit, SemanticRouterMigrationEditRequest, SemanticRouterMigrationEditResult,
-  SemanticRouterMigrationRequest, SemanticRouterMigrationResult,
+  SemanticRouterMigrationRequest, SemanticRouterMigrationResult, SemanticRouterMigrationRow,
+  SemanticRouterMigrationSitesRequest, SemanticRouterMigrationSitesResult,
 } from './router-migration.js';
 import {
   captureMigrationRequest, migrationSelectorKey, migrationSourceCoverage, RouterMigrationCache, RouterMigrationInventory,
@@ -966,10 +967,28 @@ export class SemanticRuntime {
 
   /** One active project, assessed under the pinned router rules. A review never changes ordinary diagnostics. */
   routerMigration(input: SemanticRouterMigrationRequest): SemanticRuntimeAnswer<SemanticRouterMigrationResult> {
+    return this.readMigrationInventory(captureMigrationRequest(input), 'router-migration',
+      (inventory, request, selector, authored) => inventory.page(request, selector, authored));
+  }
+
+  /** Page by source operation without interpreting a page of placements as complete sites. */
+  routerMigrationSites(input: SemanticRouterMigrationSitesRequest): SemanticRuntimeAnswer<SemanticRouterMigrationSitesResult> {
     const request = captureMigrationRequest(input);
+    if (request.rowId != null) throw new TypeError('Select a complete router site, not a placement row.');
+    return this.readMigrationInventory(request, 'router-migration-sites',
+      (inventory, selection, selector, authored) => inventory.sitePage(selection, selector, authored));
+  }
+
+  private readMigrationInventory<T>(
+    request: SemanticRouterMigrationRequest,
+    queryKind: 'router-migration' | 'router-migration-sites',
+    projectPage: (inventory: RouterMigrationInventory, selection: SemanticRouterMigrationRequest,
+      selector: string, authored: boolean) => SemanticRuntimeAnswer<T>,
+  ): SemanticRuntimeAnswer<T> {
     const { projectKey, signal, page, pagePolicy } = request;
     signal?.throwIfAborted();
-    const selector = migrationSelectorKey(request, this.workspace.semanticWorkspaceKey);
+    const filter = migrationSelectorKey(request, this.workspace.semanticWorkspaceKey);
+    const selector = queryKind === 'router-migration' ? filter : 'sites:' + filter;
     const inquiryProfile = normalizeSemanticRuntimeInquiryProfile(request.inquiryProfile);
     const plan = this.planOpenApp({
       projectKey,
@@ -986,7 +1005,7 @@ export class SemanticRuntime {
     let prepared: RouterMigrationInventory | null = null;
     const result = this.answerRuntimeQuery({
       inquiryProfile, signal, isolatedAppEpoch: true,
-      queryKind: 'router-migration',
+      queryKind,
       queryKey: JSON.stringify([key, selector, page?.cursor, page?.size]),
       locusKey: selector,
       responsePolicyKey: semanticRuntimePagePolicyReuseKey(pagePolicy),
@@ -1001,25 +1020,26 @@ export class SemanticRuntime {
     }, (_transaction, receipt) => {
       signal?.throwIfAborted();
       const cached = retain ? this.migrationCache.read(key, receipt) : null;
-      if (cached != null) return cached.page(request, selector, authoredSource);
+      if (cached != null) return projectPage(cached, request, selector, authoredSource);
 
       // Capture late source/target reads before deriving any identifier. A normal answer scope would
       // register these only after the materializer returned, too late to scope its own page cursors.
       const scope = project.inputGeneration.createReadScope(`router-migration:${this.nextAnalysisReadScopeOrdinal++}`);
+      const evidence = new Map<SemanticRouterMigrationRow, RouterMigrationSiteEvidence>();
       const scan = project.inputGeneration.withReadScope(scope, () => this.withInspectionApp(
         plan, receipt, signal, 'isolated', (app, emission) => ({
           profile: emission.preTemplate.framework.profile,
           sources: migrationSourceCoverage(app.runtime.workspace.store, emission, signal),
-          rows: collectRouterMigrationRows(app.runtime.workspace.store, emission, signal, request.target),
+          rows: collectRouterMigrationRows(app.runtime.workspace.store, emission, signal, request.target, evidence),
         }),
       ));
       receipt.observeProjectInputReads(scope.readRegisteredInputs());
       const proof = receipt.seal();
       try {
         prepared = new RouterMigrationInventory(
-          projectKey, project.rootDir, scan.profile, request.target, proof.basis.revision, scan.rows, signal, scan.sources,
+          projectKey, project.rootDir, scan.profile, request.target, proof.basis.revision, scan.rows, signal, scan.sources, evidence,
         );
-        return prepared.page(request, selector, authoredSource);
+        return projectPage(prepared, request, selector, authoredSource);
       } finally {
         proof.dispose();
       }

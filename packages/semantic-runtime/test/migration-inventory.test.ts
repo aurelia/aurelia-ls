@@ -140,3 +140,87 @@ test('a later proposal tip never reuses ids, cursors or revision of the prior ta
   expect(ask(current, { target, rowId: prior.value.rows[0]!.id }).value.selectionProblem).toBe('row-not-found');
   for (const size of [NaN, Infinity, -1]) expect(() => ask(current, { target, page: { size } })).toThrow(RangeError);
 });
+
+const sites = (inventory: RouterMigrationInventory, options: Partial<SemanticRouterMigrationRequest> = {}) => {
+  const query = { ...request, ...options };
+  return inventory.sitePage(query, 'sites:' + migrationSelectorKey(query, 'workspace'));
+};
+
+test('a site filter must match the same placement without hiding dissent or grouping distinct spellings by value', () => {
+  const inventory = build([
+    { ...base, owner: 'North', placement: 'App /north' },
+    { ...base, owner: 'South', placement: 'App /south', status: 'unchanged' },
+    { ...base, owner: 'West', placement: 'App /west', status: 'unknown', reason: 'Unresolved service' },
+    { ...base, owner: 'East', placement: 'App /east', status: 'gap' },
+    { ...base, owner: 'North', placement: 'App /north', source: at(10) },
+  ]);
+  const all = sites(inventory);
+  expect(all.page).toMatchObject({ returnedRows: 2, totalRows: 2 });
+  expect(all.value.rows[0]!.text).toBe(all.value.rows[1]!.text);
+  expect(all.value.rows[0]!.siteId).not.toBe(all.value.rows[1]!.siteId);
+  const { siteId } = all.value.rows[0]!;
+  const selected = sites(inventory, { status: 'changed', owner: 'North', siteId });
+  expect(selected.coverage).toBe('open');
+  expect(selected.value).toMatchObject({
+    revision: ask(inventory).value.revision, inventoryBasisRevision: 'first',
+    totals: { sites: 2, rows: 5 }, selected: { sites: 1, rows: 1 }, pageCounts: { sites: 1, changed: 1 },
+    rows: [{
+      siteId, matching: { rows: 1, changed: 1 }, counts: { rows: 4, changed: 1, unchanged: 1, gap: 1, unknown: 1 },
+      owners: expect.arrayContaining(['North', 'South', 'West', 'East']),
+    }],
+  });
+  const detail = ask(inventory, { siteId });
+  expect(detail.value.rows).toHaveLength(4);
+  expect(selected.value.rows[0]!.counts).toEqual(detail.value.selected);
+  expect(detail.value.rows.find(row => row.id === selected.value.rows[0]!.rowId)?.owner).toBe('North');
+  const none = sites(inventory, { owner: 'South', status: 'changed' });
+  expect(none).toMatchObject({ result: 'answered', value: { selected: { rows: 0, sites: 0 }, rows: [] } });
+  expect(sites(inventory, { siteId: 'stale' })).toMatchObject({
+    result: 'invalid', value: { selectionProblem: 'site-not-found', rows: [], manualChecks: [] },
+  });
+});
+
+test('a source with hundreds of placements is paged once with bounded summaries and complete drill-down', () => {
+  const large = Array.from({ length: 205 }, (_, i) => ({
+    ...base, placementSource: at(i + 100), placement: 'mount ' + i,
+    owner: 'Owner ' + i, manualChecks: ['Check ' + i],
+  }));
+  const inventory = build([...large, { ...base, source: at(10) }]);
+  const start = sites(inventory, { page: { size: 0 } });
+  expect(start.page).toMatchObject({ totalRows: 2, returnedRows: 0 });
+  expect(start.value.selected).toMatchObject({ rows: 206, sites: 2 });
+  const next = sites(inventory, { page: { size: 10, cursor: start.page!.nextCursor }, pagePolicy: { maxRowsJsonBytes: 1 } });
+  expect(next.page).toMatchObject({ returnedRows: 1, totalRows: 2, exhausted: false });
+  expect(next.page?.estimatedRowsJsonBytes).toBe(Buffer.byteLength(JSON.stringify(next.value.rows)));
+  const summary = next.value.rows[0]!;
+  expect(summary.counts.rows).toBe(205);
+  expect(summary.omissions).toEqual(expect.arrayContaining(['owners', 'placements', 'manualChecks']));
+  expect(summary.omissions).not.toContain('text');
+  const first = ask(inventory, { siteId: summary.siteId, page: { size: 200 } });
+  const last = ask(inventory, { siteId: summary.siteId, page: { size: 200, cursor: first.page!.nextCursor } });
+  expect(new Set([...first.value.rows, ...last.value.rows].map(row => row.id)).size).toBe(205);
+  const replay = sites(build([{ ...base, source: at(10) }, ...large.reverse()]), {
+    page: { cursor: next.page!.nextCursor, size: 1 },
+  });
+  expect(replay.page).toMatchObject({ totalRows: 2, returnedRows: 1, exhausted: true });
+  expect(replay.value.rows[0]!.source.start).toBe(10);
+});
+
+test('placement cursors and site cursors have independent domains and preserve the original target', () => {
+  const inventory = build();
+  const placement = ask(inventory, { page: { size: 1 } }).page!.nextCursor;
+  const site = sites(inventory, { page: { size: 1 } }).page!.nextCursor;
+  expect(placement).not.toBe(site);
+  for (const result of [
+    sites(inventory, { page: { cursor: placement } }),
+    ask(inventory, { page: { cursor: site } }),
+    sites(inventory, { page: { cursor: site }, status: 'changed' }),
+    sites(build(rows, 'new basis'), { page: { cursor: site } }),
+    sites(inventory, { page: { cursor: 'garbage' } }),
+  ]) {
+    expect(result.result).toBe('invalid');
+    expect(result.value).toMatchObject({ rows: [], manualChecks: [] });
+    expect(result.page?.cursorProblem).toBeDefined();
+  }
+  expect(() => sites(inventory, { rowId: 'not-a-site-selector' })).toThrow(/placement/);
+});

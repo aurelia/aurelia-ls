@@ -121,6 +121,41 @@ export interface SemanticRouterMigrationResult {
   readonly summary: string;
 }
 
+/** Same selector semantics as a placement review, without reducing a group to one row. */
+export type SemanticRouterMigrationSitesRequest = Omit<SemanticRouterMigrationRequest, 'rowId'>;
+
+export type SemanticRouterMigrationDifference =
+  | 'destination' | 'parameters' | 'viewport' | 'href' | 'address' | 'reentry'
+  | 'generation' | 'failure' | 'other';
+
+/** One authored operation across every known placement, irrespective of filtering.
+ * The compact comparison cannot authorize a change. Use the siteId for full detail. */
+export interface SemanticRouterMigrationSite {
+  readonly siteId: string;
+  /** First matching placement in the source-ordered inventory, not the only evidence. */
+  readonly rowId: string;
+  readonly source: SemanticRouterMigrationSource;
+  readonly kind: SemanticRouterMigrationKind;
+  readonly operation: string;
+  readonly text: string;
+  readonly counts: SemanticRouterMigrationCounts;
+  readonly matching: SemanticRouterMigrationCounts;
+  readonly owners: readonly string[];
+  readonly placements: readonly string[];
+  readonly differences: readonly SemanticRouterMigrationDifference[];
+  /** Bounded distinct destinations, ids, parameters, viewports and URLs across placements. */
+  readonly searchTerms: readonly string[];
+  readonly summary: string;
+  readonly manualChecks: readonly string[];
+  readonly omissions: readonly string[];
+}
+
+/** Page units are sites. The selected/page counts still describe matching placements. */
+export interface SemanticRouterMigrationSitesResult extends Omit<SemanticRouterMigrationResult, 'rows'> {
+  readonly rows: readonly SemanticRouterMigrationSite[];
+  readonly inventoryBasisRevision: string;
+}
+
 /** A single authored operation from an existing, unfiltered placement inventory.
  * Edits are proposals only. The caller must re-request and validate before writing. */
 export interface SemanticRouterMigrationEditRequest {

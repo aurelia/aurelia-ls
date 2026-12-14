@@ -25,7 +25,7 @@ async function open(script: string, template?: string, js?: string) {
   dispose.push(() => runtime.retireWorkspaceIncarnation());
   const { rows, revision } = runtime.routerMigration({ ...request, page: { size: 100 } }).value;
   return {
-    rows,
+    rows, runtime,
     plan(anchor: string, source = script) {
       const start = source.indexOf(anchor);
       expect(start).toBeGreaterThanOrEqual(0);
@@ -123,8 +123,19 @@ class South extends Shared { go() { return super.go(); } }
   ]},
   {path:'south',component:South,routes:[{id:'current',path:'reports',component:Report}]},
 `);
-  const { plan, rows } = await open(script);
+  const { plan, rows, runtime } = await open(script);
   expect(rows.filter(row => row.text === "'reports'").map(row => row.owner).sort()).toEqual(['North', 'South']);
+  const changedCalls = { ...request, kind: 'imperative', status: 'changed' } as const;
+  const north = runtime.routerMigrationSites({ ...changedCalls, owner: 'North' });
+  expect(north.value).toMatchObject({
+    selected: { rows: 1, sites: 1 },
+    rows: [{
+      owners: expect.arrayContaining(['North', 'South']),
+      counts: { rows: 2, changed: 1, unchanged: 1 }, matching: { rows: 1, changed: 1 },
+    }],
+  });
+  const south = runtime.routerMigrationSites({ ...changedCalls, owner: 'South' });
+  expect(south.value).toMatchObject({ rows: [], selected: { rows: 0, sites: 0 } });
   const refusal = plan("this.local.load('reports')");
   expect(refusal).toMatchObject({ status: 'refused', edit: null });
   expect(refusal.placements).toHaveLength(2);
