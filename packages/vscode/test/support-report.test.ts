@@ -23,6 +23,33 @@ afterEach(async () => {
 });
 
 describe("SupportReportService", () => {
+  test.each(["0SyntheticCanary", -3, 0.1, {}, null])("refuses malformed Explorer counts without exporting them: %j", async resources => {
+    const { vscode } = createVscodeApi();
+    const service = new SupportReportService(stubExtensionContext(vscode), vscode as unknown as VscodeApi, {
+      transportMode: "worker", readLogTails: async () => ({ tails: [], failures: [] }),
+    });
+    const state = {
+      visible: true, acceptingRefreshes: true, dirtyAll: false, dirtyWorkspaceCount: 0,
+      forcedWhileHidden: false, refreshInFlight: false, activeRefreshScope: "none",
+      provider: {
+        phase: "current", refreshGeneration: 1, treeRootCount: 1, hasInventory: true,
+        updatingAll: false, updatingWorkspaceCount: 0, staleWorkspaceCount: 0, hasIssues: false, hasAnalysisReview: false,
+        counts: { boundaries: 1, projects: 1, resources, failures: 0, incomplete: 0, extra: "SyntheticCanary" },
+      },
+    };
+    service.registerResourceExplorerState(() => state as never);
+    const report = await service.createReport();
+    expect(report.resourceExplorer).toEqual({ status: "unavailable" });
+    expect(report.collection).toMatchObject({ complete: false, failures: [{ section: "resourceExplorer", reason: "TypeError" }] });
+    expect(JSON.stringify(report)).not.toContain("SyntheticCanary");
+    const valid = { ...state, provider: { ...state.provider, counts: { ...state.provider.counts, resources: 2 } } };
+    service.registerResourceExplorerState(() => valid as never);
+    const recovered = await service.createReport();
+    expect(recovered.resourceExplorer).toMatchObject({ provider: { counts: { resources: 2 } } });
+    expect(JSON.stringify(recovered)).not.toContain("SyntheticCanary");
+    service.dispose();
+  });
+
   test("does not copy arbitrary prose or third-party error fields into a shareable report", async () => {
     const secret = "CobaltJetty42 https://private.example/callback?token=TinySecret Bearer a.b.c <b>quay</b> NoticesTable";
     const workspace = "file:///private/CustomerHaven";

@@ -341,6 +341,29 @@ function findNode(nodes: readonly Node[], label: string): Node | undefined {
 }
 
 describe("ResourceExplorerProvider", () => {
+  test("a malformed resource length cannot poison the retained inventory or its support counts", async () => {
+    const invalid = response([{ ...readyProject([]), resources: { length: "SyntheticCanary" } }]);
+    const valid = response([readyProject([resource({ identityKey: "local:usable", name: "usable" })])]);
+    let next = invalid;
+    const harness = createHarness(async () => next);
+    await harness.provider.refresh();
+    expect(harness.provider.supportState()).toMatchObject({
+      phase: "failed", hasInventory: false, counts: { resources: 0 },
+    });
+    expect(JSON.stringify(harness.provider.supportState())).not.toContain("SyntheticCanary");
+    next = valid;
+    await harness.provider.refresh();
+    expect(harness.provider.supportState()).toMatchObject({
+      phase: "current", hasInventory: true, counts: { resources: 1 },
+    });
+    next = invalid;
+    await harness.provider.refresh();
+    expect(harness.provider.supportState()).toMatchObject({
+      staleWorkspaceCount: 1, hasInventory: true, counts: { resources: 1 },
+    });
+    expect(JSON.stringify(harness.provider.supportState())).not.toContain("SyntheticCanary");
+  });
+
   test("projects bounded provider-owned support state without tree labels or identities", async () => {
     const privateUri = "file:///private/game/src/secret-card.ts";
     const harness = createHarness(async () => response([

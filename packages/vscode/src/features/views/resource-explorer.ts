@@ -1550,6 +1550,13 @@ function admitResourceInventorySnapshot(
   const retainedTransportErrorKeys = new Set<string>();
   const currentByKey = new Map((current?.workspaces ?? []).map((workspace) => [workspace.key, workspace]));
   const admit = (candidate: ResourceInventoryWorkspaceSnapshot): ResourceInventoryWorkspaceSnapshot => {
+    // Validate collection boundaries before replacing the last good tree. A
+    // failed render must not leave a server-supplied "length" in support counts.
+    if (candidate.status !== "error" && (candidate.status !== "ready" || !Array.isArray(candidate.response.projects)
+      || candidate.response.projects.some(project => project.status !== "error"
+        && (project.status !== "ready" || !Array.isArray(project.resources))))) {
+      throw new TypeError("Malformed resource inventory.");
+    }
     const previous = currentByKey.get(candidate.key);
     if (candidate.status === "error" && previous?.status === "ready") {
       retainedTransportErrorKeys.add(candidate.key);

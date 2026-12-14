@@ -433,7 +433,7 @@ export class SupportReportService implements Disposable {
     const read = this.#resourceExplorerState;
     if (read == null) return { status: "unavailable" };
     try {
-      return deepFreeze(read());
+      return deepFreeze(projectExplorerState(read()));
     } catch (error) {
       failures.push({ section: "resourceExplorer", reason: safeFailureReason(error) });
       return { status: "unavailable" };
@@ -617,6 +617,40 @@ export class SupportReportService implements Disposable {
       },
     };
   }
+}
+
+/** A server response may already have reached the Explorer before rendering
+ * fails. Don't spread its values or let a string-valued length become a counter. */
+function projectExplorerState(state: ResourceExplorerSupportState): ResourceExplorerSupportState {
+  const flag = (value: boolean) => {
+    if (typeof value !== "boolean") throw new TypeError("Invalid Explorer flag.");
+    return value;
+  };
+  const count = (value: number) => {
+    if (!Number.isSafeInteger(value) || value < 0) throw new TypeError("Invalid Explorer count.");
+    return value;
+  };
+  const { activeRefreshScope, provider } = state;
+  const { phase, counts } = provider;
+  if (!["none", "all", "workspace"].includes(activeRefreshScope)
+    || !["empty", "loading", "current", "failed"].includes(phase)) {
+    throw new TypeError("Invalid Explorer refresh state.");
+  }
+  return {
+    activeRefreshScope, visible: flag(state.visible), acceptingRefreshes: flag(state.acceptingRefreshes),
+    dirtyAll: flag(state.dirtyAll), dirtyWorkspaceCount: count(state.dirtyWorkspaceCount),
+    forcedWhileHidden: flag(state.forcedWhileHidden), refreshInFlight: flag(state.refreshInFlight),
+    provider: {
+      phase, refreshGeneration: count(provider.refreshGeneration), treeRootCount: count(provider.treeRootCount),
+      hasInventory: flag(provider.hasInventory), updatingAll: flag(provider.updatingAll),
+      updatingWorkspaceCount: count(provider.updatingWorkspaceCount), staleWorkspaceCount: count(provider.staleWorkspaceCount),
+      hasIssues: flag(provider.hasIssues), hasAnalysisReview: flag(provider.hasAnalysisReview),
+      counts: {
+        boundaries: count(counts.boundaries), projects: count(counts.projects), resources: count(counts.resources),
+        failures: count(counts.failures), incomplete: count(counts.incomplete),
+      },
+    },
+  };
 }
 
 function readClientLifecycleGeneration(
