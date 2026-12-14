@@ -29,9 +29,63 @@ async function related({ page, snap, read }) {
   assert.equal(read(view), before);
 }
 
+function discovery(page) {
+  const picker = page.locator(".quick-input-widget:visible").first();
+  const search = picker.locator("input:visible:not([type=checkbox])").first();
+  const discover = async () => {
+    const name = "Aurelia: Go to Resource Available to Active Template...";
+    // The palette snapshots command contexts on open. Reopen it if the
+    // asynchronous template-ownership check hasn't populated the menu yet.
+    await until("template command available", async () => {
+      await page.keyboard.press("F1");
+      await search.fill(">" + name);
+      const offered = picker.getByText(name, { exact: true }).first();
+      try {
+        await offered.waitFor({ timeout: 1_000 });
+        return true;
+      } catch (error) {
+        if (error.name !== "TimeoutError") throw error;
+      }
+      await page.keyboard.press("Escape");
+      await picker.waitFor({ state: "hidden" });
+      return false;
+    });
+    await search.press("Enter");
+    await until("resource discovery", async () => await picker.isVisible()
+      && (await picker.innerText()).includes("Resources available to app-root"));
+  };
+  return { picker, search, discover };
+}
+
 // The extension-host API can see this action, but not its actual modal.
 async function explain({ page, snap, read }) {
   const before = read(view);
+  // Establish that the active template has a working provider, then cancel
+  // its picker. The next keystroke must belong to this editor, not discovery.
+  const { picker, discover } = discovery(page);
+  // A diagnostic publication can replace a live Quick Fix list in VS Code.
+  // Wait for this document's independent marker rather than a fixed delay.
+  await page.keyboard.press("Control+Shift+m");
+  const panel = page.locator(".part.panel").first();
+  await panel.getByText(/"explanationSentinel"/u).first().waitFor();
+  await page.keyboard.press("Control+1");
+  // VS Code can replace the active Quick Fix list when the first package.json
+  // registers JSON providers, even on an unrelated HTML document. Exercise
+  // the manifest first so both installs start this comparison after that.
+  await page.keyboard.press("Control+p");
+  await picker.locator("input:visible:not([type=checkbox])").first().fill("package.json");
+  await picker.getByText("package.json", { exact: true }).first().click();
+  await inFile(page, "package.json");
+  await page.keyboard.press("Control+Shift+o");
+  await picker.getByText("name", { exact: true }).first().waitFor();
+  await page.keyboard.press("Escape");
+  await picker.waitFor({ state: "hidden" });
+  await page.keyboard.press("Alt+ArrowLeft");
+  await inFile(page, view);
+  await discover();
+  await picker.locator(".monaco-list-row").filter({ hasText: "product-card" }).first().waitFor();
+  await page.keyboard.press("Escape");
+  await picker.waitFor({ state: "hidden" });
   await page.keyboard.press("Control+.");
   const item = page.getByText("Explain how Aurelia uses this attribute", { exact: true }).first();
   await item.waitFor();
@@ -58,30 +112,7 @@ async function available({ page, snap, read, write }) {
   const original = read(owner);
   const changed = original.replace("[ProductCard, DisplayHint]", "[DisplayHint]");
   assert.notEqual(changed, original);
-  const picker = page.locator(".quick-input-widget:visible").first();
-  const search = picker.locator("input:visible:not([type=checkbox])").first();
-  const discover = async () => {
-    const name = "Aurelia: Go to Resource Available to Active Template...";
-    // The palette snapshots command contexts on open. Reopen it if the
-    // asynchronous template-ownership check hasn't populated the menu yet.
-    await until("template command available", async () => {
-      await page.keyboard.press("F1");
-      await search.fill(">" + name);
-      const offered = picker.getByText(name, { exact: true }).first();
-      try {
-        await offered.waitFor({ timeout: 1_000 });
-        return true;
-      } catch (error) {
-        if (error.name !== "TimeoutError") throw error;
-      }
-      await page.keyboard.press("Escape");
-      await picker.waitFor({ state: "hidden" });
-      return false;
-    });
-    await search.press("Enter");
-    await until("resource discovery", async () => await picker.isVisible()
-      && (await picker.innerText()).includes("Resources available to app-root"));
-  };
+  const { picker, search, discover } = discovery(page);
   const select = async name => {
     await search.fill(name);
     const resource = picker.locator(".monaco-list-row").filter({ hasText: name }).first();
@@ -128,7 +159,8 @@ export const authoring = {
   related: { setup, check: related },
   explain: {
     setup({ read, write }) {
-      write(view, read(view).replace("<main>", '<main>\n  <input value.bind="titleText">'));
+      write(view, read(view).replace("<main>", '<main>\n  <input value.bind="titleText">')
+        .replace("</main>", '  <p>${explanationSentinel}</p>\n</main>'));
       return { file: view, anchor: "value.bind", offset: 3 };
     },
     check: explain,

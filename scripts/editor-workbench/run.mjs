@@ -1,7 +1,7 @@
 // Ordinary VS Code windows, not Extension Development Hosts. Run explicitly;
 // see README.md for the difference from the installed extension-host suite.
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -18,12 +18,12 @@ assert.equal(process.platform, "win32", "This workbench driver uses Windows shor
 const names = values.only ? [values.only] : Object.keys(journeys);
 for (const name of names) assert.ok(Object.hasOwn(journeys, name), "Unknown journey: " + name);
 
-const vscodeExecutablePath = path.resolve(values.code);
+const vscodeExecutablePath = realpathSync(values.code);
 const outputRoot = mkdtempSync(path.join(tmpdir(), "aurelia-workbench-"));
 console.log("Private workbench evidence:", outputRoot);
 const { version, artifactSha256, verify, window } = await installWorkbench({
   vscodeExecutablePath, outputRoot, artifactPath: path.resolve(values.vsix),
-  extensionRoot: values["extension-root"] && path.resolve(values["extension-root"]),
+  extensionRoot: values["extension-root"] && realpathSync(values["extension-root"]),
 });
 const receipt = {
   version, vscodeExecutablePath, extensionPath: window.extensionPath, artifactSha256,

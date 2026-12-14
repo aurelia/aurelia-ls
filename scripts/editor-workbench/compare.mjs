@@ -2,7 +2,7 @@
 // a missing marker, a timed-out picker or a failed assertion in the reference.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -128,7 +128,7 @@ const cases = {
 };
 const names = values.only ? [values.only] : Object.keys(cases);
 for (const name of names) assert.ok(Object.hasOwn(cases, name), "Unknown comparison: " + name);
-const vscodeExecutablePath = path.resolve(values.code);
+const vscodeExecutablePath = realpathSync(values.code);
 const output = mkdtempSync(path.join(tmpdir(), "aurelia-compare-"));
 console.log("Comparison evidence:", output);
 const evidence = { vscodeExecutablePath, executableSha256: digest(vscodeExecutablePath), runs: {} };
@@ -138,7 +138,7 @@ for (const side of ["reference", "candidate"]) {
   mkdirSync(outputRoot);
   const { version, artifactSha256, verify, window } = await installWorkbench({
     vscodeExecutablePath, outputRoot, artifactPath: path.resolve(side === "reference" ? values.reference : values.vsix),
-    extensionRoot: values["extension-root"] && path.resolve(values["extension-root"]),
+    extensionRoot: values["extension-root"] && realpathSync(values["extension-root"]),
     reference: side === "reference" ? JSON.parse(readFileSync(values.receipt, "utf8")) : undefined,
   });
   evidence.version ??= version;
