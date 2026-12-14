@@ -60,13 +60,22 @@ function parseDiagnosticProviderSettlement(events, uri, documentVersion, observa
     }
     const terminalShapeError = diagnosticTerminalShapeError(event);
     if (terminalShapeError != null) return failed(terminalShapeError, trace);
+    if (event.withdrawnAtInputRevision !== undefined && (
+      !Number.isSafeInteger(attempt.request.inputRevision) || attempt.request.inputRevision < 0
+      || !Number.isSafeInteger(event.withdrawnAtInputRevision)
+      || event.withdrawnAtInputRevision <= attempt.request.inputRevision
+      || event.cancellationRequested !== false || event.serverRetriggerRequested !== false
+    )) {
+      return failed(`Diagnostic provider attempt ${event.observationId} has invalid local input withdrawal evidence.`, trace);
+    }
     attempt.terminal = event;
     active = undefined;
     if (
       event.phase === "failed"
       && (
         event.errorName !== "Canceled"
-        || (event.cancellationRequested !== true && event.serverRetriggerRequested !== true)
+        || (event.cancellationRequested !== true && event.serverRetriggerRequested !== true
+          && event.withdrawnAtInputRevision === undefined)
       )
     ) {
       return failed(
@@ -120,7 +129,7 @@ function parseDiagnosticProviderSettlement(events, uri, documentVersion, observa
     if (attempt.terminal?.phase === "response") {
       retriggerPending = false;
       if (attempt.terminal.reportKind === "full") settlementAttempt = attempt;
-    } else if (attempt.terminal?.serverRetriggerRequested === true) {
+    } else if (attempt.terminal?.serverRetriggerRequested === true || attempt.terminal?.withdrawnAtInputRevision !== undefined) {
       retriggerPending = true;
     }
   }
@@ -147,7 +156,8 @@ function diagnosticTerminalShapeError(terminal) {
     if (typeof terminal.cancellationRequested !== "boolean") {
       return `${label} response has no boolean cancellation state.`;
     }
-    if (terminal.errorName !== undefined || terminal.serverRetriggerRequested !== undefined) {
+    if (terminal.errorName !== undefined || terminal.serverRetriggerRequested !== undefined
+      || terminal.withdrawnAtInputRevision !== undefined) {
       return `${label} response carried failed-only terminal fields.`;
     }
     return null;

@@ -696,6 +696,24 @@ describe("Extension Host product-surface contracts", () => {
     expect(parse(events, 2, 0).error).toContain(message);
   });
 
+  test("only accepts a local withdrawal with advancing input evidence and a subsequent current report", () => {
+    const initial = { ...request("local", 2), inputRevision: 4 };
+    const local = { ...canceled("local", 2), serverRetriggerRequested: false, cancellationRequested: false,
+      withdrawnAtInputRevision: 5 };
+    expect(parse([initial, local], 2, 0).settlement).toBeNull();
+    expect(parse([initial, local, request("next", 2), response("next", 2, "full", 1)], 2, 0).settlement)
+      .toMatchObject({ observationId: "next", observedCanceledAttemptCount: 1 });
+    expect(parse([request("prior", 2), response("prior", 2, "full", 1), initial, local], 2, 0).settlement).toBeNull();
+    for (const invalid of [4, -1, 4.5, "5", null]) {
+      expect(parse([initial, { ...local, withdrawnAtInputRevision: invalid }], 2, 0).error).toContain("invalid local");
+    }
+    expect(parse([request("local", 2), local], 2, 0).error).toContain("invalid local");
+    expect(parse([initial, { ...local, errorName: "Error" }], 2, 0).error).toContain("without authenticated cancellation");
+    expect(parse([initial, { ...local, serverRetriggerRequested: true }], 2, 0).error).toContain("invalid local");
+    expect(parse([initial, { ...response("local", 2, "full", 1), withdrawnAtInputRevision: 5 }], 2, 0)
+      .error).toContain("failed-only");
+  });
+
   test("rejects unexpected versions, overlaps, reused ids, and unauthenticated failure", () => {
     expect(parse([
       request("full", 2),

@@ -56,6 +56,11 @@ Guidelines:
   iterating on one host journey, or pass
   `--shard=worker-lifecycle|rename-reliability|product-support` directly to the
   package runner after building and bundling.
+- The Worker lifecycle shard tests a real review interrupted during its initial
+  response. It also supplies a synthetic JSON-RPC diagnostic failure and delays
+  a genuine retry across a source edit. Check the local support document for
+  the first failure and the accepted recovery, not an earlier obsolete reply;
+  neither the first failure nor log evidence can copy the private markers.
 - The product/support shard alone enables diagnostic-provider observation before
   extension activation. For each audited journey target URI it requires IDs that
   are unique within that URI trace, serialized request/terminal pairs with no
@@ -64,6 +69,9 @@ Guidelines:
   count. Later attempts must stay at that version: a later full report supersedes
   the receipt, an unchanged report must authenticate result-ID reuse, and an
   explicit server retrigger remains unsettled until a later valid response.
+  A local withdrawal during conversion is separate from SDK cancellation and
+  server retriggering: the client guard must show that its synchronized input
+  revision advanced, and settlement still requires a subsequent valid result.
   Cancellation counts are descriptive: a valid journey does not invent or
   require a scheduler-dependent cancellation, and host-observed server
   retrigger remains distinct from the deterministic request-guard contract.

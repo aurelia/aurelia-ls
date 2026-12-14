@@ -176,6 +176,10 @@ function providerMiddleware(
   nativeOwnership?: NativeTypeScriptProblemOwnership,
   support?: Pick<SupportReportService, "acceptDiagnosticResult">,
 ): Pick<Middleware, "provideDiagnostics" | "provideCompletionItem"> {
+  // Only this provider can attest that its own input guard withdrew an
+  // otherwise successful conversion. A thrown SDK/client error cannot opt in
+  // by carrying a similarly named property.
+  const withdrawals = extensionHostTailObservationEnabled() ? new WeakMap<Error, number>() : null;
   const provideDiagnostics: NonNullable<Middleware["provideDiagnostics"]> = async (document, previousResultId, token, next) => {
     const requested = "uri" in document ? document : undefined;
     const uri = "uri" in document ? document.uri : document;
@@ -210,16 +214,19 @@ function providerMiddleware(
     // Pull-on-change is deliberately disabled. Before the settled refresh arrives the SDK's
     // token may still be live while the converted report already describes obsolete text.
     // Cancellation reschedules a pull; an empty/unchanged substitute would silently lose work.
+    const latestRevision = inputRevision();
     if (token.isCancellationRequested || active?.isClosed || active?.version !== version || now !== visible
-      || revision !== inputRevision() || raw !== client.client
+      || revision !== latestRevision || raw !== client.client
       || (raw && incarnation != null && client.currentIncarnation(raw, key) !== incarnation)) {
-      throw new vscode.CancellationError();
+      const error = new vscode.CancellationError();
+      if (!token.isCancellationRequested && revision < latestRevision) withdrawals?.set(error, latestRevision);
+      throw error;
     }
     const projected = nativeOwnership == null ? report : nativeOwnership.project(uri, report);
     if (projected && raw) support?.acceptDiagnosticResult(token, key, version, client.currentIncarnation(raw, key));
     return projected;
   };
-  if (!extensionHostTailObservationEnabled()) return { provideDiagnostics };
+  if (!withdrawals) return { provideDiagnostics };
   return {
     provideDiagnostics: async (document, previousResultId, token, next) => {
       const observationId = nextExtensionHostObservationId("host-tail-diagnostics");
@@ -233,6 +240,7 @@ function providerMiddleware(
         epochMilliseconds: Date.now(),
         monotonicMilliseconds: performance.now(),
         ...documentIdentity,
+        inputRevision: inputRevision(),
         previousResultIdPresent: previousResultId !== undefined,
       });
       try {
@@ -263,6 +271,7 @@ function providerMiddleware(
           cancellationRequested: token.isCancellationRequested,
           errorName: error instanceof Error ? error.name : "Error",
           serverRetriggerRequested: diagnosticServerRetriggerRequested(error),
+          withdrawnAtInputRevision: error instanceof Error ? withdrawals.get(error) : undefined,
         });
         throw error;
       }

@@ -568,6 +568,38 @@ describe("Extension Host tail observation middleware", () => {
     }
   });
 
+  test("only the local freshness guard can report a conversion withdrawn on a later synchronized input", async () => {
+    enableTailObservation();
+    const events: Record<string, unknown>[] = [];
+    const record = (event: Record<string, unknown>) => events.push(event);
+    process.on(EXTENSION_HOST_OBSERVATION_EVENT, record);
+    try {
+      const { middleware, vscode } = createHarness();
+      const token = { isCancellationRequested: false };
+      const document = vscode.workspace.textDocuments[0]!;
+      const read = middleware.provideDiagnostics!;
+      await expect(read(document as never, undefined, token as never, async () => {
+        await middleware.didChange!({ contentChanges: [{}] } as never, vi.fn());
+        return { kind: "full", items: [] } as never;
+      })).rejects.toBeInstanceOf(vscode.CancellationError);
+      expect(events[0]).toMatchObject({ phase: "request", inputRevision: 0 });
+      expect(events[1]).toMatchObject({
+        phase: "failed", errorName: "Canceled", serverRetriggerRequested: false,
+        cancellationRequested: false, withdrawnAtInputRevision: 1,
+      });
+
+      const unrelated = Object.assign(new vscode.CancellationError(), { withdrawnAtInputRevision: 3 });
+      await expect(read(document as never, undefined, token as never, async () => {
+        await middleware.didChange!({ contentChanges: [{}] } as never, vi.fn());
+        throw unrelated;
+      })).rejects.toBe(unrelated);
+      expect(events[3]).not.toHaveProperty("withdrawnAtInputRevision");
+      expect(events[3]).toMatchObject({ errorName: "Canceled", serverRetriggerRequested: false, cancellationRequested: false });
+    } finally {
+      process.off(EXTENSION_HOST_OBSERVATION_EVENT, record);
+    }
+  });
+
   test("distinguishes server retriggers from client-token diagnostic cancellation", async () => {
     enableTailObservation();
     const events: Record<string, unknown>[] = [];
