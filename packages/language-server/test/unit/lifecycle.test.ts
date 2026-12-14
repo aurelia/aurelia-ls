@@ -737,6 +737,38 @@ describe("document source authority", () => {
     },
   );
 
+  test.each(["success", "cancellation"] as const)(
+    "withdraws %s of an in-progress wave on Worker retirement before the shutdown message arrives",
+    async phase => {
+      vi.useFakeTimers();
+      try {
+        const harness = createLifecycleHarness();
+        harness.clientSupport.diagnosticRefresh = true;
+        const gate = deferred<void>();
+        harness.semanticRuntime.runRequest.mockImplementationOnce(async (_probe, request) => {
+          await gate.promise;
+          if (phase === "cancellation") throw new SemanticRuntimeLspRequestAbortedError("cancelled");
+          return request({ generation: createGeneration(1) });
+        });
+        harness.synchronize(document());
+        await vi.advanceTimersByTimeAsync(300);
+        expect(harness.semanticRuntime.runRequest).toHaveBeenCalledOnce();
+        Object.assign(harness.ctx, { isWorkerRetiring: () => true });
+        gate.resolve(undefined);
+        harness.synchronize(document(workspaceFileUri("src/other.html")));
+        await vi.advanceTimersByTimeAsync(600);
+        await settleAsyncWork();
+        expect(harness.semanticRuntime.runRequest).toHaveBeenCalledOnce();
+        expect(harness.connection.sendNotification).not.toHaveBeenCalled();
+        expect(harness.connection.languages.diagnostics.refresh).not.toHaveBeenCalled();
+        expect(readLifecycleSupportSnapshot(harness.ctx as never).counters.backgroundTaskFailures).toBe(0);
+      } finally {
+        vi.clearAllTimers();
+        vi.useRealTimers();
+      }
+    },
+  );
+
   test.each(["initial", "retry", "pending"] as const)(
     "conserves unknown source breadth across a stale retry when discovered in the %s wave",
     async phase => {

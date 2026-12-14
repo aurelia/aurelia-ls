@@ -84,14 +84,18 @@ export function createWorkerMessageTransports(
     throw new RangeError("Worker shutdown grace must be a finite, non-negative number");
   }
 
+  // A queued shutdown message cannot interrupt synchronous compiler work. Unlike a request
+  // token this signal covers the entire Worker, including admission shared by all waiters.
+  const retiring = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
   const worker = options.createWorker?.(serverModule) ?? new Worker(serverModule, {
     stdout: true,
     stderr: true,
-    workerData: { aureliaWorkerProgress: AURELIA_WORKER_PROGRESS_SCHEMA },
+    workerData: { aureliaWorkerProgress: AURELIA_WORKER_PROGRESS_SCHEMA, aureliaWorkerRetiring: retiring },
   });
   worker.unref();
   const lifetime = new WorkerLifetime(
     worker,
+    retiring,
     shutdownGraceMilliseconds,
     options.onEvent,
   );
@@ -117,6 +121,7 @@ function isNodeDebugFlag(argument: string): boolean {
 
 class WorkerLifetime {
   readonly #worker: Worker;
+  readonly #retiring: Int32Array;
   readonly #shutdownGraceMilliseconds: number;
   readonly #onEvent: ((event: WorkerTransportEvent) => void) | undefined;
   readonly exited: Promise<number>;
@@ -131,10 +136,12 @@ class WorkerLifetime {
 
   constructor(
     worker: Worker,
+    retiring: Int32Array,
     shutdownGraceMilliseconds: number,
     onEvent: ((event: WorkerTransportEvent) => void) | undefined,
   ) {
     this.#worker = worker;
+    this.#retiring = retiring;
     this.#shutdownGraceMilliseconds = shutdownGraceMilliseconds;
     this.#onEvent = onEvent;
     this.exited = new Promise<number>((resolve) => {
@@ -164,6 +171,7 @@ class WorkerLifetime {
       || this.#terminationTimer != null
       || this.#terminationPromise != null
     ) return;
+    Atomics.store(this.#retiring, 0, 1);
     this.#terminationTimer = setTimeout(() => {
       this.#terminationTimer = undefined;
       if (this.#exitCode != null) return;

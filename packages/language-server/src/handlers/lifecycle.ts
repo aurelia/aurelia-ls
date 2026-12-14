@@ -192,7 +192,7 @@ function scheduleAnalysisRefresh(
   changedSourceUris: readonly string[] = [],
 ): void {
   const state = lifecycleRefreshState(ctx);
-  if (state.shutdown != null) return;
+  if (state.shutdown != null || ctx.isWorkerRetiring?.()) return;
   state.supportCounters.analysisRefreshSchedules += 1;
   if (changeKind === "source-text") {
     // An empty list tells clients to re-prove ownership. Never narrow that signal to a
@@ -591,7 +591,8 @@ async function notifyAnalysisChanged(
   changeKind: AnalysisChangedPayload["changeKind"],
   changedSourceUris: readonly string[],
 ): Promise<void> {
-  if (lifecycleRefreshState(ctx).shutdown != null) return;
+  const retiring = () => lifecycleRefreshState(ctx).shutdown != null || ctx.isWorkerRetiring?.() === true;
+  if (retiring()) return;
   let generation: SemanticRuntimeLspGeneration;
   try {
     generation = await ctx.semanticRuntime.runRequest(
@@ -599,7 +600,7 @@ async function notifyAnalysisChanged(
       (operation) => operation.generation,
     );
   } catch (error) {
-    if (lifecycleRefreshState(ctx).shutdown != null) return;
+    if (retiring()) return;
     if (!isSettledAnalysisStale(error)) throw error;
     lifecycleRefreshState(ctx).supportCounters.analysisWaveStaleRetries += 1;
     // A pull can discover source-world movement which did not arrive through the
@@ -614,7 +615,7 @@ async function notifyAnalysisChanged(
     );
     return;
   }
-  if (lifecycleRefreshState(ctx).shutdown != null) return;
+  if (retiring()) return;
   const analysisChanged: AnalysisChangedPayload = changeKind === "source-text"
     ? {
         fingerprint: generation.fingerprint,
@@ -627,7 +628,7 @@ async function notifyAnalysisChanged(
       };
   await ctx.connection.sendNotification(AureliaProtocolNotification.AnalysisChanged, analysisChanged);
   lifecycleRefreshState(ctx).supportCounters.analysisWavesPublished += 1;
-  if (lifecycleRefreshState(ctx).shutdown != null) return;
+  if (retiring()) return;
   // This is the single post-change diagnostic scheduler. The client deliberately
   // disables pull-on-change: starting a speculative pull before this semantic
   // generation settles would race this refresh and repeat the same expensive

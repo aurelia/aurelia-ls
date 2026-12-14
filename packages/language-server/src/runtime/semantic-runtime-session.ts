@@ -165,6 +165,7 @@ export interface SemanticRuntimeLspOperation {
 }
 
 export interface SemanticRuntimeLspSessionOptions {
+  readonly isWorkerRetiring?: () => boolean;
   readonly documentUris: WorkspaceDocumentUris;
   readonly projectInputHost: SemanticRuntimeProjectInputHost;
   /** Exact host reads whose mutations are completely covered by this LSP session's event stream. */
@@ -480,6 +481,7 @@ export class SemanticRuntimeLspReentrantLifecycleError extends Error {
 }
 
 export class SemanticRuntimeLspSession {
+  private readonly isWorkerRetiring?: () => boolean;
   private readonly sessionIdentity = randomUUID();
   private readonly projectInputAuthority: SemanticRuntimeProjectInputAuthority;
   private readonly synchronizedReads = new Set<string>();
@@ -502,6 +504,7 @@ export class SemanticRuntimeLspSession {
     options: SemanticRuntimeLspSessionOptions,
   ) {
     this.documentUris = options.documentUris;
+    this.isWorkerRetiring = options.isWorkerRetiring;
     this.openDocumentMetadata = options.openDocumentMetadata;
     this.linkedPresentationUri = options.linkedPresentationUri;
     this.publishEffect = options.publishEffect;
@@ -952,10 +955,12 @@ export class SemanticRuntimeLspSession {
     if (workspace == null) {
       throw new Error("Cannot run a semantic-runtime LSP request before the workspace is configured.");
     }
+    const retiring = this.isWorkerRetiring;
     return Object.freeze({
       requestEpoch: this.requestEpoch,
       workspaceGeneration: this.workspaceGeneration,
-      isCancellationRequested,
+      isCancellationRequested: retiring == null ? isCancellationRequested
+        : () => retiring() || isCancellationRequested?.() === true,
       workspace,
     });
   }

@@ -5,6 +5,7 @@ import type { Logger } from "./services/types.js";
 import { OpenDocumentSourceTextOverlay, type SynchronizedSourceInputs } from "./runtime/open-document-source-text-overlay.js";
 import {
   checkpointSemanticRuntimeLspOperation,
+  SemanticRuntimeLspRequestAbortedError,
   SemanticRuntimeLspSession,
   type SemanticRuntimeLspOpenDocumentMetadata,
 } from "./runtime/semantic-runtime-session.js";
@@ -24,6 +25,7 @@ import { LanguageServerSupportLedger } from "./support-snapshot.js";
  * Holds references to core services and provides workspace utilities.
  */
 export interface ServerContext {
+  readonly isWorkerRetiring?: () => boolean;
   readonly connection: Connection;
   readonly documents: TextDocuments<TextDocument>;
   readonly logger: Logger;
@@ -74,6 +76,8 @@ export interface ServerContextInit {
   logger: Logger;
   /** Enable host-read cancellation polling for transports that can update tokens while JavaScript is busy. */
   enableProjectInputCancellationCheckpoints?: boolean;
+  /** One-way lifetime signal separate from the per-request cancellation token. */
+  isWorkerRetiring?: () => boolean;
 }
 
 export function createServerContext(init: ServerContextInit): ServerContext {
@@ -84,11 +88,15 @@ export function createServerContext(init: ServerContextInit): ServerContext {
   const workspaceHost = new NodeSemanticRuntimeProjectInputHost();
   const semanticRuntime = new SemanticRuntimeLspSession({
     documentUris,
+    isWorkerRetiring: init.isWorkerRetiring,
     projectInputHost: new NodeSemanticRuntimeProjectInputHost(
       sourceTextOverlay,
-      init.enableProjectInputCancellationCheckpoints
-        ? checkpointSemanticRuntimeLspOperation
-        : null,
+      init.enableProjectInputCancellationCheckpoints ? () => {
+        // A requester may only cancel its own work. Once the whole Worker retires,
+        // no waiter needs the shared admission/reconciliation currently blocking shutdown.
+        if (init.isWorkerRetiring?.()) throw new SemanticRuntimeLspRequestAbortedError("cancelled");
+        checkpointSemanticRuntimeLspOperation();
+      } : null,
     ),
     projectInputCurrentnessPolicy: sourceTextOverlay,
     openDocumentMetadata: (uri) => openWorkspaceDocument(uri),
@@ -137,6 +145,7 @@ export function createServerContext(init: ServerContextInit): ServerContext {
 
   return {
     connection,
+    isWorkerRetiring: init.isWorkerRetiring,
     documents,
     logger,
     semanticRuntime,

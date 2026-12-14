@@ -26,6 +26,8 @@ import { AURELIA_WORKER_PROGRESS_SCHEMA } from "./worker-progress-protocol.js";
 // Create LSP connection and document store
 const workerMode = parentPort != null;
 const transportOptions: unknown = workerData;
+const retiring = workerMode && transportOptions != null && typeof transportOptions === "object"
+  && "aureliaWorkerRetiring" in transportOptions ? transportOptions.aureliaWorkerRetiring : null;
 // Only a host that understands the transport-local envelope receives progress messages.
 if (parentPort != null && transportOptions != null && typeof transportOptions === "object"
   && "aureliaWorkerProgress" in transportOptions
@@ -51,6 +53,8 @@ const ctx = createServerContext({
   documents,
   logger,
   enableProjectInputCancellationCheckpoints: workerMode,
+  isWorkerRetiring: retiring instanceof Int32Array && retiring.length === 1 && retiring.buffer instanceof SharedArrayBuffer
+    ? () => Atomics.load(retiring, 0) !== 0 : undefined,
 });
 
 // Register all handlers

@@ -1,4 +1,5 @@
 import path from "node:path";
+import { readFileSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
@@ -49,6 +50,47 @@ describe("Worker transport", () => {
       }
     }
   }, 30_000);
+
+  test("retires shared workspace admission on shutdown even with no request cancellation token", async () => {
+    const server = path.resolve(import.meta.dirname, "../../language-server/out/main.js");
+    const fixture = path.resolve(import.meta.dirname, "../../../fixtures/hello-world");
+    const file = path.join(fixture, "src/my-app.html");
+    const uri = pathToFileURL(file).href;
+    const events: WorkerTransportEvent[] = [];
+    let started!: () => void;
+    const admitted = new Promise<void>(resolve => { started = resolve; });
+    const transports = createWorkerMessageTransports(server, {
+      onEvent: event => {
+        events.push(event);
+        if (event.type === "progress" && event.progress.snapshot.phase !== "worker-startup"
+          && event.progress.snapshot.status === "started") started();
+      },
+    });
+    const connection = createMessageConnection(transports.reader, transports.writer);
+    connection.listen();
+    try {
+      await connection.sendRequest("initialize", {
+        processId: process.pid, rootUri: pathToFileURL(fixture).href, capabilities: {},
+      });
+      await connection.sendNotification("initialized", {});
+      await connection.sendNotification("textDocument/didOpen", {
+        textDocument: { uri, version: 1, languageId: "html", text: readFileSync(file, "utf8") },
+      });
+      const read = connection.sendRequest("textDocument/diagnostic", { textDocument: { uri } }).catch(error => error);
+      // Require actual compiler work, not a shutdown that happened to beat dispatch.
+      expect(await Promise.race([admitted.then(() => "started"), read.then(() => "finished")])).toBe("started");
+      const shutdown = connection.sendRequest("shutdown");
+      await expect(read).resolves.toMatchObject({ code: -32800 });
+      await shutdown;
+      await connection.sendNotification("exit");
+      expect(await transports.exited).toBe(0);
+      expect(events.some(event => event.type === "force-terminate")).toBe(false);
+    } finally {
+      connection.dispose();
+      await transports.terminate();
+    }
+  }, 30_000);
+
   test("preserves Worker heap evidence after real OOM without forwarding progress into JSON-RPC", async () => {
     // NODE_OPTIONS in the test runner overrides Worker resourceLimits even with a different Worker env/execArgv.
     // Start a clean parent process so this test always exhausts a small, verified heap.
