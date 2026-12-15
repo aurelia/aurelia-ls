@@ -150,21 +150,19 @@ async function previewRename(
     );
     if (!choice) return false;
     if (!stillCurrent()) throw new Error(changed);
-    const converted = await lsp.convertWorkspaceEdit(owner, edit, token);
-    if (!converted || !stillCurrent()) throw new Error(changed);
-    // Protect the final asynchronous replay and disk checks in both directions:
-    // a newly opened dirty dependency wasn't present in the original open set.
-    const buffers = () => vscode.workspace.textDocuments.filter(doc =>
-      languageClient.sessionForUri(doc.uri)?.client === owner.client);
-    const checked = new Map(buffers().map(doc => [doc, doc.version]));
-    const replay = await session.read(readPlan);
-    assertRenamePlan(initial.selectionKey, edit, replay);
-    await assertWorkspaceEditTransactionCurrent(vscode, edit, changed, converted);
-    const current = buffers();
-    if (!stillCurrent() || current.length !== checked.size
-      || current.some(doc => doc.isClosed || checked.get(doc) !== doc.version)) throw new Error(changed);
-    if (!await vscode.workspace.applyEdit(converted)) throw new Error(cancelled);
-    return true;
+    const inputs = session.watchEdit(sources.keys());
+    try {
+      const converted = await lsp.convertWorkspaceEdit(owner, edit, token);
+      if (!converted || !stillCurrent() || !inputs.current()) throw new Error(changed);
+      const replay = await session.read(readPlan);
+      assertRenamePlan(initial.selectionKey, edit, replay);
+      await assertWorkspaceEditTransactionCurrent(vscode, edit, changed, converted);
+      if (!stillCurrent() || !inputs.current()) throw new Error(changed);
+      if (!await vscode.workspace.applyEdit(converted)) throw new Error(cancelled);
+      return true;
+    } finally {
+      inputs.dispose();
+    }
   }
   throw new Error(changed);
 }

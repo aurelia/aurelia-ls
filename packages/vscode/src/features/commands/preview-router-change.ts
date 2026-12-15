@@ -173,24 +173,16 @@ export async function reviewRouterChange(
 
       // Guard the gap around the last semantic replay, including unedited dependencies
       // opened or changed while protocol conversion, disk and alias checks are pending.
-      const inputs = () => vscode.workspace.textDocuments.filter(doc =>
-        languageClient.sessionForUri(doc.uri)?.client === owner.client);
-      const checked = new Map(inputs().map(doc => [doc, doc.version]));
-      let moved = false;
-      const invalidate = () => { moved = true; };
-      const listeners = owner.fileEvents.flatMap(watcher =>
-        [watcher.onDidChange(invalidate), watcher.onDidCreate(invalidate), watcher.onDidDelete(invalidate)]);
+      const inputs = session.watchEdit([change.source.uri]);
       try {
         const edit = await lsp.convertWorkspaceEdit(owner, change.workspaceEdit, token);
-        if (!edit || moved || !current()) throw new Error(stale);
+        if (!edit || !inputs.current() || !current()) throw new Error(stale);
         await replay();
         await authenticate(ctx, entry, change, edit);
-        const now = inputs();
-        if (moved || !current() || now.length !== checked.size
-          || now.some(doc => doc.isClosed || checked.get(doc) !== doc.version)) throw new Error(stale);
+        if (!inputs.current() || !current()) throw new Error(stale);
         if (!await vscode.workspace.applyEdit(edit)) throw new Error("VS Code could not apply the change.");
       } finally {
-        for (const listener of listeners) listener.dispose();
+        inputs.dispose();
       }
       applied = { change, file };
       break;

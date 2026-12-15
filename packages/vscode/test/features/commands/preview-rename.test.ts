@@ -310,6 +310,70 @@ test("a new dirty dependency during final replay supersedes the plan", async () 
   expect(h.warn.mock.calls.at(-1)?.[0]).toContain("changed");
 });
 
+test.each(["open", "close", "replace", "dirty", "edit and save", "synchronized", "source"] as const)(
+  "only disk-only JSON model churn may cross the final rename replay: %s", async outcome => {
+    const h = harness();
+    const file = outcome === "synchronized" ? "aurelia.project.json" : outcome === "source" ? "other.ts" : "package.json";
+    const dependency = {
+      ...h.ts, uri: h.vscode.Uri.parse("file:///repo/" + file), isDirty: false, text: "{}",
+      languageId: outcome === "source" ? "typescript" : "json", getText: () => "{}",
+    };
+    const documents = h.vscode.workspace.textDocuments as unknown as (typeof h.ts)[];
+    if (outcome === "close" || outcome === "replace") documents.push(dependency);
+    h.readPlan.mockResolvedValueOnce(plan()).mockImplementationOnce(async () => {
+      if (outcome === "close" || outcome === "replace") {
+        dependency.isClosed = true;
+        documents.pop();
+        h.recorded.fireDocumentClosed(dependency);
+      }
+      if (outcome !== "close") {
+        const opened = { ...dependency, isClosed: false, isDirty: outcome === "dirty" };
+        documents.push(opened);
+        h.recorded.fireDocumentOpened(opened);
+        if (outcome === "edit and save") {
+          opened.version++;
+          opened.isDirty = true;
+          h.recorded.fireDocumentChanged(opened);
+          opened.isDirty = false;
+          h.recorded.fireDocumentChanged(opened);
+        }
+      }
+      return plan();
+    });
+    await h.run();
+    const unchanged = ["open", "close", "replace"].includes(outcome);
+    expect(h.apply).toHaveBeenCalledTimes(unchanged ? 1 : 0);
+    if (!unchanged) expect(h.warn.mock.calls.at(-1)?.[0]).toContain("changed");
+  },
+);
+
+test.each(["during conversion", "changed then closed", "watcher"])(
+  "does not spend consent after an intervening input change: %s", async outcome => {
+    const h = harness();
+    const dependency = { ...h.ts, uri: h.vscode.Uri.parse("file:///repo/other.ts"), text: "dirty" };
+    const watchers = new Set<() => void>();
+    const subscribe = (fn: () => void) => {
+      watchers.add(fn);
+      return { dispose() { watchers.delete(fn); } };
+    };
+    Object.assign(h.session, { fileEvents: [{ onDidCreate: subscribe, onDidDelete: subscribe, onDidChange: subscribe }] });
+    h.convertWorkspaceEdit.mockImplementationOnce(async () => {
+      if (outcome === "during conversion") h.vscode.workspace.textDocuments.push(dependency);
+      if (outcome === "changed then closed") {
+        h.recorded.fireDocumentOpened(dependency);
+        dependency.isClosed = true;
+        h.recorded.fireDocumentClosed(dependency);
+      }
+      if (outcome === "watcher") for (const fn of watchers) fn();
+      return h.converted;
+    });
+    await h.run();
+    expect(h.apply).not.toHaveBeenCalled();
+    expect(h.warn.mock.calls.at(-1)?.[0]).toContain("changed");
+    expect(watchers.size).toBe(0);
+  },
+);
+
 test.each(["cancel name", "decline", "new evidence", "changed target", "discarded origin", "changed session", "cancel progress", "disposed"])(
   "never applies a partial or stale preview: %s", async outcome => {
     const h = harness();

@@ -72,19 +72,28 @@ export function projectReviewSession(
   // A project review may sit in a picker or a native diff after its last read.
   // Losing that Worker must revoke the UI as well as requests. Do not bind this
   // lease to editor focus: inspecting a read-only diff deliberately changes it.
-  const watchProject = () => {
+  const watchProject = (editTargets?: ReadonlySet<string | null>) => {
     let revision = 0;
-    const observed = new WeakMap<TextDocument, { version: number; diskOnly: boolean }>();
+    type State = { version: number; diskOnly: boolean };
+    const observed = new WeakMap<TextDocument, State>();
+    const initial = editTargets && new Map<TextDocument, State>();
+    const diskOnly = (open: TextDocument) => diskOnlyJson(open)
+      && !editTargets?.has(documentUriIdentityKey(vscode, open.uri));
     const observe = (open: TextDocument) => {
-      const state = { version: open.version, diskOnly: diskOnlyJson(open) };
+      const state = { version: open.version, diskOnly: diskOnly(open) };
       observed.set(open, state);
       return state;
     };
-    const input = (uri: Uri) => /\.(?:[cm]?[jt]sx?|html|jsonc?|css)$/iu.test(uri.path) && sameSession(uri);
+    // At commitment protect the entire session, not only known review file
+    // kinds. Keep watching while converting, replaying and checking aliases.
+    const input = (uri: Uri) => (editTargets || /\.(?:[cm]?[jt]sx?|html|jsonc?|css)$/iu.test(uri.path)) && sameSession(uri);
     for (const open of vscode.workspace.textDocuments) {
-      if (input(open.uri)) observe(open);
+      if (input(open.uri)) {
+        const state = observe(open);
+        initial?.set(open, state);
+      }
     }
-    const change = (uri: Uri) => { if (input(uri)) revision++; };
+    const change = (uri: Uri) => { if (editTargets || input(uri)) revision++; };
     const subscriptions = [
       languageClient.onDidChangeSessions(() => { if (!sameSession(document.uri)) cancellation.cancel(); }),
       vscode.workspace.onDidOpenTextDocument(open => {
@@ -95,7 +104,7 @@ export function projectReviewSession(
       }),
       vscode.workspace.onDidChangeTextDocument(({ document: open }) => {
         const previous = observed.get(open);
-        if (previous?.version === open.version && previous.diskOnly === diskOnlyJson(open)) return;
+        if (previous?.version === open.version && previous.diskOnly === diskOnly(open)) return;
         if (input(open.uri)) {
           observe(open);
           revision++;
@@ -104,7 +113,7 @@ export function projectReviewSession(
       vscode.workspace.onDidCloseTextDocument(open => {
         if (open === document && open.isClosed) cancellation.cancel();
         const previous = observed.get(open);
-        if (previous && (!previous.diskOnly || previous.version !== open.version || !diskOnlyJson(open))) revision++;
+        if (previous && (!previous.diskOnly || previous.version !== open.version || !diskOnly(open))) revision++;
         observed.delete(open);
       }),
       ...session.fileEvents.flatMap(watcher => [
@@ -115,7 +124,21 @@ export function projectReviewSession(
     // Release our observers immediately, not only on command settlement.
     const dispose = () => { for (const subscription of subscriptions.splice(0)) subscription.dispose(); };
     subscriptions.push(token.onCancellationRequested(dispose));
-    return { get revision() { return revision; }, dispose };
+    // Events catch transient edits (including edits followed by close). Check
+    // the actual open set too: a model can move before its event is delivered.
+    const editInputsCurrent = () => {
+      if (!initial || revision || !current()) return false;
+      const now = new Set(vscode.workspace.textDocuments.filter(doc => sameSession(doc.uri)));
+      for (const [doc, state] of initial) {
+        if (doc.version !== state.version || state.diskOnly !== diskOnly(doc)) return false;
+        if (!state.diskOnly && (doc.isClosed || !now.has(doc))) return false;
+      }
+      for (const doc of now) {
+        if (!initial.has(doc) && !diskOnly(doc)) return false;
+      }
+      return true;
+    };
+    return { get revision() { return revision; }, dispose, editInputsCurrent };
   };
   const read = <T>(request: () => Promise<T>) => vscode.window.withProgress({
     location: vscode.ProgressLocation.Notification, title, cancellable: true,
@@ -219,5 +242,10 @@ export function projectReviewSession(
     };
     return { ready: () => ready(), unsaved, navigate };
   };
-  return { params, current, sameOrigin, read, guard, watchProject };
+  const watchEdit = (uris: Iterable<string>) => {
+    const targets = new Set([...uris].map(uri => documentUriIdentityKey(vscode, uri)));
+    const watch = watchProject(targets);
+    return { current: watch.editInputsCurrent, dispose: watch.dispose };
+  };
+  return { params, current, sameOrigin, read, guard, watchProject, watchEdit };
 }

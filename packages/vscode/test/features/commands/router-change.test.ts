@@ -125,6 +125,18 @@ function harness() {
     message, picker, open, show, run, vscode };
 }
 
+test("a clean background manifest open during conversion doesn't withdraw a verified site edit", async () => {
+  const h = harness();
+  h.convert.mockImplementationOnce(async () => {
+    const manifest = { ...h.sibling, uri: h.vscode.Uri.parse("file:///repo/package.json"), languageId: "json" };
+    (h.vscode.workspace.textDocuments as unknown as object[]).push(manifest);
+    return h.converted;
+  });
+  expect(await h.run()).toBe("applied");
+  expect(h.apply).toHaveBeenCalledOnce();
+  expect(h.watch.size).toBe(0);
+});
+
 test("previews one exact occurrence, replays all mounts and submits only the converted proof", async () => {
   const h = harness();
   h.message.mockReturnValueOnce({ title: "Open Changed Site" });
