@@ -57,6 +57,67 @@ test('one authored site can be changed and unchanged in separate placements, wit
   expect(filtered.value.manualChecks.length).toBeGreaterThan(0);
 });
 
+test('validate both ids before intersecting a point, including noncontiguous source aliases', () => {
+  const alias = path.dirname(file) + path.sep + '.' + path.sep + path.basename(file);
+  const other = path.join(root, 'second.html');
+  const inventory = build([
+    base,
+    { ...base, status: 'unknown', source: { ...at(1), filePath: alias } },
+    { ...base, source: { filePath: file, start: 5, end: 9 } },
+    { ...base, source: { ...at(1), filePath: other } },
+  ]);
+  const point = { filePath: file, offset: 5 };
+  const shared = ask(inventory, { source: point });
+  expect(shared.value.rows).toHaveLength(3);
+  const first = shared.value.rows.find(row => row.status === 'unknown')!;
+  const second = shared.value.rows.find(row => row.source.start === 5)!;
+  const selection = { rowId: first.id, siteId: second.siteId };
+  expect(ask(inventory, selection)).toMatchObject({ result: 'answered', value: { rows: [], selectionProblem: null } });
+  expect(ask(inventory, { rowId: 'stale', siteId: 'stale' }).value.selectionProblem).toBe('row-not-found');
+  expect(ask(inventory, { ...selection, siteId: 'stale' }).value.selectionProblem).toBe('site-not-found');
+  expect(ask(inventory, { rowId: first.id, source: point }).value.rows).toEqual([first]);
+  expect(ask(inventory, { rowId: first.id, source: { filePath: other } }).value.rows).toEqual([]);
+  expect(ask(inventory, { siteId: first.siteId, source: point }).value.rows).toHaveLength(2);
+  expect(ask(inventory, { source: { filePath: alias, offset: 8 } }).value.rows).toEqual([second]);
+  const query = { ...request, siteId: second.siteId, source: { filePath: path.join(root, 'unobserved.html') } };
+  const key = migrationSelectorKey(query, 'workspace');
+  expect(inventory.page(query, key, true).value.rows).toEqual([]);
+  expect(() => inventory.page(query, key, false)).toThrow(/observed dependency/);
+});
+
+test('points select all and only overlapping placements, including an outer expression', () => {
+  const sources = [
+    { ...at(0), end: 100 }, at(1), at(4), at(12), at(56), at(97), at(97), at(111),
+  ];
+  for (const spans of [sources, sources.slice(1)]) {
+    const inventory = build(spans.map(source => ({ ...base, source })));
+    const full = ask(inventory).value.rows;
+    for (const offset of [0, 1, 4, 8, 11, 64, 97, 99, 100, 103, 104, 112, 121]) {
+      const expected = full.filter(row => row.source.start <= offset && offset < row.source.end);
+      const source = { filePath: file, offset };
+      expect(ask(inventory, { source }).value.rows).toEqual(expected);
+      expect(sites(inventory, { source }).value.rows.map(row => row.siteId)).toEqual([...new Set(expected.map(row => row.siteId))]);
+    }
+  }
+});
+
+test('wire evidence and site history stay distinct even when placements otherwise repeat', () => {
+  const after = { href: null, address: null, destination: null, copied: null, reload: null, summary: 'open', disposition: 'open' };
+  const items = [1, 10, 20].map(start => ({
+    ...base, source: at(start), after: start === 20 ? { ...after, previousHref: null } : after,
+  }));
+  const inventory = new RouterMigrationInventory('alpha', root, 'installed', request.target, 'first', items,
+    undefined, undefined, new Map(items.map(item => [item, { differences: [], history: ['Check ' + item.source.start] }])));
+  const entries = ask(inventory).value.rows;
+  expect(entries[0]!.after).not.toHaveProperty('previousHref');
+  expect(entries[2]!.after).toHaveProperty('previousHref', null);
+  const bySite = sites(inventory).value.rows;
+  for (const [i, site] of bySite.entries()) {
+    expect(site.rowId).toBe(entries[i]!.id);
+    expect(site.manualChecks).toEqual(['Check ' + site.source.start, 'Verify copied URLs']);
+  }
+});
+
 test('size zero keeps counts; one-byte steps progress and replay through a fresh ordering with no lost lookahead', () => {
   const inventory = build();
   const first = ask(inventory, { page: { size: 0 } });

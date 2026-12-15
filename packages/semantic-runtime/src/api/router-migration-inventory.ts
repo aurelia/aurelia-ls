@@ -13,7 +13,7 @@ import type { KernelStoreReadView } from '../kernel/store.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import {
   answer, assertSemanticRuntimePageInput, bindSemanticRuntimePageInput, COMPLETE_COLLECTION_ANSWER_OPTIONS,
-  NON_APPLICABLE_ANSWER_OPTIONS, pageRows,
+  NON_APPLICABLE_ANSWER_OPTIONS, pageProjectedRows,
 } from './answer-helpers.js';
 import type { SemanticRuntimeAnalysisReceipt, SemanticRuntimeAnalysisReceiptBuilder } from './analysis-receipt.js';
 import { SemanticRuntimeAnswerCoverage, SemanticRuntimeAnswerResult, type SemanticRuntimeAnswer } from './contracts.js';
@@ -24,7 +24,7 @@ import {
   type SemanticRouterMigrationResult, type SemanticRouterMigrationRow, type SemanticRouterMigrationSource,
   type SemanticRouterMigrationSitesResult,
 } from './router-migration.js';
-import { groupMigrationSites, projectMigrationSite, RouterMigrationSiteIndex } from './router-migration-sites.js';
+import { describeMigrationSite, MigrationRecords, projectMigrationSite, RouterMigrationSiteIndex } from './router-migration-sites.js';
 
 const order = 'router-migration:source-placement:1';
 const retentionLimit = 4 * 1024 * 1024;
@@ -121,13 +121,57 @@ export function migrationSourceCoverage(
   return { discoveryLimit, unreviewed: unreviewed.sort(lexical) };
 }
 
-function count(rows: readonly SemanticRouterMigrationEntry[]): SemanticRouterMigrationCounts {
+interface PlacementBody {
+  readonly fields: Omit<SemanticRouterMigrationEntry, 'id' | 'siteId' | 'source'>;
+  readonly evidence?: RouterMigrationSiteEvidence;
+  readonly ownerDigest: string | null;
+}
+
+interface Placement extends Pick<SemanticRouterMigrationEntry, 'id' | 'siteId' | 'source'> {
+  readonly ordinal: number;
+  readonly body: PlacementBody;
+}
+
+/** Authored spans usually advance together, including repeated identical mounts.
+ * Nested expressions and alternate file spellings need not: keep the original
+ * order and fall back to the exact overlap predicate for such files. */
+class SourcePlacements {
+  private readonly rows: Placement[] = [];
+  private ordered = true;
+
+  add(row: Placement): void {
+    const last = this.rows.at(-1)?.source;
+    if (last && (last.start > row.source.start || last.end > row.source.end)) this.ordered = false;
+    this.rows.push(row);
+  }
+
+  candidates(offset: number | undefined): readonly Placement[] {
+    if (offset == null || !this.ordered) return this.rows;
+    let low = 0;
+    let high = this.rows.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (this.rows[mid]!.source.end <= offset) low = mid + 1;
+      else high = mid;
+    }
+    while (high < this.rows.length && this.rows[high]!.source.start <= offset) high++;
+    return this.rows.slice(low, high);
+  }
+}
+
+function expand({ source, id, siteId, body }: Placement): SemanticRouterMigrationEntry {
+  return { source, ...body.fields, id, siteId };
+}
+
+function count(rows: readonly (SemanticRouterMigrationEntry | Placement)[]): SemanticRouterMigrationCounts {
   const sites = new Set<string>();
   const statuses = { changed: 0, unchanged: 0, unknown: 0, notOurs: 0, gap: 0 };
   const sitesByStatus = { ...statuses };
   const seen = new Set<string>();
   const kinds = { template: 0, imperative: 0, guard: 0 };
-  for (const { status, kind, siteId } of rows) {
+  for (const row of rows) {
+    const { siteId } = row;
+    const { status, kind } = 'body' in row ? row.body.fields : row;
     const key = status === 'not-ours' ? 'notOurs' : status;
     sites.add(siteId);
     statuses[key]++;
@@ -181,11 +225,13 @@ export class RouterMigrationInventory {
   readonly revision: string;
   readonly totals: SemanticRouterMigrationCounts;
   readonly bytes: number;
-  private readonly rows: readonly SemanticRouterMigrationEntry[];
+  private readonly rows: readonly Placement[];
+  private readonly byId = new Map<string, Placement>();
+  private readonly bySite = new Map<string, Placement[]>();
+  private readonly byFile = new Map<string, SourcePlacements>();
+  private lastSelection?: { key: string; selected: readonly Placement[]; counts: SemanticRouterMigrationCounts };
   private readonly manualChecks: readonly string[];
-  private readonly siteEvidence = new Map<string, RouterMigrationSiteEvidence>();
   private siteIndex?: RouterMigrationSiteIndex;
-  private readonly abbreviatedOwners = new Map<string, string>();
   private readonly truncated: boolean;
   private readonly sourceSummary: string;
   private readonly hasUnreviewedTemplates: boolean;
@@ -219,28 +265,28 @@ export class RouterMigrationInventory {
     if (discoveryLimit != null || this.hasUnreviewedTemplates) hash.update(JSON.stringify([discoveryLimit, unreviewed]));
     for (const { fingerprint } of ordered) hash.update(fingerprint);
     this.revision = hash.digest('base64url');
-    let bytes = 0;
-    this.rows = ordered.map(({ row, site }, i) => {
+    const records = new MigrationRecords<PlacementBody>();
+    this.rows = ordered.map(({ row, site }, ordinal) => {
       signal?.throwIfAborted();
-      const entry = {
-        ...boundEvidence(row),
-        id: digest(`${this.revision}:row:${i}`),
-        siteId: digest(`${this.revision}:site:${site}`),
-      };
-      if (row.owner != null && row.owner.length > ownerLimit) {
-        this.abbreviatedOwners.set(entry.id, digest(JSON.stringify(row.owner)));
-      }
-      bytes += Buffer.byteLength(JSON.stringify(entry));
-      const facts = evidence?.get(row);
-      if (facts) {
-        this.siteEvidence.set(entry.id, facts);
-        bytes += Buffer.byteLength(JSON.stringify(facts));
-      }
-      return entry;
+      const { source, ...fields } = boundEvidence(row);
+      const id = digest(`${this.revision}:row:${ordinal}`);
+      const siteId = digest(`${this.revision}:site:${site}`);
+      const ownerDigest = row.owner != null && row.owner.length > ownerLimit ? digest(JSON.stringify(row.owner)) : null;
+      const placement = records.record({ source, id, siteId, ordinal }, { fields, evidence: evidence?.get(row), ownerDigest });
+      this.byId.set(id, placement);
+      const members = this.bySite.get(siteId) ?? [];
+      members.push(placement);
+      this.bySite.set(siteId, members);
+      const file = canonicalTypeSystemPath(source.filePath);
+      const authored = this.byFile.get(file) ?? new SourcePlacements();
+      authored.add(placement);
+      this.byFile.set(file, authored);
+      return placement;
     });
-    this.bytes = bytes;
+    // The indexes and single continuation window reference these same locations by ordinal.
+    this.bytes = records.bytes + 4 * Uint32Array.BYTES_PER_ELEMENT * this.rows.length;
     this.totals = count(this.rows);
-    const abbreviated = this.rows.some(row => row.omissions.length > 0);
+    const abbreviated = this.rows.some(row => row.body.fields.omissions.length > 0);
     this.truncated = abbreviated || discoveryLimit != null;
     const unreviewedCount = `${unreviewed.length} unreviewed HTML template candidate(s)`;
     const examples = unreviewed.slice(0, 3).map(file => JSON.stringify(file)).filter(file => file.length <= 128);
@@ -261,31 +307,40 @@ export class RouterMigrationInventory {
     ];
   }
 
-  private select(request: SemanticRouterMigrationRequest, authoredSource: boolean) {
+  private select(request: SemanticRouterMigrationRequest, key: string, authoredSource: boolean) {
     const { source, status, kind, owner, rowId, siteId, signal } = request;
+    signal?.throwIfAborted();
     const file = source == null ? null : canonicalTypeSystemPath(source.filePath);
-    if (!authoredSource && !this.rows.some(row => canonicalTypeSystemPath(row.source.filePath) === file)) {
+    const authored = file == null ? undefined : this.byFile.get(file);
+    if (!authoredSource && !authored) {
       throw new Error('Router migration source must belong to the selected project or an observed dependency.');
     }
-    const offset = source?.offset;
-    const ownerKey = owner != null && owner.length > ownerLimit ? digest(JSON.stringify(owner)) : null;
-    let foundRow = rowId == null;
-    let foundSite = siteId == null;
     const unfiltered = rowId == null && siteId == null && status == null && kind == null && owner == null && file == null;
-    const selected = unfiltered ? this.rows : this.rows.filter(row => {
+    if (unfiltered) return { selected: this.rows, counts: this.totals, selectionProblem: null };
+    if (this.lastSelection?.key === key) return { ...this.lastSelection, selectionProblem: null };
+
+    // Membership is independent of intersection: two valid but unrelated ids select zero rows.
+    const one = rowId == null ? undefined : this.byId.get(rowId);
+    const members = siteId == null ? undefined : this.bySite.get(siteId);
+    const selectionProblem = rowId != null && !one ? 'row-not-found' : siteId != null && !members ? 'site-not-found' : null;
+    if (selectionProblem) return { selected: [], counts: count([]), selectionProblem } as const;
+
+    const offset = source?.offset;
+    const byId = one ? [one] : members;
+    const candidates = byId ?? (file == null ? this.rows : authored?.candidates(offset) ?? []);
+    const ownerKey = owner != null && owner.length > ownerLimit ? digest(JSON.stringify(owner)) : null;
+    const selected = candidates.filter(row => {
       signal?.throwIfAborted();
-      if (row.id === rowId) foundRow = true;
-      if (row.siteId === siteId) foundSite = true;
-      return (rowId == null || row.id === rowId) && (siteId == null || row.siteId === siteId)
-        && (status == null || row.status === status) && (kind == null || row.kind === kind)
-        && (owner == null || (ownerKey == null
-          ? row.owner === owner && !this.abbreviatedOwners.has(row.id)
-          : this.abbreviatedOwners.get(row.id) === ownerKey))
-        && (file == null || canonicalTypeSystemPath(row.source.filePath) === file)
+      const { fields, ownerDigest } = row.body;
+      return (siteId == null || row.siteId === siteId)
+        && (status == null || fields.status === status) && (kind == null || fields.kind === kind)
+        && (owner == null || (ownerKey == null ? fields.owner === owner && ownerDigest == null : ownerDigest === ownerKey))
+        && (file == null || !byId || canonicalTypeSystemPath(row.source.filePath) === file)
         && (offset == null || (row.source.start <= offset && offset < row.source.end));
     });
-    const selectionProblem = !foundRow ? 'row-not-found' : !foundSite ? 'site-not-found' : null;
-    return { selected, unfiltered, selectionProblem } as const;
+    const counts = count(selected);
+    this.lastSelection = { key, selected, counts };
+    return { selected, counts, selectionProblem: null };
   }
 
   page(
@@ -294,13 +349,17 @@ export class RouterMigrationInventory {
     authoredSource = true,
   ): SemanticRuntimeAnswer<SemanticRouterMigrationResult> {
     const target = this.target;
-    const { selected, unfiltered, selectionProblem } = this.select(request, authoredSource);
-    const { page, rows } = pageRows(selected, bindSemanticRuntimePageInput(request.page, {
+    const { selected, counts, selectionProblem } = this.select(request, queryKey, authoredSource);
+    const { page, rows } = pageProjectedRows(selected, bindSemanticRuntimePageInput(request.page, {
       queryKey, epochKey: this.revision, orderingKey: order,
     }, {
       maxSize: Math.min(request.pagePolicy?.maxSize ?? 200, 200),
       maxRowsJsonBytes: Math.min(request.pagePolicy?.maxRowsJsonBytes ?? 256 * 1024, 256 * 1024),
-    }));
+    }), placement => {
+      request.signal?.throwIfAborted();
+      // One clone per placement: shared fields may not alias siblings in the caller's answer.
+      return structuredClone(expand(placement));
+    }, { unboundCursorBasis: () => this.revision });
     const totals = this.totals;
     const invalid = selectionProblem != null || page.cursorProblem != null;
     const summary = page.cursorProblem?.message ?? (selectionProblem != null
@@ -312,7 +371,7 @@ export class RouterMigrationInventory {
     const value: SemanticRouterMigrationResult = {
       projectKey: this.projectKey, projectRoot: this.projectRoot, activeProfile: this.activeProfile,
       target, targetRevision: frameworkRevision(target)!, revision: this.revision,
-      totals, selected: unfiltered ? totals : count(selected), pageCounts: count(rows), rows, selectionProblem,
+      totals, selected: counts, pageCounts: count(rows), rows, selectionProblem,
       manualChecks: invalid ? [] : this.manualChecks, summary,
     };
     return answer(invalid ? SemanticRuntimeAnswerResult.Invalid : SemanticRuntimeAnswerResult.Answered, summary, value,
@@ -326,21 +385,27 @@ export class RouterMigrationInventory {
   ): SemanticRuntimeAnswer<SemanticRouterMigrationSitesResult> {
     if (request.rowId != null) throw new TypeError('Select a complete router site, not a placement row.');
     const { signal } = request;
+    signal?.throwIfAborted();
     if (this.siteIndex?.selector === queryKey) return this.siteIndex.sitePage(request, queryKey);
-    const { selected, unfiltered, selectionProblem } = this.select(request, authoredSource);
-    const groups = groupMigrationSites(this.rows, this.siteEvidence, signal);
-    const matches = unfiltered ? null : new Set(selected);
+    const { selected, counts, selectionProblem } = this.select(request, queryKey, authoredSource);
+    // Expand only matching sites, but use every placement in each. The first matching
+    // placement need not be the first authored one, so keep the original tie order.
+    const matches = selected === this.rows ? null : new Set(selected.map(row => row.id));
+    const sites = matches == null ? [...this.bySite.values()]
+      : [...new Set(selected.map(row => this.bySite.get(row.siteId)!))].sort((a, b) => a[0]!.ordinal - b[0]!.ordinal);
+    const evidence = (id: string) => this.byId.get(id)!.body.evidence;
+    const groups = sites.map(site => describeMigrationSite(site.map(expand), evidence, signal)).sort((a, b) => a.order - b.order);
     function* project() {
       for (const group of groups) {
         signal?.throwIfAborted();
-        const matching = matches == null ? group.all : group.all.filter(row => matches.has(row));
-        if (matching.length) yield projectMigrationSite(group, matching, count);
+        const matching = matches == null ? group.all : group.all.filter(row => matches.has(row.id));
+        yield projectMigrationSite(group, matching, count);
       }
     }
     const index = new RouterMigrationSiteIndex(queryKey, {
       projectKey: this.projectKey, projectRoot: this.projectRoot, activeProfile: this.activeProfile,
       target: this.target, targetRevision: frameworkRevision(this.target)!, revision: this.revision,
-      inventoryBasisRevision: this.basisRevision, totals: this.totals, selected: unfiltered ? this.totals : count(selected),
+      inventoryBasisRevision: this.basisRevision, totals: this.totals, selected: counts,
       selectionProblem, manualChecks: this.manualChecks,
     }, this.sourceSummary, this.coverage(false).coverage, project());
     const result = index.sitePage(request, queryKey);

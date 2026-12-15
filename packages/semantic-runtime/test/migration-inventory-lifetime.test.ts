@@ -310,7 +310,10 @@ test('site review and flat placement pages share one managed proof without shari
   } finally { await session.dispose(); dispose(); }
 }, 120_000);
 
-test('oversized placement evidence scans once for a retained site traversal and is never substituted for detail', async () => {
+test.each([
+  { evidence: 'repeated', scans: 1 },
+  { evidence: 'distinct', scans: 3 },
+])('oversized $evidence evidence keeps location identity without substituting summaries for detail', async ({ evidence, scans }) => {
   const { options, file, collect, overlay, lateProbe, dispose } = controlled();
   const runtime = await createSemanticRuntime(options);
   const template = collect.getMockImplementation()!;
@@ -322,7 +325,10 @@ test('oversized placement evidence scans once for a retained site traversal and 
       summary: 'x'.repeat(4096), address: null, destination: null, href: null,
       reload: null, copied: null, disposition: 'unknown',
     };
-    return Array.from({ length }, (_, i) => ({ ...base!, before, source: { filePath: file, start: i, end: i + 1 } }));
+    return Array.from({ length }, (_, i) => ({
+      ...base!, source: { filePath: file, start: i, end: i + 1 },
+      before: { ...before, summary: evidence === 'repeated' ? before.summary : before.summary + i },
+    }));
   });
   try {
     expect(4096 * length).toBeGreaterThan(4 * 1024 * 1024);
@@ -339,20 +345,34 @@ test('oversized placement evidence scans once for a retained site traversal and 
     }
     expect(offsets).toEqual(Array.from({ length }, (_, i) => i));
     expect(collect).toHaveBeenCalledTimes(1);
-    // Changing selector scope cannot borrow the previous selection; a detail
-    // request needs full evidence and may not consume the compact cache.
+    // Only the lossless inventory can satisfy another scope. Distinct oversized
+    // bodies leave just the summary index; both requests then need fresh scans.
     expect(runtime.routerMigrationSites({ ...input, status: 'changed' }).value.rows).toHaveLength(0);
-    const detail = runtime.routerMigration({ ...input, page: { size: 1 } });
-    expect(detail.value.rows[0]!.before?.summary).toHaveLength(4096);
-    expect(collect).toHaveBeenCalledTimes(3);
+    const detail = runtime.routerMigration({ ...input, page: { size: 200 }, pagePolicy: { maxRowsJsonBytes: 12000 } });
+    const [one, two] = detail.value.rows;
+    expect(detail.value.rows).toHaveLength(2);
+    expect(detail.page!.estimatedRowsJsonBytes).toBe(Buffer.byteLength(JSON.stringify(detail.value.rows)));
+    expect(one!.before?.summary).toBe('x'.repeat(4096) + (evidence === 'repeated' ? '' : '0'));
+    expect(two!.before?.summary).toBe('x'.repeat(4096) + (evidence === 'repeated' ? '' : '1'));
+    expect(two!.id).not.toBe(one!.id);
+    expect(two!.siteId).not.toBe(one!.siteId);
+    expect(collect).toHaveBeenCalledTimes(scans);
+    if (evidence === 'repeated') {
+      const expected = structuredClone(one);
+      Object.assign(one!.before!, { summary: 'mutated' });
+      expect(two!.before?.summary).toBe('x'.repeat(4096));
+      expect(runtime.routerMigration({ ...input, rowId: one!.id }).value.rows).toEqual([expected]);
+      const next = runtime.routerMigration({ ...input, page: { cursor: detail.page!.nextCursor, size: 1 } });
+      expect(next.value.rows[0]!.source.start).toBe(2);
+    }
     const warm = runtime.routerMigrationSites({ ...input, page: { size: 1, cursor: first } });
     expect(warm.value.rows[0]!.rowId).toBe(detail.value.rows[0]!.id);
-    expect(collect).toHaveBeenCalledTimes(3);
+    expect(collect).toHaveBeenCalledTimes(scans);
     overlay.write(lateProbe, 'off-page changed input');
     const invalid = runtime.routerMigrationSites({ ...input, page: { size: 1, cursor: first } });
     expect(invalid.page?.cursorProblem?.kind).toBe('stale');
     expect(invalid.value.rows).toEqual([]);
-    expect(collect).toHaveBeenCalledTimes(4);
+    expect(collect).toHaveBeenCalledTimes(scans + 1);
   } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
 }, 120_000);
 

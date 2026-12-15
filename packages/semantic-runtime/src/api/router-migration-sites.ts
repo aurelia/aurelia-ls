@@ -25,43 +25,35 @@ export interface MigrationSiteGroup {
   readonly order: number;
 }
 
-export function groupMigrationSites(
-  rows: readonly Entry[], evidence: ReadonlyMap<string, RouterMigrationSiteEvidence>, signal?: AbortSignal,
-): readonly MigrationSiteGroup[] {
-  const groups = new Map<string, Entry[]>();
-  for (const row of rows) {
+export function describeMigrationSite(
+  all: readonly Entry[], evidence: (rowId: string) => RouterMigrationSiteEvidence | undefined, signal?: AbortSignal,
+): MigrationSiteGroup {
+  const channels = new Set<Difference>();
+  const checks = new Set<string>();
+  const descriptions = new Map<string, number>();
+  for (const entry of all) {
     signal?.throwIfAborted();
-    const group = groups.get(row.siteId);
-    if (group == null) groups.set(row.siteId, [row]);
-    else group.push(row);
-  }
-  return [...groups.values()].map(all => {
-    const channels = new Set<Difference>();
-    const checks = new Set<string>();
-    const descriptions = new Map<string, number>();
-    for (const entry of all) {
-      const facts = evidence.get(entry.id);
-      if (entry.status === 'changed') {
-        const description = describe(entry, facts?.differences ?? []);
-        const rank = priority.findIndex(kind => facts?.differences.includes(kind));
-        descriptions.set(description, Math.min(descriptions.get(description) ?? priority.length,
-          rank < 0 ? priority.length : rank));
-        if (facts?.differences.length) {
-          for (const kind of facts.differences) channels.add(kind);
-        } else channels.add('other');
-      }
-      for (const check of facts?.history ?? []) checks.add(check);
-      entry.manualChecks.forEach((text, index) => {
-        if (index !== facts?.reminder) checks.add(text);
-      });
+    const facts = evidence(entry.id);
+    if (entry.status === 'changed') {
+      const description = describe(entry, facts?.differences ?? []);
+      const rank = priority.findIndex(kind => facts?.differences.includes(kind));
+      descriptions.set(description, Math.min(descriptions.get(description) ?? priority.length,
+        rank < 0 ? priority.length : rank));
+      if (facts?.differences.length) {
+        for (const kind of facts.differences) channels.add(kind);
+      } else channels.add('other');
     }
-    const differences = priority.filter(kind => channels.has(kind));
-    const uncertain = all.some(entry => entry.status === 'gap' || entry.status === 'unknown');
-    const order = differences.length ? priority.indexOf(differences[0]!)
-      : uncertain ? priority.length : all.some(entry => entry.status === 'unchanged') ? priority.length + 1 : priority.length + 2;
-    const sorted = [...descriptions].sort((a, b) => a[1] - b[1]).map(([text]) => text);
-    return { all, differences, checks: [...checks], descriptions: sorted, order };
-  }).sort((a, b) => a.order - b.order);
+    for (const check of facts?.history ?? []) checks.add(check);
+    entry.manualChecks.forEach((text, index) => {
+      if (index !== facts?.reminder) checks.add(text);
+    });
+  }
+  const differences = priority.filter(kind => channels.has(kind));
+  const uncertain = all.some(entry => entry.status === 'gap' || entry.status === 'unknown');
+  const order = differences.length ? priority.indexOf(differences[0]!)
+    : uncertain ? priority.length : all.some(entry => entry.status === 'unchanged') ? priority.length + 1 : priority.length + 2;
+  const sorted = [...descriptions].sort((a, b) => a[1] - b[1]).map(([text]) => text);
+  return { all, differences, checks: [...checks], descriptions: sorted, order };
 }
 
 /** Keep the disagreement itself visible. Names alone do not identify a
@@ -213,8 +205,26 @@ function pageCounts(rows: readonly Site[]): Counts {
   return total;
 }
 
+/** Construction only. Count each distinct wire body once, plus every location
+ * and its reference. Retain the shared objects, not a second set of JSON keys. */
+export class MigrationRecords<T extends object> {
+  private readonly table = new Map<string, T>();
+  bytes = 0;
+
+  record<L extends object>(location: L, body: T): L & { readonly body: T } {
+    const encoded = JSON.stringify(body);
+    const shared = this.table.get(encoded);
+    if (!shared) {
+      this.table.set(encoded, body);
+      this.bytes += Buffer.byteLength(encoded);
+    }
+    this.bytes += Buffer.byteLength(JSON.stringify(location)) + Uint32Array.BYTES_PER_ELEMENT;
+    return { ...location, body: shared ?? body };
+  }
+}
+
 type SiteBody = Omit<Site, 'siteId' | 'rowId' | 'source'>;
-type SiteLocation = Pick<Site, 'siteId' | 'rowId' | 'source'> & { readonly body: number };
+type SiteLocation = Pick<Site, 'siteId' | 'rowId' | 'source'> & { readonly body: SiteBody };
 type SiteHeader = Omit<SemanticRouterMigrationSitesResult, 'rows' | 'pageCounts' | 'summary'>;
 
 /** A single filter's detached, source-addressed projection. The full inventory
@@ -224,7 +234,6 @@ export class RouterMigrationSiteIndex {
   readonly bytes: number;
   readonly projectKey: string;
   private readonly locations: SiteLocation[] = [];
-  private readonly bodies: SiteBody[] = [];
   private readonly limited: boolean;
 
   constructor(
@@ -235,23 +244,12 @@ export class RouterMigrationSiteIndex {
     sites: Iterable<Site>,
   ) {
     this.projectKey = header.projectKey;
-    let bytes = 0;
-    const table = new Map<string, number>();
+    const records = new MigrationRecords<SiteBody>();
     for (const { siteId, rowId, source, ...body } of sites) {
-      const encoded = JSON.stringify(body);
-      let index = table.get(encoded);
-      if (index == null) {
-        index = this.bodies.length;
-        this.bodies.push(body);
-        table.set(encoded, index);
-        bytes += Buffer.byteLength(encoded);
-      }
-      const location = { siteId, rowId, source, body: index };
-      this.locations.push(location);
-      bytes += Buffer.byteLength(JSON.stringify(location));
+      this.locations.push(records.record({ siteId, rowId, source }, body));
     }
-    this.bytes = bytes;
-    this.limited = this.bodies.some(body => body.omissions.length > 0);
+    this.bytes = records.bytes;
+    this.limited = this.locations.some(location => location.body.omissions.length > 0);
   }
 
   sitePage(
@@ -267,7 +265,7 @@ export class RouterMigrationSiteIndex {
       maxRowsJsonBytes: Math.min(request.pagePolicy?.maxRowsJsonBytes ?? 256 * 1024, 256 * 1024),
     }), ({ siteId, rowId, source, body }) => {
       request.signal?.throwIfAborted();
-      return { siteId, rowId, source, ...structuredClone(this.bodies[body]!) };
+      return { siteId, rowId, source, ...structuredClone(body) };
     }, { unboundCursorBasis: () => revision });
     const invalid = selectionProblem != null || page.cursorProblem != null;
     const summary = page.cursorProblem?.message ?? (selectionProblem != null
