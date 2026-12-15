@@ -361,6 +361,8 @@ jobs:
         run: pnpm verify:ide:vsix
 
       - name: Test the exact installed VSIX on ${{ matrix.label }}
+        env:
+          AURELIA_LS_EXTENSION_HOST_GREP: ""
         run: pnpm --filter aurelia-2 run test:extension-host:installed:${{ matrix.lane }}:built
 
       - name: Re-verify the accepted VSIX

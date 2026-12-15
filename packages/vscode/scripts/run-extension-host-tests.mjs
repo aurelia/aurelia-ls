@@ -28,6 +28,7 @@ import {
 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { publicationSubtreeContentShape } from "../test/extension-host/resource-discovery-host-driver.cjs";
+import { createTestSelection } from "../test/extension-host/test-completion.cjs";
 import { pageDrainMainSource } from "../test/fixtures/resource-discovery-page-drain.mjs";
 import { extensionHostStaticContractSha256 } from "./extension-host-static-contract.mjs";
 import { minimumVSCodeVersion } from "./extension-host-version-contract.mjs";
@@ -288,6 +289,7 @@ export async function runExtensionHostTests(plan, dependencies = {}) {
     );
   }
 
+  const selection = createTestSelection();
   for (const shard of plan.shards) {
     const workspace = prepareWorkspace(shard, {
       transport: plan.transport,
@@ -309,7 +311,7 @@ export async function runExtensionHostTests(plan, dependencies = {}) {
       resolvedVersion,
       renameUiPort,
     );
-    await runTests({
+    const fullShard = await selection.launch(runTests, {
       vscodeExecutablePath,
       extensionDevelopmentPath,
       extensionTestsPath,
@@ -335,14 +337,12 @@ export async function runExtensionHostTests(plan, dependencies = {}) {
       if (postRunStaticContractSha256 !== staticContractSha256) {
         throw new Error("The Extension Host static contract changed during launch.");
       }
-      authenticateReport({
-        plan,
-        resolvedVersion,
-        staticContractSha256,
-        workspace,
-      });
+      if (fullShard || existsSync(workspace.resourceDiscoveryReport)) {
+        authenticateReport({ plan, resolvedVersion, staticContractSha256, workspace });
+      }
     }
   }
+  return selection.finish();
 }
 
 /** Install and exercise the current-HEAD VSIX while the inert driver remains the sole development extension. */
@@ -427,6 +427,7 @@ export async function runInstalledVsixExtensionHostTests(plan, dependencies = {}
 
   const staticContractSha256 = extensionHostStaticContractSha256(product.extensionPath);
   const installedProductPath = product.extensionPath;
+  const selection = createTestSelection();
   for (const shard of plan.shards) {
     const workspace = (dependencies.prepareWorkspace ?? prepareTestWorkspace)(shard, {
       transport: plan.transport,
@@ -442,7 +443,7 @@ export async function runInstalledVsixExtensionHostTests(plan, dependencies = {}
       identity: receipt.identity,
       extensionsDirectory,
     });
-    await electron.runTests({
+    const fullShard = await selection.launch(electron.runTests, {
       vscodeExecutablePath,
       extensionDevelopmentPath: installedDriverRoot,
       extensionTestsPath,
@@ -457,7 +458,7 @@ export async function runInstalledVsixExtensionHostTests(plan, dependencies = {}
       ],
       extensionTestsEnv: env,
     });
-    if (shard === "product-support") {
+    if (shard === "product-support" && (fullShard || existsSync(workspace.resourceDiscoveryReport))) {
       (dependencies.authenticateReport ?? authenticateProductSupportReport)({
         plan, resolvedVersion, staticContractSha256, workspace,
       });
@@ -474,6 +475,7 @@ export async function runInstalledVsixExtensionHostTests(plan, dependencies = {}
       throw new Error("Installed VSIX static contract changed during full host acceptance.");
     }
   }
+  const counts = selection.finish();
   const finalReceipt = await verifyArtifact(dependencies.archiveDependencies ?? {});
   requireArtifactReceipt(finalReceipt, before);
   if (JSON.stringify(finalReceipt) !== JSON.stringify(receipt)) throw new Error("VSIX receipt changed during full host acceptance.");
@@ -482,6 +484,7 @@ export async function runInstalledVsixExtensionHostTests(plan, dependencies = {}
   }
   requireSameRepositoryState(before, readGitState(dependencies.gitDependencies ?? {}, { repoRoot }));
   return Object.freeze({
+    ...counts,
     artifactPath,
     artifactSha256: receipt.artifact.sha256,
     installedProductPath,
@@ -537,9 +540,6 @@ function extensionHostEnvironment(plan, shard, workspace, resolvedVersion, renam
     ...(renameUiPort == null
       ? {}
       : { AURELIA_LS_RENAME_UI_CDP_PORT: String(renameUiPort) }),
-    ...(process.env.AURELIA_LS_EXTENSION_HOST_GREP
-      ? { AURELIA_LS_EXTENSION_HOST_GREP: process.env.AURELIA_LS_EXTENSION_HOST_GREP }
-      : {}),
   };
 }
 

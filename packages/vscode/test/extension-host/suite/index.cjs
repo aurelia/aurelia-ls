@@ -4,6 +4,7 @@ const path = require("path");
 const { pathToFileURL } = require("url");
 const Mocha = require("mocha");
 const vscode = require("vscode");
+const { runMochaTests } = require("../test-completion.cjs");
 
 const minimumVSCodeVersion = "1.91.0";
 const shardFiles = Object.freeze({
@@ -49,35 +50,12 @@ async function run() {
     // of several intentional cold compiler and editor lifecycle cycles.
     timeout: 300000,
   });
-  if (process.env.AURELIA_LS_EXTENSION_HOST_GREP) {
-    mocha.grep(process.env.AURELIA_LS_EXTENSION_HOST_GREP);
-  }
   mocha.addFile(path.join(__dirname, shardFiles[shard]));
   if (shard === "product-support") {
     mocha.addFile(path.join(__dirname, "diagnostics-lifecycle.test.cjs"));
   }
 
-  return new Promise((resolve, reject) => {
-    try {
-      const runner = mocha.run((failures) => {
-        if (failures > 0) {
-          reject(new Error(`${failures} extension-host test(s) failed.`));
-        } else {
-          resolve();
-        }
-      });
-      runner.on("fail", (test, error) => {
-        const detail = error instanceof Error
-          ? (error.stack ?? error.message)
-          : String(error);
-        console.error(
-          `[aurelia-extension-host] ${test.fullTitle()} failed:\n${detail.slice(0, 12_000)}`,
-        );
-      });
-    } catch (error) {
-      reject(error);
-    }
-  });
+  return runMochaTests(mocha, shard);
 }
 
 async function assertHostSelection() {

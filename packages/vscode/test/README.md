@@ -55,7 +55,13 @@ Guidelines:
   retirement. Set `AURELIA_LS_EXTENSION_HOST_GREP` to a Mocha grep pattern when
   iterating on one host journey, or pass
   `--shard=worker-lifecycle|rename-reliability|product-support` directly to the
-  package runner after building and bundling.
+  package runner after building and bundling. Every shard must finish and report
+  its Mocha counts. With grep, individual shards may have no matches, but the
+  combined selection must run at least one test. Selected pending tests fail.
+  A filtered run is for iteration, not full acceptance. An unfiltered
+  product/support shard requires the Resource Discovery report; a focused
+  subset that doesn't reach the report-producing journey does not generate
+  that evidence. Any generated report is still verified.
 - The disposable product/support workspace sets `files.enableTrash: false`.
   The Problems lifecycle test checks that workspace setting and still uses
   VS Code's real workspace edit to delete and recreate the test file. It

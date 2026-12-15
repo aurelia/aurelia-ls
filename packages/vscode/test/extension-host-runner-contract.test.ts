@@ -836,6 +836,11 @@ describe("Extension Host support runner", () => {
             expect(options.extensionTestsEnv.AURELIA_LS_INSTALLED_PRODUCT_PATH)
               .toBe(productRoot);
             expect(options.launchArgs).not.toContain("--disable-extensions");
+            writeFileSync(options.extensionTestsEnv.AURELIA_LS_EXTENSION_HOST_COMPLETION, JSON.stringify({
+              shard: options.extensionTestsEnv.AURELIA_LS_EXTENSION_HOST_SHARD,
+              grep: options.extensionTestsEnv.AURELIA_LS_EXTENSION_HOST_GREP,
+              registered: 1, selected: 1, passed: 1,
+            }));
           },
         },
         gitState: () => ({ head: repositoryHead, status: "", submodules: "exact" }),
@@ -870,6 +875,8 @@ describe("Extension Host support runner", () => {
       });
 
       expect(result).toMatchObject({
+        passed: 1,
+        focusedGrep: Boolean(process.env.AURELIA_LS_EXTENSION_HOST_GREP),
         artifactPath,
         artifactSha256: receipt.artifact.sha256,
         installedProductPath: productRoot,
@@ -3138,6 +3145,7 @@ function runNode(...args: string[]) {
 function readExecutionProbe(): ExecutionProbe {
   const runnerUrl = new URL("../scripts/run-extension-host-tests.mjs", import.meta.url).href;
   const probeSource = `
+    import { writeFileSync } from "node:fs";
     const runner = await import(${JSON.stringify(runnerUrl)});
     const preparedShards = [];
     const preparedLanes = [];
@@ -3192,6 +3200,11 @@ function readExecutionProbe(): ExecutionProbe {
               argument.startsWith("--user-data-dir=")),
           });
           await new Promise((resolve) => setImmediate(resolve));
+          writeFileSync(options.extensionTestsEnv.AURELIA_LS_EXTENSION_HOST_COMPLETION, JSON.stringify({
+            shard: options.extensionTestsEnv.AURELIA_LS_EXTENSION_HOST_SHARD,
+            grep: options.extensionTestsEnv.AURELIA_LS_EXTENSION_HOST_GREP,
+            registered: 1, selected: 1, passed: 1,
+          }));
           activeLaunches -= 1;
         },
       },

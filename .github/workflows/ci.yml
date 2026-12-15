@@ -426,4 +426,6 @@ jobs:
         run: pnpm build:ide
 
       - name: Test ${{ matrix.label }} VS Code Worker host
+        env:
+          AURELIA_LS_EXTENSION_HOST_GREP: ""
         run: pnpm --filter aurelia-2 run test:extension-host:${{ matrix.lane }}:built

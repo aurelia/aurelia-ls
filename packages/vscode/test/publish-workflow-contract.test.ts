@@ -196,7 +196,10 @@ describe("VS Code publish workflow contract", () => {
       "test:extension-host:installed:current-stable:built": "node scripts/run-extension-host-tests.mjs --worker --current-stable --installed-vsix",
       "test:extension-host:installed:minimum:built": "node scripts/run-extension-host-tests.mjs --worker --minimum --installed-vsix",
     });
-    expect(step(host, "Test the exact installed VSIX on ${{ matrix.label }}").run).toBe("pnpm --filter aurelia-2 run test:extension-host:installed:${{ matrix.lane }}:built");
+    expect(step(host, "Test the exact installed VSIX on ${{ matrix.label }}")).toMatchObject({
+      run: "pnpm --filter aurelia-2 run test:extension-host:installed:${{ matrix.lane }}:built",
+      env: { AURELIA_LS_EXTENSION_HOST_GREP: "" },
+    });
     expect(count(workflow, "pnpm verify:ide:vsix:installed")).toBe(1);
     expect(step(release, "Install and accept the exact VSIX").run).toBe("pnpm verify:ide:vsix:installed");
     expect(index(release, "Install and accept the exact VSIX")).toBeLessThan(index(release, "Re-verify the installed artifact bytes"));
@@ -303,7 +306,10 @@ describe("VS Code publish workflow contract", () => {
     expect(ciHost).toMatchObject({ "runs-on": "windows-latest", "timeout-minutes": 60, strategy: hostMatrix });
     expect(ciHost?.needs).toBeUndefined();
     expect(step(ciHost, "Build VS Code Worker host inputs").run).toBe("pnpm build:ide");
-    expect(step(ciHost, "Test ${{ matrix.label }} VS Code Worker host").run).toBe("pnpm --filter aurelia-2 run test:extension-host:${{ matrix.lane }}:built");
+    expect(step(ciHost, "Test ${{ matrix.label }} VS Code Worker host")).toMatchObject({
+      run: "pnpm --filter aurelia-2 run test:extension-host:${{ matrix.lane }}:built",
+      env: { AURELIA_LS_EXTENSION_HOST_GREP: "" },
+    });
     expect(count(ci, "pnpm test:vscode:extension-host:release")).toBe(0);
   });
 
