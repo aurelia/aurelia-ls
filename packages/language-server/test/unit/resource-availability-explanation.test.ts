@@ -228,11 +228,26 @@ describe("resource availability explanation protocol boundary", () => {
     });
   });
 
+  test.each([{ identityKey: "other-resource" }, { projectKey: "other-project" }])(
+    "checks the nested resource independently of the outer subject: %o",
+    async change => {
+      const current = explanation();
+      const subject = { ...current.subject, resource: { ...current.subject.resource, ...change } };
+      const response = await handleResourceAvailabilityExplanation(
+        context() as never,
+        params(),
+        operation(vi.fn(async () => explanationAnswer({ explanation: { ...current, subject } }))),
+      );
+      expect(response.result).toMatchObject({ status: "refused", refusal: { kind: "subjectMismatch" } });
+    },
+  );
+
   test("uses document ownership as the request guard and returns a calm source refusal", async () => {
     const handlers = new Map<string, (params: unknown, token: unknown) => Promise<unknown>>();
-    const query = vi.fn();
+    const query = vi.fn(async () => explanationAnswer());
+    const owners: { projectKey: string }[] = [];
     const guardedOperation = operation(query, document, {
-      authoredSourceOwnership: vi.fn(async () => ({ value: { templateOwned: false, owners: [] } })),
+      authoredSourceOwnership: vi.fn(async () => ({ value: { templateOwned: owners.length > 0, owners } })),
     });
     const ctx = {
       connection: {
@@ -254,16 +269,25 @@ describe("resource availability explanation protocol boundary", () => {
     const handler = handlers.get(AureliaProtocolRequest.ResourceAvailabilityExplanation);
     if (handler == null) throw new Error("Expected resource availability request registration.");
 
-    const response = await handler(params(), {
+    const token = {
       isCancellationRequested: false,
       onCancellationRequested: vi.fn(),
-    });
+    };
+    const response = await handler({ ...params(), documentVersion: 6 }, token);
 
     expect(query).not.toHaveBeenCalled();
     expect(response).toMatchObject({
       documentVersion: 7,
+      answer: null,
       result: { status: "refused", refusal: { kind: "sourceNotAuthored" } },
     });
+
+    // This is a project-keyed request. Shared templates are not refused by
+    // the exact-one-owner gate used by standard language features.
+    owners.push({ projectKey: "other" }, { projectKey: "app" });
+    const shared = await handler({ ...params(), templateResourceScopeIdentityKey: undefined }, token);
+    expect(query).toHaveBeenCalledWith("app", templateUri, invokedPosition, params().resourceIdentityKey, null);
+    expect(shared).toMatchObject({ result: { status: "explained" } });
   });
 });
 

@@ -124,6 +124,37 @@ describe("attribute interpretation explanation protocol boundary", () => {
     });
   });
 
+  test("requires the name start even when the cursor is inside the attribute name", async () => {
+    const query = vi.fn();
+    await expect(handleAttributeInterpretationExplanation(
+      context() as never,
+      { ...params(), position: document.positionAt(nameStart + 1) },
+      operation(query),
+    )).rejects.toThrow("range-start cursor");
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  test.each(["rerouted", "exact"])("keeps contenders without promoting a missing or %s subject", async selection => {
+    const answer = explanationAnswer({
+      selection,
+      explanation: selection === "exact" ? null : explanation(),
+      contenders: [{ subject: explanation().subject, conclusionKind: "instruction-backed" }],
+    });
+    const response = await handleAttributeInterpretationExplanation(
+      context() as never,
+      params(),
+      operation(vi.fn(async () => answer)),
+    );
+    expect(response).toMatchObject({
+      answer: { selection },
+      result: {
+        status: "refused",
+        refusal: { kind: "subjectMismatch" },
+        contenders: [{ subject: { nameSource: { state: "available" } } }],
+      },
+    });
+  });
+
   test("preserves a freshly proved plain-attribute truth for command presentation", async () => {
     const current = explanation();
     const response = await handleAttributeInterpretationExplanation(

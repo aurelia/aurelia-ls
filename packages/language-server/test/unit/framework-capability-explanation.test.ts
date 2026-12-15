@@ -200,6 +200,23 @@ describe("framework capability explanation protocol boundary", () => {
     });
   });
 
+  test("checks the diagnostic seed and document before interpreting the capability", async () => {
+    const query = vi.fn();
+    const unknown = { ...params(), frameworkCapability: "plugin.unknown-surface" as never };
+    const stale = { ...unknown, documentVersion: document.version - 1 };
+    const invoke = (seed: FrameworkCapabilityExplanationParams, current: TextDocument | null) =>
+      handleFrameworkCapabilityExplanation(context() as never, seed, operation(query, current));
+
+    await expect(invoke({ ...stale, position: demandRange.end }, null)).rejects.toThrow("diagnostic range");
+    expect(await invoke(stale, null)).toMatchObject({
+      documentVersion: null, answer: null, result: { refusal: { kind: "documentUnavailable" } },
+    });
+    expect(await invoke(stale, document)).toMatchObject({
+      documentVersion: 7, answer: null, result: { refusal: { kind: "documentVersionMismatch" } },
+    });
+    expect(query).not.toHaveBeenCalled();
+  });
+
   test("refuses unknown wire vocabulary and missing documents without invoking semantic-runtime", async () => {
     const unknownQuery = vi.fn();
     const unknown = await handleFrameworkCapabilityExplanation(

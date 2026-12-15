@@ -106,6 +106,17 @@ describe("binding uncertainty explanation protocol boundary", () => {
     });
   });
 
+  test("accepts a binding cursor at the far end of the exact carrier", async () => {
+    const query = vi.fn(async () => explanationAnswer());
+    const response = await handleBindingUncertaintyExplanation(
+      context() as never,
+      { ...params(), position: bindingRange.end },
+      operation(query),
+    );
+    expect(query).toHaveBeenCalledWith("app", templateUri, bindingRange.end);
+    expect(response.result.status).toBe("explained");
+  });
+
   test("rejects a command seed whose cursor is outside its claimed binding carrier", async () => {
     const query = vi.fn();
     await expect(handleBindingUncertaintyExplanation(
