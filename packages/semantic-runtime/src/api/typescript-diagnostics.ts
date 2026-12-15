@@ -289,7 +289,7 @@ function semanticTypeScriptDiagnosticsDisplayText(
     lines.push(`Samples: ${rows.slice(0, TYPESCRIPT_DIAGNOSTIC_DISPLAY_LIMIT).map((row) =>
       `${row.diagnosticKind}: ${trimTypeScriptDiagnosticMessage(row.message)}`
     ).join(' | ')}.`);
-    lines.push('Next: fix these with the same priority as tsc/noEmit errors, then rerun app diagnostics after lint or formatter autofixes.');
+    lines.push('Next: rerun app diagnostics after edits, including lint or formatter autofixes.');
   }
   return lines.join('\n');
 }

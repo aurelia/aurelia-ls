@@ -30,15 +30,19 @@ export function semanticTypeScriptEnvironmentFromProfile(
 export function semanticTypeScriptEnvironmentDisplayText(
   environment: SemanticRuntimeTypeSystemTypeScriptEnvironmentSummary,
 ): string {
+  // The workspace version comes from a manifest (possibly an npm alias).
+  // Neither it nor the loaded API identifies the app's actual build command.
+  const workspace = environment.workspace?.version ?? 'not-found';
+  const identity = `TypeScript: analyzer=${environment.analyzer.version}; workspace=${workspace}; relation=${environment.versionRelation}.`;
   switch (environment.versionRelation) {
     case TypeSystemTypeScriptVersionRelation.SamePackage:
-      return `TypeScript: analyzer=${environment.analyzer.version}; workspace=${environment.workspace?.version ?? 'missing'}; relation=same-package. Diagnostics use the TypeScript package visible from the workspace install.`;
+      return `${identity} The analyzer and workspace resolve the same TypeScript package.`;
     case TypeSystemTypeScriptVersionRelation.SameVersionDifferentPackage:
-      return `TypeScript: analyzer=${environment.analyzer.version}; workspace=${environment.workspace?.version ?? 'missing'}; relation=same-version-different-package. Diagnostics reflect the analyzer compiler from a different package path; prefer a project-local MCP install before treating compiler-version-sensitive diagnostics as authoritative.`;
+      return `${identity} The analyzer API and workspace manifest report the same version from different package paths.`;
     case TypeSystemTypeScriptVersionRelation.DifferentVersion:
-      return `TypeScript: analyzer=${environment.analyzer.version}; workspace=${environment.workspace?.version ?? 'missing'}; relation=different-version. Diagnostics reflect the analyzer compiler; align the MCP install with the workspace TypeScript before treating compiler-version-sensitive diagnostics as authoritative.`;
+      return `${identity} Diagnostics use the analyzer API. The workspace manifest may describe an alias. Verify version-sensitive findings with the app's build before editing.`;
     case TypeSystemTypeScriptVersionRelation.WorkspaceNotFound:
-      return `TypeScript: analyzer=${environment.analyzer.version}; workspace=not-found; relation=workspace-not-found. Diagnostics reflect the analyzer compiler because no workspace TypeScript package was found.`;
+      return `${identity} No workspace TypeScript version was available. Diagnostics use the analyzer API.`;
   }
-  return `TypeScript: analyzer=${environment.analyzer.version}; workspace=${environment.workspace?.version ?? 'missing'}; relation=${environment.versionRelation}.`;
+  return identity;
 }
