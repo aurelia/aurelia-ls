@@ -9,6 +9,7 @@ import {
   SemanticAppQueryKind,
   SemanticRuntimeAnswerCoverage,
   SemanticRuntimeAnswerSelection,
+  type SemanticRuntimeSourceCursorInput,
 } from '../src/index.js';
 import { OpenSeamReasonKind } from '../src/kernel/open-seam.js';
 import { RegistryRegistrationAdmission } from '../src/registration/registration-admission.js';
@@ -43,21 +44,15 @@ describe('opaque registry authoring boundary', () => {
     );
     expect(opaqueScope?.seam.reasonKinds).toContain(OpenSeamReasonKind.DiRegistryBodyOpen);
 
-    const inventory = app.ask({
-      kind: SemanticAppQueryKind.ResourceInventory,
-      page: { size: 100 },
-    });
+    const inventory = app.resourceInventory({ size: 100 });
     expect(inventory.coverage).toBe(SemanticRuntimeAnswerCoverage.Open);
     expect(inventory.value.completeness.openVisibility).toBe(1);
     expect(inventory.value.rows.some((row) => row.name.startsWith('opaque'))).toBe(false);
 
-    const definitions = app.ask({
-      kind: SemanticAppQueryKind.ResourceDefinitions,
-      page: { size: 100 },
-    });
+    const definitions = app.resourceDefinitions({ size: 100 });
     expect(definitions.value.rows.some((row) => row.name?.startsWith('opaque') === true)).toBe(false);
 
-    const availability = app.ask({
+    const availability = app.templateResourceAvailability({
       kind: SemanticAppQueryKind.TemplateResourceAvailability,
       cursor: tagCursor,
     });
@@ -65,7 +60,7 @@ describe('opaque registry authoring boundary', () => {
     expect(availability.value.completeness.openVisibility).toBe(1);
     expect(availability.value.rows.some((row) => row.resource.name.startsWith('opaque'))).toBe(false);
 
-    const isolatedAvailability = app.ask({
+    const isolatedAvailability = app.templateResourceAvailability({
       kind: SemanticAppQueryKind.TemplateResourceAvailability,
       cursor: sourceCursor(fixture.isolatedTemplate, 'isolatedMessage', 4, 'src/isolated-app.html'),
     });
@@ -81,26 +76,35 @@ describe('opaque registry authoring boundary', () => {
     });
     expect(completion.coverage).toBe(SemanticRuntimeAnswerCoverage.Open);
     expect(completion).not.toHaveProperty('diagnosticOmissions');
-    expect(completion.value.missingInputs).toContain(registrationOpenMissingInput);
-    expect(completion.value.candidates.some((candidate) => candidate.name === 'opaque-panel')).toBe(false);
+    expect(completion.value).toMatchObject({
+      missingInputs: expect.arrayContaining([registrationOpenMissingInput]),
+      candidates: expect.any(Array),
+    });
+    expect(completion.value).toHaveProperty('candidates', expect.not.arrayContaining([
+      expect.objectContaining({ name: 'opaque-panel' }),
+    ]));
 
     const cursorInfo = app.ask({
       kind: SemanticAppQueryKind.TemplateCursorInfo,
       cursor: tagCursor,
     });
     expect(cursorInfo.coverage).toBe(SemanticRuntimeAnswerCoverage.Open);
-    expect(cursorInfo.value.missingInputs).toContain(registrationOpenMissingInput);
-    expect(cursorInfo.value.selectedDefinition).toBeNull();
+    expect(cursorInfo.value).toMatchObject({
+      missingInputs: expect.arrayContaining([registrationOpenMissingInput]),
+      selectedDefinition: null,
+    });
 
     const knownCursorInfo = app.ask({
       kind: SemanticAppQueryKind.TemplateCursorInfo,
       cursor: knownTagCursor,
     });
     expect(knownCursorInfo.coverage).toBe(SemanticRuntimeAnswerCoverage.Open);
-    expect(knownCursorInfo.value.selectedDefinition?.name).toBe('known-panel');
-    expect(knownCursorInfo.value.uncertainty).toMatchObject({
-      category: 'resource-availability-incomplete',
-      affectedDomain: 'resource',
+    expect(knownCursorInfo.value).toMatchObject({
+      selectedDefinition: { name: 'known-panel' },
+      uncertainty: {
+        category: 'resource-availability-incomplete',
+        affectedDomain: 'resource',
+      },
     });
 
     const memberCompletion = app.ask({
@@ -109,7 +113,8 @@ describe('opaque registry authoring boundary', () => {
       page: { size: 100 },
     });
     expect(memberCompletion.coverage).toBe(SemanticRuntimeAnswerCoverage.Complete);
-    expect(memberCompletion.value.missingInputs).not.toContain(registrationOpenMissingInput);
+    expect(memberCompletion.value).toHaveProperty('missingInputs', expect.any(Array));
+    expect(memberCompletion.value).toHaveProperty('missingInputs', expect.not.arrayContaining([registrationOpenMissingInput]));
 
     const diagnostics = app.ask({
       kind: SemanticAppQueryKind.TemplateDiagnostics,
@@ -129,16 +134,16 @@ describe('opaque registry authoring boundary', () => {
       issue.issueKind === 'resource-not-found' && issue.application.converterName === 'opaqueVc'
     )).toBe(true);
     expect(diagnostics.coverage).toBe(SemanticRuntimeAnswerCoverage.Open);
-    expect(diagnostics.value.rows).toEqual([]);
+    expect(diagnostics.value).toHaveProperty('rows', []);
 
-    const appDiagnostics = app.ask({
+    const appDiagnostics = app.appDiagnostics({
       kind: SemanticAppQueryKind.AppDiagnostics,
       page: { size: 100 },
     });
     expect(appDiagnostics.coverage).toBe(SemanticRuntimeAnswerCoverage.Open);
     expect(appDiagnostics.value.rows).toEqual([]);
 
-    const appDiagnosticSummary = app.ask({
+    const appDiagnosticSummary = app.appDiagnosticSummary({
       kind: SemanticAppQueryKind.AppDiagnosticSummary,
       page: { size: 100 },
     });
@@ -171,15 +176,12 @@ describe('opaque registry authoring boundary', () => {
       scope.operation === sourceOperation
     )).toBe(false);
 
-    const inventory = app.ask({
-      kind: SemanticAppQueryKind.ResourceInventory,
-      page: { size: 100 },
-    });
+    const inventory = app.resourceInventory({ size: 100 });
     expect(inventory.coverage).toBe(SemanticRuntimeAnswerCoverage.Complete);
     expect(inventory.value.completeness.openVisibility).toBe(0);
     expect(inventory.value.rows.some((row) => row.name === 'source-panel')).toBe(true);
 
-    const availability = app.ask({
+    const availability = app.templateResourceAvailability({
       kind: SemanticAppQueryKind.TemplateResourceAvailability,
       cursor: tagCursor,
     });
@@ -192,15 +194,18 @@ describe('opaque registry authoring boundary', () => {
       page: { size: 100 },
     });
     expect(completion.coverage).toBe(SemanticRuntimeAnswerCoverage.Complete);
-    expect(completion.value.missingInputs).not.toContain(registrationOpenMissingInput);
-    expect(completion.value.candidates.some((candidate) => candidate.name === 'source-panel')).toBe(true);
+    expect(completion.value).toMatchObject({
+      missingInputs: expect.any(Array),
+      candidates: expect.arrayContaining([expect.objectContaining({ name: 'source-panel' })]),
+    });
+    expect(completion.value).toHaveProperty('missingInputs', expect.not.arrayContaining([registrationOpenMissingInput]));
 
     const cursorInfo = app.ask({
       kind: SemanticAppQueryKind.TemplateCursorInfo,
       cursor: tagCursor,
     });
     expect(cursorInfo.coverage).toBe(SemanticRuntimeAnswerCoverage.Complete);
-    expect(cursorInfo.value.selectedDefinition?.name).toBe('source-panel');
+    expect(cursorInfo.value).toMatchObject({ selectedDefinition: { name: 'source-panel' } });
 
     const diagnostics = app.ask({
       kind: SemanticAppQueryKind.TemplateDiagnostics,
@@ -208,9 +213,9 @@ describe('opaque registry authoring boundary', () => {
       page: { size: 100 },
     });
     expect(diagnostics.coverage).toBe(SemanticRuntimeAnswerCoverage.Complete);
-    expect(diagnostics.value.rows).toEqual([]);
+    expect(diagnostics.value).toHaveProperty('rows', []);
 
-    const appDiagnostics = app.ask({
+    const appDiagnostics = app.appDiagnostics({
       kind: SemanticAppQueryKind.AppDiagnostics,
       page: { size: 100 },
     });
@@ -399,12 +404,19 @@ function sourceCursor(
   marker: string,
   markerOffset: number,
   filePath = 'src/app.html',
-): { readonly filePath: string; readonly offset: number } {
+): SemanticRuntimeSourceCursorInput {
   const start = template.indexOf(marker);
   if (start < 0) {
     throw new Error(`Expected template marker '${marker}'.`);
   }
-  return { filePath, offset: start + markerOffset };
+  const offset = start + markerOffset;
+  const lines = template.slice(0, offset).split(/\r?\n/);
+  return {
+    filePath,
+    line: lines.length - 1,
+    character: lines.at(-1)?.length ?? 0,
+    offset,
+  };
 }
 
 function writeProjectFile(root: string, relativePath: string, text: string): void {
