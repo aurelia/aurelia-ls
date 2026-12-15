@@ -2,6 +2,8 @@ import path from 'node:path';
 import { templateRenameDestinationConflict } from './template-rename-destination.js';
 import ts from 'typescript';
 import type { ProjectBootFrame } from '../boot/frames.js';
+import { bindingContextSlotTargetTypeSourceMember } from '../configuration/binding-scope-slot-projector.js';
+import { ConfigurationProductDetails } from '../configuration/product-details.js';
 import {
   projectSourceAdmissionForHostPath,
   semanticSourceReferenceHostPath,
@@ -159,6 +161,7 @@ import { TemplateProductDetails } from '../template/product-details.js';
 import { AttributeClassificationKind } from '../template/attribute-syntax.js';
 import type { BindingCommandExecutable } from '../template/binding-command-execution.js';
 import { isAureliaExpressionIdentifier } from '../expression/expression-scanner.js';
+import type { ExpressionAstNode } from '../expression/ast.js';
 import { bindableAttributeNameForProperty } from '../resources/bindable-attribute.js';
 import { CustomAttributeDefinition } from '../resources/custom-attribute-definition.js';
 import type { BindableDefinitionReference } from '../resources/bindable-definition.js';
@@ -175,7 +178,8 @@ import {
   type FullResourceDefinition,
 } from '../resources/resource-definition.js';
 import { ResourceProductDetails } from '../resources/product-details.js';
-import { TypeSystemHotDetails } from '../type-system/product-details.js';
+import { TypeSystemHotDetails, TypeSystemProductDetails } from '../type-system/product-details.js';
+import { CheckerIndexedAccessKeyKind } from '../type-system/type-shape.js';
 import { checkerClassHasUnresolvedBase } from '../type-system/checker-related-types.js';
 import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
 import { checkerTypeMemberValueSourceAddressHandle } from '../type-system/checker-type-member-source.js';
@@ -1184,7 +1188,7 @@ export class SemanticAppTemplateQueries {
         this.store,
         target.declarationSourceAddressHandle,
       ));
-      const accessSource = runtimeBindingExpressionAccessNameSource(this.store, resolution);
+      const accessSource = runtimeBindingExpressionAccessNameSource(this.store, site);
       if (
         targetSource == null
         || (
@@ -1242,7 +1246,7 @@ export class SemanticAppTemplateQueries {
     const activeSite = accessSites.find((site) =>
       unprovenRuntimeBindingExpressionAccessContainsCursor(
         this.store,
-        site.resolution,
+        site,
         selectedMemberName,
         cursor,
         (source) => this.authoredTextForSource(source),
@@ -1251,7 +1255,7 @@ export class SemanticAppTemplateQueries {
     if (activeSite == null) {
       return null;
     }
-    const activeSource = runtimeBindingExpressionAccessNameSource(this.store, activeSite.resolution);
+    const activeSource = runtimeBindingExpressionAccessNameSource(this.store, activeSite);
     if (activeSource == null) {
       return null;
     }
@@ -1268,7 +1272,7 @@ export class SemanticAppTemplateQueries {
         site !== activeSite
         && runtimeBindingExpressionAccessIsUnprovenSameNameCandidate(
           this.store,
-          site.resolution,
+          site,
           selectedMemberName,
           (source) => this.authoredTextForSource(source),
         )
@@ -1757,7 +1761,7 @@ export class SemanticAppTemplateQueries {
       }
       if (runtimeBindingExpressionAccessIsUnprovenSameNameCandidate(
         this.store,
-        site.resolution,
+        site,
         selectedMemberName,
         (source) => this.authoredTextForSource(source),
       )) {
@@ -1796,7 +1800,9 @@ export class SemanticAppTemplateQueries {
         rows.push(accessUse);
         accessUsesByResolution.set(accessUse.resolutionHandle, rows);
       }
-      for (const resolution of resourceLocalRuntimeBindingExpressionAccessResolutions(this.store, resource)) {
+      const resolutions = resourceLocalRuntimeBindingExpressionAccessResolutions(this.store, resource);
+      const computed = computedKeyLookups(this.store, resolutions);
+      for (const resolution of resolutions) {
         const binding = resource.runtimeAnalysis.runtimeRendering.readBinding(resolution.bindingProductHandle);
         if (binding == null) {
           throw new Error(
@@ -1811,6 +1817,7 @@ export class SemanticAppTemplateQueries {
           definitionName: resource.compilation.definition.name,
           bindingKind: binding.bindingKind,
           resolution,
+          computedKey: computed.has(resolution),
           accessUses,
           observedDependencies,
         });
@@ -2221,6 +2228,8 @@ interface TemplateRuntimeExpressionAccessSite {
   readonly definitionName: string;
   readonly bindingKind: SemanticTemplateReferenceRow['bindingKind'];
   readonly resolution: RuntimeBindingExpressionAccessResolution;
+  /** The lookup does not own the scope name in its key expression. */
+  readonly computedKey: boolean;
   readonly accessUses: readonly RuntimeExpressionAccessUse[];
   readonly observedDependencies: readonly RuntimeBindingObservedDependency[];
 }
@@ -4175,7 +4184,7 @@ function templateReferenceRowForRuntimeExpressionAccess(
     bindingKind: site.bindingKind,
     dependencyKinds,
     candidateReason,
-    source: runtimeBindingExpressionAccessNameSource(store, resolution),
+    source: runtimeBindingExpressionAccessNameSource(store, site),
     targetSource,
     ...(handles ? {
       handles: {
@@ -4187,34 +4196,106 @@ function templateReferenceRowForRuntimeExpressionAccess(
         ),
         expressionProductHandle: resolution.expressionProductHandle,
         bindingProductHandle: resolution.bindingProductHandle,
-        sourceAddressHandle: resolution.nameSourceAddressHandle ?? resolution.sourceAddressHandle,
+        sourceAddressHandle: runtimeBindingExpressionReferenceHandle(site),
         targetSourceAddressHandle: matchedTarget?.declarationSourceAddressHandle ?? null,
       },
     } : {}),
   };
 }
 
+/**
+ * In rows[index], the keyed operation borrows the key expression's span. Only the
+ * independently resolved scope read owns the identifier. Pair by syntax and rendered
+ * context, never by spelling or by an equal offset in another use of a shared view.
+ */
+function computedKeyLookups(
+  store: KernelStore,
+  resolutions: readonly RuntimeBindingExpressionAccessResolution[],
+): ReadonlySet<RuntimeBindingExpressionAccessResolution> {
+  const computed = new Set<RuntimeBindingExpressionAccessResolution>();
+  const indexed = new Map<ExpressionAstNode, RuntimeBindingExpressionAccessResolution[]>();
+  for (const lookup of resolutions) {
+    const node = lookup.occurrence.expression;
+    if (node.$kind !== 'AccessKeyed' || node.key.$kind !== 'AccessScope') continue;
+    if (lookup.targetResolution === RuntimeExpressionAccessTargetResolution.Finite) {
+      // The selected property may even have the same spelling as the variable. Keep its
+      // reference at the whole lookup so rename cannot replace the variable as a property.
+      computed.add(lookup);
+    } else if (lookup.targetResolution === RuntimeExpressionAccessTargetResolution.IndexSignature) {
+      // A string-capable index can still reach the key member itself, e.g. $this[key].
+      const owner = lookup.targetLinks.length === 1 ? lookup.targetLinks[0]!.authorityProductHandle : null;
+      const shape = owner == null ? null : store.productDetails.read(TypeSystemProductDetails.TypeShape, owner);
+      if (shape?.indexedAccessKeyKind !== CheckerIndexedAccessKeyKind.Number) continue;
+      const lookups = indexed.get(node.key) ?? [];
+      lookups.push(lookup);
+      indexed.set(node.key, lookups);
+    }
+  }
+  if (indexed.size === 0) return computed;
+  for (const key of resolutions) {
+    const lookups = indexed.get(key.occurrence.expression);
+    if (lookups == null || !isProvenNumericScopeKey(store, key)) continue;
+    const name = describeAddress(store, key.nameSourceAddressHandle);
+    for (const lookup of lookups) {
+      if (key.expressionProductHandle === lookup.expressionProductHandle
+        && key.bindingProductHandle === lookup.bindingProductHandle
+        && key.contextKind === lookup.contextKind
+        && key.scopeProductHandle === lookup.scopeProductHandle
+        && sourceReferencesMatchExactSpan(name, describeAddress(store, lookup.nameSourceAddressHandle))) {
+        computed.add(lookup);
+      }
+    }
+  }
+  return computed;
+}
+
+function isProvenNumericScopeKey(store: KernelStore, key: RuntimeBindingExpressionAccessResolution): boolean {
+  const node = key.occurrence.expression;
+  if (node.$kind !== 'AccessScope' || key.lexicalLocal || key.scopeProductHandle == null
+    || key.targetResolution !== RuntimeExpressionAccessTargetResolution.Exact || key.targetLinks.length !== 1) return false;
+  const target = key.targetLinks[0]!;
+  if (semanticExactSourceReference(describeAddress(store, target.declarationSourceAddressHandle)) == null) return false;
+  const scope = store.readProductDetail(ConfigurationProductDetails.BindingScope, key.scopeProductHandle);
+  const slot = scope?.locate(node.name.name, node.ancestor).slot;
+  if (slot == null || slot.sourceAddressHandle !== target.declarationSourceAddressHandle) return false;
+  const slotType = slot.targetType?.productHandle == null ? null
+    : store.readProductDetail(TypeSystemProductDetails.TypeShape, slot.targetType.productHandle);
+  const keyType = slotType?.carrier?.type ?? bindingContextSlotTargetTypeSourceMember(store, slot)?.carrier?.valueType;
+  return keyType != null && exclusivelyNumericKey(keyType);
+}
+
+// Index projection can select a numeric signature after skipping unclassified alternatives.
+// An edit needs every alternative, not just a signature capable of answering the lookup.
+function exclusivelyNumericKey(type: ts.Type): boolean {
+  return type.isUnion()
+    ? type.types.length > 0 && type.types.every(exclusivelyNumericKey)
+    : (type.flags & (ts.TypeFlags.Number | ts.TypeFlags.NumberLiteral)) !== 0;
+}
+
+function runtimeBindingExpressionReferenceHandle(site: TemplateRuntimeExpressionAccessSite): AddressHandle | null {
+  const { resolution } = site;
+  return site.computedKey ? resolution.sourceAddressHandle
+    : resolution.nameSourceAddressHandle ?? resolution.sourceAddressHandle;
+}
+
 function runtimeBindingExpressionAccessNameSource(
   store: KernelStore,
-  resolution: RuntimeBindingExpressionAccessResolution,
+  site: TemplateRuntimeExpressionAccessSite,
 ): SemanticSourceReference | null {
-  return semanticExactSourceReference(describeAddress(
-    store,
-    resolution.nameSourceAddressHandle ?? resolution.sourceAddressHandle,
-  ));
+  return semanticExactSourceReference(describeAddress(store, runtimeBindingExpressionReferenceHandle(site)));
 }
 
 function runtimeBindingExpressionAccessIsUnprovenSameNameCandidate(
   store: KernelStore,
-  resolution: RuntimeBindingExpressionAccessResolution,
+  site: TemplateRuntimeExpressionAccessSite,
   selectedMemberName: string,
   authoredTextForSource: (source: SemanticSourceReference | null) => string | null,
 ): boolean {
-  if (runtimeBindingExpressionAccessCandidateReason(resolution) == null) {
+  if (site.computedKey || runtimeBindingExpressionAccessCandidateReason(site.resolution) == null) {
     return false;
   }
   return authoredTextForSource(
-    runtimeBindingExpressionAccessNameSource(store, resolution),
+    runtimeBindingExpressionAccessNameSource(store, site),
   ) === selectedMemberName;
 }
 
@@ -4235,15 +4316,15 @@ function runtimeBindingExpressionAccessCandidateReason(
 
 function unprovenRuntimeBindingExpressionAccessContainsCursor(
   store: KernelStore,
-  resolution: RuntimeBindingExpressionAccessResolution,
+  site: TemplateRuntimeExpressionAccessSite,
   selectedMemberName: string,
   cursor: NonNullable<SemanticAppQuery['cursor']>,
   authoredTextForSource: (source: SemanticSourceReference | null) => string | null,
 ): boolean {
-  const source = runtimeBindingExpressionAccessNameSource(store, resolution);
+  const source = runtimeBindingExpressionAccessNameSource(store, site);
   return runtimeBindingExpressionAccessIsUnprovenSameNameCandidate(
     store,
-    resolution,
+    site,
     selectedMemberName,
     authoredTextForSource,
   ) && semanticSourceReferenceContainsFileOffset(source, cursor.filePath, cursor.offset);
