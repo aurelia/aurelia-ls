@@ -37,6 +37,7 @@ import {
   RuntimeBindingTargetKind,
   RuntimeBindingTargetOperationKind,
 } from '../template/runtime-binding.js';
+import type { RuntimeObservedDependencyOccurrence } from '../observation/runtime-observed-dependency.js';
 import { RuntimeControllerCreationKind } from '../template/runtime-controller.js';
 import {
   classifyCheckerTypeShape,
@@ -54,7 +55,7 @@ import {
 } from '../router/model.js';
 import { emptyBindableTypeSurface, projectBindableTypeSurface } from './bindable-projection.js';
 import {
-  readBindingObservedDependencyRows,
+  bindingProjectionResources,
   readBindingTargetAccessRows,
   readBindingDataFlowRows,
   readTargetOperationRows,
@@ -62,11 +63,11 @@ import {
 } from './binding-projections.js';
 import {
   ResourceLocalBindings,
+  resourceLocalBindingObservedDependencies,
 } from '../template/runtime-resource-ownership.js';
 import { readRuntimeControllerRows } from './controller-projections.js';
 import type {
   SemanticBindingDataFlowRow,
-  SemanticBindingObservedDependencyRow,
   SemanticBindingTargetAccessRow,
   SemanticRuntimeControllerRow,
   SemanticTargetOperationRow,
@@ -463,8 +464,11 @@ export function readSemanticApplicationTopology(
 ): SemanticApplicationTopologyResult {
   const configuration = emission.configuration.readConfiguration();
   const appRootCounts = appRootCountByDefinitionProduct(emission);
-  const componentRoles = applicationComponentRoleRowsByDefinition(store, emission, appRootCounts);
   const componentDefinitions = uniqueCustomElementDefinitions(emission);
+  const dataFlows = readBindingDataFlowRows(emission, store, true);
+  const componentRoles = applicationComponentRoleRowsByDefinition(
+    store, emission, componentRoleDefinitionIndex(store, componentDefinitions), appRootCounts, dataFlows,
+  );
   const styles = applicationStyleRows(store, emission, componentDefinitions, handles);
   const stylesByDefinition = applicationStyleRowsByDefinition(styles);
   const includeTypeSurfaces = options.includeTypeSurfaces === true;
@@ -482,15 +486,33 @@ export function readSemanticApplicationTopology(
     includeTypeSurfaces,
   );
   const serviceTopology = readApplicationServiceTopology(emission.project, emission.typeSystem);
-  const services = applicationServiceRows(store, emission, serviceTopology.services);
-  const injections = applicationInjectionRows(store, emission, serviceTopology.injections);
-  const serviceInteractions = applicationServiceInteractionRows(store, emission, components, serviceTopology.interactions);
-  const serviceInteractionBindings = applicationServiceInteractionBindingRows(
-    store,
-    emission,
-    components,
-    injections,
-    serviceInteractions,
+  const sources = sourceAdmissionsByPath(emission.project.sourceFiles);
+  const services = applicationServiceRows(store, sources, serviceTopology.services);
+  const roleByPath = applicationInteractionConsumerRoleByPath(store, emission, componentDefinitions);
+  // Preserve the public ordering of source sites even where binding sort keys tie.
+  const injectionSites = serviceTopology.injections.toSorted((left, right) =>
+    left.sourcePath.localeCompare(right.sourcePath)
+    || (left.enclosingClassName ?? '').localeCompare(right.enclosingClassName ?? '')
+    || (left.enclosingMemberName ?? '').localeCompare(right.enclosingMemberName ?? '')
+    || (left.keyName ?? '').localeCompare(right.keyName ?? '')
+  );
+  const interactionSites = serviceTopology.interactions.toSorted((left, right) =>
+    left.sourcePath.localeCompare(right.sourcePath)
+    || (left.consumerClassName ?? '').localeCompare(right.consumerClassName ?? '')
+    || (left.consumerMemberName ?? '').localeCompare(right.consumerMemberName ?? '')
+    || left.targetClassName.localeCompare(right.targetClassName)
+    || left.memberName.localeCompare(right.memberName)
+  );
+  const sourceBySite = new Map<ServiceSite, SemanticSourceReference | null>();
+  for (const site of injectionSites) sourceBySite.set(site, serviceSiteSource(store, sources, site));
+  for (const site of interactionSites) sourceBySite.set(site, serviceSiteSource(store, sources, site));
+  const injections = applicationInjectionRows(store, sources, sourceBySite, injectionSites);
+  const serviceInteractions = applicationServiceInteractionRows(emission.project, sourceBySite, roleByPath, interactionSites);
+  const serviceInteractionBindings: SemanticApplicationServiceInteractionBindingRow[] = [];
+  collectServiceInteractionBindings(
+    store, emission, componentDefinitions,
+    { injections: injectionSites, interactions: interactionSites },
+    { sourceBySite, roleByPath, dataFlows, rows: serviceInteractionBindings },
   );
   const stateCompositions = applicationStateCompositionRows(store, emission, serviceTopology);
   const routes = applicationRouteRows(store, emission);
@@ -539,13 +561,7 @@ export function readSemanticApplicationTopologySummary(
       services: serviceTopology.services.length,
       injections: serviceTopology.injections.length,
       serviceInteractions: serviceTopology.interactions.length,
-      serviceInteractionBindings: applicationServiceInteractionBindingCount(
-        store,
-        emission,
-        componentDefinitions,
-        serviceTopology.injections,
-        serviceTopology.interactions,
-      ),
+      serviceInteractionBindings: collectServiceInteractionBindings(store, emission, componentDefinitions, serviceTopology),
       stateCompositions: stateCompositions.length,
       styles: styleSites.length,
       routes: routeConfigs.length,
@@ -681,9 +697,10 @@ interface ComponentRoleDefinitionIndex {
 function applicationComponentRoleRowsByDefinition(
   store: KernelStore,
   emission: AureliaAppWorldProjectEmission,
+  index: ComponentRoleDefinitionIndex,
   appRootCounts: ReadonlyMap<ProductHandle, number>,
+  dataFlows: readonly SemanticBindingDataFlowRow[],
 ): ComponentRoleRowsByDefinition {
-  const index = componentRoleDefinitionIndex(store, emission);
   const roles = new Map<string, Map<string, ComponentRoleAccumulator>>();
   addAppRootRoleRows(roles, index, appRootCounts, store, emission);
   addRouteRoleRows(roles, index, store, emission);
@@ -691,7 +708,7 @@ function applicationComponentRoleRowsByDefinition(
   addBindingDataFlowRoleRows(
     roles,
     index,
-    readBindingDataFlowRows(emission, store, true),
+    dataFlows,
     nativeFormTargetAccessSources(readBindingTargetAccessRows(emission, store, true)),
   );
   addTargetOperationRoleRows(roles, index, readTargetOperationRows(emission, store, false));
@@ -700,9 +717,8 @@ function applicationComponentRoleRowsByDefinition(
 
 function componentRoleDefinitionIndex(
   store: KernelStore,
-  emission: AureliaAppWorldProjectEmission,
+  definitions: readonly CustomElementDefinition[],
 ): ComponentRoleDefinitionIndex {
-  const definitions = uniqueCustomElementDefinitions(emission);
   const keyByProductHandle = new Map<ProductHandle, string>();
   const keyByElementName = new Map<string, string>();
   const keyByClassName = new Map<string, string>();
@@ -1431,10 +1447,9 @@ function applicationRouteRow(
 
 function applicationServiceRows(
   store: KernelStore,
-  emission: AureliaAppWorldProjectEmission,
+  sourceByPath: ReadonlyMap<string, SourceFileAdmission>,
   sites: readonly ApplicationServiceClassSite[],
 ): readonly SemanticApplicationServiceRow[] {
-  const sourceByPath = sourceAdmissionsByPath(emission.project.sourceFiles);
   return sites.map((site) => ({
     path: site.path,
     role: site.role,
@@ -1445,14 +1460,25 @@ function applicationServiceRows(
   }));
 }
 
+type ServiceSite = ApplicationServiceInjectionSite | ApplicationServiceInteractionSite;
+
+function serviceSiteSource(
+  store: KernelStore,
+  sources: ReadonlyMap<string, SourceFileAdmission>,
+  site: ServiceSite,
+): SemanticSourceReference | null {
+  const source = sources.get(site.sourcePath);
+  const role = 'operationKind' in site ? `service-interaction-${site.operationKind}` : 'di-resolve-call';
+  return source == null ? null : sourceSpanReference(store, source, site.start, site.end, role);
+}
+
 function applicationInjectionRows(
   store: KernelStore,
-  emission: AureliaAppWorldProjectEmission,
+  sourceByPath: ReadonlyMap<string, SourceFileAdmission>,
+  sourceBySite: ReadonlyMap<ServiceSite, SemanticSourceReference | null>,
   sites: readonly ApplicationServiceInjectionSite[],
 ): readonly SemanticApplicationInjectionRow[] {
-  const sourceByPath = sourceAdmissionsByPath(emission.project.sourceFiles);
   return sites.map((site) => {
-    const source = sourceByPath.get(site.sourcePath) ?? null;
     const keyDeclarationSource = site.keyDeclarationSourcePath == null
       ? null
       : sourceByPath.get(site.keyDeclarationSourcePath) ?? null;
@@ -1480,97 +1506,117 @@ function applicationInjectionRows(
       keyImportModuleSpecifier: site.keyImportModuleSpecifier,
       keyImportName: site.keyImportName,
       keyImportKind: site.keyImportKind,
-      source: source == null
-        ? null
-        : sourceSpanReference(
-          store,
-          source,
-          site.start,
-          site.end,
-          'di-resolve-call',
-        ),
+      source: sourceBySite.get(site) ?? null,
       keyDeclarationSource: keyDeclarationSource == null
         ? null
         : describeAddress(store, keyDeclarationSource.addressHandle),
     };
-  }).sort((left, right) =>
-    left.consumerPath.localeCompare(right.consumerPath)
-    || (left.consumerClassName ?? '').localeCompare(right.consumerClassName ?? '')
-    || (left.consumerMemberName ?? '').localeCompare(right.consumerMemberName ?? '')
-    || (left.keyName ?? '').localeCompare(right.keyName ?? '')
-  );
+  });
 }
 
 function applicationServiceInteractionRows(
-  store: KernelStore,
-  emission: AureliaAppWorldProjectEmission,
-  components: readonly SemanticApplicationComponentRow[],
+  project: ProjectBootFrame,
+  sourceBySite: ReadonlyMap<ServiceSite, SemanticSourceReference | null>,
+  sourceRoleByPath: ReadonlyMap<string, ApplicationFileRole>,
   sites: readonly ApplicationServiceInteractionSite[],
 ): readonly SemanticApplicationServiceInteractionRow[] {
-  const sourceByPath = sourceAdmissionsByPath(emission.project.sourceFiles);
-  const sourceRoleByPath = applicationInteractionConsumerRoleByPath(emission, components);
-  return sites.map((site) => {
-    const source = sourceByPath.get(site.sourcePath) ?? null;
-    return {
-      operationKind: site.operationKind,
-      consumerPath: site.sourcePath,
-      consumerRole: applicationInteractionConsumerRole(sourceRoleByPath, emission.project, site.sourcePath)
-        ?? supportSourceRoleForPath(site.sourcePath),
-      consumerClassName: site.consumerClassName,
-      consumerMemberName: site.consumerMemberName,
-      targetSourcePath: site.targetSourcePath,
-      targetRole: site.targetRole,
-      targetClassName: site.targetClassName,
-      memberName: site.memberName,
-      argumentCount: site.argumentCount,
-      isSelfInteraction: site.isSelfInteraction,
-      source: source == null
-        ? null
-        : sourceSpanReference(
-          store,
-          source,
-          site.start,
-          site.end,
-          `service-interaction-${site.operationKind}`,
-        ),
-    };
-  }).sort((left, right) =>
-    left.consumerPath.localeCompare(right.consumerPath)
-    || (left.consumerClassName ?? '').localeCompare(right.consumerClassName ?? '')
-    || (left.consumerMemberName ?? '').localeCompare(right.consumerMemberName ?? '')
-    || left.targetClassName.localeCompare(right.targetClassName)
-    || left.memberName.localeCompare(right.memberName)
-  );
+  return sites.map((site) => ({
+    operationKind: site.operationKind,
+    consumerPath: site.sourcePath,
+    consumerRole: applicationInteractionConsumerRole(sourceRoleByPath, project, site.sourcePath)
+      ?? supportSourceRoleForPath(site.sourcePath),
+    consumerClassName: site.consumerClassName,
+    consumerMemberName: site.consumerMemberName,
+    targetSourcePath: site.targetSourcePath,
+    targetRole: site.targetRole,
+    targetClassName: site.targetClassName,
+    memberName: site.memberName,
+    argumentCount: site.argumentCount,
+    isSelfInteraction: site.isSelfInteraction,
+    source: sourceBySite.get(site) ?? null,
+  }));
 }
 
-function applicationServiceInteractionBindingRows(
+/** One join over the authored sites. Overview needs the cardinality, not binding rows or their source DTOs. */
+function collectServiceInteractionBindings(
   store: KernelStore,
   emission: AureliaAppWorldProjectEmission,
-  components: readonly SemanticApplicationComponentRow[],
-  injections: readonly SemanticApplicationInjectionRow[],
-  interactions: readonly SemanticApplicationServiceInteractionRow[],
-): readonly SemanticApplicationServiceInteractionBindingRow[] {
-  const componentClassByElementName = componentClassNameByElementName(components);
-  const injectionsByComponentMember = serviceInjectionsByComponentMember(injections);
-  const interactionsByComponentMember = serviceInteractionsByComponentMember(interactions);
-  const observedDependenciesByDataFlow = bindingObservedDependenciesByDataFlow(
-    readBindingObservedDependencyRows(emission, store, true),
-  );
-  return readBindingDataFlowRows(emission, store, true).flatMap((dataFlow) => [
-    ...directInjectionServiceInteractionBindingRowsForDataFlow(
-      store,
-      emission,
-      dataFlow,
-      componentClassByElementName,
-      injectionsByComponentMember,
-      observedDependenciesByDataFlow,
-    ),
-    ...applicationServiceInteractionBindingRowsForDataFlow(
-      dataFlow,
-      componentClassByElementName,
-      interactionsByComponentMember,
-    ),
-  ]).sort((left, right) =>
+  definitions: readonly CustomElementDefinition[],
+  { injections, interactions }: Pick<ApplicationServiceTopology, 'injections' | 'interactions'>,
+  detail?: {
+    readonly sourceBySite: ReadonlyMap<ServiceSite, SemanticSourceReference | null>;
+    readonly roleByPath: ReadonlyMap<string, ApplicationFileRole>;
+    readonly dataFlows: readonly SemanticBindingDataFlowRow[];
+    readonly rows: SemanticApplicationServiceInteractionBindingRow[];
+  },
+): number {
+  if (injections.length === 0 && interactions.length === 0) return 0;
+  const dataFlows = detail?.dataFlows ?? readBindingDataFlowRows(emission, store, true);
+  if (dataFlows.length === 0) return 0;
+  const roleByPath = detail?.roleByPath ?? applicationInteractionConsumerRoleByPath(store, emission, definitions);
+  const classByElement = componentClassNameByDefinitionElementName(definitions);
+  const injected = serviceInjectionSitesByComponentMember(injections);
+  const byMember = serviceInteractionSitesByComponentMember(interactions, roleByPath, emission.project);
+  let dependencies: ReturnType<typeof bindingObservedDependenciesByDataFlow> | undefined;
+  const readDependencies = () => dependencies ??= bindingObservedDependenciesByDataFlow(store, emission);
+  let count = 0;
+  for (const flow of dataFlows) {
+    const componentClassName = classByElement.get(flow.definitionName);
+    const sourceName = flow.sourceName;
+    if (componentClassName == null || sourceName == null) continue;
+
+    const record = (
+      root: string,
+      site: ServiceSite,
+      operation: ApplicationServiceInteractionOperationKind,
+      member: string,
+    ): void => {
+      const interaction = 'operationKind' in site;
+      const role = interaction ? site.targetRole : site.keyDeclarationRole;
+      const target = interaction ? site.targetClassName : site.keyDeclarationName;
+      if (role == null || target == null) return;
+      count++;
+      if (detail == null) return;
+      detail.rows.push({
+        definitionName: flow.definitionName,
+        componentClassName,
+        bindingSourceKind: flow.sourceKind,
+        bindingSourceName: sourceName,
+        bindingSourceRootName: root,
+        bindingDirection: flow.direction,
+        bindingTargetProperty: flow.targetProperty,
+        interactionOperationKind: operation,
+        interactionTargetRole: role,
+        interactionTargetClassName: target,
+        interactionMemberName: member,
+        interactionIsSelfInteraction: interaction && site.isSelfInteraction,
+        bindingSource: flow.source,
+        interactionSource: detail.sourceBySite.get(site) ?? null,
+      });
+    };
+
+    const direct = singleSourceRootName(flow.sourceRootName);
+    if (direct != null) {
+      const key = semanticApplicationComponentMemberKey(componentClassName, direct);
+      for (const site of injected.get(key) ?? []) {
+        if (!dataFlowRootSlotMatchesSourcePath(store, emission, flow, direct, site.sourcePath)) continue;
+        const members = serviceInteractionBindingMemberNames(flow, direct, readDependencies);
+        for (const operation of serviceInteractionOperationKindsForDataFlow(flow)) {
+          for (const member of members) {
+            record(direct, site, operation, member);
+          }
+        }
+      }
+    }
+    const member = bindingComponentMemberNameForDataFlow(flow);
+    if (member != null) {
+      const key = semanticApplicationComponentMemberKey(componentClassName, member);
+      for (const site of byMember.get(key) ?? []) {
+        record(member, site, site.operationKind, site.memberName);
+      }
+    }
+  }
+  detail?.rows.sort((left, right) =>
     left.definitionName.localeCompare(right.definitionName)
     || left.bindingSourceRootName.localeCompare(right.bindingSourceRootName)
     || left.bindingSourceName.localeCompare(right.bindingSourceName)
@@ -1578,44 +1624,6 @@ function applicationServiceInteractionBindingRows(
     || left.interactionOperationKind.localeCompare(right.interactionOperationKind)
     || left.interactionMemberName.localeCompare(right.interactionMemberName)
   );
-}
-
-function applicationServiceInteractionBindingCount(
-  store: KernelStore,
-  emission: AureliaAppWorldProjectEmission,
-  definitions: readonly CustomElementDefinition[],
-  injections: readonly ApplicationServiceInjectionSite[],
-  interactions: readonly ApplicationServiceInteractionSite[],
-): number {
-  const componentClassByElementName = componentClassNameByDefinitionElementName(definitions);
-  const componentSourcePaths = new Set(
-    definitions
-      .map((definition) => projectSourcePathForAddress(store, emission, definition.sourceAddressHandle))
-      .filter((sourcePath): sourcePath is string => sourcePath != null),
-  );
-  const injectionSitesByComponentMember = serviceInjectionSitesByComponentMember(injections, componentSourcePaths);
-  const interactionsByComponentMember = serviceInteractionSitesByComponentMember(interactions, componentSourcePaths);
-  const observedDependenciesByDataFlow = bindingObservedDependenciesByDataFlow(
-    readBindingObservedDependencyRows(emission, store, true),
-  );
-  let count = 0;
-  for (const dataFlow of readBindingDataFlowRows(emission, store, true)) {
-    const componentClassName = componentClassByElementName.get(dataFlow.definitionName) ?? null;
-    const componentMemberName = bindingComponentMemberNameForDataFlow(dataFlow);
-    if (componentClassName == null || dataFlow.sourceName == null || componentMemberName == null) {
-      continue;
-    }
-    count += interactionsByComponentMember.get(semanticApplicationComponentMemberKey(componentClassName, componentMemberName))?.length ?? 0;
-    const directRootName = singleSourceRootName(dataFlow.sourceRootName);
-    if (
-      directRootName != null
-      && (injectionSitesByComponentMember.get(semanticApplicationComponentMemberKey(componentClassName, directRootName)) ?? [])
-        .some((injection) => dataFlowRootSlotMatchesSourcePath(store, emission, dataFlow, directRootName, injection.sourcePath))
-    ) {
-      count += serviceInteractionOperationKindsForDataFlow(dataFlow).length
-        * serviceInteractionBindingMemberNames(dataFlow, directRootName, observedDependenciesByDataFlow).length;
-    }
-  }
   return count;
 }
 
@@ -1623,7 +1631,9 @@ function componentClassNameByDefinitionElementName(
   definitions: readonly CustomElementDefinition[],
 ): ReadonlyMap<string, string> {
   const classNameByElementName = new Map<string, string>();
-  for (const definition of definitions) {
+  for (const definition of definitions.toSorted((left, right) =>
+    `${left.name}:${left.target.localName ?? ''}`.localeCompare(`${right.name}:${right.target.localName ?? ''}`)
+  )) {
     if (definition.target.localName != null) {
       classNameByElementName.set(definition.name, definition.target.localName);
     }
@@ -1633,12 +1643,13 @@ function componentClassNameByDefinitionElementName(
 
 function serviceInteractionSitesByComponentMember(
   interactions: readonly ApplicationServiceInteractionSite[],
-  componentSourcePaths: ReadonlySet<string>,
+  roleByPath: ReadonlyMap<string, ApplicationFileRole>,
+  project: ProjectBootFrame,
 ): ReadonlyMap<string, readonly ApplicationServiceInteractionSite[]> {
   const interactionsByMember = new Map<string, ApplicationServiceInteractionSite[]>();
   for (const interaction of interactions) {
     if (
-      !componentSourcePaths.has(interaction.sourcePath)
+      applicationInteractionConsumerRole(roleByPath, project, interaction.sourcePath) !== 'component-source'
       || interaction.consumerClassName == null
       || interaction.consumerMemberName == null
     ) {
@@ -1654,16 +1665,14 @@ function serviceInteractionSitesByComponentMember(
 
 function serviceInjectionSitesByComponentMember(
   injections: readonly ApplicationServiceInjectionSite[],
-  componentSourcePaths: ReadonlySet<string>,
 ): ReadonlyMap<string, readonly ApplicationServiceInjectionSite[]> {
   const injectionsByMember = new Map<string, ApplicationServiceInjectionSite[]>();
   for (const injection of injections) {
     if (
-      !componentSourcePaths.has(injection.sourcePath)
+      injection.keyDeclarationRole == null
+      || injection.keyDeclarationName == null
       || injection.enclosingClassName == null
       || injection.enclosingMemberName == null
-      || supportRoleFromFileRole(injection.keyDeclarationRole) == null
-      || injection.keyDeclarationName == null
     ) {
       continue;
     }
@@ -1675,86 +1684,21 @@ function serviceInjectionSitesByComponentMember(
   return injectionsByMember;
 }
 
-function serviceInjectionsByComponentMember(
-  injections: readonly SemanticApplicationInjectionRow[],
-): ReadonlyMap<string, readonly SemanticApplicationInjectionRow[]> {
-  const injectionsByMember = new Map<string, SemanticApplicationInjectionRow[]>();
-  for (const injection of injections) {
-    if (
-      injection.consumerClassName == null
-      || injection.consumerMemberName == null
-      || supportRoleFromFileRole(injection.keyDeclarationRole) == null
-      || injection.keyDeclarationName == null
-    ) {
-      continue;
-    }
-    const key = semanticApplicationComponentMemberKey(injection.consumerClassName, injection.consumerMemberName);
-    const rows = injectionsByMember.get(key) ?? [];
-    rows.push(injection);
-    injectionsByMember.set(key, rows);
-  }
-  return injectionsByMember;
-}
-
-function directInjectionServiceInteractionBindingRowsForDataFlow(
+/** The join needs occurrence names, not a second public projection with handles, owners and row keys. */
+function bindingObservedDependenciesByDataFlow(
   store: KernelStore,
   emission: AureliaAppWorldProjectEmission,
-  dataFlow: SemanticBindingDataFlowRow,
-  componentClassByElementName: ReadonlyMap<string, string>,
-  injectionsByComponentMember: ReadonlyMap<string, readonly SemanticApplicationInjectionRow[]>,
-  observedDependenciesByDataFlow: ReadonlyMap<ProductHandle, readonly SemanticBindingObservedDependencyRow[]>,
-): readonly SemanticApplicationServiceInteractionBindingRow[] {
-  const componentClassName = componentClassByElementName.get(dataFlow.definitionName) ?? null;
-  const sourceName = dataFlow.sourceName;
-  const sourceRootName = singleSourceRootName(dataFlow.sourceRootName);
-  if (componentClassName == null || sourceName == null || sourceRootName == null) {
-    return [];
-  }
-  const injections = (injectionsByComponentMember.get(semanticApplicationComponentMemberKey(componentClassName, sourceRootName)) ?? [])
-    .filter((injection) =>
-      dataFlowRootSlotMatchesSourcePath(store, emission, dataFlow, sourceRootName, injection.consumerPath)
-    );
-  return injections.flatMap((injection) => {
-    const targetRole = supportRoleFromFileRole(injection.keyDeclarationRole);
-    const targetClassName = injection.keyDeclarationName;
-    if (targetRole == null || targetClassName == null) {
-      return [];
+): ReadonlyMap<ProductHandle, readonly RuntimeObservedDependencyOccurrence[]> {
+  const byFlow = new Map<ProductHandle, RuntimeObservedDependencyOccurrence[]>();
+  for (const resource of bindingProjectionResources(emission)) {
+    for (const dependency of resourceLocalBindingObservedDependencies(store, resource)) {
+      const flow = dependency.dataFlowProductHandle;
+      const occurrences = byFlow.get(flow) ?? [];
+      occurrences.push(dependency.occurrence);
+      byFlow.set(flow, occurrences);
     }
-    const memberNames = serviceInteractionBindingMemberNames(dataFlow, sourceRootName, observedDependenciesByDataFlow);
-    return serviceInteractionOperationKindsForDataFlow(dataFlow).flatMap((operationKind) =>
-      memberNames.map((memberName) => ({
-      definitionName: dataFlow.definitionName,
-      componentClassName,
-      bindingSourceKind: dataFlow.sourceKind,
-      bindingSourceName: sourceName,
-      bindingSourceRootName: sourceRootName,
-      bindingDirection: dataFlow.direction,
-      bindingTargetProperty: dataFlow.targetProperty,
-      interactionOperationKind: operationKind,
-      interactionTargetRole: targetRole,
-      interactionTargetClassName: targetClassName,
-      interactionMemberName: memberName,
-      interactionIsSelfInteraction: false,
-      bindingSource: dataFlow.source,
-      interactionSource: injection.source,
-    })));
-  });
-}
-
-function bindingObservedDependenciesByDataFlow(
-  rows: readonly SemanticBindingObservedDependencyRow[],
-): ReadonlyMap<ProductHandle, readonly SemanticBindingObservedDependencyRow[]> {
-  const rowsByDataFlow = new Map<ProductHandle, SemanticBindingObservedDependencyRow[]>();
-  for (const row of rows) {
-    const dataFlowProductHandle = row.handles?.dataFlowProductHandle ?? null;
-    if (dataFlowProductHandle == null) {
-      continue;
-    }
-    const existing = rowsByDataFlow.get(dataFlowProductHandle) ?? [];
-    existing.push(row);
-    rowsByDataFlow.set(dataFlowProductHandle, existing);
   }
-  return rowsByDataFlow;
+  return byFlow;
 }
 
 function dataFlowRootSlotMatchesSourcePath(
@@ -1775,35 +1719,6 @@ function dataFlowRootSlotMatchesSourcePath(
   return slotSourcePath != null
     && sourceResolution.kind === 'resolved'
     && slotSourcePath === sourceResolution.source.projectPath;
-}
-
-function applicationServiceInteractionBindingRowsForDataFlow(
-  dataFlow: SemanticBindingDataFlowRow,
-  componentClassByElementName: ReadonlyMap<string, string>,
-  interactionsByComponentMember: ReadonlyMap<string, readonly SemanticApplicationServiceInteractionRow[]>,
-): readonly SemanticApplicationServiceInteractionBindingRow[] {
-  const componentClassName = componentClassByElementName.get(dataFlow.definitionName) ?? null;
-  const componentMemberName = bindingComponentMemberNameForDataFlow(dataFlow);
-  if (componentClassName == null || dataFlow.sourceName == null || componentMemberName == null) {
-    return [];
-  }
-  const interactions = interactionsByComponentMember.get(semanticApplicationComponentMemberKey(componentClassName, componentMemberName)) ?? [];
-  return interactions.map((interaction) => ({
-    definitionName: dataFlow.definitionName,
-    componentClassName,
-    bindingSourceKind: dataFlow.sourceKind,
-    bindingSourceName: dataFlow.sourceName!,
-    bindingSourceRootName: componentMemberName,
-    bindingDirection: dataFlow.direction,
-    bindingTargetProperty: dataFlow.targetProperty,
-    interactionOperationKind: interaction.operationKind,
-    interactionTargetRole: interaction.targetRole,
-    interactionTargetClassName: interaction.targetClassName,
-    interactionMemberName: interaction.memberName,
-    interactionIsSelfInteraction: interaction.isSelfInteraction,
-    bindingSource: dataFlow.source,
-    interactionSource: interaction.source,
-  }));
 }
 
 function bindingComponentMemberNameForDataFlow(dataFlow: SemanticBindingDataFlowRow): string | null {
@@ -1853,7 +1768,7 @@ function serviceInteractionBindingMemberName(sourceName: string, sourceRootName:
 function serviceInteractionBindingMemberNames(
   dataFlow: SemanticBindingDataFlowRow,
   sourceRootName: string,
-  observedDependenciesByDataFlow: ReadonlyMap<ProductHandle, readonly SemanticBindingObservedDependencyRow[]>,
+  readDependencies: () => ReturnType<typeof bindingObservedDependenciesByDataFlow>,
 ): readonly string[] {
   const sourceName = dataFlow.sourceName;
   if (sourceName == null) {
@@ -1865,7 +1780,7 @@ function serviceInteractionBindingMemberNames(
   const dataFlowProductHandle = dataFlow.handles?.dataFlowProductHandle ?? null;
   const observedDependencies = dataFlowProductHandle == null
     ? []
-    : observedDependenciesByDataFlow.get(dataFlowProductHandle) ?? [];
+    : readDependencies().get(dataFlowProductHandle) ?? [];
   const memberNames = uniqueServiceInteractionObservedRootMemberNames(observedDependencies, sourceRootName);
   return memberNames.length > 0
     ? memberNames
@@ -1873,14 +1788,14 @@ function serviceInteractionBindingMemberNames(
 }
 
 function uniqueServiceInteractionObservedRootMemberNames(
-  observedDependencies: readonly SemanticBindingObservedDependencyRow[],
+  observedDependencies: readonly RuntimeObservedDependencyOccurrence[],
   sourceRootName: string,
 ): readonly string[] {
   const memberNames: string[] = [];
   const prefix = `${sourceRootName}.`;
   for (const dependency of observedDependencies) {
-    const sourceName = dependency.occurrence.sourceName;
-    if (dependency.occurrence.sourceRootName !== sourceRootName || sourceName?.startsWith(prefix) !== true) {
+    const sourceName = dependency.sourceName;
+    if (dependency.sourceRootName !== sourceRootName || sourceName?.startsWith(prefix) !== true) {
       continue;
     }
     const memberName = sourceName.slice(prefix.length).split(/[.[(]/u)[0] ?? '';
@@ -1910,49 +1825,10 @@ function stripTrailingCallDisplay(sourceName: string): string {
   return sourceName;
 }
 
-function supportRoleFromFileRole(role: ApplicationFileRole | `${ApplicationFileRole}` | null): ApplicationSupportSourceRole | null {
-  switch (role) {
-    case 'service-source':
-    case 'state-source':
-    case 'model-source':
-      return role;
-    default:
-      return null;
-  }
-}
-
 function singleSourceRootName(sourceRootName: string | null): string | null {
   return sourceRootName == null || sourceRootName.includes(',')
     ? null
     : sourceRootName;
-}
-
-function componentClassNameByElementName(
-  components: readonly SemanticApplicationComponentRow[],
-): ReadonlyMap<string, string> {
-  const classNameByElementName = new Map<string, string>();
-  for (const component of components) {
-    if (component.className != null) {
-      classNameByElementName.set(component.elementName, component.className);
-    }
-  }
-  return classNameByElementName;
-}
-
-function serviceInteractionsByComponentMember(
-  interactions: readonly SemanticApplicationServiceInteractionRow[],
-): ReadonlyMap<string, readonly SemanticApplicationServiceInteractionRow[]> {
-  const interactionsByMember = new Map<string, SemanticApplicationServiceInteractionRow[]>();
-  for (const interaction of interactions) {
-    if (interaction.consumerRole !== 'component-source' || interaction.consumerClassName == null || interaction.consumerMemberName == null) {
-      continue;
-    }
-    const key = semanticApplicationComponentMemberKey(interaction.consumerClassName, interaction.consumerMemberName);
-    const rows = interactionsByMember.get(key) ?? [];
-    rows.push(interaction);
-    interactionsByMember.set(key, rows);
-  }
-  return interactionsByMember;
 }
 
 export function semanticApplicationComponentMemberKey(className: string, memberName: string): string {
@@ -1971,15 +1847,16 @@ function applicationInteractionConsumerRole(
 }
 
 function applicationInteractionConsumerRoleByPath(
+  store: KernelStore,
   emission: AureliaAppWorldProjectEmission,
-  components: readonly SemanticApplicationComponentRow[],
+  definitions: readonly CustomElementDefinition[],
 ): ReadonlyMap<string, ApplicationFileRole> {
   const roleByPath = new Map<string, ApplicationFileRole>();
-  for (const component of components) {
-    if (component.source?.path != null) {
-      const resolution = emission.project.sourceOwnership.resolveWorkspacePath(component.source.path);
-      if (resolution.kind === 'resolved') roleByPath.set(resolution.source.projectPath, 'component-source');
-    }
+  for (const definition of definitions) {
+    const source = describeAddress(store, definition.sourceAddressHandle);
+    if (source?.path == null) continue;
+    const resolution = emission.project.sourceOwnership.resolveWorkspacePath(source.path);
+    if (resolution.kind === 'resolved') roleByPath.set(resolution.source.projectPath, 'component-source');
   }
   return roleByPath;
 }

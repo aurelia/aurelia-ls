@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import { semanticRuntimeAnalysisReceiptFor } from '../src/api/analysis-receipt.js';
 import { SemanticObservedDependencyLocusKind, type SemanticTemplateCompilationResult } from '../src/api/contracts.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
+import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
 import { capturedAttributeSyntaxForDynamicInstruction } from '../src/template/runtime-resource-ownership.js';
 
 test('summaries and operation rows count captured instructions under their author, not each rendering host', async () => {
@@ -88,5 +89,46 @@ test('named tables share claim and depth policy without conflating aliases, part
       result: 'answered', coverage: 'complete',
       page: { totalRows: direct.page!.totalRows, returnedRows: 0 }, value: { rows: [] },
     });
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
+test('overview counts each authored injection site joined to a binding, and excludes shadow roots', async () => {
+  const workspaceRoot = path.resolve(import.meta.dirname, '../fixtures/pressure/listener-method-reference');
+  const component = path.join(workspaceRoot, 'src/listener-method-reference-app');
+  const script = `import { resolve } from '@aurelia/kernel';
+    import { customElement } from '@aurelia/runtime-html';
+    import { ListenerState } from './state/listener-state';
+    import template from './listener-method-reference-app.html';
+    declare const choose: boolean;
+    @customElement({ name: 'listener-method-reference-app', template })
+    export class ListenerMethodReferenceApp {
+      readonly state = choose ? resolve(ListenerState) : resolve(ListenerState);
+    }`;
+  const html = '<button click.trigger="state.submitWithEvent">send</button>';
+  const overlay = new Map([
+    [component + '.ts', script],
+    [component + '.html', html + '<div repeat.for="state of []">' + html + '</div>'],
+  ]);
+  const runtime = await createSemanticRuntime({
+    workspaceRoot,
+    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost({
+      readFile: file => overlay.get(path.resolve(file)),
+      fileExists: file => overlay.has(path.resolve(file)) || undefined,
+    })),
+  });
+  try {
+    const app = await runtime.openApp({ analysisDepth: 'binding-observation' });
+    const overview = app.overview();
+    const links = app.appTopology().value.serviceInteractionBindings;
+    expect(links.map(link => link.interactionSource?.start)).toEqual([
+      script.indexOf('resolve('), script.lastIndexOf('resolve('),
+    ]);
+    for (const link of links) {
+      expect(link).toMatchObject({
+        interactionMemberName: 'submitWithEvent', interactionOperationKind: 'call', interactionTargetRole: 'state-source',
+      });
+      expect(link.bindingSource!.start!).toBeLessThan(html.length);
+    }
+    expect(overview.value.topology.value.counts).toMatchObject({ injections: 2, serviceInteractionBindings: 2 });
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 60_000);
