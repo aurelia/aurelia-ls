@@ -48,6 +48,51 @@ test('service interfaces emit the choice type used by a finite field', () => {
   expect(service.text!.text).toContain('readonly priority: TaskItemPriority;');
 });
 
+const collections = [
+  ['local-view-model-state', 'component-pair-task-relationship-overview-section'],
+  ['router-backed-list-detail', 'router-backed-task-relationship-overview-browser'],
+] as const;
+
+function collectionRequest(fixture: string) {
+  const request = fixtureRequest(fixture).sourceLoweringSourcePlan;
+  const target = request.sourceLoweringComponentPair ?? request.sourceLoweringRouterBackedListDetail;
+  const payloads = target.decisionBundles[0].decisions.flatMap(
+    (decision: { facetPayloads?: unknown[] }) => decision.facetPayloads ?? [],
+  );
+  const facet = (id: string) => payloads.find((item: { inputFacetId: string }) => item.inputFacetId === id).value;
+  const relationships = facet('domain-relationships');
+  const relationship = (name: string) => relationships.find((row: { name: string }) => row.name === name);
+  const records = (entity: string) => facet('seed-record-set').find(
+    (group: { entityName: string }) => group.entityName === entity,
+  ).records;
+  return { request, relationships, relationship, records, fields: facet('domain-fields') };
+}
+
+test.each(collections)('%s keeps relationship diagnostics ordered by family and scoped to the parent seed', (kind, fixture) => {
+  const { request, relationships, records } = collectionRequest(fixture);
+  const original = appBuilderSourceLoweringSourcePlan(request);
+  expect(original.issues).toEqual([]);
+  expect(original.sourcePlan).not.toBeNull();
+
+  relationships.reverse();
+  const [first, second] = records('TaskItem');
+  first.checkpoints = 'not a collection';
+  second.schedule = null;
+  second.effort = null;
+  records('ContactEntry')[0].contactId = null;
+  const invalid = appBuilderSourceLoweringSourcePlan(request);
+  expect(invalid.sourcePlan).toBeNull();
+  expect(invalid.issues.filter(issue => issue.inputFacetId === 'seed-record-set').map(issue =>
+    [issue.issueKind, issue.relationshipNames, issue.seedRecordIndex],
+  )).toEqual([
+    ['seed-record-missing-identity-value', ['reviewers'], 0],
+    ['seed-record-missing-identity-value', ['assignee'], 0],
+    [`${kind}-invalid-relationship-descriptor`, ['checkpoints'], 0],
+    [`${kind}-invalid-relationship-descriptor`, ['schedule'], 1],
+    [`${kind}-invalid-relationship-descriptor`, ['effort'], 1],
+  ]);
+});
+
 test('architecture option next steps execute through the same query dispatcher', () => {
   const steps = appBuilderArchitectureOptions({ scaleHints: ['compact'] }).rows[0]!.queryPlan!;
   expect(steps).toHaveLength(4);

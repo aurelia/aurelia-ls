@@ -229,9 +229,6 @@ import {
   AppBuilderSourceLoweringSurfaceKind,
   appBuilderTargetSupportsSourceLoweringSurface,
 } from './source-lowering-surface.js';
-import type {
-  AppBuilderSourceLoweringComposition,
-} from './source-lowering-composition-contracts.js';
 import {
   AppBuilderSourceLoweringBindingExpressionSource,
   AppBuilderSourceLoweringButtonType,
@@ -652,21 +649,25 @@ export function lowerRouterBackedListDetailSourcePlan(
   const statePolicy = selectRouterBackedListDetailStatePolicy(targetRef, suppliedInputs);
   const valueSets = appBuilderSourceLoweringDomainValueSetPayloads(suppliedInputs);
   const seedDataSet = routerBackedListDetailSeedDataSet(targetRef, domain.value, suppliedInputs);
-  const referenceRelationships = routerBackedListDetailReferenceRelationships(targetRef, domain.value, suppliedInputs);
-  const ownedRelationships = routerBackedListDetailOwnedRelationships(
+  const relationships = collectionRelationships(
+    ROUTER_BACKED_LIST_DETAIL_DOMAIN_MATERIALIZATION_TARGET,
     targetRef,
     domain.value,
     seedDataSet.value?.records ?? [],
     suppliedInputs,
   );
-  const nestedValueObjectRelationships = routerBackedListDetailNestedValueObjectRelationships(
-    targetRef,
-    domain.value,
-    seedDataSet.value?.records ?? [],
-    suppliedInputs,
-  );
+  const referenceRelationships: AppBuilderRoutedCollectionDetailReferenceRelationshipSource[] =
+    relationships.references.map(({ relationship, relatedDomain, seedRecords }) => ({
+      relationship,
+      relatedDomain,
+      seedDataSet: seedDataSetForRecords(
+        seedRecords,
+        `Caller-supplied ${relatedDomain.entityTitle} seed records`,
+        `Caller-supplied seed records for relationship '${relationship.name}'.`,
+      ),
+    }));
   const navigationAction = selectRouterBackedListDetailNavigationAction(request, targetRef, suppliedInputs);
-  const createForm = selectRouterBackedListDetailCreateForm(request, targetRef, domain.value, valueSets, referenceRelationships.value, suppliedInputs);
+  const createForm = selectRouterBackedListDetailCreateForm(request, targetRef, domain.value, valueSets, referenceRelationships, suppliedInputs);
   const createActionFeedback = selectRouterBackedListDetailCreateActionFeedback(targetRef, createForm.value, suppliedInputs);
   const serviceCollection = selectRouterBackedListDetailServiceCollection(
     request,
@@ -680,9 +681,9 @@ export function lowerRouterBackedListDetailSourcePlan(
     targetRef,
     domain.value,
     [
-      ...referenceRelationships.value,
-      ...ownedRelationships.value,
-      ...nestedValueObjectRelationships.value,
+      ...referenceRelationships,
+      ...relationships.owned,
+      ...relationships.nested,
     ],
     navigationAction.value,
     serviceCollection.value,
@@ -712,9 +713,7 @@ export function lowerRouterBackedListDetailSourcePlan(
     ...routingPolicy.issues,
     ...statePolicy.issues,
     ...seedDataSet.issues,
-    ...referenceRelationships.issues,
-    ...ownedRelationships.issues,
-    ...nestedValueObjectRelationships.issues,
+    ...relationships.issues,
     ...navigationAction.issues,
     ...createForm.issues,
     ...createActionFeedback.issues,
@@ -737,9 +736,9 @@ export function lowerRouterBackedListDetailSourcePlan(
         domain: domain.value,
         valueSets,
         seedDataSet: seedDataSet.value,
-        referenceRelationships: referenceRelationships.value,
-        ownedRelationships: ownedRelationships.value,
-        nestedValueObjectRelationships: nestedValueObjectRelationships.value,
+        referenceRelationships,
+        ownedRelationships: relationships.owned,
+        nestedValueObjectRelationships: relationships.nested,
         detailNavigationAction: navigationAction.value,
         createForm: createForm.value,
         createActionFeedback: createActionFeedback.value,
@@ -767,7 +766,7 @@ export function lowerRouterBackedListDetailSourcePlan(
     domain.value,
     createForm.value,
     valueSets,
-    referenceRelationships.value,
+    referenceRelationships,
   )).concat(routerBackedListDetailServiceQueryControlUseInventoryRows(
     sourcePlan,
     serviceCollection.value,
@@ -779,7 +778,7 @@ export function lowerRouterBackedListDetailSourcePlan(
   const sourceLoweringTargetRefs = appBuilderUniqueOntologyRowRefs([
     ...frame.sourceLoweringTargetRefs,
     ...(navigationAction.value == null ? [] : [ROUTE_NAVIGATION_ACTION_TARGET_REF]),
-    ...routerBackedListDetailCreateFormTargetRefs(domain.value, createForm.value, valueSets, referenceRelationships.value),
+    ...routerBackedListDetailCreateFormTargetRefs(domain.value, createForm.value, valueSets, referenceRelationships),
     ...(createActionFeedback.value == null ? [] : [ACTION_FEEDBACK_STATUS_TARGET_REF]),
     ...routerBackedListDetailServiceCollectionTargetRefs(serviceCollection.value),
     ...routerBackedListDetailRowCommandTargetRefs(tableColumns.value),
@@ -800,9 +799,9 @@ export function lowerRouterBackedListDetailSourcePlan(
     createFormFieldNames: createForm.value?.fieldNames ?? [],
     createSubmitButtonText: createForm.value?.submitButtonText ?? null,
     createActionFeedback: createActionFeedback.value,
-    referenceRelationships: referenceRelationships.value.map((relationship) => relationship.relationship),
-    ownedRelationships: ownedRelationships.value.map((relationship) => relationship.relationship),
-    nestedValueObjectRelationships: nestedValueObjectRelationships.value.map((relationship) => relationship.relationship),
+    referenceRelationships: referenceRelationships.map((relationship) => relationship.relationship),
+    ownedRelationships: relationships.owned.map((relationship) => relationship.relationship),
+    nestedValueObjectRelationships: relationships.nested.map((relationship) => relationship.relationship),
     tableColumns: tableColumns.value.map((column) => column.column),
     serviceCollection: serviceCollection.value,
     detailRelatedCollections: detailRelatedCollections.value.map((collection) => ({
@@ -1477,15 +1476,13 @@ export function lowerLocalViewModelStateSourcePlan(
   const seedRecords = includeLocalCollectionState
     ? localViewModelCollectionSeedRecords(targetRef, domain.value, suppliedInputs)
     : { value: [], issues: [] };
-  const referenceRelationships = includeLocalCollectionState
-    ? localViewModelCollectionReferenceRelationships(targetRef, domain.value, suppliedInputs)
-    : { value: [], issues: [] };
-  const ownedRelationships = includeLocalCollectionState
-    ? localViewModelCollectionOwnedRelationships(targetRef, domain.value, seedRecords.value, suppliedInputs)
-    : { value: [], issues: [] };
-  const nestedValueObjectRelationships = includeLocalCollectionState
-    ? localViewModelCollectionNestedValueObjectRelationships(targetRef, domain.value, seedRecords.value, suppliedInputs)
-    : { value: [], issues: [] };
+  const relationships = collectionRelationships(
+    LOCAL_VIEW_MODEL_COLLECTION_DOMAIN_MATERIALIZATION_TARGET,
+    targetRef,
+    domain.value,
+    seedRecords.value,
+    suppliedInputs,
+  );
   const collectionQueryState = includeLocalCollectionState
     ? localViewModelCollectionQueryState(targetRef, domain.value, suppliedInputs)
     : { value: null, issues: [] };
@@ -1502,9 +1499,7 @@ export function lowerLocalViewModelStateSourcePlan(
     ...statePolicy.issues,
     ...domain.issues,
     ...seedRecords.issues,
-    ...referenceRelationships.issues,
-    ...ownedRelationships.issues,
-    ...nestedValueObjectRelationships.issues,
+    ...relationships.issues,
     ...collectionQueryState.issues,
     ...collectionSelectionState.issues,
     ...actionFeedbackState.issues,
@@ -1528,57 +1523,31 @@ export function lowerLocalViewModelStateSourcePlan(
   const fragmentOrigin = targetRef == null
     ? undefined
     : sourceLoweringTargetFragmentOrigin(targetRef, AppBuilderSourceLoweringSurfaceKind.SourcePlanPreview);
-  const fragments = className.value == null
+  const source = className.value == null ? null : {
+    className: className.value,
+    fields: localFields,
+    valueSets,
+    fieldValueSetSelections,
+    fieldObjectStates,
+    collectionState: domain.value == null ? null : {
+      domain: domain.value,
+      seedRecords: seedRecords.value,
+      mutableFieldNames: collectionMutableFieldNames,
+      referenceRelationships: relationships.references,
+      ownedRelationships: relationships.owned,
+      nestedValueObjectRelationships: relationships.nested,
+      queryState: collectionQueryState.value,
+      selectionState: collectionSelectionState.value,
+    },
+    actionFeedbackState: actionFeedbackState.value,
+    fragmentOrigin,
+  };
+  const fragments = source == null
     ? { typeScriptTopLevelFragments: [], classMemberFragments: [] }
-    : appBuilderLocalViewModelStateSourceFragments({
-        className: className.value,
-        fields: localFields,
-        valueSets,
-        fieldValueSetSelections,
-        fieldObjectStates,
-        collectionState: domain.value == null
-          ? null
-          : {
-              domain: domain.value,
-              seedRecords: seedRecords.value,
-              mutableFieldNames: collectionMutableFieldNames,
-              referenceRelationships: referenceRelationships.value,
-              ownedRelationships: ownedRelationships.value,
-              nestedValueObjectRelationships: nestedValueObjectRelationships.value,
-              queryState: collectionQueryState.value,
-              selectionState: collectionSelectionState.value,
-            },
-        actionFeedbackState: actionFeedbackState.value,
-        fragmentOrigin,
-      });
-  const sourcePlan = issues.length > 0
-    || rootDir == null
-    || componentPath == null
-    || className.value == null
+    : appBuilderLocalViewModelStateSourceFragments(source);
+  const sourcePlan = issues.length > 0 || rootDir == null || componentPath == null || source == null
     ? null
-    : appBuilderLocalViewModelStateSourcePlan({
-        rootDir,
-        componentPath,
-        className: className.value,
-        fields: localFields,
-        valueSets,
-        fieldValueSetSelections,
-        fieldObjectStates,
-        collectionState: domain.value == null
-          ? null
-          : {
-              domain: domain.value,
-              seedRecords: seedRecords.value,
-              mutableFieldNames: collectionMutableFieldNames,
-              referenceRelationships: referenceRelationships.value,
-              ownedRelationships: ownedRelationships.value,
-              nestedValueObjectRelationships: nestedValueObjectRelationships.value,
-              queryState: collectionQueryState.value,
-              selectionState: collectionSelectionState.value,
-        },
-        actionFeedbackState: actionFeedbackState.value,
-        fragmentOrigin,
-      });
+    : appBuilderLocalViewModelStateSourcePlan({ rootDir, componentPath, ...source });
   return {
     targetRef,
     componentPath,
@@ -2269,1048 +2238,324 @@ function materializeSourcePlanDomain(
   return { value: materialized, entityName: selectedEntity.entityName, issues: [] };
 }
 
-function routerBackedListDetailReferenceRelationships(
+type CollectionRelationshipTarget =
+  | typeof ROUTER_BACKED_LIST_DETAIL_DOMAIN_MATERIALIZATION_TARGET
+  | typeof LOCAL_VIEW_MODEL_COLLECTION_DOMAIN_MATERIALIZATION_TARGET;
+
+type InvalidRelationship = (
+  summary: string,
+  detail?: Pick<AppBuilderSourceLoweringSourcePlanIssue, 'inputFacetId' | 'fieldNames' | 'seedRecordIndex'>,
+) => void;
+
+function relationshipFamily(kind: AppBuilderDomainRelationshipKind): 'reference' | 'owned' | 'nested' {
+  switch (kind) {
+    case AppBuilderDomainRelationshipKind.ReferenceOne:
+    case AppBuilderDomainRelationshipKind.ReferenceMany:
+      return 'reference';
+    case AppBuilderDomainRelationshipKind.OwnsOne:
+    case AppBuilderDomainRelationshipKind.OwnsMany:
+      return 'owned';
+    case AppBuilderDomainRelationshipKind.NestedValueObject:
+      return 'nested';
+  }
+}
+
+/** Resolve caller relationships once. Only routed references wrap their records in a seed data set. */
+function collectionRelationships(
+  target: CollectionRelationshipTarget,
   targetRef: AppBuilderOntologyRowRef | null,
   primaryDomain: AppBuilderDomainDescriptor | null,
+  primarySeedRecords: readonly AppBuilderSeedRecord[],
   suppliedInputs: readonly AppBuilderSuppliedInput[],
-): {
-  readonly value: readonly AppBuilderRoutedCollectionDetailReferenceRelationshipSource[];
-  readonly issues: readonly AppBuilderSourceLoweringSourcePlanIssue[];
-} {
-  if (primaryDomain == null) {
-    return { value: [], issues: [] };
-  }
-  const relationships = appBuilderSourceLoweringDomainRelationshipPayloads(suppliedInputs);
-  if (relationships.length === 0) {
-    return { value: [], issues: [] };
+) {
+  const references: AppBuilderLocalViewModelReferenceRelationshipSourceModel[] = [];
+  const owned: AppBuilderLocalViewModelOwnedRelationshipSourceModel[] = [];
+  const nested: AppBuilderLocalViewModelNestedValueObjectRelationshipSourceModel[] = [];
+  const relationships = primaryDomain == null ? [] : appBuilderSourceLoweringDomainRelationshipPayloads(suppliedInputs);
+  if (primaryDomain == null || relationships.length === 0) {
+    return { references, owned, nested, issues: [] };
   }
 
+  const routed = target.id === AppBuilderApplicationPatternId.RouterBackedListDetail;
   const entities = appBuilderSourceLoweringDomainEntityPayloads(suppliedInputs);
-  const allFields = appBuilderSourceLoweringDomainFieldPayloads(suppliedInputs);
-  const relationshipSources: AppBuilderRoutedCollectionDetailReferenceRelationshipSource[] = [];
-  const issues: AppBuilderSourceLoweringSourcePlanIssue[] = [];
+  const fields = appBuilderSourceLoweringDomainFieldPayloads(suppliedInputs);
+  // Preserve encounter order within each family and the existing diagnostic
+  // order across families, even when callers interleave their descriptors.
+  const byFamily: Record<ReturnType<typeof relationshipFamily>, AppBuilderSourceLoweringSourcePlanIssue[]> = {
+    reference: [], owned: [], nested: [],
+  };
   for (const relationship of relationships) {
-    if (
-      relationship.kind !== AppBuilderDomainRelationshipKind.ReferenceOne
-      && relationship.kind !== AppBuilderDomainRelationshipKind.ReferenceMany
-    ) {
+    // A routed request can supply relationships for several route areas;
+    // a local collection instead requires every relationship to belong to it.
+    if (routed && relationship.fromEntityName != null && relationship.fromEntityName !== primaryDomain.entityTypeName) {
       continue;
     }
-    if (relationship.fromEntityName != null && relationship.fromEntityName !== primaryDomain.entityTypeName) {
+    const family = relationshipFamily(relationship.kind);
+    const issues = byFamily[family];
+    const start = issues.length;
+    const invalid: InvalidRelationship = (summary, detail) => issues.push({
+      issueKind: routed
+        ? AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor
+        : AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
+      targetRef: targetRef ?? undefined,
+      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
+      ...detail,
+      relationshipNames: [relationship.name],
+      summary,
+    });
+    if (relationship.fromEntityName !== primaryDomain.entityTypeName) {
+      const owner = routed ? 'router-backed' : 'local collection';
+      invalid(`Relationship '${relationship.name}' must name fromEntityName='${primaryDomain.entityTypeName}' for this ${owner} primary entity.`);
+    }
+
+    if (family === 'reference') {
+      validateReferenceDescriptor(routed, primaryDomain, relationship, invalid);
+    } else {
+      validateNestedMember(routed, primaryDomain, relationship, invalid);
+    }
+    if (family === 'nested') {
+      // A value object has fields but no entity identity. Keep its explicit
+      // scope even when the primary entity is the only declared entity.
+      const scoped = sourcePlanDomainFieldsForEntity(fields, relationship.toEntityName, Math.max(2, entities.length + 1));
+      validateNestedValueObject(relationship, scoped, primarySeedRecords, invalid);
+      if (issues.length === start) nested.push({ relationship, fields: scoped });
       continue;
     }
-    const relationshipIssues = routerBackedListDetailReferenceRelationshipIssues(
-      targetRef,
-      primaryDomain,
-      relationship,
+    if (issues.length !== start) continue;
+
+    const domain = materializeRelationshipDomain(
+      target, targetRef, relationship, family, entities, fields, issues,
     );
-    if (relationshipIssues.length > 0) {
-      issues.push(...relationshipIssues);
+    if (domain == null) continue;
+    if (family === 'owned') {
+      validateOwnedChildren(targetRef, relationship, domain, primarySeedRecords, invalid, issues);
+      if (issues.length === start) owned.push({ relationship, ownedDomain: domain });
       continue;
     }
-    const relatedEntity = entities.find((entity) => domainEntityPayloadName(entity) === relationship.toEntityName) ?? null;
-    if (relatedEntity == null) {
-      issues.push({
-        issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipEntity,
-        targetRef: targetRef ?? undefined,
-        inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-        relationshipNames: [relationship.name],
-        summary: `Relationship '${relationship.name}' targets entity '${relationship.toEntityName}', but no matching DomainEntities payload exists.`,
-      });
-      continue;
-    }
-    const relatedDomain = materializeDomainForEntityPayload(
-      relatedEntity,
-      sourcePlanDomainFieldsForEntity(allFields, relationship.toEntityName, entities.length),
-      ROUTER_BACKED_LIST_DETAIL_DOMAIN_MATERIALIZATION_TARGET,
-    );
-    if (isDomainMaterializationIssueArray(relatedDomain)) {
-      issues.push(...relatedDomain.map((issue) => ({
-        issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.DomainMaterializationIssue,
-        targetRef: targetRef ?? undefined,
-        inputFacetId: issue.slotKey === AppBuilderDomainSlotKey.FieldSchema
-          ? AppBuilderInputFacetId.DomainFields
-          : AppBuilderInputFacetId.DomainEntities,
-        domainMaterializationIssue: issue,
-        relationshipNames: [relationship.name],
-        summary: `Relationship '${relationship.name}' target entity '${relationship.toEntityName}' could not materialize: ${issue.summary}`,
-      } satisfies AppBuilderSourceLoweringSourcePlanIssue)));
-      continue;
-    }
-    const materializedRelationshipIssues = routerBackedListDetailMaterializedRelationshipIssues(
-      targetRef,
-      primaryDomain,
-      relatedDomain,
-      relationship,
-    );
-    if (materializedRelationshipIssues.length > 0) {
-      issues.push(...materializedRelationshipIssues);
-      continue;
-    }
-    const relatedSeedRecords = appBuilderSourceLoweringSeedRecordsForEntity(suppliedInputs, relatedDomain.entityTypeName);
+
+    validateReferenceTarget(routed, primaryDomain, domain, relationship, invalid);
+    if (issues.length !== start) continue;
+    const seedRecords = appBuilderSourceLoweringSeedRecordsForEntity(suppliedInputs, domain.entityTypeName);
+    const collection = routed ? 'related collection' : 'related local collection';
     issues.push(...seedRecordIdentityIssues(
-      targetRef,
-      relatedDomain,
-      relatedSeedRecords,
-      `relationship '${relationship.name}' related collection initialization`,
-    ).map((issue) => ({
-      ...issue,
-      relationshipNames: [relationship.name],
-    })));
-    relationshipSources.push({
-      relationship,
-      relatedDomain,
-      seedDataSet: seedDataSetForRecords(
-        relatedSeedRecords,
-        `Caller-supplied ${relatedDomain.entityTitle} seed records`,
-        `Caller-supplied seed records for relationship '${relationship.name}'.`,
-      ),
-    });
+      targetRef, domain, seedRecords, `relationship '${relationship.name}' ${collection} initialization`,
+    ).map((issue) => ({ ...issue, relationshipNames: [relationship.name] })));
+    // A bad seed blocks emission, not the descriptor needed by dependent diagnostics.
+    references.push({ relationship, relatedDomain: domain, seedRecords });
   }
-  return { value: relationshipSources, issues };
+  return { references, owned, nested, issues: [...byFamily.reference, ...byFamily.owned, ...byFamily.nested] };
 }
 
-function routerBackedListDetailOwnedRelationships(
+function materializeRelationshipDomain(
+  target: CollectionRelationshipTarget,
   targetRef: AppBuilderOntologyRowRef | null,
-  primaryDomain: AppBuilderDomainDescriptor | null,
-  primarySeedRecords: readonly AppBuilderSeedRecord[],
-  suppliedInputs: readonly AppBuilderSuppliedInput[],
-): {
-  readonly value: readonly AppBuilderRoutedCollectionDetailOwnedRelationshipSource[];
-  readonly issues: readonly AppBuilderSourceLoweringSourcePlanIssue[];
-} {
-  if (primaryDomain == null) {
-    return { value: [], issues: [] };
-  }
-  const relationships = appBuilderSourceLoweringDomainRelationshipPayloads(suppliedInputs);
-  if (relationships.length === 0) {
-    return { value: [], issues: [] };
-  }
-
-  const entities = appBuilderSourceLoweringDomainEntityPayloads(suppliedInputs);
-  const allFields = appBuilderSourceLoweringDomainFieldPayloads(suppliedInputs);
-  const relationshipSources: AppBuilderRoutedCollectionDetailOwnedRelationshipSource[] = [];
-  const issues: AppBuilderSourceLoweringSourcePlanIssue[] = [];
-  for (const relationship of relationships) {
-    if (
-      relationship.kind !== AppBuilderDomainRelationshipKind.OwnsOne
-      && relationship.kind !== AppBuilderDomainRelationshipKind.OwnsMany
-    ) {
-      continue;
-    }
-    if (relationship.fromEntityName != null && relationship.fromEntityName !== primaryDomain.entityTypeName) {
-      continue;
-    }
-    const relationshipIssues = routerBackedListDetailOwnedRelationshipIssues(
-      targetRef,
-      primaryDomain,
-      relationship,
-    );
-    if (relationshipIssues.length > 0) {
-      issues.push(...relationshipIssues);
-      continue;
-    }
-    const ownedEntity = entities.find((entity) => domainEntityPayloadName(entity) === relationship.toEntityName) ?? null;
-    if (ownedEntity == null) {
-      issues.push({
-        issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipEntity,
-        targetRef: targetRef ?? undefined,
-        inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-        relationshipNames: [relationship.name],
-        summary: `Relationship '${relationship.name}' owns entity '${relationship.toEntityName}', but no matching DomainEntities payload exists.`,
-      });
-      continue;
-    }
-    const ownedDomain = materializeDomainForEntityPayload(
-      ownedEntity,
-      sourcePlanDomainFieldsForEntity(allFields, relationship.toEntityName, entities.length),
-      ROUTER_BACKED_LIST_DETAIL_DOMAIN_MATERIALIZATION_TARGET,
-    );
-    if (isDomainMaterializationIssueArray(ownedDomain)) {
-      issues.push(...ownedDomain.map((issue) => ({
-        issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.DomainMaterializationIssue,
-        targetRef: targetRef ?? undefined,
-        inputFacetId: issue.slotKey === AppBuilderDomainSlotKey.FieldSchema
-          ? AppBuilderInputFacetId.DomainFields
-          : AppBuilderInputFacetId.DomainEntities,
-        domainMaterializationIssue: issue,
-        relationshipNames: [relationship.name],
-        summary: `Relationship '${relationship.name}' owned entity '${relationship.toEntityName}' could not materialize: ${issue.summary}`,
-      } satisfies AppBuilderSourceLoweringSourcePlanIssue)));
-      continue;
-    }
-    const materializedRelationshipIssues = routerBackedListDetailMaterializedOwnedRelationshipIssues(
-      targetRef,
-      ownedDomain,
-      relationship,
-      primarySeedRecords,
-    );
-    if (materializedRelationshipIssues.length > 0) {
-      issues.push(...materializedRelationshipIssues);
-      continue;
-    }
-    relationshipSources.push({
-      relationship,
-      ownedDomain,
-    });
-  }
-  return { value: relationshipSources, issues };
-}
-
-function routerBackedListDetailNestedValueObjectRelationships(
-  targetRef: AppBuilderOntologyRowRef | null,
-  primaryDomain: AppBuilderDomainDescriptor | null,
-  primarySeedRecords: readonly AppBuilderSeedRecord[],
-  suppliedInputs: readonly AppBuilderSuppliedInput[],
-): {
-  readonly value: readonly AppBuilderRoutedCollectionDetailNestedValueObjectRelationshipSource[];
-  readonly issues: readonly AppBuilderSourceLoweringSourcePlanIssue[];
-} {
-  if (primaryDomain == null) {
-    return { value: [], issues: [] };
-  }
-  const relationships = appBuilderSourceLoweringDomainRelationshipPayloads(suppliedInputs)
-    .filter((relationship) => relationship.kind === AppBuilderDomainRelationshipKind.NestedValueObject);
-  if (relationships.length === 0) {
-    return { value: [], issues: [] };
-  }
-
-  const entities = appBuilderSourceLoweringDomainEntityPayloads(suppliedInputs);
-  const allFields = appBuilderSourceLoweringDomainFieldPayloads(suppliedInputs);
-  const relationshipSources: AppBuilderRoutedCollectionDetailNestedValueObjectRelationshipSource[] = [];
-  const issues: AppBuilderSourceLoweringSourcePlanIssue[] = [];
-  for (const relationship of relationships) {
-    if (relationship.fromEntityName != null && relationship.fromEntityName !== primaryDomain.entityTypeName) {
-      continue;
-    }
-    const fields = sourcePlanDomainFieldsForEntity(allFields, relationship.toEntityName, Math.max(2, entities.length + 1));
-    const relationshipIssues = routerBackedListDetailNestedValueObjectRelationshipIssues(
-      targetRef,
-      primaryDomain,
-      relationship,
-      fields,
-      primarySeedRecords,
-    );
-    if (relationshipIssues.length > 0) {
-      issues.push(...relationshipIssues);
-      continue;
-    }
-    relationshipSources.push({
-      relationship,
-      fields,
-    });
-  }
-  return { value: relationshipSources, issues };
-}
-
-function localViewModelCollectionReferenceRelationships(
-  targetRef: AppBuilderOntologyRowRef | null,
-  primaryDomain: AppBuilderDomainDescriptor | null,
-  suppliedInputs: readonly AppBuilderSuppliedInput[],
-): {
-  readonly value: readonly AppBuilderLocalViewModelReferenceRelationshipSourceModel[];
-  readonly issues: readonly AppBuilderSourceLoweringSourcePlanIssue[];
-} {
-  if (primaryDomain == null) {
-    return { value: [], issues: [] };
-  }
-  const relationships = appBuilderSourceLoweringDomainRelationshipPayloads(suppliedInputs);
-  if (relationships.length === 0) {
-    return { value: [], issues: [] };
-  }
-
-  const entities = appBuilderSourceLoweringDomainEntityPayloads(suppliedInputs);
-  const allFields = appBuilderSourceLoweringDomainFieldPayloads(suppliedInputs);
-  const relationshipSources: AppBuilderLocalViewModelReferenceRelationshipSourceModel[] = [];
-  const issues: AppBuilderSourceLoweringSourcePlanIssue[] = [];
-  for (const relationship of relationships) {
-    if (
-      relationship.kind !== AppBuilderDomainRelationshipKind.ReferenceOne
-      && relationship.kind !== AppBuilderDomainRelationshipKind.ReferenceMany
-    ) {
-      continue;
-    }
-    const relationshipIssues = localViewModelReferenceRelationshipIssues(
-      targetRef,
-      primaryDomain,
-      relationship,
-    );
-    if (relationshipIssues.length > 0) {
-      issues.push(...relationshipIssues);
-      continue;
-    }
-    const relatedEntity = entities.find((entity) => domainEntityPayloadName(entity) === relationship.toEntityName) ?? null;
-    if (relatedEntity == null) {
-      issues.push({
-        issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipEntity,
-        targetRef: targetRef ?? undefined,
-        inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-        relationshipNames: [relationship.name],
-        summary: `Relationship '${relationship.name}' targets entity '${relationship.toEntityName}', but no matching DomainEntities payload exists.`,
-      });
-      continue;
-    }
-    const relatedDomain = materializeDomainForEntityPayload(
-      relatedEntity,
-      sourcePlanDomainFieldsForEntity(allFields, relationship.toEntityName, entities.length),
-      LOCAL_VIEW_MODEL_COLLECTION_DOMAIN_MATERIALIZATION_TARGET,
-    );
-    if (isDomainMaterializationIssueArray(relatedDomain)) {
-      issues.push(...relatedDomain.map((issue) => ({
-        issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.DomainMaterializationIssue,
-        targetRef: targetRef ?? undefined,
-        inputFacetId: issue.slotKey === AppBuilderDomainSlotKey.FieldSchema
-          ? AppBuilderInputFacetId.DomainFields
-          : AppBuilderInputFacetId.DomainEntities,
-        domainMaterializationIssue: issue,
-        relationshipNames: [relationship.name],
-        summary: `Relationship '${relationship.name}' target entity '${relationship.toEntityName}' could not materialize: ${issue.summary}`,
-      } satisfies AppBuilderSourceLoweringSourcePlanIssue)));
-      continue;
-    }
-    const materializedRelationshipIssues = localViewModelMaterializedRelationshipIssues(
-      targetRef,
-      primaryDomain,
-      relatedDomain,
-      relationship,
-    );
-    if (materializedRelationshipIssues.length > 0) {
-      issues.push(...materializedRelationshipIssues);
-      continue;
-    }
-    const relatedSeedRecords = appBuilderSourceLoweringSeedRecordsForEntity(suppliedInputs, relatedDomain.entityTypeName);
-    issues.push(...seedRecordIdentityIssues(
-      targetRef,
-      relatedDomain,
-      relatedSeedRecords,
-      `relationship '${relationship.name}' related local collection initialization`,
-    ).map((issue) => ({
-      ...issue,
-      relationshipNames: [relationship.name],
-    })));
-    relationshipSources.push({
-      relationship,
-      relatedDomain,
-      seedRecords: relatedSeedRecords,
-    });
-  }
-  return { value: relationshipSources, issues };
-}
-
-function localViewModelCollectionOwnedRelationships(
-  targetRef: AppBuilderOntologyRowRef | null,
-  primaryDomain: AppBuilderDomainDescriptor | null,
-  primarySeedRecords: readonly AppBuilderSeedRecord[],
-  suppliedInputs: readonly AppBuilderSuppliedInput[],
-): {
-  readonly value: readonly AppBuilderLocalViewModelOwnedRelationshipSourceModel[];
-  readonly issues: readonly AppBuilderSourceLoweringSourcePlanIssue[];
-} {
-  if (primaryDomain == null) {
-    return { value: [], issues: [] };
-  }
-  const relationships = appBuilderSourceLoweringDomainRelationshipPayloads(suppliedInputs);
-  if (relationships.length === 0) {
-    return { value: [], issues: [] };
-  }
-
-  const entities = appBuilderSourceLoweringDomainEntityPayloads(suppliedInputs);
-  const allFields = appBuilderSourceLoweringDomainFieldPayloads(suppliedInputs);
-  const relationshipSources: AppBuilderLocalViewModelOwnedRelationshipSourceModel[] = [];
-  const issues: AppBuilderSourceLoweringSourcePlanIssue[] = [];
-  for (const relationship of relationships) {
-    if (
-      relationship.kind === AppBuilderDomainRelationshipKind.ReferenceOne
-      || relationship.kind === AppBuilderDomainRelationshipKind.ReferenceMany
-      || relationship.kind === AppBuilderDomainRelationshipKind.NestedValueObject
-    ) {
-      continue;
-    }
-    const relationshipIssues = localViewModelOwnedRelationshipIssues(
-      targetRef,
-      primaryDomain,
-      relationship,
-    );
-    if (relationshipIssues.length > 0) {
-      issues.push(...relationshipIssues);
-      continue;
-    }
-    const ownedEntity = entities.find((entity) => domainEntityPayloadName(entity) === relationship.toEntityName) ?? null;
-    if (ownedEntity == null) {
-      issues.push({
-        issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipEntity,
-        targetRef: targetRef ?? undefined,
-        inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-        relationshipNames: [relationship.name],
-        summary: `Relationship '${relationship.name}' owns entity '${relationship.toEntityName}', but no matching DomainEntities payload exists.`,
-      });
-      continue;
-    }
-    const ownedDomain = materializeDomainForEntityPayload(
-      ownedEntity,
-      sourcePlanDomainFieldsForEntity(allFields, relationship.toEntityName, entities.length),
-      LOCAL_VIEW_MODEL_COLLECTION_DOMAIN_MATERIALIZATION_TARGET,
-    );
-    if (isDomainMaterializationIssueArray(ownedDomain)) {
-      issues.push(...ownedDomain.map((issue) => ({
-        issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.DomainMaterializationIssue,
-        targetRef: targetRef ?? undefined,
-        inputFacetId: issue.slotKey === AppBuilderDomainSlotKey.FieldSchema
-          ? AppBuilderInputFacetId.DomainFields
-          : AppBuilderInputFacetId.DomainEntities,
-        domainMaterializationIssue: issue,
-        relationshipNames: [relationship.name],
-        summary: `Relationship '${relationship.name}' owned entity '${relationship.toEntityName}' could not materialize: ${issue.summary}`,
-      } satisfies AppBuilderSourceLoweringSourcePlanIssue)));
-      continue;
-    }
-    const materializedRelationshipIssues = localViewModelMaterializedOwnedRelationshipIssues(
-      targetRef,
-      ownedDomain,
-      relationship,
-      primarySeedRecords,
-    );
-    if (materializedRelationshipIssues.length > 0) {
-      issues.push(...materializedRelationshipIssues);
-      continue;
-    }
-    relationshipSources.push({
-      relationship,
-      ownedDomain,
-    });
-  }
-  return { value: relationshipSources, issues };
-}
-
-function localViewModelCollectionNestedValueObjectRelationships(
-  targetRef: AppBuilderOntologyRowRef | null,
-  primaryDomain: AppBuilderDomainDescriptor | null,
-  primarySeedRecords: readonly AppBuilderSeedRecord[],
-  suppliedInputs: readonly AppBuilderSuppliedInput[],
-): {
-  readonly value: readonly AppBuilderLocalViewModelNestedValueObjectRelationshipSourceModel[];
-  readonly issues: readonly AppBuilderSourceLoweringSourcePlanIssue[];
-} {
-  if (primaryDomain == null) {
-    return { value: [], issues: [] };
-  }
-  const relationships = appBuilderSourceLoweringDomainRelationshipPayloads(suppliedInputs)
-    .filter((relationship) => relationship.kind === AppBuilderDomainRelationshipKind.NestedValueObject);
-  if (relationships.length === 0) {
-    return { value: [], issues: [] };
-  }
-
-  const entities = appBuilderSourceLoweringDomainEntityPayloads(suppliedInputs);
-  const allFields = appBuilderSourceLoweringDomainFieldPayloads(suppliedInputs);
-  const relationshipSources: AppBuilderLocalViewModelNestedValueObjectRelationshipSourceModel[] = [];
-  const issues: AppBuilderSourceLoweringSourcePlanIssue[] = [];
-  for (const relationship of relationships) {
-    const fields = sourcePlanDomainFieldsForEntity(allFields, relationship.toEntityName, Math.max(2, entities.length + 1));
-    const relationshipIssues = localViewModelNestedValueObjectRelationshipIssues(
-      targetRef,
-      primaryDomain,
-      relationship,
-      fields,
-      primarySeedRecords,
-    );
-    if (relationshipIssues.length > 0) {
-      issues.push(...relationshipIssues);
-      continue;
-    }
-    relationshipSources.push({
-      relationship,
-      fields,
-    });
-  }
-  return { value: relationshipSources, issues };
-}
-
-function routerBackedListDetailMaterializedRelationshipIssues(
-  targetRef: AppBuilderOntologyRowRef | null,
-  primaryDomain: AppBuilderDomainDescriptor,
-  relatedDomain: AppBuilderDomainDescriptor,
   relationship: AppBuilderDomainRelationshipDescriptor,
-): readonly AppBuilderSourceLoweringSourcePlanIssue[] {
-  const issues: AppBuilderSourceLoweringSourcePlanIssue[] = [];
-  const localField = primaryDomain.fields.find((field) => field.name === relationship.localFieldName) ?? null;
-  const localValueKind = relationship.localValueKind ?? AppBuilderDomainRelationshipLocalValueKind.Identity;
-  const displayField = relatedDomain.fields.find((field) => field.name === relationship.displayFieldName) ?? null;
-  if (
-    localValueKind === AppBuilderDomainRelationshipLocalValueKind.Object
-    && relationship.kind !== AppBuilderDomainRelationshipKind.ReferenceOne
-    && relationship.kind !== AppBuilderDomainRelationshipKind.ReferenceMany
-  ) {
+  family: 'owned' | 'reference',
+  entities: readonly AppBuilderSourceLoweringDomainEntityPayload[],
+  fields: readonly AppBuilderDomainFieldDescriptor[],
+  issues: AppBuilderSourceLoweringSourcePlanIssue[],
+): AppBuilderDomainDescriptor | null {
+  const entity = entities.find((entry) => domainEntityPayloadName(entry) === relationship.toEntityName);
+  if (entity == null) {
+    const verb = family === 'owned' ? 'owns' : 'targets';
     issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
+      issueKind: target.id === AppBuilderApplicationPatternId.RouterBackedListDetail
+        ? AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipEntity
+        : AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipEntity,
       targetRef: targetRef ?? undefined,
       inputFacetId: AppBuilderInputFacetId.DomainRelationships,
       relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' uses localValueKind='${localValueKind}', but routed source currently lowers object-valued reference-one and reference-many relationships only.`,
+      summary: `Relationship '${relationship.name}' ${verb} entity '${relationship.toEntityName}', but no matching DomainEntities payload exists.`,
     });
+    return null;
   }
-  if (relationship.foreignFieldName !== relatedDomain.identityMemberName) {
+  const domain = materializeDomainForEntityPayload(
+    entity,
+    sourcePlanDomainFieldsForEntity(fields, relationship.toEntityName, entities.length),
+    target,
+  );
+  if (!isDomainMaterializationIssueArray(domain)) return domain;
+  const role = family === 'owned' ? 'owned' : 'target';
+  for (const issue of domain) {
     issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
+      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.DomainMaterializationIssue,
       targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
+      inputFacetId: issue.slotKey === AppBuilderDomainSlotKey.FieldSchema
+        ? AppBuilderInputFacetId.DomainFields
+        : AppBuilderInputFacetId.DomainEntities,
+      domainMaterializationIssue: issue,
       relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' currently needs foreignFieldName='${relatedDomain.identityMemberName}' because first-ring router-backed reference-one source uses related identity lookup.`,
+      summary: `Relationship '${relationship.name}' ${role} entity '${relationship.toEntityName}' could not materialize: ${issue.summary}`,
     });
   }
-  if (displayField == null) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' displayFieldName '${relationship.displayFieldName ?? ''}' is not present on related entity '${relatedDomain.entityTypeName}'.`,
-    });
-  }
-  if (localValueKind === AppBuilderDomainRelationshipLocalValueKind.Identity && localField == null) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' localFieldName '${relationship.localFieldName ?? ''}' is not present on primary entity '${primaryDomain.entityTypeName}', but router-backed reference source needs a scalar local field.`,
-    });
-  }
-  if (localValueKind === AppBuilderDomainRelationshipLocalValueKind.Object && (relationship.localFieldName == null || !appBuilderIsTypeScriptIdentifier(relationship.localFieldName))) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' must name a TypeScript-safe localFieldName for object-valued routed reference source.`,
-    });
-  }
-  if (localValueKind === AppBuilderDomainRelationshipLocalValueKind.Object && localField != null) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' uses object-valued local source, so localFieldName '${relationship.localFieldName ?? ''}' must describe a generated relationship member rather than an existing scalar domain field.`,
-    });
-  }
-  if (localValueKind === AppBuilderDomainRelationshipLocalValueKind.Identity && localField != null && !relationshipLocalFieldMatchesRelatedIdentity(localField, relatedDomain.identityValueKind, relationship.kind)) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' local field '${localField.name}' has valueKind='${localField.valueKind}', which cannot hold a ${relatedDomain.identityValueKind} related identity in the first-ring router-backed reference-one lowerer.`,
-    });
-  }
-  return issues;
+  return null;
 }
 
-function routerBackedListDetailOwnedRelationshipIssues(
-  targetRef: AppBuilderOntologyRowRef | null,
-  primaryDomain: AppBuilderDomainDescriptor,
+function validateNestedMember(
+  routed: boolean,
+  primary: AppBuilderDomainDescriptor,
   relationship: AppBuilderDomainRelationshipDescriptor,
-): readonly AppBuilderSourceLoweringSourcePlanIssue[] {
-  const issues: AppBuilderSourceLoweringSourcePlanIssue[] = [];
-  if (
-    relationship.kind !== AppBuilderDomainRelationshipKind.OwnsOne
-    && relationship.kind !== AppBuilderDomainRelationshipKind.OwnsMany
-  ) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailUnsupportedRelationship,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Router-backed list/detail currently spends owned relationship '${relationship.name}' only when kind='${AppBuilderDomainRelationshipKind.OwnsOne}' or kind='${AppBuilderDomainRelationshipKind.OwnsMany}', not '${relationship.kind}'.`,
-    });
-  }
-  if (relationship.fromEntityName !== primaryDomain.entityTypeName) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' must name fromEntityName='${primaryDomain.entityTypeName}' for this router-backed primary entity.`,
-    });
-  }
-  if (relationship.localFieldName == null || relationship.localFieldName.trim().length === 0) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' must name localFieldName so owned child source has a generated parent member.`,
-    });
-  } else if (primaryDomain.fields.some((field) => field.name === relationship.localFieldName)) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' localFieldName '${relationship.localFieldName}' conflicts with a scalar field on primary entity '${primaryDomain.entityTypeName}'.`,
-    });
+  invalid: InvalidRelationship,
+): void {
+  const valueObject = relationship.kind === AppBuilderDomainRelationshipKind.NestedValueObject;
+  const { name, localFieldName } = relationship;
+  if (localFieldName == null || localFieldName.trim().length === 0) {
+    const requirement = valueObject ? 'nested value objects have'
+      : routed ? 'owned child source has' : 'owned child arrays have';
+    invalid(`Relationship '${name}' must name localFieldName so ${requirement} a generated parent member.`);
+  } else if (primary.fields.some((field) => field.name === localFieldName)) {
+    invalid(`Relationship '${name}' localFieldName '${localFieldName}' conflicts with a scalar field on primary entity '${primary.entityTypeName}'.`);
   }
   if (relationship.foreignFieldName != null) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' is an owned relationship and should not supply foreignFieldName; owned children are nested values, not related identity lookups.`,
-    });
+    invalid(valueObject
+      ? `Relationship '${name}' is a nested value object and should not supply foreignFieldName; nested values are not related identity lookups.`
+      : `Relationship '${name}' is an owned relationship and should not supply foreignFieldName; owned children are nested values, not related identity lookups.`);
+  }
+  if (!valueObject && relationship.displayFieldName == null) {
+    const source = routed ? 'generated' : 'local generated';
+    invalid(`Relationship '${name}' must name displayFieldName so ${source} source does not invent owned-child label policy.`);
+  }
+}
+
+function validateNestedValueObject(
+  relationship: AppBuilderDomainRelationshipDescriptor,
+  fields: readonly AppBuilderDomainFieldDescriptor[],
+  primarySeedRecords: readonly AppBuilderSeedRecord[],
+  invalid: InvalidRelationship,
+): void {
+  const { name, toEntityName, localFieldName, displayFieldName } = relationship;
+  if (fields.length === 0) {
+    invalid(`Relationship '${name}' targets value object '${toEntityName}', but no scoped DomainFields rows exist for that value object.`,
+      { inputFacetId: AppBuilderInputFacetId.DomainFields });
+  }
+  const displayField = fields.find((field) => field.name === displayFieldName);
+  if (displayField == null) {
+    invalid(`Relationship '${name}' displayFieldName '${displayFieldName ?? ''}' is not present on value object '${toEntityName}'.`);
+  } else if (!nestedValueObjectDisplayFieldCanRender(displayField)) {
+    invalid(`Relationship '${name}' display field '${displayField.name}' has valueKind='${displayField.valueKind}', but first-ring nested value-object display currently supports text, number, and boolean fields without value-object display accessors.`,
+      { fieldNames: [displayField.name] });
+  }
+  if (localFieldName == null) return;
+  for (const [seedRecordIndex, record] of primarySeedRecords.entries()) {
+    const value = record[localFieldName];
+    const subject = `Seed record ${seedRecordIndex} relationship '${name}' member '${localFieldName}'`;
+    if (value == null) {
+      if (relationship.required === true) {
+        invalid(`${subject} must be a nested value-object seed record because the relationship is required.`,
+          { inputFacetId: AppBuilderInputFacetId.SeedRecordSet, seedRecordIndex });
+      }
+    } else if (!isSeedRecordObject(value)) {
+      invalid(`${subject} must be one nested value-object seed record or null.`,
+        { inputFacetId: AppBuilderInputFacetId.SeedRecordSet, seedRecordIndex });
+    }
+  }
+}
+
+function validateOwnedChildren(
+  targetRef: AppBuilderOntologyRowRef | null,
+  relationship: AppBuilderDomainRelationshipDescriptor,
+  ownedDomain: AppBuilderDomainDescriptor,
+  primarySeedRecords: readonly AppBuilderSeedRecord[],
+  invalid: InvalidRelationship,
+  issues: AppBuilderSourceLoweringSourcePlanIssue[],
+): void {
+  const { name, localFieldName, displayFieldName } = relationship;
+  if (!ownedDomain.fields.some((field) => field.name === displayFieldName)) {
+    invalid(`Relationship '${name}' displayFieldName '${displayFieldName ?? ''}' is not present on owned entity '${ownedDomain.entityTypeName}'.`);
+  }
+  if (localFieldName == null) return;
+  const one = relationship.kind === AppBuilderDomainRelationshipKind.OwnsOne;
+  for (const [seedRecordIndex, record] of primarySeedRecords.entries()) {
+    const value = record[localFieldName];
+    const subject = `Seed record ${seedRecordIndex} relationship '${name}' member '${localFieldName}'`;
+    const origin = { inputFacetId: AppBuilderInputFacetId.SeedRecordSet, seedRecordIndex };
+    if (value == null) {
+      if (one && relationship.required === true) {
+        invalid(`${subject} must be an owned child seed record because the relationship is required.`, origin);
+      }
+      continue;
+    }
+    const children = one ? (isSeedRecordObject(value) ? [value] : null)
+      : isSeedRecordObjectArray(value) ? value : null;
+    if (children == null) {
+      invalid(one
+        ? `${subject} must be one child seed record or null for first-ring owns-one source.`
+        : `${subject} must be an array of child seed records for first-ring owns-many source.`, origin);
+      continue;
+    }
+    for (const issue of seedRecordIdentityIssues(
+      targetRef, ownedDomain, children, `relationship '${name}' owned child initialization`,
+    )) {
+      issues.push({
+        ...issue,
+        seedRecordIndex,
+        relationshipNames: [name],
+        summary: `${issue.summary} Parent seed record index: ${seedRecordIndex}.`,
+      });
+    }
+  }
+}
+
+function validateReferenceDescriptor(
+  routed: boolean,
+  primary: AppBuilderDomainDescriptor,
+  relationship: AppBuilderDomainRelationshipDescriptor,
+  invalid: InvalidRelationship,
+): void {
+  const { name, localFieldName } = relationship;
+  const member = routed ? localFieldName : normalizedSourceInputText(localFieldName);
+  const localField = primary.fields.find((field) => field.name === member);
+  if (relationship.localValueKind === AppBuilderDomainRelationshipLocalValueKind.Object) {
+    if (member == null || !appBuilderIsTypeScriptIdentifier(member)) {
+      invalid(routed
+        ? `Relationship '${name}' must name a TypeScript-safe localFieldName for the generated object-valued relationship member.`
+        : `Relationship '${name}' must name a TypeScript-safe localFieldName for object-valued local reference source.`);
+    }
+    if (routed && localField != null) {
+      invalid(`Relationship '${name}' uses object-valued local source, so localFieldName '${member}' must not collide with a scalar primary-domain field.`);
+    }
+  } else if (localField == null) {
+    const reason = routed ? '' : ' for identity-valued local reference source';
+    invalid(`Relationship '${name}' must name a localFieldName present on primary entity '${primary.entityTypeName}'${reason}.`);
+  }
+  if (relationship.foreignFieldName == null) {
+    const source = routed ? 'source' : 'local source';
+    invalid(`Relationship '${name}' must name the related identity foreignFieldName before ${source} can emit a lookup.`);
   }
   if (relationship.displayFieldName == null) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' must name displayFieldName so generated source does not invent owned-child label policy.`,
-    });
+    const source = routed ? 'generated' : 'local generated';
+    invalid(`Relationship '${name}' must name displayFieldName so ${source} source does not invent related-label policy.`);
   }
-  return issues;
 }
 
-function routerBackedListDetailMaterializedOwnedRelationshipIssues(
-  targetRef: AppBuilderOntologyRowRef | null,
-  ownedDomain: AppBuilderDomainDescriptor,
+function validateReferenceTarget(
+  routed: boolean,
+  primary: AppBuilderDomainDescriptor,
+  related: AppBuilderDomainDescriptor,
   relationship: AppBuilderDomainRelationshipDescriptor,
-  primarySeedRecords: readonly AppBuilderSeedRecord[],
-): readonly AppBuilderSourceLoweringSourcePlanIssue[] {
-  const issues: AppBuilderSourceLoweringSourcePlanIssue[] = [];
-  const displayField = ownedDomain.fields.find((field) => field.name === relationship.displayFieldName) ?? null;
-  if (displayField == null) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' displayFieldName '${relationship.displayFieldName ?? ''}' is not present on owned entity '${ownedDomain.entityTypeName}'.`,
-    });
+  invalid: InvalidRelationship,
+): void {
+  const { name, localFieldName, localValueKind, displayFieldName, kind } = relationship;
+  const object = localValueKind === AppBuilderDomainRelationshipLocalValueKind.Object;
+  if (!routed && object && kind === AppBuilderDomainRelationshipKind.ReferenceMany) {
+    invalid(`Relationship '${name}' uses localValueKind='${localValueKind}', but current local source only lowers object-valued reference-one relationships; object-valued reference-many remains a later multi-select object-array rung.`);
   }
-  if (relationship.localFieldName == null) {
-    return issues;
+  const lookup = routed ? 'router-backed reference-one' : 'local reference';
+  if (relationship.foreignFieldName !== related.identityMemberName) {
+    invalid(`Relationship '${name}' currently needs foreignFieldName='${related.identityMemberName}' because first-ring ${lookup} source uses related identity lookup.`);
   }
-  for (const [recordIndex, record] of primarySeedRecords.entries()) {
-    const value = record[relationship.localFieldName];
-    if (relationship.kind === AppBuilderDomainRelationshipKind.OwnsOne) {
-      if (value == null) {
-        if (relationship.required === true) {
-          issues.push({
-            issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-            targetRef: targetRef ?? undefined,
-            inputFacetId: AppBuilderInputFacetId.SeedRecordSet,
-            seedRecordIndex: recordIndex,
-            relationshipNames: [relationship.name],
-            summary: `Seed record ${recordIndex} relationship '${relationship.name}' member '${relationship.localFieldName}' must be an owned child seed record because the relationship is required.`,
-          });
-        }
-        continue;
-      }
-      if (!isSeedRecordObject(value)) {
-        issues.push({
-          issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-          targetRef: targetRef ?? undefined,
-          inputFacetId: AppBuilderInputFacetId.SeedRecordSet,
-          seedRecordIndex: recordIndex,
-          relationshipNames: [relationship.name],
-          summary: `Seed record ${recordIndex} relationship '${relationship.name}' member '${relationship.localFieldName}' must be one child seed record or null for first-ring owns-one source.`,
-        });
-        continue;
-      }
-      issues.push(...seedRecordIdentityIssues(
-        targetRef,
-        ownedDomain,
-        [value],
-        `relationship '${relationship.name}' owned child initialization`,
-      ).map((issue) => ({
-        ...issue,
-        seedRecordIndex: recordIndex,
-        relationshipNames: [relationship.name],
-        summary: `${issue.summary} Parent seed record index: ${recordIndex}.`,
-      })));
-      continue;
-    }
-    if (value == null) {
-      continue;
-    }
-    if (!isSeedRecordObjectArray(value)) {
-      issues.push({
-        issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-        targetRef: targetRef ?? undefined,
-        inputFacetId: AppBuilderInputFacetId.SeedRecordSet,
-        seedRecordIndex: recordIndex,
-        relationshipNames: [relationship.name],
-        summary: `Seed record ${recordIndex} relationship '${relationship.name}' member '${relationship.localFieldName}' must be an array of child seed records for first-ring owns-many source.`,
-      });
-      continue;
-    }
-    issues.push(...seedRecordIdentityIssues(
-      targetRef,
-      ownedDomain,
-      value,
-      `relationship '${relationship.name}' owned child initialization`,
-    ).map((issue) => ({
-      ...issue,
-      seedRecordIndex: recordIndex,
-      relationshipNames: [relationship.name],
-      summary: `${issue.summary} Parent seed record index: ${recordIndex}.`,
-    })));
+  if (!related.fields.some((field) => field.name === displayFieldName)) {
+    invalid(`Relationship '${name}' displayFieldName '${displayFieldName ?? ''}' is not present on related entity '${related.entityTypeName}'.`);
   }
-  return issues;
-}
-
-function routerBackedListDetailNestedValueObjectRelationshipIssues(
-  targetRef: AppBuilderOntologyRowRef | null,
-  primaryDomain: AppBuilderDomainDescriptor,
-  relationship: AppBuilderDomainRelationshipDescriptor,
-  fields: readonly AppBuilderDomainFieldDescriptor[],
-  primarySeedRecords: readonly AppBuilderSeedRecord[],
-): readonly AppBuilderSourceLoweringSourcePlanIssue[] {
-  const issues: AppBuilderSourceLoweringSourcePlanIssue[] = [];
-  const displayField = fields.find((field) => field.name === relationship.displayFieldName) ?? null;
-  if (relationship.fromEntityName !== primaryDomain.entityTypeName) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' must name fromEntityName='${primaryDomain.entityTypeName}' for this router-backed primary entity.`,
-    });
+  if (object) return;
+  const field = primary.fields.find((candidate) => candidate.name === localFieldName);
+  if (field == null) {
+    invalid(`Relationship '${name}' localFieldName '${localFieldName ?? ''}' is not present on primary entity '${primary.entityTypeName}', but identity-valued reference source needs a scalar local field.`);
+  } else if (!relationshipLocalFieldMatchesRelatedIdentity(field, related.identityValueKind, kind)) {
+    const expected = !routed && kind === AppBuilderDomainRelationshipKind.ReferenceMany
+      ? 'related identity arrays' : `a ${related.identityValueKind} related identity`;
+    invalid(`Relationship '${name}' local field '${field.name}' has valueKind='${field.valueKind}', which cannot hold ${expected} in the first-ring ${lookup} lowerer.`);
   }
-  if (relationship.localFieldName == null || relationship.localFieldName.trim().length === 0) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' must name localFieldName so nested value objects have a generated parent member.`,
-    });
-  } else if (primaryDomain.fields.some((field) => field.name === relationship.localFieldName)) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' localFieldName '${relationship.localFieldName}' conflicts with a scalar field on primary entity '${primaryDomain.entityTypeName}'.`,
-    });
-  }
-  if (relationship.foreignFieldName != null) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' is a nested value object and should not supply foreignFieldName; nested values are not related identity lookups.`,
-    });
-  }
-  if (fields.length === 0) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainFields,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' targets value object '${relationship.toEntityName}', but no scoped DomainFields rows exist for that value object.`,
-    });
-  }
-  if (displayField == null) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' displayFieldName '${relationship.displayFieldName ?? ''}' is not present on value object '${relationship.toEntityName}'.`,
-    });
-  } else if (!nestedValueObjectDisplayFieldCanRender(displayField)) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      fieldNames: [displayField.name],
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' display field '${displayField.name}' has valueKind='${displayField.valueKind}', but first-ring nested value-object display currently supports text, number, and boolean fields without value-object display accessors.`,
-    });
-  }
-  if (relationship.localFieldName == null) {
-    return issues;
-  }
-  for (const [recordIndex, record] of primarySeedRecords.entries()) {
-    const value = record[relationship.localFieldName];
-    if (value == null) {
-      if (relationship.required === true) {
-        issues.push({
-          issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-          targetRef: targetRef ?? undefined,
-          inputFacetId: AppBuilderInputFacetId.SeedRecordSet,
-          seedRecordIndex: recordIndex,
-          relationshipNames: [relationship.name],
-          summary: `Seed record ${recordIndex} relationship '${relationship.name}' member '${relationship.localFieldName}' must be a nested value-object seed record because the relationship is required.`,
-        });
-      }
-      continue;
-    }
-    if (!isSeedRecordObject(value)) {
-      issues.push({
-        issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-        targetRef: targetRef ?? undefined,
-        inputFacetId: AppBuilderInputFacetId.SeedRecordSet,
-        seedRecordIndex: recordIndex,
-        relationshipNames: [relationship.name],
-        summary: `Seed record ${recordIndex} relationship '${relationship.name}' member '${relationship.localFieldName}' must be one nested value-object seed record or null.`,
-      });
-    }
-  }
-  return issues;
-}
-
-function localViewModelMaterializedRelationshipIssues(
-  targetRef: AppBuilderOntologyRowRef | null,
-  primaryDomain: AppBuilderDomainDescriptor,
-  relatedDomain: AppBuilderDomainDescriptor,
-  relationship: AppBuilderDomainRelationshipDescriptor,
-): readonly AppBuilderSourceLoweringSourcePlanIssue[] {
-  const issues: AppBuilderSourceLoweringSourcePlanIssue[] = [];
-  const localField = primaryDomain.fields.find((field) => field.name === relationship.localFieldName) ?? null;
-  const localValueKind = relationship.localValueKind ?? AppBuilderDomainRelationshipLocalValueKind.Identity;
-  const displayField = relatedDomain.fields.find((field) => field.name === relationship.displayFieldName) ?? null;
-  if (
-    localValueKind === AppBuilderDomainRelationshipLocalValueKind.Object
-    && relationship.kind !== AppBuilderDomainRelationshipKind.ReferenceOne
-  ) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' uses localValueKind='${localValueKind}', but current local source only lowers object-valued reference-one relationships; object-valued reference-many remains a later multi-select object-array rung.`,
-    });
-  }
-  if (relationship.foreignFieldName !== relatedDomain.identityMemberName) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' currently needs foreignFieldName='${relatedDomain.identityMemberName}' because first-ring local reference source uses related identity lookup.`,
-    });
-  }
-  if (displayField == null) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' displayFieldName '${relationship.displayFieldName ?? ''}' is not present on related entity '${relatedDomain.entityTypeName}'.`,
-    });
-  }
-  if (localValueKind === AppBuilderDomainRelationshipLocalValueKind.Identity && localField == null) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' localFieldName '${relationship.localFieldName ?? ''}' is not present on primary entity '${primaryDomain.entityTypeName}', but identity-valued reference source needs a scalar local field.`,
-    });
-  }
-  if (localValueKind === AppBuilderDomainRelationshipLocalValueKind.Identity && localField != null && !relationshipLocalFieldMatchesRelatedIdentity(localField, relatedDomain.identityValueKind, relationship.kind)) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' local field '${localField.name}' has valueKind='${localField.valueKind}', which cannot hold ${relationship.kind === AppBuilderDomainRelationshipKind.ReferenceMany ? 'related identity arrays' : `a ${relatedDomain.identityValueKind} related identity`} in the first-ring local reference lowerer.`,
-    });
-  }
-  return issues;
-}
-
-function localViewModelMaterializedOwnedRelationshipIssues(
-  targetRef: AppBuilderOntologyRowRef | null,
-  ownedDomain: AppBuilderDomainDescriptor,
-  relationship: AppBuilderDomainRelationshipDescriptor,
-  primarySeedRecords: readonly AppBuilderSeedRecord[],
-): readonly AppBuilderSourceLoweringSourcePlanIssue[] {
-  const issues: AppBuilderSourceLoweringSourcePlanIssue[] = [];
-  const displayField = ownedDomain.fields.find((field) => field.name === relationship.displayFieldName) ?? null;
-  if (displayField == null) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' displayFieldName '${relationship.displayFieldName ?? ''}' is not present on owned entity '${ownedDomain.entityTypeName}'.`,
-    });
-  }
-  if (relationship.localFieldName == null) {
-    return issues;
-  }
-  for (const [recordIndex, record] of primarySeedRecords.entries()) {
-    const value = record[relationship.localFieldName];
-    if (relationship.kind === AppBuilderDomainRelationshipKind.OwnsOne) {
-      if (value == null) {
-        if (relationship.required === true) {
-          issues.push({
-            issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-            targetRef: targetRef ?? undefined,
-            inputFacetId: AppBuilderInputFacetId.SeedRecordSet,
-            seedRecordIndex: recordIndex,
-            relationshipNames: [relationship.name],
-            summary: `Seed record ${recordIndex} relationship '${relationship.name}' member '${relationship.localFieldName}' must be an owned child seed record because the relationship is required.`,
-          });
-        }
-        continue;
-      }
-      if (!isSeedRecordObject(value)) {
-        issues.push({
-          issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-          targetRef: targetRef ?? undefined,
-          inputFacetId: AppBuilderInputFacetId.SeedRecordSet,
-          seedRecordIndex: recordIndex,
-          relationshipNames: [relationship.name],
-          summary: `Seed record ${recordIndex} relationship '${relationship.name}' member '${relationship.localFieldName}' must be one child seed record or null for first-ring owns-one source.`,
-        });
-        continue;
-      }
-      issues.push(...seedRecordIdentityIssues(
-        targetRef,
-        ownedDomain,
-        [value],
-        `relationship '${relationship.name}' owned child initialization`,
-      ).map((issue) => ({
-        ...issue,
-        seedRecordIndex: recordIndex,
-        relationshipNames: [relationship.name],
-        summary: `${issue.summary} Parent seed record index: ${recordIndex}.`,
-      })));
-      continue;
-    }
-    if (value == null) continue;
-    if (!isSeedRecordObjectArray(value)) {
-      issues.push({
-        issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-        targetRef: targetRef ?? undefined,
-        inputFacetId: AppBuilderInputFacetId.SeedRecordSet,
-        seedRecordIndex: recordIndex,
-        relationshipNames: [relationship.name],
-        summary: `Seed record ${recordIndex} relationship '${relationship.name}' member '${relationship.localFieldName}' must be an array of child seed records for first-ring owns-many source.`,
-      });
-      continue;
-    }
-    issues.push(...seedRecordIdentityIssues(
-      targetRef,
-      ownedDomain,
-      value,
-      `relationship '${relationship.name}' owned child initialization`,
-    ).map((issue) => ({
-      ...issue,
-      seedRecordIndex: recordIndex,
-      relationshipNames: [relationship.name],
-      summary: `${issue.summary} Parent seed record index: ${recordIndex}.`,
-    })));
-  }
-  return issues;
-}
-
-function localViewModelNestedValueObjectRelationshipIssues(
-  targetRef: AppBuilderOntologyRowRef | null,
-  primaryDomain: AppBuilderDomainDescriptor,
-  relationship: AppBuilderDomainRelationshipDescriptor,
-  fields: readonly AppBuilderDomainFieldDescriptor[],
-  primarySeedRecords: readonly AppBuilderSeedRecord[],
-): readonly AppBuilderSourceLoweringSourcePlanIssue[] {
-  const issues: AppBuilderSourceLoweringSourcePlanIssue[] = [];
-  const displayField = fields.find((field) => field.name === relationship.displayFieldName) ?? null;
-  if (relationship.fromEntityName !== primaryDomain.entityTypeName) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' must name fromEntityName='${primaryDomain.entityTypeName}' for this local collection primary entity.`,
-    });
-  }
-  if (relationship.localFieldName == null || relationship.localFieldName.trim().length === 0) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' must name localFieldName so nested value objects have a generated parent member.`,
-    });
-  } else if (primaryDomain.fields.some((field) => field.name === relationship.localFieldName)) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' localFieldName '${relationship.localFieldName}' conflicts with a scalar field on primary entity '${primaryDomain.entityTypeName}'.`,
-    });
-  }
-  if (relationship.foreignFieldName != null) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' is a nested value object and should not supply foreignFieldName; nested values are not related identity lookups.`,
-    });
-  }
-  if (fields.length === 0) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainFields,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' targets value object '${relationship.toEntityName}', but no scoped DomainFields rows exist for that value object.`,
-    });
-  }
-  if (displayField == null) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' displayFieldName '${relationship.displayFieldName ?? ''}' is not present on value object '${relationship.toEntityName}'.`,
-    });
-  } else if (!nestedValueObjectDisplayFieldCanRender(displayField)) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      fieldNames: [displayField.name],
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' display field '${displayField.name}' has valueKind='${displayField.valueKind}', but first-ring nested value-object display currently supports text, number, and boolean fields without value-object display accessors.`,
-    });
-  }
-  if (relationship.localFieldName == null) {
-    return issues;
-  }
-  for (const [recordIndex, record] of primarySeedRecords.entries()) {
-    const value = record[relationship.localFieldName];
-    if (value == null) {
-      if (relationship.required === true) {
-        issues.push({
-          issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-          targetRef: targetRef ?? undefined,
-          inputFacetId: AppBuilderInputFacetId.SeedRecordSet,
-          seedRecordIndex: recordIndex,
-          relationshipNames: [relationship.name],
-          summary: `Seed record ${recordIndex} relationship '${relationship.name}' member '${relationship.localFieldName}' must be a nested value-object seed record because the relationship is required.`,
-        });
-      }
-      continue;
-    }
-    if (!isSeedRecordObject(value)) {
-      issues.push({
-        issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-        targetRef: targetRef ?? undefined,
-        inputFacetId: AppBuilderInputFacetId.SeedRecordSet,
-        seedRecordIndex: recordIndex,
-        relationshipNames: [relationship.name],
-        summary: `Seed record ${recordIndex} relationship '${relationship.name}' member '${relationship.localFieldName}' must be one nested value-object seed record or null.`,
-      });
-    }
-  }
-  return issues;
 }
 
 function nestedValueObjectDisplayFieldCanRender(
@@ -3344,218 +2589,6 @@ function relationshipLocalFieldMatchesRelatedIdentity(
     case AppBuilderDomainIdentityValueKind.Number:
       return field.valueKind === AppBuilderDomainFieldValueKind.Number;
   }
-}
-
-function localViewModelOwnedRelationshipIssues(
-  targetRef: AppBuilderOntologyRowRef | null,
-  primaryDomain: AppBuilderDomainDescriptor,
-  relationship: AppBuilderDomainRelationshipDescriptor,
-): readonly AppBuilderSourceLoweringSourcePlanIssue[] {
-  const issues: AppBuilderSourceLoweringSourcePlanIssue[] = [];
-  if (
-    relationship.kind !== AppBuilderDomainRelationshipKind.OwnsMany
-    && relationship.kind !== AppBuilderDomainRelationshipKind.OwnsOne
-  ) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateUnsupportedRelationship,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Local view-model collection lowering currently spends owned relationship '${relationship.name}' only when kind='${AppBuilderDomainRelationshipKind.OwnsOne}' or kind='${AppBuilderDomainRelationshipKind.OwnsMany}', not '${relationship.kind}'.`,
-    });
-  }
-  if (relationship.fromEntityName !== primaryDomain.entityTypeName) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' must name fromEntityName='${primaryDomain.entityTypeName}' for this local collection primary entity.`,
-    });
-  }
-  if (relationship.localFieldName == null || relationship.localFieldName.trim().length === 0) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' must name localFieldName so owned child arrays have a generated parent member.`,
-    });
-  } else if (primaryDomain.fields.some((field) => field.name === relationship.localFieldName)) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' localFieldName '${relationship.localFieldName}' conflicts with a scalar field on primary entity '${primaryDomain.entityTypeName}'.`,
-    });
-  }
-  if (relationship.foreignFieldName != null) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' is an owned relationship and should not supply foreignFieldName; owned children are nested values, not related identity lookups.`,
-    });
-  }
-  if (relationship.displayFieldName == null) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' must name displayFieldName so local generated source does not invent owned-child label policy.`,
-    });
-  }
-  return issues;
-}
-
-function localViewModelReferenceRelationshipIssues(
-  targetRef: AppBuilderOntologyRowRef | null,
-  primaryDomain: AppBuilderDomainDescriptor,
-  relationship: AppBuilderDomainRelationshipDescriptor,
-): readonly AppBuilderSourceLoweringSourcePlanIssue[] {
-  const issues: AppBuilderSourceLoweringSourcePlanIssue[] = [];
-  if (
-    relationship.kind !== AppBuilderDomainRelationshipKind.ReferenceOne
-    && relationship.kind !== AppBuilderDomainRelationshipKind.ReferenceMany
-  ) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateUnsupportedRelationship,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Local view-model collection lowering currently spends relationship '${relationship.name}' only when kind='${AppBuilderDomainRelationshipKind.ReferenceOne}' or '${AppBuilderDomainRelationshipKind.ReferenceMany}', not '${relationship.kind}'.`,
-    });
-  }
-  if (relationship.fromEntityName !== primaryDomain.entityTypeName) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' must name fromEntityName='${primaryDomain.entityTypeName}' for this local collection primary entity.`,
-    });
-  }
-  const localValueKind = relationship.localValueKind ?? AppBuilderDomainRelationshipLocalValueKind.Identity;
-  const localFieldName = normalizedSourceInputText(relationship.localFieldName);
-  if (localValueKind === AppBuilderDomainRelationshipLocalValueKind.Identity && (localFieldName == null || !primaryDomain.fields.some((field) => field.name === localFieldName))) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' must name a localFieldName present on primary entity '${primaryDomain.entityTypeName}' for identity-valued local reference source.`,
-    });
-  }
-  if (localValueKind === AppBuilderDomainRelationshipLocalValueKind.Object && (localFieldName == null || !appBuilderIsTypeScriptIdentifier(localFieldName))) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' must name a TypeScript-safe localFieldName for object-valued local reference source.`,
-    });
-  }
-  if (relationship.foreignFieldName == null) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' must name the related identity foreignFieldName before local source can emit a lookup.`,
-    });
-  }
-  if (relationship.displayFieldName == null) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.LocalViewModelStateInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' must name displayFieldName so local generated source does not invent related-label policy.`,
-    });
-  }
-  return issues;
-}
-
-function routerBackedListDetailReferenceRelationshipIssues(
-  targetRef: AppBuilderOntologyRowRef | null,
-  primaryDomain: AppBuilderDomainDescriptor,
-  relationship: AppBuilderDomainRelationshipDescriptor,
-): readonly AppBuilderSourceLoweringSourcePlanIssue[] {
-  const issues: AppBuilderSourceLoweringSourcePlanIssue[] = [];
-  if (
-    relationship.kind !== AppBuilderDomainRelationshipKind.ReferenceOne
-    && relationship.kind !== AppBuilderDomainRelationshipKind.ReferenceMany
-  ) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailUnsupportedRelationship,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Router-backed list/detail currently spends relationship '${relationship.name}' only when kind='${AppBuilderDomainRelationshipKind.ReferenceOne}' or '${AppBuilderDomainRelationshipKind.ReferenceMany}', not '${relationship.kind}'.`,
-    });
-  }
-  if (relationship.fromEntityName !== primaryDomain.entityTypeName) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' must name fromEntityName='${primaryDomain.entityTypeName}' for this router-backed primary entity.`,
-    });
-  }
-  const localValueKind = relationship.localValueKind ?? AppBuilderDomainRelationshipLocalValueKind.Identity;
-  const localField = relationship.localFieldName == null
-    ? null
-    : primaryDomain.fields.find((field) => field.name === relationship.localFieldName) ?? null;
-  if (localValueKind === AppBuilderDomainRelationshipLocalValueKind.Identity && localField == null) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' must name a localFieldName present on primary entity '${primaryDomain.entityTypeName}'.`,
-    });
-  }
-  if (localValueKind === AppBuilderDomainRelationshipLocalValueKind.Object && (relationship.localFieldName == null || !appBuilderIsTypeScriptIdentifier(relationship.localFieldName))) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' must name a TypeScript-safe localFieldName for the generated object-valued relationship member.`,
-    });
-  }
-  if (localValueKind === AppBuilderDomainRelationshipLocalValueKind.Object && localField != null) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' uses object-valued local source, so localFieldName '${relationship.localFieldName ?? ''}' must not collide with a scalar primary-domain field.`,
-    });
-  }
-  if (relationship.foreignFieldName == null) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' must name the related identity foreignFieldName before source can emit a lookup.`,
-    });
-  }
-  if (relationship.displayFieldName == null) {
-    issues.push({
-      issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidRelationshipDescriptor,
-      targetRef: targetRef ?? undefined,
-      inputFacetId: AppBuilderInputFacetId.DomainRelationships,
-      relationshipNames: [relationship.name],
-      summary: `Relationship '${relationship.name}' must name displayFieldName so generated source does not invent related-label policy.`,
-    });
-  }
-  return issues;
 }
 
 function materializeDomainForEntityPayload(
