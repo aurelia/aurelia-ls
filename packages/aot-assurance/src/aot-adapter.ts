@@ -1,12 +1,5 @@
-import {
-  SemanticAotArtifactProvider,
-} from '@aurelia-ls/aot';
-import {
-  aureliaAot,
-  type AotArtifactProvider,
-  type AotBuildReceipt,
-  type AotBuildSession,
-} from '@aurelia-ls/aot-vite';
+import { SemanticAotArtifactProvider, type SemanticAotBuildSession } from '@aurelia-ls/aot';
+import { aureliaAot, type AotBuildReceipt } from '@aurelia-ls/aot-vite';
 import type {
   AotAssuranceAdapter,
   AotBuildEvidence,
@@ -18,12 +11,20 @@ import type {
 /** Compose the real semantic provider and Vite preset for the private executable harness. */
 export function createAotAssuranceAdapter(request: AotAdapterRequest): AotAssuranceAdapter {
   const semanticProvider = new SemanticAotArtifactProvider();
-  const falsification = falsifyingProvider(semanticProvider, request.falsifier);
+  const { falsifier } = request;
+  let changed: ReadonlySet<string> | undefined;
   let receipt: AotBuildReceipt | null = null;
   const include = `${request.sourceRoot.replaceAll('\\', '/')}/**/*.{ts,js,html}`;
   return {
     plugins: aureliaAot({
-      provider: falsification.provider,
+      provider: falsifier == null ? semanticProvider : {
+        async openBuild(input) {
+          const session = await semanticProvider.openBuild(input);
+          receipt = null;
+          changed = falsifyEmission(session, falsifier);
+          return session;
+        },
+      },
       runtimeConfiguration: 'require-replaceable',
       compilationMode: request.compilationMode,
       conventions: {
@@ -37,10 +38,12 @@ export function createAotAssuranceAdapter(request: AotAdapterRequest): AotAssura
       },
     }),
     readEvidence(moduleGraph: readonly RenderedModuleEvidence[]): Promise<AotBuildEvidence> {
-      falsification.assertExercised();
       const semantic = semanticProvider.evidence();
       if (semantic == null || receipt == null) {
         throw new Error('AOT assurance adapter did not receive semantic and Vite build evidence.');
+      }
+      if (falsifier != null && !semantic.artifacts.some(artifact => changed?.has(artifact.digest))) {
+        throw new Error(`AOT emission falsifier '${falsifier}' did not mutate any emitted payload.`);
       }
       return Promise.resolve({
         analysisCount: semantic.analysisCount,
@@ -91,96 +94,61 @@ export function createAotAssuranceAdapter(request: AotAdapterRequest): AotAssura
   };
 }
 
-interface FalsifyingProviderResult {
-  readonly provider: AotArtifactProvider;
-  assertExercised(): void;
-}
+// Each openBuild creates a fresh session owned by this adapter. Shadow only emission
+// on that instance: getters, private receivers, package authority and disposal stay intact.
+function falsifyEmission(session: SemanticAotBuildSession, falsifier: EmissionFalsifier): ReadonlySet<string> {
+  const artifactFor = session.artifactFor.bind(session);
+  const transformSource = session.transformSource.bind(session);
+  const virtualModuleFor = session.virtualModuleFor.bind(session);
+  const changed = new Set<string>();
+  const payloads = new Set<string>();
+  const tag = (digest: string) => digest.trim() ? `${digest}:falsified` : digest;
 
-function falsifyingProvider(
-  provider: SemanticAotArtifactProvider,
-  falsifier: EmissionFalsifier | undefined,
-): FalsifyingProviderResult {
-  if (falsifier == null) {
-    return { provider, assertExercised() {} };
+  // A carrier and an HTML bridge can claim the same payload in either order. Both
+  // claims must agree with the load, but a digest tag alone never proves a mutation.
+  function claim<T extends { payloadSpecifier: string; payloadDigest: string }>(resource: T): T {
+    payloads.add(resource.payloadSpecifier);
+    return { ...resource, payloadDigest: tag(resource.payloadDigest) };
   }
-  let mutationCount = 0;
-  return {
-    provider: {
-      async openBuild(request) {
-        const session = await provider.openBuild(request);
-        const payloadSpecifiers = new Set<string>();
-        return {
-          advisories: session.advisories,
-          templateDispositionFor(templateRequest) {
-            return session.templateDispositionFor(templateRequest);
-          },
-          async artifactFor(templateRequest) {
-            const artifact = await session.artifactFor(templateRequest);
-            return falsifyArtifact(artifact, falsifier, () => mutationCount++);
-          },
-          async transformSource(sourceRequest) {
-            const artifact = await session.transformSource(sourceRequest);
-            for (const resource of artifact?.resources ?? []) {
-              payloadSpecifiers.add(resource.payloadSpecifier);
-            }
-            return artifact == null ? null : {
-              ...artifact,
-              digest: `${artifact.digest}:falsified-payload-wire`,
-              resources: artifact.resources.map((resource) => ({
-                ...resource,
-                payloadDigest: `${resource.payloadDigest}:falsified`,
-              })),
-            };
-          },
-          async virtualModuleFor(virtualRequest) {
-            const artifact = await session.virtualModuleFor(virtualRequest);
-            return artifact != null && payloadSpecifiers.has(virtualRequest.specifier)
-              ? falsifyArtifact(artifact, falsifier, () => mutationCount++)
-              : artifact;
-          },
-        } satisfies AotBuildSession;
-      },
-    },
-    assertExercised() {
-      if (mutationCount === 0) {
-        throw new Error(`AOT emission falsifier '${falsifier}' did not mutate any emitted payload.`);
-      }
-    },
+  function mutate<T extends { code: string; digest: string }>(artifact: T, claimed: boolean): T {
+    const code = falsifyCode(artifact.code, falsifier);
+    if (code !== artifact.code) changed.add(artifact.digest);
+    else if (!claimed) return artifact;
+    return { ...artifact, code, digest: tag(artifact.digest) };
+  }
+
+  session.artifactFor = async request => {
+    const artifact = await artifactFor(request);
+    return artifact.payload == null ? mutate(artifact, false) : { ...artifact, payload: claim(artifact.payload) };
   };
+  session.transformSource = async request => {
+    const artifact = await transformSource(request);
+    return artifact == null || !artifact.resources.length ? artifact : {
+      ...artifact,
+      digest: tag(artifact.digest),
+      resources: artifact.resources.map(claim),
+    };
+  };
+  session.virtualModuleFor = async request => {
+    const artifact = await virtualModuleFor(request);
+    return artifact != null && payloads.has(request.specifier) ? mutate(artifact, true) : artifact;
+  };
+  return changed;
 }
 
-function falsifyArtifact<TArtifact extends { readonly code: string; readonly digest: string }>(
-  artifact: TArtifact,
-  falsifier: EmissionFalsifier,
-  onMutation: () => void,
-): TArtifact {
+function falsifyCode(code: string, falsifier: EmissionFalsifier): string {
   switch (falsifier) {
     case 'restore-needs-compile':
-      return replaceCode(artifact, /(?:needsCompile|"needsCompile"): false/u, '"needsCompile": true', onMutation);
+      return code.replace(/(?:needsCompile|"needsCompile"): false/u, '"needsCompile": true');
     case 'mutate-instruction':
-      return replaceCode(
-        artifact,
-        /"type": (?:0|1|2|3|10|11|12|13|14|15|16|30|31|32|33|34|35|36|50|52|200)/u,
+      return code.replace(
+        /"type": (?:0|1|2|3|10|11|12|13|14|15|16|30|31|32|33|34|35|36|50|52|200)\b/u,
         '"type": 9999',
-        onMutation,
       );
     case 'drop-nested-definition':
-      return replaceCode(
-        artifact,
+      return code.replace(
         /^Object\.assign\(\$definition(?!0\b)\d+,[\s\S]*?(?=^Object\.assign\(\$definition\d+,)/mu,
         '',
-        onMutation,
       );
   }
-}
-
-function replaceCode<TArtifact extends { readonly code: string; readonly digest: string }>(
-  artifact: TArtifact,
-  pattern: RegExp,
-  replacement: string,
-  onMutation: () => void,
-): TArtifact {
-  const code = artifact.code.replace(pattern, replacement);
-  if (code !== artifact.code) onMutation();
-  return { ...artifact, code, digest: `${artifact.digest}:falsified` };
 }
