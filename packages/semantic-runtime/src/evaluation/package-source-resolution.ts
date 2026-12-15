@@ -158,7 +158,7 @@ export class EvaluationPackageSourceResolver {
       }
       if (packageSourceScope === ResolvedEvaluationModuleSourceScope.ExternalDependency
         && resolutionMode === ts.ModuleKind.ESNext
-        && this.conflictsWithShippedJavaScript(packageInstance, moduleSpecifier, sourcePath)) {
+        && this.conflictsWithShippedJavaScript(packageInstance, moduleSpecifier, sourcePath, physicalFileName)) {
         return packageBoundaryEvaluationModuleSourceResolution();
       }
       const modulePath = this.packageSourceModuleIdentityPath(sourcePath, packageInstance);
@@ -219,7 +219,13 @@ export class EvaluationPackageSourceResolver {
       ? resolvedFileName
       : this.moduleIdentityPath(physicalFileName);
     if (packageInstance != null) {
-      this.originIndex.remember(modulePath, physicalFileName, packageInstance, packageSourceScope!);
+      const directImport = packageSourceScope === ResolvedEvaluationModuleSourceScope.ExternalDependency
+        && resolutionMode === ts.ModuleKind.ESNext
+        && packageNameForBareModuleSpecifier(moduleSpecifier) === packageInstance.name
+        && /\.[cm]?js$/u.test(physicalFileName)
+        ? { containingFile: fromAbsolute, moduleSpecifier }
+        : null;
+      this.originIndex.remember(modulePath, physicalFileName, packageInstance, packageSourceScope!, null, directImport);
     }
     return resolvedEvaluationModuleSourceResolution(modulePath);
   }
@@ -413,14 +419,24 @@ export class EvaluationPackageSourceResolver {
   /** TS can substitute a sibling .js even when "types" selects an
    * explicit .d.ts. Do not resurrect code the package's import target no
    * longer names. Build-output bridges and TS mappings remain separate. */
-  private conflictsWithShippedJavaScript(instance: ResolvedPackageInstance, specifier: string, sourcePath: string): boolean {
+  private conflictsWithShippedJavaScript(
+    instance: ResolvedPackageInstance,
+    specifier: string,
+    sourcePath: string,
+    declarationPath: string,
+  ): boolean {
     if (!/\.[cm]?js$/u.test(sourcePath) || packageNameForBareModuleSpecifier(specifier) !== instance.name) return false;
     const root = instance.physicalRootDir;
     const manifest = this.sourceLayout.readPackageManifest(root);
     const target = manifest && simplePackageImportTarget(manifest, specifier);
-    if (!target?.startsWith('./') || !/\.[cm]?js$/u.test(target)) return false;
+    // A JS sibling of an authored declaration is not a dist/source-map
+    // bridge. A different or ambiguous export cannot authorize this file.
+    const adjacent = isAuthoredPackageSourceModule(declarationPath, root)
+      && evaluationModuleHostPathKey(declarationPath.replace(/\.d\.[cm]?ts$/u, ''))
+        === evaluationModuleHostPathKey(sourcePath.replace(/\.[cm]?js$/u, ''));
+    if (!target?.startsWith('./') || !/\.[cm]?js$/u.test(target)) return adjacent && manifest?.exports != null;
     const advertised = path.resolve(root, target);
-    if (!isAuthoredPackageSourceModule(advertised, root)) return false;
+    if (!adjacent && !isAuthoredPackageSourceModule(advertised, root)) return false;
     return !this.fileSystem.fileExists(advertised)
       || evaluationModuleHostPathKey(this.fileSystem.realpath(advertised)) !== evaluationModuleHostPathKey(sourcePath);
   }

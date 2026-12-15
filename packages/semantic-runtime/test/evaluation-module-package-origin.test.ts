@@ -255,6 +255,57 @@ describe('evaluation module package origin', () => {
     },
   );
 
+  test('retains each direct ES consumer of shipped JavaScript without inventing a declaration link', () => {
+    const root = temporaryRoot();
+    const kit = '@acme/cards';
+    const pkg = path.join(root, 'node_modules', kit);
+    const entry = path.join(pkg, 'src', 'index.js');
+    writeJson(path.join(pkg, 'package.json'), {
+      name: kit, version: '1.0.0', type: 'module', dependencies: { aurelia: '2.0.0' },
+      exports: { '.': { import: './src/index.js' } },
+    });
+    writeText(entry, 'export class Card {}');
+    const consumers = ['app.ts', 'sibling.ts'].map(name => path.join(root, 'src', name));
+    const { host } = evaluationHost(root);
+    for (const consumer of consumers) {
+      writeText(consumer, "import * as kit from '@acme/cards';");
+      const target = host.resolveModuleSpecifier(consumer, kit, ts.ModuleKind.ESNext);
+      expect(target).not.toBeNull();
+      expectModuleIdentity(root, target!, entry);
+      expect(host.resolveModuleSpecifier(consumer, kit, ts.ModuleKind.ESNext)).toBe(target);
+    }
+    const origin = host.readPackageOrigin(entry);
+    expect(origin?.buildLinks).toEqual([]);
+    expect(origin?.directImports.map(edge => [hostPathKey(edge.containingFile), edge.moduleSpecifier]))
+      .toEqual(consumers.map(consumer => [hostPathKey(consumer), kit]));
+  });
+
+  test('a declaration sibling cannot resurrect an implementation excluded by the current ES export', () => {
+    const root = temporaryRoot();
+    const specifier = '@acme/cards';
+    const pkg = path.join(root, 'node_modules', specifier);
+    const owner = path.join(root, 'src/app.ts');
+    writeText(owner, "import * as kit from '@acme/cards';");
+    writeText(path.join(pkg, 'src/index.d.ts'), 'export declare class Card {}');
+    writeText(path.join(pkg, 'src/index.js'), 'export class Card {}');
+    writeText(path.join(pkg, 'src/other.js'), 'export class Other {}');
+    writeText(path.join(pkg, 'dist/other.js'), 'export class Other {}');
+    const publish = (target: unknown) => {
+      writeJson(path.join(pkg, 'package.json'), {
+        name: specifier, version: '1.0.0', type: 'module', dependencies: { aurelia: '2.0.0' },
+        exports: { '.': { types: './src/index.d.ts', import: target } },
+      });
+      const { host } = evaluationHost(root);
+      return host.resolveModuleSpecifier(owner, specifier, ts.ModuleKind.ESNext);
+    };
+    const direct = publish('./src/index.js');
+    expect(direct).not.toBeNull();
+    expect(publish({ default: './src/other.js' })).toBeNull();
+    expect(publish({ browser: './src/other.js', default: './src/index.js' })).toBeNull();
+    expect(publish('./dist/other.js')).toBeNull();
+    expect(publish({ default: './src/index.js' })).toBe(direct);
+  });
+
   test('retains distinct import and require runtime targets beside one declaration/source identity', () => {
     const appRoot = temporaryRoot();
     const entryFile = path.join(appRoot, 'src', 'main.ts');

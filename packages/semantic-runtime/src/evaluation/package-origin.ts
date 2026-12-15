@@ -29,6 +29,8 @@ export class ResolvedEvaluationModuleBuildLink {
   ) {}
 }
 
+type DirectImport = Pick<ResolvedEvaluationModuleBuildLink, 'containingFile' | 'moduleSpecifier'>;
+
 /** Package provenance for one evaluator module, independent from exact boot ownership/editability. */
 export class ResolvedEvaluationModuleOrigin {
   constructor(
@@ -36,6 +38,8 @@ export class ResolvedEvaluationModuleOrigin {
     readonly packageRelativePath: string,
     readonly sourceScope: ResolvedEvaluationModuleSourceScope,
     readonly buildLinks: readonly ResolvedEvaluationModuleBuildLink[] = [],
+    /** Bare imports resolved straight to JS; they have no declaration/build bridge. */
+    readonly directImports: readonly DirectImport[] = [],
   ) {}
 }
 
@@ -68,6 +72,7 @@ export class EvaluationPackageOriginIndex {
     packageInstance: ResolvedPackageInstance,
     sourceScope: ResolvedEvaluationModuleSourceScope,
     buildLink: ResolvedEvaluationModuleBuildLink | null = null,
+    directImport: DirectImport | null = null,
   ): ResolvedEvaluationModuleOrigin {
     if (!isHostPathWithin(physicalFileName, packageInstance.physicalRootDir)) {
       throw new Error(
@@ -92,13 +97,18 @@ export class EvaluationPackageOriginIndex {
         );
       }
       const buildLinks = retainEvaluationModuleBuildLink(existing.buildLinks, buildLink);
-      const retained = buildLinks === existing.buildLinks
+      const directImports = directImport == null || existing.directImports.some(edge =>
+        edge.moduleSpecifier === directImport.moduleSpecifier
+        && projectModuleHostPathKey(edge.containingFile) === projectModuleHostPathKey(directImport.containingFile))
+        ? existing.directImports : [...existing.directImports, directImport];
+      const retained = buildLinks === existing.buildLinks && directImports === existing.directImports
         ? existing
         : new ResolvedEvaluationModuleOrigin(
             existing.packageInstance,
             existing.packageRelativePath,
             existing.sourceScope,
             buildLinks,
+            directImports,
           );
       this.originsByModulePath.set(moduleKey, retained);
       if (!this.preserveSymlinks) {
@@ -111,6 +121,7 @@ export class EvaluationPackageOriginIndex {
       normalizeModuleKey(path.relative(packageInstance.physicalRootDir, physicalFileName)),
       sourceScope,
       buildLink == null ? [] : [buildLink],
+      directImport == null ? [] : [directImport],
     );
     this.originsByModulePath.set(moduleKey, origin);
     if (!this.preserveSymlinks) {

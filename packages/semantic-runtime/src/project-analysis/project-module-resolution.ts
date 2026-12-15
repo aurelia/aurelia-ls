@@ -938,15 +938,13 @@ function packageSubpathForSpecifier(moduleSpecifier: string, packageName: string
  * TS can still substitute index.js for a "types": "./index.d.ts" target. */
 export function simplePackageImportTarget(manifest: BootPackageManifest, specifier: string): string | null {
   if (typeof manifest.name !== 'string') return null;
-  const entry = packageExportsEntry(manifest.exports, packageSubpathForSpecifier(specifier, manifest.name));
-  if (typeof entry === 'string') return entry;
-  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
-  for (const [condition, target] of Object.entries(entry)) {
-    if (condition === 'types' || condition === 'require') continue;
-    if (condition !== 'import' && condition !== 'default') return null;
-    return typeof target === 'string' ? target : null;
+  let entry = packageExportsEntry(manifest.exports, packageSubpathForSpecifier(specifier, manifest.name));
+  while (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+    const branch = Object.entries(entry).find(([condition]) => condition !== 'types' && condition !== 'require');
+    if (branch == null || (branch[0] !== 'import' && branch[0] !== 'default')) return null;
+    entry = branch[1];
   }
-  return null;
+  return typeof entry === 'string' ? entry : null;
 }
 
 function advertisedDeclarationTargets(
