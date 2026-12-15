@@ -178,212 +178,141 @@ export function resourceLocalTemplateInstructions(
   ];
 }
 
+/** One projection's instruction membership. The rendering already owns the binding index.
+ * Never cache the selection across analyses: a captured instruction can change authoring owner.
+ */
+export class ResourceLocalBindings {
+  private readonly instructions: ReadonlySet<ProductHandle>;
+  private readonly analysis: TemplateResourceRuntimeAnalysisEmission['runtimeAnalysis'];
+
+  constructor(
+    private readonly store: KernelStoreReadView,
+    private readonly resource: TemplateResourceRuntimeAnalysisEmission,
+  ) {
+    this.instructions = new Set(resourceLocalTemplateInstructions(resource).map(row => row.productHandle));
+    this.analysis = resource.runtimeAnalysis;
+  }
+
+  private owns(binding: RuntimeBindingReference): boolean {
+    if (binding.productHandle == null) {
+      return sourceAddressBelongsToResourceTemplate(this.store, this.resource, binding.addressHandle);
+    }
+    const owner = this.analysis.runtimeRendering.readBinding(binding.productHandle);
+    return owner != null && this.instructions.has(owner.instructionProductHandle);
+  }
+
+  private local<TRow extends { readonly binding: RuntimeBindingReference }>(rows: readonly TRow[]): readonly TRow[] {
+    return rows.filter(row => this.owns(row.binding));
+  }
+
+  bindings(): readonly RuntimeBinding[] {
+    return this.analysis.runtimeRendering.bindings.filter(row => this.instructions.has(row.instructionProductHandle));
+  }
+
+  targetAccesses(): readonly RuntimeBindingTargetAccess[] {
+    return this.local(this.analysis.controllerBind.targetAccesses);
+  }
+
+  sourceOperations(): readonly RuntimeBindingSourceOperation[] {
+    return this.local(this.analysis.controllerBind.sourceOperations);
+  }
+
+  behaviorApplications(): readonly RuntimeBindingBehaviorApplication[] {
+    return this.local(this.analysis.bindingBehavior.applications);
+  }
+
+  valueConverterApplications(): readonly RuntimeValueConverterApplication[] {
+    return this.local(this.analysis.valueConverter.applications);
+  }
+
+  targetOperations(): readonly RuntimeBindingTargetOperation[] {
+    const { runtimeRendering, controllerBind } = this.analysis;
+    return [...runtimeRendering.targetOperations, ...controllerBind.targetOperations].filter(operation => {
+      if (operation.binding != null) return this.owns(operation.binding);
+      return operation.instructionProductHandle == null
+        ? sourceAddressBelongsToResourceTemplate(this.store, this.resource, operation.sourceAddressHandle)
+        : this.instructions.has(operation.instructionProductHandle);
+    });
+  }
+
+  valueChannels(): readonly RuntimeBindingValueChannel[] {
+    return this.local(this.analysis.bindingValueChannel.valueChannels);
+  }
+
+  dataFlows(): readonly RuntimeBindingDataFlow[] {
+    return this.local(this.analysis.bindingDataFlow.dataFlows);
+  }
+
+  observedDependencies(): readonly RuntimeBindingObservedDependency[] {
+    return this.local(this.analysis.bindingDataFlow.observedDependencies);
+  }
+
+  accessUses(): readonly RuntimeExpressionAccessUse[] {
+    return this.analysis.expressionAccesses.accessUses.filter(use => {
+      // A method body can live in TypeScript. The binding's instruction, not the method's
+      // source address, determines which component owns a binding operation.
+      const owner = this.analysis.runtimeRendering.readBinding(use.ownerProductHandle);
+      return owner == null
+        ? sourceAddressBelongsToResourceTemplate(this.store, this.resource, use.sourceAddressHandle)
+        : this.instructions.has(owner.instructionProductHandle);
+    });
+  }
+
+  accessResolutions(): readonly RuntimeBindingExpressionAccessResolution[] {
+    return this.analysis.expressionAccesses.accessResolutions.filter(resolution => {
+      const owner = this.analysis.runtimeRendering.readBinding(resolution.bindingProductHandle);
+      return owner != null && this.instructions.has(owner.instructionProductHandle);
+    });
+  }
+}
+
 export function resourceLocalRuntimeBindings(
   store: KernelStoreReadView,
   resource: TemplateResourceRuntimeAnalysisEmission,
 ): readonly RuntimeBinding[] {
-  return resourceLocalRowsForBindingReference(
-    store,
-    resource,
-    resource.runtimeAnalysis.runtimeRendering.bindings,
-    (binding) => binding.toReference(),
-  );
+  return new ResourceLocalBindings(store, resource).bindings();
 }
 
 export function resourceLocalBindingTargetAccesses(
   store: KernelStoreReadView,
   resource: TemplateResourceRuntimeAnalysisEmission,
 ): readonly RuntimeBindingTargetAccess[] {
-  return resourceLocalRowsForBindingReference(
-    store,
-    resource,
-    resource.runtimeAnalysis.controllerBind.targetAccesses,
-    (access) => access.binding,
-  );
+  return new ResourceLocalBindings(store, resource).targetAccesses();
 }
 
 export function resourceLocalBindingSourceOperations(
   store: KernelStoreReadView,
   resource: TemplateResourceRuntimeAnalysisEmission,
 ): readonly RuntimeBindingSourceOperation[] {
-  return resourceLocalRowsForBindingReference(
-    store,
-    resource,
-    resource.runtimeAnalysis.controllerBind.sourceOperations,
-    (operation) => operation.binding,
-  );
-}
-
-export function resourceLocalBindingBehaviorApplications(
-  store: KernelStoreReadView,
-  resource: TemplateResourceRuntimeAnalysisEmission,
-): readonly RuntimeBindingBehaviorApplication[] {
-  return resourceLocalRowsForBindingReference(
-    store,
-    resource,
-    resource.runtimeAnalysis.bindingBehavior.applications,
-    (application) => application.binding,
-  );
-}
-
-export function resourceLocalValueConverterApplications(
-  store: KernelStoreReadView,
-  resource: TemplateResourceRuntimeAnalysisEmission,
-): readonly RuntimeValueConverterApplication[] {
-  return resourceLocalRowsForBindingReference(
-    store,
-    resource,
-    resource.runtimeAnalysis.valueConverter.applications,
-    (application) => application.binding,
-  );
-}
-
-export function resourceLocalBindingTargetOperations(
-  store: KernelStoreReadView,
-  resource: TemplateResourceRuntimeAnalysisEmission,
-): readonly RuntimeBindingTargetOperation[] {
-  const localInstructionProductHandles = resourceLocalTemplateInstructionProductHandles(resource);
-  const localBindingProductHandles = resourceLocalRuntimeBindingProductHandles(
-    resource,
-    localInstructionProductHandles,
-  );
-  return [
-    ...resource.runtimeAnalysis.runtimeRendering.targetOperations,
-    ...resource.runtimeAnalysis.controllerBind.targetOperations,
-  ].filter((operation) =>
-    operation.binding == null
-      ? operation.instructionProductHandle == null
-        ? sourceAddressBelongsToResourceTemplate(store, resource, operation.sourceAddressHandle)
-        : localInstructionProductHandles.has(operation.instructionProductHandle)
-      : runtimeBindingReferenceBelongsToResource(
-        store,
-        resource,
-        localBindingProductHandles,
-        operation.binding,
-      )
-  );
-}
-
-export function resourceLocalBindingValueChannels(
-  store: KernelStoreReadView,
-  resource: TemplateResourceRuntimeAnalysisEmission,
-): readonly RuntimeBindingValueChannel[] {
-  return resourceLocalRowsForBindingReference(
-    store,
-    resource,
-    resource.runtimeAnalysis.bindingValueChannel.valueChannels,
-    (valueChannel) => valueChannel.binding,
-  );
+  return new ResourceLocalBindings(store, resource).sourceOperations();
 }
 
 export function resourceLocalBindingDataFlows(
   store: KernelStoreReadView,
   resource: TemplateResourceRuntimeAnalysisEmission,
 ): readonly RuntimeBindingDataFlow[] {
-  return resourceLocalRowsForBindingReference(
-    store,
-    resource,
-    resource.runtimeAnalysis.bindingDataFlow.dataFlows,
-    (dataFlow) => dataFlow.binding,
-  );
-}
-
-export function resourceLocalRuntimeExpressionAccessUses(
-  store: KernelStoreReadView,
-  resource: TemplateResourceRuntimeAnalysisEmission,
-): readonly RuntimeExpressionAccessUse[] {
-  const localBindingProductHandles = resourceLocalRuntimeBindingProductHandles(resource);
-  return resource.runtimeAnalysis.expressionAccesses.accessUses.filter((accessUse) => {
-    const binding = resource.runtimeAnalysis.runtimeRendering.readBinding(accessUse.ownerProductHandle);
-    if (binding != null) {
-      // Binding-owned method-body accesses legitimately live in TypeScript source. Their operation owner, not their
-      // authored file, assigns them to the authored instruction owner.
-      return runtimeBindingReferenceBelongsToResource(
-        store,
-        resource,
-        localBindingProductHandles,
-        binding.toReference(),
-      );
-    }
-    return sourceAddressResourceOwnership(store, resource, accessUse.sourceAddressHandle) ?? false;
-  });
-}
-
-/** Binding-context access resolutions owned by authored bindings rendered for this resource. */
-export function resourceLocalRuntimeBindingExpressionAccessResolutions(
-  store: KernelStoreReadView,
-  resource: TemplateResourceRuntimeAnalysisEmission,
-): readonly RuntimeBindingExpressionAccessResolution[] {
-  const localBindingProductHandles = resourceLocalRuntimeBindingProductHandles(resource);
-  return resource.runtimeAnalysis.expressionAccesses.accessResolutions.filter((resolution) => {
-    const binding = resource.runtimeAnalysis.runtimeRendering.readBinding(resolution.bindingProductHandle);
-    return binding != null && runtimeBindingReferenceBelongsToResource(
-      store,
-      resource,
-      localBindingProductHandles,
-      binding.toReference(),
-    );
-  });
+  return new ResourceLocalBindings(store, resource).dataFlows();
 }
 
 export function resourceLocalBindingObservedDependencies(
   store: KernelStoreReadView,
   resource: TemplateResourceRuntimeAnalysisEmission,
 ): readonly RuntimeBindingObservedDependency[] {
-  return resourceLocalRowsForBindingReference(
-    store,
-    resource,
-    resource.runtimeAnalysis.bindingDataFlow.observedDependencies,
-    (dependency) => dependency.binding,
-  );
+  return new ResourceLocalBindings(store, resource).observedDependencies();
 }
 
-function resourceLocalRowsForBindingReference<TRow>(
+export function resourceLocalRuntimeExpressionAccessUses(
   store: KernelStoreReadView,
   resource: TemplateResourceRuntimeAnalysisEmission,
-  rows: readonly TRow[],
-  bindingForRow: (row: TRow) => RuntimeBindingReference,
-): readonly TRow[] {
-  const localBindingProductHandles = resourceLocalRuntimeBindingProductHandles(resource);
-  return rows.filter((row) =>
-    runtimeBindingReferenceBelongsToResource(
-      store,
-      resource,
-      localBindingProductHandles,
-      bindingForRow(row),
-    )
-  );
+): readonly RuntimeExpressionAccessUse[] {
+  return new ResourceLocalBindings(store, resource).accessUses();
 }
 
-function resourceLocalRuntimeBindingProductHandles(
-  resource: TemplateResourceRuntimeAnalysisEmission,
-  instructionProductHandles = resourceLocalTemplateInstructionProductHandles(resource),
-): ReadonlySet<ProductHandle> {
-  return new Set(
-    resource.runtimeAnalysis.runtimeRendering.bindings
-      .filter((binding) => instructionProductHandles.has(binding.instructionProductHandle))
-      .map((binding) => binding.productHandle),
-  );
-}
-
-function resourceLocalTemplateInstructionProductHandles(
-  resource: TemplateResourceRuntimeAnalysisEmission,
-): ReadonlySet<ProductHandle> {
-  return new Set(
-    resourceLocalTemplateInstructions(resource).map((instruction) => instruction.productHandle),
-  );
-}
-
-function runtimeBindingReferenceBelongsToResource(
+export function resourceLocalRuntimeBindingExpressionAccessResolutions(
   store: KernelStoreReadView,
   resource: TemplateResourceRuntimeAnalysisEmission,
-  localBindingProductHandles: ReadonlySet<ProductHandle>,
-  binding: RuntimeBindingReference,
-): boolean {
-  if (binding.productHandle != null) {
-    return localBindingProductHandles.has(binding.productHandle);
-  }
-  return sourceAddressResourceOwnership(store, resource, binding.addressHandle) ?? false;
+): readonly RuntimeBindingExpressionAccessResolution[] {
+  return new ResourceLocalBindings(store, resource).accessResolutions();
 }
 
 function sourceAddressBelongsToResourceTemplate(

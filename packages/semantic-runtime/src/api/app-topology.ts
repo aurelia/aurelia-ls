@@ -58,15 +58,10 @@ import {
   readBindingTargetAccessRows,
   readBindingDataFlowRows,
   readTargetOperationRows,
+  templateBindingCounts,
 } from './binding-projections.js';
 import {
-  resourceLocalBindingDataFlows,
-  resourceLocalBindingObservedDependencies,
-  resourceLocalBindingSourceOperations,
-  resourceLocalBindingTargetAccesses,
-  resourceLocalBindingTargetOperations,
-  resourceLocalBindingValueChannels,
-  resourceLocalRuntimeBindings,
+  ResourceLocalBindings,
 } from '../template/runtime-resource-ownership.js';
 import { readRuntimeControllerRows } from './controller-projections.js';
 import type {
@@ -1256,23 +1251,21 @@ function applicationTemplateAsset(
     ? null
     : compilation.compilation.compiledTemplate.openSeams.length
       + compilation.runtimeAnalysis.readOpenSeams().length;
-  const targetOperations = compilation == null
-    ? []
-    : resourceLocalBindingTargetOperations(store, compilation);
+  const counts = compilation == null ? null : templateBindingCounts(new ResourceLocalBindings(store, compilation));
   return {
     sourceKind: compilation?.compilation.unit.templateSource.sourceKind ?? definition.template?.kind ?? 'unknown',
     source: describeAddress(store, compilation?.compilation.definition.template?.addressHandle ?? sourceAddressHandle),
     htmlNodes: compilation?.compilation.html.nodes.length ?? null,
-    runtimeBindings: compilation == null ? null : resourceLocalRuntimeBindings(store, compilation).length,
+    runtimeBindings: counts?.runtimeBindings ?? null,
     runtimeWatchers: compilation?.runtimeAnalysis.runtimeRendering.watchers.length ?? null,
-    runtimeTargetOperations: compilation == null ? null : targetOperations.length,
-    runtimeRendererTargetOperations: compilation == null ? null : targetOperations.filter((operation) => operation.binding == null).length,
-    runtimeBindingTargetAccesses: compilation == null ? null : resourceLocalBindingTargetAccesses(store, compilation).length,
-    runtimeBindingTargetOperations: compilation == null ? null : targetOperations.filter((operation) => operation.binding != null).length,
-    runtimeBindingSourceOperations: compilation == null ? null : resourceLocalBindingSourceOperations(store, compilation).length,
-    runtimeBindingValueChannels: compilation == null ? null : resourceLocalBindingValueChannels(store, compilation).length,
-    runtimeBindingDataFlows: compilation == null ? null : resourceLocalBindingDataFlows(store, compilation).length,
-    runtimeBindingObservedDependencies: compilation == null ? null : resourceLocalBindingObservedDependencies(store, compilation).length,
+    runtimeTargetOperations: counts?.runtimeTargetOperations ?? null,
+    runtimeRendererTargetOperations: counts?.runtimeRendererTargetOperations ?? null,
+    runtimeBindingTargetAccesses: counts?.runtimeBindingTargetAccesses ?? null,
+    runtimeBindingTargetOperations: counts?.runtimeBindingTargetOperations ?? null,
+    runtimeBindingSourceOperations: counts?.runtimeBindingSourceOperations ?? null,
+    runtimeBindingValueChannels: counts?.runtimeBindingValueChannels ?? null,
+    runtimeBindingDataFlows: counts?.runtimeBindingDataFlows ?? null,
+    runtimeBindingObservedDependencies: counts?.runtimeBindingObservedDependencies ?? null,
     openSeams: compilationOpenSeams,
     ...(handles ? {
       handles: {

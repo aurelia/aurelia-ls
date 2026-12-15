@@ -8,16 +8,8 @@ import { readAppOpenSeams } from './open-seam-projections.js';
 import { readProjectConfigurationIssues } from './configuration-projections.js';
 import { readRouterIssues } from './route-projections.js';
 import type { SemanticAppSummary, SemanticSourceRoleCount } from './contracts.js';
-import {
-  resourceLocalBindingBehaviorApplications,
-  resourceLocalBindingDataFlows,
-  resourceLocalBindingObservedDependencies,
-  resourceLocalBindingSourceOperations,
-  resourceLocalBindingTargetAccesses,
-  resourceLocalBindingTargetOperations,
-  resourceLocalBindingValueChannels,
-  resourceLocalRuntimeBindings,
-} from '../template/runtime-resource-ownership.js';
+import { ResourceLocalBindings } from '../template/runtime-resource-ownership.js';
+import { templateBindingCounts } from './binding-projections.js';
 
 type TemplateResourceEmission = AureliaAppWorldProjectEmission['templates']['resources'][number];
 
@@ -265,49 +257,34 @@ function templateSummaryCounts(
   store: KernelStore,
 ): AppSummaryTemplateCounts {
   const templates = emission.templates.resources;
-  const runtimeRendererTargetOperations = sumTemplates(templates, (resource) =>
-    resourceLocalBindingTargetOperations(store, resource).filter((operation) => operation.binding == null).length
-  );
-  const runtimeBindingTargetOperations = sumTemplates(templates, (resource) =>
-    resourceLocalBindingTargetOperations(store, resource).filter((operation) => operation.binding != null).length
-  );
+  const counts = templates.map(resource => {
+    const local = new ResourceLocalBindings(store, resource);
+    const flows = local.dataFlows();
+    return {
+      ...templateBindingCounts(local, flows),
+      runtimeBindingBehaviorApplications: local.behaviorApplications().length,
+      runtimeBindingDataFlowSourceTypeGaps: flows.filter(row => row.sourceTypeOpenReason != null).length,
+      runtimeBindingDataFlowSourceAssignmentPressures: flows.filter(row => row.sourceAssignmentReason != null).length,
+    };
+  });
+  const total = (key: keyof typeof counts[number]) => counts.reduce((sum, row) => sum + row[key], 0);
   return {
     compiledResources: templates.length,
-    compiledInstructions: sumTemplates(templates, (resource) =>
-      resource.compilation.compiledTemplate.instructions.length
-    ),
-    runtimeBindings: sumTemplates(templates, (resource) =>
-      resourceLocalRuntimeBindings(store, resource).length
-    ),
+    compiledInstructions: sumTemplates(templates, resource => resource.compilation.compiledTemplate.instructions.length),
+    runtimeBindings: total('runtimeBindings'),
     runtimeWatchers: runtimeWatcherCount(emission),
     runtimeWatcherObservedDependencies: runtimeWatcherObservedDependencyCount(emission),
-    runtimeTargetOperations: runtimeRendererTargetOperations + runtimeBindingTargetOperations,
-    runtimeRendererTargetOperations,
-    runtimeBindingTargetAccesses: sumTemplates(templates, (resource) =>
-      resourceLocalBindingTargetAccesses(store, resource).length
-    ),
-    runtimeBindingTargetOperations,
-    runtimeBindingSourceOperations: sumTemplates(templates, (resource) =>
-      resourceLocalBindingSourceOperations(store, resource).length
-    ),
-    runtimeBindingBehaviorApplications: sumTemplates(templates, (resource) =>
-      resourceLocalBindingBehaviorApplications(store, resource).length
-    ),
-    runtimeBindingValueChannels: sumTemplates(templates, (resource) =>
-      resourceLocalBindingValueChannels(store, resource).length
-    ),
-    runtimeBindingDataFlows: sumTemplates(templates, (resource) =>
-      resourceLocalBindingDataFlows(store, resource).length
-    ),
-    runtimeBindingObservedDependencies: sumTemplates(templates, (resource) =>
-      resourceLocalBindingObservedDependencies(store, resource).length
-    ),
-    runtimeBindingDataFlowSourceTypeGaps: sumTemplates(templates, (resource) =>
-      resourceLocalBindingDataFlows(store, resource).filter((dataFlow) => dataFlow.sourceTypeOpenReason != null).length
-    ),
-    runtimeBindingDataFlowSourceAssignmentPressures: sumTemplates(templates, (resource) =>
-      resourceLocalBindingDataFlows(store, resource).filter((dataFlow) => dataFlow.sourceAssignmentReason != null).length
-    ),
+    runtimeTargetOperations: total('runtimeTargetOperations'),
+    runtimeRendererTargetOperations: total('runtimeRendererTargetOperations'),
+    runtimeBindingTargetAccesses: total('runtimeBindingTargetAccesses'),
+    runtimeBindingTargetOperations: total('runtimeBindingTargetOperations'),
+    runtimeBindingSourceOperations: total('runtimeBindingSourceOperations'),
+    runtimeBindingBehaviorApplications: total('runtimeBindingBehaviorApplications'),
+    runtimeBindingValueChannels: total('runtimeBindingValueChannels'),
+    runtimeBindingDataFlows: total('runtimeBindingDataFlows'),
+    runtimeBindingObservedDependencies: total('runtimeBindingObservedDependencies'),
+    runtimeBindingDataFlowSourceTypeGaps: total('runtimeBindingDataFlowSourceTypeGaps'),
+    runtimeBindingDataFlowSourceAssignmentPressures: total('runtimeBindingDataFlowSourceAssignmentPressures'),
     bindingScopes: sumTemplates(templates, (resource) => resource.runtimeAnalysis.scopes.readScopes().length),
   };
 }

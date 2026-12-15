@@ -62,16 +62,12 @@ import type {
 } from './contracts.js';
 import { SemanticObservedDependencyLocusKind } from './contracts.js';
 import {
-  resourceLocalBindingBehaviorApplications,
+  ResourceLocalBindings,
   resourceLocalBindingDataFlows,
   resourceLocalBindingObservedDependencies,
   resourceLocalBindingSourceOperations,
   resourceLocalBindingTargetAccesses,
-  resourceLocalBindingTargetOperations,
-  resourceLocalBindingValueChannels,
   resourceLocalRuntimeExpressionAccessUses,
-  resourceLocalRuntimeBindings,
-  resourceLocalValueConverterApplications,
 } from '../template/runtime-resource-ownership.js';
 import {
   runtimeWatcherProjectionControllers,
@@ -80,6 +76,23 @@ import {
 const BINDING_SUMMARY_NAME_LIMIT = 12;
 const BINDING_SUMMARY_TYPE_LIMIT = 8;
 const BINDING_SUMMARY_PROPERTY_LIMIT = 16;
+
+/** Per compiled owner, before the app summary selects its lane or topology selects a component. */
+export function templateBindingCounts(local: ResourceLocalBindings, flows = local.dataFlows()) {
+  const operations = local.targetOperations();
+  const rendererOperations = operations.filter(operation => operation.binding == null).length;
+  return {
+    runtimeBindings: local.bindings().length,
+    runtimeTargetOperations: operations.length,
+    runtimeRendererTargetOperations: rendererOperations,
+    runtimeBindingTargetAccesses: local.targetAccesses().length,
+    runtimeBindingTargetOperations: operations.length - rendererOperations,
+    runtimeBindingSourceOperations: local.sourceOperations().length,
+    runtimeBindingValueChannels: local.valueChannels().length,
+    runtimeBindingDataFlows: flows.length,
+    runtimeBindingObservedDependencies: local.observedDependencies().length,
+  };
+}
 
 export function readBindingTargetAccessRows(
   emission: AureliaAppWorldProjectEmission,
@@ -158,13 +171,10 @@ export function readTargetOperationRows(
 ): readonly SemanticTargetOperationRow[] {
   return bindingProjectionResources(emission)
     .flatMap((resource): readonly SemanticTargetOperationRow[] => {
-      const bindingByProductHandle = new Map(
-        resourceLocalRuntimeBindings(store, resource).map((binding) => [binding.productHandle, binding] as const),
-      );
-      return resourceLocalBindingTargetOperations(store, resource).map((operation) => {
+      return new ResourceLocalBindings(store, resource).targetOperations().map((operation) => {
         const binding = operation.binding?.productHandle == null
           ? null
-          : bindingByProductHandle.get(operation.binding.productHandle) ?? null;
+          : resource.runtimeAnalysis.runtimeRendering.readBinding(operation.binding.productHandle);
         const listener = binding instanceof ListenerBinding ? binding : null;
         return {
           definitionName: resource.compilation.definition.name,
@@ -245,7 +255,7 @@ export function readBindingBehaviorApplicationRows(
 ): readonly SemanticBindingBehaviorApplicationRow[] {
   return bindingProjectionResources(emission)
     .flatMap((resource): readonly SemanticBindingBehaviorApplicationRow[] =>
-      resourceLocalBindingBehaviorApplications(store, resource).map((application) => {
+      new ResourceLocalBindings(store, resource).behaviorApplications().map((application) => {
         const source = describeAddress(store, application.sourceAddressHandle);
         return {
         definitionName: resource.compilation.definition.name,
@@ -293,7 +303,7 @@ export function readValueConverterApplicationRows(
 ): readonly SemanticValueConverterApplicationRow[] {
   return bindingProjectionResources(emission)
     .flatMap((resource): readonly SemanticValueConverterApplicationRow[] =>
-      resourceLocalValueConverterApplications(store, resource).map((application) => {
+      new ResourceLocalBindings(store, resource).valueConverterApplications().map((application) => {
         const source = describeAddress(store, application.sourceAddressHandle);
         return {
         definitionName: resource.compilation.definition.name,
@@ -402,7 +412,7 @@ export function readBindingValueChannelRows(
 ): readonly SemanticBindingValueChannelRow[] {
   return bindingProjectionResources(emission)
     .flatMap((resource): readonly SemanticBindingValueChannelRow[] =>
-      resourceLocalBindingValueChannels(store, resource).map((valueChannel) => ({
+      new ResourceLocalBindings(store, resource).valueChannels().map((valueChannel) => ({
         definitionName: resource.compilation.definition.name,
         bindingKind: valueChannel.binding.bindingKind,
         targetKind: valueChannel.targetAccess?.targetKind

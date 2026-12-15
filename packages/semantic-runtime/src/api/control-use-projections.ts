@@ -49,11 +49,7 @@ import {
   SemanticControlUseInventorySourceKind,
 } from './contracts.js';
 import {
-  resourceLocalBindingDataFlows,
-  resourceLocalBindingSourceOperations,
-  resourceLocalBindingTargetAccesses,
-  resourceLocalBindingTargetOperations,
-  resourceLocalBindingValueChannels,
+  ResourceLocalBindings,
   resourceLocalTemplateInstructions,
 } from '../template/runtime-resource-ownership.js';
 import { describeAddress } from './source-reference.js';
@@ -81,13 +77,12 @@ export function readControlUseInventoryRows(
 ): readonly SemanticControlUseInventoryRow[] {
   return bindingProjectionResources(emission)
     .flatMap((resource): readonly SemanticControlUseInventoryRow[] => {
-      const targetAccesses = indexByProductHandle(resourceLocalBindingTargetAccesses(store, resource));
-      const targetOperations = indexByProductHandle(resourceLocalBindingTargetOperations(store, resource));
-      const sourceOperations = indexByProductHandle(resourceLocalBindingSourceOperations(store, resource));
-      const dataFlowsByValueChannel = indexDataFlowsByValueChannel(
-        resourceLocalBindingDataFlows(store, resource),
-      );
-      const valueChannels = resourceLocalBindingValueChannels(store, resource);
+      const local = new ResourceLocalBindings(store, resource);
+      const targetAccesses = indexByProductHandle(local.targetAccesses());
+      const targetOperations = indexByProductHandle(local.targetOperations());
+      const sourceOperations = indexByProductHandle(local.sourceOperations());
+      const dataFlowsByValueChannel = indexDataFlowsByValueChannel(local.dataFlows());
+      const valueChannels = local.valueChannels();
       const elementActions = indexDirectElementActions({
         store,
         valueChannels,

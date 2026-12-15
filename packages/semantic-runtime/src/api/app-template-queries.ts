@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { templateBindingCounts } from './binding-projections.js';
 import { templateRenameDestinationConflict } from './template-rename-destination.js';
 import ts from 'typescript';
 import type { ProjectBootFrame } from '../boot/frames.js';
@@ -126,14 +127,8 @@ import type {
 } from './source-reference.js';
 import {
   capturedAttributeSyntaxForDynamicInstruction,
-  resourceLocalBindingDataFlows,
-  resourceLocalBindingObservedDependencies,
+  ResourceLocalBindings,
   resourceLocalBindingSourceOperations,
-  resourceLocalBindingTargetAccesses,
-  resourceLocalBindingTargetOperations,
-  resourceLocalBindingValueChannels,
-  resourceLocalRuntimeBindingExpressionAccessResolutions,
-  resourceLocalRuntimeExpressionAccessUses,
   resourceLocalRuntimeBindings,
   resourceLocalDynamicTemplateInstructions,
   resourceLocalCompilerReachableHtmlAttributeProductHandles,
@@ -1078,6 +1073,7 @@ export class SemanticAppTemplateQueries {
   private templateReferenceContext(
     selection: SemanticTemplateCursorInfoResult,
     handles: boolean,
+    accessSites: readonly TemplateRuntimeExpressionAccessSite[],
   ): TemplateReferenceContext | null {
     const selectedMember = selection.selectedMember;
     const selectedMemberName = selection.selectedMemberName ?? selectedMember?.name ?? null;
@@ -1112,7 +1108,7 @@ export class SemanticAppTemplateQueries {
         propertyTargetIdentityHandle: selectedMember.handles?.declarationIdentityHandle ?? null,
         propertyTargetSource: targetSource,
       },
-    }, handles);
+    }, handles, accessSites);
   }
 
   private templateMemberObservedTargetSources(
@@ -1135,7 +1131,9 @@ export class SemanticAppTemplateQueries {
     query: SemanticAppQuery,
     handles: boolean,
   ) {
-    const lexical = this.templateLexicalReferenceContext(query, handles);
+    // Each interpretation must see the same binding/observation join. Keep it only for this inquiry.
+    const accessSites = this.templateRuntimeExpressionAccessSites();
+    const lexical = this.templateLexicalReferenceContext(query, handles, accessSites);
     // All candidate families compete for the same authored token. Resolve it
     // once inside this query, with identity handles even for compact output.
     const selection = readSemanticTemplateCursorInfo(
@@ -1148,26 +1146,27 @@ export class SemanticAppTemplateQueries {
       // Template-origin first; TypeScript-origin cursors (Find References in a .ts file) fall back to
       // the TypeScript reference context so template usages of a view-model member are reachable from
       // the declaration side too. Reference providers merge client-side, so answering here is safe.
-      this.templateReferenceContext(selection, handles),
+      this.templateReferenceContext(selection, handles, accessSites),
       this.templateBindableAliasReferenceContext(selection, handles),
-      this.templateBindableReferenceContext(selection, handles),
+      this.templateBindableReferenceContext(selection, handles, accessSites),
       this.templateResourceReferenceContext(selection, handles),
       this.bindableAliasDeclarationContext(query, handles),
       this.templateResourceReferenceContextFromTypeScript(query, symbol, handles),
-      this.templateReferenceContextFromTypeScript(symbol, handles),
+      this.templateReferenceContextFromTypeScript(symbol, handles, accessSites),
     ].filter((context): context is TemplateReferenceContext => context != null);
-    return { selection, contexts };
+    return { selection, contexts, accessSites };
   }
 
   private templateLexicalReferenceContext(
     query: SemanticAppQuery,
     handles: boolean,
+    accessSites: readonly TemplateRuntimeExpressionAccessSite[],
   ): TemplateReferenceContext | null {
     const cursor = query.cursor;
     if (cursor?.offset == null) {
       return null;
     }
-    for (const site of this.templateRuntimeExpressionAccessSites()) {
+    for (const site of accessSites) {
       const resolution = site.resolution;
       if (
         !resolution.lexicalLocal
@@ -1210,7 +1209,7 @@ export class SemanticAppTemplateQueries {
         declarationSourceAddressHandle: target.declarationSourceAddressHandle,
         renameSurface: TemplateRenameSurface.Member,
         includeTypeScriptReferences: false,
-      }, handles);
+      }, handles, accessSites);
     }
     return null;
   }
@@ -1219,15 +1218,16 @@ export class SemanticAppTemplateQueries {
     query: SemanticAppQuery,
     handles: boolean,
   ): TemplateReferenceContext | null {
-    const { selection, contexts } = this.templateReferenceContexts(query, handles);
+    const { selection, contexts, accessSites } = this.templateReferenceContexts(query, handles);
     return activeTemplateReferenceContext(contexts, query.cursor)
-      ?? this.templateOpenMemberReferenceContext(query, selection, handles);
+      ?? this.templateOpenMemberReferenceContext(query, selection, handles, accessSites);
   }
 
   private templateOpenMemberReferenceContext(
     query: SemanticAppQuery,
     selection: SemanticTemplateCursorInfoResult,
     handles: boolean,
+    accessSites: readonly TemplateRuntimeExpressionAccessSite[],
   ): TemplateReferenceContext | null {
     const cursor = query.cursor;
     if (cursor == null || cursor.offset == null) {
@@ -1242,7 +1242,6 @@ export class SemanticAppTemplateQueries {
       return null;
     }
 
-    const accessSites = this.templateRuntimeExpressionAccessSites();
     const activeSite = accessSites.find((site) =>
       unprovenRuntimeBindingExpressionAccessContainsCursor(
         this.store,
@@ -1306,6 +1305,7 @@ export class SemanticAppTemplateQueries {
   private templateBindableReferenceContext(
     selection: SemanticTemplateCursorInfoResult,
     handles: boolean,
+    accessSites: readonly TemplateRuntimeExpressionAccessSite[],
   ): TemplateReferenceContext | null {
     const selectedBindable = selection.selectedBindable;
     const selectedMemberName = selectedBindable?.name ?? null;
@@ -1335,7 +1335,7 @@ export class SemanticAppTemplateQueries {
         propertyTargetIdentityHandle: selectedBindable.handles?.propertyTargetIdentityHandle ?? null,
         propertyTargetSource: targetSource,
       },
-    }, handles);
+    }, handles, accessSites);
   }
 
   private templateBindableAliasReferenceContext(
@@ -1569,6 +1569,7 @@ export class SemanticAppTemplateQueries {
   private templateReferenceContextForTarget(
     target: TemplateReferenceTarget,
     handles: boolean,
+    accessSites: readonly TemplateRuntimeExpressionAccessSite[],
   ): TemplateReferenceContext {
     const bindableEvidence = target.bindableAttributeTarget == null
       ? emptyBindablePropertyReferenceEvidence()
@@ -1585,6 +1586,7 @@ export class SemanticAppTemplateQueries {
       target.targetIdentityHandle,
       target.declarationSourceAddressHandle,
       handles,
+      accessSites,
     );
     const bindableAttributeRows = target.bindableAttributeTarget != null
       ? bindableAttributeReferenceRows(
@@ -1733,8 +1735,8 @@ export class SemanticAppTemplateQueries {
     targetIdentityHandle: IdentityHandle | null,
     targetSourceAddressHandle: AddressHandle | null,
     handles: boolean,
+    accessSites: readonly TemplateRuntimeExpressionAccessSite[],
   ): ReferenceRowsForTarget {
-    const accessSites = this.templateRuntimeExpressionAccessSites();
     const templateUsageRows: SemanticTemplateReferenceRow[] = [];
     const candidateRows: SemanticTemplateReferenceRow[] = [];
     for (const site of accessSites) {
@@ -1785,14 +1787,15 @@ export class SemanticAppTemplateQueries {
   private templateRuntimeExpressionAccessSites(): readonly TemplateRuntimeExpressionAccessSite[] {
     const sites: TemplateRuntimeExpressionAccessSite[] = [];
     for (const resource of [...this.emission.templates.resources, ...this.emission.templates.authoringResources]) {
+      const local = new ResourceLocalBindings(this.store, resource);
       const observedByAccessUse = new Map<ProductHandle, RuntimeBindingObservedDependency[]>();
-      for (const dependency of resourceLocalBindingObservedDependencies(this.store, resource)) {
+      for (const dependency of local.observedDependencies()) {
         const dependencies = observedByAccessUse.get(dependency.occurrence.accessUseProductHandle) ?? [];
         dependencies.push(dependency);
         observedByAccessUse.set(dependency.occurrence.accessUseProductHandle, dependencies);
       }
       const accessUsesByResolution = new Map<HotDetailHandle, RuntimeExpressionAccessUse[]>();
-      for (const accessUse of resourceLocalRuntimeExpressionAccessUses(this.store, resource)) {
+      for (const accessUse of local.accessUses()) {
         if (accessUse.resolutionHandle == null) {
           continue;
         }
@@ -1800,7 +1803,7 @@ export class SemanticAppTemplateQueries {
         rows.push(accessUse);
         accessUsesByResolution.set(accessUse.resolutionHandle, rows);
       }
-      const resolutions = resourceLocalRuntimeBindingExpressionAccessResolutions(this.store, resource);
+      const resolutions = local.accessResolutions();
       const computed = computedKeyLookups(this.store, resolutions);
       for (const resolution of resolutions) {
         const binding = resource.runtimeAnalysis.runtimeRendering.readBinding(resolution.bindingProductHandle);
@@ -1830,8 +1833,9 @@ export class SemanticAppTemplateQueries {
   private templateReferenceContextFromTypeScript(
     symbol: TypeScriptSymbolCursor | null,
     handles: boolean,
+    accessSites: readonly TemplateRuntimeExpressionAccessSite[],
   ): TemplateReferenceContext | null {
-    const tsContext = this.typeScriptReferenceContext(symbol, handles);
+    const tsContext = this.typeScriptReferenceContext(symbol, handles, accessSites);
     if (tsContext == null) {
       return null;
     }
@@ -1863,6 +1867,7 @@ export class SemanticAppTemplateQueries {
   private typeScriptReferenceContext(
     symbolCursor: TypeScriptSymbolCursor | null,
     handles: boolean,
+    accessSites?: readonly TemplateRuntimeExpressionAccessSite[],
   ): TypeScriptReferenceContext | null {
     if (symbolCursor == null) {
       return null;
@@ -1884,6 +1889,7 @@ export class SemanticAppTemplateQueries {
       null,
       null,
       handles,
+      accessSites ?? this.templateRuntimeExpressionAccessSites(),
     );
     const bindableEvidence = this.bindablePropertyReferenceEvidence(
       selectedMemberName,
@@ -4533,7 +4539,6 @@ function templateCompilationRows(
   handles: boolean,
 ): readonly SemanticTemplateCompilationRow[] {
   return resources.map((resource): SemanticTemplateCompilationRow => {
-    const targetOperations = resourceLocalBindingTargetOperations(store, resource);
     return {
       compilationLane,
       analysisDepth: resource.runtimeAnalysis.analysisDepth,
@@ -4569,15 +4574,7 @@ function templateCompilationRows(
       runtimeControllers: resource.runtimeAnalysis.readRuntimeControllers().length,
       runtimeChildContainers: resource.runtimeAnalysis.readRuntimeChildContainers().length,
       runtimeChildContextResolverSlots: resource.runtimeAnalysis.readRuntimeChildContextResolverSlots().length,
-      runtimeBindings: resourceLocalRuntimeBindings(store, resource).length,
-      runtimeTargetOperations: targetOperations.length,
-      runtimeRendererTargetOperations: targetOperations.filter((operation) => operation.binding == null).length,
-      runtimeBindingTargetAccesses: resourceLocalBindingTargetAccesses(store, resource).length,
-      runtimeBindingTargetOperations: targetOperations.filter((operation) => operation.binding != null).length,
-      runtimeBindingSourceOperations: resourceLocalBindingSourceOperations(store, resource).length,
-      runtimeBindingValueChannels: resourceLocalBindingValueChannels(store, resource).length,
-      runtimeBindingDataFlows: resourceLocalBindingDataFlows(store, resource).length,
-      runtimeBindingObservedDependencies: resourceLocalBindingObservedDependencies(store, resource).length,
+      ...templateBindingCounts(new ResourceLocalBindings(store, resource)),
       bindingScopes: resource.runtimeAnalysis.scopes.readScopes().length,
       openSeams: resource.compilation.compiledTemplate.openSeams.length
         + resource.runtimeAnalysis.readOpenSeams().length,
