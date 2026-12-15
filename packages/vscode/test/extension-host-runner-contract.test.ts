@@ -14,7 +14,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, test } from "vitest";
 
@@ -626,6 +626,55 @@ describe("Extension Host support runner", () => {
     expect(restartSource).not.toContain(
       "requireEqual(currentResponse.event.fingerprint, retiredScopeResponse.event.fingerprint",
     );
+  });
+
+  test("plans the selected shard and rejects bad arguments through a linked runner directory", () => {
+    const root = join(contractTempRoot, randomUUID());
+    const link = join(root, "linked extension");
+    mkdirSync(root, { recursive: true });
+    try {
+      symlinkSync(resolve(dirname(runnerPath), ".."), link, process.platform === "win32" ? "junction" : "dir");
+      const alias = join(link, "scripts", basename(runnerPath));
+      const physical = realpathSync(runnerPath);
+      expect(alias).not.toBe(physical);
+      expect(realpathSync(alias)).toBe(physical);
+      for (const entry of [physical, alias]) {
+        const result = runNode(entry, "--worker", "--minimum", "--shard=rename-reliability", "--plan");
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stdout.trim(), entry).not.toBe("");
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          versionLane: "minimum",
+          shards: ["rename-reliability"],
+          launchCount: 1,
+          launches: [{ shard: "rename-reliability" }],
+        });
+      }
+      const invalid = runNode(alias, "--unknown-option", "--plan");
+      expect(invalid.status).toBe(1);
+      expect(invalid.stderr).toContain("Unknown argument: --unknown-option");
+    } finally {
+      if (existsSync(link)) unlinkSync(link);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("does not run the CLI when imported from a namesake or eval, even with its own path as data", () => {
+    const root = join(contractTempRoot, randomUUID());
+    const namesake = join(root, basename(runnerPath));
+    const source = `const runner = await import(${JSON.stringify(pathToFileURL(runnerPath).href)});
+      console.log(runner.minimumVSCodeVersion);`;
+    mkdirSync(root, { recursive: true });
+    try {
+      writeFileSync(namesake, source);
+      const evaluate = ["--input-type=module", "--eval", source, "--"];
+      for (const args of [[namesake], [...evaluate, "not-a-file"], [...evaluate, runnerPath]]) {
+        const result = runNode(...args, "--unknown-option", "--plan");
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stdout.trim()).toBe("1.91.0");
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test("plans three fresh Worker processes on current stable by default", () => {
@@ -3039,19 +3088,19 @@ function readManifest(url: URL): PackageManifest {
 }
 
 function readPlan(...args: string[]): RunnerPlan {
-  const result = runRunner(...args, "--plan");
+  const result = runNode(runnerPath, ...args, "--plan");
   expect(result.status).toBe(0);
   return JSON.parse(result.stdout.trim()) as RunnerPlan;
 }
 
 function readFailure(...args: string[]): string {
-  const result = runRunner(...args, "--plan");
+  const result = runNode(runnerPath, ...args, "--plan");
   expect(result.status).not.toBe(0);
   return `${result.stdout}\n${result.stderr}`;
 }
 
-function runRunner(...args: string[]) {
-  return spawnSync(process.execPath, [runnerPath, ...args], {
+function runNode(...args: string[]) {
+  return spawnSync(process.execPath, args, {
     encoding: "utf8",
     windowsHide: true,
   });
