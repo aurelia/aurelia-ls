@@ -47,7 +47,9 @@ export function expertQuery(kind: SemanticAppQuery['kind'], answer: SemanticRunt
   }
 }
 
-export function expertBatch(answer: SemanticRuntimeAnswer<SemanticRuntimeAppQueryBatchResult>) {
+export function expertBatch(
+  answer: SemanticRuntimeAnswer<SemanticRuntimeAppQueryBatchResult>,
+): SemanticRuntimeAnswer<SemanticRuntimeAppQueryBatchResult> {
   const rows = answer.value.rows.map(row => ({ ...row, answer: expertQuery(row.queryKind, row.answer) }));
   return { ...answer, value: { ...answer.value, rows } };
 }
