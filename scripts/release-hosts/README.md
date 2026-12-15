@@ -16,6 +16,9 @@ Fresh JSON output paths are required; a partial file without `verified: true`
 is not a pass. Keep receipts private: they contain absolute paths, hashes and
 fixture text. Temporary installations remain for inspection and follow-ups.
 
+Use the [registration checks](registration.md) to compare mounted resource
+scope, package edits and rename authority with actual Vite browser behavior.
+
 ## Installed MCP and the checker boundary
 
 Use the SHA-256 from the release receipt. Generate the documentation

@@ -6,10 +6,12 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 
-async function bundle(root) {
+export async function bundle(root, { typecheck = true } = {}) {
   const resolve = createRequire(path.join(root, 'package.json')).resolve;
-  const cli = path.join(path.dirname(resolve('typescript/package.json')), 'bin/tsc');
-  execFileSync(process.execPath, [cli, '--noEmit'], { cwd: root, windowsHide: true });
+  if (typecheck) {
+    const cli = path.join(path.dirname(resolve('typescript/package.json')), 'bin/tsc');
+    execFileSync(process.execPath, [cli, '--noEmit'], { cwd: root, windowsHide: true });
+  }
   const { build } = await import(pathToFileURL(resolve('vite')));
   const cwd = process.cwd();
   process.chdir(root);
@@ -19,10 +21,7 @@ async function bundle(root) {
   } finally { process.chdir(cwd); }
 }
 
-async function board(browser, root, linked) {
-  const files = await bundle(root);
-  const entry = files.find(item => item.type === 'chunk' && item.isEntry);
-  assert.equal(Object.keys(entry.modules).some(file => file.endsWith('/vendor/card-kit/src/index.js')), linked);
+export async function serveBoard(browser, files) {
   const page = await browser.newPage({ serviceWorkers: 'block' });
   const errors = [];
   page.on('pageerror', err => errors.push(err.message));
@@ -41,6 +40,15 @@ async function board(browser, root, linked) {
     await page.goto(origin);
     await page.getByText('Today', { exact: true }).waitFor();
   };
+  await open();
+  return { page, open, errors, origin };
+}
+
+async function board(browser, root, linked) {
+  const files = await bundle(root);
+  const entry = files.find(item => item.type === 'chunk' && item.isEntry);
+  assert.equal(Object.keys(entry.modules).some(file => file.endsWith('/vendor/card-kit/src/index.js')), linked);
+  const { page, open, errors, origin } = await serveBoard(browser, files);
   const click = label => page.getByText(label, { exact: true }).click();
   const result = {};
   const arrival = async (label, heading, address) => {
@@ -49,7 +57,6 @@ async function board(browser, root, linked) {
     result[label] = { heading, address };
   };
   const recap = key => arrival(key, linked ? 'Reports' : 'Archive', linked ? '/reports' : '/archive');
-  await open();
   result.vendor = await page.locator('release-card').allTextContents();
   assert.deepEqual(result.vendor, linked ? ['Package card'] : []);
   const label = page.locator('voyage-card h1');
