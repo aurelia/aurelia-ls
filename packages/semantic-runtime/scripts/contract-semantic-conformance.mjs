@@ -11,6 +11,7 @@ import {
   authoredMarkerSpan,
   authoredSourceSpanForSpec,
 } from './semantic-conformance-source-locus.mjs';
+import { validateQueryExpectation } from './semantic-conformance-expectations.mjs';
 
 const packageRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const defaultMatrixPath = path.join(packageRoot, 'semantic-conformance/matrix.json');
@@ -434,9 +435,7 @@ async function assertEditPlanOldText(assertion, failures, notes) {
 
 async function assertQueryExpectations(assertion, failures, notes) {
   const context = contextForAssertion(assertion);
-  const expectations = assertion.expectations ?? [];
-  expect(Array.isArray(expectations) && expectations.length > 0, 'query-expectations assertions must include at least one expectation.', failures);
-  for (const expectation of expectations) {
+  for (const expectation of assertion.expectations) {
     const query = buildQueryForExpectation(assertion, expectation, context);
     if (expectation.catalog != null) {
       validateCatalog(query.kind, expectation.catalog, failures);
@@ -690,6 +689,14 @@ function validateMatrix(value, expandedAssertions) {
     }
     if (!ASSERTION_KINDS.has(assertion.assertionKind)) {
       throw new Error(`Semantic conformance assertion '${assertion.id}' has unsupported assertionKind '${assertion.assertionKind}'.`);
+    }
+    if (assertion.assertionKind === 'query-expectations') {
+      if (!Array.isArray(assertion.expectations) || assertion.expectations.length === 0) {
+        throw new Error(`Semantic conformance assertion '${assertion.id}' requires at least one query expectation.`);
+      }
+      for (const [index, expectation] of assertion.expectations.entries()) {
+        validateQueryExpectation(expectation, `${assertion.id}.expectations[${index}]`);
+      }
     }
     if (assertion.assertionKind !== 'query-catalog-expectations') {
       if (typeof assertion.fixture !== 'string' || assertion.fixture.length === 0) {

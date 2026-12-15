@@ -17408,7 +17408,7 @@
                 { "fields": { "ownerKind": "computed-observer", "operationKind": "computed-getter", "phase": "computed-evaluation", "tracking": "connectable", "accessForm": "member", "role": "read", "authored": true }, "sourceField": "nameSource", "source": { "marker": "return this.value + this.doubled", "token": "value" }, "count": 1 },
                 { "fields": { "ownerKind": "computed-observer", "operationKind": "computed-dependency-key", "phase": "computed-evaluation", "tracking": "connectable", "accessForm": "scope", "role": "declarative-dependency", "authored": true, "targetResolution": "exact" }, "sourceField": "nameSource", "source": { "marker": "@computed({ deps: ['value'] })", "markerOccurrence": 1, "token": "value" }, "count": 1 },
                 { "fields": { "ownerKind": "computed-observer", "operationKind": "computed-dependency-function", "phase": "computed-evaluation", "tracking": "connectable", "accessForm": "member", "role": "declarative-dependency", "authored": true }, "sourceField": "nameSource", "source": { "marker": "@computed((vm: ComputedDecoratorContextsApp) => vm.value)", "token": "value" }, "count": 1 },
-                { "fields": { "ownerKind": "computed-observer", "operationKind": "computed-dependency-key", "phase": "computed-evaluation", "tracking": "connectable", "accessForm": "declarative", "role": "declarative-dependency", "authored": false }, "source": { "marker": "@computed({ deps: ['nested'], deep: true })", "token": "'nested'" }, "countAtLeast": 1 },
+                { "fields": { "ownerKind": "computed-observer", "operationKind": "computed-dependency-key", "phase": "computed-evaluation", "tracking": "connectable", "accessForm": "declarative", "role": "declarative-dependency", "authored": false }, "source": { "marker": "@computed({ deps: ['nested'], deep: true })", "token": "'nested'" }, "atLeast": 1 },
                 { "fields": { "ownerKind": "computed-observer", "operationKind": "computed-dependency-key", "accessForm": "scope", "role": "declarative-dependency", "targetResolution": "exact" }, "sourceField": "nameSource", "source": { "marker": "@computed('nested.detail.count')", "token": "nested" }, "count": 1 },
                 { "fields": { "ownerKind": "computed-observer", "operationKind": "computed-dependency-key", "accessForm": "member", "role": "declarative-dependency", "targetResolution": "exact" }, "sourceField": "nameSource", "source": { "marker": "@computed('nested.detail.count')", "token": "detail" }, "count": 1 },
                 { "fields": { "ownerKind": "computed-observer", "operationKind": "computed-dependency-key", "accessForm": "member", "role": "declarative-dependency", "targetResolution": "exact" }, "sourceField": "nameSource", "source": { "marker": "@computed('nested.detail.count')", "token": "count" }, "count": 1 },
@@ -17552,7 +17552,7 @@
               "name": "blocked ref remains diagnosed",
               "query": { "kind": "template-diagnostics", "options": { "detail": "full", "page": { "size": 100 } } },
               "rows": [
-                { "fields": { "diagnosticKind": "runtime-renderer-framework-error" }, "countAtLeast": 1 }
+                { "fields": { "diagnosticKind": "runtime-renderer-framework-error" }, "atLeast": 1 }
               ]
             }
           ]

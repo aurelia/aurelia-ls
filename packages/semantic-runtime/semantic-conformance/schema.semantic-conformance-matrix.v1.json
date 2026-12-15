@@ -103,6 +103,13 @@
     "querySpec": {
       "type": "object",
       "properties": {
+        "kind": { "type": "string", "minLength": 1 },
+        "analysisDepth": { "type": "string" },
+        "diagnosticProjection": { "type": "string" },
+        "includeAuthoringTemplates": { "type": "boolean" },
+        "appRetention": { "type": "string" },
+        "fetchAllPages": { "type": "boolean" },
+        "options": { "type": "object" },
         "sourceFile": {
           "oneOf": [
             { "type": "string", "minLength": 1 },
@@ -116,25 +123,43 @@
           ]
         }
       },
-      "additionalProperties": true
+      "additionalProperties": false
     },
     "rowExpectation": {
       "type": "object",
-      "properties": {
-        "source": { "$ref": "#/$defs/sourceLocus" }
+      "dependentSchemas": {
+        "sourceField": { "anyOf": [{ "required": ["source"] }, { "required": ["sourceText"] }] }
       },
-      "additionalProperties": true
+      "properties": {
+        "rowPath": { "type": "string", "minLength": 1 },
+        "fields": { "type": "object" },
+        "sourceField": { "type": "string", "minLength": 1 },
+        "source": { "$ref": "#/$defs/sourceLocus" },
+        "sourceText": { "type": "string" },
+        "count": { "type": "integer", "minimum": 0 },
+        "atLeast": { "$ref": "#/$defs/positiveInteger" },
+        "absent": { "type": "boolean" },
+        "oldTextMatchesSource": { "type": "boolean" },
+        "note": { "type": "boolean" }
+      },
+      "additionalProperties": false
     },
     "queryExpectation": {
       "type": "object",
       "properties": {
+        "name": { "type": "string" },
+        "kind": { "type": "string", "minLength": 1 },
+        "results": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "coverage": { "type": "string" },
+        "catalog": { "type": "object" },
+        "equals": { "type": "object" },
         "query": { "$ref": "#/$defs/querySpec" },
         "rows": {
           "type": "array",
           "items": { "$ref": "#/$defs/rowExpectation" }
         }
       },
-      "additionalProperties": true
+      "additionalProperties": false
     },
     "assertionBase": {
       "type": "object",
@@ -160,6 +185,7 @@
         "cursor": { "$ref": "#/$defs/sourceLocus" },
         "expectations": {
           "type": "array",
+          "minItems": 1,
           "items": { "$ref": "#/$defs/queryExpectation" }
         }
       },
@@ -187,6 +213,7 @@
                   "cursor": { "$ref": "#/$defs/sourceLocus" },
                   "expectations": {
                     "type": "array",
+                    "minItems": 1,
                     "items": { "$ref": "#/$defs/queryExpectation" }
                   }
                 },

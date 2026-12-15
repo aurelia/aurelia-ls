@@ -47,6 +47,12 @@ Source loci are also validated before any runtime query or known-gap classificat
 selects the one-based occurrence of `token` after that anchor; it does not select the marker. Ambiguous loci are test
 infrastructure defects and abort the run, so they cannot be hidden by a known-gap row. Prefer a more specific marker
 when it communicates the semantic witness; use an explicit occurrence for deliberately repeated gallery examples.
+
+The assertion vocabulary is closed at the expectation, query and row-predicate levels. Use `count` for an exact
+nonnegative number of matches, `atLeast` for a positive minimum and `absent: true` for zero. Unrecognized switches
+such as `countAtLeast` abort matrix preflight rather than falling back to a check for any match. The contents of
+`fields`, `equals`, `catalog` and query `options` remain product-specific.
+
 Corpus-wide row assertions must set `query.fetchAllPages: true`. Public answers can hit the JSON byte budget before the
 requested row-count limit, so asserting against only the first page makes conformance depend on unrelated DTO growth.
 
