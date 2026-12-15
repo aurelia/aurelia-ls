@@ -54,9 +54,16 @@ function fixture() {
   };
   mkdirSync(path.join(app.root, local), { recursive: true });
   const tsconfig = JSON.parse(readFileSync(path.join(app.root, 'tsconfig.json'), 'utf8'));
-  tsconfig.compilerOptions.paths = { '@aurelia/*': ['./node_modules/@aurelia/*/index.d.ts'] };
+  tsconfig.compilerOptions.paths = {
+    '@aurelia/*': ['./node_modules/@aurelia/*/index.d.ts'],
+    '@aurelia/kernel': [path.resolve(import.meta.dirname, '../node_modules/@aurelia/kernel/dist/types/index.d.ts').replaceAll('\\', '/')],
+  };
   app.save('tsconfig.json', JSON.stringify(tsconfig));
+  // The key exists on all three releases. A nominal InterfaceSymbol is what
+  // lets the creating task and the registered singleton refer to the same key.
   app.save(local + '/index.d.ts', `
+    export declare const IRouter: import('@aurelia/kernel').InterfaceSymbol<IRouter>;
+    export interface IRouter {}
     export declare const RouterConfiguration: { customize(config: object): object };
     export declare function route(config: unknown): ClassDecorator;
   `);
@@ -113,6 +120,18 @@ test('RC.0/1 bare children differ from mounts, RC.2 derives the convention id an
     });
   }
 }, 90_000);
+
+test('a configuration export without a resolver key cannot authorize a cursor comparison', async () => {
+  const app = fixture();
+  const file = 'node_modules/@aurelia/router/index.d.ts';
+  app.save(file, readFileSync(path.join(app.root, file), 'utf8')
+    .replace("export declare const IRouter: import('@aurelia/kernel').InterfaceSymbol<IRouter>;", ''));
+  const { cursor, runtime, opened } = await app.open();
+  const row = runtime.routerMigration({ projectKey: opened.emission.project.projectKey, target: proposal }).value.rows[0]!;
+  expect(row.status).toBe('unknown');
+  expect(row.reason).toContain('IRouter provider');
+  expect(cursor(0).routerComparison).toMatchObject({ status: 'unknown', reason: row.reason, alternatives: [] });
+}, 60_000);
 
 test('managed href and load adopted the deployment base in different releases', async () => {
   const app = fixture();

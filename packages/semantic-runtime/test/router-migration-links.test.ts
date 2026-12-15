@@ -44,6 +44,18 @@ test('the compatibility saved field is a prior href, not evidence for a distinct
   }
 }, 60_000);
 
+test('a guard can veto committing an address without removing a separately readable prior href', async () => {
+  const script = declarations.replace('class Archive {}', 'class Archive { canLoad() { return false; } }');
+  const { current } = await review(script, links);
+  expect(current[0]).toMatchObject({
+    status: 'unknown',
+    before: { href: '/reports', address: null, reload: null },
+    after: { destination: { component: 'Report' }, saved: { component: 'Report' } },
+  });
+  expect(current[0]!.after).not.toHaveProperty('previousAddress');
+  expect(current[0]!.manualChecks.join(' ')).toContain('Open /reports');
+}, 60_000);
+
 test('disabled href belongs to the browser on both pins, but only the later revision stops writing router URLs', async () => {
   const { current, original } = await review(
     declarations.replace(',RouterConfiguration)', ",RouterConfiguration.customize({basePath:'/app/',useHref:false,useUrlFragmentHash:true}))"),

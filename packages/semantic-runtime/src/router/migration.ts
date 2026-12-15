@@ -11,6 +11,7 @@ import { collectGuardNavigation } from './imperative-guards.js';
 import { collectImperativeNavigation, imperativeRegistrationProblem, routerProviderProblem } from './imperative.js';
 import { MigrationContexts } from './migration-context.js';
 import { evaluate, generator, withHistory, type Effect } from './migration-effect.js';
+import { routerInterpretation } from './interpretation.js';
 import type { MigrationInput } from './migration-input.js';
 import { NavigationResolver } from './migration-resolution.js';
 import { templateMigrationInputs } from './migration-templates.js';
@@ -142,6 +143,11 @@ function reasonFor(input: MigrationInput, before: Effect, after: Effect, changed
       : `The id in ${old.selected.label} selects ${old.destination.component}; the proposal reads the same string as a path to ${next.destination.component}.`;
   }
   if (next.destination.match === 'id' && old.destination.match !== 'id') {
+    if (input.slot === 'route' && input.value.kind === 'string' && input.value.value.includes('/')
+      && old.destination.match === 'path' && next.config !== old.config) {
+      const label = routerInterpretation(input.options?.activeProfile)?.label ?? 'Active router';
+      return `${label} matches the slash-separated path; explicit route: in the preview selects the entire id.`;
+    }
     return `The explicit identity now selects ${next.destination.component} in ${next.selected.label} instead of the former path.`;
   }
   if (old.destination.match === 'fallback' && next.destination.match === 'fallback') {
@@ -178,7 +184,9 @@ function assess(resolver: NavigationResolver, input: MigrationInput): MigrationR
   const before = evaluate(resolver, input, 'active');
   const after = evaluate(resolver, input, 'proposal');
   const legacy = evaluate(resolver, input, 'legacy');
-  const previous = before.enter ? before.outcome : null;
+  // A guard may prevent any URL write without removing the anchor's
+  // rendered href. The may-be-copied URL is still an independent input.
+  const previous = before.enter || before.outcome.disposition === 'conditional' ? before.outcome : null;
   const saved = previous?.href ?? previous?.address;
   const proposed = previous ? withHistory(after, previous) : after.outcome;
   const compatible = previous ? withHistory(legacy, previous) : legacy.outcome;
@@ -274,6 +282,18 @@ function proposal(review: MigrationReview): Proposal | null {
   return null;
 }
 
+function tryProposal(resolver: NavigationResolver, review: MigrationReview, candidate: Proposal) {
+  const { input, before, row } = review;
+  if (!before?.outcome.destination || row.status === 'unknown') return null;
+  const replacement = evaluate(resolver, candidate.apply(input), 'proposal');
+  const viewport = before.outcome.destination.viewport;
+  const dropsSuffix = viewport != null && viewport !== 'default' && replacement.outcome.address != null
+    && before.outcome.address === replacement.outcome.address + '@' + viewport;
+  const valid = sameDestination(before, replacement) && replacement.uncertain == null
+    && (dropsSuffix || before.outcome.address === replacement.outcome.address);
+  return { valid, dropsSuffix, replacement, changesHref: before.outcome.href !== replacement.outcome.href };
+}
+
 /** Never recommend a replacement for one mount based only on what it preserves there. */
 function alternatives(resolver: NavigationResolver, group: readonly MigrationReview[]): readonly SemanticRouterMigrationRow[] {
   const candidates = group.map(proposal).filter((value): value is Proposal => value != null);
@@ -282,23 +302,18 @@ function alternatives(resolver: NavigationResolver, group: readonly MigrationRev
   for (const candidate of new Map(candidates.map(value => [value.value, value])).values()) {
     let changesHref = false;
     let dropsViewport = false;
-    const valid = group.every(({ input, before, row }) => {
-      if (before == null || row.status === 'unknown' || before.outcome.destination == null) return false;
-      const replacement = evaluate(resolver, candidate.apply(input), 'proposal');
-      const viewport = before.outcome.destination.viewport;
-      const dropsSuffix = viewport != null && viewport !== 'default' && replacement.outcome.address != null
-        && before.outcome.address === replacement.outcome.address + '@' + viewport;
-      if (!sameDestination(before, replacement) || replacement.uncertain != null
-        || (!dropsSuffix && before.outcome.address !== replacement.outcome.address)) {
-        const next = replacement.outcome.destination;
-        if (next != null && replacement.uncertain == null && next.component !== before.outcome.destination.component) {
-          conflict = `In ${row.placement ?? 'another placement'}, “${candidate.value}” selects ${next.component} instead of ${before.outcome.destination.component}.`;
-        }
-        return false;
+    const valid = group.every(review => {
+      const trial = tryProposal(resolver, review, candidate);
+      if (!trial) return false;
+      const { replacement } = trial;
+      const prior = review.before?.outcome.destination;
+      const next = replacement.outcome.destination;
+      if (!trial.valid && prior && next && replacement.uncertain == null && next.component !== prior.component) {
+        conflict = `In ${review.row.placement ?? 'another placement'}, “${candidate.value}” selects ${next.component} instead of ${prior.component}.`;
       }
-      dropsViewport ||= dropsSuffix;
-      changesHref ||= before.outcome.href !== replacement.outcome.href;
-      return true;
+      dropsViewport ||= trial.dropsSuffix;
+      changesHref ||= trial.changesHref;
+      return trial.valid;
     });
     if (valid) accepted.push({ value: candidate.value,
       preserves: 'On #2595 only; not a verified source edit. ' + (dropsViewport
@@ -320,17 +335,32 @@ function alternatives(resolver: NavigationResolver, group: readonly MigrationRev
   });
 }
 
-/** One selected compiler attribute, not a workspace inventory. Do not select a
- * preferred placement or compute alternatives without the whole authored group. */
+/** The historical cursor promises a concrete alternative href. Keep it only
+ * for a single placement with no second id shadowing the written path. */
 export function assessRouterAttribute(
   store: KernelStore, app: AureliaAppWorldProjectEmission, resource: TemplateResourceRuntimeAnalysisEmission,
   attribute: ProductHandle, target: SemanticRouterMigrationTarget,
-): SemanticRouterMigrationRow | null {
+) {
   const index = new MigrationContexts(store, app, target);
   const inputs = [...templateMigrationInputs(index, { resource, attribute })];
   if (inputs.length !== 1) return null;
   collectGuardNavigation(store, app, undefined, index.guardOwners);
-  return assess(new NavigationResolver(index), inputs[0]!).row;
+  const resolver = new NavigationResolver(index);
+  const review = assess(resolver, inputs[0]!);
+  const { before, after } = review;
+  const candidate = target === 'redesign-2595' ? proposal(review) : null;
+  const shadow = before?.attempt.kind === 'match' && before.enter?.(before.outcome.address)?.config !== before.attempt.config;
+  if (candidate && before && after && !shadow && !sameDestination(before, after)) {
+    const trial = tryProposal(resolver, review, candidate);
+    const href = trial?.replacement.outcome.href;
+    if (trial?.valid && href) {
+      const preserves = trial.changesHref
+        ? 'Preserve the planned destination on the proposal, not the original href.'
+        : 'Preserve the planned destination and rendered href on the proposal.';
+      return { review, shadow, alternative: { value: candidate.value, href, preserves } };
+    }
+  }
+  return { review, shadow, alternative: null };
 }
 
 /** Read-only, on one committed analysis. The target changes routing rules,

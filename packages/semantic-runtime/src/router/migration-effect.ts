@@ -7,7 +7,7 @@ import { type NavigationResolver, open, type Attempt, type Match } from './migra
 import { parseRouteExpression, RouteExpressionParseFailure } from './route-expression-parser.js';
 import { normalizeRouterStringNavigationInstructionPrefix, RouterStringNavigationInstructionPrefixKind } from './router-string-navigation-instruction.js';
 
-type Reading = 'active' | 'proposal' | 'legacy';
+export type Reading = 'active' | 'proposal' | 'legacy';
 
 export interface Effect {
   readonly outcome: Outcome;
@@ -400,27 +400,25 @@ function entries(resolver: NavigationResolver, scope: Placement, preview: boolea
 }
 
 export function previousEntries(effect: Effect, original: Outcome) {
-  return {
-    previousHref: effect.enter?.(original.href)?.destination ?? null,
-    previousAddress: effect.enter?.(original.address)?.destination ?? null,
-  };
-}
-
-export function withHistory(effect: Effect, original: Outcome): Outcome {
-  const { outcome } = effect;
-  const { previousHref, previousAddress } = previousEntries(effect, original);
+  const previousHref = effect.enter?.(original.href)?.destination ?? null;
+  const previousAddress = effect.enter?.(original.address)?.destination ?? null;
   const saved = original.href != null ? previousHref : previousAddress;
   const distinct = original.href != null && original.address != null && original.href !== original.address;
   const summary = [
-    outcome.summary,
+    effect.outcome.summary,
     distinct ? `Prior href ${original.href} → ${previousHref ? label(previousHref) : 'unresolved'}.` : '',
     distinct ? `Prior written URL ${original.address} → ${previousAddress ? label(previousAddress) : 'unresolved'}.`
       : saved ? `Prior address → ${label(saved)}.` : '',
   ].filter(Boolean).join(' ');
-  return { ...outcome, saved, summary, ...(distinct ? { previousHref, previousAddress } : {}) };
+  return { previousHref, previousAddress, summary, saved, distinct };
 }
 
-export function label(target: Destination): string {
+export function withHistory(effect: Effect, original: Outcome): Outcome {
+  const { previousHref, previousAddress, summary, saved, distinct } = previousEntries(effect, original);
+  return { ...effect.outcome, saved, summary, ...(distinct ? { previousHref, previousAddress } : {}) };
+}
+
+function label(target: Destination): string {
   const params = Object.entries(target.parameters).map(([name, value]) => ` ${name}=${value}`).join('');
   return target.component + params;
 }
@@ -430,6 +428,13 @@ function hasNamedAncestor(scope: Placement): boolean {
     if (parent.viewports.some(view => view.name !== 'default')) return true;
   }
   return false;
+}
+
+/** URL after successful activation, not necessarily what was clicked or read. */
+export function writtenAddress(pick: Match, reading: Reading, suffix = '') {
+  const viewport = pick.destination.viewport;
+  const qualifier = reading === 'active' && viewport != null && viewport !== 'default' ? '@' + viewport : '';
+  return address(pick.scope, (reading === 'legacy' ? pick.legacyPath : pick.path) + qualifier, suffix);
 }
 
 function navigation(
@@ -476,10 +481,7 @@ function navigation(
     return { ...effect(pick, 'conditional', `Planned target: ${label(pick.destination)}. ${limitation}`, { href: legacy && input.value.kind !== 'string' ? null : href }),
       uncertain: limitation };
   }
-  const qualifier = !preview && pick.destination.viewport !== 'default' && pick.destination.viewport != null
-    ? '@' + pick.destination.viewport : '';
-  const path = legacy ? pick.legacyPath : pick.path;
-  const written = address(pick.scope, path + qualifier, plan.suffix);
+  const written = writtenAddress(pick, reading, plan.suffix);
   const reload = enter(written)?.destination ?? null;
   const verb = input.kind === 'guard' ? 'Redirect' : input.kind === 'template' ? 'Click' : 'Load';
   const summary = [

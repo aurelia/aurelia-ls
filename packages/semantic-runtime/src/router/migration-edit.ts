@@ -11,7 +11,7 @@ import type { KernelStore } from '../kernel/store.js';
 import { readTypeSystemProjectDiagnostics } from '../type-system/diagnostics.js';
 import { collectMigrationGroups, type MigrationReview } from './migration.js';
 import type { Placement } from './migration-context.js';
-import { generator, label, previousEntries, type Effect } from './migration-effect.js';
+import { generator, previousEntries, type Effect } from './migration-effect.js';
 import type { Match, NavigationResolver } from './migration-resolution.js';
 
 /** Eligibility is qualified for a particular ruleset, never automatically
@@ -174,16 +174,11 @@ function effectProof(
   // declaration later in the same TS file must still point to current text.
   const atSource = (value: Outcome['destination'] | undefined) => value == null ? null
     : { ...value, declaration: original(value.declaration, edit) };
-  const { previousHref, previousAddress } = previousEntries(effect, old);
-  const describe = (value: Outcome['destination']) => value == null ? 'unresolved' : label(value);
-  const oldSummary = [
-    old.href == null ? '' : `Old link ${old.href} → ${describe(previousHref)}.`,
-    old.address === old.href ? '' : `Old address ${old.address ?? ''} → ${describe(previousAddress)}.`,
-  ].filter(Boolean).join(' ');
+  const { previousHref, previousAddress, summary } = previousEntries(effect, old);
   return {
     outcome: {
       ...outcome, destination: atSource(outcome.destination), copied: atSource(outcome.copied),
-      reload: atSource(outcome.reload), previousHref: atSource(previousHref), previousAddress: atSource(previousAddress), summary: outcome.summary + ' ' + oldSummary,
+      reload: atSource(outcome.reload), previousHref: atSource(previousHref), previousAddress: atSource(previousAddress), summary,
     },
     target: targetKey(resolver, attempt.kind === 'match' ? attempt : null, edit),
     copy: targetKey(resolver, enter?.(outcome.href) ?? null, edit),

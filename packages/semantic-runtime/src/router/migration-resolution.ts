@@ -1,10 +1,9 @@
 import type { SemanticRouterMigrationDestination as Destination } from '../api/router-migration.js';
-import type { IdentityHandle } from '../kernel/handles.js';
+import type { AddressHandle, IdentityHandle } from '../kernel/handles.js';
 import {
   RouteableComponentKind, RouteConfigKind, ViewportAgentCandidateResolutionKind, ViewportFieldStateKind,
   ViewportRequestModel, resolvedRouteableComponentName, type RouteConfigModel,
 } from './model.js';
-import { previewId } from './link-comparison.js';
 import { routerInterpretation } from './interpretation.js';
 import { EagerRouteComponentKind } from './route-eager-path-generation.js';
 import { joinRoutePath, type MigrationContexts, type Placement } from './migration-context.js';
@@ -14,6 +13,7 @@ export interface Match {
   readonly scope: Placement;
   readonly selected: Placement;
   readonly config: RouteConfigModel;
+  readonly declaration: AddressHandle | null;
   readonly destination: Destination;
   /** Generated or matched local path, not necessarily the rendered href. */
   readonly path: string;
@@ -40,21 +40,26 @@ function legacyPath(pattern: string, path: string): string {
   return path.replace(/[+()@!=,&'~;]/gu, char => '%' + char.charCodeAt(0).toString(16).toUpperCase());
 }
 
+function hasWrittenId(route: RouteConfigModel): boolean {
+  return route.idOrigin === 'mount-id' || route.idOrigin === 'component-id';
+}
+
+function previewId(config: RouteConfigModel): string | null {
+  return hasWrittenId(config) ? config.id : config.paths[0] ?? null;
+}
+
 function deferred(route: RouteConfigModel): boolean {
   return route.component?.componentKind === RouteableComponentKind.Factory
     || route.component?.componentKind === RouteableComponentKind.Promise;
 }
 
-function sourceForMatch(
-  index: MigrationContexts, route: RouteConfigModel, match: Destination['match'], pattern: string,
-  preview: boolean,
-) {
-  if (match === 'component') return index.source(route.component?.sourceAddressHandle);
+function sourceForMatch(route: RouteConfigModel, match: Destination['match'], pattern: string, preview: boolean) {
+  if (match === 'component') return route.component?.sourceAddressHandle ?? null;
   if (match === 'id') {
-    return index.source(preview && route.idOrigin === 'component-path'
-      ? route.pathSourceAddressHandles[0] : route.idSourceAddressHandle);
+    return preview && route.idOrigin === 'component-path'
+      ? route.pathSourceAddressHandles[0] ?? null : route.idSourceAddressHandle;
   }
-  return index.source(route.pathSourceAddressHandles[route.paths.indexOf(pattern)] ?? route.sourceAddressHandle);
+  return route.pathSourceAddressHandles[route.paths.indexOf(pattern)] ?? route.sourceAddressHandle;
 }
 
 /** Resolve in one placement, against the existing config, endpoint and viewport
@@ -89,11 +94,11 @@ export class NavigationResolver {
     }
     const actual = scope.viewports.find(row => row.identityHandle === selected.candidate?.viewport.identityHandle);
     if (actual?.name == null) return open('The receiving viewport name is dynamic.');
-    const declaration = sourceForMatch(this.index, config, match, pattern, preview);
+    const declaration = sourceForMatch(config, match, pattern, preview);
     return {
-      kind: 'match', scope, selected: scope, config, path, legacyPath: legacyPath(pattern, path), query,
+      kind: 'match', scope, selected: scope, config, declaration, path, legacyPath: legacyPath(pattern, path), query,
       destination: { component, id: preview ? previewId(config) : config.id, match, parameters,
-        viewport: actual.name, declaration },
+        viewport: actual.name, declaration: this.index.source(declaration) },
     };
   }
 
@@ -137,7 +142,7 @@ export class NavigationResolver {
         if (scope.children.some(deferred)) return open('A lazy component could supply a nearer id after discovery.');
         continue;
       }
-      const written = matches.filter(route => route.idOrigin === 'component-id' || route.idOrigin === 'mount-id');
+      const written = matches.filter(hasWrittenId);
       const candidates = preview && !component && written.length > 0 ? written : matches;
       if (preview && !component && written.length > 1 && !written.every(route =>
         route.idOrigin === 'component-id' && route.component?.resolvedIdentityHandle != null

@@ -48,7 +48,9 @@ The [read-only inventory](migration.ts) works over the committed application, no
 installation or a clone with edited sources. A request selects a **particular** #2595 pin; the
 later one additionally leaves disabled `href` values to the browser. Neither is master or a GA
 forecast. See the [migration guide](../../../../docs/router-migration.md) and
-[public result](../api/router-migration.ts). Keep the smaller cursor comparison separate.
+[public result](../api/router-migration.ts). The cursor remains a smaller projection: the
+historical DTO also requires a single closed root plan, representable declarations and
+a concrete saved-address reading. Neither pin runs a second cursor-specific resolver.
 
 - The [template walk](migration-templates.ts) starts with compiled attribute syntax (including
   negatives), selected built-in identity, and occurrence evidence captured before context traversal
@@ -62,6 +64,12 @@ forecast. See the [migration guide](../../../../docs/router-migration.md) and
   Reopening a generated URL is a **new lookup**, not a copy of the destination. Legacy URL
   interpretation applies on entry, not to the authored proposal click. Compare route mounts,
   not just the component name: the same class can serve different pages with different data.
+- When the active rendered href and written URL differ, `after` and `legacy` expose
+  `previousHref` and `previousAddress` for opening each one. Present null means no
+  destination was established; absent keys mean no distinct pair was reported. The
+  compatibility field `saved` follows the old href if present, otherwise the old
+  written URL. Do not treat a generator's return as a visited page. Capture examples
+  before changing files: a new analysis describes the current sources, not earlier saves.
 - A planned destination is conditional on successful activation. Guarded, open, composite or
   runtime-dependent cases keep a manual obligation rather than clearing the site. Never infer
   page-relative behavior from an unmerged successor. Review alternatives only after checking

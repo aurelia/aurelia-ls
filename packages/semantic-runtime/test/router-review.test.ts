@@ -273,3 +273,22 @@ test('fallback strings try the applied child table before element lookup; a clos
     expect(issues.map(issue => issue.frameworkErrorCode)).toEqual(name === 'not-registered' ? ['AUR3552'] : []);
   }
 }, 90_000);
+
+test('both cursor projections respect a guarded destination and competing address writers', async () => {
+  const { root, save } = project();
+  const competing = links.replace('load="reports"', `load="reports" href.bind="'archive'"`);
+  for (const [source, template, check] of [
+    [declarations.replace('class Archive {}', 'class Archive { canLoad() { return false; } }'), links, /guard/i],
+    [declarations, competing, /host|intercept|attribute/i],
+  ] as const) {
+    save('app.ts', source);
+    save('app.html', template);
+    const app = await open(root);
+    for (const routerComparison of ['redesign-2595', 'redesign-2595-a46dfd2565'] as const) {
+      const cursor = { filePath: 'app.html', line: 0, character: 10, offset: 10 };
+      const result = app.ask({ kind: Q.TemplateCursorInfo, cursor, routerComparison }).value as Contracts.SemanticTemplateCursorInfoResult;
+      expect(result.routerComparison).toMatchObject({ status: 'unknown', reason: expect.stringMatching(check),
+        installed: null, preview: null, withLegacyUrlSyntax: null, alternatives: [] });
+    }
+  }
+}, 90_000);

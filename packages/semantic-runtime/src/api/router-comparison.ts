@@ -7,7 +7,9 @@ import type { SemanticRouterMigrationOutcome, SemanticRouterMigrationRow } from 
 import type { AddressHandle } from '../kernel/handles.js';
 import { RouteableComponentKind, type RouterOptionsModel } from '../router/model.js';
 import { routerInterpretation } from '../router/interpretation.js';
-import { activeRootLink, previewId, reviewRootLink, type LinkMatch, type LinkReview } from '../router/link-comparison.js';
+import { activeRootLink, historicalRootTarget } from '../router/link-comparison.js';
+import { writtenAddress, type Effect, type Reading } from '../router/migration-effect.js';
+import type { Match } from '../router/migration-resolution.js';
 import { RouterResourceInstructionKind, selectedRouterAttribute } from '../router/resource-selection.js';
 import { HtmlElement } from '../template/html-ir.js';
 import { HydrateAttributeInstruction, MultiAttrInstruction, SetPropertyInstruction } from '../template/instruction-ir.js';
@@ -63,12 +65,11 @@ export function compareRouterLink(
   };
   if (shared || treeOwners.length > 1) return unknown(basis, 'Multiple template owners or placements. Select one app and check each placement.');
   if (options?.registrationProblem != null) return unknown(basis, options.registrationProblem);
-  if (target !== 'redesign-2595') {
-    const row = assessRouterAttribute(store, app, resource, handle, target);
-    if (row == null) return unknown(basis, 'No single authored routing placement. Review all placements in the project.');
-    if (row.status === 'not-ours') return null;
-    return projectMigrationLink(basis, row);
-  }
+  const assessment = assessRouterAttribute(store, app, resource, handle, target);
+  if (!assessment) return unknown(basis, 'No single authored routing placement. Review all placements in the project.');
+  const { row, before } = assessment.review;
+  if (row.status === 'not-ours') return null;
+  if (target !== 'redesign-2595') return projectMigrationLink(basis, row);
   if (host.tagName !== 'a' || host.attributes.some(other => other.productHandle !== handle
     && /^(?:href|load|external|data-external|target|download)(?:\.|$)/iu.test(other.rawName ?? ''))) {
     return unknown(basis, 'Click handling depends on the host, competing attributes or browser behavior.');
@@ -83,8 +84,13 @@ export function compareRouterLink(
   }
   if (slot === 'href' && options?.useHref !== true) return unknown(basis, 'Router interception is disabled or open for this href.');
   if (slot !== 'route' && binding.value !== attribute.value) return unknown(basis, 'The authored slot cannot be established.');
-  const result = reviewRootLink(app, tree, binding.value);
-  return typeof result === 'string' ? unknown(basis, result) : projectReview(store, basis, binding.value, result);
+  const active = historicalRootTarget(app, tree, binding.value);
+  if (typeof active === 'string') return unknown(basis, active);
+  if (row.status === 'unknown') return unknown(basis, row.reason);
+  if (before?.attempt.kind !== 'match' || active.identityHandle !== before.attempt.config.identityHandle) {
+    return unknown(basis, 'The active plan is not confirmed by the placement assessment.');
+  }
+  return projectReview(store, basis, assessment);
 }
 
 function unknown(basis: Basis, reason: string): SemanticRouterComparison {
@@ -126,103 +132,64 @@ function projectMigrationLink(basis: Basis, row: SemanticRouterMigrationRow): Se
   };
 }
 
+/** The first pin's cursor contract requires an address and declaration on
+ * each known destination. This is a projection of the assessment, not a
+ * second route resolver. In particular a saved URL is never the new click. */
 function projectReview(
-  store: KernelStore, basis: Basis, text: string, review: LinkReview,
+  store: KernelStore, basis: Basis, assessment: NonNullable<ReturnType<typeof assessRouterAttribute>>,
 ): SemanticRouterComparison {
+  const { review: { before, after, legacy, row }, alternative, shadow } = assessment;
+  const { reason, status } = row;
+  if (!before || !after || !legacy || !before.outcome.href || (status !== 'changed' && status !== 'unchanged')) {
+    return unknown(basis, reason);
+  }
+  const authored = before.outcome.href;
+  function project(effect: Effect, reading: Reading): SemanticRouterLinkOutcome | null {
+    const destination = (match: Match | null | undefined): SemanticRouterDestination | null => {
+      if (!match || match.selected.parent || match.config.openFields.length || match.config.childRoutes.length
+        || match.config.paths.length !== 1) return null;
+      const { viewport, parameters, match: kind, component, id } = match.destination;
+      const declaration = describeAddress(store, match.declaration);
+      const address = writtenAddress(match, reading);
+      if (!declaration || !address || !viewport || (kind !== 'id' && kind !== 'path')) return null;
+      return { component, id, match: kind, parameters, viewport, declaration, address };
+    };
+    const savedAddress = destination(effect.enter?.(authored));
+    if (!savedAddress) return null;
+    const { href, address } = effect.outcome;
+    if (href == null && effect.attempt.kind === 'no-id') {
+      return { href, savedAddress, click: null, copiedHref: null, reloadAfterClick: null };
+    }
+    const click = effect.attempt.kind === 'match' ? destination(effect.attempt) : null;
+    const copiedHref = destination(effect.enter?.(href));
+    const reloadAfterClick = destination(effect.enter?.(address));
+    if (!click || click.address !== address || !copiedHref || !reloadAfterClick) return null;
+    return { href, savedAddress, click, copiedHref, reloadAfterClick };
+  }
+  const installed = project(before, 'active');
+  const preview = project(after, 'proposal');
+  const withLegacyUrlSyntax = project(legacy, 'legacy');
+  if (!installed?.click || !preview || !withLegacyUrlSyntax) {
+    return unknown(basis, 'No single root plan and address reading with exact declarations. Check every placement in the project review.');
+  }
   const sourceLabel = routerInterpretation(basis.activeProfile)!.label;
-  const { installed: rc, path, identity, viewport, suffix, prefix } = review;
-  const explicit = basis.slot === 'route';
-  const choice = explicit ? identity : path;
-  const authored = prefix + text;
-  const rendered = choice == null ? null : prefix + choice.path;
-  const destination = (match: LinkMatch, address: string, installed = false): SemanticRouterDestination => ({
-    component: match.config.component!.localName!,
-    id: installed ? match.config.id : previewId(match.config),
-    match: match.match, parameters: match.parameters, viewport, address,
-    declaration: describeAddress(store, match.declaration)!,
-  });
-  const original = destination(rc, prefix + rc.path + suffix, true);
-  const literal = destination(path, authored);
-  const click = choice == null ? null : destination(choice, prefix + choice.path);
-  const reload = destination(review.installedReload, prefix + review.installedReload.path + suffix, true);
-  const installed: SemanticRouterLinkOutcome = {
-    href: authored, click: original, copiedHref: original, savedAddress: original, reloadAfterClick: reload,
-  };
-  // An explicit identity generates its path. Subsequent URL reads do not see the original slot.
-  const generated = !explicit ? literal : review.generatedRead == null ? null
-    : destination(review.generatedRead, prefix + review.generatedRead.path);
-  const preview: SemanticRouterLinkOutcome = {
-    href: rendered, click, savedAddress: literal, copiedHref: generated, reloadAfterClick: generated,
-  };
-  // LegacyUrlSyntax reads *addresses* with RC syntax. New authored strings still use path
-  // grammar. A literal @ in a parameter must be escaped on write so that a reload preserves it.
-  const legacyRead = destination(rc, prefix + rc.path);
-  const absorbedViewport = text.includes('@');
-  const escaped = click == null || explicit ? click : { ...click, address: click.address.replace('@', '%40') };
-  const legacyCopy = !explicit ? legacyRead : review.legacyGeneratedRead == null ? null
-    : destination(review.legacyGeneratedRead, prefix + review.legacyGeneratedRead.path);
-  const legacy: SemanticRouterLinkOutcome = {
-    href: rendered, click: escaped, savedAddress: legacyRead, copiedHref: legacyCopy,
-    reloadAfterClick: !explicit && absorbedViewport ? escaped : legacyCopy,
-  };
-
-  const shadow = review.installedReload.config !== rc.config;
-  const changed = choice?.config !== rc.config || absorbedViewport || rendered !== authored
-    || original.address !== click?.address || original.component !== literal.component;
-  const alternatives: SemanticRouterComparison['alternatives'][number][] = [];
-  let reason: string;
-  if (choice == null) {
-    reason = `No id "${text}". ${sourceLabel} falls back to the path; explicit route: in the preview requires an id. No click inferred.`;
-    if (!absorbedViewport && path.config === rc.config) {
-      alternatives.push({ value: text, href: authored, preserves: 'Use the bare path to keep the RC click and href.' });
-    }
-  } else if (absorbedViewport && !explicit) {
-    reason = `${sourceLabel} targets viewport ${viewport}; the preview consumes ${suffix} as parameter text. LegacyUrlSyntax affects URLs, not clicks.`;
-  } else if (explicit && choice.config !== rc.config) {
-    reason = `${sourceLabel} matches the slash-separated path; explicit route: in the preview selects the entire id and generates a different href.`;
-    if (!absorbedViewport && path.config === rc.config) {
-      alternatives.push({ value: text, href: authored, preserves: 'Keep the RC path, parameters and href by using a bare path.' });
-    }
-  } else if (choice.config !== rc.config) {
-    reason = `${sourceLabel} tries the local id before the competing path; the preview uses the path. Same href, different click.`;
-    if (!shadow && identity?.config === rc.config && basis.slot === 'primary') {
-      alternatives.push({ value: 'route: ' + text, href: prefix + identity.path, preserves: 'Keep the RC click, not the original href.' });
-    }
-  } else if (rendered !== authored) {
-    reason = `Explicit route: generates the id's path. The old address ${authored} now selects ${literal.component} without LegacyUrlSyntax.`;
-  } else if (original.address !== click?.address) {
-    reason = 'The clicked route is unchanged but the preview omits the sole viewport name from the written address.';
-  } else {
-    reason = 'The same path selects the same route, parameters and href on this placement.';
-  }
-  if (absorbedViewport && review.installedReload.config === rc.config) {
-    // The suffix-free path was independently recognized when checking RC address re-entry.
-    alternatives.push({ value: rc.path, href: prefix + rc.path, preserves: 'Keep the parameter on the sole viewport; the copied href changes.' });
-  }
-  const summary = `${sourceLabel}: ${describe(original)} (href ${authored}) → #2595 preview ${frameworkRevision(basis.target)?.slice(0, 10) ?? basis.target}: ${click == null ? 'no href; click unknown' : describe(click) + ' (href ' + rendered + ')'}.`;
-  const alternative = alternatives[0];
-  let detail = reason;
-  if (shadow && legacyCopy != null && rendered != null) {
-    detail = `${sourceLabel} reload: ${reload.component}. LegacyUrlSyntax: opening ${rendered} selects ${legacyCopy.component}. Review competing ids.`;
-  } else if (alternative != null && absorbedViewport && explicit && choice != null) {
-    detail = `The preview uses the entire id, not a parameter. Use ${alternative.value} to keep RC params; href changes.`;
-  } else if (alternative != null && absorbedViewport) {
-    const effect = escaped == null ? 'no id, no generated href' : `click writes ${escaped.address}`;
-    detail = `LegacyUrlSyntax: saved ${describe(legacyRead)}, ${effect}. Use ${alternative.value} to keep RC params; href changes.`;
-  } else if (alternative != null) {
-    const cause = choice == null ? 'Missing id' : explicit ? 'Preview uses the whole id, not the RC path' : `Id wins before path on ${sourceLabel}`;
-    detail = `${cause}; use "${alternative.value}" to keep the RC click (href ${alternative.href}).`;
-  }
+  const summary = `${sourceLabel}: ${describe(installed.click)} (href ${authored}) → #2595 preview ${frameworkRevision(basis.target)?.slice(0, 10) ?? basis.target}: `
+    + (preview.click ? `${describe(preview.click)} (href ${preview.href ?? 'none'}).` : 'no href; click unknown.');
+  const detail = shadow
+    ? `${sourceLabel} reload: ${describe(installed.reloadAfterClick)}. LegacyUrlSyntax: opening ${preview.href ?? authored} selects ${describe(withLegacyUrlSyntax.copiedHref ?? withLegacyUrlSyntax.savedAddress)}.`
+    : alternative
+      ? `LegacyUrlSyntax: saved ${describe(withLegacyUrlSyntax.savedAddress)}. To keep the RC click: "${alternative.value}" (href ${alternative.href}).`
+      : reason;
   const displayText = [
-    summary, reason, `${sourceLabel} reload: ${describe(reload)}. Preview copied href: ${describe(generated)}. With LegacyUrlSyntax: ${describe(legacyCopy)}.`,
-    `Preview saved ${authored}: ${describe(literal)}. With LegacyUrlSyntax: ${describe(legacyRead)}; click ${describe(escaped)}; reload ${describe(legacy.reloadAfterClick)}.`,
-    ...alternatives.map(item => `Alternative: "${item.value}" → ${item.href}. ${item.preserves}`),
-    `RC declaration: ${original.declaration.label}. Path: ${literal.declaration.label}. Check existing bookmarks separately.`,
+    summary, reason, `${sourceLabel} reload: ${describe(installed.reloadAfterClick)}. Preview copied href: ${describe(preview.copiedHref)}. With LegacyUrlSyntax: ${describe(withLegacyUrlSyntax.copiedHref)}.`,
+    `Preview saved ${authored}: ${describe(preview.savedAddress)}. With LegacyUrlSyntax: ${describe(withLegacyUrlSyntax.savedAddress)}; click ${describe(withLegacyUrlSyntax.click)}; reload ${describe(withLegacyUrlSyntax.reloadAfterClick)}.`,
+    ...(alternative ? [`Alternative: "${alternative.value}" → ${alternative.href}. ${alternative.preserves}`] : []),
+    `RC declaration: ${installed.click.declaration.label}. Path: ${preview.savedAddress.declaration.label}. Check existing bookmarks separately.`,
     'Unpublished rule comparison, root base /, ordinary click before guards. Not a target typecheck or proof of activation.',
   ].join('\n');
   return {
-    ...basis, status: changed ? 'changed' : 'unchanged', reason, installed, preview, withLegacyUrlSyntax: legacy,
-    alternatives, hoverLines: [hoverLine(summary), hoverLine(detail)], displayText,
+    ...basis, status, reason, installed, preview, withLegacyUrlSyntax,
+    alternatives: alternative ? [alternative] : [], hoverLines: [hoverLine(summary), hoverLine(detail)], displayText,
   };
 }
 
