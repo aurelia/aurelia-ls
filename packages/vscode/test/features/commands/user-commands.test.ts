@@ -1846,7 +1846,32 @@ describe("UserCommandsFeature", () => {
     expect(recorded.shownDocuments.map(d => d.doc.uri.toString())).toEqual(["file:///repo/src/display-hint.ts"]);
   });
 
-  test.each(["scope", "cursor", "editor", "superseded"] as const)(
+  test("re-proves the new scope when an origin edit changes the inventory snapshot", async () => {
+    const changed = exactAvailability();
+    changed.fingerprint = "semantic-runtime:two";
+    changed.projectSelection.selectedTemplate.scopeIdentityKey = "scope:my-app:v2";
+    changed.projectSelection.resources[0]!.resource = resource("display-hint", "file:///repo/src/display-hint.ts");
+    const availability = vi.fn()
+      .mockReturnValueOnce(exactAvailability())
+      .mockReturnValueOnce(exactAvailability())
+      .mockReturnValue(changed);
+    const { recorded, getResourceInventory, vscode } = createHarness({ availability });
+    getResourceInventory.mockImplementationOnce(async () => {
+      (vscode.window.activeTextEditor as { document: { version: number } }).document.version++;
+      return inventory([changed.projectSelection.resources[0]!.resource], "complete", changed.fingerprint);
+    });
+    const command = recorded.commandHandlers.get(AureliaCommand.GoToAvailableResource)!();
+    await vi.waitFor(() => expect(recorded.quickPicks[0]?.items).toHaveLength(1));
+    recorded.quickPicks[0]!.accept(0);
+    await vi.waitFor(() => expect(recorded.quickPicks[1]?.items).toHaveLength(1));
+    expect(availability.mock.calls[2]?.slice(2, 4)).toEqual(["shop-app", "scope:my-app:v1"]);
+    expect(visibleQuickPickItems(recorded.quickPicks[1]!).map(item => item.label)).toEqual(["display-hint"]);
+    recorded.quickPicks[1]!.hide();
+    await command;
+    expect(recorded.openedDocuments).toEqual([]);
+  });
+
+  test.each(["scope", "cursor", "editor", "superseded", "origin edit"] as const)(
     "drops the accepted resource while availability is pending after moving on: %s", async change => {
       const fresh = deferred<ReturnType<typeof exactAvailability>>();
       const availability = vi.fn().mockReturnValueOnce(exactAvailability())
@@ -1862,6 +1887,8 @@ describe("UserCommandsFeature", () => {
       const response = exactAvailability();
       if (change === "cursor") {
         (origin as { selection: { active: { character: number } } }).selection.active.character++;
+      } else if (change === "origin edit") {
+        (origin as { document: { version: number } }).document.version++;
       } else if (change === "superseded") {
         const later = run();
         await vi.waitFor(() => expect(recorded.quickPicks[1]?.items).toHaveLength(1));
@@ -1882,8 +1909,11 @@ describe("UserCommandsFeature", () => {
     },
   );
 
-  test.each(["inventory", "open"] as const)(
-    "does not focus the resource if attention leaves during %s", async stage => {
+  test.each([
+    ["attention leaves", "inventory"], ["attention leaves", "open"],
+    ["origin changes", "inventory"], ["origin changes", "open"],
+  ] as const)(
+    "does not focus the resource if %s during %s", async (change, stage) => {
       const { recorded, getResourceInventory, vscode } = createHarness();
       const started = deferred<void>();
       const release = deferred<void>();
@@ -1906,7 +1936,8 @@ describe("UserCommandsFeature", () => {
       await vi.waitFor(() => expect(recorded.quickPicks[0]?.items).toHaveLength(1));
       recorded.quickPicks[0]!.accept(0);
       await started.promise;
-      vscode.window.activeTextEditor = undefined;
+      if (change === "attention leaves") vscode.window.activeTextEditor = undefined;
+      else (vscode.window.activeTextEditor as { document: { version: number } }).document.version++;
       release.resolve(undefined);
       await command;
       expect(recorded.shownDocuments).toEqual([]);

@@ -118,7 +118,7 @@ async function openCurrentResourceNavigation(
     refuse("inventory-request-failed", () => null);
     throw error;
   }
-  if (token.isCancellationRequested || !intentCurrent()) {
+  if (token.isCancellationRequested) {
     refuse("cancelled", () => null);
     return false;
   }
@@ -160,6 +160,12 @@ async function openCurrentResourceNavigation(
       currentFingerprint: workspace.response.fingerprint,
       resourcePresence,
     });
+  }
+  // A changed strict snapshot goes back to the caller for a fresh scope
+  // check. Even a matching inventory cannot authorize a now-stale choice.
+  if (!intentCurrent()) {
+    refuse("cancelled", () => workspace.response.fingerprint);
+    return false;
   }
   const project = workspace.response.projects.find((candidate) =>
     candidate.project.projectKey === request.projectKey

@@ -405,6 +405,10 @@ export const UserCommandsFeature: ClientFeature = {
           } | null = null;
           while (stillPending()) {
             observeGoToAvailableResource(observationId, "fresh-request-start");
+            // Pin the origin at reproof, not when the picker was first shown.
+            // A later same-caret edit can invalidate a previously proved target.
+            const proofVersion = editor.document.version;
+            const canUseProof = () => canOpen() && editor.document.version === proofVersion;
             let current: CurrentAvailabilityResolution;
             let freshResponse: TemplateResourceAvailabilitySnapshot | null = null;
             try {
@@ -414,10 +418,10 @@ export const UserCommandsFeature: ClientFeature = {
                 selectedResource.availabilitySelection.projectKey,
                 selectedResource.availabilitySelection.templateResourceScopeIdentityKey,
               );
-              if (!stillPending()) return;
+              if (!stillPending() || editor.document.version !== proofVersion) return;
               current = currentAvailabilityResolution(freshResponse, selectedResource);
             } catch (error) {
-              if (!canOpen()) return;
+              if (!canUseProof()) return;
               observeGoToAvailableResource(observationId, "fresh-request-failed", { status: "failed" });
               const recovery = await recoverResourceDiscoveryFailure(
                 vscode,
@@ -511,10 +515,10 @@ export const UserCommandsFeature: ClientFeature = {
               case "available":
                 break;
             }
-            if (!canOpen()) return;
+            if (!canUseProof()) return;
             observeGoToAvailableResource(observationId, "navigation-start");
             try {
-              const opened = await openResourceNavigation(vscode, lsp, ctx.logger, current.navigation, canOpen);
+              const opened = await openResourceNavigation(vscode, lsp, ctx.logger, current.navigation, canUseProof);
               observeGoToAvailableResource(observationId, "navigation-complete", {
                 status: opened ? "opened" : "not-opened",
               });
@@ -540,6 +544,7 @@ export const UserCommandsFeature: ClientFeature = {
                 );
                 continue;
               }
+              if (editor.document.version !== proofVersion) return;
               observeGoToAvailableResource(observationId, "navigation-failed", { status: "failed" });
               const recovery = await recoverResourceDiscoveryFailure(
                 vscode,
