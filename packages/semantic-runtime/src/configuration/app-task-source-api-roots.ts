@@ -1,3 +1,4 @@
+import path from 'node:path';
 import ts from 'typescript';
 
 import { AppTaskCallbackKind } from './app-task.js';
@@ -15,7 +16,11 @@ export function readAppTaskCallbackRoots(
   typeSystem: TypeSystemProject,
 ): readonly AureliaSourceAppTaskCallbackRoot[] {
   return configuration.sources.flatMap((source) => {
-    const sourceFile = typeSystem.readProgramSourceFileByProjectPath(source.admission.path);
+    // A linked package can live on another Windows volume. Its admission
+    // then carries an absolute host path, even for an unrelated registry.
+    const sourceFile = typeSystem.readProgramSourceFileByHostPath(
+      path.resolve(configuration.project.rootDir, source.admission.path),
+    );
     if (sourceFile == null) {
       return [];
     }
