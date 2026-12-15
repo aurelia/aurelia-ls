@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import { TextDocument } from "vscode-languageserver-textdocument";
 import { handleFrameworkCapabilityExplanation } from "../../src/handlers/custom.js";
-import { mapFrameworkCapabilityExplanationSourceTarget } from "../../src/mapping/framework-capability-explanation.js";
+import { mapExplanationSourceTarget } from "../../src/mapping/explanation.js";
 import type { FrameworkCapabilityExplanationParams } from "../../src/protocol.js";
 import { createTestOperation, testAnalysisGeneration } from "./test-request-guard.js";
 import { testWorkspaceDocumentUris } from "./test-document-uris.js";
@@ -22,7 +22,7 @@ const demandRange = {
 
 describe("framework capability explanation protocol boundary", () => {
   test("isolates a source URI projection failure instead of crashing the explanation", () => {
-    const mapped = mapFrameworkCapabilityExplanationSourceTarget(
+    const mapped = mapExplanationSourceTarget(
       source("src/broken.ts", 0, 1),
       {
         documentUris: {

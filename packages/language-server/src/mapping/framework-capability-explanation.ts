@@ -1,38 +1,17 @@
-import {
-  semanticExactSourceReference,
-  SemanticObservedDependencyLocusKind,
-  type SemanticAppQuery,
-  type SemanticFrameworkCapabilityExplanation,
-  type SemanticFrameworkCapabilityExplanationContender,
-  type SemanticRuntimeAnswer,
-  type SemanticRuntimeContinuationRow,
-  type SemanticSourceReference,
+import type {
+  SemanticFrameworkCapabilityExplanation,
+  SemanticFrameworkCapabilityExplanationContender,
 } from "@aurelia-ls/semantic-runtime";
-import type { SourceDocument } from "../runtime/source-document.js";
 import type {
   FrameworkCapabilityExplanation,
-  FrameworkCapabilityExplanationAnswerTransport,
-  FrameworkCapabilityExplanationAppQuery,
   FrameworkCapabilityExplanationContender,
-  FrameworkCapabilityExplanationFileTarget,
-  FrameworkCapabilityExplanationSourceTarget,
   FrameworkCapabilityExplanationSubject,
 } from "../protocol.js";
-import type { WorkspaceDocumentUris } from "../utils/document-uri.js";
-import {
-  semanticSourceRangeForDocument,
-  semanticSourceReferenceUri,
-} from "./source-locations.js";
-import { mapRuntimeAnswer } from "./resource-discovery.js";
-
-export interface FrameworkCapabilityExplanationMappingContext {
-  readonly documentUris: WorkspaceDocumentUris;
-  readonly lookupDocument: (uri: string) => SourceDocument | null;
-}
+import { mapExplanationAppQuery, mapExplanationSourceTarget, type ExplanationMappingContext } from "./explanation.js";
 
 export function mapFrameworkCapabilityExplanation(
   explanation: SemanticFrameworkCapabilityExplanation,
-  context: FrameworkCapabilityExplanationMappingContext,
+  context: ExplanationMappingContext,
 ): FrameworkCapabilityExplanation {
   return {
     ...explanation,
@@ -41,13 +20,13 @@ export function mapFrameworkCapabilityExplanation(
       admission: {
         ...explanation.evidence.admission,
         sources: explanation.evidence.admission.sources.map((source) =>
-          mapFrameworkCapabilityExplanationSourceTarget(source, context)
+          mapExplanationSourceTarget(source, context)
         ),
       },
       configuration: {
         ...explanation.evidence.configuration,
         sources: explanation.evidence.configuration.sources.map((source) =>
-          mapFrameworkCapabilityExplanationSourceTarget(source, context)
+          mapExplanationSourceTarget(source, context)
         ),
       },
       package: {
@@ -57,125 +36,29 @@ export function mapFrameworkCapabilityExplanation(
           packageName: row.packageName,
           moduleName: row.moduleName,
           scope: row.scope,
-          source: mapFrameworkCapabilityExplanationSourceTarget(row.source, context),
+          source: mapExplanationSourceTarget(row.source, context),
         })),
       },
       blockers: explanation.evidence.blockers.map((blocker) => ({
         ...blocker,
         sources: blocker.sources.map((source) =>
-          mapFrameworkCapabilityExplanationSourceTarget(source, context)
+          mapExplanationSourceTarget(source, context)
         ),
       })),
     },
     nextSteps: explanation.nextSteps.map((step) => ({
       ...step,
-      source: mapFrameworkCapabilityExplanationSourceTarget(step.source, context),
+      source: mapExplanationSourceTarget(step.source, context),
       targetQuery: step.targetQuery == null
         ? null
-        : mapFrameworkCapabilityExplanationAppQuery(step.targetQuery, context),
+        : mapExplanationAppQuery(step.targetQuery, context),
     })),
   };
 }
 
-export function mapFrameworkCapabilityExplanationAnswer(
-  answer: SemanticRuntimeAnswer<unknown>,
-  context: FrameworkCapabilityExplanationMappingContext,
-): FrameworkCapabilityExplanationAnswerTransport {
-  const transport = mapRuntimeAnswer(answer);
-  return {
-    ...transport,
-    continuations: answer.continuations?.map((continuation) =>
-      mapFrameworkCapabilityExplanationContinuation(continuation, context)
-    ),
-  };
-}
-
-function mapFrameworkCapabilityExplanationContinuation(
-  continuation: SemanticRuntimeContinuationRow,
-  context: FrameworkCapabilityExplanationMappingContext,
-) {
-  return {
-    ...continuation,
-    targetQuery: continuation.targetQuery == null
-      ? continuation.targetQuery
-      : mapFrameworkCapabilityExplanationAppQuery(continuation.targetQuery, context),
-    evidence: continuation.evidence == null
-      ? null
-      : {
-          ...continuation.evidence,
-          sourceFacts: continuation.evidence.sourceFacts.map((fact) => ({
-            ...fact,
-            source: mapFrameworkCapabilityExplanationSourceTarget(fact.source, context),
-          })),
-        },
-  };
-}
-
-export function mapFrameworkCapabilityExplanationAppQuery(
-  query: SemanticAppQuery,
-  context: FrameworkCapabilityExplanationMappingContext,
-): FrameworkCapabilityExplanationAppQuery {
-  const { sourceFile, cursor, observedDependencyLocus, ...transport } = query;
-  return {
-    ...transport,
-    ...(sourceFile === undefined
-      ? {}
-      : {
-          sourceFile: sourceFile == null
-            ? null
-            : mapFrameworkCapabilityExplanationFileTarget(sourceFile.filePath, context),
-        }),
-    ...(cursor === undefined
-      ? {}
-      : {
-          cursor: cursor == null
-            ? null
-            : {
-                sourceFile: mapFrameworkCapabilityExplanationFileTarget(cursor.filePath, context),
-                line: cursor.line,
-                character: cursor.character,
-                ...(cursor.offset === undefined ? {} : { offset: cursor.offset }),
-              },
-        }),
-    ...(observedDependencyLocus === undefined
-      ? {}
-      : {
-          observedDependencyLocus: observedDependencyLocus == null
-            ? null
-            : observedDependencyLocus.kind !== SemanticObservedDependencyLocusKind.SourceFile
-              ? observedDependencyLocus
-              : {
-                  kind: observedDependencyLocus.kind,
-                  sourceFile: mapFrameworkCapabilityExplanationFileTarget(
-                    observedDependencyLocus.sourceFile.filePath,
-                    context,
-                  ),
-                },
-        }),
-  };
-}
-
-function mapFrameworkCapabilityExplanationFileTarget(
-  filePath: string,
-  context: FrameworkCapabilityExplanationMappingContext,
-): FrameworkCapabilityExplanationFileTarget {
-  try {
-    const uri = semanticSourceReferenceUri({
-      kind: "source-file",
-      label: filePath,
-      path: filePath,
-    }, context.documentUris);
-    return uri == null
-      ? { state: "unavailable", reason: "source-uri-unavailable" }
-      : { state: "available", uri };
-  } catch {
-    return { state: "unavailable", reason: "source-uri-unavailable" };
-  }
-}
-
 export function mapFrameworkCapabilityExplanationContender(
   contender: SemanticFrameworkCapabilityExplanationContender,
-  context: FrameworkCapabilityExplanationMappingContext,
+  context: ExplanationMappingContext,
 ): FrameworkCapabilityExplanationContender {
   return {
     ...contender,
@@ -185,46 +68,11 @@ export function mapFrameworkCapabilityExplanationContender(
 
 function mapFrameworkCapabilityExplanationSubject(
   subject: SemanticFrameworkCapabilityExplanation["subject"],
-  context: FrameworkCapabilityExplanationMappingContext,
+  context: ExplanationMappingContext,
 ): FrameworkCapabilityExplanationSubject {
   return {
     ...subject,
-    source: mapFrameworkCapabilityExplanationSourceTarget(subject.source, context),
-    templateSource: mapFrameworkCapabilityExplanationSourceTarget(subject.templateSource, context),
-  };
-}
-
-/** Preserve semantic absence separately from URI, text, and range projection failure. */
-export function mapFrameworkCapabilityExplanationSourceTarget(
-  source: SemanticSourceReference | null,
-  context: FrameworkCapabilityExplanationMappingContext,
-): FrameworkCapabilityExplanationSourceTarget {
-  if (source == null) return { state: "absent" };
-  const exact = semanticExactSourceReference(source);
-  if (exact == null) return { state: "unavailable", reason: "source-range-unavailable" };
-  let uri: string | null;
-  try {
-    uri = semanticSourceReferenceUri(exact, context.documentUris);
-  } catch {
-    return { state: "unavailable", reason: "source-uri-unavailable" };
-  }
-  if (uri == null) return { state: "unavailable", reason: "source-uri-unavailable" };
-  let document: SourceDocument | null;
-  try {
-    document = context.lookupDocument(uri);
-  } catch {
-    return { state: "unavailable", reason: "source-text-unavailable" };
-  }
-  if (document == null) return { state: "unavailable", reason: "source-text-unavailable" };
-  let range: ReturnType<typeof semanticSourceRangeForDocument>;
-  try {
-    range = semanticSourceRangeForDocument(exact, document);
-  } catch {
-    return { state: "unavailable", reason: "source-range-unavailable" };
-  }
-  if (range == null) return { state: "unavailable", reason: "source-range-unavailable" };
-  return {
-    state: "available",
-    location: { uri, range, label: exact.label },
+    source: mapExplanationSourceTarget(subject.source, context),
+    templateSource: mapExplanationSourceTarget(subject.templateSource, context),
   };
 }

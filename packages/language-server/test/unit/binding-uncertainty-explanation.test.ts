@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import { TextDocument } from "vscode-languageserver-textdocument";
 import { handleBindingUncertaintyExplanation } from "../../src/handlers/custom.js";
-import { mapBindingUncertaintyExplanationSourceTarget } from "../../src/mapping/binding-uncertainty-explanation.js";
+import { mapBindingUncertaintyExplanation } from "../../src/mapping/binding-uncertainty-explanation.js";
 import type { BindingUncertaintyExplanationParams } from "../../src/protocol.js";
 import { createTestOperation, testAnalysisGeneration } from "./test-request-guard.js";
 import { testWorkspaceDocumentUris } from "./test-document-uris.js";
@@ -25,8 +25,8 @@ const invokedPosition = document.positionAt(expressionStart + 2);
 
 describe("binding uncertainty explanation protocol boundary", () => {
   test("isolates a source URI projection failure", () => {
-    const mapped = mapBindingUncertaintyExplanationSourceTarget(
-      source("src/broken.ts", 0, 1),
+    const mapped = mapBindingUncertaintyExplanation(
+      explanation() as never,
       {
         documentUris: {
           uriForWorkspaceRelativePath: () => {
@@ -37,7 +37,7 @@ describe("binding uncertainty explanation protocol boundary", () => {
       },
     );
 
-    expect(mapped).toEqual({ state: "unavailable", reason: "source-uri-unavailable" });
+    expect(mapped.subject.source).toEqual({ state: "unavailable", reason: "source-uri-unavailable" });
   });
 
   test("re-proves a contained cursor and maps exact engine evidence without leaking handles", async () => {

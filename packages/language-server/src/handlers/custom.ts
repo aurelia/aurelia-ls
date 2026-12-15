@@ -84,24 +84,21 @@ import {
   frameworkCapabilityExplanationRefusal,
   resourceAvailabilityExplanationRefusal,
 } from "../protocol.js";
+import { explanationContainsPosition, mapExplanationAnswer } from "../mapping/explanation.js";
 import {
   mapAttributeInterpretationExplanation,
-  mapAttributeInterpretationExplanationAnswer,
   mapAttributeInterpretationExplanationContender,
 } from "../mapping/attribute-interpretation-explanation.js";
 import {
   mapBindingUncertaintyExplanation,
-  mapBindingUncertaintyExplanationAnswer,
   mapBindingUncertaintyExplanationContender,
 } from "../mapping/binding-uncertainty-explanation.js";
 import {
   mapFrameworkCapabilityExplanation,
-  mapFrameworkCapabilityExplanationAnswer,
   mapFrameworkCapabilityExplanationContender,
 } from "../mapping/framework-capability-explanation.js";
 import {
   mapResourceAvailabilityExplanation,
-  mapResourceAvailabilityExplanationAnswer,
   mapResourceAvailabilityExplanationContender,
 } from "../mapping/resource-availability-explanation.js";
 import {
@@ -220,7 +217,7 @@ export async function handleAttributeInterpretationExplanation(
     documentUris: ctx.documentUris,
     lookupDocument: (uri: string) => operation.documents.lookupReadableDocument(uri),
   };
-  const answerTransport = mapAttributeInterpretationExplanationAnswer(answer, mappingContext);
+  const answerTransport = mapExplanationAnswer(answer, mappingContext);
   if (`${answer.result}` !== "answered") {
     return refusedAttributeInterpretationExplanation(
       fingerprint,
@@ -340,7 +337,7 @@ export async function handleResourceAvailabilityExplanation(
     documentUris: ctx.documentUris,
     lookupDocument: (uri: string) => operation.documents.lookupReadableDocument(uri),
   };
-  const answerTransport = mapResourceAvailabilityExplanationAnswer(answer, mappingContext);
+  const answerTransport = mapExplanationAnswer(answer, mappingContext);
   if (`${answer.result}` !== "answered") {
     return refusedResourceAvailabilityExplanation(
       fingerprint,
@@ -404,7 +401,7 @@ export async function handleResourceAvailabilityExplanation(
       && subject.template.scopeIdentityKey !== params.templateResourceScopeIdentityKey
     )
     || !ctx.documentUris.sameDocument(templateSource.uri, document.uri)
-    || !protocolRangeContainsPosition(templateSource.range, params.position)
+    || !explanationContainsPosition(templateSource.range, params.position)
   ) {
     return refusedResourceAvailabilityExplanation(
       fingerprint,
@@ -460,7 +457,7 @@ export async function handleBindingUncertaintyExplanation(
     documentUris: ctx.documentUris,
     lookupDocument: (uri: string) => operation.documents.lookupReadableDocument(uri),
   };
-  const answerTransport = mapBindingUncertaintyExplanationAnswer(answer, mappingContext);
+  const answerTransport = mapExplanationAnswer(answer, mappingContext);
   if (`${answer.result}` !== "answered") {
     return refusedBindingUncertaintyExplanation(
       fingerprint,
@@ -515,7 +512,7 @@ export async function handleBindingUncertaintyExplanation(
     || explanation.subject.projectKey !== params.projectKey
     || !ctx.documentUris.sameDocument(explanation.subject.source.location.uri, document.uri)
     || !protocolRangesEqual(explanation.subject.source.location.range, params.range)
-    || !protocolRangeContainsPosition(params.range, params.position)
+    || !explanationContainsPosition(params.range, params.position)
   ) {
     return refusedBindingUncertaintyExplanation(
       fingerprint,
@@ -582,7 +579,7 @@ export async function handleFrameworkCapabilityExplanation(
     documentUris: ctx.documentUris,
     lookupDocument: (uri: string) => operation.documents.lookupReadableDocument(uri),
   };
-  const answerTransport = mapFrameworkCapabilityExplanationAnswer(answer, mappingContext);
+  const answerTransport = mapExplanationAnswer(answer, mappingContext);
   if (`${answer.result}` !== "answered") {
     return refusedFrameworkCapabilityExplanation(
       fingerprint,
@@ -1414,7 +1411,7 @@ function bindingUncertaintyExplanationParamsAreValid(
     && params.projectKey.length > 0
     && protocolPositionIsValid(params.position)
     && protocolRangeIsValid(params.range)
-    && protocolRangeContainsPosition(params.range, params.position);
+    && explanationContainsPosition(params.range, params.position);
 }
 
 function attributeInterpretationExplanationParamsAreValid(
@@ -1504,21 +1501,6 @@ function protocolRangesEqual(
     && left.start.character === right.start.character
     && left.end.line === right.end.line
     && left.end.character === right.end.character;
-}
-
-function protocolRangeContainsPosition(
-  range: { readonly start: { readonly line: number; readonly character: number }; readonly end: { readonly line: number; readonly character: number } },
-  position: { readonly line: number; readonly character: number },
-): boolean {
-  return compareProtocolPositions(position, range.start) >= 0
-    && compareProtocolPositions(position, range.end) <= 0;
-}
-
-function compareProtocolPositions(
-  left: { readonly line: number; readonly character: number },
-  right: { readonly line: number; readonly character: number },
-): number {
-  return left.line - right.line || left.character - right.character;
 }
 
 function documentRequest<T>(

@@ -8,22 +8,18 @@ import { CodeActionKind, type CodeAction, type Position } from "vscode-languages
 import type { TextDocument } from "vscode-languageserver-textdocument";
 import type {
   AttributeInterpretationExplanation,
-  AttributeInterpretationExplanationAnswerTransport,
   AttributeInterpretationExplanationContender,
   AttributeInterpretationExplanationParams,
   AttributeInterpretationExplanationSubject,
 } from "../protocol.js";
 import { AureliaProtocolCommand } from "../protocol.js";
 import {
-  mapFrameworkCapabilityExplanationAnswer,
-  mapFrameworkCapabilityExplanationAppQuery,
-  mapFrameworkCapabilityExplanationSourceTarget,
-  type FrameworkCapabilityExplanationMappingContext,
-} from "./framework-capability-explanation.js";
+  explanationContainsPosition,
+  mapExplanationAppQuery,
+  mapExplanationSourceTarget,
+  type ExplanationMappingContext,
+} from "./explanation.js";
 import { codeActionKindMatchesOnly } from "./lsp-types.js";
-
-export type AttributeInterpretationExplanationMappingContext =
-  FrameworkCapabilityExplanationMappingContext;
 
 /**
  * Project only an engine-selected Aurelia-shaped attribute. The command seed is
@@ -34,7 +30,7 @@ export function mapAttributeInterpretationExplanationCodeAction(
   originDocument: TextDocument,
   position: Position,
   only: readonly CodeActionKind[] | undefined,
-  context: AttributeInterpretationExplanationMappingContext,
+  context: ExplanationMappingContext,
 ): CodeAction | null {
   if (!codeActionKindMatchesOnly(CodeActionKind.QuickFix, only)) return null;
   if (`${answer.result}` !== "answered" || `${answer.selection}` !== "exact") return null;
@@ -44,7 +40,7 @@ export function mapAttributeInterpretationExplanationCodeAction(
   if (
     subject.nameSource.state !== "available"
     || !context.documentUris.sameDocument(subject.nameSource.location.uri, originDocument.uri)
-    || !protocolPositionWithinRange(position, subject.nameSource.location.range)
+    || !explanationContainsPosition(subject.nameSource.location.range, position)
     || answer.value.projectKey !== subject.projectKey
   ) {
     return null;
@@ -75,21 +71,9 @@ export function mapAttributeInterpretationExplanationCodeAction(
   };
 }
 
-function protocolPositionWithinRange(
-  position: Position,
-  range: { readonly start: Position; readonly end: Position },
-): boolean {
-  return compareProtocolPositions(position, range.start) >= 0
-    && compareProtocolPositions(position, range.end) <= 0;
-}
-
-function compareProtocolPositions(left: Position, right: Position): number {
-  return left.line - right.line || left.character - right.character;
-}
-
 export function mapAttributeInterpretationExplanation(
   explanation: SemanticAttributeInterpretationExplanation,
-  context: AttributeInterpretationExplanationMappingContext,
+  context: ExplanationMappingContext,
 ): AttributeInterpretationExplanation {
   return {
     ...explanation,
@@ -97,15 +81,15 @@ export function mapAttributeInterpretationExplanation(
     evidence: {
       syntax: {
         ...explanation.evidence.syntax,
-        nameSource: mapFrameworkCapabilityExplanationSourceTarget(
+        nameSource: mapExplanationSourceTarget(
           explanation.evidence.syntax.nameSource,
           context,
         ),
-        targetSource: mapFrameworkCapabilityExplanationSourceTarget(
+        targetSource: mapExplanationSourceTarget(
           explanation.evidence.syntax.targetSource,
           context,
         ),
-        commandSource: mapFrameworkCapabilityExplanationSourceTarget(
+        commandSource: mapExplanationSourceTarget(
           explanation.evidence.syntax.commandSource,
           context,
         ),
@@ -113,50 +97,43 @@ export function mapAttributeInterpretationExplanation(
       classification: explanation.evidence.classification,
       valueSites: explanation.evidence.valueSites.map((site) => ({
         ...site,
-        source: mapFrameworkCapabilityExplanationSourceTarget(site.source, context),
+        source: mapExplanationSourceTarget(site.source, context),
       })),
       lowerings: explanation.evidence.lowerings.map((lowering) => ({
         ...lowering,
-        source: mapFrameworkCapabilityExplanationSourceTarget(lowering.source, context),
+        source: mapExplanationSourceTarget(lowering.source, context),
       })),
       effects: explanation.evidence.effects.map((effect) => ({
         ...effect,
-        source: mapFrameworkCapabilityExplanationSourceTarget(effect.source, context),
+        source: mapExplanationSourceTarget(effect.source, context),
       })),
       issues: explanation.evidence.issues.map((issue) => ({
         ...issue,
-        source: mapFrameworkCapabilityExplanationSourceTarget(issue.source, context),
+        source: mapExplanationSourceTarget(issue.source, context),
         relatedSources: issue.relatedSources.map((source) =>
-          mapFrameworkCapabilityExplanationSourceTarget(source, context)
+          mapExplanationSourceTarget(source, context)
         ),
       })),
       blockers: explanation.evidence.blockers.map((blocker) => ({
         ...blocker,
         sources: blocker.sources.map((source) =>
-          mapFrameworkCapabilityExplanationSourceTarget(source, context)
+          mapExplanationSourceTarget(source, context)
         ),
       })),
     },
     nextSteps: explanation.nextSteps.map((step) => ({
       ...step,
-      source: mapFrameworkCapabilityExplanationSourceTarget(step.source, context),
+      source: mapExplanationSourceTarget(step.source, context),
       targetQuery: step.targetQuery == null
         ? null
-        : mapFrameworkCapabilityExplanationAppQuery(step.targetQuery, context),
+        : mapExplanationAppQuery(step.targetQuery, context),
     })),
   };
 }
 
-export function mapAttributeInterpretationExplanationAnswer(
-  answer: SemanticRuntimeAnswer<unknown>,
-  context: AttributeInterpretationExplanationMappingContext,
-): AttributeInterpretationExplanationAnswerTransport {
-  return mapFrameworkCapabilityExplanationAnswer(answer, context);
-}
-
 export function mapAttributeInterpretationExplanationContender(
   contender: SemanticAttributeInterpretationExplanationContender,
-  context: AttributeInterpretationExplanationMappingContext,
+  context: ExplanationMappingContext,
 ): AttributeInterpretationExplanationContender {
   return {
     ...contender,
@@ -166,13 +143,13 @@ export function mapAttributeInterpretationExplanationContender(
 
 export function mapAttributeInterpretationExplanationSubject(
   subject: SemanticAttributeInterpretationExplanation["subject"],
-  context: AttributeInterpretationExplanationMappingContext,
+  context: ExplanationMappingContext,
 ): AttributeInterpretationExplanationSubject {
   return {
     ...subject,
-    source: mapFrameworkCapabilityExplanationSourceTarget(subject.source, context),
-    nameSource: mapFrameworkCapabilityExplanationSourceTarget(subject.nameSource, context),
-    valueSource: mapFrameworkCapabilityExplanationSourceTarget(subject.valueSource, context),
-    templateSource: mapFrameworkCapabilityExplanationSourceTarget(subject.templateSource, context),
+    source: mapExplanationSourceTarget(subject.source, context),
+    nameSource: mapExplanationSourceTarget(subject.nameSource, context),
+    valueSource: mapExplanationSourceTarget(subject.valueSource, context),
+    templateSource: mapExplanationSourceTarget(subject.templateSource, context),
   };
 }

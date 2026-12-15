@@ -1,31 +1,25 @@
 import type {
   SemanticResourceAvailabilityExplanation,
   SemanticResourceAvailabilityExplanationContender,
-  SemanticRuntimeAnswer,
 } from "@aurelia-ls/semantic-runtime";
 import type {
   ResourceAvailabilityExplanation,
-  ResourceAvailabilityExplanationAnswerTransport,
   ResourceAvailabilityExplanationContender,
   ResourceAvailabilityExplanationSubject,
 } from "../protocol.js";
 import {
-  mapFrameworkCapabilityExplanationAnswer,
-  mapFrameworkCapabilityExplanationAppQuery,
-  mapFrameworkCapabilityExplanationSourceTarget,
-  type FrameworkCapabilityExplanationMappingContext,
-} from "./framework-capability-explanation.js";
+  mapExplanationAppQuery,
+  mapExplanationSourceTarget,
+  type ExplanationMappingContext,
+} from "./explanation.js";
 import {
   mapResourceInventoryItem,
   mapTemplateResourceScopeCandidate,
 } from "./resource-discovery.js";
 
-export type ResourceAvailabilityExplanationMappingContext =
-  FrameworkCapabilityExplanationMappingContext;
-
 export function mapResourceAvailabilityExplanation(
   explanation: SemanticResourceAvailabilityExplanation,
-  context: ResourceAvailabilityExplanationMappingContext,
+  context: ExplanationMappingContext,
 ): ResourceAvailabilityExplanation {
   return {
     subject: mapResourceAvailabilityExplanationSubject(explanation.subject, context),
@@ -39,7 +33,7 @@ export function mapResourceAvailabilityExplanation(
       effectiveResource: explanation.evidence.effectiveResource == null
         ? null
         : mapResourceInventoryItem(explanation.evidence.effectiveResource, context),
-      availabilitySource: mapFrameworkCapabilityExplanationSourceTarget(
+      availabilitySource: mapExplanationSourceTarget(
         explanation.evidence.availabilitySource,
         context,
       ),
@@ -49,11 +43,11 @@ export function mapResourceAvailabilityExplanation(
             reason: explanation.evidence.exclusion.reason,
             lookupKeys: explanation.evidence.exclusion.lookupKeys,
             contenderLane: explanation.evidence.exclusion.contenderLane,
-            contenderSource: mapFrameworkCapabilityExplanationSourceTarget(
+            contenderSource: mapExplanationSourceTarget(
               explanation.evidence.exclusion.contenderSource,
               context,
             ),
-            winnerSource: mapFrameworkCapabilityExplanationSourceTarget(
+            winnerSource: mapExplanationSourceTarget(
               explanation.evidence.exclusion.winnerSource,
               context,
             ),
@@ -62,7 +56,7 @@ export function mapResourceAvailabilityExplanation(
         state: explanation.evidence.configuration.state,
         requiredCapability: explanation.evidence.configuration.requiredCapability,
         sources: explanation.evidence.configuration.sources.map((source) =>
-          mapFrameworkCapabilityExplanationSourceTarget(source, context)
+          mapExplanationSourceTarget(source, context)
         ),
       },
       blockers: explanation.evidence.blockers.map((blocker) => ({
@@ -72,7 +66,7 @@ export function mapResourceAvailabilityExplanation(
         reasonKinds: blocker.reasonKinds,
         boundaryKinds: blocker.boundaryKinds,
         sources: blocker.sources.map((source) =>
-          mapFrameworkCapabilityExplanationSourceTarget(source, context)
+          mapExplanationSourceTarget(source, context)
         ),
       })),
     },
@@ -88,25 +82,18 @@ export function mapResourceAvailabilityExplanation(
     nextSteps: explanation.nextSteps.map((step) => ({
       kind: step.kind,
       label: step.label,
-      source: mapFrameworkCapabilityExplanationSourceTarget(step.source, context),
+      source: mapExplanationSourceTarget(step.source, context),
       relatedQueryKind: step.relatedQueryKind,
       targetQuery: step.targetQuery == null
         ? null
-        : mapFrameworkCapabilityExplanationAppQuery(step.targetQuery, context),
+        : mapExplanationAppQuery(step.targetQuery, context),
     })),
   };
 }
 
-export function mapResourceAvailabilityExplanationAnswer(
-  answer: SemanticRuntimeAnswer<unknown>,
-  context: ResourceAvailabilityExplanationMappingContext,
-): ResourceAvailabilityExplanationAnswerTransport {
-  return mapFrameworkCapabilityExplanationAnswer(answer, context);
-}
-
 export function mapResourceAvailabilityExplanationContender(
   contender: SemanticResourceAvailabilityExplanationContender,
-  context: ResourceAvailabilityExplanationMappingContext,
+  context: ExplanationMappingContext,
 ): ResourceAvailabilityExplanationContender {
   return {
     conclusionKind: contender.conclusionKind,
@@ -116,7 +103,7 @@ export function mapResourceAvailabilityExplanationContender(
 
 function mapResourceAvailabilityExplanationSubject(
   subject: SemanticResourceAvailabilityExplanation["subject"],
-  context: ResourceAvailabilityExplanationMappingContext,
+  context: ExplanationMappingContext,
 ): ResourceAvailabilityExplanationSubject {
   return {
     subjectKey: subject.subjectKey,

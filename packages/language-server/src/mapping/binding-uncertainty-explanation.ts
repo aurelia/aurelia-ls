@@ -4,7 +4,6 @@ import type {
   SemanticBindingUncertaintyExplanationContender,
   SemanticBindingUncertaintyExplanationResult,
   SemanticRuntimeAnswer,
-  SemanticSourceReference,
 } from "@aurelia-ls/semantic-runtime";
 import {
   CodeActionKind,
@@ -15,31 +14,18 @@ import type { TextDocument } from "vscode-languageserver-textdocument";
 import type {
   BindingUncertaintyExplanationParams,
   BindingUncertaintyExplanation,
-  BindingUncertaintyExplanationAnswerTransport,
   BindingUncertaintyExplanationContender,
   BindingUncertaintyExplanationLane,
-  BindingUncertaintyExplanationSourceTarget,
   BindingUncertaintyExplanationSubject,
 } from "../protocol.js";
 import { AureliaProtocolCommand } from "../protocol.js";
 import {
-  mapFrameworkCapabilityExplanationAnswer,
-  mapFrameworkCapabilityExplanationAppQuery,
-  mapFrameworkCapabilityExplanationSourceTarget,
-  type FrameworkCapabilityExplanationMappingContext,
-} from "./framework-capability-explanation.js";
+  explanationContainsPosition,
+  mapExplanationAppQuery,
+  mapExplanationSourceTarget,
+  type ExplanationMappingContext,
+} from "./explanation.js";
 import { codeActionKindMatchesOnly } from "./lsp-types.js";
-
-export type BindingUncertaintyExplanationMappingContext =
-  FrameworkCapabilityExplanationMappingContext;
-
-/** Preserve semantic absence separately from URI, text, and range projection failure. */
-export function mapBindingUncertaintyExplanationSourceTarget(
-  source: SemanticSourceReference | null,
-  context: BindingUncertaintyExplanationMappingContext,
-): BindingUncertaintyExplanationSourceTarget {
-  return mapFrameworkCapabilityExplanationSourceTarget(source, context);
-}
 
 /**
  * Project one current, exact, materially uncertain binding into an invoked-only
@@ -51,7 +37,7 @@ export function mapBindingUncertaintyExplanationCodeAction(
   originDocument: TextDocument,
   position: Position,
   only: readonly CodeActionKind[] | undefined,
-  context: BindingUncertaintyExplanationMappingContext,
+  context: ExplanationMappingContext,
 ): CodeAction | null {
   if (!codeActionKindMatchesOnly(CodeActionKind.QuickFix, only)) return null;
   if (`${answer.result}` !== "answered" || `${answer.selection}` !== "exact") return null;
@@ -62,7 +48,7 @@ export function mapBindingUncertaintyExplanationCodeAction(
   if (
     source.state !== "available"
     || !context.documentUris.sameDocument(source.location.uri, originDocument.uri)
-    || !protocolPositionWithinRange(position, source.location.range)
+    || !explanationContainsPosition(source.location.range, position)
     || answer.value.projectKey !== subject.projectKey
   ) {
     return null;
@@ -94,7 +80,7 @@ export function mapBindingUncertaintyExplanationCodeAction(
 
 export function mapBindingUncertaintyExplanation(
   explanation: SemanticBindingUncertaintyExplanation,
-  context: BindingUncertaintyExplanationMappingContext,
+  context: ExplanationMappingContext,
 ): BindingUncertaintyExplanation {
   return {
     ...explanation,
@@ -106,30 +92,23 @@ export function mapBindingUncertaintyExplanation(
       blockers: explanation.evidence.blockers.map((blocker) => ({
         ...blocker,
         sources: blocker.sources.map((source) =>
-          mapBindingUncertaintyExplanationSourceTarget(source, context)
+          mapExplanationSourceTarget(source, context)
         ),
       })),
     },
     nextSteps: explanation.nextSteps.map((step) => ({
       ...step,
-      source: mapBindingUncertaintyExplanationSourceTarget(step.source, context),
+      source: mapExplanationSourceTarget(step.source, context),
       targetQuery: step.targetQuery == null
         ? null
-        : mapFrameworkCapabilityExplanationAppQuery(step.targetQuery, context),
+        : mapExplanationAppQuery(step.targetQuery, context),
     })),
   };
 }
 
-export function mapBindingUncertaintyExplanationAnswer(
-  answer: SemanticRuntimeAnswer<unknown>,
-  context: BindingUncertaintyExplanationMappingContext,
-): BindingUncertaintyExplanationAnswerTransport {
-  return mapFrameworkCapabilityExplanationAnswer(answer, context);
-}
-
 export function mapBindingUncertaintyExplanationContender(
   contender: SemanticBindingUncertaintyExplanationContender,
-  context: BindingUncertaintyExplanationMappingContext,
+  context: ExplanationMappingContext,
 ): BindingUncertaintyExplanationContender {
   return {
     ...contender,
@@ -139,28 +118,28 @@ export function mapBindingUncertaintyExplanationContender(
 
 export function mapBindingUncertaintyExplanationSubject(
   subject: SemanticBindingUncertaintyExplanation["subject"],
-  context: BindingUncertaintyExplanationMappingContext,
+  context: ExplanationMappingContext,
 ): BindingUncertaintyExplanationSubject {
   return {
     ...subject,
-    source: mapBindingUncertaintyExplanationSourceTarget(subject.source, context),
-    expressionSource: mapBindingUncertaintyExplanationSourceTarget(subject.expressionSource, context),
-    templateSource: mapBindingUncertaintyExplanationSourceTarget(subject.templateSource, context),
+    source: mapExplanationSourceTarget(subject.source, context),
+    expressionSource: mapExplanationSourceTarget(subject.expressionSource, context),
+    templateSource: mapExplanationSourceTarget(subject.templateSource, context),
   };
 }
 
 function mapBindingUncertaintyExplanationLane(
   lane: SemanticBindingDataFlowRow,
-  context: BindingUncertaintyExplanationMappingContext,
+  context: ExplanationMappingContext,
 ): BindingUncertaintyExplanationLane {
   const { handles: _handles, valueConverterWritebackStages, ...transport } = lane;
   return {
     ...transport,
-    sourceAssignmentOccurrenceSource: mapBindingUncertaintyExplanationSourceTarget(
+    sourceAssignmentOccurrenceSource: mapExplanationSourceTarget(
       lane.sourceAssignmentOccurrenceSource,
       context,
     ),
-    sourceAssignmentTargetSource: mapBindingUncertaintyExplanationSourceTarget(
+    sourceAssignmentTargetSource: mapExplanationSourceTarget(
       lane.sourceAssignmentTargetSource,
       context,
     ),
@@ -168,13 +147,13 @@ function mapBindingUncertaintyExplanationLane(
       const { handles: _stageHandles, ...stageTransport } = stage;
       return {
         ...stageTransport,
-        inputTypeSource: mapBindingUncertaintyExplanationSourceTarget(stage.inputTypeSource, context),
-        outputTypeSource: mapBindingUncertaintyExplanationSourceTarget(stage.outputTypeSource, context),
-        source: mapBindingUncertaintyExplanationSourceTarget(stage.source, context),
+        inputTypeSource: mapExplanationSourceTarget(stage.inputTypeSource, context),
+        outputTypeSource: mapExplanationSourceTarget(stage.outputTypeSource, context),
+        source: mapExplanationSourceTarget(stage.source, context),
       };
     }),
-    expressionSource: mapBindingUncertaintyExplanationSourceTarget(lane.expressionSource, context),
-    source: mapBindingUncertaintyExplanationSourceTarget(lane.source, context),
+    expressionSource: mapExplanationSourceTarget(lane.expressionSource, context),
+    source: mapExplanationSourceTarget(lane.source, context),
   };
 }
 
@@ -183,16 +162,4 @@ function bindingUncertaintyIsMaterial(
 ): boolean {
   return explanation.uncertainty.state !== "closed"
     || explanation.conclusion.kind !== "flow-proved";
-}
-
-function protocolPositionWithinRange(
-  position: Position,
-  range: { readonly start: Position; readonly end: Position },
-): boolean {
-  return compareProtocolPositions(position, range.start) >= 0
-    && compareProtocolPositions(position, range.end) <= 0;
-}
-
-function compareProtocolPositions(left: Position, right: Position): number {
-  return left.line - right.line || left.character - right.character;
 }
