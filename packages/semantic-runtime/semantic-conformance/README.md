@@ -39,7 +39,9 @@ The runner prints grouped counts for Aurelia domains, semantic pressure domains,
 the behavior query kinds actually exercised by each Aurelia domain. Query-kind coverage is derived from expectation
 data rather than duplicated as metadata. That is deliberate: these fields are not tags for decoration. Unknown values
 are rejected so the matrix does not grow parallel taxonomies by accident.
-Unknown CLI flags are rejected for the same reason.
+Unknown CLI flags are rejected for the same reason. Repeated filters are alternatives within one axis and intersect
+across axes. Every requested value must match at least one selected assertion, including every `--id` fragment.
+A misspelled or conflicting selector is not a successful partial run.
 
 Source loci are also validated before any runtime query or known-gap classification. A `marker`, `startMarker`, or
 `endMarker` must occur exactly once in its selected source file unless `markerOccurrence`, `startMarkerOccurrence`, or

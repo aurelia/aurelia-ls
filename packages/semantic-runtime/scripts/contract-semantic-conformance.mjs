@@ -18,25 +18,11 @@ import {
   validateQueryExpectation,
   valuesAtPath,
 } from './semantic-conformance-expectations.mjs';
+import { parseConformanceArgs, selectAssertions } from './semantic-conformance-selection.mjs';
 
 const packageRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const defaultMatrixPath = path.join(packageRoot, 'semantic-conformance/matrix.json');
 const defaultKnownGapsPath = path.join(packageRoot, 'semantic-conformance/known-gaps.json');
-const KNOWN_VALUE_FLAGS = new Set([
-  'matrix',
-  'known-gaps',
-  'aurelia-domain',
-  'domain',
-  'subdomain',
-  'capability',
-  'intent',
-  'assertion-kind',
-  'fixture',
-  'id',
-]);
-const KNOWN_BOOLEAN_FLAGS = new Set([
-  'strict',
-]);
 
 const DOMAIN_AXES = new Set([
   'data-flow',
@@ -86,34 +72,21 @@ const ASSERTION_KINDS = new Set([
   'source-precision-agreement',
 ]);
 
-const args = parseArgs(process.argv.slice(2));
-const matrixPath = path.resolve(args.value('matrix') ?? args.positionals[0] ?? defaultMatrixPath);
-const knownGapsPath = path.resolve(args.value('known-gaps') ?? defaultKnownGapsPath);
-const strictConformance = args.has('strict');
-const assertionFilters = {
-  aureliaDomain: [...args.values('aurelia-domain'), ...args.values('subdomain')],
-  domainAxis: args.values('domain'),
-  capability: args.values('capability'),
-  coverageIntent: args.values('intent'),
-  assertionKind: args.values('assertion-kind'),
-  fixture: args.values('fixture'),
-  id: args.values('id'),
-};
+const args = parseConformanceArgs(process.argv.slice(2));
+const matrixPath = path.resolve(args.matrix ?? defaultMatrixPath);
+const knownGapsPath = path.resolve(args.knownGaps ?? defaultKnownGapsPath);
+const strictConformance = args.strict;
+const assertionFilters = args.filters;
 const matrix = JSON.parse(fs.readFileSync(matrixPath, 'utf8'));
 const knownGaps = JSON.parse(fs.readFileSync(knownGapsPath, 'utf8'));
 const runtimeCache = new Map();
 const queryAnswerCache = new Map();
 const sourceTextCache = new Map();
 const assertions = expandMatrixAssertions(matrix);
-const selectedAssertions = assertions.filter((assertion) => assertionMatchesFilters(assertion, assertionFilters));
 
 validateMatrix(matrix, assertions);
 validateKnownGaps(knownGaps, assertions);
-validateFilters(assertionFilters, assertions);
-
-if (selectedAssertions.length === 0) {
-  throw new Error(`No semantic conformance assertions matched filters: ${filterSummary(assertionFilters)}`);
-}
+const selectedAssertions = selectAssertions(assertions, assertionFilters);
 
 const results = [];
 const knownGapByAssertionId = new Map(knownGaps.knownGaps.map((gap) => [gap.assertionId, gap]));
@@ -126,58 +99,6 @@ printSummary(summary, results, assertionFilters);
 
 if (summary.failures > 0 || summary.resolvedGaps > 0 || (strictConformance && summary.knownGaps > 0)) {
   process.exitCode = 1;
-}
-
-function parseArgs(rawArgs) {
-  const options = new Map();
-  const positionals = [];
-  for (let index = 0; index < rawArgs.length; index += 1) {
-    const arg = rawArgs[index];
-    if (!arg.startsWith('--')) {
-      positionals.push(arg);
-      continue;
-    }
-    const inlineEquals = arg.indexOf('=');
-    const rawName = inlineEquals >= 0 ? arg.slice(2, inlineEquals) : arg.slice(2);
-    const name = rawName.trim();
-    if (inlineEquals >= 0) {
-      addOption(options, name, arg.slice(inlineEquals + 1));
-      continue;
-    }
-    if (KNOWN_VALUE_FLAGS.has(name)) {
-      const value = rawArgs[index + 1];
-      if (value == null || value.startsWith('--')) {
-        throw new Error(`Expected a value after --${name}.`);
-      }
-      addOption(options, name, value);
-      index += 1;
-      continue;
-    }
-    if (KNOWN_BOOLEAN_FLAGS.has(name)) {
-      addOption(options, name, true);
-      continue;
-    }
-    throw new Error(`Unknown semantic conformance option --${name}.`);
-  }
-  return {
-    positionals,
-    has(name) {
-      return options.has(name);
-    },
-    value(name) {
-      const values = options.get(name) ?? [];
-      return values.find((value) => value !== true) ?? null;
-    },
-    values(name) {
-      return (options.get(name) ?? []).filter((value) => value !== true);
-    },
-  };
-}
-
-function addOption(options, name, value) {
-  const values = options.get(name) ?? [];
-  values.push(value);
-  options.set(name, values);
 }
 
 async function runAssertion(assertion) {
@@ -771,32 +692,6 @@ function validateKnownGaps(value, expandedAssertions) {
       throw new Error(`Known gap '${gap.assertionId}' must include a rationale.`);
     }
   }
-}
-
-function validateFilters(filters, assertions) {
-  for (const [key, requestedValues] of Object.entries(filters)) {
-    if (requestedValues.length === 0 || key === 'id') {
-      continue;
-    }
-    const availableValues = new Set(assertions.map((assertion) => assertion[key]).filter((value) => value != null));
-    for (const requestedValue of requestedValues) {
-      if (!availableValues.has(requestedValue)) {
-        throw new Error(`Unknown semantic conformance filter ${key}='${requestedValue}'. Available: ${[...availableValues].sort().join(', ')}`);
-      }
-    }
-  }
-}
-
-function assertionMatchesFilters(assertion, filters) {
-  return Object.entries(filters).every(([key, requestedValues]) => {
-    if (requestedValues.length === 0) {
-      return true;
-    }
-    if (key === 'id') {
-      return requestedValues.some((requestedValue) => assertion.id.includes(requestedValue));
-    }
-    return requestedValues.includes(assertion[key]);
-  });
 }
 
 function hasFilters(filters) {
