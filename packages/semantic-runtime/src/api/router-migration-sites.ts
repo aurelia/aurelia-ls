@@ -135,7 +135,7 @@ function* searchable(rows: readonly Entry[]) {
       if (!result) continue;
       yield result.href;
       yield result.address;
-      for (const target of [result.destination, result.reload, result.copied, result.saved]) {
+      for (const target of [result.destination, result.reload, result.copied, result.saved, result.previousHref, result.previousAddress]) {
         if (!target) continue;
         yield target.component;
         yield target.id;

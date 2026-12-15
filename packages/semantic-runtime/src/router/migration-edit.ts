@@ -1,5 +1,5 @@
 import type {
-  SemanticRouterMigrationEdit as Edit, SemanticRouterMigrationEditOutcome as Outcome,
+  SemanticRouterMigrationEdit as Edit, SemanticRouterMigrationEditOutcome as Outcome, SemanticRouterMigrationOutcome as OutcomeBase,
   SemanticRouterMigrationEditPlacement as PlacementReview, SemanticRouterMigrationEntry as Entry,
   SemanticRouterMigrationSource as Source,
 } from '../api/router-migration.js';
@@ -9,8 +9,7 @@ import type { KernelStore } from '../kernel/store.js';
 import { readTypeSystemProjectDiagnostics } from '../type-system/diagnostics.js';
 import { collectMigrationGroups, type MigrationReview } from './migration.js';
 import type { Placement } from './migration-context.js';
-import { evaluate, generator, readAddress } from './migration-effect.js';
-import type { MigrationInput } from './migration-input.js';
+import { generator, label, previousEntries, type Effect } from './migration-effect.js';
 import type { Match, NavigationResolver } from './migration-resolution.js';
 
 /** Eligibility is qualified for a particular ruleset, never automatically
@@ -165,19 +164,15 @@ function targetKey(resolver: NavigationResolver, match: Match | null, edit?: Edi
 }
 
 function effectProof(
-  resolver: NavigationResolver, input: MigrationInput, entry: Entry, preview: boolean, legacy: boolean, edit?: Edit,
+  resolver: NavigationResolver, effect: Effect, old: OutcomeBase, edit?: Edit,
 ): EffectProof {
-  const { attempt, outcome } = evaluate(resolver, input, preview, legacy);
-  const read = (address: string | null) => readAddress(resolver, input.placement!, address, preview, legacy);
-  const old = entry.before!;
+  const { attempt, outcome, enter } = effect;
   // A proposal is inspected before the edit exists in the editor. A route
   // declaration later in the same TS file must still point to current text.
   const atSource = (value: Outcome['destination'] | undefined) => value == null ? null
     : { ...value, declaration: original(value.declaration, edit) };
-  const previousHref = atSource(read(old.href)?.destination);
-  const previousAddress = atSource(read(old.address)?.destination);
-  const describe = (destination: Outcome['destination']) => destination == null ? 'unresolved'
-    : destination.component + Object.entries(destination.parameters).map(([key, value]) => ` ${key}=${value}`).join('');
+  const { previousHref, previousAddress } = previousEntries(effect, old);
+  const describe = (value: Outcome['destination']) => value == null ? 'unresolved' : label(value);
   const oldSummary = [
     old.href == null ? '' : `Old link ${old.href} → ${describe(previousHref)}.`,
     old.address === old.href ? '' : `Old address ${old.address ?? ''} → ${describe(previousAddress)}.`,
@@ -185,11 +180,11 @@ function effectProof(
   return {
     outcome: {
       ...outcome, destination: atSource(outcome.destination), copied: atSource(outcome.copied),
-      reload: atSource(outcome.reload), previousHref, previousAddress, summary: outcome.summary + ' ' + oldSummary,
+      reload: atSource(outcome.reload), previousHref: atSource(previousHref), previousAddress: atSource(previousAddress), summary: outcome.summary + ' ' + oldSummary,
     },
     target: targetKey(resolver, attempt.kind === 'match' ? attempt : null, edit),
-    copy: targetKey(resolver, read(outcome.href), edit),
-    reload: targetKey(resolver, read(outcome.address), edit),
+    copy: targetKey(resolver, enter?.(outcome.href) ?? null, edit),
+    reload: targetKey(resolver, enter?.(outcome.address) ?? null, edit),
   };
 }
 
@@ -242,9 +237,10 @@ export function inspectMigrationSite(
     }
     const entry = matches[0]!;
     seen.add(entry.id);
-    const before = effectProof(resolver, input, entry, false, false, edit);
-    const after = effectProof(resolver, input, entry, true, false, edit);
-    const legacy = effectProof(resolver, input, entry, true, true, edit);
+    if (!entry.before || !review.before || !review.after || !review.legacy) return 'Incomplete comparison for this placement.';
+    const before = effectProof(resolver, review.before, entry.before, edit);
+    const after = effectProof(resolver, review.after, entry.before, edit);
+    const legacy = effectProof(resolver, review.legacy, entry.before, edit);
     if (!edit && entry.status === 'changed'
       && (before.target !== after.target || before.outcome.address !== after.outcome.address)) {
       const proposed = replacement(review);

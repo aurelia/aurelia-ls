@@ -326,7 +326,9 @@ class NavigationValueReader {
     if (childValue != null && childValue.kind !== 'array') return unknown('Instruction children are not a fixed array.');
     if (slot === 'path' && childInput != null) return unknown('A path instruction cannot carry children in the proposal.');
     const context = {
-      params, hasParams, viewport: typeof viewport === 'string' ? viewport : null,
+      // A path object requests substitution by key presence, even for
+      // params: null. RC component instructions instead test non-nullity.
+      params, hasParams: slot === 'path' ? rawParams != null : hasParams, viewport: typeof viewport === 'string' ? viewport : null,
       children: childValue?.items ?? [], hasChildren: childInput != null,
     };
     const target = this.instruction(fields.get(slot)!, depth);

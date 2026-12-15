@@ -30,7 +30,13 @@ export interface SemanticRouterMigrationOutcome {
   readonly address: string | null;
   readonly reload: SemanticRouterMigrationDestination | null;
   readonly copied: SemanticRouterMigrationDestination | null;
+  /** Compatibility projection: entry through the prior href, or the prior
+   * written address when there was no href. Never a path generator result. */
   readonly saved?: SemanticRouterMigrationDestination | null;
+  /** When the active link and written URL differed, expose both readings on
+   * the proposal and legacy arms. Present null means no proved destination. */
+  readonly previousHref?: SemanticRouterMigrationDestination | null;
+  readonly previousAddress?: SemanticRouterMigrationDestination | null;
   readonly disposition: string;
   readonly summary: string;
 }

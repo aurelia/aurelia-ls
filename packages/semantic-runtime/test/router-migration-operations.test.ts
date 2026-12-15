@@ -61,6 +61,11 @@ class App {
   objectChild() { return this.router.load({ component: 'north', children: [{ component: 'reports' }] }); }
   paramsChild() { return this.router.load({ component: 'north', children: [{ component: 'reports', params: { a: 'x' } }] }); }
   named() { return this.router.load('item(id=42)'); }
+  childRoot() { return this.router.load({ component: 'north', children: [{path:'/reports'}] }); }
+  childParent() { return this.router.load({ component: 'north', children: [{path:'../reports'}] }); }
+  childQuery() { return this.router.load({ component: 'north', children: [{path:'reports?x=alpha#day'}] }); }
+  omitted() { return this.router.load({ path: 'items/:id' }); }
+  nullKey() { return this.router.load({ path: 'items/:id', params: null }); }
   viaPath() { return this.router.load({ path: 'items/:id', params: { id: '42' } }); }
   generatePattern() { return this.router.generatePath({ path: 'items/:id', params: { id: '42' } }); }
   generateRoute() { return this.router.generatePath({ route: 'missing' }); }
@@ -149,6 +154,9 @@ test('scalar, object, singleton array and nested instructions have different eag
   expect(site('objectArray').before).toMatchObject({ address: '/reports', reload: { component: 'Archive' } });
   expect(site('child').before).toMatchObject({ address: '/north/reports', reload: { component: 'BranchArchive' } });
   expect(site('child').after?.address).toBe('/north/archive');
+  expect(site('child').after?.saved?.component).toBe('BranchReport');
+  expect(site('child').legacy?.saved?.component).toBe('BranchArchive');
+  expect(site('child').after).not.toHaveProperty('previousHref');
   expect(site('paramsChild').before?.address).toBe('/north/archive?a=x');
   expect(site('paramsChild').after?.address).toBe('/north/archive?a=x');
 });
@@ -167,6 +175,11 @@ test('generators resolve prefixes and ancestor ids per placement without predict
     const generated = { disposition: 'generated', destination: null, href: null, reload: null, copied: null };
     expect(row.before, method).toMatchObject({ ...generated, address: before });
     expect(row.after, method).toMatchObject({ ...generated, address: after });
+    for (const result of [row.before, row.after, row.legacy]) {
+      expect(result?.saved).toBeNull();
+      expect(result).not.toHaveProperty('previousAddress');
+      expect(result).not.toHaveProperty('previousHref');
+    }
     expect(row.manualChecks.join(' ')).toMatch(/synchronous/iu);
     expect(row.manualChecks.join(' ')).not.toContain('Open ' + before + ' directly');
   }
@@ -209,6 +222,20 @@ test('compare named RC parameters with proposed path substitution and distinguis
   expect(missing.status).toBe('changed');
   expect(missing.before?.summary).toContain('AUR3404');
   expect(missing.after?.summary).toContain('AUR3405');
+});
+
+test('a child path cannot leave its parent; null requests substitution, omission does not', () => {
+  for (const method of ['childRoot', 'childParent']) {
+    expect(site(method).before?.summary).toContain('AUR3400');
+    expect(site(method).after).toMatchObject({ disposition: 'rejected', destination: null, address: null });
+    expect(site(method).after?.summary).toContain('AUR3408');
+  }
+  expect(site('childQuery').after).toMatchObject({
+    destination: { component: 'BranchReport' }, address: '/north/reports?x=alpha#day',
+  });
+  expect(site('omitted').after).toMatchObject({ destination: { parameters: { id: ':id' } }, address: '/items/:id' });
+  expect(site('nullKey').after).toMatchObject({ disposition: 'rejected', destination: null });
+  expect(site('nullKey').after?.summary).toContain('AUR3166');
 });
 
 test('identity fallback consumes an RC instruction but the proposed fallback receives the full unmatched path', () => {

@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { LATEST_ROUTER_MIGRATION_TARGET, type SemanticRouterMigrationTarget } from '../src/framework/versions.js';
-import { declarations, parameterLinks, routerReviewApp } from './support/router-review-app.js';
+import { chained, declarations, links, parameterLinks, routerReviewApp } from './support/router-review-app.js';
 
 async function review(script: string, template: string) {
   const app = routerReviewApp('installed');
@@ -23,6 +23,27 @@ async function review(script: string, template: string) {
   } finally { app.dispose(); }
 }
 
+test('the compatibility saved field is a prior href, not evidence for a distinct prior written URL', async () => {
+  const { current, original } = await review(chained, links);
+  for (const rows of [original, current]) {
+    const [bare, explicit] = rows;
+    for (const row of [bare!, explicit!]) {
+      expect(row).toMatchObject({
+        before: { href: '/reports', address: '/archive', destination: { component: 'Archive' },
+          copied: { component: 'Archive' }, reload: { component: 'Further' } },
+        after: { saved: { component: 'Report' }, previousHref: { component: 'Report' }, previousAddress: { component: 'Archive' } },
+        legacy: { saved: { component: 'Archive' }, previousHref: { component: 'Archive' }, previousAddress: { component: 'Further' } },
+      });
+      expect(row.before).not.toHaveProperty('previousHref');
+      expect(row.after?.summary).toContain('Prior written URL /archive → Archive');
+      expect(row.legacy?.summary).toContain('Prior written URL /archive → Further');
+    }
+    // A copy of the newly generated href is not a copy of the old one.
+    expect(bare!.legacy?.copied?.component).toBe('Archive');
+    expect(explicit!.legacy?.copied?.component).toBe('Further');
+  }
+}, 60_000);
+
 test('disabled href belongs to the browser on both pins, but only the later revision stops writing router URLs', async () => {
   const { current, original } = await review(
     declarations.replace(',RouterConfiguration)', ",RouterConfiguration.customize({basePath:'/app/',useHref:false,useUrlFragmentHash:true}))"),
@@ -39,6 +60,8 @@ test('disabled href belongs to the browser on both pins, but only the later revi
       before: { destination: null, href: i === 2 ? '/app/#/archive' : '/app/#/reports', address: null },
       after: { destination: null, href, address: null, disposition: 'native-literal' },
     });
+    expect(current[i]?.after).not.toHaveProperty('previousAddress');
+    expect(current[i]?.after).not.toHaveProperty('saved');
     expect(original[i]).toMatchObject({
       status: 'unchanged', after: { destination: null, href: current[i]!.before?.href, disposition: 'native-rewritten' },
     });
@@ -68,7 +91,8 @@ test('LegacyUrlSyntax reads the copied href, not the live parameter or the encod
   expect(current[2]).toMatchObject({
     status: 'changed',
     before: { destination: old, href: '/items/42', address: '/items/42@main' },
-    after: { destination: old, href: '/items/42', address: '/items/42' },
+    after: { destination: old, href: '/items/42', address: '/items/42', saved: old, previousHref: old, previousAddress: next },
+    legacy: { previousHref: old, previousAddress: old },
   });
 }, 60_000);
 
@@ -98,4 +122,54 @@ test('re-entry compares route mounts even when one component supplies different 
     legacy: { reload: { id: 'reports' } },
   });
   expect(current[1]).toMatchObject({ status: 'unknown', alternatives: [] });
+}, 60_000);
+
+test('Legacy writes a requested viewport in generated strings, not necessarily in a committed URL', async () => {
+  const script = `import { resolve } from '@aurelia/kernel';
+import { IRouter } from '@aurelia/router';
+` + declarations.replace('class App {}', `class App {
+  router = resolve(IRouter);
+  generate() { return this.router.generatePath({ component:'item', params:{id:'42'}, viewport:'main' }); }
+  load() { return this.router.load({ component:'item', params:{id:'42'}, viewport:'main' }); }
+}`);
+  const app = routerReviewApp('installed');
+  try {
+    app.save('app.ts', script);
+    app.save('app.html', `<a load.bind="{ component:'item', params:{id:'42'}, viewport:'main' }">link</a>
+      <au-viewport name="main"></au-viewport>`);
+    const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
+    try {
+      const projectKey = runtime.workspace.projects[0]!.projectKey;
+      const { rows } = runtime.routerMigration({ projectKey, target: LATEST_ROUTER_MIGRATION_TARGET }).value;
+      const generated = rows.find(row => row.operation === 'generatePath')!;
+      expect(generated).toMatchObject({
+        before: { address: 'items/42@main' },
+        after: { address: 'items/42' },
+        legacy: { address: 'items/42@main', disposition: 'generated', destination: null, saved: null, reload: null },
+      });
+      expect(generated.legacy).not.toHaveProperty('previousHref');
+      expect(rows.find(row => row.kind === 'template')).toMatchObject({
+        before: { href: '/items/42@main', address: '/items/42@main' },
+        after: { href: '/items/42', address: '/items/42' },
+        legacy: { href: '/items/42@main', address: '/items/42', copied: { parameters: { id: '42' } } },
+      });
+      expect(rows.find(row => row.operation === 'load' && row.kind === 'imperative')).toMatchObject({
+        legacy: { href: null, address: '/items/42', destination: { parameters: { id: '42' } } },
+      });
+    } finally { runtime.retireWorkspaceIncarnation(); }
+  } finally { app.dispose(); }
+}, 60_000);
+
+test('the hash parser can discard a preceding path and query; a history fragment is encoded once', async () => {
+  const script = declarations.replace("path:'archive'", "path:'today'");
+  const template = '<a load="route: reports?focus=1#today">today</a><au-viewport></au-viewport>';
+  const hash = script.replace(',RouterConfiguration)', ',RouterConfiguration.customize({useUrlFragmentHash:true}))');
+  const { current } = await review(hash, template);
+  expect(current[0]).toMatchObject({
+    before: { href: '/#/today', address: '/#/today', destination: { component: 'Archive', match: 'path' } },
+    after: { disposition: 'no-href', href: null, destination: null },
+  });
+  const history = await review(script, template.replace('route: reports?focus=1#today', 'today#foo/bar'));
+  expect(history.current[0]?.before?.address).toBe('/today#foo%2Fbar');
+  expect(history.current[0]?.after?.address).toBe('/today#foo%2Fbar');
 }, 60_000);

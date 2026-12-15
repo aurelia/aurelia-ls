@@ -10,7 +10,7 @@ import type { TemplateResourceRuntimeAnalysisEmission } from '../template/templa
 import { collectGuardNavigation } from './imperative-guards.js';
 import { collectImperativeNavigation, imperativeRegistrationProblem, routerProviderProblem } from './imperative.js';
 import { MigrationContexts } from './migration-context.js';
-import { evaluate, generator, readAddress, type Effect } from './migration-effect.js';
+import { evaluate, generator, withHistory, type Effect } from './migration-effect.js';
 import type { MigrationInput } from './migration-input.js';
 import { NavigationResolver } from './migration-resolution.js';
 import { templateMigrationInputs } from './migration-templates.js';
@@ -111,7 +111,8 @@ function differencesBetween(input: MigrationInput, before: Effect, after: Effect
   if (old.href !== next.href) differences.push('href');
   if (old.address !== next.address && !generator(input)) differences.push('address');
   if (destinationKey(old.copied) !== destinationKey(next.copied) || destinationKey(old.reload) !== destinationKey(next.reload)
-    || before.reentry?.[0] !== after.reentry?.[0] || before.reentry?.[1] !== after.reentry?.[1]) differences.push('reentry');
+    || before.enter?.(old.href)?.config !== after.enter?.(next.href)?.config
+    || before.enter?.(old.address)?.config !== after.enter?.(next.address)?.config) differences.push('reentry');
   if (generator(input) && (differences.length || old.address !== next.address)) differences.push('generation');
   return differences;
 }
@@ -174,10 +175,13 @@ function assess(resolver: NavigationResolver, input: MigrationInput): MigrationR
     return { input, row: { ...base, status, before: null, after: null, legacy: null, reason,
       alternatives: [], manualChecks: status === 'not-ours' ? [] : [reason] } };
   }
-  const before = evaluate(resolver, input, false);
-  const saved = generator(input) ? null : before.outcome.href ?? before.outcome.address;
-  const after = evaluate(resolver, input, true, false, saved);
-  const legacy = evaluate(resolver, input, true, true, saved);
+  const before = evaluate(resolver, input, 'active');
+  const after = evaluate(resolver, input, 'proposal');
+  const legacy = evaluate(resolver, input, 'legacy');
+  const previous = before.enter ? before.outcome : null;
+  const saved = previous?.href ?? previous?.address;
+  const proposed = previous ? withHistory(after, previous) : after.outcome;
+  const compatible = previous ? withHistory(legacy, previous) : legacy.outcome;
   const open = before.uncertain != null || after.uncertain != null;
   const differences = differencesBetween(input, before, after);
   const changed = differences.length > 0;
@@ -193,7 +197,7 @@ function assess(resolver: NavigationResolver, input: MigrationInput): MigrationR
   if (input.contract) manualChecks.push('Assumes the caller supplies this app’s registered IRouter, as declared.');
   if (input.kind === 'guard') manualChecks.push('Check the guard branch, cancellation and redirected navigation at runtime.');
   let reminder: number | undefined;
-  if (saved != null && (changed || destinationKey(legacy.outcome.saved) !== destinationKey(after.outcome.saved))) {
+  if (saved != null && (changed || destinationKey(compatible.saved) !== destinationKey(proposed.saved))) {
     reminder = manualChecks.length;
     manualChecks.push(`Open ${saved} directly with and without LegacyUrlSyntax. Check real bookmarks, reload and Back separately.`);
   }
@@ -202,7 +206,7 @@ function assess(resolver: NavigationResolver, input: MigrationInput): MigrationR
     manualChecks.push('Check the displayed page in the intended build. No implicit sibling or host-relative page rule is assumed.');
   }
   return { input, before, after, legacy, differences, reminder, row: { ...base, status: open ? 'unknown' : changed ? 'changed' : 'unchanged',
-    before: before.outcome, after: after.outcome, legacy: legacy.outcome, reason, alternatives: [], manualChecks } };
+    before: before.outcome, after: proposed, legacy: compatible, reason, alternatives: [], manualChecks } };
 }
 
 /** Extra site-review evidence is detached before this private analysis is retired.
@@ -214,13 +218,12 @@ export interface RouterMigrationSiteEvidence {
   readonly reminder?: number;
 }
 
-function siteEvidence(resolver: NavigationResolver, review: MigrationReview): RouterMigrationSiteEvidence {
-  const { row, input, before, after, legacy, differences = [] } = review;
+function siteEvidence(review: MigrationReview): RouterMigrationSiteEvidence {
+  const { row, before, after, legacy, differences = [] } = review;
   const history: string[] = [];
   if (!before || !after || !legacy) return { differences, history };
   const old = before.outcome;
-  const next = after.outcome;
-  if (!input.placement || old.disposition !== 'planned') return { differences, history };
+  if (old.disposition !== 'planned') return { differences, history };
   // Each is a fresh lookup at the root. The prior rendered href can differ
   // from the prior address after a successful navigation, even at one site.
   const describe = (value: Destination | null | undefined) => {
@@ -231,20 +234,15 @@ function siteEvidence(resolver: NavigationResolver, review: MigrationReview): Ro
   };
   for (const address of new Set([old.href, old.address])) {
     if (address == null) continue;
-    const previous = address === old.href ? old.copied : old.reload;
-    const proposed = address === (old.href ?? old.address) ? next.saved
-      : readAddress(resolver, input.placement, address, true, false)?.destination;
-    const compatible = address === (old.href ?? old.address) ? legacy.outcome.saved
-      : readAddress(resolver, input.placement, address, true, true)?.destination;
-    const roleIndex = address === old.href ? 0 : 1;
+    const previous = before.enter?.(address);
+    const proposed = after.enter?.(address);
+    const compatible = legacy.enter?.(address);
     if (row.status === 'unchanged' && previous && proposed && compatible && before.attempt.kind === 'match'
-      && before.reentry?.[roleIndex] === before.attempt.config.identityHandle
-      && legacy.reentry?.[roleIndex] === before.reentry[roleIndex]
-      && (address === old.href ? legacy.outcome.href : legacy.outcome.address) === address
-      && destinationKey(previous) === destinationKey(compatible)
-      && destinationKey(previous) === destinationKey(old.destination)) continue;
+      && previous.config === before.attempt.config && compatible.config === previous.config
+      && destinationKey(previous.destination) === destinationKey(compatible.destination)
+      && destinationKey(previous.destination) === destinationKey(old.destination)) continue;
     const role = address === old.href ? address === old.address ? 'href and written URL' : 'href' : 'written URL';
-    history.push(`Reopen old ${role} ${address}: active → ${describe(previous)}; #2595 → ${describe(proposed)}; with LegacyUrlSyntax → ${describe(compatible)}.`);
+    history.push(`Reopen old ${role} ${address}: active → ${describe(previous?.destination)}; #2595 → ${describe(proposed?.destination)}; with LegacyUrlSyntax → ${describe(compatible?.destination)}.`);
   }
   return { differences, history, reminder: history.length ? review.reminder : undefined };
 }
@@ -286,7 +284,7 @@ function alternatives(resolver: NavigationResolver, group: readonly MigrationRev
     let dropsViewport = false;
     const valid = group.every(({ input, before, row }) => {
       if (before == null || row.status === 'unknown' || before.outcome.destination == null) return false;
-      const replacement = evaluate(resolver, candidate.apply(input), true);
+      const replacement = evaluate(resolver, candidate.apply(input), 'proposal');
       const viewport = before.outcome.destination.viewport;
       const dropsSuffix = viewport != null && viewport !== 'default' && replacement.outcome.address != null
         && before.outcome.address === replacement.outcome.address + '@' + viewport;
@@ -347,7 +345,7 @@ export function collectRouterMigrationRows(
   const { groups, resolver } = collectMigrationGroups(store, app, signal, target);
   return [...groups.values()].flatMap(group => {
     const rows = alternatives(resolver, group);
-    if (evidence) rows.forEach((row, i) => evidence.set(row, siteEvidence(resolver, group[i]!)));
+    if (evidence) rows.forEach((row, i) => evidence.set(row, siteEvidence(group[i]!)));
     return rows;
   });
 }
