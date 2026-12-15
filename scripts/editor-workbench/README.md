@@ -60,6 +60,28 @@ Use `--only` with `single`, `nested`, `typing`, `primary`, `capture`, `resource`
 `available`, `related` or `explain` to isolate a comparison. The full candidate
 run below also covers newer commands the published extension may not have.
 
+## TypeScript 7 rename interaction (opt-in)
+
+This **separate Windows x64 check** requires a trusted local copy of the
+[TypeScript 7 extension](https://marketplace.visualstudio.com/items?itemName=TypeScriptTeam.native-preview)
+(`TypeScriptTeam.native-preview` 1.0.2, Windows x64 VSIX; SHA-256 pinned in
+the script) as well as the candidate. It installs both in the disposable
+extensions directory. It doesn't download either extension. Tested with
+VS Code 1.150.0. Use the same `--extension-root` option as above if needed.
+
+~~~powershell
+node scripts/editor-workbench/native-rename.mjs --code $code --vsix $vsix --native-vsix $nativeVsix
+~~~
+
+The window opens HTML **before** TypeScript so the native provider can
+register after Aurelia. F12 on `greeting` goes to the declaration. F2 to
+`item` would capture a repeat local and must leave both files unchanged.
+F2 to `salute` must edit the declaration, script read and template together;
+one Undo must restore all three. Finally F2 on a script-only local must
+reach the native TypeScript server. Keep the private trace and screenshots
+with `result.json`; this tests provider interaction, not native checker
+support for Aurelia templates.
+
 ## Candidate journeys
 
 | Journey | What to look for |

@@ -91,6 +91,7 @@ export async function runWindow(install, name, journey) {
   const args = [
     workspaceRoot, "--goto", at, "--headless", "--new-window", "--disable-gpu",
     "--skip-welcome", "--skip-release-notes", "--disable-telemetry", "--disable-workspace-trust",
+    ...(journey.traceExtension ? ["--log", journey.traceExtension + ":trace"] : []),
     "--user-data-dir=" + userDataDirectory, "--extensions-dir=" + extensionsDirectory,
     "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
   ];
