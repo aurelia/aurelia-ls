@@ -9,7 +9,7 @@ import { corrected } from "./router-project-switch.js";
 import { showRouterDetails } from "./router-details.js";
 import { location, relatedSources } from "./router-migration-items.js";
 import { siteItems, guideTopic } from "./router-site-items.js";
-import { readRouterPlacements } from "./router-review-pages.js";
+import { readRouterPlacements, sameRouterInventory } from "./router-review-pages.js";
 import { routerPick } from "./router-pick.js";
 import { showGuideAndReturn } from "./router-guide-return.js";
 import type { createRouterGuide } from "./router-guide.js";
@@ -31,17 +31,21 @@ export async function inspectRouterSite(
   const { token } = cancellation;
   const owner = ctx.languageClient.sessionForUri(session.params.uri);
   if (!owner || !ready()) throw new ReviewChanged();
+  let verified = tools.inputs.revision;
   const read = async <T>(request: () => Promise<T>) => {
     const stamp = tools.inputs.revision;
     const response = await session.read(request);
     if (!ready() || tools.inputs.revision !== stamp) throw new ReviewChanged();
+    verified = stamp;
     return response;
   };
-  const placements = () => read(() => readRouterPlacements(lsp, {
+  const evidence = await read(() => readRouterPlacements(lsp, {
     ...session.params, target: index.target, reviewKey: index.reviewKey, siteId: site.siteId,
   }, token));
-  const evidence = await placements();
-  if (evidence.status !== "review" || !ready() || evidence.rows.length !== site.counts.rows) throw new ReviewChanged();
+  if (evidence.status !== "review" || !sameRouterInventory(index, evidence.first)
+    || !isDeepStrictEqual(site.counts, evidence.first.selected) || evidence.rows.length !== site.counts.rows) {
+    throw new ReviewChanged();
+  }
   const { first, rows } = evidence;
   const entry = rows.find(row => row.id === site.rowId);
   if (!entry || !isDeepStrictEqual(entry.source, site.source)) throw new ReviewChanged();
@@ -53,10 +57,10 @@ export async function inspectRouterSite(
   if (!guard?.ready()) throw new ReviewChanged();
   const current = () => ready() && guard.ready();
   const fresh = async () => {
-    if (!current() || !isDeepStrictEqual(evidence, await placements()) || !current()) throw new ReviewChanged();
+    if (!current() || !await read(evidence.revalidate) || !current()) throw new ReviewChanged();
     return true;
   };
-  const items = siteItems(vscode, index, site, rows);
+  const items = siteItems(vscode, index, site, rows, related.length > 0);
   const title = `${location(vscode, site.source)} · ${rows.length} placement${rows.length === 1 ? "" : "s"} · #2595 ${index.targetRevision.slice(0, 10)}`;
   const back = { title: "Back" };
   while (current()) {
@@ -82,7 +86,8 @@ export async function inspectRouterSite(
       return await showGuideAndReturn(vscode, tools.guide, guideTopic(site), current, token) ? "recheck" : "cancelled";
     } else if (item.action === "manual") {
       await fresh();
-      await tools.checks.show(token, fresh, site, tools.memory.history(owner, index, site));
+      const checked = await tools.checks.show(token, fresh, site, tools.memory.history(owner, index, site));
+      if (checked && tools.inputs.revision === verified) continue;
     } else if ((item.action === "placement" || item.action === "coverage") && item.explanation) {
       await fresh();
       const outcomes = { title: "Outcomes" };

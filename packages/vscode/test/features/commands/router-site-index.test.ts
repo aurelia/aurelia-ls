@@ -88,5 +88,5 @@ test("hidden terms only surface when searched, while omitted scope remains expli
   expect(hidden.detail).toContain("/secondary/url");
   expect(hidden.site).toBe(original);
   expect(hidden.detail).not.toContain("other-mount");
-  expect(siteItems(api, first, original, []).find(item => item.action === "coverage")?.description).toContain("placements");
+  expect(siteItems(api, first, original, [], false).find(item => item.action === "coverage")?.description).toContain("placements");
 });

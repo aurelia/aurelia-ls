@@ -15,7 +15,7 @@ import { migrationFilters, type MigrationFilter } from "./router-migration-items
 import { routerPick } from "./router-pick.js";
 import { chooseRouterProject, corrected, type RouterApp } from "./router-project-switch.js";
 import { RouterReviewMemory } from "./router-review-memory.js";
-import { readRouterSites } from "./router-review-pages.js";
+import { readRouterSites, sameRouterInventory, sameRouterSelection } from "./router-review-pages.js";
 import { projectItems } from "./router-site-items.js";
 import { inspectRouterSite, ReviewChanged } from "./router-site-review.js";
 
@@ -132,8 +132,8 @@ async function reviewProject(
       const value = await session.read(() => lsp.getRouterMigrationSites({
         ...params, reviewKey: first.reviewKey, page: { size: 1, cursor: null },
       }, token));
-      if (!ready() || inputs.revision !== observed || value?.status !== "review" || value.reviewKey !== first.reviewKey
-        || value.target !== first.target || value.revision !== first.revision) throw new ReviewChanged();
+      if (!ready() || inputs.revision !== observed || value?.status !== "review"
+        || !sameRouterSelection(first, value)) throw new ReviewChanged();
       verified = observed;
       return true;
     };
@@ -145,7 +145,7 @@ async function reviewProject(
     let search = "";
     let resume = true;
     while (ready()) {
-      if (list.status !== "review") throw new ReviewChanged();
+      if (list.status !== "review" || !sameRouterInventory(first, list.first)) throw new ReviewChanged();
       // The guard was created *after* reading the index. A registration or
       // dependency without any router site may already have changed in flight.
       // Recheck the whole key rather than assuming every file event mattered.
@@ -189,7 +189,9 @@ async function reviewProject(
       } else {
         await fresh();
         if (item.action === "manual") {
-          await checks.show(token, fresh);
+          // An accepted checklist has just revalidated the same inventory.
+          // The loop still checks for any movement since that read.
+          if (await checks.show(token, fresh)) continue;
         } else if (item.action === "filter") {
           const config = first.configuration?.source;
           const fromConfig = config != null && sameDocumentUri(vscode, config.uri, params.uri);

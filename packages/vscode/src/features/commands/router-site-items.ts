@@ -1,7 +1,7 @@
 import type { RouterMigrationEntry, RouterMigrationSite, RouterMigrationSiteReview } from "@aurelia-ls/language-server/protocol";
 import type { VscodeApi } from "../../vscode-api.js";
 import {
-  countText, location, placementItem, relatedSources, scopeText, totalsText, type MigrationFilter, type MigrationItem,
+  countText, location, placementItem, scopeText, totalsText, type MigrationFilter, type MigrationItem,
 } from "./router-migration-items.js";
 import { corrected } from "./router-project-switch.js";
 import type { RouterGuideTopic } from "./router-guide.js";
@@ -147,6 +147,7 @@ export function projectItems(
 
 export function siteItems(
   vscode: VscodeApi, review: RouterMigrationSiteReview, site: RouterMigrationSite, rows: readonly RouterMigrationEntry[],
+  hasRelatedSources: boolean,
 ) {
   const items: MigrationItem[] = [];
   if (review.target === corrected) items.push({
@@ -154,7 +155,7 @@ export function siteItems(
     detail: "Check one source edit across every placement or see why it cannot be proposed.",
   });
   if (site.source) items.push({ action: "open", label: "Open Source", description: location(vscode, site.source) });
-  if (rows.some(row => relatedSources(vscode, row).length)) {
+  if (hasRelatedSources) {
     items.push({ action: "related", label: "Related Sources", detail: "Owners, registrations, route declarations and mounts" });
   }
   if (site.omissions.length) {

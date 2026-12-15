@@ -88,7 +88,9 @@ export class RouterChecks {
       if (checked && !token.isCancellationRequested && await revalidate()) {
         for (const item of items) if (item.key) selected.delete(item.key);
         for (const item of checked) if (item.key) selected.add(item.key);
+        return true;
       }
+      return false;
     };
     return { label, show };
   }

@@ -105,6 +105,7 @@ const changedOnly: RouterMigrationSiteReview = {
 };
 const siteRequest = { uri: origin, documentVersion: 1, target, page: { size: 50, cursor: null } };
 const placementRequest = { ...siteRequest, reviewKey: review.reviewKey, siteId: site.siteId };
+const recheckRequest = { ...placementRequest, previousEvidenceKeys: [review.evidenceKey] };
 
 type Item = QuickPickItem & Partial<MigrationItem> & { readonly filter?: MigrationFilter };
 const pickAction = (action: MigrationItem["action"]) => (items: readonly Item[]) => items.find(item => item.action === action);
@@ -319,7 +320,7 @@ test("shows full project counts and placement evidence, then revalidates the sit
   // Opening the site, showing each page, returning from the modal and navigating require fresh reads.
   expect(h.message.mock.calls.length).toBeGreaterThan(2);
   expect(h.getRouterMigration.mock.calls.map(([request]) => request))
-    .toEqual(Array(h.message.mock.calls.length + 3).fill(placementRequest));
+    .toEqual([placementRequest, ...Array(h.message.mock.calls.length + 2).fill(recheckRequest)]);
   const items = h.pick.mock.calls[0]![0];
   expect(items[0]).toMatchObject({ label: "1 of 4 sites changed · 1 of 5 placements",
     detail: expect.stringMatching(/unsaved.*1 unresolved.*1 gap/u) });
@@ -332,6 +333,68 @@ test("shows full project counts and placement evidence, then revalidates the sit
   expect(h.recorded.shownDocuments[0]?.doc.uri.toString()).toBe(call.uri);
   expect(h.recorded.shownDocuments[0]?.opts).toMatchObject({ selection: range });
 });
+
+test.each(["current", "legacy", "stale tail", "wrong key", "missing key", "wrong cursor", "invented rows",
+  "unsolicited", "legacy drift", "coverage", "aggregate", "cancel", "watched change"])(
+  "checks every page before navigating a six-page site: %s", async mode => {
+    const h = harness();
+    const n = 6;
+    const selected = { ...groupCounts, rows: n, imperative: n, changed: n - 1 };
+    const all = { ...counts, rows: n + 3, imperative: n, changed: n - 1 };
+    h.getRouterMigrationSites.mockResolvedValue({
+      ...index, selected: all, totals: all, pageCounts: all,
+      rows: [{ ...site, counts: selected, matching: selected }, ...controls],
+    });
+    const cursor = (i: number) => i > 0 && i < n ? "next-" + i : null;
+    const pages = Array.from({ length: n }, (_, i) => ({
+      ...review, selected, totals: all, evidenceKey: "page-" + i, page: page(1, n, cursor(i), cursor(i + 1)),
+      rows: i === 0 ? [entry] : i === n - 1 ? [review.rows[1]!] : [{ ...entry, id: "mount-" + i }],
+    }));
+    h.getRouterMigration.mockImplementation(async request => {
+      const start = pages.findIndex(p => p.page.cursor === request.page?.cursor);
+      const full = pages[start]!;
+      const expected = request.previousEvidenceKeys;
+      if (!expected) {
+        if (mode === "unsolicited") return { status: "unchanged", evidenceKeys: [], nextCursor: null };
+        if (start === n - 1 && mode === "coverage") return { ...full, coverage: "complete" };
+        if (start === n - 1 && mode === "aggregate") return { ...full, totals: counts };
+        return full;
+      }
+      if (mode === "legacy" || mode === "legacy drift") {
+        // Old peers ignore the new selector. Do not equate an echoed key with the actual page.
+        if (mode === "legacy drift" && start === n - 1) {
+          return { ...full, rows: [{ ...full.rows[0]!, reason: "changed while displayed" }] };
+        }
+        return full;
+      }
+      const checked = pages.slice(start, start + expected.length);
+      const keys = checked.map(p => p.evidenceKey);
+      if (start && mode === "stale tail") return { status: "stale" };
+      if (mode === "wrong key") keys[keys.length - 1] = "unrelated";
+      if (mode === "missing key") keys.pop();
+      if (mode === "cancel") h.progress.cancel();
+      if (mode === "watched change") h.watcher.fireDelete(h.vscode.Uri.parse("file:///repo/app/off-page.ts"));
+      return {
+        status: "unchanged", evidenceKeys: keys, nextCursor: mode === "wrong cursor" ? null : checked.at(-1)!.page.nextCursor,
+        ...(mode === "invented rows" ? { rows: [] } : {}),
+      };
+    });
+    h.pick.mockImplementationOnce(pickAction("site")).mockImplementationOnce(pickAction("open"));
+    await h.run();
+    const checked = h.getRouterMigration.mock.calls.map(([p]) => p).filter(p => p.previousEvidenceKeys);
+    if (mode === "current" || mode === "stale tail") {
+      expect(checked.map(p => [p.page!.cursor, p.previousEvidenceKeys])).toEqual([
+        [null, ["page-0", "page-1", "page-2", "page-3"]], ["next-4", ["page-4", "page-5"]],
+      ]);
+    }
+    if (mode === "legacy" || mode === "legacy drift") expect(checked).toHaveLength(n);
+    if (["unsolicited", "coverage", "aggregate"].includes(mode)) expect(h.pick).toHaveBeenCalledOnce();
+    const allowed = mode === "current" || mode === "legacy";
+    expect(h.recorded.shownDocuments).toHaveLength(allowed ? 1 : 0);
+    if (!allowed && mode !== "cancel") expect(h.message.mock.calls.at(-1)?.[0]).toContain("changed");
+    expect(h.getRouterMigrationEdit).not.toHaveBeenCalled();
+  },
+);
 
 test("compares active URLs by role across routers only when the evidence fits and is complete", () => {
   const { vscode } = createVscodeApi();
@@ -395,7 +458,7 @@ test("navigates the second mount's declaration, not just the first matching owne
     .mockImplementationOnce(items => items.find(item => item.label === "Placement" && item.detail?.includes("South")));
   await h.run();
   expect(h.recorded.shownDocuments[0]?.doc.uri.toString()).toBe(south.uri);
-  expect(h.getRouterMigration.mock.calls.map(([request]) => request)).toEqual(Array(3).fill(placementRequest));
+  expect(h.getRouterMigration.mock.calls.map(([request]) => request)).toEqual([placementRequest, recheckRequest, recheckRequest]);
 });
 
 test.each(["LF", "CRLF", "edited", "dirty", "disk changed", "line added", "live", "late change"])(
@@ -690,7 +753,8 @@ test("a watched route change during a change request cannot display an obsolete 
   expect(h.open).not.toHaveBeenCalled();
 });
 
-test.each(["missing mount", "different site", "mismatched source", "missing selection", "wrong key"])(
+test.each(["missing mount", "different site", "mismatched source", "missing selection", "wrong key",
+  "other project", "placement totals", "wrong version", "other revision"])(
   "rejects a detached or incomplete placement group before offering actions: %s", async outcome => {
     const h = harness();
     const rows = [...review.rows];
@@ -700,6 +764,10 @@ test.each(["missing mount", "different site", "mismatched source", "missing sele
     if (outcome === "missing selection") rows[0] = { ...entry, id: "another" };
     h.getRouterMigration.mockResolvedValue({
       ...review, rows, page: page(rows.length), reviewKey: outcome === "wrong key" ? "foreign" : review.reviewKey,
+      ...(outcome === "other project" && { projectKey: "sibling" }),
+      ...(outcome === "placement totals" && { selected: { ...groupCounts, changed: 2, unchanged: 0 } }),
+      ...(outcome === "wrong version" && { documentVersion: 2 }),
+      ...(outcome === "other revision" && { revision: "inventory-2" }),
     });
     h.pick.mockImplementationOnce(pickAction("site"));
     await h.run();
