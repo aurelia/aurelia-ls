@@ -15,13 +15,18 @@ test('a deliberately shallow app cannot certify that no binding observation issu
   try {
     const app = await runtime.openApp({ analysisDepth: 'runtime-topology' });
     const shallow = app.ask({ kind: 'observation-issues' });
-    expect(shallow).toMatchObject({ result: 'answered', coverage: 'open', page: { totalRows: 0 } });
+    expect(shallow).toMatchObject({
+      result: 'answered', coverage: 'open', diagnosticOmissions: ['binding-observation'], page: { totalRows: 0 },
+    });
     expect(shallow.summary).toContain("Use analysisDepth='binding-observation'");
     for (const kind of ['app-diagnostics', 'app-diagnostic-summary'] as const) {
       expect(app.ask({ kind, page: { size: 0 } })).toMatchObject({
-        coverage: 'open', value: { displayText: expect.stringContaining('Binding observation was not checked') },
+        coverage: 'open', diagnosticOmissions: ['binding-observation'],
+        value: { displayText: expect.stringContaining('Binding observation was not checked') },
       });
-      expect(app.ask({ kind, diagnosticProjection: 'available-products' }).coverage).toBe('complete');
+      const available = app.ask({ kind, diagnosticProjection: 'available-products' });
+      expect(available.coverage).toBe('complete');
+      expect(available).not.toHaveProperty('diagnosticOmissions');
     }
     const ordinary = await runtime.answerAppQuery({ ...request, kind: 'observation-issues' });
     expect(ordinary).toMatchObject({
@@ -57,8 +62,52 @@ test('overview diagnostic pages stay on the issuing projection in single and bat
     expect(explicit.analysisDepth).toBe('binding-observation');
     const stale = await runtime.answerAppQuery({ ...request, ...shallowPage! });
     expect(stale).toMatchObject({ result: 'invalid', page: { cursorProblem: { kind: 'stale' } } });
+    expect(stale).not.toHaveProperty('diagnosticOmissions');
+    expect(stale.value).toMatchObject({ displayText: stale.summary });
     expect(stale.continuations ?? []).toEqual([]);
   } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
+test('batch metadata remains tied to the issuing boundary, not the shape requested for one child', async () => {
+  const app = routerReviewApp();
+  const runtime = await createSemanticRuntime({
+    workspaceRoot: app.root, projects: [{ projectKey: 'example', rootDir: app.root }],
+  });
+  try {
+    const options = { ...request, analysisDepth: 'binding-observation', includeAuthoringTemplates: true } as const;
+    const missing = { kind: 'template-references' } as const;
+    const files = { kind: 'source-files', page: { size: 0 } } as const;
+    for (const queries of [[], [missing], [files]]) {
+      const { value } = await runtime.answerAppQueries({
+        ...options, queries, includeAppProfile: true, includeAppQueryClaimProfiles: true,
+      });
+      const project = queries[0] === files;
+      expect(value).toMatchObject({
+        projectKey: project ? 'example' : null,
+        analysisDepth: project ? options.analysisDepth : null,
+        appWorldOpened: false, applicationEntrypointPolicy: null, templateAnalysisBreadth: null,
+        authoringTemplateLimit: 0, authoringTemplateSourceFileCount: 0, includeAuthoringTemplates: false,
+        queryCount: queries.length, appProfile: null, appQueryClaimProfiles: [],
+      });
+      expect(value.displayText).toContain('Profiles: omitted');
+      if (queries[0] === missing) expect(value.displayText).toContain('#1 template-references result=invalid');
+    }
+
+    const batch = await runtime.answerAppQueries({
+      ...options, includeAppQueryClaimProfiles: true, queries: [files, { kind: 'app-diagnostics' }, missing],
+    });
+    expect(batch).toMatchObject({
+      result: 'answered', coverage: 'complete', analysisDepth: options.analysisDepth,
+      value: {
+        projectKey: 'example', appWorldOpened: true, queryCount: 3, includeAuthoringTemplates: true,
+        authoringTemplateLimit: null, appProfile: null,
+      },
+    });
+    expect(batch.value.rows.map(row => row.answer.result)).toEqual(['answered', 'answered', 'invalid']);
+    expect(batch.value.displayText).toContain('Profiling fields were included');
+    expect(batch.value.displayText).toContain('#3 template-references result=invalid');
+    expect(batch.value.appQueryClaimProfiles.length).toBeGreaterThan(0);
+  } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
 }, 60_000);
 
 test('a source cutoff remains visible through overview, batch, and size-zero diagnostics', async () => {
@@ -78,6 +127,8 @@ test('a source cutoff remains visible through overview, batch, and size-zero dia
       expect(answer).toMatchObject({ coverage: 'truncated', value: { displayText: expect.stringContaining('Diagnostic coverage: truncated') } });
     }
     expect(batch.value.displayText).toContain('Child exceptions (2)');
+    expect(batch.value.displayText.match(/Source discovery stopped/g)).toHaveLength(1);
+    expect(batch.value.displayText).not.toContain('authoring template limit');
   } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
 }, 60_000);
 

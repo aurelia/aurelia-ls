@@ -495,11 +495,20 @@ presentation of the observed rows, not coverage of all eligible owners.
 Conversely, `page.size: 0` can return zero of two rows with complete coverage.
 Paging changes which results you see, not which owners were checked.
 
-Follow the reason in the diagnostic answer's `value.displayText`. For an
-authoring limit, repeat the same diagnostic query without the limit and
-without the old cursor. A later limited request can reuse that wider
-analysis. Don't infer truncation from the limit alone or assume that
-removing it can repair a source-discovery gap.
+For automated checks, use the affected answer's `diagnosticOmissions`
+alongside `coverage`, not the wording in `value.displayText`. The batch
+text groups causes even beyond the first eight summaries; each child
+keeps its own evidence. Invalid cursors must be retried without the cursor.
+
+| Omission | What to check |
+|---|---|
+| `authoring-template-limit` | Repeat without the compilation limit or the old cursor. A later limited request may reuse the wider analysis. |
+| `source-discovery` | Review discovery limits and the intended project boundary. Removing the compilation cap alone cannot restore undiscovered files. |
+| `unresolved-registration` | Check the registration path before assuming the resource is missing. |
+| `binding-observation` | Reopen at `analysisDepth: "binding-observation"` if those checks are required. |
+
+More than one cause can apply. The field is optional: its absence is
+not proof that an answer is complete.
 
 ### Review a router link (development preview)
 

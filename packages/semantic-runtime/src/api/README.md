@@ -185,9 +185,11 @@ static-evaluation/type-system/resource/template phase summaries, static-evaluati
 counters, TypeSystem compiler-option shape, Program root/source-file composition, compiler-host cache counters,
 aggregate template expression type-cache counters, and opt-in phase memory deltas because those are memory/CPU
 attribution facts rather than ordinary app-building guidance.
-The batch value owns compact `displayText` too. It lists each child query kind, materialization policy, and child answer
-summary, and explicitly reminds callers that profiling fields are opt-in. Public transports should forward that text so
-one batch can be both the low-token human orientation and the structured query result.
+The batch value owns compact `displayText` too. It samples up to eight children (kind, materialization policy and
+answer summary), reports child exceptions separately and explains diagnostic omissions from **all** answered children.
+Each distinct cause appears once with up to eight numbered labels and a count of the remainder. The collection's own
+coverage is independent of every child. Inspect `rows[i].answer` for the full details, paging and any child-specific
+guidance. Forward the batch text; do not reconstruct an omission from a child's display text or requested budget.
 App-query and app-builder answers may also carry typed `continuations`. A continuation is a followable next move, not a
 diagnostic or ranking score: `kind` is the canonical `InquiryContinuationKind` action; app-world targets use
 `targetQueryKind` plus a shaped `targetQuery`, while app-builder targets use `targetAppBuilderQueryKind` plus a shaped
@@ -498,6 +500,15 @@ an owner outside the selected authoring scope, or opting out of standalone compi
 A wider retained graph may already cover every owner even when the new request specifies a limit.
 Page counts and `presentation.complete` describe the observed rows, not coverage of omitted owners.
 Recheck without the compilation limit to cover those owners; increasing the diagnostic page size does not help.
+
+Affected answers expose an optional `diagnosticOmissions` list alongside `coverage`, including on a zero-size page.
+The primary template cause is `source-discovery` (discovery cut short), `authoring-template-limit` (relevant owner
+omitted), or `unresolved-registration` (open registration may hide diagnostics), in that order. The first two make
+coverage truncated; the third leaves it open. Ordinary app diagnostics can also omit `binding-observation` when a
+shallower graph answers. That independent cause can accompany the primary one. It applies to shallow observation
+issues too, not the overview's deliberately narrower `available-products` request. An app overview forwards its
+diagnostic summary's causes. Invalid pages never confer evidence. Absence of the list on another answer (including
+other open answers) is not evidence of completeness; always inspect the result, selection and coverage axes.
 
 `AttributeInterpretationExplanation` is the projection-only compiler companion for one exact top-level authored HTML
 attribute name. The cursor must fall inside the exact name span; attribute values, expression tokens, and secondary

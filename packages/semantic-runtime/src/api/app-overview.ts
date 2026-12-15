@@ -1,5 +1,6 @@
 import {
   SemanticAppQueryKind,
+  SemanticRuntimeAnswerCoverage,
   SemanticRuntimeAnswerResult,
   type SemanticAppOverviewRequest,
   type SemanticAppOverviewResult,
@@ -23,7 +24,7 @@ import {
   type SemanticSourceReference,
 } from './source-reference.js';
 import { semanticTypeScriptEnvironmentDisplayText } from './typescript-environment.js';
-import { diagnosticCoverageNotice } from './app-diagnostics.js';
+import { diagnosticOmissionNotice } from './app-diagnostics.js';
 
 export function readSemanticAppOverview(
   ask: (query: SemanticAppQuery) => SemanticRuntimeAnswer<unknown>,
@@ -57,30 +58,26 @@ export function readSemanticAppOverview(
     workspace: null,
     versionRelation: 'workspace-not-found',
   };
-  const value: SemanticAppOverviewResult = {
-    displayText: semanticAppOverviewDisplayText({
-      buildProfile,
-      typeScript,
-      summary,
-      topology,
-      diagnostics,
-      analysisLimitations,
-      openSeams,
-    }, diagnosticCoverageNotice(diagnostics.coverage, sourceDiscoveryTruncated)),
-    buildProfile,
-    typeScript,
-    summary,
-    topology,
-    diagnostics,
-    analysisLimitations,
-    openSeams,
-  };
+  const contents = { buildProfile, typeScript, summary, topology, diagnostics, analysisLimitations, openSeams };
+  const { coverage, diagnosticOmissions } = diagnostics;
+  const notice = diagnosticOmissions?.map(reason => diagnosticOmissionNotice(reason, diagnostics.analysisDepth)).join(' ')
+    || overviewCoverageFallback(coverage, sourceDiscoveryTruncated);
   return answer(
     SemanticRuntimeAnswerResult.Answered,
     `Read app overview: ${summary.summary} ${diagnostics.summary} ${analysisLimitations.summary}`,
-    value,
-    { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, coverage: diagnostics.coverage },
+    { displayText: semanticAppOverviewDisplayText(contents, notice), ...contents },
+    { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, coverage, diagnosticOmissions },
   );
+}
+
+// Standalone callers can supply a legacy summary without an issuing reason.
+// In particular, "not cut off by discovery" does not prove a specific cap.
+function overviewCoverageFallback(coverage: SemanticRuntimeAnswerCoverage, sourceDiscoveryTruncated?: boolean): string | null {
+  if (coverage === SemanticRuntimeAnswerCoverage.Complete) return null;
+  if (coverage === SemanticRuntimeAnswerCoverage.Truncated && sourceDiscoveryTruncated) {
+    return diagnosticOmissionNotice('source-discovery');
+  }
+  return `Diagnostic coverage: ${coverage}. See the diagnostic summary for the cause.`;
 }
 
 function summarizeCollectionAnswer<TValue extends object>(

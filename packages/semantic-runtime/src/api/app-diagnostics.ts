@@ -3,6 +3,7 @@ import { externalizeSourceFileRole } from '../kernel/source-classification.js';
 import type { ProjectBootFrame } from '../boot/frames.js';
 import { semanticSourceReferenceHostPath } from '../boot/source-ownership.js';
 import { DiIssueSubjectKind } from '../di/di-issue.js';
+import { SemanticAppAnalysisDepth, semanticAppAnalysisDepthSatisfies } from '../configuration/app-analysis.js';
 import { SemanticRuntimeAnswerCoverage } from './contracts.js';
 import type {
   SemanticAppDiagnosticPhase,
@@ -13,6 +14,7 @@ import type {
   SemanticAppQueryKind,
   SemanticConfigurationIssueRow,
   SemanticDiIssueRow,
+  SemanticDiagnosticOmission,
   SemanticDialogIssueRow,
   SemanticEvaluationIssueRow,
   SemanticFetchClientIssueRow,
@@ -20,6 +22,7 @@ import type {
   SemanticResourceIssueRow,
   SemanticRouterIssueRow,
   SemanticRouteRecognizerIssueRow,
+  SemanticRuntimeAnswer,
   SemanticStateIssueRow,
   SemanticTemplateDiagnosticRow,
   SemanticTypeScriptDiagnosticRow,
@@ -30,22 +33,41 @@ import {
   type SemanticSourceReference,
 } from './source-reference.js';
 
-/** Explain incomplete diagnostic projections even on pages with no returned rows. */
-export function diagnosticCoverageNotice(
-  coverage: SemanticRuntimeAnswerCoverage,
-  sourceDiscoveryTruncated: boolean | undefined,
-): string | null {
-  if (coverage === SemanticRuntimeAnswerCoverage.Open) {
-    return 'Diagnostic coverage: open. Unresolved registrations may hide template diagnostics.';
+export type TemplateDiagnosticOmission = Exclude<SemanticDiagnosticOmission, 'binding-observation'>;
+
+const completeDiagnostics = {
+  coverage: SemanticRuntimeAnswerCoverage.Complete, diagnosticOmissions: undefined, notice: null,
+} as const;
+
+/** Template coverage has a primary cause. A missing observation tier is
+ * independent and can coexist with it. Only pass depth when that tier was requested. */
+export function diagnosticScope(template: TemplateDiagnosticOmission | null, depth?: SemanticAppAnalysisDepth) {
+  const shallow = depth != null && !semanticAppAnalysisDepthSatisfies(depth, SemanticAppAnalysisDepth.BindingObservation);
+  if (!template && !shallow) return completeDiagnostics;
+  const diagnosticOmissions: SemanticDiagnosticOmission[] = [];
+  if (template) diagnosticOmissions.push(template);
+  if (shallow) diagnosticOmissions.push('binding-observation');
+  const coverage = template === 'source-discovery' || template === 'authoring-template-limit'
+    ? SemanticRuntimeAnswerCoverage.Truncated
+    : SemanticRuntimeAnswerCoverage.Open;
+  const notice = diagnosticOmissions.map(reason => diagnosticOmissionNotice(reason, depth)).join(' ');
+  return { coverage, diagnosticOmissions, notice };
+}
+
+export function diagnosticOmissionNotice(
+  reason: SemanticDiagnosticOmission, depth?: SemanticRuntimeAnswer<unknown>['analysisDepth'],
+): string {
+  switch (reason) {
+    case 'source-discovery':
+      return 'Diagnostic coverage: truncated. Source discovery stopped before checking the entire project.';
+    case 'authoring-template-limit':
+      return 'Diagnostic coverage: truncated. The authoring template limit left at least one selected owner unchecked. Recheck without authoringTemplateLimit.';
+    case 'unresolved-registration':
+      return 'Diagnostic coverage: open. Unresolved registrations may hide template diagnostics.';
+    case 'binding-observation':
+      return 'Binding observation was not checked' + (depth ? ` at analysisDepth='${depth}'` : '')
+        + ". Use analysisDepth='binding-observation' to include it.";
   }
-  if (coverage === SemanticRuntimeAnswerCoverage.Truncated) {
-    // Standalone overview readers can supply a child without the issuing project's discovery facts.
-    if (sourceDiscoveryTruncated == null) return 'Diagnostic coverage: truncated. See the diagnostic summary for the cause.';
-    return sourceDiscoveryTruncated
-      ? 'Diagnostic coverage: truncated. Source discovery stopped before checking the entire project.'
-      : 'Diagnostic coverage: truncated. The authoring template limit left at least one selected owner unchecked. Recheck without authoringTemplateLimit.';
-  }
-  return null;
 }
 
 export function appDiagnosticRows(

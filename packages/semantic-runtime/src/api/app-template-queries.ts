@@ -50,7 +50,7 @@ import {
 import {
   readSemanticTemplateCursorInfo,
   readSemanticTemplateCompletions,
-  readSemanticTemplateDiagnosticCoverage,
+  readSemanticTemplateDiagnosticOmission,
   readSemanticTemplateDiagnostics,
   readTemplateDiagnosticRows,
   readTemplateCursorOwnerContext,
@@ -1059,11 +1059,9 @@ export class SemanticAppTemplateQueries {
     );
   }
 
-  templateDiagnosticCoverage(
-    sourceFile: SemanticRuntimeSourceFileInput | null | undefined,
-  ): SemanticRuntimeAnswerCoverage {
+  templateDiagnosticOmission(sourceFile: SemanticRuntimeSourceFileInput | null | undefined) {
     this.requireCurrentGeneration();
-    return readSemanticTemplateDiagnosticCoverage(this.store, this.emission, sourceFile);
+    return readSemanticTemplateDiagnosticOmission(this.store, this.emission, sourceFile);
   }
 
   private requireCurrentGeneration(): void {

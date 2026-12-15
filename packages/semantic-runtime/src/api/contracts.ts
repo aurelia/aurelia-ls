@@ -1199,6 +1199,13 @@ export interface SemanticTemplateDiagnosticsQuery {
   readonly detail?: SemanticRuntimeDetail | `${SemanticRuntimeDetail}`;
 }
 
+/** Causes observed by the issuing diagnostic projection, independent of paging. */
+export type SemanticDiagnosticOmission =
+  | 'source-discovery'
+  | 'authoring-template-limit'
+  | 'unresolved-registration'
+  | 'binding-observation';
+
 export interface SemanticRuntimeAnswer<TValue> {
   readonly schemaVersion: typeof SEMANTIC_RUNTIME_API_VERSION;
   /** Whether execution produced an answer, independently from selection, coverage, and paging. */
@@ -1207,6 +1214,8 @@ export interface SemanticRuntimeAnswer<TValue> {
   readonly selection: InquiryAnswerSelection;
   /** Completeness of the semantic basis, independent of whether the row payload is paged. */
   readonly coverage: InquiryAnswerCoverage;
+  /** Only on answered, incomplete diagnostic projections. Absence is not a completeness claim. */
+  readonly diagnosticOmissions?: readonly SemanticDiagnosticOmission[];
   readonly summary: string;
   readonly value: TValue;
   /**

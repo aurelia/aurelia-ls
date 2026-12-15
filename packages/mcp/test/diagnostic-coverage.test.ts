@@ -1,13 +1,17 @@
 import path from 'node:path';
 import { expect, test } from 'vitest';
-import type { SemanticRuntimeAnswer } from '@aurelia-ls/semantic-runtime';
+import type { SemanticRuntimeAnswer, SemanticRuntimeAppQueryBatchResult } from '@aurelia-ls/semantic-runtime';
 import { routerReviewApp } from '../../semantic-runtime/test/support/router-review-app.js';
 import { AureliaMcpSemanticRuntimeAdapter } from '../src/runtime-adapter.js';
 import { aureliaToolOperations } from '../src/tools.js';
+import { expertBatch } from '../src/query-guidance.js';
 
 const markup = '<em>${title}</em> <b>${count}</b>';
 const budgetNotice = /Diagnostic coverage: truncated\..*authoring template limit/i;
-const partial = { coverage: 'truncated', value: { displayText: expect.stringMatching(budgetNotice) } };
+const partial = {
+  coverage: 'truncated', diagnosticOmissions: ['authoring-template-limit'],
+  value: { displayText: expect.stringMatching(budgetNotice) },
+};
 
 test('diagnostic coverage follows the compiled owners, not page fullness, a batch envelope or the requested cap', async () => {
   const app = routerReviewApp();
@@ -97,6 +101,26 @@ import template from './tiles.html';
     expect(warnings[0]).toContain('#1 app-diagnostics, #2 app-diagnostic-summary, #3 template-diagnostics, #4 app-overview');
     expect(warnings[0]).not.toContain('#5');
 
+    // Neither the eight preview rows nor eight earlier exceptions may hide a
+    // real omission. A cursor refusal isn't another partial diagnostic.
+    const invalid = { kind: 'app-diagnostics', sourceFile, page: { cursor: 'not-a-cursor' } };
+    const late = await ask('app_query_batch', { queries: [
+      ...Array.from({ length: 8 }, () => invalid),
+      ...Array.from({ length: 9 }, () => ({ kind: 'app-diagnostics', sourceFile, page })),
+    ] });
+    const issued = late.answer.value as SemanticRuntimeAppQueryBatchResult;
+    for (const { answer } of issued.rows.slice(0, 8)) {
+      expect(answer).toMatchObject({ result: 'invalid', coverage: 'not-applicable' });
+      expect(answer).not.toHaveProperty('diagnosticOmissions');
+      expect(answer.value).not.toMatchObject({ displayText: expect.stringMatching(budgetNotice) });
+    }
+    for (const { answer } of issued.rows.slice(8)) expect(answer).toMatchObject(partial);
+    expect(issued.displayText).not.toContain('Diagnostics: returned');
+    expect(issued.displayText).toContain('#9 app-diagnostics');
+    expect(issued.displayText).toContain('#16 app-diagnostics, +1 more: Diagnostic coverage: truncated.');
+    expect(late.text.match(/authoring template limit/gi)).toHaveLength(1);
+    expect(expertBatch({ ...late.answer, value: issued }).value).toBe(issued);
+
     // Reusing the wider graph is valid. Even an empty page of that graph
     // covers both owners; presentation.complete still describes the page.
     const all = await ask('app_diagnostics', { ...selected, authoringTemplateLimit: undefined });
@@ -112,6 +136,7 @@ import template from './tiles.html';
     expect(warm.text).toContain('Page: returned 0 of 2');
     expect(warm.text).not.toContain('coverage=truncated');
     expect(warm.text).not.toMatch(budgetNotice);
+    expect(warm.answer).not.toHaveProperty('diagnosticOmissions');
   } finally {
     await adapter.dispose();
     app.dispose();

@@ -3,6 +3,7 @@ import { readSemanticAppQueryCatalog, type SemanticRuntimeAnswer } from '@aureli
 import { routerReviewApp } from '../../semantic-runtime/test/support/router-review-app.js';
 import { AureliaMcpSemanticRuntimeAdapter } from '../src/runtime-adapter.js';
 import { SemanticRuntimeSessionRegistry } from '../src/session-registry.js';
+import { expertBatch } from '../src/query-guidance.js';
 import { aureliaTaskOperations } from '../src/tasks/index.js';
 import { aureliaToolOperations, type AureliaToolOperation } from '../src/tools.js';
 
@@ -70,6 +71,13 @@ test('expert guidance follows the query kind, not authored lines or the retained
     const raw = await sessions.run({ workspaceRoot }, context =>
       context.runtime.answerAppQuery({ kind: queryKind, cursor, appRetention: 'retain-app' }));
     expect(raw.value).toMatchObject({ displayText: expect.not.stringContaining('aurelia_template_completions') });
+    const original = await sessions.run({ workspaceRoot }, context =>
+      context.runtime.answerAppQueries({ queries: [{ kind: 'source-files' }, { kind: queryKind, cursor }] }));
+    const guided = expertBatch(original);
+    expect(guided.value.rows[0]).toBe(original.value.rows[0]);
+    expect(guided.value.rows[1]).not.toBe(original.value.rows[1]);
+    expect(guided.value.rows[1]!.answer.value).toMatchObject({ displayText: expect.stringContaining('aurelia_template_completions') });
+    expect(original.value.rows[1]!.answer.value).toMatchObject({ displayText: expect.not.stringContaining('aurelia_template_completions') });
     const explain = await ask(tasks, 'aurelia_explain', { workspaceRoot, ...cursor });
     expect(explain.answer.value).toMatchObject({ selectedDefinition: { name: 'example\nNext: author' } });
     expect(explain.text).toContain('Next: author');

@@ -211,29 +211,13 @@ function semanticAnswerDisplayText(value: unknown): string | null {
     lines.push(rowPreview);
   }
   if (isRecord(value.value) && Array.isArray(value.value.rows) && typeof value.value.queryCount === 'number') {
-    const notices = new Map<string, string[]>();
     for (const [index, child] of value.value.rows.entries()) {
       if (!isRecord(child) || !isRecord(child.answer) || child.answer.result !== 'answered') continue;
-      // SR's compact batch samples only the first display line. Keep the
-      // issuer's coverage notice, not the samples or a guess from the cap.
-      if (child.answer.coverage === 'truncated' && typeof child.queryKind === 'string'
-        && ['app-diagnostics', 'app-diagnostic-summary', 'template-diagnostics', 'app-overview'].includes(child.queryKind)) {
-        const notice = topLevelDisplayText(child.answer.value)?.split('\n')
-          .find(line => line.startsWith('Diagnostic coverage: truncated.'))
-          ?? 'Diagnostic coverage: truncated. Inspect the child answer in structuredContent.';
-        const labels = notices.get(notice) ?? [];
-        labels.push(`#${index + 1} ${child.queryKind}`);
-        notices.set(notice, labels);
-      }
       const evidence = editEvidence(child.answer.value);
       if (evidence == null) continue;
       lines.push(`#${index + 1} ${String(child.queryKind)}:`, ...evidence, ...editFollowUp(child.answer));
       const childPage = semanticAnswerPageText(child.answer.page);
       if (childPage) lines.push(childPage);
-    }
-    for (const [notice, labels] of notices) {
-      const more = labels.length > 8 ? `, +${labels.length - 8} more` : '';
-      lines.push(`${labels.slice(0, 8).join(', ')}${more}: ${notice}`);
     }
   }
   const continuations = semanticAnswerContinuationText(value);

@@ -2,6 +2,7 @@ import path from 'node:path';
 import { expect, test } from 'vitest';
 import type { SemanticAppDiagnosticsResult, SemanticRuntimeAnswer } from '../src/api/contracts.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
+import { readSemanticAppOverview } from '../src/api/app-overview.js';
 import { routerReviewApp } from './support/router-review-app.js';
 
 const markup = '<em>${caption}</em> <b>${total}</b>';
@@ -10,6 +11,7 @@ const file = (filePath: string) => ({ filePath });
 const diagnostics = (filePath: string) => ({ kind: 'app-diagnostics', sourceFile: file(filePath) } as const);
 const partial = {
   result: 'answered', coverage: 'truncated',
+  diagnosticOmissions: ['authoring-template-limit'],
   value: { displayText: expect.stringMatching(/Diagnostic coverage: truncated\..*authoring template limit/i) },
 };
 
@@ -59,10 +61,12 @@ test('diagnostic coverage follows the owners compiled for the issuing generation
     for (const result of [first, repeated]) {
       checkMembers(result, ['total']);
       expect(result).toMatchObject(partial);
+      expect(Object.isFrozen(result.diagnosticOmissions)).toBe(true);
     }
     for (const result of [full, warm]) {
       checkMembers(result, ['caption', 'total']);
       expect(result.coverage).toBe('complete');
+      expect(result).not.toHaveProperty('diagnosticOmissions');
       expect(result.analysisBasis?.revision).toBe(first.analysisBasis?.revision);
     }
     expect(warm.value).toEqual(full.value);
@@ -193,6 +197,7 @@ test('zero-size pages, summaries and overview retain the specific coverage reaso
     expect(answers[3]).toMatchObject(partial);
     expect(answers[4]).toMatchObject({ coverage: 'complete', page: { totalRows: 0 } });
     expect(batch.value.displayText).toContain('Child exceptions (4)');
+    expect(batch.value.displayText.match(/authoring template limit/gi)).toHaveLength(1);
   } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
 }, 60_000);
 
@@ -207,8 +212,45 @@ test('a project discovery cutoff remains the primary limitation even with a temp
     expect(app.emission.templates.cohortPlan.omittedAuthoringDefinitions).toBeGreaterThan(0);
     for (const kind of ['template-diagnostics', 'app-diagnostics', 'app-diagnostic-summary', 'app-overview'] as const) {
       expect(app.ask({ kind })).toMatchObject({
-        coverage: 'truncated', value: { displayText: expect.stringContaining('Source discovery stopped') },
+        coverage: 'truncated', diagnosticOmissions: ['source-discovery'],
+        value: { displayText: expect.stringContaining('Source discovery stopped') },
       });
     }
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 60_000);
+
+test('a shallow ordinary query can miss both a selected owner and observation; overview promises only available products', async () => {
+  const { root, dispose } = project();
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  try {
+    const app = await runtime.openApp({
+      includeAuthoringTemplates: true, authoringTemplateLimit: 0, analysisDepth: 'runtime-topology',
+    });
+    const rows = app.appDiagnostics({ kind: 'app-diagnostics', page: { size: 0 } });
+    expect(rows).toMatchObject({
+      coverage: 'truncated', diagnosticOmissions: ['authoring-template-limit', 'binding-observation'],
+      page: { returnedRows: 0, totalRows: 0 },
+    });
+    expect(rows.value.displayText).toContain("Binding observation was not checked at analysisDepth='runtime-topology'");
+    const overview = app.overview();
+    expect(overview).toMatchObject(partial);
+    expect(overview.value.diagnostics).toMatchObject(partial);
+    expect(overview.value.displayText).not.toContain('Binding observation was not checked');
+
+    // The exported overview helper can be given older or projected children.
+    // Neither edited text nor a contradictory fallback is stronger than the issuer.
+    const { diagnostics: child, buildProfile, topology, typeScript } = overview.value;
+    const render = (diagnosticOmissions: typeof child.diagnosticOmissions, discovery?: boolean) =>
+      readSemanticAppOverview(query => query.kind === 'app-diagnostic-summary'
+        ? { ...child, diagnosticOmissions, value: { ...child.value, displayText: 'Diagnostic coverage: truncated. Forged.' } }
+        : app.ask(query), buildProfile, {}, () => topology, () => typeScript, discovery);
+    const current = render(child.diagnosticOmissions, true);
+    expect(current).toMatchObject(partial);
+    expect(current.value.displayText).not.toMatch(/Forged|Source discovery stopped/u);
+    const unknown = render(undefined);
+    expect(unknown).not.toHaveProperty('diagnosticOmissions');
+    expect(unknown.value.displayText).toContain('Diagnostic coverage: truncated.');
+    expect(unknown.value.displayText).not.toMatch(/Forged|authoring template limit|Source discovery stopped/u);
+    expect(render(undefined, true).value.displayText).toContain('Source discovery stopped');
   } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
 }, 60_000);

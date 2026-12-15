@@ -265,7 +265,8 @@ import {
   type TemplateDiagnosticRelationOrigin,
 } from './template-diagnostic-relations.js';
 import {
-  diagnosticCoverageNotice,
+  diagnosticScope,
+  type TemplateDiagnosticOmission,
   routerAppDiagnosticRow,
   templateAppDiagnosticRow,
   templateDiagnosticContributesToAppDiagnostics,
@@ -1068,29 +1069,29 @@ export function readSemanticTemplateDiagnostics(
   );
   const paged = pageRows(rows, page);
   const scopedToSourceFile = sourceFile != null;
-  const coverage = readSemanticTemplateDiagnosticCoverage(store, emission, sourceFile);
-  const notice = diagnosticCoverageNotice(coverage, emission.project.sourceDiscovery?.truncated === true);
+  const { coverage, diagnosticOmissions, notice } = diagnosticScope(readSemanticTemplateDiagnosticOmission(store, emission, sourceFile));
   return publicAnswer(
     SemanticRuntimeAnswerResult.Answered,
     !scopedToSourceFile
       ? `Returned ${paged.rows.length} of ${rows.length} template diagnostic row(s) from the opened app basis.`
       : `Returned ${paged.rows.length} of ${rows.length} template diagnostic row(s) for the requested source file.`,
     {
-      displayText: semanticTemplateDiagnosticsDisplayText(paged.rows, rows.length, scopedToSourceFile, notice),
+      displayText: paged.page.cursorProblem?.message
+        ?? semanticTemplateDiagnosticsDisplayText(paged.rows, rows.length, scopedToSourceFile, notice),
       rows: paged.rows,
     },
-    { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, coverage, page: paged.page },
+    { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, coverage, diagnosticOmissions, page: paged.page },
   );
 }
 
 /** Qualify the issuing graph, not the requested cap: a wider retained graph may already cover every owner. */
-export function readSemanticTemplateDiagnosticCoverage(
+export function readSemanticTemplateDiagnosticOmission(
   store: KernelStore,
   emission: AureliaAppWorldProjectEmission,
   sourceFile: SemanticRuntimeSourceFileInput | null | undefined,
-): SemanticRuntimeAnswerCoverage {
+): TemplateDiagnosticOmission | null {
   if (emission.project.sourceDiscovery?.truncated === true) {
-    return SemanticRuntimeAnswerCoverage.Truncated;
+    return 'source-discovery';
   }
   const omitted = emission.templates.cohortPlan.budgetOmittedTemplateSources;
   if (omitted.some(handle => {
@@ -1098,13 +1099,13 @@ export function readSemanticTemplateDiagnosticCoverage(
     const span = authoredTemplateSourceSpan(store, handle);
     return span != null && sourceSpanFileMatches(store, span, sourceFile.filePath);
   })) {
-    return SemanticRuntimeAnswerCoverage.Truncated;
+    return 'authoring-template-limit';
   }
   return templateDiagnosticSelectionsForSource(store, emission, sourceFile).some((selection) =>
     registrationHidingResourceSeamsForSelection(emission, selection, null).length > 0
   )
-    ? SemanticRuntimeAnswerCoverage.Open
-    : SemanticRuntimeAnswerCoverage.Complete;
+    ? 'unresolved-registration'
+    : null;
 }
 
 function semanticTemplateDiagnosticsDisplayText(

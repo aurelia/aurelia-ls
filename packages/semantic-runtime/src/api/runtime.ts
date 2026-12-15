@@ -291,7 +291,8 @@ import {
 import {
   appDiagnosticRows,
   appDiagnosticSummaryRows,
-  diagnosticCoverageNotice,
+  diagnosticOmissionNotice,
+  diagnosticScope,
 } from './app-diagnostics.js';
 import {
   appDiagnosticPresentation,
@@ -401,6 +402,7 @@ import {
   type SemanticAppQueryCatalogRequest,
   type SemanticRuntimeAppQueryBatchRequest,
   type SemanticRuntimeAppQueryBatchResult,
+  type SemanticDiagnosticOmission,
   type SemanticRuntimeAppQueryRequest,
   type SemanticAppSummary,
   type SemanticRuntimeAnalysisCacheOverviewRequest,
@@ -2046,38 +2048,7 @@ export class SemanticRuntime {
         const rows = queries.map((query, index) =>
           this.preAppWorldBatchRow(query, index, inquiryProfile, pagePolicy, transaction)
         );
-        const value: SemanticRuntimeAppQueryBatchResult = {
-          projectKey: null,
-          analysisDepth: null,
-          applicationEntrypointPolicy: null,
-          templateAnalysisBreadth: null,
-          displayText: appQueryBatchDisplayText({
-            projectKey: null,
-            analysisDepth: null,
-            applicationEntrypointPolicy: null,
-            templateAnalysisBreadth: null,
-            rows,
-            appWorldOpened: false,
-            includeAuthoringTemplates: false,
-            authoringTemplateSourceFileCount: 0,
-            includeAppProfile: false,
-            includeAppQueryClaimProfiles: false,
-          }),
-          includeAuthoringTemplates: false,
-          authoringTemplateSourceFileCount: 0,
-          authoringTemplateLimit: 0,
-          queryCount: rows.length,
-          rows,
-          appWorldOpened: false,
-          appProfile: null,
-          appQueryClaimProfiles: [],
-        };
-        return answer(
-          SemanticRuntimeAnswerResult.Answered,
-          `Answered ${rows.length} pre-app-world query claim(s) without selecting a project or opening an app epoch.`,
-          value,
-          COMPLETE_COLLECTION_ANSWER_OPTIONS,
-        );
+        return appQueryBatchAnswer(rows);
       },
     );
   }
@@ -2176,38 +2147,7 @@ export class SemanticRuntime {
             transaction,
           )
         );
-        const value: SemanticRuntimeAppQueryBatchResult = {
-          projectKey: plan.project.projectKey,
-          analysisDepth: plan.analysisDepth,
-          applicationEntrypointPolicy: null,
-          templateAnalysisBreadth: null,
-          displayText: appQueryBatchDisplayText({
-            projectKey: plan.project.projectKey,
-            analysisDepth: plan.analysisDepth,
-            applicationEntrypointPolicy: null,
-            templateAnalysisBreadth: null,
-            rows,
-            appWorldOpened: false,
-            includeAuthoringTemplates: false,
-            authoringTemplateSourceFileCount: 0,
-            includeAppProfile: false,
-            includeAppQueryClaimProfiles: false,
-          }),
-          includeAuthoringTemplates: false,
-          authoringTemplateSourceFileCount: 0,
-          authoringTemplateLimit: 0,
-          queryCount: rows.length,
-          rows,
-          appWorldOpened: false,
-          appProfile: null,
-          appQueryClaimProfiles: [],
-        };
-        const batchAnswer = answer(
-          SemanticRuntimeAnswerResult.Answered,
-          `Answered ${rows.length} app-world-free query claim(s) for '${plan.project.projectKey}' without opening an app epoch.`,
-          value,
-          COMPLETE_COLLECTION_ANSWER_OPTIONS,
-        );
+        const batchAnswer = appQueryBatchAnswer(rows, plan);
         evaluationProfile = appWorldFreeEvaluationProfileSummary(
           evaluationAccess,
           evaluationResult,
@@ -2327,46 +2267,13 @@ export class SemanticRuntime {
         );
         const includeAppProfile = request.includeAppProfile === true;
         const includeAppQueryClaimProfiles = request.includeAppQueryClaimProfiles === true;
-        const appSummary = includeAppProfile || includeAppQueryClaimProfiles
-          ? app.cacheSummary(8, false, transaction.token)
-          : null;
-        const value: SemanticRuntimeAppQueryBatchResult = {
-          projectKey: plan.project.projectKey,
-          analysisDepth: plan.analysisDepth,
-          applicationEntrypointPolicy: plan.applicationEntrypointPolicy,
-          templateAnalysisBreadth: plan.templateAnalysisBreadth,
-          displayText: appQueryBatchDisplayText({
-            projectKey: plan.project.projectKey,
-            analysisDepth: plan.analysisDepth,
-            applicationEntrypointPolicy: plan.applicationEntrypointPolicy,
-            templateAnalysisBreadth: plan.templateAnalysisBreadth,
-            rows,
-            appWorldOpened: true,
-            includeAuthoringTemplates: plan.includeAuthoringTemplates,
-            authoringTemplateSourceFileCount: plan.authoringTemplateSourceFiles.length,
-            includeAppProfile,
-            includeAppQueryClaimProfiles,
-          }),
-          includeAuthoringTemplates: plan.includeAuthoringTemplates,
-          authoringTemplateSourceFileCount: plan.authoringTemplateSourceFiles.length,
-          authoringTemplateLimit: plan.authoringTemplateLimit,
-          queryCount: rows.length,
-          rows,
-          appWorldOpened: true,
+        const profilesRequested = includeAppProfile || includeAppQueryClaimProfiles;
+        const appSummary = profilesRequested ? app.cacheSummary(8, false, transaction.token) : null;
+        return appQueryBatchAnswer(rows, plan, {
+          profilesRequested,
           appProfile: includeAppProfile ? appSummary?.profile ?? null : null,
           appQueryClaimProfiles: includeAppQueryClaimProfiles ? appSummary?.queryClaimProfiles ?? [] : [],
-        };
-        return withAnswerAppAnalysisShape(
-          answer(
-            SemanticRuntimeAnswerResult.Answered,
-            `Answered ${rows.length} routed app query claim(s) for '${plan.project.projectKey}' at analysisDepth='${plan.analysisDepth}'.`,
-            value,
-            COMPLETE_COLLECTION_ANSWER_OPTIONS,
-          ),
-          plan.analysisDepth,
-          plan.applicationEntrypointPolicy,
-          plan.templateAnalysisBreadth,
-        );
+        });
       },
     );
   }
@@ -3716,71 +3623,104 @@ function countRowsKeyDisplay(rows: readonly { readonly key: string; readonly cou
   return rows.length === 0 ? 'none' : rows.map((row) => `${row.key}=${row.count}`).join(', ');
 }
 
-interface AppQueryBatchDisplayInput {
-  readonly projectKey: string | null;
-  readonly analysisDepth: SemanticRuntimeAppQueryBatchResult['analysisDepth'];
-  readonly applicationEntrypointPolicy: SemanticRuntimeAppQueryBatchResult['applicationEntrypointPolicy'];
-  readonly templateAnalysisBreadth: SemanticRuntimeAppQueryBatchResult['templateAnalysisBreadth'];
-  readonly rows: SemanticRuntimeAppQueryBatchResult['rows'];
-  readonly appWorldOpened: boolean;
-  readonly includeAuthoringTemplates: boolean;
-  readonly authoringTemplateSourceFileCount: number;
-  readonly includeAppProfile: boolean;
-  readonly includeAppQueryClaimProfiles: boolean;
+// Keep parent metadata and compact guidance on one product. The three
+// claim paths still own their different reads, lifetimes and profiles.
+function appQueryBatchAnswer(
+  rows: SemanticRuntimeAppQueryBatchResult['rows'],
+  plan?: SemanticAppOpenPlan,
+  opened?: Pick<SemanticRuntimeAppQueryBatchResult, 'appProfile' | 'appQueryClaimProfiles'> & { profilesRequested: boolean },
+): SemanticRuntimeAnswer<SemanticRuntimeAppQueryBatchResult> {
+  const app = opened ? plan : undefined;
+  const batch = {
+    projectKey: plan?.project.projectKey ?? null,
+    analysisDepth: plan?.analysisDepth ?? null,
+    applicationEntrypointPolicy: app?.applicationEntrypointPolicy ?? null,
+    templateAnalysisBreadth: app?.templateAnalysisBreadth ?? null,
+    includeAuthoringTemplates: app?.includeAuthoringTemplates ?? false,
+    authoringTemplateSourceFileCount: app?.authoringTemplateSourceFiles.length ?? 0,
+    authoringTemplateLimit: app ? app.authoringTemplateLimit : 0,
+    queryCount: rows.length,
+    rows,
+    appWorldOpened: app != null,
+    appProfile: opened?.appProfile ?? null,
+    appQueryClaimProfiles: opened?.appQueryClaimProfiles ?? [],
+  };
+  const summary = !plan
+    ? `Answered ${rows.length} pre-app-world query claim(s) without selecting a project or opening an app epoch.`
+    : !app
+      ? `Answered ${rows.length} app-world-free query claim(s) for '${plan.project.projectKey}' without opening an app epoch.`
+      : `Answered ${rows.length} routed app query claim(s) for '${app.project.projectKey}' at analysisDepth='${app.analysisDepth}'.`;
+  const result = answer(
+    SemanticRuntimeAnswerResult.Answered,
+    summary,
+    { ...batch, displayText: appQueryBatchDisplayText(batch, opened?.profilesRequested === true) },
+    COMPLETE_COLLECTION_ANSWER_OPTIONS,
+  );
+  return app ? withAnswerAppAnalysisShape(
+    result, app.analysisDepth, app.applicationEntrypointPolicy, app.templateAnalysisBreadth,
+  ) : result;
 }
 
-function appQueryBatchDisplayText(input: AppQueryBatchDisplayInput): string {
+const APP_QUERY_BATCH_DISPLAY_ROW_LIMIT = 8;
+
+function appQueryBatchDisplayText(
+  input: Omit<SemanticRuntimeAppQueryBatchResult, 'displayText'>, profilesRequested: boolean,
+): string {
   const lines = [
     input.projectKey == null
-      ? `Batch: ${input.rows.length} runtime-static query claim(s); no app epoch opened.`
-      : `Batch: ${input.rows.length} query claim(s) for ${input.projectKey}; analysisDepth=${input.analysisDepth}; `
+      ? `Batch: ${input.queryCount} pre-app-world query claim(s); no app epoch opened.`
+      : `Batch: ${input.queryCount} query claim(s) for ${input.projectKey}; analysisDepth=${input.analysisDepth ?? 'none'}; `
         + `applicationEntrypoints=${input.applicationEntrypointPolicy ?? 'none'}; `
         + `templateAnalysis=${input.templateAnalysisBreadth ?? 'none'}; appWorld=${input.appWorldOpened ? 'opened' : 'not opened'}.`,
   ];
   if (input.includeAuthoringTemplates) {
     lines.push(`Authoring templates: included ${input.authoringTemplateSourceFileCount} selected source file(s).`);
   }
-  const exceptions = input.rows.filter(({ answer }) => answer.result !== SemanticRuntimeAnswerResult.Answered
-    || answer.coverage !== SemanticRuntimeAnswerCoverage.Complete
-    || (answer.selection !== SemanticRuntimeAnswerSelection.Exact
-      && answer.selection !== SemanticRuntimeAnswerSelection.NotApplicable));
-  if (exceptions.length > 0) {
-    const samples = exceptions.slice(0, APP_QUERY_BATCH_DISPLAY_ROW_LIMIT).map(({ index, queryKind, answer }) =>
-      `#${index + 1} ${queryKind} result=${answer.result}, selection=${answer.selection}, coverage=${answer.coverage}`
-    );
-    lines.push(`Child exceptions (${exceptions.length}): ${samples.join('; ')}.`);
+  // Sample exception labels and omission reasons independently: the only
+  // affected diagnostic might follow eight invalid children. No child
+  // display text is inspected, and the number of groups is bounded by the
+  // issuer's reason vocabulary rather than the number of unique messages.
+  let exceptions = 0;
+  const samples: string[] = [];
+  const omissions = new Map<SemanticDiagnosticOmission, {
+    count: number; labels: string[]; depth: SemanticRuntimeAnswer<unknown>['analysisDepth'];
+  }>();
+  for (const { index, queryKind, answer } of input.rows) {
+    if (answer.result !== SemanticRuntimeAnswerResult.Answered
+      || answer.coverage !== SemanticRuntimeAnswerCoverage.Complete
+      || (answer.selection !== SemanticRuntimeAnswerSelection.Exact
+        && answer.selection !== SemanticRuntimeAnswerSelection.NotApplicable)) {
+      exceptions++;
+      if (samples.length < APP_QUERY_BATCH_DISPLAY_ROW_LIMIT) {
+        samples.push(`#${index + 1} ${queryKind} result=${answer.result}, selection=${answer.selection}, coverage=${answer.coverage}`);
+      }
+    }
+    if (answer.result !== SemanticRuntimeAnswerResult.Answered || !answer.diagnosticOmissions) continue;
+    for (const reason of answer.diagnosticOmissions) {
+      let group = omissions.get(reason);
+      if (!group) {
+        group = { count: 0, labels: [], depth: answer.analysisDepth };
+        omissions.set(reason, group);
+      }
+      group.count++;
+      if (group.labels.length < APP_QUERY_BATCH_DISPLAY_ROW_LIMIT) group.labels.push(`#${index + 1} ${queryKind}`);
+    }
+  }
+  if (exceptions) lines.push(`Child exceptions (${exceptions}): ${samples.join('; ')}.`);
+  for (const [reason, { count, labels, depth }] of omissions) {
+    const more = count > labels.length ? `, +${count - labels.length} more` : '';
+    lines.push(`${labels.join(', ')}${more}: ${diagnosticOmissionNotice(reason, depth)}`);
   }
   for (const row of input.rows.slice(0, APP_QUERY_BATCH_DISPLAY_ROW_LIMIT)) {
     lines.push(`${row.index + 1}. ${row.queryKind} [${row.materializationPolicy}]: ${row.answer.summary}`);
-    const childDisplay = firstSemanticDisplayTextLine(row.answer);
-    if (childDisplay != null) {
-      lines.push(`   ${childDisplay}`);
-    }
   }
-  if (input.rows.length > APP_QUERY_BATCH_DISPLAY_ROW_LIMIT) {
-    lines.push(`... ${input.rows.length - APP_QUERY_BATCH_DISPLAY_ROW_LIMIT} more query claim(s) omitted from text.`);
+  if (input.queryCount > APP_QUERY_BATCH_DISPLAY_ROW_LIMIT) {
+    lines.push(`... ${input.queryCount - APP_QUERY_BATCH_DISPLAY_ROW_LIMIT} more query claim(s) omitted from text.`);
   }
-  if (input.includeAppProfile || input.includeAppQueryClaimProfiles) {
-    lines.push('Profiling fields were included by explicit request; keep them off for ordinary MCP app-building orientation.');
-  } else {
-    lines.push('Profiles: omitted; use includeAppProfile/includeAppQueryClaimProfiles only for telemetry work.');
-  }
+  lines.push(profilesRequested
+    ? 'Profiling fields were included by explicit request; keep them off for ordinary MCP app-building orientation.'
+    : 'Profiles: omitted; use includeAppProfile/includeAppQueryClaimProfiles only for telemetry work.');
   return lines.join('\n');
-}
-
-const APP_QUERY_BATCH_DISPLAY_ROW_LIMIT = 8;
-
-function firstSemanticDisplayTextLine(answer: SemanticRuntimeAnswer<unknown>): string | null {
-  const value = answer.value;
-  if (value == null || typeof value !== 'object' || Array.isArray(value)) {
-    return null;
-  }
-  const displayText = (value as { readonly displayText?: unknown }).displayText;
-  if (typeof displayText !== 'string') {
-    return null;
-  }
-  const line = displayText.split(/\r?\n/u).map((part) => part.trim()).find((part) => part.length > 0) ?? null;
-  return line == null ? null : trimDisplayLine(line);
 }
 
 function trimDisplayLine(line: string): string {
@@ -5198,7 +5138,6 @@ export class SemanticApp {
       request,
       () => this.appTopologySummary(),
       () => semanticTypeScriptEnvironmentSummary(this.emission.typeSystem),
-      this.project.sourceDiscovery?.truncated === true,
     );
   }
 
@@ -5534,7 +5473,7 @@ export class SemanticApp {
     const detail = appQuery.detail ?? SemanticRuntimeDetail.Compact;
     const rows = this.appDiagnosticRowsForQuery(appQuery, detail);
     const paged = pageRows(rows, appQuery.page);
-    const { coverage, notice } = this.appDiagnosticScope(appQuery);
+    const { coverage, diagnosticOmissions, notice } = this.appDiagnosticScope(appQuery);
     const typeScript = includeTypeScriptDiagnostics(appQuery)
       ? semanticTypeScriptEnvironmentSummary(this.emission.typeSystem)
       : null;
@@ -5542,12 +5481,12 @@ export class SemanticApp {
       SemanticRuntimeAnswerResult.Answered,
       `Returned ${paged.rows.length} of ${rows.length} app diagnostic row(s).`,
       {
-        displayText: appDiagnosticsDisplayText(paged.rows, rows, typeScript, notice),
+        displayText: paged.page.cursorProblem?.message ?? appDiagnosticsDisplayText(paged.rows, rows, typeScript, notice),
         typeScript,
         rows: paged.rows,
         presentation: appDiagnosticPresentation(paged.rows, paged.rows.length === rows.length),
       },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, coverage, page: paged.page },
+      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, coverage, diagnosticOmissions, page: paged.page },
     );
   }
 
@@ -5566,7 +5505,7 @@ export class SemanticApp {
     const diagnosticRows = this.appDiagnosticRowsForQuery(appQuery, detail);
     const rows = appDiagnosticSummaryRows(diagnosticRows);
     const paged = pageRows(rows, appQuery.page);
-    const { coverage, notice } = this.appDiagnosticScope(appQuery);
+    const { coverage, diagnosticOmissions, notice } = this.appDiagnosticScope(appQuery);
     const typeScript = includeTypeScriptDiagnostics(appQuery)
       ? semanticTypeScriptEnvironmentSummary(this.emission.typeSystem)
       : null;
@@ -5575,11 +5514,11 @@ export class SemanticApp {
       `Returned ${paged.rows.length} of ${rows.length} app diagnostic cluster(s); ${diagnosticRows.length} diagnostic row(s) in total.`,
       {
         totalDiagnosticRows: diagnosticRows.length,
-        displayText: appDiagnosticSummaryDisplayText(paged.rows, diagnosticRows, typeScript, notice),
+        displayText: paged.page.cursorProblem?.message ?? appDiagnosticSummaryDisplayText(paged.rows, diagnosticRows, typeScript, notice),
         typeScript,
         rows: paged.rows,
       },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, coverage, page: paged.page },
+      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, coverage, diagnosticOmissions, page: paged.page },
     );
   }
 
@@ -5676,23 +5615,12 @@ export class SemanticApp {
   }
 
   private appDiagnosticScope(query: SemanticAppQuery) {
-    const coverage = this.templateQueries.templateDiagnosticCoverage(query.sourceFile);
-    const notice = diagnosticCoverageNotice(coverage, this.project.sourceDiscovery?.truncated === true);
     // Available-products explicitly asks only for the current tier. Ordinary diagnostics
     // also promise binding observations, even if a caller forced a shallower app.
-    const omitted = query.diagnosticProjection === 'available-products' ? null : this.observationDepthNotice();
-    if (omitted == null) return { coverage, notice };
-    return {
-      coverage: coverage === SemanticRuntimeAnswerCoverage.Complete ? SemanticRuntimeAnswerCoverage.Open : coverage,
-      notice: notice == null ? omitted : `${notice} ${omitted}`,
-    };
-  }
-
-  private observationDepthNotice(): string | null {
-    const depth = this.emission.analysisDepth;
-    return semanticAppAnalysisDepthSatisfies(depth, SemanticAppAnalysisDepth.BindingObservation)
-      ? null
-      : `Binding observation was not checked at analysisDepth='${depth}'. Use analysisDepth='binding-observation' to include it.`;
+    return diagnosticScope(
+      this.templateQueries.templateDiagnosticOmission(query.sourceFile),
+      query.diagnosticProjection === 'available-products' ? undefined : this.emission.analysisDepth,
+    );
   }
 
   /**
@@ -5773,14 +5701,14 @@ export class SemanticApp {
     }
     const rows = readObservationIssueRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
     const paged = pageRows(rows, page);
-    const notice = this.observationDepthNotice();
+    const { coverage, diagnosticOmissions, notice } = diagnosticScope(null, this.emission.analysisDepth);
     return answer(
       SemanticRuntimeAnswerResult.Answered,
       `Returned ${paged.rows.length} of ${rows.length} observation issue row(s).` + (notice == null ? '' : ' ' + notice),
       { rows: paged.rows },
       {
         ...COMPLETE_COLLECTION_ANSWER_OPTIONS,
-        coverage: notice == null ? SemanticRuntimeAnswerCoverage.Complete : SemanticRuntimeAnswerCoverage.Open,
+        coverage, diagnosticOmissions,
         page: paged.page,
       },
     );

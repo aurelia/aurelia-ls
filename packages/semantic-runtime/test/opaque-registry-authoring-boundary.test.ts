@@ -80,6 +80,7 @@ describe('opaque registry authoring boundary', () => {
       page: { size: 100 },
     });
     expect(completion.coverage).toBe(SemanticRuntimeAnswerCoverage.Open);
+    expect(completion).not.toHaveProperty('diagnosticOmissions');
     expect(completion.value.missingInputs).toContain(registrationOpenMissingInput);
     expect(completion.value.candidates.some((candidate) => candidate.name === 'opaque-panel')).toBe(false);
 
@@ -147,6 +148,7 @@ describe('opaque registry authoring boundary', () => {
     expect(overview.coverage).toBe(SemanticRuntimeAnswerCoverage.Open);
     expect(overview.value).not.toMatchObject({ displayText: expect.stringContaining('Pressure: no diagnostic rows') });
     for (const result of [overview, diagnostics, appDiagnostics, appDiagnosticSummary]) {
+      expect(result.diagnosticOmissions).toEqual(['unresolved-registration']);
       expect(result.value).toMatchObject({ displayText: expect.stringContaining('Diagnostic coverage: open') });
     }
   }, 30_000);

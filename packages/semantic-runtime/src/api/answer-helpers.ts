@@ -33,6 +33,7 @@ export interface SemanticRuntimeAnswerOptions {
   readonly continuations?: readonly SemanticRuntimeContinuationRow[];
   readonly selection: SemanticRuntimeAnswerSelection | `${SemanticRuntimeAnswerSelection}`;
   readonly coverage: SemanticRuntimeAnswerCoverage | `${SemanticRuntimeAnswerCoverage}`;
+  readonly diagnosticOmissions?: SemanticRuntimeAnswer<unknown>['diagnosticOmissions'];
 }
 
 export interface ProjectedPageRowsOptions {
@@ -121,6 +122,10 @@ export function answer<TValue>(
     result: effectiveResult,
     selection: selection as SemanticRuntimeAnswerSelection,
     coverage: coverage as SemanticRuntimeAnswerCoverage,
+    ...(effectiveResult === SemanticRuntimeAnswerResult.Answered
+      && (coverage === SemanticRuntimeAnswerCoverage.Open || coverage === SemanticRuntimeAnswerCoverage.Truncated)
+      && options.diagnosticOmissions?.length
+      ? { diagnosticOmissions: Object.freeze([...options.diagnosticOmissions]) } : {}),
     summary: cursorProblem?.message ?? summary,
     value,
     page: options.page ?? null,

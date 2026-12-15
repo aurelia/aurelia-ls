@@ -50,6 +50,14 @@ export function expertQuery(kind: SemanticAppQuery['kind'], answer: SemanticRunt
 export function expertBatch(
   answer: SemanticRuntimeAnswer<SemanticRuntimeAppQueryBatchResult>,
 ): SemanticRuntimeAnswer<SemanticRuntimeAppQueryBatchResult> {
-  const rows = answer.value.rows.map(row => ({ ...row, answer: expertQuery(row.queryKind, row.answer) }));
-  return { ...answer, value: { ...answer.value, rows } };
+  // Most rows (including diagnostics) already carry the issuer's guidance.
+  // Copy only the affected path; the adapter still detaches the public DTO.
+  let rows: SemanticRuntimeAppQueryBatchResult['rows'][number][] | undefined;
+  for (const [index, row] of answer.value.rows.entries()) {
+    const child = expertQuery(row.queryKind, row.answer);
+    if (child === row.answer) continue;
+    rows ??= answer.value.rows.slice();
+    rows[index] = { ...row, answer: child };
+  }
+  return rows ? { ...answer, value: { ...answer.value, rows } } : answer;
 }
