@@ -133,7 +133,10 @@ function localityEvidenceText(evidence: ResourceInventoryLocalityEvidence): stri
 }
 
 class ResourceInventoryCandidate {
-  readonly visibilityRows: TemplateVisibleResource[] = [];
+  firstAliases: readonly string[] | null = null;
+  firstVisibilityAddress: AddressHandle | null = null;
+  hasOpenVisibility = false;
+  localOrdinal = 0;
   builtIn: BuiltInResourceFacts | null = null;
   definition: FullResourceDefinition | null = null;
   header: ResourceDefinitionHeaderEmission | BuiltInResource | null = null;
@@ -397,14 +400,14 @@ export class ResourceInventoryBuilder {
   private readonly candidates: ResourceInventoryCandidate[] = [];
   private readonly candidatesByHandle = new Map<string, ResourceInventoryCandidate>();
   private readonly candidatesByFallback = new Map<string, ResourceInventoryCandidate>();
+  private readonly candidatesByIdentity = new Map<string, ResourceInventoryCandidate>();
   private readonly candidateByVisibleResource = new Map<TemplateVisibleResource, ResourceInventoryCandidate>();
   private readonly projectionBases = new Map<ResourceInventoryCandidate, ResourceInventoryCandidateProjectionBasis>();
   private readonly typescriptIdentityBases = new Map<
     ResourceInventoryCandidate,
     TypeScriptResourceIdentityBasis | null
   >();
-  private typescriptIdentityContendersByGroup:
-    ReadonlyMap<string, readonly ResourceInventoryCandidate[]> | null = null;
+  private typescriptOrdinals: ReadonlyMap<ResourceInventoryCandidate, number> | null = null;
   private readonly definitionProjections = new Map<ResourceInventoryCandidate, ResourceDefinitionCoreProjection>();
   private readonly definitionSourceProjections = new Map<ResourceInventoryCandidate, ResourceDefinitionSourceProjection>();
   private readonly rowsByCandidate = new Map<ResourceInventoryCandidate, SemanticResourceInventoryRow>();
@@ -460,7 +463,7 @@ export class ResourceInventoryBuilder {
     this.readCompiledDefinitions();
     this.readProjectHeaders();
     this.readCompilerVisibility();
-    this.assertUniqueFinalRowIdentities();
+    this.indexFinalRowIdentities();
   }
 
   private readProjectDefinitions(): void {
@@ -542,9 +545,11 @@ export class ResourceInventoryBuilder {
       return;
     }
     const candidate = this.candidateForVisibleResource(visibleResource);
-    if (!candidate.visibilityRows.includes(visibleResource)) {
-      candidate.visibilityRows.push(visibleResource);
-    }
+    // The same witness can recur in many scopes and exclusions. These
+    // reductions are idempotent; keep exact lookups separately by witness.
+    candidate.firstAliases ??= visibleResource.aliases;
+    candidate.firstVisibilityAddress ??= visibleResource.sourceAddressHandle;
+    candidate.hasOpenVisibility ||= visibleResource.visibilityKind === TemplateResourceVisibilityKind.Open;
     this.candidateByVisibleResource.set(visibleResource, candidate);
   }
 
@@ -580,9 +585,7 @@ export class ResourceInventoryBuilder {
     header: ResourceDefinitionHeaderEmission | BuiltInResource,
     localityEvidence: ResourceInventoryLocalityEvidence,
   ): ResourceInventoryCandidate {
-    const resourceKind = header instanceof ResourceDefinitionHeaderEmission
-      ? header.resourceKind
-      : header.resourceKind;
+    const resourceKind = header.resourceKind;
     if (!isInventoryKind(resourceKind)) {
       throw new Error(`Resource inventory cannot project compiler-syntax header '${resourceKind}'.`);
     }
@@ -665,11 +668,12 @@ export class ResourceInventoryBuilder {
       input.name,
       semanticSourceReferenceKey(describeAddress(this.store, input.sourceAddressHandle)),
     ]);
-    const candidate = handleKeys
+    let candidate = handleKeys
       .map((key) => this.candidatesByHandle.get(key) ?? null)
       .find((value): value is ResourceInventoryCandidate => value != null)
-      ?? this.candidatesByFallback.get(fallbackKey)
-      ?? new ResourceInventoryCandidate(
+      ?? this.candidatesByFallback.get(fallbackKey);
+    if (candidate == null) {
+      candidate = new ResourceInventoryCandidate(
         `candidate:${this.candidates.length}`,
         input.resourceKind,
         input.name,
@@ -677,7 +681,6 @@ export class ResourceInventoryBuilder {
         input.resourceProductHandle,
         input.definitionProductHandle,
       );
-    if (!this.candidates.includes(candidate)) {
       this.candidates.push(candidate);
     }
     assertCandidateIdentity(candidate, input.resourceKind, input.name);
@@ -718,9 +721,7 @@ export class ResourceInventoryBuilder {
 
   rowForIdentityKey(identityKey: string): SemanticResourceInventoryRow | null {
     this.collect();
-    const candidate = this.candidates.find((current) =>
-      this.identityKeyForCandidate(current) === identityKey
-    ) ?? null;
+    const candidate = this.candidatesByIdentity.get(identityKey);
     return candidate == null ? null : this.rowForCandidate(candidate);
   }
 
@@ -728,12 +729,14 @@ export class ResourceInventoryBuilder {
     this.collect();
     const resourceKind = taxonomyResourceKindForDefinition(definition);
     const name = namedDefinitionName(definition);
-    return this.candidates.find((candidate) =>
-      candidate.resourceKind === resourceKind
+    const candidate = definition.productHandle == null
+      ? this.candidates.find((current) => current.definition === definition)
+      : this.candidatesByHandle.get(handleKey(definition.productHandle));
+    return candidate?.resourceKind === resourceKind
       && candidate.name === name
       && candidate.definition != null
       && sameDefinitionProduct(candidate.definition, definition)
-    ) ?? null;
+      ? candidate : null;
   }
 
   identityKeyForCandidate(candidate: ResourceInventoryCandidate): string {
@@ -756,9 +759,7 @@ export class ResourceInventoryBuilder {
   }
 
   private openVisibilityCount(): number {
-    const openResourceCandidates = this.candidates.filter((candidate) =>
-      candidate.visibilityRows.some((row) => row.visibilityKind === TemplateResourceVisibilityKind.Open)
-    ).length;
+    const openResourceCandidates = this.candidates.filter((candidate) => candidate.hasOpenVisibility).length;
     const registrationBlockers = new Set<string>();
     const containerIdentityHandles = new Set<IdentityHandle>();
     for (const appRoot of this.emission.appWorld.configuration.appRoots) {
@@ -808,16 +809,16 @@ export class ResourceInventoryBuilder {
       resourceKind: candidate.resourceKind,
       name: candidate.name,
       registrationKey: runtimeResourceKeyForKind(candidate.resourceKind, candidate.name),
-      aliases: metadata.aliases.map((alias, index) => ({
+      aliases: mapWithOrdinals(metadata.aliases, (alias) => alias.name, (alias, ordinal) => ({
         ...alias,
         identityKey: semanticKey('resource-alias', [
           identityKey,
           alias.name,
-          sameNameOrdinal(metadata.aliases, index, (row) => row.name),
+          ordinal,
         ]),
         registrationKey: runtimeResourceKeyForKind(candidate.resourceKind, alias.name),
       })),
-      bindables: metadata.bindables.map((bindable, index) => {
+      bindables: mapWithOrdinals(metadata.bindables, (row) => `${row.name}\u0000${row.attribute}`, (bindable, ordinal) => {
         const navigation = inventoryNavigationSource([
           [bindable.nameSource, SemanticResourceInventoryNavigationRole.BindableName],
           [bindable.attributeSource, SemanticResourceInventoryNavigationRole.BindableAttribute],
@@ -830,7 +831,7 @@ export class ResourceInventoryBuilder {
             identityKey,
             bindable.name,
             bindable.attribute,
-            sameNameOrdinal(metadata.bindables, index, (row) => `${row.name}\u0000${row.attribute}`),
+            ordinal,
           ]),
           primary: definitionProjection?.defaultProperty === bindable.name,
           navigationSource: navigation?.source ?? null,
@@ -882,7 +883,7 @@ export class ResourceInventoryBuilder {
       };
     }
     return {
-      aliases: candidate.visibilityRows[0]?.aliases.map((name) => ({ name, source: null })) ?? [],
+      aliases: candidate.firstAliases?.map((name) => ({ name, source: null })) ?? [],
       bindables: [],
       declarationModes: [],
     };
@@ -912,15 +913,15 @@ export class ResourceInventoryBuilder {
         ownerKey,
         candidate.resourceKind,
         candidate.name,
-        this.sameOwnerResourceOrdinal(candidate),
+        candidate.localOrdinal,
       ]);
       return candidate.identityKey;
     }
     const typescriptBasis = this.typescriptResourceIdentityBasisFor(candidate);
     if (typescriptBasis != null) {
-      const contenders = this.typescriptResourceIdentityContenders(typescriptBasis.groupingKey);
-      const contenderIndex = contenders.indexOf(candidate);
-      if (contenderIndex < 0) {
+      this.typescriptOrdinals ??= this.typescriptResourceIdentityOrdinals();
+      const contenderIndex = this.typescriptOrdinals.get(candidate);
+      if (contenderIndex == null) {
         throw new Error(
           `TypeScript resource candidate '${candidate.internalKey}' is absent from its declaration-owner identity group.`,
         );
@@ -971,73 +972,52 @@ export class ResourceInventoryBuilder {
     return basis;
   }
 
-  private typescriptResourceIdentityContenders(
-    groupingKey: string,
-  ): readonly ResourceInventoryCandidate[] {
-    if (this.typescriptIdentityContendersByGroup == null) {
-      const groups = new Map<string, {
-        candidate: ResourceInventoryCandidate;
-        ordinal: number;
-        authority: number;
-      }[]>();
-      for (const [ordinal, candidate] of this.candidates.entries()) {
-        const basis = this.typescriptResourceIdentityBasisFor(candidate);
-        if (basis == null) continue;
-        const group = groups.get(basis.groupingKey) ?? [];
-        group.push({
-          candidate,
-          ordinal,
-          authority: resourceInventoryCandidateAuthority(candidate),
-        });
-        groups.set(basis.groupingKey, group);
-      }
-      this.typescriptIdentityContendersByGroup = new Map([...groups].map(([key, group]) => {
-        const fullDefinitions = group.filter((entry) => entry.authority === 0);
-        if (fullDefinitions.length > 1) {
-          throw new Error(
-            `TypeScript resource declaration-owner group '${key}' retained ${fullDefinitions.length} full definitions; `
-              + 'effective resource convergence must select one authoritative definition.',
-          );
-        }
-        return [
-          key,
-          group
-            .sort((left, right) => left.authority - right.authority || left.ordinal - right.ordinal)
-            .map((entry) => entry.candidate),
-        ];
-      }));
+  private typescriptResourceIdentityOrdinals(): ReadonlyMap<ResourceInventoryCandidate, number> {
+    const groups = new Map<string, ResourceInventoryCandidate[]>();
+    for (const candidate of this.candidates) {
+      const basis = this.typescriptResourceIdentityBasisFor(candidate);
+      if (basis == null) continue;
+      const group = groups.get(basis.groupingKey) ?? [];
+      group.push(candidate);
+      groups.set(basis.groupingKey, group);
     }
-    return this.typescriptIdentityContendersByGroup.get(groupingKey) ?? [];
+    const ordinals = new Map<ResourceInventoryCandidate, number>();
+    for (const [key, group] of groups) {
+      const fullDefinitions = group.filter((candidate) => candidate.definition != null);
+      if (fullDefinitions.length > 1) {
+        throw new Error(
+          `TypeScript resource declaration-owner group '${key}' retained ${fullDefinitions.length} full definitions; `
+            + 'effective resource convergence must select one authoritative definition.',
+        );
+      }
+      // Stable sort preserves encounter order among equal-authority variants.
+      group.sort((a, b) => resourceInventoryCandidateAuthority(a) - resourceInventoryCandidateAuthority(b));
+      group.forEach((candidate, ordinal) => ordinals.set(candidate, ordinal));
+    }
+    return ordinals;
   }
 
-  private assertUniqueFinalRowIdentities(): void {
-    const owners = new Map<string, ResourceInventoryCandidate>();
+  private indexFinalRowIdentities(): void {
+    // Local identities may recursively read a later owner. Resolve encounter
+    // ordinals after locality convergence but before expanding any identity.
+    const locals = new Map<string, number>();
+    for (const candidate of this.candidates) {
+      const owner = candidate.localOwnerHandle;
+      if (owner != null) {
+        candidate.localOrdinal = nextOrdinal(locals, JSON.stringify([owner, candidate.resourceKind, candidate.name]));
+      }
+    }
     for (const candidate of this.candidates) {
       const identityKey = this.projectionBasisFor(candidate).identityKey;
-      const existing = owners.get(identityKey);
+      const existing = this.candidatesByIdentity.get(identityKey);
       if (existing != null) {
         throw new Error(
           `Resource inventory projected duplicate final row identity '${identityKey}' for `
             + `'${existing.resourceKind}:${existing.name}' and '${candidate.resourceKind}:${candidate.name}'.`,
         );
       }
-      owners.set(identityKey, candidate);
+      this.candidatesByIdentity.set(identityKey, candidate);
     }
-  }
-
-  private sameOwnerResourceOrdinal(candidate: ResourceInventoryCandidate): number {
-    let ordinal = 0;
-    for (const current of this.candidates) {
-      if (current === candidate) return ordinal;
-      if (
-        current.localOwnerHandle === candidate.localOwnerHandle
-        && current.resourceKind === candidate.resourceKind
-        && current.name === candidate.name
-      ) {
-        ordinal += 1;
-      }
-    }
-    throw new Error(`Local resource candidate '${candidate.internalKey}' is not registered in its inventory.`);
   }
 
   private originFor(
@@ -1152,9 +1132,7 @@ export class ResourceInventoryBuilder {
         candidate.builtIn != null,
       );
     }
-    const availabilitySource = candidate.visibilityRows
-      .map((row) => describeAddress(this.store, row.sourceAddressHandle))
-      .find((source) => source != null) ?? null;
+    const availabilitySource = describeAddress(this.store, candidate.firstVisibilityAddress);
     return inventorySources(null, availabilitySource, null, candidate.builtIn != null);
   }
 
@@ -1489,17 +1467,20 @@ function semanticKey(namespace: string, values: readonly unknown[]): string {
   return `${namespace}:v1:${digest}`;
 }
 
-function sameNameOrdinal<T>(
-  rows: readonly T[],
-  index: number,
-  identity: (row: T) => string,
-): number {
-  const key = identity(rows[index]!);
-  let ordinal = 0;
-  for (let current = 0; current < index; current++) {
-    if (identity(rows[current]!) === key) ordinal += 1;
-  }
+function nextOrdinal(counts: Map<string, number>, key: string): number {
+  const ordinal = counts.get(key) ?? 0;
+  counts.set(key, ordinal + 1);
   return ordinal;
+}
+
+function mapWithOrdinals<T, R>(
+  rows: readonly T[],
+  identity: (row: T) => string,
+  project: (row: T, ordinal: number) => R,
+): R[] {
+  if (rows.length === 0) return [];
+  const counts = new Map<string, number>();
+  return rows.map((row) => project(row, nextOrdinal(counts, identity(row))));
 }
 
 function builtInResourceCatalogOwnerKind(

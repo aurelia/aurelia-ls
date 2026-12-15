@@ -20,12 +20,14 @@ import {
   SemanticRuntimeDetail,
   type SemanticResourceDefinitionsResult,
   type SemanticResourceInventoryResult,
+  type SemanticResourceVisibilityResult,
   type SemanticRuntimeAnswer,
   type SemanticRuntimePageInput,
   type SemanticRuntimePagePolicy,
   type SemanticTemplateResourceAvailabilityResult,
 } from '../src/index.js';
 import { CheckerTypeShapeAccess } from '../src/type-system/checker-type-shape-access.js';
+import { ResourceInventoryBuilder } from '../src/api/resource-discovery.js';
 
 const packageRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -139,7 +141,7 @@ describe('resource discovery', () => {
       detail: SemanticRuntimeDetail.Handles,
       includeAuthoringTemplates: true,
       page: { size: 500 },
-    });
+    }) as SemanticRuntimeAnswer<SemanticResourceVisibilityResult>;
     const repeatVisibility = visibility.value.rows.find((row) =>
       row.resourceKind === 'template-controller' && row.name === 'repeat'
     );
@@ -238,6 +240,19 @@ describe('resource discovery', () => {
     expect(new Set(first.value.rows.map((row) => row.identityKey)).size).toBe(49);
     expect(collisionFacts(first.value.rows)).toEqual(expectedFacts);
     expect(collisionFacts(first.value.rows).every((pair) => pair.effective !== pair.shadowed)).toBe(true);
+
+    // The identity picker is not limited to the rows on a requested page.
+    // Resolve the shadowed variants first, then check their effective peers.
+    const app = await runtime.openApp({
+      analysisDepth: 'runtime-topology', templateAnalysisBreadth: 'resource-local', includeAuthoringTemplates: true,
+    });
+    const inventory = new ResourceInventoryBuilder(app.emission, runtime.workspace.store, false);
+    expect(inventory.read({ size: 0 }).rows).toEqual([]);
+    for (const pair of collisionPairs) {
+      expect(inventory.rowForIdentityKey(pair.shadowedIdentityKey)?.name).toBe(pair.shadowed);
+      expect(inventory.rowForIdentityKey(pair.effectiveIdentityKey)?.name).toBe(pair.effective);
+    }
+    expect(inventory.rowForIdentityKey('not-present')).toBeNull();
 
     runtime.clearAnalysisCache();
     const repeated = await resourceInventory(runtime);
@@ -577,11 +592,10 @@ describe('resource discovery', () => {
       expect(inventory.summary).toContain('Source discovery stopped at its configured file guardrail');
       expect(inventory.value.displayText).toContain('Coverage was truncated by the source-discovery guardrail');
 
-      const templateOffset = readFileSync(appFile, 'utf8').indexOf('guardrail</div>');
-      expect(templateOffset).toBeGreaterThanOrEqual(0);
+      const cursor = templateCursor(appFile, 'guardrail</div>');
       const availability = await runtime.answerAppQuery({
         kind: SemanticAppQueryKind.TemplateResourceAvailability,
-        cursor: { filePath: appFile, offset: templateOffset },
+        cursor,
         includeAuthoringTemplates: true,
       }) as SemanticRuntimeAnswer<SemanticTemplateResourceAvailabilityResult>;
       expect(availability.result).toBe(SemanticRuntimeAnswerResult.Answered);
@@ -598,7 +612,7 @@ describe('resource discovery', () => {
 
       const staleScope = await runtime.answerAppQuery({
         kind: SemanticAppQueryKind.TemplateResourceAvailability,
-        cursor: { filePath: appFile, offset: templateOffset },
+        cursor,
         templateResourceScopeIdentityKey: 'stale-scope',
         includeAuthoringTemplates: true,
       }) as SemanticRuntimeAnswer<SemanticTemplateResourceAvailabilityResult>;
@@ -833,6 +847,14 @@ async function resourceDefinitions(
   }) as SemanticRuntimeAnswer<SemanticResourceDefinitionsResult>;
 }
 
+function templateCursor(filePath: string, marker: string) {
+  const text = readFileSync(filePath, 'utf8');
+  const offset = text.indexOf(marker);
+  expect(offset).toBeGreaterThanOrEqual(0);
+  const lines = text.slice(0, offset).split(/\r\n?|\n/u);
+  return { filePath, offset, line: lines.length - 1, character: lines.at(-1)!.length };
+}
+
 async function templateAvailability(
   runtime: Awaited<ReturnType<typeof createSemanticRuntime>>,
   filePath: string,
@@ -840,11 +862,9 @@ async function templateAvailability(
   templateResourceScopeIdentityKey?: string,
   includeTypeSurfaces = false,
 ): Promise<SemanticRuntimeAnswer<SemanticTemplateResourceAvailabilityResult>> {
-  const offset = readFileSync(filePath, 'utf8').indexOf(marker);
-  expect(offset).toBeGreaterThanOrEqual(0);
   return await runtime.answerAppQuery({
     kind: SemanticAppQueryKind.TemplateResourceAvailability,
-    cursor: { filePath, offset },
+    cursor: templateCursor(filePath, marker),
     templateResourceScopeIdentityKey,
     includeTypeSurfaces,
     includeAuthoringTemplates: true,
