@@ -67,6 +67,18 @@ describe("semantic conformance paging", () => {
     expect(needsAllPages({ query: { fetchAllPages: true }, rows: [{ atLeast: 1 }] })).toBe(true);
   });
 
+  test.each(["rows", "candidates"])("uses the same scope for equivalent %s length checks", (key) => {
+    const length = { rowPath: "value", fields: { [key + ".length"]: 1 } };
+    const direct = { equals: { ["value." + key + ".length"]: 1 } };
+    expect(needsAllPages({ rows: [length] })).toBe(true);
+    expect(needsAllPages(direct)).toBe(true);
+    expect(needsAllPages({ rows: [{ rowPath: "value." + key + ".length", fields: { "": 1 } }] })).toBe(true);
+    expect(needsAllPages({ rows: [{ rowPath: "value", fields: { [key]: [] } }] })).toBe(true);
+    expect(needsAllPages({ rows: [length], query: { fetchAllPages: false } })).toBe(false);
+    // At a collection path the matcher compares fields on each item, not on the answer value.
+    expect(needsAllPages({ rows: [{ rowPath: "value." + key, fields: { [key + ".length"]: 1 } }] })).toBe(false);
+  });
+
   test("a short first page does not hide a later candidate or change semantic coverage", async () => {
     const calls: unknown[] = [];
     const answer = await collectAssertionPages({
@@ -95,6 +107,20 @@ describe("semantic conformance paging", () => {
     expect(() => checkPresentationScope(partial, { rows: [{ absent: true }] })).not.toThrow();
     const complete = { page: { cursor: null, exhausted: true }, value: { presentation: { complete: true } } };
     expect(() => checkPresentationScope(complete, absent)).not.toThrow();
+  });
+
+  test("relative presentation fields cannot bypass the page-local guard", () => {
+    const partial = { page: first.page, value: { presentation: { complete: false } } };
+    const nested = { rows: [{ rowPath: "value", fields: { "presentation.groups.length": 1 }, count: 1 }] };
+    expect(() => checkPresentationScope(partial, nested)).toThrow(/all raw rows/u);
+    expect(() => checkPresentationScope(partial, { ...nested, query: { fetchAllPages: true } })).toThrow(/all raw rows/u);
+    expect(() => checkPresentationScope(partial, { ...nested, query: { fetchAllPages: false } })).not.toThrow();
+    expect(() => checkPresentationScope(partial, {
+      rows: [{ rowPath: "value", sourceField: "presentation.groups.0.source", sourceText: "title" }],
+    })).toThrow(/all raw rows/u);
+    expect(() => checkPresentationScope(partial, {
+      rows: [{ rowPath: "value.rows", fields: { "presentation.groups.length": 1 } }],
+    })).not.toThrow();
   });
 
   test("accepts a genuinely absent reference target without a page", async () => {

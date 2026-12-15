@@ -47,13 +47,31 @@ export function validateQueryExpectation(expectation, location) {
   }
 }
 
+// A rowPath of "value" selects the answer payload itself. Its fields and
+// sourceField are relative to that payload, unlike fields on individual items
+// selected by "value.rows" or "value.candidates".
+function comparedPaths(expectation) {
+  const paths = Object.keys(expectation.equals ?? {});
+  for (const row of expectation.rows ?? []) {
+    if (row.rowPath !== 'value') continue;
+    for (const field of Object.keys(row.fields ?? {})) {
+      paths.push(field === '' ? 'value' : `value.${field}`);
+    }
+    if (row.sourceField != null) paths.push(`value.${row.sourceField}`);
+  }
+  return paths;
+}
+
+const wholeValue = key => key === '' || key === 'value';
+const collectionLength = key => key === 'value.rows.length' || key === 'value.candidates.length';
+
 // Exact counts (including zero) and absence need the entire collection unless
 // the matrix deliberately scopes the check to a single transport page.
 export function needsAllPages(expectation) {
   return expectation.query?.fetchAllPages ?? (
-    (expectation.rows ?? []).some(row => row.absent === true || row.count != null)
-    || Object.hasOwn(expectation.equals ?? {}, 'value.rows.length')
-    || Object.hasOwn(expectation.equals ?? {}, 'value.candidates.length')
+    (expectation.rows ?? []).some(row => row.absent === true || row.count != null || collectionLength(row.rowPath))
+    || comparedPaths(expectation).some(key =>
+      wholeValue(key) || collectionLength(key) || key === 'value.rows' || key === 'value.candidates')
   );
 }
 
@@ -64,11 +82,9 @@ export class ConformanceEvidenceError extends Error {}
 // groups. Joining raw rows does not recreate groups split at a page boundary.
 export function checkPresentationScope(answer, expectation) {
   if (expectation.query?.fetchAllPages === false) return;
-  const paths = [
-    ...Object.keys(expectation.equals ?? {}),
-    ...(expectation.rows ?? []).map(row => row.rowPath),
-  ];
-  if (!paths.some(key => key === 'value.presentation' || key?.startsWith('value.presentation.'))) return;
+  const presentation = key => key === 'value.presentation' || key?.startsWith('value.presentation.');
+  if (!comparedPaths(expectation).some(key => wholeValue(key) || presentation(key))
+    && !(expectation.rows ?? []).some(row => presentation(row.rowPath))) return;
   if (answer.value?.presentation?.complete !== true || answer.page?.exhausted !== true || answer.page.cursor != null) {
     throw new ConformanceEvidenceError(
       'Diagnostic presentation requires all raw rows on one page. Use fetchAllPages: false only for page-local checks.',

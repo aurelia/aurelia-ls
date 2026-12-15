@@ -63,6 +63,8 @@ summary). Query-wide checks must start at the beginning and account for the enti
 repeated or stalled continuation is an evidence failure, not proof of absence. Only the paged collection is joined;
 transport metadata and nonpaged siblings belong to the initial response. Exhausting returned rows says nothing about
 semantic completeness; check `coverage` independently.
+The same scope applies to whole-collection equality and fields relative to `rowPath: "value"`. For example,
+`fields: { "candidates.length": 1 }` there asserts the same length as `equals: { "value.candidates.length": 1 }`.
 
 App diagnostics group related evidence **within a page**. Appending raw pages cannot reconstruct a group split by a
 page boundary. A check on `value.presentation` requires all raw rows on a single page, unless explicitly scoped to a
