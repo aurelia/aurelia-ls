@@ -19,6 +19,7 @@ it('distinguishes retained client instances from aliases, unused inputs and inde
     };
     const first = await make('one');
     const second = await make('two');
+    const absolute = join(root, 'generated.mjs').replaceAll('\\', '/');
     const entry = join(root, 'main.js');
     const other = join(root, 'other.js');
     await writeFile(join(root, 'view.html'), '<p/>');
@@ -34,7 +35,8 @@ it('distinguishes retained client instances from aliases, unused inputs and inde
         if (source === 'second') return { id: target, moduleSideEffects: false };
       },
       load(id) {
-        if (id === '\0copy') return body;
+        if (id === '\0copy' || id === absolute) return body;
+        if (id === absolute + '?unrelated') return 'export const token = Symbol("other");';
         if (id === '\0forward') return 'export {token} from "first";';
       },
     };
@@ -54,10 +56,16 @@ it('distinguishes retained client instances from aliases, unused inputs and inde
     await compile(); // two specifiers, one module
     target = '\0forward';
     await compile(); // even a separate forwarding module is not a second implementation
-    for (target of [second, first + '?peer', first + '#peer', '\0copy']) {
+    target = absolute + '?unrelated';
+    await compile(); // same export names under an absolute plugin ID, different implementation
+    const spellings = [first.replace('/index.mjs', '/./index.mjs')];
+    if (process.platform === 'win32') {
+      spellings.push(first.replace('/index.mjs', '/INDEX.mjs'), first.replace('/dist/', '/DIST/'));
+    }
+    for (target of [second, first + '?peer', first + '#peer', '\0copy', absolute, ...spellings]) {
       await expect(compile()).rejects.toThrow(/one @aurelia\/kernel instance/u);
     }
-    expect(receipts).toBe(2);
+    expect(receipts).toBe(3);
     target = second;
     await writeFile(entry, base + 'export const later = () => import("second");');
     await expect(compile()).rejects.toThrow(/one @aurelia\/kernel instance/u);
@@ -68,7 +76,7 @@ it('distinguishes retained client instances from aliases, unused inputs and inde
     target = first + '?raw';
     await writeFile(entry, base + 'export {default as text} from "second";');
     await compile();
-    expect(receipts).toBe(5);
+    expect(receipts).toBe(6);
   } finally {
     await rm(root, { force: true, recursive: true });
   }

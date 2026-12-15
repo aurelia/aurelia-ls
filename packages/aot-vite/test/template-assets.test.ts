@@ -73,6 +73,15 @@ it('checks real resolved package instances, not dependency ranges or a project-w
   const nested = entry('app/nested', '99.0.0');
   expect(() => checkCompilerPackages([main], undefined)).not.toThrow();
   expect(() => checkCompilerPackages([main, nested], undefined)).toThrow(/runtime-html@99.0.0/);
+  // A single unsupported entry must fail even without a second copy to compare.
+  const dotted = nested.replace('index.mjs', './index.mjs');
+  expect(() => checkCompilerPackages([dotted], undefined)).toThrow(/runtime-html@99.0.0/);
+  const upper = nested.replace('index.mjs', 'INDEX.mjs');
+  if (process.platform === 'win32') {
+    expect(() => checkCompilerPackages([upper], undefined)).toThrow(/runtime-html@99.0.0/);
+  } else {
+    expect(() => checkCompilerPackages([upper], undefined)).not.toThrow();
+  }
   entry('app/nested', '2.0.0-rc.2');
   expect(() => checkCompilerPackages([main, nested], 'post-rc2-preview')).toThrow(/both/);
   expect(() => checkCompilerPackages([main], 'post-rc2-preview')).not.toThrow();

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, isAbsolute, resolve } from 'node:path';
+import { dirname, isAbsolute, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Rolldown } from 'vite';
 import type { AotBuildRequest } from './contracts.js';
@@ -53,8 +53,11 @@ export function checkCompilerPackages(
   const entries = new Map<string, ModuleOwner>();
   for (const id of [plugin, conventionsEntry, ...ids]) {
     if (!isAbsolute(id)) continue;
-    const file = id.replace(/[?#].*$/u, '');
-    if (!/[/\\]dist[/\\](?:esm|cjs)[/\\]index(?:\.dev)?\.[cm]js$/u.test(file)) continue;
+    // Normalize only for package discovery. Vite can evaluate two spellings
+    // of one physical file separately, so the instance key must remain id.
+    const file = normalize(id.replace(/[?#].*$/u, ''));
+    const candidate = process.platform === 'win32' ? file.toLowerCase() : file;
+    if (!/[/\\]dist[/\\](?:esm|cjs)[/\\]index(?:\.dev)?\.[cm]js$/u.test(candidate)) continue;
     // A Vite asset proxy can emit the entire source as a string without
     // instantiating any of its exports. A query alone is not such evidence.
     if (delivery && /[?&](?:raw|url|worker|sharedworker)(?:[=&#]|$)/u.test(id)) {
@@ -86,32 +89,31 @@ function checkDelivery(entries: Map<string, ModuleOwner>, delivery: Delivery): v
   const chunks = Object.values(delivery.bundle).filter(chunk => chunk.type === 'chunk');
   const retained = new Map<string, string[]>();
   const physical = new Set<string>();
-  const virtual = new Set<string>();
+  const unclaimed = new Set<string>();
   for (const chunk of chunks) {
     const modules: string[] = [];
     for (const [id, mod] of Object.entries(chunk.modules)) {
       if (!mod.renderedLength) continue;
       if (entries.has(id)) physical.add(id);
-      else if (!isAbsolute(id)) virtual.add(id);
       else {
-        const source = delivery.resourceSource(id);
-        if (!source) continue;
-        entries.set(id, { name: source });
+        const source = isAbsolute(id) && delivery.resourceSource(id);
+        if (source) entries.set(id, { name: source });
+        else unclaimed.add(id);
       }
       modules.push(id);
     }
     retained.set(chunk.fileName, modules);
   }
 
-  // An opaque virtual name cannot prove a package. An exact rendered copy
-  // of a known entry can: same code, *different* evaluator and DI instances.
-  if (virtual.size && physical.size) {
+  // Plugins can return virtual code even for absolute IDs. Compare transformed
+  // source once per retained ID; tree-shaking can differ between exact copies.
+  if (unclaimed.size && physical.size) {
     const sources = new Map<string, ModuleOwner>();
     for (const id of physical) {
       const code = delivery.read(id)?.code;
       if (code) sources.set(code, entries.get(id)!);
     }
-    for (const id of virtual) {
+    for (const id of unclaimed) {
       const code = delivery.read(id)?.code;
       const entry = code && sources.get(code);
       if (entry) entries.set(id, entry);

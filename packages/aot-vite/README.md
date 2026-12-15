@@ -20,12 +20,14 @@ core package or `@aurelia/router`. The router check concerns DI identity, not a 
 For example, a second copy of the exact router JS can make a detail view inject a different
 `IRouteContext` from the one the application registered.
 
-Different import spellings can converge on one Vite module ID. Conversely, a query suffix
-can create another evaluation of the same file. Resolve competing imports to one module ID.
-An erased import, a raw-string asset and two separate output entries with disjoint dependencies
-are not evidence of duplicate evaluation. An opaque virtual module is recognized as a copy only
-when its code matches a retained standard entry exactly. This is not a general detector for
-repackaged JS, runtime externals or scripts loaded separately by a host page.
+Different import spellings can converge on one Vite module ID. Conversely, a query suffix,
+an extra `./` or a case change on Windows can leave two IDs for the same file. Resolve
+competing imports to one module ID. An erased import, a raw-string asset and two separate
+output entries with disjoint dependencies are not evidence of duplicate evaluation.
+
+An otherwise unidentified module, even under an absolute path, counts as a copy only when
+its transformed code matches a retained standard entry exactly. This is not a general detector
+for repackaged JS, runtime externals or scripts loaded separately by a host page.
 
 ### Source-shipped package registrations
 
