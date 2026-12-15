@@ -1538,6 +1538,101 @@ describe("AureliaLanguageClient workspace ownership", () => {
     await manager.stop();
   });
 
+  test.each(["a", "b"])("finishes admitting both roots when a config change in %s interrupts startup", async changed => {
+    const { vscode, recorded } = twoWorkspaceApi();
+    const config = vscode.Uri.parse(`file:///work/${changed}/aurelia.project.json`);
+    recorded.setFile(config.toString(), JSON.stringify({ version: 1 }));
+    const second = deferred<WorkspaceStatusResponse>();
+    const status = workspaceStatus("app-world");
+    const harness = createClientHarness(new Map(), {
+      workspaceStatus: (uri, _request, client) =>
+        uri === "file:///work/b" && client === 1 ? second.promise : status,
+    });
+    const manager = createManager(vscode, harness);
+    const lifecycle = () => manager.supportState(kind => kind).lifecycle;
+    try {
+      const starting = manager.start(stubExtensionContext(vscode));
+      await vi.waitFor(() => expect(harness.clients[1]?.sendRequest).toHaveBeenCalledOnce());
+      expect(manager.sessions.map(session => session.workspace.name)).toEqual(["a"]);
+
+      // The watcher must finish the interrupted startup without an explicit
+      // manager.reconcile(), which would itself request all roots.
+      const watcher = recorded.fileWatchers.find(item => item.globPattern === "**/aurelia.project.json")!;
+      watcher.fireChange(config);
+      expect(lifecycle().pendingTopologyChangeCount).toBe(1);
+      await starting;
+      await vi.waitFor(() => expect(lifecycle().pendingTopologyChangeCount).toBe(0));
+      expect(manager.sessions.map(session => session.workspace.name)).toEqual(["a", "b"]);
+      expect(lifecycle().pendingGlobalReconciliation).toBe(false);
+      for (const session of manager.sessions) {
+        expect(harness.clients.find(client => client.raw === session.client)!.stop).not.toHaveBeenCalled();
+      }
+    } finally {
+      second.resolve(status);
+      await manager.stop();
+    }
+  });
+
+  test.each(["during", "after"])("routes a config change %s global folder admission", async when => {
+    const slow = "file:///work/z";
+    const added = "file:///work/a";
+    const config = `${added}/aurelia.project.json`;
+    const { vscode, recorded } = createVscodeApi({
+      workspaceFolders: [{ name: "z", uri: slow }],
+      files: {
+        [`${slow}/package.json`]: JSON.stringify({ dependencies: { aurelia: "latest" } }),
+        [config]: JSON.stringify({ version: 1 }),
+      },
+    });
+    const status = workspaceStatus("app-world");
+    const reconfirm = deferred<WorkspaceStatusResponse>();
+    const harness = createClientHarness(new Map(), {
+      workspaceStatus: (uri, request) => uri === slow && request === 2 ? reconfirm.promise : status,
+    });
+    const manager = createManager(vscode, harness);
+    const lifecycle = () => manager.supportState(kind => kind).lifecycle;
+    try {
+      await manager.start(stubExtensionContext(vscode));
+      const existing = harness.clients[0]!;
+      vscode.workspace.workspaceFolders!.push({ name: "a", index: 1, uri: vscode.Uri.parse(added) });
+      recorded.fireWorkspaceFoldersChanged();
+      await vi.waitFor(() => expect(existing.sendRequest).toHaveBeenCalledTimes(2));
+      const first = harness.clients[1]!;
+      expect(manager.clientForUri(config)).toBe(first.raw);
+      expect(lifecycle().pendingGlobalReconciliation).toBe(true);
+
+      // Publication alone is not a barrier: the disjoint root still has
+      // an outstanding reconfirmation. Vary only when it completes.
+      if (when === "after") {
+        reconfirm.resolve(status);
+        await vi.waitFor(() => expect(lifecycle().pendingGlobalReconciliation).toBe(false));
+      }
+      const watcher = recorded.fileWatchers.find(item => item.globPattern === "**/aurelia.project.json")!;
+      watcher.fireChange(vscode.Uri.parse(config));
+      expect(lifecycle().pendingTopologyChangeCount).toBe(1);
+      await vi.waitFor(() => expect(lifecycle().pendingTopologyChangeCount).toBe(0));
+      expect(manager.clientForUri(slow)).toBe(existing.raw);
+      if (when === "during") {
+        expect(first.stop).toHaveBeenCalledOnce();
+        expect(first.sendNotification).not.toHaveBeenCalled();
+        expect(harness.clients).toHaveLength(3);
+        expect(manager.clientForUri(config)).toBe(harness.clients[2]!.raw);
+        expect(harness.clients[2]!.stop).not.toHaveBeenCalled();
+      } else {
+        expect(first.stop).not.toHaveBeenCalled();
+        expect(first.sendNotification).toHaveBeenCalledWith(
+          "workspace/didChangeWatchedFiles",
+          { changes: [{ uri: config, type: 2 }] },
+        );
+        expect(manager.clientForUri(config)).toBe(first.raw);
+        expect(existing.sendRequest).toHaveBeenCalledTimes(2);
+      }
+    } finally {
+      reconfirm.resolve(status);
+      await manager.stop();
+    }
+  });
+
   test("replaces a published sibling when primary withdrawal invalidates later reconfirmation", async () => {
     const primaryUri = "file:///work/z-root";
     const secondaryUri = "file:///work/a-root";

@@ -480,6 +480,10 @@ export class AureliaLanguageClient {
     }
     this.#startConsumed = true;
     this.#acceptingLifecycleRequests = true;
+    // A package/config watcher can supersede initial admission after one
+    // folder has published. Its successor must still admit *all* folders,
+    // not just those containing the changed file.
+    this.#pendingGlobalReconciliation = true;
     this.#advanceLifecycleIntent();
     const intent = this.#lifecycleIntent;
     await this.#enqueueTransition(async () => {
@@ -507,9 +511,6 @@ export class AureliaLanguageClient {
           ? null
           : topologyReconcileScope(this.#pendingTopologyChanges);
         await this.#runReconcile(options.reconfirmExisting === true, intent, scope);
-        if (this.#isCurrentLifecycle(intent)) {
-          this.#pendingGlobalReconciliation = false;
-        }
       } finally {
         releaseTransitionScopes();
       }
@@ -828,6 +829,7 @@ export class AureliaLanguageClient {
     if (!this.#isCurrentLifecycle(intent)) return;
     await this.#reconcileSessions(reconfirmExisting || topologyChanges.size > 0, intent, scope);
     if (!this.#isCurrentLifecycle(intent)) return;
+    if (scope == null) this.#pendingGlobalReconciliation = false;
     for (const [key, change] of topologyChanges) {
       if (delivered.has(key) && this.#pendingTopologyChanges.get(key) === change) {
         this.#pendingTopologyChanges.delete(key);
