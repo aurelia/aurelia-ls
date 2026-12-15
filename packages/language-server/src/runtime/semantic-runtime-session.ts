@@ -1766,7 +1766,6 @@ class SemanticRuntimeLspOperationDocumentsScope implements SemanticRuntimeLspOpe
   // still run at each entry point; a readable dependency is not an edit target.
   private readonly workspaceDocuments = new Map<DocumentUri, SourceDocument | null>();
   private readonly externalDocuments = new Map<DocumentUri, SourceDocument | null>();
-  private readonly metadataByUri = new Map<DocumentUri, SemanticRuntimeLspOpenDocumentMetadata | null>();
 
   constructor(
     private readonly documentUris: WorkspaceDocumentUris,
@@ -1782,8 +1781,7 @@ class SemanticRuntimeLspOperationDocumentsScope implements SemanticRuntimeLspOpe
     if (!this.documentUris.ownsDocument(uri)) {
       return null;
     }
-    const canonical = this.documentUris.resolve(uri).uri;
-    return this.readOpenDocumentMetadata(canonical) == null ? null : this.lookupWorkspaceDocument(canonical);
+    return this.workspaceDocument(uri, "open");
   }
 
   ensureProgramDocument(uri: DocumentUri): SourceDocument | null {
@@ -1797,10 +1795,14 @@ class SemanticRuntimeLspOperationDocumentsScope implements SemanticRuntimeLspOpe
 
   lookupWorkspaceDocument(uri: DocumentUri): SourceDocument | null {
     this.assertActive();
-    const resolved = this.documentUris.resolve(uri);
-    const canonical = resolved.uri;
+    return this.workspaceDocument(uri, "workspace");
+  }
+
+  private workspaceDocument(uri: DocumentUri, scope: "open" | "workspace"): SourceDocument | null {
+    const canonical = this.documentUris.resolve(uri).uri;
     if (this.workspaceDocuments.has(canonical)) {
-      return this.workspaceDocuments.get(canonical) ?? null;
+      const document = this.workspaceDocuments.get(canonical) ?? null;
+      return scope === "open" && document?.snapshot.version == null ? null : document;
     }
     const filePath = this.documentUris.workspaceHostPath(canonical);
     if (filePath == null) {
@@ -1808,6 +1810,9 @@ class SemanticRuntimeLspOperationDocumentsScope implements SemanticRuntimeLspOpe
       return null;
     }
     const metadata = this.readOpenDocumentMetadata(canonical);
+    // A clean open need not change the semantic generation. Pin the version
+    // and BOM policy only with the bytes, never on a metadata-only miss.
+    if (scope === "open" && metadata == null) return null;
     // A linked dirty dependency is authoritative for analysis, but its text cannot establish
     // cursor coordinates or a versionless workspace edit against the other path on disk.
     // Nor can a dirty locator lend its version to new disk bytes after retargeting.
@@ -1859,12 +1864,10 @@ class SemanticRuntimeLspOperationDocumentsScope implements SemanticRuntimeLspOpe
     this.active = false;
     this.workspaceDocuments.clear();
     this.externalDocuments.clear();
-    this.metadataByUri.clear();
   }
 
   private readOpenDocumentMetadata(uri: DocumentUri): SemanticRuntimeLspOpenDocumentMetadata | null {
     this.assertActive();
-    if (this.metadataByUri.has(uri)) return this.metadataByUri.get(uri) ?? null;
     let metadata: SemanticRuntimeLspOpenDocumentMetadata | null;
     try {
       metadata = this.openDocumentMetadata(uri);
@@ -1877,7 +1880,6 @@ class SemanticRuntimeLspOperationDocumentsScope implements SemanticRuntimeLspOpe
         `Open-document metadata for '${metadata.uri}' does not describe requested document '${uri}'.`,
       );
     }
-    this.metadataByUri.set(uri, metadata);
     return metadata;
   }
 

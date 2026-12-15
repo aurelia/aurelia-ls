@@ -2761,6 +2761,37 @@ describe("SemanticRuntimeLspSession", () => {
 });
 
 describe("SemanticRuntimeLspSession diagnostic receipt cache", () => {
+  test("pins open metadata with the first source read, not an earlier open-only miss", async () => {
+    const { workspaceRoot } = createNestedMarkerWorkspace();
+    const file = path.join(workspaceRoot, "src/app.html");
+    const uri = pathToFileURL(file).href;
+    const source = "\uFEFF🚢\r\n<div></div>";
+    fs.writeFileSync(file, "\uFEFF" + source);
+    const buffers = new TestDocumentStore();
+    const session = createSession(workspaceRoot, buffers);
+    try {
+      await session.runRequest(null, ({ documents }) => {
+        expect(documents.openDocument(uri)).toBeNull();
+        buffers.add(TextDocument.create(uri, "html", 7, source));
+        const document = documents.ensureProgramDocument(uri)!;
+        expect(documents.lookupDocumentSnapshot(uri)?.version).toBe(7);
+        expect(document.positionAt(1)).toEqual({ line: 0, character: 1 });
+        expect(documents.openDocument(uri)).toBe(document);
+      });
+      const main = path.join(workspaceRoot, "src/main.ts");
+      const closed = pathToFileURL(main).href;
+      await session.runRequest(null, ({ documents }) => {
+        const disk = documents.lookupDocumentSnapshot(closed)!;
+        expect(disk.version).toBeNull();
+        buffers.add(TextDocument.create(closed, "typescript", 8, fs.readFileSync(main, "utf8")));
+        expect(documents.openDocument(closed)).toBeNull();
+        expect(documents.lookupDocumentSnapshot(closed)).toBe(disk);
+      });
+    } finally {
+      await session.dispose();
+    }
+  });
+
   test("shares editor coordinates inside one read but never across operations or after egress", async () => {
     const root = minimalFixtureRoot();
     const uri = pathToFileURL(path.join(root, "src/app.html")).href;
