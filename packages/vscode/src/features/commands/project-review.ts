@@ -11,6 +11,13 @@ import { capturePreviewReturn } from "./edit-preview.js";
 // response must not replace another command's newer UI, even in another root.
 const activeReviews = new WeakMap<ClientContext, CancellationTokenSource>();
 
+// Other providers can load package.json or tsconfig.json in the background
+// while the review is resolving. For clean, unsynchronized JSON the worker
+// still reads disk: the editor model's lifetime changes no input. This never
+// exempts text changes, file watcher events or a reviewed source's identity.
+const diskOnlyJson = (open: TextDocument) => !open.isDirty && /\.jsonc?$/iu.test(open.uri.path)
+  && !hasSynchronizedLanguage(open);
+
 /** Neither command arguments nor old reviews supply the origin. */
 export function projectReviewCommand(
   ctx: ClientContext,
@@ -67,30 +74,38 @@ export function projectReviewSession(
   // lease to editor focus: inspecting a read-only diff deliberately changes it.
   const watchProject = () => {
     let revision = 0;
-    const observed = new WeakMap<TextDocument, number>();
+    const observed = new WeakMap<TextDocument, { version: number; diskOnly: boolean }>();
+    const observe = (open: TextDocument) => {
+      const state = { version: open.version, diskOnly: diskOnlyJson(open) };
+      observed.set(open, state);
+      return state;
+    };
     const input = (uri: Uri) => /\.(?:[cm]?[jt]sx?|html|jsonc?|css)$/iu.test(uri.path) && sameSession(uri);
     for (const open of vscode.workspace.textDocuments) {
-      if (input(open.uri)) observed.set(open, open.version);
+      if (input(open.uri)) observe(open);
     }
     const change = (uri: Uri) => { if (input(uri)) revision++; };
     const subscriptions = [
       languageClient.onDidChangeSessions(() => { if (!sameSession(document.uri)) cancellation.cancel(); }),
       vscode.workspace.onDidOpenTextDocument(open => {
         if (open === document && !hasSynchronizedLanguage(open)) cancellation.cancel();
-        if (input(open.uri)) {
-          observed.set(open, open.version);
-          revision++;
-        }
+        if (!input(open.uri)) return;
+        const { diskOnly } = observe(open);
+        if (!diskOnly) revision++;
       }),
       vscode.workspace.onDidChangeTextDocument(({ document: open }) => {
-        if (observed.get(open) !== open.version && input(open.uri)) {
-          observed.set(open, open.version);
+        const previous = observed.get(open);
+        if (previous?.version === open.version && previous.diskOnly === diskOnlyJson(open)) return;
+        if (input(open.uri)) {
+          observe(open);
           revision++;
         }
       }),
       vscode.workspace.onDidCloseTextDocument(open => {
         if (open === document && open.isClosed) cancellation.cancel();
-        if (observed.delete(open)) revision++;
+        const previous = observed.get(open);
+        if (previous && (!previous.diskOnly || previous.version !== open.version || !diskOnlyJson(open))) revision++;
+        observed.delete(open);
       }),
       ...session.fileEvents.flatMap(watcher => [
         watcher.onDidCreate(change), watcher.onDidChange(change), watcher.onDidDelete(change),
@@ -147,14 +162,15 @@ export function projectReviewSession(
       && aureliaWorkspaceEditContentRevision(open.getText()) === source.contentRevision;
     // A registration, owner or route off this page can change or close while the worker is revalidating.
     const buffers = new Map([...opened].flatMap(([key, open]) =>
-      key != null && (sources.has(key) || inProject(open.uri) && (open.isDirty || /\.(?:[cm]?[jt]sx?|html|json)$/iu.test(open.uri.path)))
-        ? [[open, open.version] as const] : []));
+      key != null && (sources.has(key) || inProject(open.uri) && (open.isDirty || /\.(?:[cm]?[jt]sx?|html|jsonc?)$/iu.test(open.uri.path)))
+        ? [[open, { version: open.version, diskOnly: !sources.has(key) && diskOnlyJson(open) }] as const] : []));
     const ready = (opening?: TextDocument) => {
       if (!current()) return false;
       const documents = vscode.workspace.textDocuments;
       const currentBuffers = new Set(documents);
-      for (const [open, version] of buffers) {
-        if (open.isClosed || open.version !== version || !currentBuffers.has(open)) return false;
+      for (const [open, { version, diskOnly }] of buffers) {
+        if (open.version !== version) return false;
+        if (diskOnly ? !diskOnlyJson(open) : open.isClosed || !currentBuffers.has(open)) return false;
       }
       return documents.every(open => {
         if (open === opening) return true; // Authenticated separately during navigation.

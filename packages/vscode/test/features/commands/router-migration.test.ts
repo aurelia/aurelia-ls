@@ -690,6 +690,93 @@ test.each(["registration", "closed route", "dirty open", "close and reopen", "an
   },
 );
 
+test("a provider opening a clean package.json during the initial scan needs no extra server replay", async () => {
+  const h = harness();
+  h.getRouterMigrationSites.mockImplementationOnce(async () => {
+    const manifest = { ...h.buffer("file:///repo/app/package.json", 1), languageId: "json" };
+    h.vscode.workspace.textDocuments.push(manifest);
+    h.recorded.fireDocumentOpened(manifest);
+    return index;
+  });
+  await h.run();
+  expect(h.getRouterMigrationSites).toHaveBeenCalledOnce();
+  expect(h.pick).toHaveBeenCalledOnce();
+  expect(h.message).not.toHaveBeenCalled();
+});
+
+test.each(["package.json", "tsconfig.app.json", "settings.jsonc"])(
+  "clean provider lifecycle for %s does not retire pending manual checks", async file => {
+    const h = harness();
+    const json = { ...h.buffer("file:///repo/app/" + file, 1), languageId: file === "package.json" ? "json" : "jsonc" };
+    h.pick.mockImplementationOnce(pickAction("manual"));
+    h.getRouterMigrationSites.mockResolvedValueOnce(index)
+      .mockImplementationOnce(async params => {
+        expect(params.page?.size).toBe(1);
+        h.vscode.workspace.textDocuments.push(json);
+        h.recorded.fireDocumentOpened(json);
+        h.recorded.fireDocumentChanged(json); // metadata only
+        return index;
+      });
+    await h.run();
+    expect(h.checks).toHaveBeenCalledOnce();
+    expect(h.message).not.toHaveBeenCalled();
+    expect(h.getRouterMigrationEdit).not.toHaveBeenCalled();
+    expect(h.getRouterMigrationSites.mock.calls.map(([p]) => p.page?.size)).toEqual([50, 1, 1]);
+  },
+);
+
+test.each(["disk only", "edited", "reviewed source"])("closing a manifest while revalidating: %s", async kind => {
+  const h = harness();
+  const location = source("app/package.json", 1);
+  const json = { ...h.buffer(location.uri, 1), languageId: "json" };
+  const sites = kind === "reviewed source" ? { ...index, rows: [{ ...site, source: location }, ...controls] } : index;
+  h.vscode.workspace.textDocuments.push(json);
+  h.pick.mockImplementationOnce(pickAction("manual"));
+  h.getRouterMigrationSites.mockResolvedValueOnce(sites).mockImplementationOnce(async () => {
+    if (kind === "edited") json.version++;
+    json.isClosed = true;
+    h.vscode.workspace.textDocuments.pop();
+    h.recorded.fireDocumentClosed(json);
+    return sites;
+  });
+  await h.run();
+  if (kind === "disk only") {
+    expect(h.checks).toHaveBeenCalledOnce();
+    expect(h.message).not.toHaveBeenCalled();
+  } else {
+    expect(h.checks).not.toHaveBeenCalled();
+    expect(h.message.mock.calls[0]?.[0]).toContain("changed");
+  }
+});
+
+test.each(["dirty", "edited and saved", "watcher", "source", "project config", "wrong key"])(
+  "a clean manifest being opened cannot hide changed review evidence: %s", async outcome => {
+    const h = harness();
+    const json = { ...h.buffer("file:///repo/app/package.json", 1), languageId: "json" };
+    h.pick.mockImplementationOnce(pickAction("manual"));
+    h.getRouterMigrationSites.mockResolvedValueOnce(index)
+      .mockImplementationOnce(async () => {
+        h.vscode.workspace.textDocuments.push(json);
+        h.recorded.fireDocumentOpened(json);
+        if (outcome === "dirty") json.isDirty = true;
+        if (outcome === "edited and saved") {
+          json.version++;
+          h.recorded.fireDocumentChanged(json);
+        }
+        if (outcome === "watcher") h.watcher.fireChange(json.uri);
+        if (outcome === "source") h.recorded.fireDocumentOpened(h.buffer("file:///repo/app/other.ts", 1));
+        if (outcome === "project config") h.recorded.fireDocumentOpened({
+          ...h.buffer("file:///repo/app/sub/aurelia.project.json", 1), languageId: "jsonc",
+        });
+        return outcome === "wrong key" ? { ...index, reviewKey: "foreign" } : index;
+      });
+    await h.run();
+    expect(h.checks).not.toHaveBeenCalled();
+    expect(h.message.mock.calls[0]?.[0]).toMatch(/changed|cannot see unsaved changes/u);
+    expect(h.getRouterMigrationEdit).not.toHaveBeenCalled();
+  },
+);
+
 test("metadata-only notifications and another client's activity do not replay a pending read", async () => {
   const h = harness();
   h.sessionForUri.mockImplementation(uri => uri.toString().startsWith("file:///other/") ? undefined : h.session);
