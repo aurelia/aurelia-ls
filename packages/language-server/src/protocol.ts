@@ -565,6 +565,8 @@ export type FrameworkReportResponse =
 
 /** A deliberate project-wide what-if, never an editor setting or a source of Problems. */
 export type LatestRouterMigrationTarget = typeof LATEST_ROUTER_MIGRATION_TARGET;
+/** One check walks at most four consecutive, normally bounded placement pages. */
+export const ROUTER_MIGRATION_RECHECK_PAGES = 4;
 export interface RouterMigrationParams extends Pick<SemanticRouterMigrationRequest,
   "target" | "kind" | "status" | "owner" | "rowId" | "siteId" | "page"> {
   readonly uri: string;
@@ -572,6 +574,8 @@ export interface RouterMigrationParams extends Pick<SemanticRouterMigrationReque
   readonly currentFile?: boolean;
   /** Require the same inventory even if a different filter or page is requested. */
   readonly reviewKey?: string;
+  /** Revalidate these exact pages of an unfiltered site, starting at page.cursor. Not edit authority. */
+  readonly previousEvidenceKeys?: readonly string[];
 }
 
 export type RouterMigrationDestination = Omit<SemanticRouterMigrationDestination, "declaration"> & {
@@ -611,9 +615,12 @@ export type RouterMigrationReview = Omit<SemanticRouterMigrationResult, "rows" |
   readonly page: SemanticRuntimePageResult;
   readonly rows: readonly RouterMigrationEntry[];
 };
-export type RouterMigrationResponse =
-  | { readonly status: "unowned" | "ambiguous" | "stale" | "unavailable" }
-  | RouterMigrationReview;
+type RouterMigrationFailure = { readonly status: "unowned" | "ambiguous" | "stale" | "unavailable" };
+export type RouterMigrationResponse = RouterMigrationFailure | RouterMigrationReview | {
+  readonly status: "unchanged";
+  readonly evidenceKeys: readonly string[];
+  readonly nextCursor: string | null;
+};
 
 /** Server-selected way into an app. A caller never supplies a file to open in another project. */
 export interface RouterProject {
@@ -630,7 +637,7 @@ export interface RouterProjectsResponse {
   readonly projects: readonly RouterProject[];
 }
 
-export type RouterMigrationSitesParams = Omit<RouterMigrationParams, "rowId">;
+export type RouterMigrationSitesParams = Omit<RouterMigrationParams, "rowId" | "previousEvidenceKeys">;
 export type RouterMigrationSite = Omit<SemanticRouterMigrationSite, "source"> & {
   readonly source: ReviewLocation | null;
 };
@@ -638,9 +645,7 @@ export type RouterMigrationSite = Omit<SemanticRouterMigrationSite, "source"> & 
 export type RouterMigrationSiteReview = Omit<RouterMigrationReview, "rows"> & {
   readonly rows: readonly RouterMigrationSite[];
 };
-export type RouterMigrationSitesResponse =
-  | Exclude<RouterMigrationResponse, RouterMigrationReview>
-  | RouterMigrationSiteReview;
+export type RouterMigrationSitesResponse = RouterMigrationFailure | RouterMigrationSiteReview;
 
 /** Recompute one site, never accept a client-authored replacement or an inventory filter. */
 export interface RouterMigrationEditParams {

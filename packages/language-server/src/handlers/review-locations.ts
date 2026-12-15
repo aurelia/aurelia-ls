@@ -10,9 +10,13 @@ export interface ReviewSpan {
   readonly end: number;
 }
 
-/** Reuse one editor-visible digest per source, never across managed operations. */
+/** Repeated placements and URL roles often name the same declaration.
+ * Reuse the digest and exact ranges only inside this managed read; callers
+ * still authorize every use before projecting it. */
 export function reviewLocations(ctx: ServerContext, operation: SemanticRuntimeLspOperation) {
-  const files = new Map<string, { document: SourceDocument; contentRevision: string }>();
+  const files = new Map<string, {
+    document: SourceDocument; contentRevision: string; spans: Map<string, ReviewLocation>;
+  }>();
   return (source: ReviewSpan | null, filePath = source?.filePath): ReviewLocation | null => {
     if (filePath == null) return null;
     const uri = ctx.documentUris.uriForHostPath(filePath);
@@ -25,14 +29,20 @@ export function reviewLocations(ctx: ServerContext, operation: SemanticRuntimeLs
       const editorText = document.getText({
         start: { line: 0, character: 0 }, end: document.positionAt(document.snapshot.text.length),
       });
-      file = { document, contentRevision: aureliaWorkspaceEditContentRevision(editorText) };
+      file = { document, contentRevision: aureliaWorkspaceEditContentRevision(editorText), spans: new Map() };
       files.set(uri, file);
     }
-    const { document, contentRevision } = file;
+    const { document, contentRevision, spans } = file;
+    if (source && (!Number.isSafeInteger(source.start) || !Number.isSafeInteger(source.end))) return null;
+    const key = source == null ? "" : `${source.start}:${source.end}`;
+    const cached = spans.get(key);
+    if (cached) return cached;
     const range = source == null ? null : semanticSourceRangeForDocument({
       kind: "project-review", label: filePath, path: filePath, start: source.start, end: source.end,
     }, document);
     if (source != null && range == null) return null;
-    return { uri, range, documentVersion: document.snapshot.version, contentRevision };
+    const location = { uri, range, documentVersion: document.snapshot.version, contentRevision };
+    spans.set(key, location);
+    return location;
   };
 }

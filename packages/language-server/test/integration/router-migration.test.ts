@@ -142,6 +142,11 @@ test("discovers trusted sibling anchors and binds a multi-page site index to the
     const { siteId, rowId } = duplicates[55]!;
     const detail = await flat({ reviewKey, siteId });
     expect(detail).toMatchObject({ status: "review", reviewKey, rows: [{ id: rowId, siteId }] });
+    if (detail.status !== "review") throw new Error(detail.status);
+    const check = { reviewKey, siteId, previousEvidenceKeys: [detail.evidenceKey] };
+    expect(await flat(check)).toEqual({ status: "unchanged", evidenceKeys: [detail.evidenceKey], nextCursor: null });
+    expect(await flat({ ...check, siteId: duplicates[56]!.siteId })).toEqual({ status: "stale" });
+    await expect(sites(check)).rejects.toMatchObject({ code: ErrorCodes.InvalidParams });
     const proposal = await connection.sendRequest<RouterMigrationEditResponse>(AureliaProtocolRequest.RouterMigrationEdit,
       { ...params, siteId, reviewKey, revision: first.revision });
     expect(proposal).toMatchObject({ status: "proposed", source: duplicates[55]!.source });
@@ -155,6 +160,7 @@ test("discovers trusted sibling anchors and binds a multi-page site index to the
     expect(await sites({ uri: sibling, reviewKey })).toEqual({ status: "stale" });
     expect(await sites({ uri: sibling })).toMatchObject({ status: "review", projectKey: "two" });
     writeFileSync(path.join(root, "one/src/app.ts"), alternate);
+    expect(await flat(check)).toEqual({ status: "stale" });
     expect(await sites({ reviewKey, page: { cursor: first.page.nextCursor } })).toEqual({ status: "stale" });
     expect(await flat({ reviewKey, siteId })).toEqual({ status: "stale" });
     expect(existsSync(path.join(root, "executed.txt"))).toBe(false);

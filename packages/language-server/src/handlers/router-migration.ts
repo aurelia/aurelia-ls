@@ -11,6 +11,7 @@ import {
 } from "@aurelia-ls/semantic-runtime";
 import { ErrorCodes, ResponseError } from "vscode-languageserver/node";
 import type { ServerContext } from "../context.js";
+import { ROUTER_MIGRATION_RECHECK_PAGES } from "../protocol.js";
 import type {
   ReviewLocation, RouterMigrationDestination, RouterMigrationEditOutcome, RouterMigrationEntry, RouterMigrationOutcome,
   RouterMigrationParams, RouterMigrationResponse, RouterMigrationReview,
@@ -40,11 +41,11 @@ function optionalText(value: unknown, limit: number): boolean {
 }
 
 /** Never forward a client-selected project, source path, policy or alternate target into the managed runtime. */
-function validateRequest(params: RouterMigrationParams): void {
+function validateRequest(params: RouterMigrationParams, unit: "sites" | "rows"): void {
   if (!isRouterRedesignProfile(params?.target)) {
     throw new ResponseError(ErrorCodes.InvalidParams, "Router migration requires an explicit, supported #2595 target.");
   }
-  const { page, status, kind, currentFile } = params;
+  const { page, status, kind, currentFile, previousEvidenceKeys: keys } = params;
   if ((status !== undefined && !SEMANTIC_ROUTER_MIGRATION_STATUSES.includes(status))
     || (kind !== undefined && !SEMANTIC_ROUTER_MIGRATION_KINDS.includes(kind))
     || (currentFile !== undefined && typeof currentFile !== "boolean")
@@ -55,29 +56,39 @@ function validateRequest(params: RouterMigrationParams): void {
       || !optionalText(page.cursor ?? undefined, 512)))) {
     throw new ResponseError(ErrorCodes.InvalidParams, "Invalid Aurelia router migration filter, review key or page.");
   }
+  if (unit === "sites" && ("rowId" in params || "projectKey" in params || "source" in params || "previousEvidenceKeys" in params)) {
+    throw new ResponseError(ErrorCodes.InvalidParams, "Choose an open origin and site filters, not a row, project or path.");
+  }
+  if (keys !== undefined && (!params.siteId || !params.reviewKey || !Array.isArray(keys) || !keys.length
+    || keys.length > ROUTER_MIGRATION_RECHECK_PAGES || keys.some(key => !key || !optionalText(key, 128))
+    || page?.size === 0 || kind != null || status != null || currentFile != null || params.owner != null || params.rowId != null)) {
+    throw new ResponseError(ErrorCodes.InvalidParams, "Recheck consecutive placement pages of one unfiltered site.");
+  }
 }
 
 type Inventory = SemanticRouterMigrationResult | SemanticRouterMigrationSitesResult;
 
 /** Same origin, project admission, and review identity on both surfaces. A site may
  * have more placements than fit on a page; never use one unit's count for another. */
+async function admit(
+  ctx: ServerContext, params: RouterMigrationParams, operation: SemanticRuntimeLspOperation, unit: "sites" | "rows",
+) {
+  validateRequest(params, unit);
+  const scope = await selectReviewProject(ctx, params, operation);
+  if (scope.status === "ready" && params.currentFile && scope.fromConfig) {
+    throw new ResponseError(ErrorCodes.InvalidParams, "Choose a template or script for a current-file review.");
+  }
+  return scope;
+}
+
 async function reviewPage<T extends Inventory, Row>(
-  ctx: ServerContext, params: RouterMigrationParams, operation: SemanticRuntimeLspOperation,
+  ctx: ServerContext, params: RouterMigrationParams, scope: Extract<Awaited<ReturnType<typeof admit>>, { status: "ready" }>,
   unit: "sites" | "rows",
   read: (request: SemanticRouterMigrationSitesRequest) => SemanticRuntimeAnswer<T>,
   project: (row: T["rows"][number], source: Locate) => Row,
 ) {
-  validateRequest(params);
-  if (unit === "sites" && ("rowId" in params || "projectKey" in params || "source" in params)) {
-    throw new ResponseError(ErrorCodes.InvalidParams, "Choose an open origin and site filters, not a row, project or path.");
-  }
-  const scope = await selectReviewProject(ctx, params, operation);
-  if (scope.status !== "ready") return scope;
   const { projectKey, projectRootUri } = scope.project;
   const { target, kind, status, owner, siteId, currentFile } = params;
-  if (currentFile && scope.fromConfig) {
-    throw new ResponseError(ErrorCodes.InvalidParams, "Choose a template or script for a current-file review.");
-  }
   const answer = read({
     projectKey, target, kind, status, owner, siteId,
     source: currentFile ? { filePath: scope.origin } : undefined,
@@ -102,32 +113,53 @@ async function reviewPage<T extends Inventory, Row>(
   const locate = await scope.locations(sourcePaths(result.rows), observed);
   const rows = result.rows.map(row => project(row, span => locate(span, row.kind === "template" ? undefined : row.source)));
   const review = {
-    ...basis, page, rows, selected: result.selected, pageCounts: result.pageCounts,
+    ...basis, coverage: answer.coverage, page, rows, selected: result.selected, pageCounts: result.pageCounts,
     manualChecks: result.manualChecks, summary: result.summary,
   };
   const filters = { kind, status, owner, siteId, currentFile };
   const evidenceKey = stableDigest(bySite ? { kind: "sites", review, filters }
     : { review, filters: { ...filters, rowId: params.rowId } });
-  return { ...review, status: "review", coverage: answer.coverage, evidenceKey } as const;
+  return { ...review, status: "review", evidenceKey } as const;
 }
 
-export function handleRouterMigrationSites(
+export async function handleRouterMigrationSites(
   ctx: ServerContext, params: RouterMigrationSitesParams, operation: SemanticRuntimeLspOperation,
 ): Promise<RouterMigrationSitesResponse> {
-  return reviewPage(ctx, params, operation, "sites", request => operation.routerMigrationSites(request),
+  const scope = await admit(ctx, params, operation, "sites");
+  if (scope.status !== "ready") return scope;
+  return reviewPage(ctx, params, scope, "sites", request => operation.routerMigrationSites(request),
     (site, source) => ({ ...site, source: source(site.source) }));
 }
 
-export function handleRouterMigration(
+export async function handleRouterMigration(
   ctx: ServerContext, params: RouterMigrationParams, operation: SemanticRuntimeLspOperation,
 ): Promise<RouterMigrationResponse> {
-  return reviewPage(ctx, params, operation, "rows", request => operation.routerMigration({ ...request, rowId: params.rowId }),
+  const scope = await admit(ctx, params, operation, "rows");
+  if (scope.status !== "ready") return scope;
+  const read = (input: RouterMigrationParams) => reviewPage(ctx, input, scope, "rows",
+    request => operation.routerMigration({ ...request, rowId: params.rowId }),
     (row, source): RouterMigrationEntry => ({
       ...row, source: source(row.source), ownerSource: source(row.ownerSource),
       placementSource: source(row.placementSource), registration: source(row.registration),
       before: inventoryOutcome(row.before, source), after: inventoryOutcome(row.after, source),
       legacy: inventoryOutcome(row.legacy, source),
     }));
+  if (!params.previousEvidenceKeys) return read(params);
+
+  // Only the first cursor comes from the client. Reconstruct the chain under
+  // one managed operation; never substitute an inventory key for page proof.
+  const evidenceKeys: string[] = [];
+  let cursor = params.page?.cursor ?? null;
+  for (const previous of params.previousEvidenceKeys) {
+    if (evidenceKeys.length && !cursor) return { status: "stale" };
+    const result = await read({ ...params, page: { ...params.page, cursor } });
+    if (result.status !== "review") return result;
+    if (result.evidenceKey !== previous || result.page.cursor !== cursor
+      || result.page.exhausted !== (result.page.nextCursor == null)) return { status: "stale" };
+    evidenceKeys.push(result.evidenceKey);
+    cursor = result.page.nextCursor;
+  }
+  return { status: "unchanged", evidenceKeys, nextCursor: cursor };
 }
 
 /** Collect the unique file owners once for this page, including secondary destinations. */

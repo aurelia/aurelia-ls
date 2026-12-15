@@ -8,6 +8,94 @@ import { WorkspaceDocumentUris } from "../../src/utils/document-uri.js";
 import { createFixture, fileUri } from "../integration/helpers/lsp-harness.js";
 import { createTestOperation } from "./test-request-guard.js";
 
+test("conditional site checks re-prove every page, including source reachability and aggregate evidence", async () => {
+  const root = createFixture({ "entry.ts": "source", "south.ts": "south" });
+  try {
+    const documentUris = new WorkspaceDocumentUris();
+    documentUris.configure(fileUri(root, "."));
+    const ctx = { documentUris, ownsDocument: (value: string) => documentUris.ownsDocument(value) } as ServerContext;
+    const project = { projectKey: "app", projectRootDir: root };
+    const uri = fileUri(root, "entry.ts");
+    const params = {
+      uri, documentVersion: 1, target: "redesign-2595-a46dfd2565", siteId: "shared", page: { size: 1 },
+    } as const;
+    const source = { filePath: path.join(root, "entry.ts"), start: 0, end: 3 };
+    const south = { filePath: path.join(root, "south.ts"), start: 1, end: 4 };
+    const reads: (string | null)[] = [];
+    const opened: string[] = [];
+    let change = "";
+    const operation = createTestOperation({
+      documents: {
+        openDocument: () => ({ version: 1 }),
+        lookupReadableDocument: (file: string) => {
+          opened.push(file);
+          const second = file.endsWith("south.ts");
+          return new SourceDocument({
+            uri: file, languageId: "typescript", version: second && change === "version" ? 2 : null,
+            text: second ? change === "bytes" ? "north" : "south" : "source",
+          });
+        },
+      },
+      authoredSourceOwnership: (file: string) => ({
+        value: { owners: file.endsWith("south.ts") && change === "owner" ? [] : [project] },
+      }),
+      nativeProjectConfigurations: () => ({ value: { rows: [] } }),
+      routerMigration: ({ page: { cursor } }: { page: { cursor: string | null } }) => {
+        reads.push(cursor);
+        const second = cursor === "next";
+        const row = {
+          siteId: params.siteId, id: second ? "south" : "north", kind: "template", source,
+          ownerSource: source, registration: second ? south : source,
+          status: second && change === "outcome" ? "unchanged" : "changed",
+        };
+        return {
+          result: "answered", coverage: second && change === "coverage" ? "open" : "complete",
+          analysisBasis: { revision: "same" },
+          page: { cursor, nextCursor: second ? null : "next", exhausted: second, returnedRows: 1, totalRows: 2 },
+          value: {
+            ...project, projectRoot: root, target: params.target, targetRevision: "a46dfd2565", revision: "inventory",
+            selected: { rows: 2 }, pageCounts: { rows: 1 }, rows: [row],
+            summary: second && change === "summary" ? "Different" : "Two placements",
+            manualChecks: second && change === "manual" ? ["Additional obligation"] : [],
+          },
+        };
+      },
+    });
+    const first = await handleRouterMigration(ctx, params, operation);
+    if (first.status !== "review") throw new Error(first.status);
+    const second = await handleRouterMigration(ctx, { ...params, page: { size: 1, cursor: "next" } }, operation);
+    if (second.status !== "review") throw new Error(second.status);
+    const keys = [first.evidenceKey, second.evidenceKey];
+    const check = { ...params, reviewKey: first.reviewKey, previousEvidenceKeys: keys };
+    reads.length = opened.length = 0;
+    expect(await handleRouterMigration(ctx, check, operation)).toEqual({
+      status: "unchanged", evidenceKeys: keys, nextCursor: null,
+    });
+    expect(reads).toEqual([null, "next"]);
+    expect(opened).toEqual([uri, fileUri(root, "south.ts")]);
+    expect(await handleRouterMigration(ctx, { ...check, previousEvidenceKeys: keys.slice(0, 1) }, operation))
+      .toEqual({ status: "unchanged", evidenceKeys: [keys[0]], nextCursor: "next" });
+    for (const variant of ["version", "bytes", "owner", "coverage", "summary", "manual", "outcome"]) {
+      change = variant;
+      expect(await handleRouterMigration(ctx, check, operation), variant).toEqual({ status: "stale" });
+    }
+    change = "";
+    for (const previousEvidenceKeys of [[...keys].reverse(), [...keys, "extra"]]) {
+      expect(await handleRouterMigration(ctx, { ...check, previousEvidenceKeys }, operation)).toEqual({ status: "stale" });
+    }
+    const before = reads.length;
+    for (const invalid of [
+      { previousEvidenceKeys: [] }, { previousEvidenceKeys: [""] }, { previousEvidenceKeys: Array(5).fill("a") },
+      { siteId: undefined }, { reviewKey: undefined }, { status: "changed" as const }, { owner: "north" },
+      { rowId: "north" }, { currentFile: true }, { page: { size: 0 } },
+    ]) await expect(handleRouterMigration(ctx, { ...check, ...invalid }, operation)).rejects.toMatchObject({ code: -32602 });
+    await expect(handleRouterMigrationSites(ctx, check, operation)).rejects.toMatchObject({ code: -32602 });
+    expect(reads).toHaveLength(before);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("page totals must count the selected unit, even on an empty page of a shared site", async () => {
   const root = createFixture({ "entry.ts": "row" });
   try {
