@@ -33,8 +33,12 @@ export function location(vscode: VscodeApi, source: ReviewLocation | null): stri
   return position == null ? file : `${file}:${position.line + 1}:${position.character + 1}`;
 }
 
-export function totalsText(counts: Counts["sitesByStatus"]): string {
-  return `${counts.changed} changed · ${counts.unchanged} unchanged · ${counts.unknown} unresolved · ${counts.notOurs} not ours · ${counts.gap} gap${counts.gap === 1 ? "" : "s"}`;
+export function totalsText(counts: Counts["sitesByStatus"], show: "all" | "nonzero" = "all"): string {
+  const part = (count: number, label: string) => show === "all" || count ? `${count} ${label}` : null;
+  return [
+    part(counts.changed, "changed"), part(counts.unchanged, "unchanged"), part(counts.unknown, "unresolved"),
+    part(counts.notOurs, "not ours"), part(counts.gap, counts.gap === 1 ? "gap" : "gaps"),
+  ].filter(Boolean).join(" · ");
 }
 
 export function countText(count: number, label: string): string {

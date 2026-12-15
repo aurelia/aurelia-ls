@@ -7,7 +7,7 @@ import type { projectReviewSession } from "./project-review.js";
 import { reviewRouterChange } from "./preview-router-change.js";
 import { corrected } from "./router-project-switch.js";
 import { showRouterDetails } from "./router-details.js";
-import { location, relatedSources } from "./router-migration-items.js";
+import { countText, location, relatedSources, totalsText } from "./router-migration-items.js";
 import { siteItems, guideTopic } from "./router-site-items.js";
 import { readRouterPlacements, sameRouterInventory } from "./router-review-pages.js";
 import { routerPick } from "./router-pick.js";
@@ -61,12 +61,14 @@ export async function inspectRouterSite(
     return true;
   };
   const items = siteItems(vscode, index, site, rows, related.length > 0);
-  const title = `${location(vscode, site.source)} · ${rows.length} placement${rows.length === 1 ? "" : "s"} · #2595 ${index.targetRevision.slice(0, 10)}`;
+  const placements = countText(rows.length, "placement");
+  const title = `${location(vscode, site.source)} · ${placements} · #2595 ${index.targetRevision.slice(0, 10)}`;
+  const placeholder = rows.length > 1
+    ? `All ${placements} · ${totalsText(site.counts, "nonzero")} · Search mounts or URLs`
+    : "Select a placement to compare outcomes";
   const back = { title: "Back" };
   while (current()) {
-    const picked = await routerPick(vscode, token, {
-      title, items, back: true, placeholder: "Select a placement to compare outcomes · all placements included",
-    });
+    const picked = await routerPick(vscode, token, { title, items, back: true, placeholder });
     if (!picked) return "cancelled";
     const { item } = picked;
     if (item.action === "back") return "back";

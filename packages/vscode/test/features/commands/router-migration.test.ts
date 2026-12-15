@@ -295,6 +295,7 @@ test("a changed-only filter still drills into every placement page and requests 
   const project = h.pick.mock.calls[2]![0];
   expect(project.filter(item => item.action === "site")).toHaveLength(1);
   expect(project.find(item => item.site)?.description).toContain("1/2 match");
+  expect(h.pick.mock.calls[3]![1]?.placeholder).toBe("All 2 placements · 1 changed · 1 unchanged · Search mounts or URLs");
   const placements = h.pick.mock.calls[3]![0].filter(item => item.action === "placement");
   expect(placements.map(item => item.entry?.id)).toEqual(["north-call", "south-call"]);
   expect(placements.map(item => item.label).join()).toMatch(/Changed.*North.*Unchanged.*South/u);
