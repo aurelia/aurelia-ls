@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { unwrapExpression } from './ts-syntax.js';
 import { OpenSeamReasonKind } from '../kernel/open-seam.js';
 import type { ModuleEnvironmentRecord } from './environment.js';
 import {
@@ -16,6 +17,10 @@ import {
   EvaluationArrayShape,
   EvaluationArrayValue,
   EvaluationArrayUncertaintyKind,
+  EvaluationBooleanValue,
+  EvaluationNullValue,
+  EvaluationNumberValue,
+  EvaluationStringValue,
   EvaluationObjectUncertaintyKind,
   EvaluationFunctionValue,
   EvaluationObjectProperty,
@@ -33,6 +38,35 @@ import {
   type EvaluationValue,
 } from './values.js';
 import { evaluationIteratorProjection, type EvaluationIteratorProjection } from './iterator-projection.js';
+
+/** Closed source literals only. Never resolve a name, access a property or run an operand. */
+export function readStaticPrimitiveLiteral(current: ts.Expression): EvaluationValue | null {
+  if (ts.isStringLiteralLike(current)) {
+    return new EvaluationStringValue(current.text, current);
+  }
+  if (ts.isNumericLiteral(current)) {
+    return new EvaluationNumberValue(Number(current.text), current);
+  }
+  if (current.kind === ts.SyntaxKind.TrueKeyword || current.kind === ts.SyntaxKind.FalseKeyword) {
+    return new EvaluationBooleanValue(current.kind === ts.SyntaxKind.TrueKeyword, current);
+  }
+  if (current.kind === ts.SyntaxKind.NullKeyword) {
+    return new EvaluationNullValue(current);
+  }
+  if (
+    ts.isPrefixUnaryExpression(current)
+    && (current.operator === ts.SyntaxKind.PlusToken || current.operator === ts.SyntaxKind.MinusToken)
+  ) {
+    const operand = readStaticPrimitiveLiteral(unwrapExpression(current.operand));
+    return operand?.kind === EvaluationValueKind.Number
+      ? new EvaluationNumberValue(
+          current.operator === ts.SyntaxKind.MinusToken ? -operand.value : operand.value,
+          current,
+        )
+      : null;
+  }
+  return null;
+}
 
 export interface StaticLiteralEvaluationHost {
   projectHostedIterable?(value: EvaluationValue, node: ts.Node, moduleKey: string): EvaluationIteratorProjection | null;

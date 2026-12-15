@@ -10,6 +10,7 @@ import {
   unwrapExpression,
 } from './ts-syntax.js';
 import type { ModuleEnvironmentRecord } from './environment.js';
+import { readStaticPrimitiveLiteral } from './literals.js';
 import {
   StaticEvaluator,
   type StaticEvaluationRuntimeHost,
@@ -38,10 +39,6 @@ import {
 import {
   EvaluationArrayElement,
   EvaluationArrayValue,
-  EvaluationBooleanValue,
-  EvaluationNullValue,
-  EvaluationNumberValue,
-  EvaluationStringValue,
   EvaluationUndefinedValue,
   EvaluationValueKind,
   type EvaluationInstanceValue,
@@ -533,32 +530,10 @@ export function readStaticStringValue(
 /** Read only syntax-owned literal values; this never consults an environment or executes source. */
 export function readStaticSourceLiteralValue(expression: ts.Expression): EvaluationValue | null {
   const current = unwrapExpression(expression);
-  if (ts.isStringLiteralLike(current)) {
-    return new EvaluationStringValue(current.text, current);
-  }
-  if (ts.isNumericLiteral(current)) {
-    return new EvaluationNumberValue(Number(current.text), current);
-  }
-  if (current.kind === ts.SyntaxKind.TrueKeyword || current.kind === ts.SyntaxKind.FalseKeyword) {
-    return new EvaluationBooleanValue(current.kind === ts.SyntaxKind.TrueKeyword, current);
-  }
-  if (current.kind === ts.SyntaxKind.NullKeyword) {
-    return new EvaluationNullValue(current);
-  }
+  const literal = readStaticPrimitiveLiteral(current);
+  if (literal != null) return literal;
   if (ts.isIdentifier(current) && current.text === 'undefined') {
     return new EvaluationUndefinedValue(current);
-  }
-  if (
-    ts.isPrefixUnaryExpression(current)
-    && (current.operator === ts.SyntaxKind.PlusToken || current.operator === ts.SyntaxKind.MinusToken)
-  ) {
-    const operand = readStaticSourceLiteralValue(current.operand);
-    return operand?.kind === EvaluationValueKind.Number
-      ? new EvaluationNumberValue(
-          current.operator === ts.SyntaxKind.MinusToken ? -operand.value : operand.value,
-          current,
-        )
-      : null;
   }
   if (ts.isArrayLiteralExpression(current)) {
     const elements: EvaluationArrayElement[] = [];

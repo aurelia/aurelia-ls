@@ -231,6 +231,121 @@ describe('evaluation keyed-collection semantics', () => {
     expect(map.entries.every((entry) => entry.state === EvaluationKeyedCollectionEntryState.Conditional)).toBe(true);
   });
 
+  test('an unresolved delete qualifies the affected membership through aliases, not definite survivors', () => {
+    const result = evaluate([
+      "const map = new Map([[1, 'a'], [2, 'b']]);",
+      'const alias = { cards: map };',
+      'const key = 1;',
+      "if (flag) alias.cards['delete'](key);",
+      'const size = map.size;',
+      'const present = map.has(1);',
+      'const candidate = map.get(1);',
+      'const survivor = map.get(2);',
+      'const entries = [...map];',
+    ], boundaryHost('flag'));
+
+    for (const name of ['size', 'present', 'candidate']) {
+      expect(result.environment.readValue(name)?.kind, name).toBe(EvaluationValueKind.Unknown);
+      expect(result.environment.readBinding(name)?.openSeams.length, name).toBeGreaterThan(0);
+    }
+    expect(requireArray(result, 'entries').shape.hasExactPositions).toBe(false);
+    expect(primitive(result.environment.readValue('survivor'))).toBe('b');
+    expect(result.environment.readBinding('survivor')?.openSeams).toEqual([]);
+  });
+
+  test('an unresolved overwrite changes only value evidence until a definite overwrite repairs it', () => {
+    const result = evaluate([
+      "const map = new Map([[0, 'old'], [1, 'kept']]);",
+      'const alias = map;',
+      "if (flag) {} else map.set(-0, 'changed');",
+      'const before = alias.get(0);',
+      'const present = alias.has(0);',
+      'const size = alias.size;',
+      'const survivor = alias.get(1);',
+      'const entries = [...alias];',
+      "map.set(0, 'repaired');",
+      'const after = alias.get(0);',
+    ], boundaryHost('flag'));
+
+    const { environment } = result;
+    expect(environment.readBinding('before')?.openSeams.length).toBeGreaterThan(0);
+    expect(primitive(environment.readValue('present'))).toBe(true);
+    expect(primitive(environment.readValue('size'))).toBe(2);
+    expect(primitive(environment.readValue('survivor'))).toBe('kept');
+    expect(requireArray(result, 'entries').shape.hasExactPositions).toBe(true);
+    expect(primitive(environment.readValue('after'))).toBe('repaired');
+    for (const name of ['present', 'size', 'survivor', 'after']) {
+      expect(environment.readBinding(name)?.openSeams, name).toEqual([]);
+    }
+  });
+
+  test('possible insertions supersede tombstone misses without proving presence or running a key expression', () => {
+    const { environment } = evaluate([
+      'const set = new Set([1]); set.delete(1);',
+      "const map = new Map([[1, 'a'], [2, 'b']]); map.delete(1);",
+      'let calls = 0;',
+      'function key() { calls++; return 2; }',
+      "if (flag) { set.add(1); map.set(key(), 'changed'); }",
+      'const member = set.has(1);',
+      'const added = map.has(1);',
+      'const retained = map.has(2);',
+      'const value = map.get(2);',
+      'set.clear(); map.clear();',
+      'const empty = set.size + map.size;',
+    ], boundaryHost('flag'));
+
+    expect(primitive(environment.readValue('calls'))).toBe(0);
+    expect(environment.readValue('member')?.kind).toBe(EvaluationValueKind.Unknown);
+    expect(environment.readValue('added')?.kind).toBe(EvaluationValueKind.Unknown);
+    expect(primitive(environment.readValue('retained'))).toBe(true);
+    expect(environment.readBinding('value')?.openSeams.length).toBeGreaterThan(0);
+    expect(primitive(environment.readValue('empty'))).toBe(0);
+    expect(environment.readBinding('empty')?.openSeams).toEqual([]);
+  });
+
+  test('conditional clear and weak membership changes do not execute or ignore the arm', () => {
+    const { environment } = evaluate([
+      'const key = {};',
+      'const other = {};',
+      'const weak = new WeakSet([key, other]);',
+      'const map = new Map([[1, 2]]);',
+      'if (flag) { weak.delete(key); map.clear(); }',
+      'const present = weak.has(key);',
+      'const survivor = weak.has(other);',
+      'const cleared = map.has(1);',
+    ], boundaryHost('flag'));
+
+    expect(environment.readValue('present')?.kind).toBe(EvaluationValueKind.Unknown);
+    expect(primitive(environment.readValue('survivor'))).toBe(true);
+    expect(environment.readValue('cleared')?.kind).toBe(EvaluationValueKind.Unknown);
+  });
+
+  test('unchanged entries, reads, empty clears, shadowed names and callbacks keep their evidence', () => {
+    const { environment } = evaluate([
+      'const set = new Set([1]);',
+      'const map = new Map([[1, 2]]);',
+      'const blank = new Map();',
+      'const weak = new WeakMap();',
+      'const valid = {};',
+      'weak.set(valid, 3);',
+      'if (flag) {',
+      '  set.add(1); map.set(1, 2); map.delete(2); blank.clear();',
+      '  map.has(1); map.get(1); weak.delete(0);',
+      '  { const map = new Map(); map.clear(); }',
+      '  (() => set.clear());',
+      '}',
+      'const one = set.size;',
+      'const two = map.get(1);',
+      'const none = blank.size;',
+      'const three = weak.get(valid);',
+    ], boundaryHost('flag'));
+
+    for (const [name, expected] of [['one', 1], ['two', 2], ['three', 3], ['none', 0]] as const) {
+      expect(primitive(environment.readValue(name)), name).toBe(expected);
+      expect(environment.readBinding(name)?.openSeams, name).toEqual([]);
+    }
+  });
+
   test('lets later exact mutations repair facts left open by dynamic keys', () => {
     const result = evaluate([
       "const map = new Map([['known', 1]]);",

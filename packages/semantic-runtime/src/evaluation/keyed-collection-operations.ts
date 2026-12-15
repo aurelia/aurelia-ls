@@ -10,6 +10,8 @@ import {
   EvaluationMapEntry,
   EvaluationSetElement,
   EvaluationUndefined,
+  EvaluationUnknownValue,
+  EvaluationValueKind,
   canonicalEvaluationKeyedCollectionKey,
   type EvaluationMapValue,
   type EvaluationSetValue,
@@ -17,6 +19,7 @@ import {
 } from './values.js';
 import {
   EvaluationValueRelationKind,
+  evaluationSameValueDecision,
   evaluationSameValueZeroDecision,
 } from './value-relation.js';
 import { EvaluationValueEvidence } from './value-pressure.js';
@@ -429,6 +432,96 @@ export function clearEvaluationMap(receiver: EvaluationMapValue): void {
     receiver.entries.map((entry) => entry.withState(EvaluationKeyedCollectionEntryState.Deleted)),
     EvaluationKeyedCollectionShape.exact(0),
   );
+}
+
+/**
+ * Qualify a possible mutator in a skipped arm. Never commit the mutation:
+ * even an exact key can affect just the value, just presence, or neither.
+ */
+export function openConditionalCollectionWrite(
+  receiver: EvaluationMapValue | EvaluationSetValue,
+  method: 'add' | 'set' | 'clear' | 'delete',
+  call: ts.CallExpression,
+  key: EvaluationValue | null,
+  value: EvaluationValue | null,
+  pressure: () => readonly EvaluationOpenSeam[],
+): void {
+  if (method === 'add' && receiver.kind !== EvaluationValueKind.Set) return;
+  if (method === 'set' && receiver.kind !== EvaluationValueKind.Map) return;
+  if (receiver.weak && (method === 'clear' || (key && !mayBeWeakCollectionKey(key)))) return;
+
+  const inserting = method === 'add' || method === 'set';
+  const evidence = key && new EvaluationValueEvidence(key, []);
+  const lookup = evidence && (receiver.kind === EvaluationValueKind.Map
+    ? evaluationMapLookup(receiver, evidence)
+    : evaluationSetLookup(receiver, evidence));
+  if (!inserting && (receiver.exactSize === 0 || lookup?.kind === EvaluationKeyedCollectionLookupKind.Miss)) return;
+  const overwriting = inserting && lookup?.kind === EvaluationKeyedCollectionLookupKind.Match;
+  if (overwriting) {
+    if (method === 'add') return;
+    if (value && lookup instanceof EvaluationMapLookup
+      && evaluationSameValueDecision(value, lookup.entry!.value) === EvaluationValueRelationKind.Match) return;
+  }
+
+  const seams = pressure();
+  const shape = overwriting ? receiver.shape : receiver.shape.withOpenMembership(seams, null, false);
+  const mayMatch = (candidate: EvaluationValue, open: readonly EvaluationOpenSeam[]) =>
+    key == null || open.length > 0 || evaluationSameValueZeroDecision(key, candidate) !== EvaluationValueRelationKind.Miss;
+
+  // A possible insertion needs its own candidate after any tombstone, not
+  // a revived historical row or a definite absence from an earlier delete.
+  const possibleKey = () => key == null
+    ? new EvaluationUnknownValue('Conditional write key.', call, true)
+    : canonicalEvaluationKeyedCollectionKey(key);
+  const keySeams = key && canDriveKeyedCollectionIdentity(key) ? [] : seams;
+  const conditional = EvaluationKeyedCollectionEntryState.Conditional;
+  if (receiver.kind === EvaluationValueKind.Set) {
+    const elements = inserting
+      ? [...receiver.elements, new EvaluationSetElement(possibleKey(), call.arguments[0] ?? null, keySeams, conditional, seams)]
+      : receiver.elements.map(row => row.state !== EvaluationKeyedCollectionEntryState.Deleted && mayMatch(row.value, row.openSeams)
+        ? row.withState(conditional, seams) : row);
+    receiver.replaceElements(elements, shape);
+  } else {
+    const entries = receiver.entries.map(row => {
+      if (row.state === EvaluationKeyedCollectionEntryState.Deleted || !mayMatch(row.key, row.keyOpenSeams)) return row;
+      return inserting ? row.withValueOpenSeams(seams) : row.withState(conditional, seams);
+    });
+    if (inserting && !overwriting) {
+      entries.push(new EvaluationMapEntry(
+        possibleKey(), new EvaluationUnknownValue('Conditional write value.', call, true),
+        call.arguments[0] ?? null, call.arguments[1] ?? null, keySeams, seams, conditional, seams,
+      ));
+    }
+    receiver.replaceEntries(entries, shape);
+  }
+}
+
+export function mayBeWeakCollectionKey(value: EvaluationValue): boolean {
+  switch (value.kind) {
+    case EvaluationValueKind.Array:
+    case EvaluationValueKind.Set:
+    case EvaluationValueKind.Map:
+    case EvaluationValueKind.Object:
+    case EvaluationValueKind.BoundaryObject:
+    case EvaluationValueKind.BoundaryValue:
+    case EvaluationValueKind.Function:
+    case EvaluationValueKind.Class:
+    case EvaluationValueKind.Instance:
+    case EvaluationValueKind.ModuleNamespace:
+    case EvaluationValueKind.Promise:
+    case EvaluationValueKind.RegularExpression:
+    case EvaluationValueKind.Date:
+    case EvaluationValueKind.Unknown:
+      return true;
+    case EvaluationValueKind.Undefined:
+    case EvaluationValueKind.Null:
+    case EvaluationValueKind.Boolean:
+    case EvaluationValueKind.Number:
+    case EvaluationValueKind.BigInt:
+    case EvaluationValueKind.String:
+    case EvaluationValueKind.StringPattern:
+      return false;
+  }
 }
 
 export function canDriveKeyedCollectionIdentity(value: EvaluationValue): boolean {

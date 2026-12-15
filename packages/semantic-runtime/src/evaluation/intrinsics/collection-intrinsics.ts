@@ -1,4 +1,4 @@
-import ts from 'typescript';
+import type ts from 'typescript';
 
 import type { StaticInvocationFrame } from '../invocation.js';
 import {
@@ -11,6 +11,7 @@ import {
   deleteEvaluationSetElement,
   evaluationMapLookup,
   evaluationSetLookup,
+  mayBeWeakCollectionKey,
   setEvaluationMapEntry,
 } from '../keyed-collection-operations.js';
 import {
@@ -207,9 +208,9 @@ export function evaluateMapGet(
   frame: StaticInvocationFrame<ts.CallExpression>,
   host: StaticIntrinsicEvaluationHost,
 ): EvaluationValue | null {
-  const receiver = exactCollectionReceiver(frame, host, EvaluationValueKind.Map, 'Map.get');
-  if (receiver == null || receiver instanceof EvaluationUnknownValue) {
-    return receiver;
+  const receiver = collectionReceiver(frame, host, 'Map.get');
+  if (receiver?.kind !== EvaluationValueKind.Map) {
+    return receiver instanceof EvaluationUnknownValue ? receiver : null;
   }
   const argumentRead = collectionInvocationArguments(frame, host, 'Map.get argument list did not close.');
   if (argumentRead.kind === 'open') {
@@ -252,9 +253,9 @@ export function evaluateMapSet(
   frame: StaticInvocationFrame<ts.CallExpression>,
   host: StaticIntrinsicEvaluationHost,
 ): EvaluationValue | null {
-  const receiver = exactCollectionReceiver(frame, host, EvaluationValueKind.Map, 'Map.set');
-  if (receiver == null || receiver instanceof EvaluationUnknownValue) {
-    return receiver;
+  const receiver = collectionReceiver(frame, host, 'Map.set');
+  if (receiver?.kind !== EvaluationValueKind.Map) {
+    return receiver instanceof EvaluationUnknownValue ? receiver : null;
   }
   const argumentRead = collectionInvocationArguments(frame, host, 'Map.set argument list did not close.');
   if (argumentRead.kind === 'open') {
@@ -322,9 +323,9 @@ export function evaluateSetAdd(
   frame: StaticInvocationFrame<ts.CallExpression>,
   host: StaticIntrinsicEvaluationHost,
 ): EvaluationValue | null {
-  const receiver = exactCollectionReceiver(frame, host, EvaluationValueKind.Set, 'Set.add');
-  if (receiver == null || receiver instanceof EvaluationUnknownValue) {
-    return receiver;
+  const receiver = collectionReceiver(frame, host, 'Set.add');
+  if (receiver?.kind !== EvaluationValueKind.Set) {
+    return receiver instanceof EvaluationUnknownValue ? receiver : null;
   }
   const argumentRead = collectionInvocationArguments(frame, host, 'Set.add argument list did not close.');
   if (argumentRead.kind === 'open') {
@@ -438,30 +439,6 @@ function collectionIsExactlyEmpty(receiver: EvaluationMapValue | EvaluationSetVa
   return receiver.exactSize === 0 && receiver.shape.hasExactMembership;
 }
 
-function exactCollectionReceiver(
-  frame: StaticInvocationFrame<ts.CallExpression>,
-  host: StaticIntrinsicEvaluationHost,
-  kind: EvaluationValueKind.Map,
-  operation: string,
-): EvaluationMapValue | EvaluationUnknownValue | null;
-function exactCollectionReceiver(
-  frame: StaticInvocationFrame<ts.CallExpression>,
-  host: StaticIntrinsicEvaluationHost,
-  kind: EvaluationValueKind.Set,
-  operation: string,
-): EvaluationSetValue | EvaluationUnknownValue | null;
-function exactCollectionReceiver(
-  frame: StaticInvocationFrame<ts.CallExpression>,
-  host: StaticIntrinsicEvaluationHost,
-  kind: EvaluationValueKind.Map | EvaluationValueKind.Set,
-  operation: string,
-): EvaluationMapValue | EvaluationSetValue | EvaluationUnknownValue | null {
-  const receiver = collectionReceiver(frame, host, operation);
-  return receiver == null || receiver instanceof EvaluationUnknownValue || receiver.kind === kind
-    ? receiver
-    : null;
-}
-
 function collectionKeyEvidence(
   evidence: EvaluationValueEvidence,
   reason: string,
@@ -535,32 +512,4 @@ function mapConstructorPair(
     keyExpression: key?.expression ?? element.expression ?? fallbackNode,
     valueExpression: value?.expression ?? element.expression ?? fallbackNode,
   };
-}
-
-function mayBeWeakCollectionKey(value: EvaluationValue): boolean {
-  switch (value.kind) {
-    case EvaluationValueKind.Array:
-    case EvaluationValueKind.Set:
-    case EvaluationValueKind.Map:
-    case EvaluationValueKind.Object:
-    case EvaluationValueKind.BoundaryObject:
-    case EvaluationValueKind.BoundaryValue:
-    case EvaluationValueKind.Function:
-    case EvaluationValueKind.Class:
-    case EvaluationValueKind.Instance:
-    case EvaluationValueKind.ModuleNamespace:
-    case EvaluationValueKind.Promise:
-    case EvaluationValueKind.RegularExpression:
-    case EvaluationValueKind.Date:
-    case EvaluationValueKind.Unknown:
-      return true;
-    case EvaluationValueKind.Undefined:
-    case EvaluationValueKind.Null:
-    case EvaluationValueKind.Boolean:
-    case EvaluationValueKind.Number:
-    case EvaluationValueKind.BigInt:
-    case EvaluationValueKind.String:
-    case EvaluationValueKind.StringPattern:
-      return false;
-  }
 }

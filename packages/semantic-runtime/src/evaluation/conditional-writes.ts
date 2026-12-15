@@ -1,9 +1,14 @@
 import ts from 'typescript';
 import { staticBindingNames } from './binding-patterns.js';
-import type { ModuleEnvironmentRecord } from './environment.js';
+import { EvaluationBindingState, type ModuleEnvironmentRecord } from './environment.js';
+import { openConditionalCollectionWrite } from './keyed-collection-operations.js';
+import { readStaticPrimitiveLiteral } from './literals.js';
+import type { EvaluationOpenSeam } from './seams.js';
 import { readStaticOwnProperty } from './property-access.js';
 import { TypeScriptAccessMode, typescriptAccessModeForExpression, unwrapExpression } from './ts-syntax.js';
 import {
+  EvaluationBigIntValue,
+  EvaluationUndefined,
   EvaluationValueKind,
   isEvaluationLocalPropertyCarrier,
   type EvaluationLocalPropertyCarrier,
@@ -11,14 +16,15 @@ import {
 } from './values.js';
 
 /**
- * An unresolved if does not execute either arm. A direct assignment in
- * either can nevertheless invalidate a *retained* property. Follow existing
- * local data slots only: never evaluate an operand, getter or callback.
+ * An unresolved if does not execute either arm. Direct writes in either
+ * can invalidate *retained* properties or collection facts through aliases.
+ * Follow local data slots only: never evaluate an operand, getter or callback.
  */
-export function visitConditionalWrites(
+export function openConditionalWrites(
   branch: ts.IfStatement,
   environment: ModuleEnvironmentRecord,
-  visit: (owner: EvaluationLocalPropertyCarrier, name: string | null, target: ts.Expression) => void,
+  openProperty: (owner: EvaluationLocalPropertyCarrier, name: string | null, seams: readonly EvaluationOpenSeam[]) => void,
+  pressure: (target: ts.Expression, subject: 'property' | 'collection') => readonly EvaluationOpenSeam[],
 ): void {
   function receiverOf(expression: ts.Expression, shadowed: ReadonlySet<string>): EvaluationValue | null {
     const node = unwrapExpression(expression);
@@ -33,6 +39,35 @@ export function visitConditionalWrites(
     const property = readStaticOwnProperty(receiver, key);
     if (!property || (property.node && ts.isAccessor(property.node))) return null;
     return property.value;
+  }
+
+  function argument(node: ts.Expression | undefined, shadowed: ReadonlySet<string>): EvaluationValue | null {
+    if (!node) return EvaluationUndefined;
+    const value = unwrapExpression(node);
+    if (ts.isBigIntLiteral(value)) return new EvaluationBigIntValue(value.text, value);
+    if (!ts.isIdentifier(value)) return readStaticPrimitiveLiteral(value);
+    if (shadowed.has(value.text)) return null;
+    const binding = environment.readBinding(value.text);
+    if (!binding && value.text === 'undefined') return EvaluationUndefined;
+    // Do not assume mutable locals or live imported cells kept their value in this arm.
+    return binding?.state === EvaluationBindingState.Initialized && !binding.mutable && !binding.importTarget
+      ? binding.value
+      : null;
+  }
+
+  function collectionWrite(call: ts.CallExpression, shadowed: ReadonlySet<string>): void {
+    const member = unwrapExpression(call.expression);
+    if (!ts.isPropertyAccessExpression(member) && !ts.isElementAccessExpression(member)) return;
+    const method = memberName(member);
+    if (method !== 'set' && method !== 'add' && method !== 'delete' && method !== 'clear') return;
+    const receiver = receiverOf(member.expression, shadowed);
+    if (receiver?.kind !== EvaluationValueKind.Map && receiver?.kind !== EvaluationValueKind.Set) return;
+    openConditionalCollectionWrite(
+      receiver, method, call,
+      method === 'clear' ? null : argument(call.arguments[0], shadowed),
+      method === 'set' ? argument(call.arguments[1], shadowed) : null,
+      () => pressure(call, 'collection'),
+    );
   }
 
   function walk(node: ts.Node, shadowed: ReadonlySet<string>): void {
@@ -60,8 +95,11 @@ export function visitConditionalWrites(
     if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))
       && typescriptAccessModeForExpression(node) !== TypeScriptAccessMode.Read) {
       const receiver = receiverOf(node.expression, shadowed);
-      if (receiver && isEvaluationLocalPropertyCarrier(receiver)) visit(receiver, memberName(node), node);
+      if (receiver && isEvaluationLocalPropertyCarrier(receiver)) {
+        openProperty(receiver, memberName(node), pressure(node, 'property'));
+      }
     }
+    if (ts.isCallExpression(node)) collectionWrite(node, shadowed);
     ts.forEachChild(node, child => walk(child, shadowed));
   }
   walk(branch, new Set());

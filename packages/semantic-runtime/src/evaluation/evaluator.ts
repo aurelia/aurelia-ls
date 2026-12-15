@@ -82,7 +82,7 @@ import {
   type StaticInvocationEvaluation,
 } from './invocation.js';
 import { StaticModuleEvaluationResult } from './module-evaluation-result.js';
-import { visitConditionalWrites } from './conditional-writes.js';
+import { openConditionalWrites } from './conditional-writes.js';
 import {
   EvaluationBuiltinIterator,
   drainEvaluationIterator,
@@ -1384,14 +1384,12 @@ export class StaticEvaluator {
     const condition = this.evaluateExpression(statement.expression, environment, moduleKey, depth + 1);
     const truthy = readEvaluationTruthiness(condition);
     if (truthy == null) {
-      visitConditionalWrites(statement, environment, (owner, name, target) => {
+      openConditionalWrites(statement, environment, openPropertyWrite, (target, subject) => {
         const checkpoint = this.causalOpenSeams.length;
         this.open(EvaluationOpenSeamKind.DynamicBranch,
-          'An unresolved branch may change this property.', target, moduleKey,
+          `An unresolved branch may change this ${subject}.`, target, moduleKey,
           [OpenSeamReasonKind.StaticEvaluationDynamicMutation]);
-        const pressure = this.consumeOpenSeamsSince(checkpoint);
-        openPropertyWrite(owner, name, pressure);
-        this.replayOpenSeams(pressure);
+        return this.openSeamsSince(checkpoint);
       });
     }
     if (condition.kind === EvaluationValueKind.BoundaryValue) {
@@ -3113,7 +3111,7 @@ export class StaticEvaluator {
         );
         return boundaryDependencyValue(expression, condition);
       }
-      return this.evaluateConditionalBranchRepresentative(expression, conditionEvidence, environment, moduleKey, depth + 1)
+      return this.evaluateConditionalBranchRepresentative(expression, conditionEvidence, environment, moduleKey)
         ?? boundaryDependencyValue(expression, condition);
     }
     const truthy = readEvaluationTruthiness(condition);
@@ -3126,7 +3124,7 @@ export class StaticEvaluator {
           EvaluationOpenSeamKind.DynamicBranch,
         );
       }
-      return this.evaluateConditionalBranchRepresentative(expression, conditionEvidence, environment, moduleKey, depth + 1)
+      return this.evaluateConditionalBranchRepresentative(expression, conditionEvidence, environment, moduleKey)
         ?? this.unknown('Conditional expression condition did not reduce to known truthiness.', expression.condition, moduleKey, EvaluationOpenSeamKind.DynamicBranch);
     }
     return this.evaluateExpression(truthy ? expression.whenTrue : expression.whenFalse, environment, moduleKey, depth + 1);
@@ -3155,7 +3153,6 @@ export class StaticEvaluator {
     condition: EvaluationValueEvidence,
     environment: ModuleEnvironmentRecord,
     moduleKey: string,
-    depth: number,
   ): EvaluationValue | null {
     const branchSeam = new EvaluationOpenSeam(
       EvaluationOpenSeamKind.DynamicBranch,
