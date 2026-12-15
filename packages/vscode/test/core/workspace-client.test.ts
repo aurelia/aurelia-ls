@@ -1591,6 +1591,16 @@ describe("AureliaLanguageClient workspace ownership", () => {
     });
     const manager = createManager(vscode, harness);
     const lifecycle = () => manager.supportState(kind => kind).lifecycle;
+    const admissions: number[] = [];
+    const observe = (event: Record<string, unknown>) => {
+      if (event.source === "workspace-lifecycle" && event.phase === "admitted"
+        && event.workspaceUri === added && typeof event.generation === "number") {
+        admissions.push(event.generation);
+      }
+    };
+    vi.stubEnv("AURELIA_LS_EXTENSION_HOST_OBSERVATION", "1");
+    vi.stubEnv("AURELIA_LS_EXTENSION_HOST_TAIL_OBSERVATION", "1");
+    process.on(EXTENSION_HOST_OBSERVATION_EVENT, observe);
     try {
       await manager.start(stubExtensionContext(vscode));
       const existing = harness.clients[0]!;
@@ -1600,18 +1610,22 @@ describe("AureliaLanguageClient workspace ownership", () => {
       const first = harness.clients[1]!;
       expect(manager.clientForUri(config)).toBe(first.raw);
       expect(lifecycle().pendingGlobalReconciliation).toBe(true);
+      const adding = lifecycle().lifecycleGeneration;
+      expect(admissions).toEqual([]);
 
       // Publication alone is not a barrier: the disjoint root still has
       // an outstanding reconfirmation. Vary only when it completes.
       if (when === "after") {
         reconfirm.resolve(status);
         await vi.waitFor(() => expect(lifecycle().pendingGlobalReconciliation).toBe(false));
+        expect(admissions).toEqual([adding]);
       }
       const watcher = recorded.fileWatchers.find(item => item.globPattern === "**/aurelia.project.json")!;
       watcher.fireChange(vscode.Uri.parse(config));
       expect(lifecycle().pendingTopologyChangeCount).toBe(1);
       await vi.waitFor(() => expect(lifecycle().pendingTopologyChangeCount).toBe(0));
       expect(manager.clientForUri(slow)).toBe(existing.raw);
+      expect(admissions).toEqual([when === "during" ? lifecycle().lifecycleGeneration : adding]);
       if (when === "during") {
         expect(first.stop).toHaveBeenCalledOnce();
         expect(first.sendNotification).not.toHaveBeenCalled();
@@ -1628,6 +1642,8 @@ describe("AureliaLanguageClient workspace ownership", () => {
         expect(existing.sendRequest).toHaveBeenCalledTimes(2);
       }
     } finally {
+      process.off(EXTENSION_HOST_OBSERVATION_EVENT, observe);
+      vi.unstubAllEnvs();
       reconfirm.resolve(status);
       await manager.stop();
     }

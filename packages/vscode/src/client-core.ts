@@ -31,6 +31,11 @@ import type {
 } from "@aurelia-ls/language-server/protocol";
 import type { AureliaWorkspaceIdentity } from "./types.js";
 import { createMiddleware } from "./client-middleware.js";
+import {
+  emitExtensionHostObservation,
+  extensionHostTailObservationEnabled,
+  nextExtensionHostObservationId,
+} from "./extension-host-observation.js";
 import { SCRIPT_LANGUAGE_IDS, TEMPLATE_LANGUAGE_IDS, workspaceDocumentSelector } from "./client-languages.js";
 import { NativeTypeScriptProblemOwnership } from "./native-typescript-problem-ownership.js";
 import { type ClientLogger } from "./log.js";
@@ -833,6 +838,19 @@ export class AureliaLanguageClient {
     for (const [key, change] of topologyChanges) {
       if (delivered.has(key) && this.#pendingTopologyChanges.get(key) === change) {
         this.#pendingTopologyChanges.delete(key);
+      }
+    }
+    // An early session publication can still be rolled back while a later
+    // folder is starting. Only the completed global pass proves admission.
+    if (scope == null && extensionHostTailObservationEnabled()) {
+      for (const session of this.sessions) {
+        const observationId = nextExtensionHostObservationId("workspace-admission");
+        if (observationId != null) {
+          emitExtensionHostObservation({
+            source: "workspace-lifecycle", observationId, phase: "admitted",
+            generation: intent.generation, workspaceUri: session.workspace.uri,
+          });
+        }
       }
     }
   }

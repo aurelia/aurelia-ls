@@ -40,7 +40,6 @@ suite("extension-host Aurelia Problems lifecycle", () => {
       const admitted = '{"version":1}\n';
       fs.writeFileSync(config, admitted, { flag: "wx" });
       let directory;
-      let added = false;
       try {
         directory = fs.mkdtempSync(path.join(root, "src", "passive-"));
         const make = (name, html) => {
@@ -57,13 +56,11 @@ suite("extension-host Aurelia Problems lifecycle", () => {
         };
         const target = make("target", "<template>🚢 <span>${greeting}</span> <b>Label: ${nativeOnly}</b></template>\r\n");
         const peer = make("peer", "<template>\r\n  <p>🚢 ${greeting} ${peerSentinel}</p>\r\n</template>\r\n");
-        await updateWorkspaceFoldersAndWait(vscode.workspace.workspaceFolders.length, 0, {
-          uri: folderUri, name: "hello-world-secondary",
-        });
-        added = true;
+        await addAdmittedWorkspace(folderUri);
         await passiveDiskChanges(root, config, admitted, target, peer);
       } finally {
-        if (added) await updateWorkspaceFoldersAndWait(exactWorkspaceFolder(folderUri).index, 1);
+        const folder = vscode.workspace.getWorkspaceFolder(folderUri);
+        if (folder?.uri.toString() === folderUri.toString()) await updateWorkspaceFoldersAndWait(folder.index, 1);
         fs.unlinkSync(config);
         if (directory) await deleteWorkspaceDirectoryIfPresent(vscode.Uri.file(directory));
       }
@@ -189,6 +186,34 @@ suite("extension-host Aurelia Problems lifecycle", () => {
     }
   });
 });
+
+// A folder event or even its first diagnostics can precede completion of
+// the multi-root add. Don't let a config write supersede fixture setup.
+async function addAdmittedWorkspace(uri) {
+  const channel = "aurelia-ls:extension-host-observation";
+  let observe;
+  const admitted = new Promise(resolve => {
+    observe = event => {
+      if (event.source === "workspace-lifecycle" && event.phase === "admitted"
+        && event.workspaceUri === uri.toString()) resolve(event);
+    };
+  });
+  process.on(channel, observe);
+  let timer;
+  try {
+    await updateWorkspaceFoldersAndWait(vscode.workspace.workspaceFolders.length, 0, {
+      uri, name: "hello-world-secondary",
+    });
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("No completed workspace admission for " + uri)), 60_000);
+    });
+    const event = await Promise.race([admitted, deadline]);
+    console.log("[aurelia-admitted]", JSON.stringify(event));
+  } finally {
+    clearTimeout(timer);
+    process.off(channel, observe);
+  }
+}
 
 async function passiveDiskChanges(root, config, admitted, target, peer) {
   const uri = target.uri.toString();
