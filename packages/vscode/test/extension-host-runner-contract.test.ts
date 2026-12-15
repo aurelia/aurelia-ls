@@ -2430,8 +2430,7 @@ describe("Extension Host support runner", () => {
     expect(validationStart).toBeGreaterThanOrEqual(0);
     expect(validationEnd).toBeGreaterThan(validationStart);
     const validation = source.slice(validationStart, validationEnd);
-    expect(validation).toContain("race.cancelled");
-    expect(validation).toContain('"resource-discovery-host-control",\n    "cancelled",');
+    expect(validation).toContain('blocked, race.cancelled, "cancelled"');
     expect(validation).toContain("blocked.event.includeTypeSurfaces, false");
     expect(validation).toContain("discarded.event.fingerprint, null");
     expect(validation).toContain("[pendingInvalidated, blocked, invalidated, cancelled, discarded, successor]");
@@ -2819,6 +2818,41 @@ describe("Extension Host support runner", () => {
       context,
       "cancel",
     )).toThrow(/cancel\.observationId/u);
+  });
+
+  test("requires a real blocked request and the first picker, not just matching cancellation fields", async () => {
+    const runner = await import(pathToFileURL(runnerPath).href);
+    const validate = (request: unknown, terminal: unknown, model: unknown, start = {}, disposed = model) => {
+      const picker = { observationId: "pick:1", source: "resource-quick-pick" };
+      const control = { observationId: "barrier", source: "resource-discovery-host-control" };
+      const rows = [
+        { ...picker, phase: "model-start", modelOrdinal: 1, ...start },
+        { ...control, phase: "blocked", operation: "availability", stage: "after-response", requestOrdinal: request },
+        { ...control, phase: "cancelled", requestOrdinal: terminal },
+        { ...picker, phase: "cancelled", modelOrdinal: model },
+        { ...picker, phase: "disposed", modelOrdinal: disposed },
+        { observationId: "pick:1", source: "go-to-available-resource", phase: "cancelled", stage: "selection" },
+      ];
+      const ledgerRecords = runner.validateObservationLedger(Buffer.from(rows.map(row => JSON.stringify(row)).join("\n")));
+      const ref = (eventOrdinal: number) => {
+        const { observationId, phase } = rows[eventOrdinal - 1]!;
+        return { eventOrdinal, observationId, phase };
+      };
+      runner.validateCancellationFacts({
+        blocked: ref(2), controlCancelled: ref(3), pickerCancelled: ref(4),
+        pickerDisposed: ref(5), commandCancelled: ref(6), recoveryPresentedCount: 0, outputRequestedCount: 0,
+      }, { ledgerRecords, referencedOrdinals: new Set(), claims: new Set() });
+    };
+    expect(() => validate(41, 41, 1)).not.toThrow();
+    expect(() => validate(41, 42, 1)).toThrow(/requestOrdinal/u);
+    expect(() => validate(41, 41, 1, {}, 2)).toThrow(/modelOrdinal/u);
+    expect(() => validate(41, 41, 1, { observationId: "other" })).toThrow(/picker start count/u);
+    expect(() => validate(41, 41, 1, { modelOrdinal: 2 })).toThrow(/modelOrdinal/u);
+    for (const invalid of [undefined, null, 0, -1, 1.5, "41", Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => validate(invalid, invalid, 1)).toThrow(/requestOrdinal/u);
+      expect(() => validate(41, 41, invalid)).toThrow(/modelOrdinal/u);
+    }
+    expect(() => validate(41, 41, 4, { modelOrdinal: 4 })).toThrow(/modelOrdinal/u);
   });
 
   test("authenticates distinct unowned and admitted no-cursor empty models", async () => {

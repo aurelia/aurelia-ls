@@ -2346,6 +2346,15 @@ function requirePositiveInteger(value, label) {
   return requireNonNegativeInteger(value, label, true);
 }
 
+// A matched pair of missing (or malformed) ordinals identifies no request.
+function resolveControlOutcome(blocked, reference, phase, context, label) {
+  const ordinal = requirePositiveInteger(blocked.event.requestOrdinal, `${label} blocked requestOrdinal`);
+  const outcome = resolveLedgerReference(reference, label, context, "resource-discovery-host-control", phase);
+  requireEqual(outcome.event.observationId, blocked.event.observationId, `${label}.observationId`);
+  requireEqual(outcome.event.requestOrdinal, ordinal, `${label}.requestOrdinal`);
+  return outcome;
+}
+
 function requireStrictOrdinalOrder(records, label) {
   for (let index = 1; index < records.length; index += 1) {
     if (records[index - 1].eventOrdinal >= records[index].eventOrdinal) {
@@ -2461,12 +2470,8 @@ function validateTreeFacts(value, context) {
     blocked,
     invalidated,
   } = resolvePredecessorPendingEvidence(race, context, `${label}.predecessorRace`);
-  const cancelled = resolveLedgerReference(
-    race.cancelled,
-    `${label}.predecessorRace.cancelled`,
-    context,
-    "resource-discovery-host-control",
-    "cancelled",
+  const cancelled = resolveControlOutcome(
+    blocked, race.cancelled, "cancelled", context, `${label}.predecessorRace.cancelled`,
   );
   const discarded = resolveLedgerReference(
     race.discarded,
@@ -2497,8 +2502,6 @@ function validateTreeFacts(value, context) {
   requireEqual(blocked.event.operation, "inventory", `${label}.predecessorRace.blocked.operation`);
   requireEqual(blocked.event.stage, "after-response", `${label}.predecessorRace.blocked.stage`);
   requireEqual(blocked.event.includeTypeSurfaces, false, `${label}.predecessorRace.blocked.includeTypeSurfaces`);
-  requireEqual(cancelled.event.observationId, blocked.event.observationId, `${label}.predecessorRace control id`);
-  requireEqual(cancelled.event.requestOrdinal, blocked.event.requestOrdinal, `${label}.predecessorRace request ordinal`);
   requireEqual(discarded.event.reason, "superseded", `${label}.predecessorRace.discarded.reason`);
   requireEqual(discarded.event.generation, race.predecessorGeneration, `${label}.predecessorRace.discarded.generation`);
   requireEqual(discarded.event.fingerprint, null, `${label}.predecessorRace.discarded.fingerprint`);
@@ -5571,15 +5574,7 @@ function validateRaceRestartFact(value, context, label, expected) {
   const exactWorkspaceKey = exactObservedWorkspaceKey(context, label);
   requireEqual(blocked.event.workspaceKey, exactWorkspaceKey, `${label}.blocked.workspaceKey`);
   requireEqual(invalidated.event.workspaceKey, exactWorkspaceKey, `${label}.invalidated.workspaceKey`);
-  const released = resolveLedgerReference(
-    fact.released,
-    `${label}.released`,
-    context,
-    "resource-discovery-host-control",
-    "released",
-  );
-  requireEqual(released.event.observationId, blocked.event.observationId, `${label}.control observationId`);
-  requireEqual(released.event.requestOrdinal, blocked.event.requestOrdinal, `${label}.control requestOrdinal`);
+  const released = resolveControlOutcome(blocked, fact.released, "released", context, `${label}.released`);
   const snapshotRefused = resolveLedgerReference(
     fact.snapshotRefused,
     `${label}.snapshotRefused`,
@@ -5922,7 +5917,7 @@ function exactObservedWorkspaceKey(context, label) {
   return [...keys][0];
 }
 
-function validateCancellationFacts(value, context) {
+export function validateCancellationFacts(value, context) {
   const label = "acceptance report facts.cancellation";
   const fact = exactObject(value, [
     "blocked",
@@ -5942,15 +5937,9 @@ function validateCancellationFacts(value, context) {
   );
   requireEqual(blocked.event.operation, "availability", `${label}.blocked.operation`);
   requireEqual(blocked.event.stage, "after-response", `${label}.blocked.stage`);
-  const controlCancelled = resolveLedgerReference(
-    fact.controlCancelled,
-    `${label}.controlCancelled`,
-    context,
-    "resource-discovery-host-control",
-    "cancelled",
+  const controlCancelled = resolveControlOutcome(
+    blocked, fact.controlCancelled, "cancelled", context, `${label}.controlCancelled`,
   );
-  requireEqual(controlCancelled.event.observationId, blocked.event.observationId, `${label}.control observationId`);
-  requireEqual(controlCancelled.event.requestOrdinal, blocked.event.requestOrdinal, `${label}.control requestOrdinal`);
   const pickerCancelled = resolveLedgerReference(
     fact.pickerCancelled,
     `${label}.pickerCancelled`,
@@ -5965,6 +5954,8 @@ function validateCancellationFacts(value, context) {
     "resource-quick-pick",
     "disposed",
   );
+  // This journey cancels the very first availability request while its picker is open.
+  requireEqual(pickerCancelled.event.modelOrdinal, 1, `${label}.pickerCancelled.modelOrdinal`);
   requireEqual(pickerDisposed.event.observationId, pickerCancelled.event.observationId, `${label}.picker observationId`);
   requireEqual(pickerDisposed.event.modelOrdinal, pickerCancelled.event.modelOrdinal, `${label}.picker modelOrdinal`);
   const commandCancelled = resolveLedgerReference(
@@ -5976,15 +5967,19 @@ function validateCancellationFacts(value, context) {
   );
   requireEqual(commandCancelled.event.observationId, pickerCancelled.event.observationId, `${label}.command observationId`);
   requireEqual(commandCancelled.event.stage, "selection", `${label}.commandCancelled.stage`);
-  requireStrictOrdinalOrder(
-    [blocked, controlCancelled, pickerCancelled, pickerDisposed, commandCancelled],
-    label,
-  );
   requireEqual(fact.recoveryPresentedCount, 0, `${label}.recoveryPresentedCount`);
   requireEqual(fact.outputRequestedCount, 0, `${label}.outputRequestedCount`);
   const commandRecords = context.ledgerRecords.filter((record) => (
     record.event.observationId === commandCancelled.event.observationId
   ));
+  const starts = commandRecords.filter(({ event }) =>
+    event.source === "resource-quick-pick" && event.phase === "model-start");
+  requireEqual(starts.length, 1, `${label} picker start count`);
+  requireEqual(starts[0].event.modelOrdinal, pickerCancelled.event.modelOrdinal, `${label}.start.modelOrdinal`);
+  requireStrictOrdinalOrder(
+    [starts[0], blocked, controlCancelled, pickerCancelled, pickerDisposed, commandCancelled],
+    label,
+  );
   requireEqual(
     commandRecords.filter((record) => record.event.phase === "recovery-presented").length,
     fact.recoveryPresentedCount,
