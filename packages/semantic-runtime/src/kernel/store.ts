@@ -428,8 +428,9 @@ function countDetailKindRows(entries: Iterable<{ readonly slot: { readonly detai
  */
 export class KernelStore {
   readonly handles: KernelHandleFactory;
+  // Keys are the live insertion order. A replacement deletes and reinserts
+  // its handle, while a retained record keeps its original position.
   private readonly records = new Map<KernelRecordHandle, KernelStoreRecord>();
-  private readonly recordOrder: KernelRecordHandle[] = [];
   private readonly recordLifetimeOrdinalByHandle = new Map<KernelRecordHandle, number>();
   private readonly recordMutationOrdinalByHandle = new Map<KernelRecordHandle, number>();
   private readonly addresses = new Map<AddressHandle, SemanticAddress>();
@@ -524,7 +525,6 @@ export class KernelStore {
       throw new Error(`Duplicate kernel record handle in store: ${record.handle}`);
     }
     this.records.set(record.handle, record);
-    this.recordOrder.push(record.handle);
     this.recordLifetimeOrdinalByHandle.set(record.handle, lifetimeOrdinal);
     this.recordMutationOrdinalByHandle.set(record.handle, this.allocateMutationOrdinal());
     this.handleCharacterCount += record.handle.length;
@@ -560,10 +560,12 @@ export class KernelStore {
   /** Commit only the records from a batch whose handles are not already present in this store. */
   commitMissing(batch: KernelStoreBatch): void {
     this.assertStoreMutationAllowed('commit missing records');
-    const missing = batch.records.filter((record) => !this.records.has(record.handle));
+    const missing: KernelStoreRecord[] = [];
     for (const record of batch.records) {
-      if (!missing.includes(record)) {
+      if (this.records.has(record.handle)) {
         this.observeActiveBorrowedAnswerLocalHandle(this.answerLocalRecordOwnership, record.handle);
+      } else {
+        missing.push(record);
       }
     }
     if (missing.length === 0) {
@@ -2123,16 +2125,29 @@ export class KernelStore {
       return;
     }
     this.records.delete(handle);
-    const orderIndex = this.recordOrder.indexOf(handle);
-    if (orderIndex >= 0) {
-      this.recordOrder.splice(orderIndex, 1);
-    }
     this.recordLifetimeOrdinalByHandle.delete(handle);
     this.recordMutationOrdinalByHandle.delete(handle);
     this.allocateMutationOrdinal();
     this.handleCharacterCount -= record.handle.length;
     this.removeRecordFromIndexes(record);
     forgetAnswerLocalHandle(this.answerLocalRecordOwnership, handle);
+  }
+
+  /** Snapshot before withdrawal: sidecars observe newest-first disposal. */
+  private disposeRecords(
+    withdraw: (handle: KernelRecordHandle) => boolean,
+    removed?: KernelRecordHandle[],
+  ): Pick<KernelStoreDisposalSummary, 'records' | 'handleCharacters'> {
+    let records = 0;
+    let handleCharacters = 0;
+    for (const handle of [...this.records.keys()].reverse()) {
+      if (!withdraw(handle)) continue;
+      this.removeRecord(handle);
+      removed?.push(handle);
+      handleCharacters += handle.length;
+      records++;
+    }
+    return { records, handleCharacters };
   }
 
   markLifetime(): KernelStoreLifetimeMarker {
@@ -2245,7 +2260,7 @@ export class KernelStore {
       retainedHotDetailHandles,
     );
 
-    for (const handle of this.recordOrder) {
+    for (const handle of this.records.keys()) {
       if (!candidateRecordHandles.has(handle)) {
         retainedRecordHandles.add(handle);
       }
@@ -2279,21 +2294,12 @@ export class KernelStore {
       }
     }
     const removedRecordHandles: KernelRecordHandle[] = [];
-    let handleCharacters = 0;
-    for (const handle of [...this.recordOrder].reverse()) {
-      if (!candidateRecordHandles.has(handle) || retainedRecordHandles.has(handle)) {
-        continue;
-      }
-      const record = this.records.get(handle) ?? null;
-      if (record == null) {
-        continue;
-      }
-      handleCharacters += record.handle.length;
-      this.removeRecord(handle);
-      removedRecordHandles.push(handle);
-    }
+    const { records, handleCharacters } = this.disposeRecords(
+      handle => candidateRecordHandles.has(handle) && !retainedRecordHandles.has(handle),
+      removedRecordHandles,
+    );
     const summary = {
-      records: removedRecordHandles.length,
+      records,
       productDetails: removedProductDetailHandles.length,
       hotDetails: removedHotDetailHandles.length,
       handleCharacters,
@@ -2315,20 +2321,9 @@ export class KernelStore {
     this.assertStoreMutationAllowed('dispose a kernel lifetime');
     const productDetails = this.productDetails.removeAtOrAfterLifetime(marker.nextLifetimeOrdinal);
     const hotDetails = this.hotDetails.removeAtOrAfterLifetime(marker.nextLifetimeOrdinal);
-    let records = 0;
-    let handleCharacters = 0;
-    for (const handle of [...this.recordOrder].reverse()) {
-      if ((this.recordLifetimeOrdinalByHandle.get(handle) ?? -1) < marker.nextLifetimeOrdinal) {
-        continue;
-      }
-      const record = this.records.get(handle) ?? null;
-      if (record == null) {
-        continue;
-      }
-      handleCharacters += record.handle.length;
-      this.removeRecord(handle);
-      records += 1;
-    }
+    const { records, handleCharacters } = this.disposeRecords(
+      handle => (this.recordLifetimeOrdinalByHandle.get(handle) ?? -1) >= marker.nextLifetimeOrdinal,
+    );
     const summary = { records, productDetails, hotDetails, handleCharacters };
     const context: KernelStoreDisposalContext = {
       kind: 'chronological',
@@ -2376,23 +2371,10 @@ export class KernelStore {
       marker.nextLifetimeOrdinal,
       retainedHotDetailHandles,
     );
-    let records = 0;
-    let handleCharacters = 0;
-    for (const handle of [...this.recordOrder].reverse()) {
-      if (
-        retainedRecordHandles.has(handle)
-        || (this.recordLifetimeOrdinalByHandle.get(handle) ?? -1) < marker.nextLifetimeOrdinal
-      ) {
-        continue;
-      }
-      const record = this.records.get(handle) ?? null;
-      if (record == null) {
-        continue;
-      }
-      this.removeRecord(handle);
-      handleCharacters += record.handle.length;
-      records += 1;
-    }
+    const { records, handleCharacters } = this.disposeRecords(
+      handle => !retainedRecordHandles.has(handle)
+        && (this.recordLifetimeOrdinalByHandle.get(handle) ?? -1) >= marker.nextLifetimeOrdinal,
+    );
     const summary = { records, productDetails, hotDetails, handleCharacters };
     this.notifySidecarIndexes({
       kind: 'chronological',
@@ -2772,12 +2754,8 @@ export class KernelStore {
     const recordKinds = new Map<string, number>();
     const sourceSpanRoles = new Map<string, number>();
     const productKinds = new Map<string, number>();
-    for (const handle of this.recordOrder) {
+    for (const [handle, record] of this.records) {
       if ((this.recordMutationOrdinalByHandle.get(handle) ?? -1) < marker.nextMutationOrdinal) {
-        continue;
-      }
-      const record = this.records.get(handle) ?? null;
-      if (record == null) {
         continue;
       }
       recordKinds.set(record.kind, (recordKinds.get(record.kind) ?? 0) + 1);
