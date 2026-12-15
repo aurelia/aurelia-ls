@@ -30,7 +30,7 @@ import type { ResourceDependencyReferenceKind } from '../resources/resource-refe
 import {
   RuntimeBindingDataFlowDirection,
   RuntimeBindingDataFlowSourceAssignmentKind,
-  RuntimeBindingDataFlowSourceKind,
+  type RuntimeBindingDataFlowSourceKind,
   RuntimeBindingValueChannelKind,
 } from '../observation/runtime-binding-observation.js';
 import {
