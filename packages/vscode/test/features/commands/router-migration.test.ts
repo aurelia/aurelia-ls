@@ -356,6 +356,12 @@ test("compares active URLs by role across routers only when the evidence fits an
   expect(render({ before: { ...active, href: "/reports".repeat(12) } }).comparison).toBeUndefined();
   expect(render({ legacy: { ...legacy, previousHref: null } }).comparison).toBeUndefined();
   expect(render({ after: { ...after, disposition: "unknown" } }).comparison).toBeUndefined();
+  // The compact comparison only shows names and parameters. Do not make a
+  // change of route or viewport look like an unchanged destination.
+  const alias = { ...report, id: "reports" };
+  expect(render({ legacy: { ...legacy, previousHref: alias } }).comparison).toBeUndefined();
+  expect(render({ after: { ...after, destination: { ...archive, viewport: "right" } } }).comparison).toBeUndefined();
+  expect(render({ after: { ...after, copied: null } }).comparison).toBeUndefined();
 });
 
 test("keeps historical href and written URL distinct, including unresolved destinations and equal names", () => {

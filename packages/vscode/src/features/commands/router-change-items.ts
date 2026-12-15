@@ -85,8 +85,13 @@ export function consentDetail(change: RouterMigrationProposal, rowId: string): s
   const selected = change.placements.find(row => row.rowId === rowId)!;
   const effect = transition(selected.after, selected.editedAfter);
   const placement = change.placements.length > 1 ? " at this placement" : "";
-  const entries = activeUrls(selected.before).flatMap(({ field, role, url }) =>
-    url == null ? [] : [`${role} ${urlSample(url, 48)} → ${brief(entryDestination(selected.editedAfter?.[field]), 48)}`]);
+  const entries = activeUrls(selected.before).flatMap(({ field, role, url }) => {
+    if (url == null) return [];
+    const destination = selected.editedAfter?.[field];
+    const identity = destination?.id == null ? "" : ` · id ${JSON.stringify(destination.id)}`;
+    const target = brief(entryDestination(destination) + identity, 48);
+    return [`${role} ${urlSample(url, 48)} → ${target}`];
+  });
   return [
     scopeLabel(change) + "\n" + replacement(change),
     `On #2595${placement}: ${brief(effect, 160)}`,

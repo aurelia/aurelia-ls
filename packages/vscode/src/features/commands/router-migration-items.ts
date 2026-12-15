@@ -124,9 +124,22 @@ function entryComparison(row: RouterMigrationEntry, pin: string): string | undef
     || !before?.destination || before.href == null || before.address == null
     || !after?.destination || !legacy?.destination
     || [before, after, legacy].some(side => side.disposition !== "planned")) return;
+  // Captions do not show route IDs or viewports. Defer to the labeled
+  // evidence if two different targets would have the same caption.
+  const captions = new Map<string, RouterMigrationDestination>();
+  const readable = (value: RouterMigrationDestination | null | undefined) => {
+    if (!value) return false;
+    const caption = entryDestination(value);
+    const previous = captions.get(caption);
+    captions.set(caption, value);
+    return !previous || (previous.id === value.id && previous.viewport === value.viewport);
+  };
+  for (const side of [before, after]) {
+    if (![side.destination, side.copied, side.reload].every(readable)) return;
+  }
   const entries = [];
   for (const { field, role, url } of activeUrls(before)) {
-    if (url == null || !after[field] || !legacy[field]) return;
+    if (url == null || !readable(after[field]) || !readable(legacy[field])) return;
     entries.push(`${role} ${urlSample(url)}: ${entryDestination(after[field])} → ${entryDestination(legacy[field])}`);
   }
   const text = [

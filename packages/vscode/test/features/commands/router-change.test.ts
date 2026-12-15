@@ -157,6 +157,7 @@ test("previews one exact occurrence, replays all mounts and submits only the con
   expect(h.confirm.mock.calls[0]?.[1]?.detail).toMatch(/2 placements.*Report → Archive.*href.*saved URLs.*Undo/su);
   expect(h.confirm.mock.calls[0]?.[1]?.detail).toContain('Copied link "/reports" → Report');
   expect(h.confirm.mock.calls[0]?.[1]?.detail).toContain('Written address "/archive" → SavedArchive');
+  expect(h.confirm.mock.calls[0]?.[1]?.detail).toContain('SavedArchive · id "reports"');
   expect(h.apply).toHaveBeenCalledExactlyOnceWith(h.converted);
   expect(h.watch.size).toBe(0);
   expect(h.show.mock.calls[0]?.[1]?.selection).toMatchObject({ start, end: { line: 1, character: start.character + newText.length } });
