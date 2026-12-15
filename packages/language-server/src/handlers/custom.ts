@@ -31,17 +31,13 @@ import type {
   AnalysisLimitationsParams,
   AnalysisLimitationsResponse,
   AppProjectSelectionKind,
+  AureliaServerRequests,
   AureliaSupportSnapshotParams,
   AureliaSupportSnapshotResponse,
   AttributeInterpretationExplanationParams,
   AttributeInterpretationExplanationResponse,
   BindingUncertaintyExplanationParams,
   BindingUncertaintyExplanationResponse,
-  BuildProfileParams,
-  FrameworkReportParams,
-  RouterMigrationParams,
-  RouterMigrationSitesParams,
-  RouterMigrationEditParams,
   DocumentUriParams,
   FrameworkCapabilityExplanationParams,
   FrameworkCapabilityExplanationResponse,
@@ -970,82 +966,88 @@ export async function handleGetRelatedFiles(
  * Registers all custom Aurelia request handlers on the connection.
  */
 export function registerCustomHandlers(ctx: ServerContext): void {
+  // Narrow the string overload without changing JSON-RPC argument or cancellation handling.
+  const connection: {
+    onRequest<M extends keyof AureliaServerRequests>(
+      method: M,
+      handler: (params: AureliaServerRequests[M]["params"], token: CancellationToken) =>
+        AureliaServerRequests[M]["response"] | Promise<AureliaServerRequests[M]["response"]>,
+    ): void;
+  } = ctx.connection;
+
   // Support inspection is deliberately detached from semantic request admission. It may read existing cache counters,
   // but it never asks an app query or causes an app epoch to open/deepen.
-  ctx.connection.onRequest(AureliaProtocolRequest.SupportSnapshot, (
-    params: AureliaSupportSnapshotParams,
-    token: CancellationToken,
-  ) => handleSupportSnapshot(ctx, params, token));
-  ctx.connection.onRequest(AureliaProtocolRequest.AnalysisLimitations, (params: AnalysisLimitationsParams, token: CancellationToken) =>
+  connection.onRequest(AureliaProtocolRequest.SupportSnapshot, (params, token) => handleSupportSnapshot(ctx, params, token));
+  connection.onRequest(AureliaProtocolRequest.AnalysisLimitations, (params, token) =>
     request(ctx, "analysisLimitations", token, undefined,
       (guard) => handleAnalysisLimitations(ctx, params, guard)));
-  ctx.connection.onRequest(AureliaProtocolRequest.BuildProfile, (params: BuildProfileParams, token: CancellationToken) =>
+  connection.onRequest(AureliaProtocolRequest.BuildProfile, (params, token) =>
     request(ctx, "buildProfile", token, params?.uri,
       (guard) => handleBuildProfile(ctx, params, guard)));
-  ctx.connection.onRequest(AureliaProtocolRequest.FrameworkReport, (params: FrameworkReportParams, token: CancellationToken) =>
+  connection.onRequest(AureliaProtocolRequest.FrameworkReport, (params, token) =>
     request(ctx, "frameworkReport", token, params?.uri,
       (guard) => handleFrameworkReport(ctx, params, guard)));
-  ctx.connection.onRequest(AureliaProtocolRequest.RouterMigration, (params: RouterMigrationParams, token: CancellationToken) =>
+  connection.onRequest(AureliaProtocolRequest.RouterMigration, (params, token) =>
     request(ctx, "routerMigration", token, params?.uri,
       (guard) => handleRouterMigration(ctx, params, guard)));
-  ctx.connection.onRequest(AureliaProtocolRequest.RouterMigrationSites, (params: RouterMigrationSitesParams, token: CancellationToken) =>
+  connection.onRequest(AureliaProtocolRequest.RouterMigrationSites, (params, token) =>
     request(ctx, "routerMigrationSites", token, params?.uri,
       (guard) => handleRouterMigrationSites(ctx, params, guard)));
-  ctx.connection.onRequest(AureliaProtocolRequest.RouterProjects, (params: unknown, token: CancellationToken) =>
+  connection.onRequest(AureliaProtocolRequest.RouterProjects, (params, token) =>
     request(ctx, "routerProjects", token, undefined, guard => {
       if (params != null && (typeof params !== "object" || Array.isArray(params) || Object.keys(params).length)) {
         throw new ResponseError(ErrorCodes.InvalidParams, "Router project discovery does not accept a project or source path.");
       }
       return handleRouterProjects(ctx, guard);
     }));
-  ctx.connection.onRequest(AureliaProtocolRequest.RouterMigrationEdit, (params: RouterMigrationEditParams, token: CancellationToken) =>
+  connection.onRequest(AureliaProtocolRequest.RouterMigrationEdit, (params, token) =>
     request(ctx, "routerMigrationEdit", token, params?.uri,
       (guard) => handleRouterMigrationEdit(ctx, params, guard)));
-  ctx.connection.onRequest(AureliaProtocolRequest.SourceOwnership, (params: SourceOwnershipParams, token: CancellationToken) =>
+  connection.onRequest(AureliaProtocolRequest.SourceOwnership, (params, token) =>
     request(ctx, "sourceOwnership", token, params?.uri,
       (guard) => handleSourceOwnership(ctx, params, guard)));
-  ctx.connection.onRequest(
+  connection.onRequest(
     AureliaProtocolRequest.AttributeInterpretationExplanation,
-    (params: AttributeInterpretationExplanationParams, token: CancellationToken) =>
+    (params, token) =>
       documentRequest<AttributeInterpretationExplanationResponse>(
         ctx, "attributeInterpretationExplanation", token, params.uri,
         unauthoredExplanation(params, attributeInterpretationExplanationRefusal),
         guard => handleAttributeInterpretationExplanation(ctx, params, guard),
       ),
   );
-  ctx.connection.onRequest(
+  connection.onRequest(
     AureliaProtocolRequest.BindingUncertaintyExplanation,
-    (params: BindingUncertaintyExplanationParams, token: CancellationToken) =>
+    (params, token) =>
       documentRequest<BindingUncertaintyExplanationResponse>(
         ctx, "bindingUncertaintyExplanation", token, params.uri,
         unauthoredExplanation(params, bindingUncertaintyExplanationRefusal),
         guard => handleBindingUncertaintyExplanation(ctx, params, guard),
       ),
   );
-  ctx.connection.onRequest(
+  connection.onRequest(
     AureliaProtocolRequest.FrameworkCapabilityExplanation,
-    (params: FrameworkCapabilityExplanationParams, token: CancellationToken) =>
+    (params, token) =>
       documentRequest<FrameworkCapabilityExplanationResponse>(
         ctx, "frameworkCapabilityExplanation", token, params.uri,
         unauthoredExplanation(params, frameworkCapabilityExplanationRefusal),
         guard => handleFrameworkCapabilityExplanation(ctx, params, guard),
       ),
   );
-  ctx.connection.onRequest(AureliaProtocolRequest.ResourceInventory, (params: ResourceInventoryParams, token: CancellationToken) =>
+  connection.onRequest(AureliaProtocolRequest.ResourceInventory, (params, token) =>
     request(ctx, "resourceInventory", token, undefined,
       (guard) => handleResourceInventory(ctx, params, guard)));
-  ctx.connection.onRequest(
+  connection.onRequest(
     AureliaProtocolRequest.ResourceAvailabilityExplanation,
-    (params: ResourceAvailabilityExplanationParams, token: CancellationToken) =>
+    (params, token) =>
       documentRequest<ResourceAvailabilityExplanationResponse>(
         ctx, "resourceAvailabilityExplanation", token, params.uri,
         unauthoredExplanation(params, resourceAvailabilityExplanationRefusal),
         guard => handleResourceAvailabilityExplanation(ctx, params, guard),
       ),
   );
-  ctx.connection.onRequest(
+  connection.onRequest(
     AureliaProtocolRequest.TemplateResourceAvailability,
-    (params: TemplateResourceAvailabilityParams, token: CancellationToken) =>
+    (params, token) =>
       documentRequest(ctx, "templateResourceAvailability", token, params.uri,
         (operation): TemplateResourceAvailabilityResponse => ({
           fingerprint: operation.generation.fingerprint,
@@ -1053,18 +1055,18 @@ export function registerCustomHandlers(ctx: ServerContext): void {
         }),
         (guard) => handleTemplateResourceAvailability(ctx, params, guard)),
   );
-  ctx.connection.onRequest(AureliaProtocolRequest.RelatedFileSources, (params: { previousResultId?: string } | null, token: CancellationToken) =>
+  connection.onRequest(AureliaProtocolRequest.RelatedFileSources, (params, token) =>
     request(ctx, "relatedFileSources", token, undefined, (guard) => handleRelatedFileSources(ctx, guard, params?.previousResultId)));
 
-  ctx.connection.onRequest(AureliaProtocolRequest.RelatedFiles, (params: DocumentUriParams, token: CancellationToken) =>
+  connection.onRequest(AureliaProtocolRequest.RelatedFiles, (params, token) =>
     documentRequest(ctx, "getRelatedFiles", token, params.uri,
       () => [],
       (guard) => handleGetRelatedFiles(ctx, params, guard),
       { requireExactProjectOwner: true }));
-  ctx.connection.onRequest(AureliaProtocolRequest.WorkspaceStatus, (params: WorkspaceStatusParams, token: CancellationToken) =>
+  connection.onRequest(AureliaProtocolRequest.WorkspaceStatus, (params, token) =>
     request(ctx, "workspaceStatus", token, undefined,
       (guard) => handleWorkspaceStatus(ctx, params, guard)));
-  ctx.connection.onRequest(AureliaProtocolRequest.RenameFromTypeScript, (params: RenameFromTsParams, token: CancellationToken) =>
+  connection.onRequest(AureliaProtocolRequest.RenameFromTypeScript, (params, token) =>
     documentRequest(ctx, "renameFromTs", token, params.uri,
       (_operation, failure): RenameFromTsResponse => ({
         status: failure === "ambiguous" ? "blocked" : "not-applicable",

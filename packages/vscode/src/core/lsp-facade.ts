@@ -1,15 +1,13 @@
 import type { CancellationToken, Disposable, WorkspaceEdit } from "vscode";
-import { LSPErrorCodes } from "vscode-languageserver-protocol";
+import { LSPErrorCodes, type PrepareRenameParams, type RenameParams } from "vscode-languageserver-protocol";
 import {
   AureliaProtocolNotification,
   AureliaProtocolRequest,
+  type AureliaServerRequests,
   type AnalysisLimitationsParams,
-  type AnalysisLimitationsResponse,
   type AppProjectSelectionKind,
   type AttributeInterpretationExplanationParams,
-  type AttributeInterpretationExplanationResponse,
   type BindingUncertaintyExplanationParams,
-  type BindingUncertaintyExplanationResponse,
   type BuildProfileParams,
   type BuildProfileResponse,
   type FrameworkReportParams,
@@ -18,18 +16,13 @@ import {
   type RouterMigrationResponse,
   type RouterMigrationSitesParams,
   type RouterMigrationSitesResponse,
-  type RouterProjectsResponse,
   type RouterMigrationEditParams,
   type RouterMigrationEditResponse,
   type RenamePreparation,
   type FrameworkCapabilityExplanationParams,
-  type FrameworkCapabilityExplanationResponse,
   type ResourceAvailabilityExplanationParams,
-  type ResourceAvailabilityExplanationResponse,
   type ResourceInventoryParams,
-  type ResourceInventoryResponse,
   type RelatedFileSourcesResponse,
-  type SourceOwnershipResponse,
   type EmbeddedValidationRequest,
   type TemplateResourceAvailabilityResponse,
 } from "@aurelia-ls/language-server/protocol";
@@ -56,6 +49,13 @@ import type {
   AnalysisChangedPayload,
   WorkspaceNotificationPayload,
 } from "../types.js";
+
+type FacadeRequests = Omit<AureliaServerRequests,
+  typeof AureliaProtocolRequest.SupportSnapshot | typeof AureliaProtocolRequest.WorkspaceStatus
+> & {
+  "textDocument/prepareRename": { params: PrepareRenameParams; response: RenamePreparation | null };
+  "textDocument/rename": { params: RenameParams; response: ProtocolWorkspaceEdit | null };
+};
 
 type NotificationHandler = (payload: unknown) => void;
 type RequestRetryPolicy = "none" | "read-currentness";
@@ -170,7 +170,7 @@ export class LspFacade implements Disposable {
     };
     const rows = await Promise.all(sessions.map(async (session) => {
       try {
-        const response = await this.#sendRequest<ResourceInventoryResponse>(
+        const response = await this.#sendRequest(
           session,
           AureliaProtocolRequest.ResourceInventory,
           params,
@@ -215,7 +215,7 @@ export class LspFacade implements Disposable {
       : { projectSelection: options.projectSelection };
     const workspaces = await Promise.all(sessions.map(async (session) => {
       try {
-        const response = await this.#sendRequest<AnalysisLimitationsResponse>(
+        const response = await this.#sendRequest(
           session,
           AureliaProtocolRequest.AnalysisLimitations,
           params,
@@ -253,7 +253,7 @@ export class LspFacade implements Disposable {
       ? 0
       : await beforeControl.beforeDispatch(controlRequest, token);
     this.#assertSessionCurrent(session);
-    let response = await this.#sendRequest<TemplateResourceAvailabilityResponse>(
+    let response = await this.#sendRequest(
       session,
       AureliaProtocolRequest.TemplateResourceAvailability,
       {
@@ -287,7 +287,7 @@ export class LspFacade implements Disposable {
   ): Promise<FrameworkCapabilityExplanationSnapshot | null> {
     const session = this.#sessionForUri(params.uri);
     if (session == null) return null;
-    const response = await this.#sendRequest<FrameworkCapabilityExplanationResponse>(
+    const response = await this.#sendRequest(
       session,
       AureliaProtocolRequest.FrameworkCapabilityExplanation,
       params,
@@ -303,7 +303,7 @@ export class LspFacade implements Disposable {
   ): Promise<AttributeInterpretationExplanationSnapshot | null> {
     const session = this.#sessionForUri(params.uri);
     if (session == null) return null;
-    const response = await this.#sendRequest<AttributeInterpretationExplanationResponse>(
+    const response = await this.#sendRequest(
       session,
       AureliaProtocolRequest.AttributeInterpretationExplanation,
       params,
@@ -319,7 +319,7 @@ export class LspFacade implements Disposable {
   ): Promise<BindingUncertaintyExplanationSnapshot | null> {
     const session = this.#sessionForUri(params.uri);
     if (session == null) return null;
-    const response = await this.#sendRequest<BindingUncertaintyExplanationResponse>(
+    const response = await this.#sendRequest(
       session,
       AureliaProtocolRequest.BindingUncertaintyExplanation,
       params,
@@ -337,7 +337,7 @@ export class LspFacade implements Disposable {
     const session = this.#clients.sessions.find((candidate) => candidate.workspace.key === workspaceKey);
     const sourceSession = this.#sessionForUri(params.uri);
     if (session == null || sourceSession !== session) return null;
-    const response = await this.#sendRequest<ResourceAvailabilityExplanationResponse>(
+    const response = await this.#sendRequest(
       session,
       AureliaProtocolRequest.ResourceAvailabilityExplanation,
       params,
@@ -352,7 +352,7 @@ export class LspFacade implements Disposable {
     token: CancellationToken,
     previousResultId?: string,
   ): Promise<RelatedFileSourcesResponse> {
-    return this.#sendRequest<RelatedFileSourcesResponse>(
+    return this.#sendRequest(
       session, AureliaProtocolRequest.RelatedFileSources, { previousResultId }, token, "read-currentness",
     );
   }
@@ -360,7 +360,7 @@ export class LspFacade implements Disposable {
   async getRelatedFiles(uri: string): Promise<RelatedFilesResponse> {
     const session = this.#sessionForUri(uri);
     if (session == null) return [];
-    return this.#sendRequest<RelatedFilesResponse>(
+    return this.#sendRequest(
       session,
       AureliaProtocolRequest.RelatedFiles,
       { uri },
@@ -372,7 +372,7 @@ export class LspFacade implements Disposable {
   async getBuildProfile(params: BuildProfileParams, token?: CancellationToken): Promise<BuildProfileResponse | null> {
     const session = this.#sessionForUri(params.uri);
     if (session == null) return null;
-    return this.#sendRequest<BuildProfileResponse>(
+    return this.#sendRequest(
       session, AureliaProtocolRequest.BuildProfile, params, token, "read-currentness",
     );
   }
@@ -380,7 +380,7 @@ export class LspFacade implements Disposable {
   async getFrameworkReport(params: FrameworkReportParams, token: CancellationToken): Promise<FrameworkReportResponse | null> {
     const session = this.#sessionForUri(params.uri);
     if (session == null) return null;
-    return this.#sendRequest<FrameworkReportResponse>(
+    return this.#sendRequest(
       session, AureliaProtocolRequest.FrameworkReport, params, token, "read-currentness",
     );
   }
@@ -389,7 +389,7 @@ export class LspFacade implements Disposable {
     const session = this.#sessionForUri(params.uri);
     if (session == null) return null;
     try {
-      return await this.#sendRequest<RouterMigrationResponse>(
+      return await this.#sendRequest(
         session, AureliaProtocolRequest.RouterMigration, params, token, "read-currentness",
       );
     } catch (error) {
@@ -404,7 +404,7 @@ export class LspFacade implements Disposable {
     const session = this.#sessionForUri(params.uri);
     if (session == null) return null;
     try {
-      return await this.#sendRequest<RouterMigrationSitesResponse>(
+      return await this.#sendRequest(
         session, AureliaProtocolRequest.RouterMigrationSites, params, token, "read-currentness",
       );
     } catch (error) {
@@ -421,7 +421,7 @@ export class LspFacade implements Disposable {
     const result = await Promise.all(sessions.map(async session => {
       const { workspace, client, incarnation } = session;
       try {
-        const { projects } = await this.#sendRequest<RouterProjectsResponse>(
+        const { projects } = await this.#sendRequest(
           session, AureliaProtocolRequest.RouterProjects, {}, token, "read-currentness",
         );
         return { workspace, client, incarnation, projects, failed: false };
@@ -440,7 +440,7 @@ export class LspFacade implements Disposable {
     const session = this.#sessionForUri(params.uri);
     if (session == null) return null;
     try {
-      return await this.#sendRequest<RouterMigrationEditResponse>(
+      return await this.#sendRequest(
         session, AureliaProtocolRequest.RouterMigrationEdit, params, token, "read-currentness",
       );
     } catch (error) {
@@ -456,7 +456,7 @@ export class LspFacade implements Disposable {
   ): Promise<SourceOwnershipSnapshot | null> {
     const session = this.#sessionForUri(uri);
     if (session == null) return null;
-    const response = await this.#sendRequest<SourceOwnershipResponse>(
+    const response = await this.#sendRequest(
       session,
       AureliaProtocolRequest.SourceOwnership,
       embeddedValidation == null ? { uri } : { uri, embeddedValidation },
@@ -487,7 +487,7 @@ export class LspFacade implements Disposable {
       };
     }
     try {
-      const response = await this.#sendRequest<RenameFromTsResponse | null>(
+      const response = await this.#sendRequest(
         session,
         AureliaProtocolRequest.RenameFromTypeScript,
         { uri, position: protocolPosition(position), ...(newName == null ? {} : { newName }), ...(documentVersion == null ? {} : { documentVersion }) },
@@ -511,14 +511,14 @@ export class LspFacade implements Disposable {
   async prepareTemplateRename(uri: string, position: { line: number; character: number }, token: CancellationToken) {
     const session = this.#sessionForUri(uri);
     if (!session) return null;
-    return this.#sendRequest<RenamePreparation | null>(session, "textDocument/prepareRename",
+    return this.#sendRequest(session, "textDocument/prepareRename",
       { textDocument: { uri }, position: protocolPosition(position) }, token);
   }
 
   async renameTemplate(uri: string, position: { line: number; character: number }, newName: string, token: CancellationToken) {
     const session = this.#sessionForUri(uri);
     if (!session) return null;
-    return this.#sendRequest<ProtocolWorkspaceEdit | null>(session, "textDocument/rename",
+    return this.#sendRequest(session, "textDocument/rename",
       { textDocument: { uri }, position: protocolPosition(position), newName }, token);
   }
 
@@ -651,13 +651,14 @@ export class LspFacade implements Disposable {
     });
   }
 
-  async #sendRequest<T>(
+  async #sendRequest<M extends keyof FacadeRequests>(
     session: AureliaLanguageClientSession,
-    method: string,
-    params?: unknown,
+    method: M,
+    params: FacadeRequests[M]["params"],
     token?: CancellationToken,
     retryPolicy: RequestRetryPolicy = "none",
-  ): Promise<T> {
+  ): Promise<FacadeRequests[M]["response"]> {
+    type Response = FacadeRequests[M]["response"];
     // Both the RPC error and its data can carry authored names and locations.
     // Preserve the original for the rename UI, not the output channel.
     const rename = method === "textDocument/prepareRename" || method === "textDocument/rename"
@@ -676,8 +677,8 @@ export class LspFacade implements Disposable {
         // as a second positional parameter and displaces the server's token.
         // Keep the params slot even when absent: custom handlers take (params, token).
         const result = token == null
-          ? await session.client.sendRequest<T>(method, params)
-          : await session.client.sendRequest<T>(method, params, token);
+          ? await session.client.sendRequest<Response>(method, params)
+          : await session.client.sendRequest<Response>(method, params, token);
         this.#assertSessionCurrent(session);
         this.#logger.debug("response", {
           ...context,

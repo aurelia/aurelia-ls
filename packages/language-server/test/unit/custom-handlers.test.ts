@@ -6,7 +6,9 @@ import {
   handleRenameFromTs,
   handleSourceOwnership,
   handleWorkspaceStatus,
+  registerCustomHandlers,
 } from "../../src/handlers/custom.js";
+import { AureliaProtocolRequest } from "../../src/protocol.js";
 import {
   createContextTestOperation,
   createTestOperation,
@@ -164,6 +166,18 @@ function createMockContext(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+
+test("registers each server request exactly once and leaves native HTML to the client", () => {
+  const registered: string[] = [];
+  registerCustomHandlers({
+    connection: { onRequest(method: string) { registered.push(method); } },
+  } as never);
+
+  const methods = Object.values(AureliaProtocolRequest);
+  expect(new Set(methods).size).toBe(methods.length);
+  const expected = methods.filter(method => method !== AureliaProtocolRequest.NativeHtmlScriptLibrary);
+  expect(registered.sort()).toEqual(expected.sort());
+});
 
 describe("handleSourceOwnership", () => {
   test("does not classify an app-source document as a template document", async () => {

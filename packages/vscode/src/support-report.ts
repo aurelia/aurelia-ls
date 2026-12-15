@@ -7,6 +7,7 @@ import { DocumentDiagnosticRequest, ErrorCodes, LSPErrorCodes } from "vscode-lan
 import type {
   AureliaLanguageClient,
   AureliaLanguageClientSupportState,
+  AureliaRequestClient,
 } from "./client-core.js";
 import {
   AureliaProtocolRequest,
@@ -457,8 +458,9 @@ export class SupportReportService implements Disposable {
     const selected = sessions.slice(0, MAX_SERVER_SNAPSHOTS);
     const identitySalt = identities.requestSalt();
     const settled = await Promise.allSettled(selected.map(async (session) => {
-      const rawSnapshot = await withDeadline(
-        (token) => session.client.sendRequest<AureliaSupportSnapshotResponse>(
+      const client: AureliaRequestClient = session.client;
+      const rawSnapshot: AureliaSupportSnapshotResponse = await withDeadline(
+        (token) => client.sendRequest(
           AureliaProtocolRequest.SupportSnapshot,
           { identitySalt },
           token,

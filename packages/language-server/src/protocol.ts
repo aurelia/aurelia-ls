@@ -74,6 +74,37 @@ export const AureliaProtocolRequest = {
   RenameFromTypeScript: "aurelia/renameFromTs",
 } as const;
 
+type Rpc<P, R> = { params: P; response: R };
+type Method = (typeof AureliaProtocolRequest)[keyof typeof AureliaProtocolRequest];
+type ServerMethod = Exclude<Method, typeof AureliaProtocolRequest.NativeHtmlScriptLibrary>;
+
+/**
+ * Parameters sent by VS Code and results produced by the server, keyed by wire method.
+ * Pick requires a signature for each method except native HTML (the reverse direction).
+ * Runtime checks still handle untyped clients and deserialized input.
+ */
+export type AureliaServerRequests = Pick<{
+  [AureliaProtocolRequest.SupportSnapshot]: Rpc<AureliaSupportSnapshotParams, AureliaSupportSnapshotResponse>;
+  [AureliaProtocolRequest.SourceOwnership]: Rpc<SourceOwnershipParams, SourceOwnershipResponse>;
+  [AureliaProtocolRequest.AnalysisLimitations]: Rpc<AnalysisLimitationsParams | undefined, AnalysisLimitationsResponse>;
+  [AureliaProtocolRequest.BuildProfile]: Rpc<BuildProfileParams, BuildProfileResponse>;
+  [AureliaProtocolRequest.FrameworkReport]: Rpc<FrameworkReportParams, FrameworkReportResponse>;
+  [AureliaProtocolRequest.RouterMigration]: Rpc<RouterMigrationParams, RouterMigrationResponse>;
+  [AureliaProtocolRequest.RouterMigrationSites]: Rpc<RouterMigrationSitesParams, RouterMigrationSitesResponse>;
+  [AureliaProtocolRequest.RouterProjects]: Rpc<Record<string, never>, RouterProjectsResponse>;
+  [AureliaProtocolRequest.RouterMigrationEdit]: Rpc<RouterMigrationEditParams, RouterMigrationEditResponse>;
+  [AureliaProtocolRequest.FrameworkCapabilityExplanation]: Rpc<FrameworkCapabilityExplanationParams, FrameworkCapabilityExplanationResponse>;
+  [AureliaProtocolRequest.BindingUncertaintyExplanation]: Rpc<BindingUncertaintyExplanationParams, BindingUncertaintyExplanationResponse>;
+  [AureliaProtocolRequest.AttributeInterpretationExplanation]: Rpc<AttributeInterpretationExplanationParams, AttributeInterpretationExplanationResponse>;
+  [AureliaProtocolRequest.ResourceInventory]: Rpc<ResourceInventoryParams, ResourceInventoryResponse>;
+  [AureliaProtocolRequest.TemplateResourceAvailability]: Rpc<TemplateResourceAvailabilityParams, TemplateResourceAvailabilityResponse>;
+  [AureliaProtocolRequest.ResourceAvailabilityExplanation]: Rpc<ResourceAvailabilityExplanationParams, ResourceAvailabilityExplanationResponse>;
+  [AureliaProtocolRequest.RelatedFiles]: Rpc<DocumentUriParams, RelatedFilesResponse>;
+  [AureliaProtocolRequest.RelatedFileSources]: Rpc<{ previousResultId?: string }, RelatedFileSourcesResponse>;
+  [AureliaProtocolRequest.WorkspaceStatus]: Rpc<WorkspaceStatusParams, WorkspaceStatusResponse | null>;
+  [AureliaProtocolRequest.RenameFromTypeScript]: Rpc<RenameFromTsParams, RenameFromTsResponse>;
+}, ServerMethod>;
+
 /** App-project scope for workspace product requests; omission preserves the historical all-app contract. */
 export const AppProjectSelection = {
   DefaultApp: "default-app",

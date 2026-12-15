@@ -13,6 +13,7 @@ import {
   LSPErrorCodes,
 } from "vscode-languageserver-protocol";
 import type {
+  CancellationToken,
   Disposable,
   Event,
   EventEmitter,
@@ -26,7 +27,7 @@ import { AureliaProtocolRequest } from "@aurelia-ls/language-server/protocol";
 import type {
   AnalysisChangedPayload,
   AureliaInitializeOptions,
-  WorkspaceStatusParams,
+  AureliaServerRequests,
   WorkspaceStatusResponse,
 } from "@aurelia-ls/language-server/protocol";
 import type { AureliaWorkspaceIdentity } from "./types.js";
@@ -1947,8 +1948,15 @@ export class AureliaLanguageClient {
   }
 }
 
+/** Direct reads outside LspFacade: startup admission and detached support collection. */
+export interface AureliaRequestClient {
+  sendRequest<M extends keyof AureliaServerRequests>(
+    method: M, params: AureliaServerRequests[M]["params"], token?: CancellationToken,
+  ): Promise<AureliaServerRequests[M]["response"]>;
+}
+
 async function readWorkspaceStatus(
-  client: LanguageClient,
+  client: AureliaRequestClient,
   logger: ClientLogger,
   workspaceUri: string,
   nativeProjectConfigurationUris: readonly Uri[],
@@ -1956,11 +1964,11 @@ async function readWorkspaceStatus(
 ): Promise<WorkspaceStatusResponse | null> {
   for (let attempt = 0; ; attempt += 1) {
     try {
-      return await client.sendRequest<WorkspaceStatusResponse | null>(
+      return await client.sendRequest(
         AureliaProtocolRequest.WorkspaceStatus,
         {
           nativeProjectConfigurationUris: nativeProjectConfigurationUris.map((uri) => uri.toString()),
-        } satisfies WorkspaceStatusParams,
+        },
       );
     } catch (error) {
       if (isContentModifiedError(error)) {
