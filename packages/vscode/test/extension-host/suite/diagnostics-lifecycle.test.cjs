@@ -1,6 +1,9 @@
 const assert = require("assert");
+const fs = require("node:fs");
 const path = require("path");
+const { isDeepStrictEqual } = require("node:util");
 const vscode = require("vscode");
+const { diagnosticRows, expectedRows, observeWorker, passiveSettlement } = require("./passive-diagnostics.cjs");
 
 const aureliaWorkspace = process.env.AURELIA_LS_EXTENSION_HOST_WORKSPACE;
 const extensionId = "AureliaEffect.aurelia-2";
@@ -21,6 +24,51 @@ suite("extension-host Aurelia Problems lifecycle", () => {
     assert(extension, `Expected extension ${extensionId} in the Extension Development Host.`);
     await extension.activate();
   });
+
+  // The installed lane uses a Worker. The separate IPC control cannot
+  // attest the Worker identity or its watched-file and refresh messages.
+  if (process.env.AURELIA_LS_EXTENSION_HOST_EXPECTED_TRANSPORT === "worker") {
+    test("passively delivers closed owner repairs and project exclusions to an untouched open view", async function() {
+      this.timeout(300_000);
+      // Earlier product-support cases explicitly open the primary config.
+      // Use the runner's retired secondary copy, never a hidden model of it.
+      const root = process.env.AURELIA_LS_EXTENSION_HOST_SECONDARY_WORKSPACE;
+      assert(root && path.isAbsolute(root));
+      const folderUri = vscode.Uri.file(root);
+      assert(!vscode.workspace.getWorkspaceFolder(folderUri));
+      const config = path.join(root, "aurelia.project.json");
+      const admitted = '{"version":1}\n';
+      fs.writeFileSync(config, admitted, { flag: "wx" });
+      let directory;
+      let added = false;
+      try {
+        directory = fs.mkdtempSync(path.join(root, "src", "passive-"));
+        const make = (name, html) => {
+          const dir = path.join(directory, name);
+          fs.mkdirSync(dir);
+          const model = path.join(dir, "card.ts");
+          const uri = vscode.Uri.file(path.join(dir, "card.html"));
+          const source = viewModelText("card.html")
+            .replace("diagnostic-lifecycle-card", "passive-" + name)
+            .replace("DiagnosticLifecycleCard", "Passive" + name);
+          fs.writeFileSync(model, source);
+          fs.writeFileSync(uri.fsPath, html);
+          return { uri, model, html, source };
+        };
+        const target = make("target", "<template>🚢 <span>${greeting}</span> <b>Label: ${nativeOnly}</b></template>\r\n");
+        const peer = make("peer", "<template>\r\n  <p>🚢 ${greeting} ${peerSentinel}</p>\r\n</template>\r\n");
+        await updateWorkspaceFoldersAndWait(vscode.workspace.workspaceFolders.length, 0, {
+          uri: folderUri, name: "hello-world-secondary",
+        });
+        added = true;
+        await passiveDiskChanges(root, config, admitted, target, peer);
+      } finally {
+        if (added) await updateWorkspaceFoldersAndWait(exactWorkspaceFolder(folderUri).index, 1);
+        fs.unlinkSync(config);
+        if (directory) await deleteWorkspaceDirectoryIfPresent(vscode.Uri.file(directory));
+      }
+    });
+  }
 
   test("clears exact old URI collections across file, folder, delete, membership, and session transitions", async function() {
     this.timeout(300_000);
@@ -141,6 +189,121 @@ suite("extension-host Aurelia Problems lifecycle", () => {
     }
   });
 });
+
+async function passiveDiskChanges(root, config, admitted, target, peer) {
+  const uri = target.uri.toString();
+  const projectPath = path.relative(root, target.uri.fsPath).split(path.sep).join("/");
+  const excluded = JSON.stringify({ version: 1, authoredSources: { excludedRoots: [path.posix.dirname(projectPath)] } });
+  const repaired = target.source.replace("existing = 1", "greeting = 'hello'");
+  assert.notStrictEqual(repaired, target.source);
+  const full = expectedRows(target.html, "greeting", "nativeOnly");
+  const sentinel = expectedRows(target.html, "nativeOnly");
+  const sibling = expectedRows(peer.html, "greeting", "peerSentinel");
+  const rows = document => diagnosticRows(document, aureliaDiagnostics(document.uri));
+  const closed = new Set([config, target.model, peer.model].map(file => vscode.Uri.file(file).toString()));
+  const peerDocument = await showDocument(peer.uri);
+  await expectAureliaProblem(peer.uri, "peerSentinel", "the independent peer");
+  assert.deepStrictEqual(rows(peerDocument), sibling);
+  const events = [];
+  const stop = observeWorker(vscode, uri, events);
+  const subscriptions = [];
+  try {
+    subscriptions.push(vscode.workspace.onDidOpenTextDocument(document => {
+      if (closed.has(document.uri.toString())) events.push({ phase: "invalid", reason: "closed input opened" });
+    }));
+    subscriptions.push(vscode.languages.onDidChangeDiagnostics(event => {
+      if (event.uris.some(candidate => candidate.toString() === uri)) {
+        const current = vscode.workspace.textDocuments.find(open => open.uri.toString() === uri);
+        if (current) events.push({ phase: "collection", rows: rows(current) });
+      }
+      if (event.uris.some(candidate => candidate.toString() === peer.uri.toString())
+        && !isDeepStrictEqual(rows(peerDocument), sibling)) {
+        events.push({ phase: "invalid", reason: "peer diagnostics changed", rows: rows(peerDocument) });
+      }
+    }));
+    const document = await vscode.workspace.openTextDocument(target.uri);
+    const editor = await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside, preview: false });
+    const version = document.version;
+    subscriptions.push(vscode.window.onDidChangeActiveTextEditor(active => {
+      if (active?.document !== document) events.push({ phase: "invalid", reason: "active editor changed" });
+    }));
+    const checkViews = () => {
+      assert.strictEqual(vscode.window.activeTextEditor?.document, document);
+      assert.strictEqual(document.version, version);
+      for (const [view, html] of [[document, target.html], [peerDocument, peer.html]]) {
+        assert(vscode.window.visibleTextEditors.some(editor => editor.document === view));
+        assert(!view.isDirty && !view.isClosed);
+        assert.strictEqual(view.getText(), html);
+        assert.strictEqual(fs.readFileSync(view.uri.fsPath, "utf8"), html);
+      }
+      assert(!vscode.workspace.textDocuments.some(open => closed.has(open.uri.toString())));
+      assert.deepStrictEqual(rows(peerDocument), sibling);
+    };
+
+    async function settle(label, start, expected, file) {
+      const first = rows(document);
+      const owners = expected.length ? [projectPath] : [];
+      const input = file ? vscode.Uri.file(file).toString() : null;
+      const retained = file === target.model ? sentinel[0] : null;
+      const options = { start, input, uri, version: document.version, owners, expected, retained };
+      const deadline = Date.now() + 60_000;
+      let stableSince;
+      while (Date.now() < deadline) {
+        const proof = passiveSettlement(events, options);
+        const current = rows(document);
+        if (proof && isDeepStrictEqual(current, expected)) {
+          stableSince ??= Date.now();
+          if (Date.now() - stableSince >= 600) {
+            assert.strictEqual(document.version, options.version);
+            console.log("[aurelia-passive]", JSON.stringify({ label, uri, first, proof, current, events: events.slice(start) }));
+            return;
+          }
+        } else {
+          stableSince = undefined;
+        }
+        await waitForDiagnosticChangeOrDelay(target.uri, 100);
+      }
+      assert.fail(`No passive settlement: ${JSON.stringify({ label, first, expected, last: rows(document) })}`);
+    }
+
+    // Only the filesystem writer changes the inputs. Do not select, query
+    // ownership, hover, execute a provider, save, reopen or force refresh.
+    async function external(label, file, content, expected) {
+      checkViews();
+      const start = events.length;
+      fs.writeFileSync(file, content);
+      await settle(label, start, expected, file);
+      checkViews();
+      assert.strictEqual(fs.readFileSync(file, "utf8"), content);
+    }
+    await settle("baseline", 0, full);
+    await external("owner repair", target.model, repaired, sentinel);
+    await external("owner restored", target.model, target.source, full);
+    await external("project exclusion", config, excluded, []);
+    await external("membership restored", config, admitted, full);
+
+    // Separate position control, not a rename-provider or F2 claim. Undo
+    // puts the old range back in the right place, so verify before Undo.
+    const start = events.length;
+    const range = new vscode.Range(document.positionAt(full[0].start), document.positionAt(full[0].end));
+    assert(await editor.edit(edit => edit.replace(range, "salute")));
+    const changed = target.html.replace("greeting", "salute");
+    assert.strictEqual(document.getText(), changed);
+    await settle("shorter edit", start, expectedRows(changed, "salute", "nativeOnly"));
+    assert(document.isDirty);
+    assert.strictEqual(fs.readFileSync(target.uri.fsPath, "utf8"), target.html);
+    const undo = events.length;
+    await vscode.commands.executeCommand("undo");
+    assert.strictEqual(document.getText(), target.html);
+    await settle("undo", undo, full);
+  } catch (error) {
+    console.error("[aurelia-passive] incomplete", JSON.stringify(events.slice(-40)));
+    throw error;
+  } finally {
+    stop();
+    for (const subscription of subscriptions) subscription.dispose();
+  }
+}
 
 function viewModelText(templateName) {
   return [
