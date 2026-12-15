@@ -1,5 +1,5 @@
 import { performance } from 'node:perf_hooks';
-import type { SemanticFrameworkObservation, SemanticFrameworkSelection } from '../framework/versions.js';
+import type { SemanticFrameworkObservation, SemanticFrameworkRule } from '../framework/versions.js';
 import { conventionVersionObservations } from './resource-convention.js';
 import { HtmlPackageImports } from './html-package-imports.js';
 import { evaluationModuleKey, type ResolvedEvaluationModuleOrigin } from '../evaluation/package-origin.js';
@@ -47,6 +47,7 @@ import {
 } from './resource-kind.js';
 import {
   ResourceConventionTransformAdmissionMaterializer,
+  type ConventionRuleSelector,
   type NormalizedResourceConventionTransformAdmission,
   type ResourceConventionToolingEvaluationContext,
   type ResourceConventionTransformAdmissionIndex,
@@ -122,6 +123,7 @@ export class ResourceRecognitionProjectResult {
     readonly profile: ResourceRecognitionProjectProfile,
     readonly frameworkObservations: readonly SemanticFrameworkObservation[] = [],
     private readonly templatePackages: ReadonlyMap<string, ResolvedEvaluationModuleOrigin> = new Map(),
+    readonly conventionRules: readonly SemanticFrameworkRule[] = [],
   ) {
     const sourceAttachments = new Map(
       sources.flatMap((source) => [...source.definitionSourceAttachments.entries()]),
@@ -297,7 +299,7 @@ export class ResourceRecognitionProjectPass {
     typeSystem: TypeSystemProject | null,
     publication: KernelPublicationContext,
     providerConventionTransforms: readonly NormalizedResourceConventionTransformAdmission[] = [],
-    framework?: Pick<SemanticFrameworkSelection, 'rules' | 'packages'>,
+    selectConventionRules?: ConventionRuleSelector,
   ): ResourceRecognitionProjectResult {
     const started = performance.now();
     const phases: ResourceRecognitionProjectPhaseTiming[] = [];
@@ -314,7 +316,7 @@ export class ResourceRecognitionProjectPass {
         conventionToolingEvaluation,
         publication,
         providerConventionTransforms,
-        framework,
+        selectConventionRules,
       );
     const packages = new HtmlPackageImports(store, project);
     const contexts = evaluatedResourceRecognitionContexts(
@@ -368,6 +370,7 @@ export class ResourceRecognitionProjectPass {
       },
       frameworkObservations,
       templatePackages,
+      conventionTransforms.rules,
     );
   }
 

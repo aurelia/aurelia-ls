@@ -1,6 +1,6 @@
 import { frameworkInputKey, selectAppFramework, type AppFrameworkContexts } from '../framework/app-framework.js';
 import { FrameworkPackageGraph } from '../framework/installed-packages.js';
-import { selectFramework } from '../framework/release-rules.js';
+import { conventionRules } from '../framework/release-rules.js';
 import type { SemanticFrameworkProfile, SemanticFrameworkSelection } from '../framework/versions.js';
 import { collectI18nObservations } from '../i18n/translation-observations.js';
 import { collectKeyMappingObservations } from '../template/key-mapping-observations.js';
@@ -44,9 +44,8 @@ import {
   ResourceDefinitionIndex,
 } from '../resources/resource-definition-index.js';
 import type {
+  ConventionRuleSelector,
   NormalizedResourceConventionTransformAdmission,
-} from '../resources/resource-convention-transform-admission.js';
-import type {
   ResourceConventionToolingEvaluationContext,
 } from '../resources/resource-convention-transform-admission.js';
 import {
@@ -697,7 +696,9 @@ class AureliaAppWorldProjectConstructionFrame {
     const proxyObservableEscapes = this.materializeProxyObservableEscapes(typeSystem);
     const packages = new FrameworkPackageGraph(typeSystem, evaluation, this.conventionToolingEvaluation.readBaseline());
     const resources = this.recognizeResources(evaluation, typeSystem, this.support.buildCompilerTarget == null
-      ? selectFramework(this.frameworkProfile, packages.packages, this.project.projectConfiguration.frameworkProfile)
+      ? origin => conventionRules(
+        this.frameworkProfile, packages.forConventions(origin), this.project.projectConfiguration.frameworkProfile,
+      )
       : undefined);
     const resourceIndex = this.indexResources(resources);
     this.materializeResourceDefinitionApiIssues(typeSystem, resources);
@@ -707,6 +708,7 @@ class AureliaAppWorldProjectConstructionFrame {
     this.materializeConfigurationOptionShapeIssues(configuration);
     const framework = selectAppFramework(
       this.publication, this.project, packages, this.frameworkProfile, configuration.readConfiguration(), evaluation,
+      resources.conventionRules,
     );
     const appWorld = this.composeAppWorld(configuration, resources, resourceIndex, typeSystem, framework);
     const routerOptions = this.materializeRouterOptions(configuration, appWorld);
@@ -1129,7 +1131,7 @@ class AureliaAppWorldProjectConstructionFrame {
   private recognizeResources(
     evaluation: StaticProjectEvaluationResult,
     typeSystem: TypeSystemProject,
-    framework: SemanticFrameworkSelection | undefined,
+    selectConventionRules: ConventionRuleSelector | undefined,
   ): ResourceRecognitionProjectResult {
     return this.measure('resource-recognition', () =>
       new ResourceRecognitionProjectPass().recognizeAndEmit(
@@ -1140,7 +1142,7 @@ class AureliaAppWorldProjectConstructionFrame {
         typeSystem,
         this.publication,
         this.conventionTransformAdmissions,
-        framework,
+        selectConventionRules,
       )
     );
   }

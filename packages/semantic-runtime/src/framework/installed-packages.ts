@@ -138,7 +138,7 @@ export class FrameworkPackageGraph {
             ?? frameworkName(edge.requested?.match(/^npm:(.+)@[^@]+$/u)?.[1] ?? null);
           if (name == null) return;
           const row = visit(typeSystem.forSourceFile(sourceFile.fileName), edge, roleFor(name), kind);
-          if (canProvideCompiler && kind === 'value' && row.role === 'compiler') {
+          if (kind === 'value' && (row.role === 'tooling' || (canProvideCompiler && row.role === 'compiler'))) {
             roots.set(source.getStart(sourceFile), row);
           }
         };
@@ -176,15 +176,32 @@ export class FrameworkPackageGraph {
       a.importer.localeCompare(b.importer) || a.specifier.localeCompare(b.specifier) || a.kind.localeCompare(b.kind)));
   }
 
+  private at(specifier: ts.StringLiteralLike): SemanticFrameworkPackage | undefined {
+    const file = specifier.getSourceFile();
+    return this.imports.get(canonicalTypeSystemPath(file.fileName))?.get(specifier.getStart(file));
+  }
+
+  /** Follow only the factory selected by convention admission. A second plugin
+   * import in a helper or a dormant module is not its implementation. */
+  forConventions(source: ts.Node): readonly SemanticFrameworkPackage[] {
+    const statement = ts.findAncestor(source, node => ts.isImportDeclaration(node) || ts.isExportDeclaration(node));
+    const specifier = statement?.moduleSpecifier ?? (ts.isCallExpression(source) ? source.arguments[0] : null);
+    if (specifier == null || !ts.isStringLiteralLike(specifier)) return [];
+    const plugin = this.at(specifier);
+    if (plugin?.role !== 'tooling' || plugin.specifier !== '@aurelia/vite-plugin') return [];
+    return [plugin, ...(this.children.get(plugin) ?? [])];
+  }
+
   forApp(imports: readonly ts.StringLiteralLike[], fallback: string | null): readonly SemanticFrameworkPackage[] {
     const closure = new Set<SemanticFrameworkPackage>();
     for (const specifier of imports) {
-      const file = specifier.getSourceFile();
-      const row = this.imports.get(canonicalTypeSystemPath(file.fileName))?.get(specifier.getStart(file));
-      if (row != null) closure.add(row);
+      const row = this.at(specifier);
+      if (row?.role === 'compiler') closure.add(row);
     }
     if (imports.length === 0 && fallback != null) {
-      for (const row of this.imports.get(canonicalTypeSystemPath(fallback))?.values() ?? []) closure.add(row);
+      for (const row of this.imports.get(canonicalTypeSystemPath(fallback))?.values() ?? []) {
+        if (row.role === 'compiler') closure.add(row);
+      }
     }
     for (const parent of closure) for (const child of this.children.get(parent) ?? []) closure.add(child);
     return this.packages.filter(row => row.role !== 'compiler' || closure.has(row));

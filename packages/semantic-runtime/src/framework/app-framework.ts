@@ -8,7 +8,7 @@ import type { ConfigurationKernelEmission } from '../configuration/configuration
 import { sourceFileAddressForAddress } from '../kernel/source-address.js';
 import type { KernelStoreReadView } from '../kernel/store.js';
 import type { FrameworkPackageGraph } from './installed-packages.js';
-import { selectFramework } from './release-rules.js';
+import { frameworkRules, selectFramework } from './release-rules.js';
 import {
   frameworkRuleEnabled,
   type SemanticFrameworkPackage,
@@ -32,6 +32,7 @@ export function selectAppFramework(
   profile: SemanticFrameworkProfile,
   configuration: ConfigurationKernelEmission,
   evaluation: StaticProjectEvaluationResult,
+  tooling: readonly SemanticFrameworkRule[],
 ): AppFrameworkContexts {
   const active = project.projectConfiguration.frameworkProfile;
   const packagesByRoot = new Map<AppRoot, readonly SemanticFrameworkPackage[]>();
@@ -44,11 +45,11 @@ export function selectAppFramework(
     const edges = graph.forApp(admitted, file == null ? null : sourceFileAddressHostPath(project.workspaceRootDir, file));
     packagesByRoot.set(root, edges);
     for (const row of edges) selected.add(row);
-    roots.set(root, selectFramework(profile, edges, active).rules);
+    roots.set(root, Object.freeze(frameworkRules(profile, edges, undefined, active, tooling)));
   }
   const packages = roots.size === 0 ? graph.packages : Object.freeze(graph.packages.map(row =>
     row.role === 'compiler' && !selected.has(row) ? Object.freeze({ ...row, role: 'other' as const }) : row));
-  return { project: selectFramework(profile, packages, active), roots, packagesByRoot };
+  return { project: selectFramework(profile, packages, active, tooling), roots, packagesByRoot };
 }
 
 /** The existing post-RC wire is a paired implementation. A partial rollover cannot grant it. */

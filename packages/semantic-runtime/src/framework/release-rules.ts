@@ -99,51 +99,79 @@ export function frameworkTargetRule(target: SemanticFrameworkTarget, id: RuleId)
   return releases[target][id];
 }
 
+const ruleIds = Object.keys(rules) as RuleId[];
+
+/** Called only after tooling admission selected a single factory for both commands. */
+export function conventionRules(
+  profile: SemanticFrameworkProfile,
+  packages: readonly SemanticFrameworkPackage[],
+  base: SemanticFrameworkProfile,
+): readonly SemanticFrameworkRule[] {
+  return ruleIds.filter(id => rules[id][0] === conventions)
+    .map(id => selectRule(id, profile, packages, publishedRules, base));
+}
+
 /** Pure selection seam for testing a prospective *partial* rollover without adding a fake public release. */
 export function frameworkRules(
   profile: SemanticFrameworkProfile,
   packages: readonly SemanticFrameworkPackage[],
   published: ReadonlyMap<string, Release> = publishedRules,
   base: SemanticFrameworkProfile = 'installed',
+  tooling?: readonly SemanticFrameworkRule[],
 ): readonly SemanticFrameworkRule[] {
   // Don't report a missing optional translation provider for apps that never request it.
-  const relevant = (Object.keys(rules) as RuleId[]).filter(id => id !== 'i18n-text'
+  const relevant = ruleIds.filter(id => id !== 'i18n-text'
     || packages.some(row => row.kind !== 'type' && (row.name === '@aurelia/i18n' || row.specifier === '@aurelia/i18n')));
   return relevant.map(id => {
-    const [owners, description] = rules[id];
-    const role = owners === router ? 'router' : owners === conventions ? 'tooling'
-      : owners === translation ? 'other' : 'compiler';
-    const effective = isRouterRedesignProfile(profile) && role !== 'router'
-      ? isRouterRedesignProfile(base) ? 'installed' : base : profile;
-    let enabled: boolean | undefined;
-    let basis: string;
-    if (effective !== 'installed') {
-      enabled = releases[effective][id];
-      basis = semanticFrameworkProfileLabel(effective) + ' (explicit)';
-    } else {
-      const rows = packages.filter(row => row.role === role && row.kind !== 'type');
-      const matched = owners.flatMap(name => rows.filter(row => row.name === name || row.specifier === name));
-      const versions = new Set(matched.map(row => row.version));
-      const version = matched[0]?.version;
-      const complete = owners.every(name => matched.some(row => row.name === name))
-        && (role !== 'tooling' || matched.every(row => row.runtimeFile != null))
-        && matched.every(row => row.status === 'resolved' || row.status === 'unsupported');
-      const routerSkew = owners === router && matched.some(row => row.name === html
-        && packages.some(app => app.role === 'compiler' && app.kind !== 'type' && app.name === html
-          && app.manifest !== row.manifest));
-      if (complete && !routerSkew && versions.size === 1 && version != null) {
-        enabled = published.get(version)?.[id];
-      }
-      basis = routerSkew ? 'router and app resolve different runtime-html instances; verify startup before reviewing links'
-        : !complete ? 'missing or unresolved package evidence'
-        : versions.size !== 1 ? 'mixed installed versions'
-        : enabled == null ? 'unverified installed version' : 'installed ' + version;
+    if (rules[id][0] === conventions && tooling != null) {
+      // Reuse the convention transform's exact decision. A dormant install
+      // must neither override it nor close a missing active provider.
+      return tooling.find(rule => rule.id === id) ?? selectRule(id, profile, [], published, base);
     }
-    const state = enabled == null ? 'unknown' : enabled ? 'enabled' : 'disabled';
-    return Object.freeze({
-      id, state, basis: effective === 'installed' ? 'installed' : 'explicit',
-      explanation: description + ' ' + owners.join(' + ') + ': ' + basis + '.',
-    });
+    return selectRule(id, profile, packages, published, base);
+  });
+}
+
+function selectRule(
+  id: RuleId,
+  profile: SemanticFrameworkProfile,
+  packages: readonly SemanticFrameworkPackage[],
+  published: ReadonlyMap<string, Release>,
+  base: SemanticFrameworkProfile,
+): SemanticFrameworkRule {
+  const [owners, description] = rules[id];
+  const role = owners === router ? 'router' : owners === conventions ? 'tooling'
+    : owners === translation ? 'other' : 'compiler';
+  const effective = isRouterRedesignProfile(profile) && role !== 'router'
+    ? isRouterRedesignProfile(base) ? 'installed' : base : profile;
+  let enabled: boolean | undefined;
+  let basis: string;
+  if (effective !== 'installed') {
+    enabled = releases[effective][id];
+    basis = semanticFrameworkProfileLabel(effective) + ' (explicit)';
+  } else {
+    const rows = packages.filter(row => row.role === role && row.kind !== 'type');
+    const matched = owners.flatMap(name => rows.filter(row => row.name === name || row.specifier === name));
+    const versions = new Set(matched.map(row => row.version));
+    const version = matched[0]?.version;
+    const complete = owners.every(name => matched.some(row => row.name === name))
+      && (role !== 'tooling' || matched.every(row => row.runtimeFile != null))
+      && matched.every(row => row.status === 'resolved' || row.status === 'unsupported');
+    const routerSkew = owners === router && matched.some(row => row.name === html
+      && packages.some(app => app.role === 'compiler' && app.kind !== 'type' && app.name === html
+        && app.manifest !== row.manifest));
+    if (complete && !routerSkew && versions.size === 1 && version != null) {
+      enabled = published.get(version)?.[id];
+    }
+    basis = routerSkew ? 'router and app resolve different runtime-html instances; verify startup before reviewing links'
+      : !complete ? 'missing or unresolved package evidence'
+      : versions.size !== 1 ? 'mixed installed versions'
+      : enabled == null ? 'unverified installed version' : 'installed ' + version;
+  }
+  const state = enabled == null ? 'unknown' : enabled ? 'enabled' : 'disabled';
+  return Object.freeze({
+    id, state, basis: effective === 'installed' ? 'installed' : 'explicit',
+    explanation: description + ' ' + owners.join(' + ') + ': ' + basis + '.',
   });
 }
 
@@ -155,8 +183,9 @@ export function selectFramework(
   profile: SemanticFrameworkProfile,
   packages: readonly SemanticFrameworkPackage[],
   base?: SemanticFrameworkProfile,
+  tooling?: readonly SemanticFrameworkRule[],
 ): SemanticFrameworkSelection {
-  const rules = Object.freeze(frameworkRules(profile, packages, publishedRules, base));
+  const rules = Object.freeze(frameworkRules(profile, packages, publishedRules, base, tooling));
   const unknown = rules.filter(row => row.state === 'unknown').length;
   const label = semanticFrameworkProfileLabel(profile);
   const versions = new Set(packages.flatMap(row => row.version == null ? [] : [row.version]));

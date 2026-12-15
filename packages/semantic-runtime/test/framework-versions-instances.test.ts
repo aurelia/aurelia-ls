@@ -12,6 +12,8 @@ const html = '@aurelia/runtime-html';
 const compiler = '@aurelia/template-compiler';
 const rc1 = '2.0.0-rc.1';
 const rc2 = '2.0.0-rc.2';
+const vite = '@aurelia/vite-plugin';
+const conventions = '@aurelia/plugin-conventions';
 const runtimeTypes = [
   'export declare class Aurelia { register(...values: unknown[]): this; app(input: object): this; start(): void; }',
   'export declare const StandardConfiguration: unknown;',
@@ -108,5 +110,57 @@ test('the admitted import selects its own compiler even if the same file also re
     await check(rc1);
     source(secondary, primary);
     await check(rc1);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
+test('only the selected Vite factory and its own conventions dependency fund pairing', async () => {
+  const { root, put, install } = fixture();
+  const base = 'node_modules/' + vite;
+  const types = 'export default function make(options?: object): object[];';
+  put(base + '/package.json', { name: vite, version: rc1, exports: { '.': {
+    import: { types: './esm/index.d.mts', default: './esm/index.mjs' },
+    require: { types: './cjs/index.d.cts', default: './cjs/index.cjs' },
+  } } });
+  for (const [dir, mode] of [['esm', 'm'], ['cjs', 'c']]) {
+    put(base + '/' + dir + '/index.d.' + mode + 'ts', types);
+    put(base + '/' + dir + '/index.' + mode + 'js', 'throw Error("Never execute a tooling package");');
+  }
+  const esm = base + '/esm';
+  const cjs = base + '/cjs';
+  install(esm, conventions, rc1);
+  install(cjs, conventions, rc2);
+  install('src/other', vite, rc2, types);
+  install('src/other', conventions, rc2);
+  put('src/other/index.ts', 'import au from "@aurelia/vite-plugin"; export const unused = au;');
+  put('vite.config.ts', [
+    'import au from "@aurelia/vite-plugin";',
+    'const spare = require("@aurelia/vite-plugin");',
+    'export default () => ({ plugins: [au()] });',
+  ].join('\n'));
+  put('src/token.ts', 'export class Token { query() { return "$authId"; } }');
+  put('src/token.html', '<p>Token</p>');
+  const runtime = await createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root' });
+  async function check(expected: 'disabled' | 'unknown') {
+    const app = await runtime.openApp({ projectKey: runtime.workspace.projects[0]!.projectKey });
+    const selection = app.emission.framework;
+    expect(selection.packages.filter(row => row.name === vite && row.kind === 'value')).toHaveLength(3);
+    expect(selection.rules.find(row => row.id === 'conventions-static-au')?.state).toBe(expected);
+    expect(selection.observations.filter(row => row.rule === 'conventions-static-au').map(row => row.value))
+      .toEqual(expected === 'disabled' ? ['not-paired'] : []);
+    const paired = app.emission.resources.readDefinitions().some(definition =>
+      definition.type === 'custom-element' && definition.name === 'token' && definition.template != null);
+    if (expected === 'disabled') expect(paired).toBe(false);
+    return semanticRuntimeAnalysisReceiptFor(app.summary())!;
+  }
+  try {
+    const first = await check('disabled');
+    // The active ESM pair is now skewed. Neither other installation can lend its version.
+    install(esm, conventions, rc2);
+    expect(first.isCurrent()).toBe(false);
+    await check('unknown');
+    install(cjs, conventions, rc1);
+    await check('unknown');
+    install(esm, conventions, rc1);
+    await check('disabled');
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 60_000);
