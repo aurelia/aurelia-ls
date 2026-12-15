@@ -172,7 +172,49 @@ describe("Extension Host support runner", () => {
     }
   });
 
-  test("binds recovery presentations to their navigation fault controls", () => {
+  test.each([
+    ["resource-explorer-view", "AURELIA_RD_C2_NEWEST_NAV",
+      "The Aurelia resource could not be opened. Try again or open Aurelia Output for details."],
+    ["go-to-available-resource", "AURELIA_RD_C2_TOTAL_NAV", "Aurelia couldn't open the selected resource."],
+  ])("binds %s recovery to a real navigation fault and the same prompt", async (source, stableCode, message) => {
+    const runner = await import(pathToFileURL(runnerPath).href);
+    const workspaceRoot = join(contractTempRoot, "routed");
+    const verify = (change: { fault?: object; prompt?: object; choice?: object } = {}) => {
+      const request = { source, observationId: "prompt" };
+      const rows = [
+        {
+          source: "resource-discovery-host-control", phase: "fault-applied", observationId: "control",
+          effect: "project-error-once", projectKey: "host-alpha", requestOrdinal: 12, stableCode,
+          workspaceKey: pathToFileURL(workspaceRoot).href, ...change.fault,
+        },
+        {
+          ...request, phase: "recovery-presented", message, actionCount: 2,
+          retryActionLabel: "Retry", outputActionLabel: "Open Aurelia Output", ...change.prompt,
+        },
+        { ...request, phase: "recovery-choice", choice: "Retry", ...change.choice },
+      ];
+      const { bytes, ref } = observationFixture(rows);
+      const ledgerRecords = runner.validateObservationLedger(bytes);
+      return runner.resolveNavigationRecovery({
+        navigationFaultApplied: ref(1), recoveryPresented: ref(2), recoveryChoice: ref(3),
+      }, { ledgerRecords, workspaceRoot, referencedOrdinals: new Set() }, "proof", source, stableCode);
+    };
+    expect(verify()).toMatchObject({
+      navigationFault: { eventOrdinal: 1 }, presented: { eventOrdinal: 2 }, choice: { eventOrdinal: 3 },
+    });
+    for (const [field, value] of Object.entries({
+      source: "resource-explorer", phase: "cancelled", effect: "all-error-once", projectKey: "other",
+      requestOrdinal: 0, stableCode: "some-other-fault", workspaceKey: pathToFileURL(contractTempRoot).href,
+    })) {
+      expect(() => verify({ fault: { [field]: value } })).toThrow(/proof\.navigationFaultApplied/u);
+    }
+    expect(() => verify({ prompt: { source: "unknown" } })).toThrow(/recoveryPresented/u);
+    expect(() => verify({ prompt: { actionCount: 1 } })).toThrow(/actionCount/u);
+    expect(() => verify({ choice: { observationId: "other" } })).toThrow(/observationId/u);
+    expect(() => verify({ choice: { choice: "Cancel" } })).toThrow(/recoveryChoice/u);
+  });
+
+  test("keeps the distinct recovery journeys and their ordering constraints", () => {
     const source = readFileSync(runnerPath, "utf8");
     const newestStart = source.indexOf("function validateRecoveryFacts(");
     const totalStart = source.indexOf("function validateTotalFailureRecovery(", newestStart);
@@ -183,21 +225,8 @@ describe("Extension Host support runner", () => {
 
     const newest = source.slice(newestStart, totalStart);
     const total = source.slice(totalStart, totalEnd);
-    for (const [validator, stableCode] of [
-      [newest, "AURELIA_RD_C2_NEWEST_NAV"],
-      [total, "AURELIA_RD_C2_TOTAL_NAV"],
-    ] as const) {
-      expect(validator).toContain('"navigationFaultApplied"');
-      expect(validator).toContain('"resource-discovery-host-control"');
-      expect(validator).toContain('"fault-applied"');
-      expect(validator).toContain('"project-error-once"');
-      expect(validator).toContain('"host-alpha"');
-      expect(validator).toContain(`"${stableCode}"`);
-      expect(validator).toContain("navigationFaultApplied.requestOrdinal");
-      expect(validator).toContain("fileWorkspaceKeyMatches(");
-    }
-    expect(newest).toContain('"resource-explorer-view",\n    "recovery-presented"');
-    expect(total).toContain('"go-to-available-resource",\n    "recovery-presented"');
+    expect(newest).toContain('"resource-explorer-view", "AURELIA_RD_C2_NEWEST_NAV"');
+    expect(total).toContain('"go-to-available-resource", "AURELIA_RD_C2_TOTAL_NAV"');
     expect(newest).toContain(
       "[newestFault, outOfDate, newestNavigationFault, presented, choice, newestRetryInvalidated, newestRecovered]",
     );
@@ -2845,11 +2874,8 @@ describe("Extension Host support runner", () => {
         { ...picker, phase: "disposed", modelOrdinal: disposed },
         { observationId: "pick:1", source: "go-to-available-resource", phase: "cancelled", stage: "selection" },
       ];
-      const ledgerRecords = runner.validateObservationLedger(Buffer.from(rows.map(row => JSON.stringify(row)).join("\n")));
-      const ref = (eventOrdinal: number) => {
-        const { observationId, phase } = rows[eventOrdinal - 1]!;
-        return { eventOrdinal, observationId, phase };
-      };
+      const { bytes, ref } = observationFixture(rows);
+      const ledgerRecords = runner.validateObservationLedger(bytes);
       runner.validateCancellationFacts({
         blocked: ref(2), controlCancelled: ref(3), pickerCancelled: ref(4),
         pickerDisposed: ref(5), commandCancelled: ref(6), recoveryPresentedCount: 0, outputRequestedCount: 0,
@@ -3477,6 +3503,17 @@ function mockProductSupportWorkspace(root: string) {
     testWorkspace: join(root, "workspace.code-workspace"),
     userDataDirectory: join(root, "profile", "user-data"),
     extensionsDirectory: join(root, "profile", "extensions"),
+  };
+}
+
+// Build the receipt directly from the input, not from the verifier's parsed ledger.
+function observationFixture(rows: readonly { observationId: string; phase: string }[]) {
+  return {
+    bytes: Buffer.from(rows.map(row => JSON.stringify(row)).join("\n")),
+    ref(eventOrdinal: number) {
+      const { observationId, phase } = rows[eventOrdinal - 1]!;
+      return { eventOrdinal, observationId, phase };
+    },
   };
 }
 

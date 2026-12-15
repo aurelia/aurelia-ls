@@ -2165,6 +2165,21 @@ export function resolveLedgerReference(value, label, context, expectedSource, ex
   return record;
 }
 
+// Bind field lookup and its diagnostic path together. Source and phase
+// remain explicit at the claim; all readers share the one-use ordinal set.
+function ledgerReader(context, fact, label) {
+  return (field, source, phase) =>
+    resolveLedgerReference(fact[field], `${label}.${field}`, context, source, phase);
+}
+
+// Ledger events can have additional fields. The receipt's own schema stays
+// exact; these are scalar checks against separately supplied expectations.
+function requireEventFields(record, label, expected) {
+  for (const [field, value] of Object.entries(expected)) {
+    requireEqual(record.event[field], value, `${label}.${field}`);
+  }
+}
+
 function requirePositiveInteger(value, label) {
   return requireNonNegativeInteger(value, label, true);
 }
@@ -2213,27 +2228,10 @@ export function predecessorRaceFact(value, label = "predecessor race") {
 }
 
 export function resolvePredecessorPendingEvidence(race, context, label = "predecessor race") {
-  const pendingInvalidated = resolveLedgerReference(
-    race.pendingInvalidated,
-    `${label}.pendingInvalidated`,
-    context,
-    "resource-explorer-view",
-    "invalidation",
-  );
-  const blocked = resolveLedgerReference(
-    race.blocked,
-    `${label}.blocked`,
-    context,
-    "resource-discovery-host-control",
-    "blocked",
-  );
-  const invalidated = resolveLedgerReference(
-    race.invalidated,
-    `${label}.invalidated`,
-    context,
-    "resource-explorer-view",
-    "invalidation",
-  );
+  const readRaceEvent = ledgerReader(context, race, label);
+  const pendingInvalidated = readRaceEvent("pendingInvalidated", "resource-explorer-view", "invalidation");
+  const blocked = readRaceEvent("blocked", "resource-discovery-host-control", "blocked");
+  const invalidated = readRaceEvent("invalidated", "resource-explorer-view", "invalidation");
   requireEqual(pendingInvalidated.event.scope, "workspace", `${label}.pendingInvalidated.scope`);
   requireEqual(
     pendingInvalidated.event.workspaceKey,
@@ -2296,20 +2294,9 @@ function validateTreeFacts(value, context) {
   const cancelled = resolveControlOutcome(
     blocked, race.cancelled, "cancelled", context, `${label}.predecessorRace.cancelled`,
   );
-  const discarded = resolveLedgerReference(
-    race.discarded,
-    `${label}.predecessorRace.discarded`,
-    context,
-    "resource-explorer",
-    "discarded",
-  );
-  const successor = resolveLedgerReference(
-    race.successorPublished,
-    `${label}.predecessorRace.successorPublished`,
-    context,
-    "resource-explorer",
-    "publish-complete",
-  );
+  const readRaceEvent = ledgerReader(context, race, `${label}.predecessorRace`);
+  const discarded = readRaceEvent("discarded", "resource-explorer", "discarded");
+  const successor = readRaceEvent("successorPublished", "resource-explorer", "publish-complete");
   requirePositiveInteger(race.predecessorGeneration, `${label}.predecessorRace.predecessorGeneration`);
   requirePositiveInteger(race.successorGeneration, `${label}.predecessorRace.successorGeneration`);
   if (race.successorGeneration <= race.predecessorGeneration) {
@@ -2357,20 +2344,9 @@ function validateTreeFacts(value, context) {
     "navigationFingerprint",
     "changedFieldCount",
   ], `${label}.unrelatedStability`);
-  const before = resolveLedgerReference(
-    unrelated.before,
-    `${label}.unrelatedStability.before`,
-    context,
-    "resource-explorer",
-    "publish-node",
-  );
-  const after = resolveLedgerReference(
-    unrelated.after,
-    `${label}.unrelatedStability.after`,
-    context,
-    "resource-explorer",
-    "publish-node",
-  );
+  const readUnrelatedEvent = ledgerReader(context, unrelated, `${label}.unrelatedStability`);
+  const before = readUnrelatedEvent("before", "resource-explorer", "publish-node");
+  const after = readUnrelatedEvent("after", "resource-explorer", "publish-node");
   requireNonemptyString(unrelated.nodeId, `${label}.unrelatedStability.nodeId`);
   requireNonemptyString(
     unrelated.navigationFingerprint,
@@ -2459,10 +2435,12 @@ function validateBaselineTreeFacts(value, context, label) {
   );
   requirePositiveInteger(fact.nodeCount, `${label}.nodeCount`);
   requirePositiveInteger(fact.rootCount, `${label}.rootCount`);
-  requireEqual(published.event.generation, fact.generation, `${label}.published.generation`);
-  requireEqual(published.event.publicationKind, "current", `${label}.published.publicationKind`);
-  requireEqual(published.event.nodeCount, fact.nodeCount, `${label}.published.nodeCount`);
-  requireEqual(published.event.rootCount, fact.rootCount, `${label}.published.rootCount`);
+  requireEventFields(published, `${label}.published`, {
+    generation: fact.generation,
+    publicationKind: "current",
+    nodeCount: fact.nodeCount,
+    rootCount: fact.rootCount,
+  });
   const nodes = publicationNodes(context, published, label);
   requireEqual(nodes.length, fact.nodeCount, `${label}.computed nodeCount`);
   const nodeIds = new Set();
@@ -2726,20 +2704,9 @@ function validateLifecycleTreeFacts(value, context, label) {
     "outputRequestCount",
     "navigationOpenCount",
   ], `${label}.quietWindow`);
-  const start = resolveLedgerReference(
-    quiet.start,
-    `${label}.quietWindow.start`,
-    context,
-    "resource-discovery-host-control",
-    "reset",
-  );
-  const end = resolveLedgerReference(
-    quiet.end,
-    `${label}.quietWindow.end`,
-    context,
-    "resource-discovery-host-control",
-    "reset",
-  );
+  const readQuietEvent = ledgerReader(context, quiet, `${label}.quietWindow`);
+  const start = readQuietEvent("start", "resource-discovery-host-control", "reset");
+  const end = readQuietEvent("end", "resource-discovery-host-control", "reset");
   requireStrictOrdinalOrder([start, end], `${label}.quietWindow`);
   requireEqual(start.event.pending, false, `${label}.quietWindow.start.pending`);
   requireEqual(end.event.pending, false, `${label}.quietWindow.end.pending`);
@@ -2772,20 +2739,9 @@ function validateLifecycleTreeFacts(value, context, label) {
     "retiredResourcePublishCount",
     "retainedResourceCount",
   ], `${label}.retirement`);
-  const before = resolveLedgerReference(
-    retirement.before,
-    `${label}.retirement.before`,
-    context,
-    "resource-explorer",
-    "publish-complete",
-  );
-  const after = resolveLedgerReference(
-    retirement.after,
-    `${label}.retirement.after`,
-    context,
-    "resource-explorer",
-    "publish-complete",
-  );
+  const readRetirementEvent = ledgerReader(context, retirement, `${label}.retirement`);
+  const before = readRetirementEvent("before", "resource-explorer", "publish-complete");
+  const after = readRetirementEvent("after", "resource-explorer", "publish-complete");
   requireStrictOrdinalOrder([before, after], `${label}.retirement`);
   const afterNodes = publicationNodes(context, after, `${label}.retirement.after`);
   const fixtureIdentities = executableFixtureResourceIdentities(context.fixture);
@@ -2864,13 +2820,8 @@ function validateOpenCoverageTreeFacts(value, context, label) {
     witness.availability.rowCount,
     `${label}.availabilityRowCount`,
   );
-  const published = resolveLedgerReference(
-    fact.appPublished,
-    `${label}.appPublished`,
-    context,
-    "resource-explorer",
-    "publish-node",
-  );
+  const readEvent = ledgerReader(context, fact, label);
+  const published = readEvent("appPublished", "resource-explorer", "publish-node");
   requireEqual(
     published.event.navigationResourceIdentity,
     witness.appRow.identityKey,
@@ -2889,27 +2840,15 @@ function validateOpenCoverageTreeFacts(value, context, label) {
     `${label} computed inventory rowCount`,
   );
   requireRowState(published.event, "discovery-incomplete", `${label}.appPublished`);
-  const availability = resolveLedgerReference(
-    fact.availabilityObserved,
-    `${label}.availabilityObserved`,
-    context,
-    "go-to-available-resource",
-    "initial-request-response",
-  );
-  requireEqual(availability.event.projectSelection, "exact", `${label}.availabilityObserved.projectSelection`);
-  requireEqual(availability.event.templateSelection, "exact", `${label}.availabilityObserved.templateSelection`);
-  requireEqual(availability.event.answerResult, witness.result, `${label}.availabilityObserved.answerResult`);
-  requireEqual(availability.event.answerCoverage, witness.availability.coverage, `${label}.availabilityObserved.answerCoverage`);
-  requireEqual(
-    availability.event.resourceCount,
-    witness.availability.rowCount,
-    `${label}.availabilityObserved.resourceCount`,
-  );
-  requireEqual(
-    availability.event.count,
-    openCoverageSelectableResourceCount,
-    `${label}.availabilityObserved.count`,
-  );
+  const availability = readEvent("availabilityObserved", "go-to-available-resource", "initial-request-response");
+  requireEventFields(availability, `${label}.availabilityObserved`, {
+    projectSelection: "exact",
+    templateSelection: "exact",
+    answerResult: witness.result,
+    answerCoverage: witness.availability.coverage,
+    resourceCount: witness.availability.rowCount,
+    count: openCoverageSelectableResourceCount,
+  });
   context.openCoverageAvailability = availability;
   context.claims.add("open");
 }
@@ -3002,10 +2941,12 @@ export function validateScopedDefaultAppPublication(reference, context, witness,
   requireEqual(nodes.length, published.event.nodeCount, `${label}.published.nodeCount`);
   validateDefaultAppPublicationProjects(nodes, context.fixture, witness.projectKey, label);
   const project = projectNodeForKey(nodes, witness.projectKey);
-  requireEqual(project.event.answerResult, witness.result, `${label}.project.answerResult`);
-  requireEqual(project.event.answerCoverage, witness.coverage, `${label}.project.answerCoverage`);
-  requireEqual(project.event.answerRowCount, witness.rowCount, `${label}.project.answerRowCount`);
-  requireEqual(project.event.contextValue, "resourceProjectIssue", `${label}.project.contextValue`);
+  requireEventFields(project, `${label}.project`, {
+    answerResult: witness.result,
+    answerCoverage: witness.coverage,
+    answerRowCount: witness.rowCount,
+    contextValue: "resourceProjectIssue",
+  });
   const resources = descendantRecords(nodes, project.event.nodeId)
     .filter((record) => record.event.nodeKind === "resource");
   requireEqual(
@@ -3318,41 +3259,12 @@ function validateAmbiguityEmptyResourceModel(value, label, context, selectedProj
     context.fixture.witnesses.projectTemplateAmbiguity.excludedAppRootIdentityKey,
     `${label}.fixture excludedAppRootIdentityKey`,
   );
-  const response = resolveLedgerReference(
-    fact.response,
-    `${label}.response`,
-    context,
-    "go-to-available-resource",
-    "initial-request-response",
-  );
-  const ready = resolveLedgerReference(
-    fact.ready,
-    `${label}.ready`,
-    context,
-    "resource-quick-pick",
-    "model-ready",
-  );
-  const cancelled = resolveLedgerReference(
-    fact.cancelled,
-    `${label}.cancelled`,
-    context,
-    "resource-quick-pick",
-    "cancelled",
-  );
-  const disposed = resolveLedgerReference(
-    fact.disposed,
-    `${label}.disposed`,
-    context,
-    "resource-quick-pick",
-    "disposed",
-  );
-  const commandCancelled = resolveLedgerReference(
-    fact.commandCancelled,
-    `${label}.commandCancelled`,
-    context,
-    "go-to-available-resource",
-    "cancelled",
-  );
+  const readEvent = ledgerReader(context, fact, label);
+  const response = readEvent("response", "go-to-available-resource", "initial-request-response");
+  const ready = readEvent("ready", "resource-quick-pick", "model-ready");
+  const cancelled = readEvent("cancelled", "resource-quick-pick", "cancelled");
+  const disposed = readEvent("disposed", "resource-quick-pick", "disposed");
+  const commandCancelled = readEvent("commandCancelled", "go-to-available-resource", "cancelled");
   const flowObservationId = ready.event.observationId;
   for (const [field, record] of Object.entries({ response, cancelled, disposed, commandCancelled })) {
     requireEqual(record.event.observationId, flowObservationId, `${label}.${field} observationId`);
@@ -3361,49 +3273,33 @@ function validateAmbiguityEmptyResourceModel(value, label, context, selectedProj
     requireEqual(record.event.modelOrdinal, 5, `${label}.${field}.modelOrdinal`);
   }
   requireEqual(commandCancelled.event.stage, "selection", `${label}.commandCancelled.stage`);
-  requireEqual(ready.event.itemCount, 0, `${label}.ready.itemCount`);
-  requireEqual(ready.event.step, 3, `${label}.ready.step`);
-  requireEqual(ready.event.totalSteps, 3, `${label}.ready.totalSteps`);
-  requireEqual(ready.event.buttonCount, 1, `${label}.ready.buttonCount`);
-  requireEqual(
-    ready.event.placeholder,
-    `No navigable supported resources are available to ${selectedScope.definitionName}`,
-    `${label}.ready.placeholder`,
-  );
+  requireEventFields(ready, `${label}.ready`, {
+    itemCount: 0,
+    step: 3,
+    totalSteps: 3,
+    buttonCount: 1,
+    placeholder: `No navigable supported resources are available to ${selectedScope.definitionName}`,
+  });
   requireNonemptyString(ready.event.title, `${label}.ready.title`);
   if (!ready.event.title.startsWith(`Resources available to ${selectedScope.definitionName} — `)) {
     throw new Error(`${label}.ready.title does not name the selected manifest scope.`);
   }
 
-  requireEqual(response.event.answerResult, "answered", `${label}.response.answerResult`);
-  requireEqual(response.event.answerCoverage, "complete", `${label}.response.answerCoverage`);
-  requireEqual(response.event.answerSelection, "exact", `${label}.response.answerSelection`);
-  requireEqual(response.event.projectSelection, "exact", `${label}.response.projectSelection`);
-  requireEqual(response.event.templateSelection, "exact", `${label}.response.templateSelection`);
-  requireEqual(response.event.status, "empty", `${label}.response.status`);
-  requireEqual(response.event.selectedProjectKey, selectedProject.projectKey, `${label}.response.selectedProjectKey`);
-  requireEqual(
-    response.event.selectedTemplateScopeIdentity,
-    selectedScope.scopeIdentityKey,
-    `${label}.response.selectedTemplateScopeIdentity`,
-  );
-  requireEqual(
-    response.event.templateCandidateCount,
-    1,
-    `${label}.response.templateCandidateCount`,
-  );
-  requireEqual(
-    response.event.soleTemplateCandidateScopeIdentity,
-    selectedScope.scopeIdentityKey,
-    `${label}.response.soleTemplateCandidateScopeIdentity`,
-  );
-  requireEqual(response.event.resourceCount, selectedScope.rowCount, `${label}.response.resourceCount`);
-  requireEqual(response.event.count, selectedScope.selectableRowCount, `${label}.response.count`);
-  requireEqual(
-    response.event.resourceIdentitySetSha256,
-    resourceIdentitySetSha256(selectedScope.resourceIdentityKeys),
-    `${label}.response.resourceIdentitySetSha256`,
-  );
+  requireEventFields(response, `${label}.response`, {
+    answerResult: "answered",
+    answerCoverage: "complete",
+    answerSelection: "exact",
+    projectSelection: "exact",
+    templateSelection: "exact",
+    status: "empty",
+    selectedProjectKey: selectedProject.projectKey,
+    selectedTemplateScopeIdentity: selectedScope.scopeIdentityKey,
+    templateCandidateCount: 1,
+    soleTemplateCandidateScopeIdentity: selectedScope.scopeIdentityKey,
+    resourceCount: selectedScope.rowCount,
+    count: selectedScope.selectableRowCount,
+    resourceIdentitySetSha256: resourceIdentitySetSha256(selectedScope.resourceIdentityKeys),
+  });
   requireNonemptyString(response.event.fingerprint, `${label}.response.fingerprint`);
   requireArrayEqual(selectedScope.resourceIdentityKeys, selectedScope.navigationUnavailableIdentityKeys, `${label} exact unavailable scope`);
   if (selectedScope.resourceIdentityKeys.includes(fact.excludedAppRootIdentityKey)) {
@@ -3594,10 +3490,12 @@ export function validateQuickPickCurrentEvidence(
   })) {
     requireEqual(freshResponse.event[field], expected, `${label}.freshResponse.${field}`);
   }
-  requireEqual(revalidation.event.fingerprint, response.event.fingerprint, `${label}.revalidation.fingerprint`);
-  requireEqual(revalidation.event.editorUnchanged, true, `${label}.revalidation.editorUnchanged`);
-  requireEqual(revalidation.event.outcome, "available", `${label}.revalidation.outcome`);
-  requireEqual(revalidation.event.rowCount, selectedScope.rowCount, `${label}.revalidation.rowCount`);
+  requireEventFields(revalidation, `${label}.revalidation`, {
+    fingerprint: response.event.fingerprint,
+    editorUnchanged: true,
+    outcome: "available",
+    rowCount: selectedScope.rowCount,
+  });
   requireStrictOrdinalOrder(
     [
       currentPublication,
@@ -3713,20 +3611,9 @@ function validateQuickPickModelFact(value, label, context, kind) {
   requirePositiveInteger(fact.modelOrdinal, `${label}.modelOrdinal`);
   requirePositiveInteger(fact.itemCount, `${label}.itemCount`);
   requireIdentity(fact[selectedField], `${label}.${selectedField}`);
-  const ready = resolveLedgerReference(
-    fact.ready,
-    `${label}.ready`,
-    context,
-    "resource-quick-pick",
-    "model-ready",
-  );
-  const selection = resolveLedgerReference(
-    fact.selection,
-    `${label}.selection`,
-    context,
-    "go-to-available-resource",
-    "availability-selection",
-  );
+  const readEvent = ledgerReader(context, fact, label);
+  const ready = readEvent("ready", "resource-quick-pick", "model-ready");
+  const selection = readEvent("selection", "go-to-available-resource", "availability-selection");
   const response = kind === "resource"
     ? resolveLedgerReference(
         fact.response,
@@ -3794,27 +3681,18 @@ export function validateEmptyQuickPickState(value, context, label, stateKind) {
       : null;
   if (expected == null) throw new Error(`${label} has an unknown empty-state kind.`);
   const fact = exactObject(value, ["ready", "response"], label);
-  const response = resolveLedgerReference(
-    fact.response,
-    `${label}.response`,
-    context,
-    "go-to-available-resource",
-    "initial-request-response",
-  );
-  const ready = resolveLedgerReference(
-    fact.ready,
-    `${label}.ready`,
-    context,
-    "resource-quick-pick",
-    "model-ready",
-  );
+  const readEvent = ledgerReader(context, fact, label);
+  const response = readEvent("response", "go-to-available-resource", "initial-request-response");
+  const ready = readEvent("ready", "resource-quick-pick", "model-ready");
   requireStrictOrdinalOrder([response, ready], label);
   requireEqual(response.event.observationId, ready.event.observationId, `${label} observationId`);
-  requireEqual(response.event.projectSelection, expected.projectSelection, `${label}.response.projectSelection`);
-  requireEqual(response.event.templateSelection, expected.templateSelection, `${label}.response.templateSelection`);
-  requireEqual(response.event.status, "empty", `${label}.response.status`);
-  requireEqual(response.event.count, 0, `${label}.response.count`);
-  requireEqual(response.event.resourceCount, 0, `${label}.response.resourceCount`);
+  requireEventFields(response, `${label}.response`, {
+    projectSelection: expected.projectSelection,
+    templateSelection: expected.templateSelection,
+    status: "empty",
+    count: 0,
+    resourceCount: 0,
+  });
   requireEqual(ready.event.itemCount, 0, `${label}.ready.itemCount`);
   requireEqual(ready.event.title, expected.title, `${label}.ready.title`);
   requireEqual(ready.event.placeholder, expected.placeholder, `${label}.ready.placeholder`);
@@ -3833,24 +3711,39 @@ export function validateEmptyQuickPickState(value, context, label, stateKind) {
       requireEqual(response.event[field], null, `${label}.response.${field}`);
     }
   } else {
-    requireEqual(response.event.answerResult, "answered", `${label}.response.answerResult`);
-    requireEqual(response.event.answerCoverage, "complete", `${label}.response.answerCoverage`);
-    requireEqual(response.event.answerSelection, "absent", `${label}.response.answerSelection`);
-    requireEqual(response.event.selectedProjectKey, "host-alpha", `${label}.response.selectedProjectKey`);
-    requireEqual(response.event.selectedTemplateScopeIdentity, null, `${label}.response.selectedTemplateScopeIdentity`);
-    requireEqual(response.event.templateCandidateCount, 0, `${label}.response.templateCandidateCount`);
-    requireEqual(
-      response.event.soleTemplateCandidateScopeIdentity,
-      null,
-      `${label}.response.soleTemplateCandidateScopeIdentity`,
-    );
-    requireEqual(
-      response.event.resourceIdentitySetSha256,
-      resourceIdentitySetSha256([]),
-      `${label}.response.resourceIdentitySetSha256`,
-    );
+    requireEventFields(response, `${label}.response`, {
+      answerResult: "answered",
+      answerCoverage: "complete",
+      answerSelection: "absent",
+      selectedProjectKey: "host-alpha",
+      selectedTemplateScopeIdentity: null,
+      templateCandidateCount: 0,
+      soleTemplateCandidateScopeIdentity: null,
+      resourceIdentitySetSha256: resourceIdentitySetSha256([]),
+    });
     requireNonemptyString(response.event.fingerprint, `${label}.response.fingerprint`);
   }
+}
+
+export function resolveNavigationRecovery(fact, context, label, source, stableCode) {
+  const readEvent = ledgerReader(context, fact, label);
+  const navigationFault = readEvent("navigationFaultApplied", "resource-discovery-host-control", "fault-applied");
+  const faultLabel = `${label}.navigationFaultApplied`;
+  requireEventFields(navigationFault, faultLabel, {
+    effect: "project-error-once",
+    projectKey: "host-alpha",
+    stableCode,
+  });
+  requirePositiveInteger(navigationFault.event.requestOrdinal, `${faultLabel}.requestOrdinal`);
+  if (!fileWorkspaceKeyMatches(navigationFault.event.workspaceKey, context.workspaceRoot)) {
+    throw new Error(`${faultLabel}.workspaceKey does not authenticate the routed workspace.`);
+  }
+  const presented = readEvent("recoveryPresented", source, "recovery-presented");
+  validateRecoveryPresentation(presented, `${label}.recoveryPresented`);
+  const choice = readEvent("recoveryChoice", presented.event.source, "recovery-choice");
+  requireEqual(choice.event.observationId, presented.event.observationId, `${label} recovery observationId`);
+  requireEqual(choice.event.choice, "Retry", `${label}.recoveryChoice.choice`);
+  return { navigationFault, presented, choice };
 }
 
 function validateRecoveryFacts(value, context) {
@@ -3882,25 +3775,14 @@ function validateRecoveryFacts(value, context) {
   )).filter((project) => project.workspaceIdentity === primaryWorkspaceIdentity);
   requireEqual(primaryProjects.length, 1, `${label}.partial primary default app count`);
   const retainedProject = primaryProjects[0];
-  const partialFault = resolveLedgerReference(
-    partial.faultApplied,
-    `${label}.partial.faultApplied`,
-    context,
-    "resource-discovery-host-control",
-    "fault-applied",
-  );
+  const readPartialEvent = ledgerReader(context, partial, `${label}.partial`);
+  const partialFault = readPartialEvent("faultApplied", "resource-discovery-host-control", "fault-applied");
   requireEqual(partialFault.event.effect, "project-error-once", `${label}.partial.faultApplied.effect`);
   requireEqual(partialFault.event.projectKey, partial.projectKey, `${label}.partial.faultApplied.projectKey`);
   if (!fileWorkspaceKeyMatches(partialFault.event.workspaceKey, context.workspaceRoot)) {
     throw new Error(`${label}.partial.faultApplied.workspaceKey does not authenticate the routed workspace.`);
   }
-  const partialFailed = resolveLedgerReference(
-    partial.failedPublication,
-    `${label}.partial.failedPublication`,
-    context,
-    "resource-explorer",
-    "publish-complete",
-  );
+  const partialFailed = readPartialEvent("failedPublication", "resource-explorer", "publish-complete");
   requireEqual(partialFailed.event.publicationKind, "current", `${label}.partial.failedPublication.kind`);
   requireEqual(partialFailed.event.workspaceIdentity, null, `${label}.partial.failedPublication.workspaceIdentity`);
   requireEqual(partialFailed.event.fingerprint, null, `${label}.partial.failedPublication.fingerprint`);
@@ -3926,25 +3808,13 @@ function validateRecoveryFacts(value, context) {
     JSON.stringify(retainedContent(context.baseline.nodes)),
     `${label}.partial retained primary subtree`,
   );
-  const partialRetry = resolveLedgerReference(
-    partial.retry,
-    `${label}.partial.retry`,
-    context,
-    "resource-explorer-view",
-    "retry",
-  );
+  const partialRetry = readPartialEvent("retry", "resource-explorer-view", "retry");
   requireEqual(partialRetry.event.admitted, true, `${label}.partial.retry.admitted`);
   requireNonemptyString(partialRetry.event.workspaceKey, `${label}.partial.retry.workspaceKey`);
   if (!fileWorkspaceKeyMatches(partialRetry.event.workspaceKey, context.workspaceRoot)) {
     throw new Error(`${label}.partial.retry.workspaceKey does not authenticate the routed workspace.`);
   }
-  const partialRecovered = resolveLedgerReference(
-    partial.recoveredPublication,
-    `${label}.partial.recoveredPublication`,
-    context,
-    "resource-explorer",
-    "publish-complete",
-  );
+  const partialRecovered = readPartialEvent("recoveredPublication", "resource-explorer", "publish-complete");
   requireEqual(partialRecovered.event.publicationKind, "current", `${label}.partial.recoveredPublication.kind`);
   requireEqual(
     partialRecovered.event.workspaceIdentity,
@@ -4012,21 +3882,10 @@ function validateRecoveryFacts(value, context) {
     "retainedRowCount",
     "stableCodeVisibleCount",
   ], `${label}.newest`);
-  const newestFault = resolveLedgerReference(
-    newest.faultApplied,
-    `${label}.newest.faultApplied`,
-    context,
-    "resource-discovery-host-control",
-    "fault-applied",
-  );
+  const readNewestEvent = ledgerReader(context, newest, `${label}.newest`);
+  const newestFault = readNewestEvent("faultApplied", "resource-discovery-host-control", "fault-applied");
   requireEqual(newestFault.event.effect, "newest-error-once", `${label}.newest.faultApplied.effect`);
-  const outOfDate = resolveLedgerReference(
-    newest.outOfDatePublication,
-    `${label}.newest.outOfDatePublication`,
-    context,
-    "resource-explorer",
-    "publish-complete",
-  );
+  const outOfDate = readNewestEvent("outOfDatePublication", "resource-explorer", "publish-complete");
   requireEqual(outOfDate.event.publicationKind, "current", `${label}.newest.outOfDatePublication.kind`);
   requireEqual(outOfDate.event.workspaceIdentity, null, `${label}.newest.outOfDatePublication.workspaceIdentity`);
   requireEqual(outOfDate.event.fingerprint, null, `${label}.newest.outOfDatePublication.fingerprint`);
@@ -4034,60 +3893,10 @@ function validateRecoveryFacts(value, context) {
   if (!outOfDateNodes.some((record) => record.event.rowStates.split("|").includes("out-of-date"))) {
     throw new Error(`${label}.newest publication does not expose an out-of-date row state.`);
   }
-  const newestNavigationFault = resolveLedgerReference(
-    newest.navigationFaultApplied,
-    `${label}.newest.navigationFaultApplied`,
-    context,
-    "resource-discovery-host-control",
-    "fault-applied",
+  const { navigationFault: newestNavigationFault, presented, choice } = resolveNavigationRecovery(
+    newest, context, `${label}.newest`, "resource-explorer-view", "AURELIA_RD_C2_NEWEST_NAV",
   );
-  requireEqual(
-    newestNavigationFault.event.effect,
-    "project-error-once",
-    `${label}.newest.navigationFaultApplied.effect`,
-  );
-  requireEqual(
-    newestNavigationFault.event.projectKey,
-    "host-alpha",
-    `${label}.newest.navigationFaultApplied.projectKey`,
-  );
-  requireEqual(
-    newestNavigationFault.event.stableCode,
-    "AURELIA_RD_C2_NEWEST_NAV",
-    `${label}.newest.navigationFaultApplied.stableCode`,
-  );
-  requirePositiveInteger(
-    newestNavigationFault.event.requestOrdinal,
-    `${label}.newest.navigationFaultApplied.requestOrdinal`,
-  );
-  if (!fileWorkspaceKeyMatches(newestNavigationFault.event.workspaceKey, context.workspaceRoot)) {
-    throw new Error(`${label}.newest.navigationFaultApplied.workspaceKey does not authenticate the routed workspace.`);
-  }
-  const presented = resolveLedgerReference(
-    newest.recoveryPresented,
-    `${label}.newest.recoveryPresented`,
-    context,
-    "resource-explorer-view",
-    "recovery-presented",
-  );
-  requirePositiveInteger(presented.event.actionCount, `${label}.newest.recoveryPresented.actionCount`);
-  validateRecoveryPresentation(presented, `${label}.newest.recoveryPresented`);
-  const choice = resolveLedgerReference(
-    newest.recoveryChoice,
-    `${label}.newest.recoveryChoice`,
-    context,
-    presented.event.source,
-    "recovery-choice",
-  );
-  requireEqual(choice.event.observationId, presented.event.observationId, `${label}.newest recovery observationId`);
-  requireEqual(choice.event.choice, "Retry", `${label}.newest.recoveryChoice.choice`);
-  const newestRetryInvalidated = resolveLedgerReference(
-    newest.retryInvalidated,
-    `${label}.newest.retryInvalidated`,
-    context,
-    "resource-explorer-view",
-    "invalidation",
-  );
+  const newestRetryInvalidated = readNewestEvent("retryInvalidated", "resource-explorer-view", "invalidation");
   requireEqual(
     newestRetryInvalidated.event.scope,
     "workspace",
@@ -4105,13 +3914,7 @@ function validateRecoveryFacts(value, context) {
   if (!fileWorkspaceKeyMatches(newestRetryInvalidated.event.workspaceKey, context.workspaceRoot)) {
     throw new Error(`${label}.newest.retryInvalidated.workspaceKey does not authenticate the routed workspace.`);
   }
-  const newestRecovered = resolveLedgerReference(
-    newest.recoveredPublication,
-    `${label}.newest.recoveredPublication`,
-    context,
-    "resource-explorer",
-    "publish-complete",
-  );
+  const newestRecovered = readNewestEvent("recoveredPublication", "resource-explorer", "publish-complete");
   requireEqual(newestRecovered.event.publicationKind, "current", `${label}.newest.recoveredPublication.kind`);
   requireEqual(
     newestRecovered.event.workspaceIdentity,
@@ -4199,21 +4002,10 @@ function validateTotalFailureRecovery(value, context, label) {
     "finalState",
     "stableCodeVisibleCount",
   ], label);
-  const fault = resolveLedgerReference(
-    fact.faultApplied,
-    `${label}.faultApplied`,
-    context,
-    "resource-discovery-host-control",
-    "fault-applied",
-  );
+  const readEvent = ledgerReader(context, fact, label);
+  const fault = readEvent("faultApplied", "resource-discovery-host-control", "fault-applied");
   requireEqual(fault.event.effect, "all-error-once", `${label}.faultApplied.effect`);
-  const failed = resolveLedgerReference(
-    fact.failedPublication,
-    `${label}.failedPublication`,
-    context,
-    "resource-explorer",
-    "publish-complete",
-  );
+  const failed = readEvent("failedPublication", "resource-explorer", "publish-complete");
   requireEqual(failed.event.publicationKind, "current", `${label}.failedPublication.kind`);
   requireEqual(failed.event.workspaceIdentity, null, `${label}.failedPublication.workspaceIdentity`);
   requireEqual(failed.event.fingerprint, null, `${label}.failedPublication.fingerprint`);
@@ -4233,11 +4025,13 @@ function validateTotalFailureRecovery(value, context, label) {
     `${label} failed project node IDs`,
   );
   for (const [index, issue] of issueNodes.entries()) {
-    requireEqual(issue.event.nodeKind, "project", `${label}.failedProjectNodes[${index}].nodeKind`);
-    requireEqual(issue.event.answerResult, null, `${label}.failedProjectNodes[${index}].answerResult`);
-    requireEqual(issue.event.answerCoverage, null, `${label}.failedProjectNodes[${index}].answerCoverage`);
-    requireEqual(issue.event.answerRowCount, null, `${label}.failedProjectNodes[${index}].answerRowCount`);
-    requireEqual(issue.event.rowStates, "", `${label}.failedProjectNodes[${index}].rowStates`);
+    requireEventFields(issue, `${label}.failedProjectNodes[${index}]`, {
+      nodeKind: "project",
+      answerResult: null,
+      answerCoverage: null,
+      answerRowCount: null,
+      rowStates: "",
+    });
     if (
       typeof issue.event.description !== "string"
       || !issue.event.description.includes("resources could not be loaded")
@@ -4299,44 +4093,9 @@ function validateTotalFailureRecovery(value, context, label) {
     requireEqual(affected.nodeId, group.representative.event.nodeId, `${affectedLabel}.nodeId`);
     return Object.freeze({ ...affected, published, group });
   });
-  const navigationFault = resolveLedgerReference(
-    fact.navigationFaultApplied,
-    `${label}.navigationFaultApplied`,
-    context,
-    "resource-discovery-host-control",
-    "fault-applied",
+  const { navigationFault, presented, choice } = resolveNavigationRecovery(
+    fact, context, label, "go-to-available-resource", "AURELIA_RD_C2_TOTAL_NAV",
   );
-  requireEqual(navigationFault.event.effect, "project-error-once", `${label}.navigationFaultApplied.effect`);
-  requireEqual(navigationFault.event.projectKey, "host-alpha", `${label}.navigationFaultApplied.projectKey`);
-  requireEqual(
-    navigationFault.event.stableCode,
-    "AURELIA_RD_C2_TOTAL_NAV",
-    `${label}.navigationFaultApplied.stableCode`,
-  );
-  requirePositiveInteger(
-    navigationFault.event.requestOrdinal,
-    `${label}.navigationFaultApplied.requestOrdinal`,
-  );
-  if (!fileWorkspaceKeyMatches(navigationFault.event.workspaceKey, context.workspaceRoot)) {
-    throw new Error(`${label}.navigationFaultApplied.workspaceKey does not authenticate the routed workspace.`);
-  }
-  const presented = resolveLedgerReference(
-    fact.recoveryPresented,
-    `${label}.recoveryPresented`,
-    context,
-    "go-to-available-resource",
-    "recovery-presented",
-  );
-  validateRecoveryPresentation(presented, `${label}.recoveryPresented`);
-  const choice = resolveLedgerReference(
-    fact.recoveryChoice,
-    `${label}.recoveryChoice`,
-    context,
-    presented.event.source,
-    "recovery-choice",
-  );
-  requireEqual(choice.event.observationId, presented.event.observationId, `${label} recovery observationId`);
-  requireEqual(choice.event.choice, "Retry", `${label}.recoveryChoice.choice`);
 
   const recoveries = requireObjectArray(
     fact.recoveries,
@@ -4350,22 +4109,11 @@ function validateTotalFailureRecovery(value, context, label) {
       "retry",
       "recoveredPublication",
     ], recoveryLabel);
-    const retry = resolveLedgerReference(
-      recovery.retry,
-      `${recoveryLabel}.retry`,
-      context,
-      "resource-explorer-view",
-      "retry",
-    );
+    const readRecoveryEvent = ledgerReader(context, recovery, recoveryLabel);
+    const retry = readRecoveryEvent("retry", "resource-explorer-view", "retry");
     requireEqual(retry.event.admitted, true, `${recoveryLabel}.retry.admitted`);
     requireNonemptyString(retry.event.workspaceKey, `${recoveryLabel}.retry.workspaceKey`);
-    const recovered = resolveLedgerReference(
-      recovery.recoveredPublication,
-      `${recoveryLabel}.recoveredPublication`,
-      context,
-      "resource-explorer",
-      "publish-complete",
-    );
+    const recovered = readRecoveryEvent("recoveredPublication", "resource-explorer", "publish-complete");
     requireEqual(recovered.event.publicationKind, "current", `${recoveryLabel}.recoveredPublication.kind`);
     requireEqual(
       recovered.event.workspaceIdentity,
@@ -4646,11 +4394,13 @@ export function validateScopedPublicationFingerprintCoherence(publication, nodes
   if (!Array.isArray(nodes) || nodes.length === 0) throw new Error(`${label}.nodes must be nonempty.`);
   requireEqual(nodes.length, publication.event.nodeCount, `${label}.nodeCount`);
   for (const [index, record] of nodes.entries()) {
-    requireEqual(record.event.source, "resource-explorer", `${label}.nodes[${index}].source`);
-    requireEqual(record.event.phase, "publish-node", `${label}.nodes[${index}].phase`);
-    requireEqual(record.event.observationId, publication.event.observationId, `${label}.nodes[${index}].observationId`);
-    requireEqual(record.event.generation, publication.event.generation, `${label}.nodes[${index}].generation`);
-    requireEqual(record.event.publicationKind, publication.event.publicationKind, `${label}.nodes[${index}].publicationKind`);
+    requireEventFields(record, `${label}.nodes[${index}]`, {
+      source: "resource-explorer",
+      phase: "publish-node",
+      observationId: publication.event.observationId,
+      generation: publication.event.generation,
+      publicationKind: publication.event.publicationKind,
+    });
   }
   const fingerprintsByWorkspace = publicationFingerprintSetsByWorkspace(nodes, label);
   const targetFingerprints = fingerprintsByWorkspace.get(publication.event.workspaceIdentity);
@@ -5091,10 +4841,12 @@ function validateKnownNavigationAction(
     "resource-navigation",
     "opened",
   );
-  requireEqual(opened.event.resourceIdentity, resourceIdentity, `${label}.opened.resourceIdentity`);
-  requireEqual(opened.event.childIdentity, expectedScalars.childIdentityKey ?? null, `${label}.opened.childIdentity`);
-  requireEqual(opened.event.role, role, `${label}.opened.role`);
-  requireEqual(opened.event.placement, placement, `${label}.opened.placement`);
+  requireEventFields(opened, `${label}.opened`, {
+    resourceIdentity,
+    childIdentity: expectedScalars.childIdentityKey ?? null,
+    role,
+    placement,
+  });
   const sourcePath = resolve(context.workspaceRoot, ...relativePath.split("/"));
   const sourceText = readBoundedRegularFile(
     sourcePath,
@@ -5340,28 +5092,15 @@ function validateRaceRestartFact(value, context, label, expected) {
   }
   requireEqual(fact.terminalRefusedCount, 0, `${label}.terminalRefusedCount`);
   requireEqual(fact.openedCount, 0, `${label}.openedCount`);
-  const selected = resolveLedgerReference(
-    fact.selected,
-    `${label}.selected`,
-    context,
-    "go-to-available-resource",
-    "availability-selection",
-  );
-  requireEqual(selected.event.selectionKind, "resource", `${label}.selected.selectionKind`);
-  requireEqual(selected.event.projectKey, expected.projectKey, `${label}.selected.projectKey`);
-  requireEqual(selected.event.resourceIdentity, expected.identityKey, `${label}.selected.resourceIdentity`);
-  requireEqual(
-    selected.event.templateScopeIdentity,
-    expected.retiredScopeIdentity,
-    `${label}.selected.templateScopeIdentity`,
-  );
-  const freshAvailable = resolveLedgerReference(
-    fact.freshAvailable,
-    `${label}.freshAvailable`,
-    context,
-    "go-to-available-resource",
-    "fresh-request-response",
-  );
+  const readEvent = ledgerReader(context, fact, label);
+  const selected = readEvent("selected", "go-to-available-resource", "availability-selection");
+  requireEventFields(selected, `${label}.selected`, {
+    selectionKind: "resource",
+    projectKey: expected.projectKey,
+    resourceIdentity: expected.identityKey,
+    templateScopeIdentity: expected.retiredScopeIdentity,
+  });
+  const freshAvailable = readEvent("freshAvailable", "go-to-available-resource", "fresh-request-response");
   requireEqual(freshAvailable.event.observationId, selected.event.observationId, `${label}.freshAvailable observationId`);
   requireEqual(freshAvailable.event.status, "available", `${label}.freshAvailable.status`);
   requireNonemptyString(freshAvailable.event.fingerprint, `${label}.freshAvailable.fingerprint`);
@@ -5375,36 +5114,18 @@ function validateRaceRestartFact(value, context, label, expected) {
     expected.baselineResponse,
     `${label}.freshAvailable`,
   );
-  const blocked = resolveLedgerReference(
-    fact.blocked,
-    `${label}.blocked`,
-    context,
-    "resource-discovery-host-control",
-    "blocked",
-  );
+  const blocked = readEvent("blocked", "resource-discovery-host-control", "blocked");
   requireEqual(blocked.event.operation, "inventory", `${label}.blocked.operation`);
   requireEqual(blocked.event.stage, "before-dispatch", `${label}.blocked.stage`);
   requireEqual(blocked.event.includeTypeSurfaces, false, `${label}.blocked.includeTypeSurfaces`);
   requireEqual(blocked.event.responseFingerprint, null, `${label}.blocked.responseFingerprint`);
-  const invalidated = resolveLedgerReference(
-    fact.invalidated,
-    `${label}.invalidated`,
-    context,
-    "resource-explorer-view",
-    "invalidation",
-  );
+  const invalidated = readEvent("invalidated", "resource-explorer-view", "invalidation");
   requireEqual(invalidated.event.scope, "workspace", `${label}.invalidated.scope`);
   const exactWorkspaceKey = exactObservedWorkspaceKey(context, label);
   requireEqual(blocked.event.workspaceKey, exactWorkspaceKey, `${label}.blocked.workspaceKey`);
   requireEqual(invalidated.event.workspaceKey, exactWorkspaceKey, `${label}.invalidated.workspaceKey`);
   const released = resolveControlOutcome(blocked, fact.released, "released", context, `${label}.released`);
-  const snapshotRefused = resolveLedgerReference(
-    fact.snapshotRefused,
-    `${label}.snapshotRefused`,
-    context,
-    "resource-navigation",
-    "refused",
-  );
+  const snapshotRefused = readEvent("snapshotRefused", "resource-navigation", "refused");
   requireEqual(snapshotRefused.event.resourceIdentity, expected.identityKey, `${label}.snapshotRefused.identity`);
   requireEqual(snapshotRefused.event.childIdentity, null, `${label}.snapshotRefused.childIdentity`);
   requireEqual(snapshotRefused.event.role, "resource", `${label}.snapshotRefused.role`);
@@ -5417,24 +5138,12 @@ function validateRaceRestartFact(value, context, label, expected) {
   requireEqual(snapshotRefused.event.category, "snapshot-changed", `${label}.snapshotRefused.category`);
   requireEqual(snapshotRefused.event.editorUnchanged, true, `${label}.snapshotRefused.editorUnchanged`);
   requireNonemptyString(snapshotRefused.event.currentFingerprint, `${label}.snapshotRefused.currentFingerprint`);
-  const staleRetry = resolveLedgerReference(
-    fact.staleRetry,
-    `${label}.staleRetry`,
-    context,
-    "go-to-available-resource",
-    "navigation-stale-retry",
-  );
+  const staleRetry = readEvent("staleRetry", "go-to-available-resource", "navigation-stale-retry");
   requireEqual(staleRetry.event.observationId, selected.event.observationId, `${label}.staleRetry observationId`);
   requireEqual(staleRetry.event.resourcePresence, expected.resourcePresence, `${label}.staleRetry.resourcePresence`);
   requireEqual(staleRetry.event.status, "stale", `${label}.staleRetry.status`);
   requireEqual(staleRetry.event.currentFingerprint, snapshotRefused.event.currentFingerprint, `${label}.staleRetry fingerprint`);
-  const retiredScopeResponse = resolveLedgerReference(
-    fact.retiredScopeResponse,
-    `${label}.retiredScopeResponse`,
-    context,
-    "go-to-available-resource",
-    "fresh-request-response",
-  );
+  const retiredScopeResponse = readEvent("retiredScopeResponse", "go-to-available-resource", "fresh-request-response");
   requireEqual(
     retiredScopeResponse.event.observationId,
     selected.event.observationId,
@@ -5447,39 +5156,21 @@ function validateRaceRestartFact(value, context, label, expected) {
     expected.retiredResponse,
     `${label}.retiredScopeResponse`,
   );
-  const revalidated = resolveLedgerReference(
-    fact.revalidated,
-    `${label}.revalidated`,
-    context,
-    "go-to-available-resource",
-    "revalidation",
-  );
+  const revalidated = readEvent("revalidated", "go-to-available-resource", "revalidation");
   requireEqual(revalidated.event.observationId, selected.event.observationId, `${label}.revalidated observationId`);
   requireEqual(revalidated.event.outcome, "restart", `${label}.revalidated.outcome`);
   requireEqual(revalidated.event.rowCount, 0, `${label}.revalidated.rowCount`);
   requireEqual(revalidated.event.fingerprint, retiredScopeResponse.event.fingerprint, `${label}.revalidated fingerprint`);
   requireEqual(revalidated.event.editorUnchanged, true, `${label}.revalidated.editorUnchanged`);
-  const currentResponse = resolveLedgerReference(
-    fact.currentResponse,
-    `${label}.currentResponse`,
-    context,
-    "go-to-available-resource",
-    "initial-request-response",
-  );
+  const currentResponse = readEvent("currentResponse", "go-to-available-resource", "initial-request-response");
   requireEqual(currentResponse.event.observationId, selected.event.observationId, `${label}.currentResponse observationId`);
-  requireEqual(currentResponse.event.status, "ready", `${label}.currentResponse.status`);
-  requireEqual(currentResponse.event.projectSelection, "exact", `${label}.currentResponse.projectSelection`);
-  requireEqual(currentResponse.event.templateSelection, "exact", `${label}.currentResponse.templateSelection`);
-  requireEqual(
-    currentResponse.event.count,
-    expected.currentResponse.selectableRowCount,
-    `${label}.currentResponse.count`,
-  );
-  requireEqual(
-    currentResponse.event.resourceCount,
-    expected.currentResponse.rows.length,
-    `${label}.currentResponse.resourceCount`,
-  );
+  requireEventFields(currentResponse, `${label}.currentResponse`, {
+    status: "ready",
+    projectSelection: "exact",
+    templateSelection: "exact",
+    count: expected.currentResponse.selectableRowCount,
+    resourceCount: expected.currentResponse.rows.length,
+  });
   validateRaceRestartFingerprintSequence(
     freshAvailable.event.fingerprint,
     snapshotRefused.event.currentFingerprint,
@@ -5492,30 +5183,18 @@ function validateRaceRestartFact(value, context, label, expected) {
     expected.currentResponse,
     `${label}.currentResponse`,
   );
-  const currentModel = resolveLedgerReference(
-    fact.currentModel,
-    `${label}.currentModel`,
-    context,
-    "resource-quick-pick",
-    "model-ready",
-  );
+  const currentModel = readEvent("currentModel", "resource-quick-pick", "model-ready");
   requireEqual(currentModel.event.observationId, selected.event.observationId, `${label}.currentModel observationId`);
-  requireEqual(currentModel.event.modelOrdinal, 2, `${label}.currentModel.modelOrdinal`);
-  requireEqual(
-    currentModel.event.itemCount,
-    expected.currentResponse.selectableRowCount,
-    `${label}.currentModel.itemCount`,
-  );
-  requireEqual(currentModel.event.matchOnDescription, true, `${label}.currentModel.matchOnDescription`);
-  requireEqual(currentModel.event.matchOnDetail, true, `${label}.currentModel.matchOnDetail`);
-  requireEqual(currentModel.event.buttonCount, 0, `${label}.currentModel.buttonCount`);
-  requireEqual(currentModel.event.step, 1, `${label}.currentModel.step`);
-  requireEqual(currentModel.event.totalSteps, 1, `${label}.currentModel.totalSteps`);
-  requireEqual(
-    currentModel.event.placeholder,
-    "Search resources available to this exact template scope",
-    `${label}.currentModel.placeholder`,
-  );
+  requireEventFields(currentModel, `${label}.currentModel`, {
+    modelOrdinal: 2,
+    itemCount: expected.currentResponse.selectableRowCount,
+    matchOnDescription: true,
+    matchOnDetail: true,
+    buttonCount: 0,
+    step: 1,
+    totalSteps: 1,
+    placeholder: "Search resources available to this exact template scope",
+  });
   // Both races interrupt a different declaration of the same public name.
   // Check against the fixture, not just two product strings agreeing.
   const interruptedName = context.fixture.witnesses.longSuffixDuplicates.name;
@@ -5527,20 +5206,8 @@ function validateRaceRestartFact(value, context, label, expected) {
     `${label}.currentModel.title`,
   );
   validateCurrentAvailabilityModelItems(currentModel, currentResponse, expected.currentResponse, context, label);
-  const modelCancelled = resolveLedgerReference(
-    fact.modelCancelled,
-    `${label}.modelCancelled`,
-    context,
-    "resource-quick-pick",
-    "cancelled",
-  );
-  const modelDisposed = resolveLedgerReference(
-    fact.modelDisposed,
-    `${label}.modelDisposed`,
-    context,
-    "resource-quick-pick",
-    "disposed",
-  );
+  const modelCancelled = readEvent("modelCancelled", "resource-quick-pick", "cancelled");
+  const modelDisposed = readEvent("modelDisposed", "resource-quick-pick", "disposed");
   for (const [field, record] of [["modelCancelled", modelCancelled], ["modelDisposed", modelDisposed]]) {
     requireEqual(record.event.observationId, selected.event.observationId, `${label}.${field} observationId`);
     requireEqual(record.event.modelOrdinal, currentModel.event.modelOrdinal, `${label}.${field}.modelOrdinal`);
@@ -5555,13 +5222,7 @@ function validateRaceRestartFact(value, context, label, expected) {
       && record.eventOrdinal < modelDisposed.eventOrdinal
   )).length;
   requireEqual(cancelledOutcomeCount, 1, `${label} current model cancelled outcome count`);
-  const commandCancelled = resolveLedgerReference(
-    fact.commandCancelled,
-    `${label}.commandCancelled`,
-    context,
-    "go-to-available-resource",
-    "cancelled",
-  );
+  const commandCancelled = readEvent("commandCancelled", "go-to-available-resource", "cancelled");
   requireEqual(commandCancelled.event.observationId, selected.event.observationId, `${label}.commandCancelled observationId`);
   requireEqual(commandCancelled.event.stage, "selection", `${label}.commandCancelled.stage`);
   requireStrictOrdinalOrder(
@@ -5713,11 +5374,13 @@ function validatePathlessNavigationFact(value, context, label) {
     `tree-node:${sha256(Buffer.from(rawNodeId, "utf8"))}`,
     `${label}.published.nodeId`,
   );
-  requireEqual(published.event.label, witness.name, `${label}.published.label`);
-  requireEqual(published.event.command, null, `${label}.published.command`);
-  requireEqual(published.event.navigationResourceIdentity, null, `${label}.published.navigationResourceIdentity`);
-  requireEqual(published.event.implementationAvailable, false, `${label}.published.implementationAvailable`);
-  requireEqual(published.event.implementationResourceIdentity, null, `${label}.published.implementationResourceIdentity`);
+  requireEventFields(published, `${label}.published`, {
+    label: witness.name,
+    command: null,
+    navigationResourceIdentity: null,
+    implementationAvailable: false,
+    implementationResourceIdentity: null,
+  });
   requireRowState(published.event, "non-navigable", `${label}.published`);
   for (const token of [witness.originKind, witness.packageName]) {
     if (!published.event.accessibilityLabel.includes(token)) {
@@ -5751,43 +5414,20 @@ export function validateCancellationFacts(value, context) {
     "recoveryPresentedCount",
     "outputRequestedCount",
   ], label);
-  const blocked = resolveLedgerReference(
-    fact.blocked,
-    `${label}.blocked`,
-    context,
-    "resource-discovery-host-control",
-    "blocked",
-  );
+  const readEvent = ledgerReader(context, fact, label);
+  const blocked = readEvent("blocked", "resource-discovery-host-control", "blocked");
   requireEqual(blocked.event.operation, "availability", `${label}.blocked.operation`);
   requireEqual(blocked.event.stage, "after-response", `${label}.blocked.stage`);
   const controlCancelled = resolveControlOutcome(
     blocked, fact.controlCancelled, "cancelled", context, `${label}.controlCancelled`,
   );
-  const pickerCancelled = resolveLedgerReference(
-    fact.pickerCancelled,
-    `${label}.pickerCancelled`,
-    context,
-    "resource-quick-pick",
-    "cancelled",
-  );
-  const pickerDisposed = resolveLedgerReference(
-    fact.pickerDisposed,
-    `${label}.pickerDisposed`,
-    context,
-    "resource-quick-pick",
-    "disposed",
-  );
+  const pickerCancelled = readEvent("pickerCancelled", "resource-quick-pick", "cancelled");
+  const pickerDisposed = readEvent("pickerDisposed", "resource-quick-pick", "disposed");
   // This journey cancels the very first availability request while its picker is open.
   requireEqual(pickerCancelled.event.modelOrdinal, 1, `${label}.pickerCancelled.modelOrdinal`);
   requireEqual(pickerDisposed.event.observationId, pickerCancelled.event.observationId, `${label}.picker observationId`);
   requireEqual(pickerDisposed.event.modelOrdinal, pickerCancelled.event.modelOrdinal, `${label}.picker modelOrdinal`);
-  const commandCancelled = resolveLedgerReference(
-    fact.commandCancelled,
-    `${label}.commandCancelled`,
-    context,
-    "go-to-available-resource",
-    "cancelled",
-  );
+  const commandCancelled = readEvent("commandCancelled", "go-to-available-resource", "cancelled");
   requireEqual(commandCancelled.event.observationId, pickerCancelled.event.observationId, `${label}.command observationId`);
   requireEqual(commandCancelled.event.stage, "selection", `${label}.commandCancelled.stage`);
   requireEqual(fact.recoveryPresentedCount, 0, `${label}.recoveryPresentedCount`);
