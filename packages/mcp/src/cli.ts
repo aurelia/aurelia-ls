@@ -85,7 +85,7 @@ export async function runAureliaCli(args: readonly string[], defaultMode: Output
         process.stdout.write(describe(operation, args.includes('--json'), tasks) + '\n');
         return;
       }
-      const { input, outputMode } = parseInvocation(args, defaultMode);
+      const { input, outputMode } = parseInvocation(operation, args.slice(1), defaultMode);
       normalizeInvocationPaths(input, cwd, tasks && 'workspaceRoot' in operation.inputSchema.shape);
       const result = await operation.invoke(input);
       const output = outputMode === 'text'
@@ -105,329 +105,67 @@ export function printCliFailure(error: unknown): void {
 
 type OutputMode = 'json' | 'text';
 
-function parseInvocation(args: readonly string[], defaultMode: OutputMode): {
-  command: string;
-  input: Record<string, unknown>;
-  outputMode: OutputMode;
-} {
-  const [rawCommand, ...rest] = args;
-  if (rawCommand == null || rawCommand === '--help' || rawCommand === '-h') {
-    throw new Error(usage());
-  }
-  const command = commandName(rawCommand);
+/** The operation owns the accepted fields and their domains. The CLI
+ * only decodes scalar spellings and the convenience aliases for nested
+ * selectors. All paths (flags, JSON and line mode) still go through invoke. */
+export function parseInvocation(operation: AureliaToolOperation, args: readonly string[], defaultMode: OutputMode) {
+  const command = commandName(operation.name);
+  const fields = operation.inputSchema.shape;
   const input = Object.create(null) as Record<string, unknown>;
   let outputMode = defaultMode;
-  for (let index = 0; index < rest.length; index += 1) {
-    const key = rest[index];
-    if (key == null) {
-      continue;
-    }
-    if (key === '-' || looksLikeJsonObject(key)) {
-      Object.assign(input, parseJsonInput(key));
-      continue;
-    }
-    if (key === '--text' || key === '--json') {
+  for (let i = 0; i < args.length; i++) {
+    const key = args[i]!;
+    const take = () => requireValue(args, i++, key);
+    if (key === '-' || looksLikeJsonObject(key) || key === '--input') {
+      Object.assign(input, parseJsonInput(key === '--input' ? take() : key));
+    } else if (key === '--text' || key === '--json') {
       outputMode = key === '--text' ? 'text' : 'json';
-      continue;
-    }
-    if (key === '--output') {
-      outputMode = parseOutputMode(requireValue(rest, index, key), key);
-      index += 1;
-      continue;
-    }
-    if (key === '--input') {
-      const raw = requireValue(rest, index, key);
-      Object.assign(input, parseJsonInput(raw));
-      index += 1;
-      continue;
-    }
-    if (key === '--workspaceRoot') {
-      workspaceFlagTarget(command, input).workspaceRoot = requireValue(rest, index, key);
-      index += 1;
-      continue;
-    }
-    if (key === '--projectKey') {
-      input.projectKey = requireValue(rest, index, key);
-      index += 1;
-      continue;
-    }
-    if (key === '--includeDeclaration') {
-      const option = readBooleanOption(rest, index, key);
-      input.includeDeclaration = option.value;
-      index = option.nextIndex;
-      continue;
-    }
-    if (key === '--line' || key === '--character' || key === '--offset') {
-      input[key.slice(2)] = parseNonNegativeInteger(requireValue(rest, index, key), key);
-      index += 1;
-      continue;
-    }
-    if (key === '--filePath' || key === '--newName' || key === '--routerComparison' || key === '--templateAnalysisBreadth'
-      || key === '--view' || key === '--compareTo' || key === '--kind' || key === '--status'
-      || key === '--owner' || key === '--rowId' || key === '--siteId') {
-      input[key.slice(2)] = requireValue(rest, index, key);
-      index += 1;
-      continue;
-    }
-    if (key === '--source.filePath' || key === '--source.offset') {
-      const raw = requireValue(rest, index, key);
+    } else if (key === '--output') {
+      outputMode = parseOutputMode(take(), key);
+    } else if (key === '--workspaceRoot') {
+      workspaceFlagTarget(command, input).workspaceRoot = take();
+    } else if (key === '--projectRootHint' || key === '--excludedWorkspaceRoot') {
+      addStringListValue(workspaceFlagTarget(command, input), key.slice(2) + 's', take());
+    } else if (key === '--sourceFilePath' && Object.hasOwn(fields, 'sourceFilePaths')) {
+      addStringListValue(input, 'sourceFilePaths', take());
+    } else if (key === '--authoringTemplateSourceFile') {
+      addStringListValue(input, 'authoringTemplateSourceFiles', take());
+    } else if (key === '--continuationIntent' || key === '--continuationIntents') {
+      addStringListValues(input, 'continuationIntents', take());
+    } else if (key === '--cursor') {
+      input.cursor = parseCursor(take());
+    } else if (key === '--sourceFile') {
+      input.sourceFile = { filePath: take() };
+    } else if (key === '--source.filePath' || key === '--source.offset') {
       input.source = {
         ...(typeof input.source === 'object' && input.source != null ? input.source : {}),
-        [key.slice('--source.'.length)]: key === '--source.offset' ? parseNonNegativeInteger(raw, key) : raw,
+        [key.slice('--source.'.length)]: key === '--source.offset' ? parseNonNegativeInteger(take(), key) : take(),
       };
-      index += 1;
-      continue;
-    }
-    if (key === '--projectRootHint') {
-      addStringListValue(
-        workspaceFlagTarget(command, input),
-        'projectRootHints',
-        requireValue(rest, index, key),
-      );
-      index += 1;
-      continue;
-    }
-    if (key === '--excludedWorkspaceRoot') {
-      addStringListValue(
-        workspaceFlagTarget(command, input),
-        'excludedWorkspaceRoots',
-        requireValue(rest, index, key),
-      );
-      index += 1;
-      continue;
-    }
-    if (key === '--sourceFile') {
-      input.sourceFile = { filePath: requireValue(rest, index, key) };
-      index += 1;
-      continue;
-    }
-    if (key === '--sourceFilePath') {
-      const value = requireValue(rest, index, key);
-      if (command === 'project-configurations') {
-        addStringListValue(input, 'sourceFilePaths', value);
+    } else if (/^--(?:page|projectPage)(?:Size|Cursor|\.size|\.cursor)$/u.test(key)) {
+      const field = key.startsWith('--projectPage') ? 'projectPage' : 'page';
+      const page = input[field];
+      input[field] = {
+        ...(typeof page === 'object' && page != null ? page : {}),
+        ...(/size$/iu.test(key) ? { size: parseNonNegativeInteger(take(), key) } : { cursor: take() }),
+      };
+    } else {
+      const name = key.slice(2);
+      let field: unknown = key.startsWith('--') && Object.hasOwn(fields, name) ? fields[name] : null;
+      while (field instanceof z.ZodOptional || field instanceof z.ZodNullable) field = field.unwrap();
+      if (field instanceof z.ZodBoolean) {
+        const next = args[i + 1];
+        input[name] = next == null || next.startsWith('--') ? true : parseBoolean(take(), key);
+      } else if (field instanceof z.ZodNumber) {
+        input[name] = parseNonNegativeInteger(take(), key);
+      } else if (field instanceof z.ZodString || field instanceof z.ZodEnum || field instanceof z.ZodLiteral) {
+        input[name] = take();
       } else {
-        input.sourceFilePath = value;
+        throw new Error(`Unknown argument '${key}'. Use ${command} --help for its input schema.`);
       }
-      index += 1;
-      continue;
     }
-    if (key === '--query') {
-      input.query = requireValue(rest, index, key);
-      index += 1;
-      continue;
-    }
-    if (key === '--patternId') {
-      input.patternId = requireValue(rest, index, key);
-      index += 1;
-      continue;
-    }
-    if (key === '--documentPath') {
-      input.documentPath = requireValue(rest, index, key);
-      index += 1;
-      continue;
-    }
-    if (key === '--documentPathPrefix') {
-      input.documentPathPrefix = requireValue(rest, index, key);
-      index += 1;
-      continue;
-    }
-    if (key === '--sectionAnchor') {
-      input.sectionAnchor = requireValue(rest, index, key);
-      index += 1;
-      continue;
-    }
-    if (key === '--maxChars') {
-      input.maxChars = parsePositiveInteger(requireValue(rest, index, key), key);
-      index += 1;
-      continue;
-    }
-    if (key === '--queryKind') {
-      input.queryKind = requireValue(rest, index, key);
-      index += 1;
-      continue;
-    }
-    if (key === '--frameworkCapability') {
-      input.frameworkCapability = requireValue(rest, index, key);
-      index += 1;
-      continue;
-    }
-    if (key === '--resourceIdentityKey') {
-      input.resourceIdentityKey = requireValue(rest, index, key);
-      index += 1;
-      continue;
-    }
-    if (key === '--templateResourceScopeIdentityKey') {
-      input.templateResourceScopeIdentityKey = requireValue(rest, index, key);
-      index += 1;
-      continue;
-    }
-    if (key === '--group') {
-      input.group = requireValue(rest, index, key);
-      index += 1;
-      continue;
-    }
-    if (key === '--includeKernelBreakdowns') {
-      const option = readBooleanOption(rest, index, key);
-      input.includeKernelBreakdowns = option.value;
-      index = option.nextIndex;
-      continue;
-    }
-    if (key === '--includeDetailDensity') {
-      const option = readBooleanOption(rest, index, key);
-      input.includeDetailDensity = option.value;
-      index = option.nextIndex;
-      continue;
-    }
-    if (key === '--includeQueryClaimRows') {
-      const option = readBooleanOption(rest, index, key);
-      input.includeQueryClaimRows = option.value;
-      index = option.nextIndex;
-      continue;
-    }
-    if (key === '--includeAppProfile') {
-      const option = readBooleanOption(rest, index, key);
-      input.includeAppProfile = option.value;
-      index = option.nextIndex;
-      continue;
-    }
-    if (key === '--includeAppQueryClaimProfiles') {
-      const option = readBooleanOption(rest, index, key);
-      input.includeAppQueryClaimProfiles = option.value;
-      index = option.nextIndex;
-      continue;
-    }
-    if (key === '--typeSystemDependencyCacheClearPolicy') {
-      input.typeSystemDependencyCacheClearPolicy = requireValue(rest, index, key);
-      index += 1;
-      continue;
-    }
-    if (key === '--analysisDepth') {
-      input.analysisDepth = requireValue(rest, index, key);
-      index += 1;
-      continue;
-    }
-    if (key === '--applicationEntrypointPolicy') {
-      input.applicationEntrypointPolicy = requireValue(rest, index, key);
-      index += 1;
-      continue;
-    }
-    if (key === '--includeAuthoringTemplates') {
-      const option = readBooleanOption(rest, index, key);
-      input.includeAuthoringTemplates = option.value;
-      index = option.nextIndex;
-      continue;
-    }
-    if (key === '--authoringTemplateSourceFile') {
-      addStringListValue(input, 'authoringTemplateSourceFiles', requireValue(rest, index, key));
-      index += 1;
-      continue;
-    }
-    if (key === '--authoringTemplateLimit') {
-      input.authoringTemplateLimit = parseNonNegativeInteger(requireValue(rest, index, key), key);
-      index += 1;
-      continue;
-    }
-    if (key === '--detail') {
-      input.detail = requireValue(rest, index, key);
-      index += 1;
-      continue;
-    }
-    if (key === '--diagnosticProjection') {
-      input.diagnosticProjection = requireValue(rest, index, key);
-      index += 1;
-      continue;
-    }
-    if (key === '--continuationIntent' || key === '--continuationIntents') {
-      addStringListValues(input, 'continuationIntents', requireValue(rest, index, key));
-      index += 1;
-      continue;
-    }
-    if (key === '--appRetention') {
-      input.appRetention = requireValue(rest, index, key);
-      index += 1;
-      continue;
-    }
-    if (key === '--pageSize' || key === '--page.size') {
-      input.page = {
-        ...(typeof input.page === 'object' && input.page != null ? input.page : {}),
-        size: parseNonNegativeInteger(requireValue(rest, index, key), key),
-      };
-      index += 1;
-      continue;
-    }
-    if (key === '--pageCursor' || key === '--page.cursor') {
-      input.page = {
-        ...(typeof input.page === 'object' && input.page != null ? input.page : {}),
-        cursor: requireValue(rest, index, key),
-      };
-      index += 1;
-      continue;
-    }
-    if (key === '--projectPageSize' || key === '--projectPage.size') {
-      input.projectPage = {
-        ...(typeof input.projectPage === 'object' && input.projectPage != null ? input.projectPage : {}),
-        size: parseNonNegativeInteger(requireValue(rest, index, key), key),
-      };
-      index += 1;
-      continue;
-    }
-    if (key === '--projectPageCursor' || key === '--projectPage.cursor') {
-      input.projectPage = {
-        ...(typeof input.projectPage === 'object' && input.projectPage != null ? input.projectPage : {}),
-        cursor: requireValue(rest, index, key),
-      };
-      index += 1;
-      continue;
-    }
-    if (key === '--rowPageSize') {
-      input.rowPageSize = parseNonNegativeInteger(requireValue(rest, index, key), key);
-      index += 1;
-      continue;
-    }
-    if (key === '--rowLimit') {
-      input.rowLimit = parseNonNegativeInteger(requireValue(rest, index, key), key);
-      index += 1;
-      continue;
-    }
-    if (key === '--diagnosticPageSize') {
-      input.diagnosticPageSize = parsePositiveInteger(requireValue(rest, index, key), key);
-      index += 1;
-      continue;
-    }
-    if (key === '--analysisLimitationPageSize') {
-      input.analysisLimitationPageSize = parseNonNegativeInteger(requireValue(rest, index, key), key);
-      index += 1;
-      continue;
-    }
-    if (key === '--openSeamPageSize') {
-      input.openSeamPageSize = parsePositiveInteger(requireValue(rest, index, key), key);
-      index += 1;
-      continue;
-    }
-    if (key === '--openSeamKindKey') {
-      input.openSeamKindKey = requireValue(rest, index, key);
-      index += 1;
-      continue;
-    }
-    if (key === '--openSeamReasonKind') {
-      input.openSeamReasonKind = requireValue(rest, index, key);
-      index += 1;
-      continue;
-    }
-    if (key === '--sourceRole') {
-      input.sourceRole = requireValue(rest, index, key);
-      index += 1;
-      continue;
-    }
-    if (key === '--cursor') {
-      input.cursor = parseCursor(requireValue(rest, index, key));
-      index += 1;
-      continue;
-    }
-    throw new Error(`Unknown argument '${key}'. Use ${command} --help for its input schema.`);
   }
   validateInvocationInput(command, input);
-  return { command, input, outputMode };
+  return { input, outputMode };
 }
 
 function parseOutputMode(value: string, key: string): OutputMode {
@@ -509,18 +247,6 @@ function requireValue(args: readonly string[], index: number, key: string): stri
   return value;
 }
 
-function readBooleanOption(
-  args: readonly string[],
-  index: number,
-  key: string,
-): { value: boolean; nextIndex: number } {
-  const value = args[index + 1];
-  if (value == null || value.startsWith('--')) {
-    return { value: true, nextIndex: index };
-  }
-  return { value: parseBoolean(value, key), nextIndex: index + 1 };
-}
-
 function taskUsage(operations: readonly AureliaToolOperation[]): string {
   return [
     'Usage: au-query --tasks <command> [--workspaceRoot <app>] [options]',
@@ -545,7 +271,9 @@ function usage(): string {
     `For router migration, use project-configurations --view router-migration --projectKey <key> --compareTo ${LATEST_ROUTER_MIGRATION_TARGET}. Filters: --kind, --status, --owner, --source.filePath, --source.offset, --rowId, --siteId.`,
     'Use --text for the same text as MCP, --json for structured content, --input - to read a JSON object from stdin.',
     'Use --jsonl for a retained session: one {"name":"…","arguments":{…}} per line, one structured response per line.',
-    'Use --input <json> or a positional JSON object for full adapter input, plus common flags such as --query, --patternId, --documentPath, --documentPathPrefix, --sectionAnchor, --maxChars, --projectKey, --view, --projectRootHint, --excludedWorkspaceRoot, --analysisDepth, --applicationEntrypointPolicy, --includeAuthoringTemplates [true|false], --includeKernelBreakdowns [true|false], --includeDetailDensity [true|false], --includeQueryClaimRows [true|false], --includeAppProfile [true|false], --includeAppQueryClaimProfiles [true|false], --typeSystemDependencyCacheClearPolicy, --group, --queryKind, --newName, --includeDeclaration [true|false], --routerComparison, --templateAnalysisBreadth, --frameworkCapability, --resourceIdentityKey, --templateResourceScopeIdentityKey, --sourceFile, --sourceFilePath (repeat for project-configurations), --cursor file:line:character[:offset], --diagnosticProjection, --analysisLimitationPageSize, --openSeamPageSize, --openSeamKindKey, --openSeamReasonKind, --sourceRole, --continuationIntent, --appRetention, --pageSize/--page.size, --pageCursor/--page.cursor, --projectPageSize/--projectPage.size, --projectPageCursor/--projectPage.cursor, --rowPageSize, and --rowLimit.',
+    'Use --input <json> or a positional JSON object for nested arguments. Use --field value for scalar fields, --flag [true|false] for booleans.',
+    'Aliases: --projectRootHint, --excludedWorkspaceRoot, --authoringTemplateSourceFile and --continuationIntent may repeat. So may --sourceFilePath on project-configurations.',
+    'Use --cursor file:line:character[:offset], --sourceFile path, --pageSize/--page.size, --pageCursor/--page.cursor or --projectPageSize/--projectPage.size, --projectPageCursor/--projectPage.cursor.',
   ].join('\n');
 }
 
@@ -590,14 +318,6 @@ function parseBoolean(value: string, key: string): boolean {
     return false;
   }
   throw new Error(`${key} expects true or false.`);
-}
-
-function parsePositiveInteger(value: string, key: string): number {
-  const parsed = /^\d+$/.test(value) ? Number.parseInt(value, 10) : Number.NaN;
-  if (Number.isInteger(parsed) && parsed > 0) {
-    return parsed;
-  }
-  throw new Error(`${key} expects a positive integer.`);
 }
 
 function parseNonNegativeInteger(value: string, key: string): number {

@@ -101,24 +101,24 @@ export function aureliaToolOperations(adapter: AureliaMcpSemanticRuntimeAdapter)
     defineAureliaOperation(aureliaMcpToolNames.workspaceOverview, 'Aurelia Workspace Overview',
       'Boot a workspace through semantic-runtime and summarize discovered projects, app candidates, and paged project rows.',
       workspaceOverviewInputSchema,
-      input => adapter.workspaceOverview(input, projectAureliaMcpToolResult)),
+      input => adapter.workspaceOverview(input, renderDetachedResult)),
     defineAureliaOperation(aureliaMcpToolNames.projectConfigurations, 'Aurelia Project Configurations',
       'Inspect aurelia.project.json, Vite build/serve or installed and active versions (view=framework). '
         + `For template links, imperative navigation and guards use view=router-migration with compareTo=${LATEST_ROUTER_MIGRATION_TARGET}. No project execution or writes.`,
       projectConfigurationsInputSchema,
-      input => adapter.projectConfigurations(input, projectAureliaMcpToolResult)),
+      input => adapter.projectConfigurations(input, renderDetachedResult)),
     defineAureliaOperation(aureliaMcpToolNames.clearAnalysisCache, 'Aurelia Clear Analysis Cache',
       'Reclaim session-local retained semantic analysis when memory pressure outweighs warm reuse; dependency SourceFile policy is process-global even with a workspace selector, and managed sessions reconcile edits automatically.',
       clearAnalysisCacheInputSchema,
-      input => adapter.clearAnalysisCache(input, projectAureliaMcpToolResult), cacheManagementToolAnnotations),
+      input => adapter.clearAnalysisCache(input, renderDetachedResult), cacheManagementToolAnnotations),
     defineAureliaOperation(aureliaMcpToolNames.analysisCacheOverview, 'Aurelia Analysis Cache Overview',
       'Summarize managed semantic workspace retention plus process-global dependency-cache and memory telemetry.',
       analysisCacheOverviewInputSchema,
-      input => adapter.analysisCacheOverview(input, projectAureliaMcpToolResult)),
+      input => adapter.analysisCacheOverview(input, renderDetachedResult)),
     defineAureliaOperation(aureliaMcpToolNames.appQueryCatalog, 'Aurelia App Query Catalog',
       'Return supported semantic-runtime app query kinds and their locus/paging/detail affordances, optionally filtered by group or queryKind.',
       appQueryCatalogInputSchema,
-      async input => projectAureliaMcpToolResult(await adapter.appQueryCatalog(input as AureliaMcpAppQueryCatalogInput))),
+      async input => renderDetachedResult(await adapter.appQueryCatalog(input as AureliaMcpAppQueryCatalogInput))),
     defineAureliaOperation(aureliaMcpToolNames.patternMenu, 'Aurelia Pattern Menu',
       'Search the compact Aurelia Patterns menu for curated examples you can fetch by stable patternId.',
       patternMenuInputSchema,
@@ -138,43 +138,43 @@ export function aureliaToolOperations(adapter: AureliaMcpSemanticRuntimeAdapter)
     defineAureliaOperation(aureliaMcpToolNames.appOverview, 'Aurelia App Overview',
       'Read topology, diagnostics, limitations and static Vite buildProfile for the selected project (AOT/JIT options and conflicts, not a build receipt).',
       appOverviewInputSchema,
-      input => adapter.appOverview(input, projectAureliaMcpToolResult)),
+      input => adapter.appOverview(input, renderDetachedResult)),
     defineAureliaOperation(aureliaMcpToolNames.routerOverview, 'Aurelia Router Overview',
       'Summarize routes, contexts, viewports, route trees, navigation and issues; use rowPageSize for samples. For migration use aurelia_project_configurations with view=router-migration.',
       routerOverviewInputSchema,
-      input => adapter.routerOverview(input, projectAureliaMcpToolResult)),
+      input => adapter.routerOverview(input, renderDetachedResult)),
     defineAureliaOperation(aureliaMcpToolNames.appQuery, 'Aurelia App Query',
       'Forward a semantic-runtime app query kind against an opened Aurelia app, including focused drill-downs such as typescript-diagnostics after a diagnostic overview cluster.',
       appQueryInputSchema,
-      input => adapter.appQuery(input as AureliaMcpAppQueryInput, projectAureliaMcpToolResult)),
+      input => adapter.appQuery(input as AureliaMcpAppQueryInput, renderDetachedResult)),
     defineAureliaOperation(aureliaMcpToolNames.appQueryBatch, 'Aurelia App Query Batch',
       'Forward several semantic-runtime app query kinds through one opened Aurelia app and one query-claim disposal boundary, including diagnostics plus focused TypeScript drill-downs.',
       appQueryBatchInputSchema,
-      input => adapter.appQueryBatch(input as AureliaMcpAppQueryBatchInput, projectAureliaMcpToolResult)),
+      input => adapter.appQueryBatch(input as AureliaMcpAppQueryBatchInput, renderDetachedResult)),
     defineAureliaOperation(aureliaMcpToolNames.openSeamOverview, 'Aurelia Open Seam Overview',
       'Group open semantic seams by unique authored source site while preserving raw derivation counts and causal facets. Use generic open-seam-summary or open-seams app queries for causal clusters or raw rows.',
       openSeamOverviewInputSchema,
-      input => adapter.openSeamOverview(input, projectAureliaMcpToolResult)),
+      input => adapter.openSeamOverview(input, renderDetachedResult)),
     defineAureliaOperation(aureliaMcpToolNames.diagnosticOverview, 'Aurelia Diagnostic Overview',
       'Group app diagnostics, including ordinary TypeScript project diagnostics, by domain, kind, authority, severity, framework code, and owning query. Use this after lint, formatter, or autofix tools before declaring an app clean.',
       diagnosticOverviewInputSchema,
-      input => adapter.diagnosticOverview(input, projectAureliaMcpToolResult)),
+      input => adapter.diagnosticOverview(input, renderDetachedResult)),
     defineAureliaOperation(aureliaMcpToolNames.appDiagnostics, 'Aurelia App Diagnostics',
       'Read semantic-runtime diagnostics for an app or source file, including ordinary TypeScript project diagnostics unless diagnosticProjection=available-products. Use after source-changing tools when exact rows are needed.',
       appDiagnosticsInputSchema,
-      input => adapter.appDiagnostics(input, projectAureliaMcpToolResult)),
+      input => adapter.appDiagnostics(input, renderDetachedResult)),
     defineAureliaOperation(aureliaMcpToolNames.templateCursorInfo, 'Aurelia Template Cursor Info',
       'Read the semantic template site, selected resource/member, and cursor diagnostics at a source cursor. Place the cursor on the member token when you need expression-member owner type answers.',
       templateCursorInfoInputSchema,
-      input => adapter.templateCursorInfo(input, projectAureliaMcpToolResult)),
+      input => adapter.templateCursorInfo(input, renderDetachedResult)),
     defineAureliaOperation(aureliaMcpToolNames.templateCompletions, 'Aurelia Template Completions',
       'Read semantic-runtime template completion candidates at a source cursor.',
       templateCompletionsInputSchema,
-      input => adapter.templateCompletions(input, projectAureliaMcpToolResult)),
+      input => adapter.templateCompletions(input, renderDetachedResult)),
     defineAureliaOperation(aureliaMcpToolNames.templateDiagnostics, 'Aurelia Template Diagnostics',
       'Read template diagnostics for a source file or opened app.',
       templateDiagnosticsInputSchema,
-      input => adapter.templateDiagnostics(input, projectAureliaMcpToolResult)),
+      input => adapter.templateDiagnostics(input, renderDetachedResult)),
   ];
 }
 
@@ -194,7 +194,13 @@ async function toolResultFrom<TResult>(read: () => TResult | Promise<TResult>) {
 }
 
 export function projectAureliaMcpToolResult(value: unknown, text?: string) {
-  const detached = jsonDetachedValue(value);
+  return renderDetachedResult(jsonDetachedValue(value), text);
+}
+
+// Managed adapter callbacks already receive portable, detached answers
+// with private continuation fields removed. Keep that boundary inside the
+// read; only raw offline and task responses need detachment here.
+function renderDetachedResult(detached: unknown, text?: string) {
   return {
     structuredContent: structuredContent(detached),
     content: [
