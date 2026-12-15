@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  checkPresentationScope,
   collectAssertionPages,
   needsAllPages,
   validateQueryExpectation,
@@ -82,6 +83,18 @@ describe("semantic conformance paging", () => {
       answerAppQuery: async () => ({ ...last, value: { rows: [{ name: "two" }], candidateRows: [1] } }),
     }, { kind: "template-references" }, { ...first, value: { rows: [{ name: "one" }], candidateRows: [1] } });
     expect(answer.value).toEqual({ rows: [{ name: "one" }, { name: "two" }], candidateRows: [1] });
+  });
+
+  test("does not mistake per-page diagnostic groups for whole-answer presentation", () => {
+    const partial = { page: first.page, value: { presentation: { complete: false } } };
+    const absent = { rows: [{ rowPath: "value.presentation.groups", absent: true }] };
+    expect(() => checkPresentationScope(partial, absent)).toThrow(/all raw rows/u);
+    expect(() => checkPresentationScope(partial, { ...absent, query: { fetchAllPages: true } })).toThrow(/all raw rows/u);
+    expect(() => checkPresentationScope(partial, { equals: { "value.presentation.primaryCount": 1 } })).toThrow(/all raw rows/u);
+    expect(() => checkPresentationScope(partial, { ...absent, query: { fetchAllPages: false } })).not.toThrow();
+    expect(() => checkPresentationScope(partial, { rows: [{ absent: true }] })).not.toThrow();
+    const complete = { page: { cursor: null, exhausted: true }, value: { presentation: { complete: true } } };
+    expect(() => checkPresentationScope(complete, absent)).not.toThrow();
   });
 
   test("accepts a genuinely absent reference target without a page", async () => {

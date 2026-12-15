@@ -60,6 +60,22 @@ export function needsAllPages(expectation) {
 // These are defects in the evidence, not semantic disagreements eligible for the gap ledger.
 export class ConformanceEvidenceError extends Error {}
 
+// App diagnostic groups are computed over each page, not returned as a page of
+// groups. Joining raw rows does not recreate groups split at a page boundary.
+export function checkPresentationScope(answer, expectation) {
+  if (expectation.query?.fetchAllPages === false) return;
+  const paths = [
+    ...Object.keys(expectation.equals ?? {}),
+    ...(expectation.rows ?? []).map(row => row.rowPath),
+  ];
+  if (!paths.some(key => key === 'value.presentation' || key?.startsWith('value.presentation.'))) return;
+  if (answer.value?.presentation?.complete !== true || answer.page?.exhausted !== true || answer.page.cursor != null) {
+    throw new ConformanceEvidenceError(
+      'Diagnostic presentation requires all raw rows on one page. Use fetchAllPages: false only for page-local checks.',
+    );
+  }
+}
+
 export function valuesAtPath(answer, pathExpression) {
   let values = [answer];
   for (const rawSegment of pathExpression.split('.')) {

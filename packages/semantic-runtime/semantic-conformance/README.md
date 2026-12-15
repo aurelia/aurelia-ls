@@ -64,6 +64,10 @@ repeated or stalled continuation is an evidence failure, not proof of absence. O
 transport metadata and nonpaged siblings belong to the initial response. Exhausting returned rows says nothing about
 semantic completeness; check `coverage` independently.
 
+App diagnostics group related evidence **within a page**. Appending raw pages cannot reconstruct a group split by a
+page boundary. A check on `value.presentation` requires all raw rows on a single page, unless explicitly scoped to a
+page with `query.fetchAllPages: false`.
+
 Focused examples:
 
 ```powershell

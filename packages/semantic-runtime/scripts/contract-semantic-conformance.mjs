@@ -12,6 +12,7 @@ import {
   authoredSourceSpanForSpec,
 } from './semantic-conformance-source-locus.mjs';
 import {
+  checkPresentationScope,
   collectAssertionPages,
   ConformanceEvidenceError,
   needsAllPages,
@@ -272,18 +273,19 @@ async function assertCandidateHonesty(assertion, failures, notes) {
   const context = contextForAssertion(assertion);
   const expectedSpan = tokenSpanForCursor(context);
   const runtime = await runtimeForAssertion(assertion);
-  const answer = await runtime.answerAppQuery({
+  const query = {
     ...cursorQuery(SemanticAppQueryKind.TemplateReferences, context.sourceFilePath, cursorForSpan(context.sourceFilePath, context.sourceText, expectedSpan)),
     includeDeclaration: true,
     detail: 'handles',
     page: { size: 50 },
-  });
+  };
+  const answer = await collectAssertionPages(runtime, query, await runtime.answerAppQuery(query));
   expectAnswer(answer, [ 'answered' ], 'template-references candidate honesty', failures);
   expectEqual(answer.coverage, assertion.expected.coverage, 'reference answer coverage', failures);
   expectEqual(answer.value?.selectedMemberName, assertion.expected.memberName, 'selected member name', failures);
   expectEqual(answer.value?.rows?.length, assertion.expected.rows, 'proven reference row count', failures);
   expectEqual(
-    answer.value?.candidateRows?.length ?? 0,
+    answer.value?.candidateRows?.length,
     assertion.expected.candidateRows,
     'candidate reference row count',
     failures,
@@ -370,6 +372,7 @@ async function assertQueryExpectations(assertion, failures, notes) {
     }
     const runtime = await runtimeForAssertion(assertion);
     const answer = await answerForExpectation(context, runtime, query, expectation);
+    if (query.kind === SemanticAppQueryKind.AppDiagnostics) checkPresentationScope(answer, expectation);
     const label = expectation.name ?? query.kind;
     expectAnswer(answer, expectation.results ?? ['answered'], label, failures);
     if (expectation.coverage != null) {
