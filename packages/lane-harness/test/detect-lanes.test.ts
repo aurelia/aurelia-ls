@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, mkdir, readFile, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -246,6 +246,41 @@ describe("aggregate lane detection", () => {
     expect(parseLaneDetectionArguments(["--help"])).toEqual({ planOnly: false, help: true });
     for (const argument of ["--update", "-u", "--probe=one", "--fixture=alpha"]) {
       expect(() => parseLaneDetectionArguments([argument])).toThrow(/never accepts update or probe-selection/u);
+    }
+  });
+
+  test.each(["direct", "aliased"])("enters both %s CLIs but stays inert on import", async (mode) => {
+    const fixture = await createFixture({ alpha: { hover: [probe("one"), probe("two")] } });
+    for (const name of ["detect-lanes.mjs", "run-lane.mjs"]) {
+      await copyFile(new URL(`../scripts/${name}`, import.meta.url), join(fixture.packageRoot, "scripts", name));
+    }
+    const alias = join(fixture.repoRoot, "aliased package");
+    if (mode === "aliased") {
+      await symlink(fixture.packageRoot, alias, process.platform === "win32" ? "junction" : "dir");
+    }
+    const scripts = join(mode === "aliased" ? alias : fixture.packageRoot, "scripts");
+    const detector = join(scripts, "detect-lanes.mjs");
+    const runner = join(scripts, "run-lane.mjs");
+    const invoke = (...args: string[]) => spawnSync(process.execPath, args, {
+      cwd: fixture.repoRoot, encoding: "utf8", windowsHide: true, timeout: 5_000,
+    });
+    const plan = invoke(detector, "--plan");
+    expect(plan.status, plan.stderr).toBe(0);
+    expect(plan.stdout).toContain("lane-detection-plan");
+    expect(JSON.parse(plan.stdout)).toMatchObject({
+      pairs: 1, probes: 2, runs: [{ fixture: "alpha", lane: "hover", probes: 2 }],
+    });
+    expect(invoke(runner, "--help").stdout).toContain("--fixture");
+    for (const entry of [detector, runner]) {
+      const bad = invoke(entry, "--not-a-flag");
+      expect(bad.status).toBe(1);
+      expect(bad.stderr).toContain("--not-a-flag");
+      // In an eval, even a matching argv[1] is an argument rather than the entry module.
+      const imported = invoke("--input-type=module", "--eval",
+        `await import(${JSON.stringify(pathToFileURL(entry).href)}); console.log("imported");`,
+        "--", entry, "--not-a-flag");
+      expect(imported.status, imported.stderr).toBe(0);
+      expect(imported.stdout.trim()).toBe("imported");
     }
   });
 
