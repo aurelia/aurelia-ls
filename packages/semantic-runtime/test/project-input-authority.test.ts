@@ -246,8 +246,8 @@ describe('SemanticRuntimeProjectInputAuthority', () => {
     generation.host.readFile(sourceFile);
     const read = generation.readRegisteredInputs()[0]!;
     const validate = read.validate.bind(read);
-    vi.spyOn(read, 'validate').mockImplementation((scope) => {
-      const result = validate(scope);
+    vi.spyOn(read, 'validate').mockImplementation(() => {
+      const result = validate();
       authority.advance();
       return result;
     });
@@ -823,6 +823,45 @@ describe('SemanticRuntimeProjectInputAuthority', () => {
     expect(retained.tryRebaseCurrent(restored)).toBe(false);
     expect(host.fileReadCount(sourceFile)).toBe(0);
     expect(retained.belongsTo(first)).toBe(true);
+  });
+
+  test('does not carry a revoked push read through an intervening disk generation', () => {
+    const rootDir = normalize('C:/workspace/app');
+    const file = normalize(`${rootDir}/src/app.ts`);
+    const peer = normalize(`${rootDir}/src/other.ts`);
+    const host = new MutableProjectInputHost();
+    host.write(file, 'export class App {}');
+    host.write(peer, 'export class Other {}');
+    let open = true;
+    const policy = pushObservedFileContentPolicy(file, peer);
+    const authority = new SemanticRuntimeProjectInputAuthority(host, {
+      authorityForRead: descriptor =>
+        !open && descriptor.kind === SemanticRuntimeProjectInputReadKind.FileContent && descriptor.fileName === file
+          ? null
+          : policy.authorityForRead(descriptor),
+    });
+    const first = authority.capture({ projectKey: 'app', rootDir });
+    const retained = first.createReadScope('app');
+    const unrelated = first.createReadScope('other');
+    retained.host.readFile(file);
+    unrelated.host.readFile(peer);
+    const original = retained.readRegisteredInputs()[0]!;
+    expect(original.currentnessAuthority.mode).toBe(SemanticRuntimeProjectInputCurrentnessMode.PushObserved);
+
+    open = false;
+    authority.advance([new SemanticRuntimeProjectInputChange(SemanticRuntimeProjectInputChangeKind.FileValue, file)]);
+    const disk = authority.capture({ projectKey: 'app', rootDir });
+    const fresh = disk.createReadScope('fresh');
+    expect(fresh.host.readFile(file)).toEqual(original.value);
+    expect(fresh.readRegisteredInputs()[0]!.currentnessAuthority.mode)
+      .toBe(SemanticRuntimeProjectInputCurrentnessMode.PullValidated);
+    expect(unrelated.tryRebaseCurrent(disk)).toBe(true);
+    expect(retained.tryRebaseCurrent(disk)).toBe(false);
+
+    open = true;
+    authority.advance([new SemanticRuntimeProjectInputChange(SemanticRuntimeProjectInputChangeKind.FileValue, file)]);
+    expect(original.validateObservedValue().isCurrent).toBe(false);
+    expect(fresh.readRegisteredInputs()[0]!.validateObservedValue().isCurrent).toBe(true);
   });
 
   test('does not poll while refusing a no-op PushObserved file event', () => {

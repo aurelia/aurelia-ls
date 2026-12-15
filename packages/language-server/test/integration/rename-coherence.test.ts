@@ -253,6 +253,58 @@ test("template pulls stay clear across cross-file bindable rename cycles", async
   }
 });
 
+test("a pull between a clean script close and reopen does not strand a template rename", async () => {
+  const html = "<p>${state}</p>";
+  const script = [
+    "import { customElement } from 'aurelia';",
+    "import template from './app.html';",
+    "@customElement({ name: 'app-root', template })",
+    "export class AppRoot { state = 'ready'; }",
+  ].join("\n");
+  const root = createAureliaAppFixture({ "src/app.html": html, "src/app.ts": script });
+  const template = fileUri(root, "src/app.html");
+  const owner = fileUri(root, "src/app.ts");
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(root);
+  const target = { textDocument: { uri: template }, position: positionAt(html, html.indexOf("state") + 1) };
+  const prepare = () => connection.sendRequest("textDocument/prepareRename", target);
+  const close = () => connection.sendNotification("textDocument/didClose", { textDocument: { uri: owner } });
+  try {
+    await initialize(connection, child, getStderr, root);
+    openDocument(connection, template, "html", html);
+    openDocument(connection, owner, "typescript", script);
+    await expect(prepare()).resolves.toMatchObject({ placeholder: "state" });
+
+    // Same bytes and version throughout. A query while the owner is closed re-admits it from disk.
+    await close();
+    expect(await pullDiagnostics(template, 30_000)).toEqual([]);
+    openDocument(connection, owner, "typescript", script);
+    await expect(prepare()).resolves.toMatchObject({ placeholder: "state" });
+    const edit = await connection.sendRequest<RenameResult>("textDocument/rename", { ...target, newName: "state2" });
+    expect(collectEdits(edit)).toHaveLength(2);
+    for (const [uri, text] of [[template, html], [owner, script]]) {
+      const start = text.indexOf("state");
+      expect(edit.documentChanges).toContainEqual({
+        textDocument: { uri, version: 1 },
+        edits: [{ range: { start: positionAt(text, start), end: positionAt(text, start + 5) }, newText: "state2" }],
+      });
+    }
+
+    // Equal text on transfer must not pin the old value once disk actually changes.
+    await close();
+    fs.writeFileSync(path.join(root, "src/app.ts"), script.replace("state", "heading"));
+    expect(await pullDiagnostics(template, 30_000)).toContainEqual(expect.objectContaining({
+      code: "missing-expression-member", message: expect.stringContaining("state"),
+    }));
+    fs.writeFileSync(path.join(root, "src/app.ts"), script);
+    await expect(prepare()).resolves.toMatchObject({ placeholder: "state" });
+  } finally {
+    dispose();
+    child.kill("SIGKILL");
+    await waitForExit(child);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}, 60_000);
+
 test("closed TypeScript source changes invalidate open template diagnostics", async () => {
   const fixture = copyFixtureDirectory(helloWorldFixture);
   const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);

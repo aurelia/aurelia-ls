@@ -411,15 +411,15 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
   /**
    * Whether this exact read provenance permits attempting a move into a later input generation.
    *
-   * A relevant event permanently revokes a PushObserved capability even when the observed value later cycles back to
-   * the same revision. Reusing that value would leave immutable computation closures carrying the older revoked event
-   * witness. Pull validation, immutable snapshots, and currentness-authority transitions retain their existing
-   * exact-read rebase behavior.
+   * A relevant event revokes a PushObserved capability even when the bytes are unchanged. In particular, a clean
+   * editor close can switch the read to pull-validated disk. Rebasing the scope alone would leave the committed
+   * computation's immutable read closure with the revoked push witness when the editor reopens. Require fresh
+   * materialization for mutable targets. An explicit immutable snapshot still recaptures by identity and value.
    */
   canAttemptRebaseForGeneration(currentnessAuthority: SemanticRuntimeProjectInputReadCurrentness): boolean {
     return !(
-      sameProjectInputReadCurrentness(this.currentnessAuthority, currentnessAuthority)
-      && currentnessAuthority.mode === SemanticRuntimeProjectInputCurrentnessMode.PushObserved
+      this.currentnessAuthority.mode === SemanticRuntimeProjectInputCurrentnessMode.PushObserved
+      && currentnessAuthority.mode !== SemanticRuntimeProjectInputCurrentnessMode.SessionSnapshot
       && this.authority.mayHaveChanged(this.descriptor, this.observedEventSequence)
     );
   }
