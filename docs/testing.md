@@ -19,6 +19,45 @@ LSP detection. `pnpm test:ide:support` is a bounded cross-platform subset. Inspe
 [root scripts](../package.json) and [CI steps](../.github/workflows/ci.yml) for exact membership. A `:built`
 command assumes the relevant emitted JavaScript is already current. An inventory, `--plan` or `--list` is not a test result.
 
+## Did this test exercise this owner?
+
+Use the opt-in [owner coverage command](../scripts/owner-coverage/run.mjs) after building the relevant packages.
+It runs **one exact Vitest file** against one TypeScript implementation with an adjacent `out` JS/map pair.
+It adds no build or install step and leaves default test selection alone. Selected tests still perform
+their normal setup and side effects. From the repository root:
+
+```sh
+node scripts/owner-coverage/run.mjs --owner packages/semantic-runtime/src/kernel/store.ts --test packages/semantic-runtime/test/kernel-publication.test.ts --hit replacePublication --miss replaceOwnedPublication
+node scripts/owner-coverage/run.mjs --owner packages/language-server/src/handlers/diagnostics.ts --test packages/language-server/test/unit/diagnostics.test.ts --name "omits only client-owned parser rows" --hit documentDiagnostics --hit isClientOwnedProjectConfigurationParserDiagnostic
+node scripts/owner-coverage/run.mjs --stdio
+```
+
+`pnpm run coverage:owner` accepts the same flags. Use repository-relative paths with forward slashes.
+`--name` is a literal fragment of one full test title. Repeat `--hit` or `--miss` to require a positive
+or zero call count on a **unique raw V8 function name**. A missing function isn't a zero.
+
+- **Worker:** the first example loads source, the second loads emitted JS under the normal aliases.
+  The [provider](../scripts/owner-coverage/provider.mjs) selects the observed script *before* Vitest
+  remaps it. Including both paths as a glob can merge synthetic zeros for the unused twin.
+  Check `worker.script`, the executed test titles and the remapped counts. Vite can wrap or rename
+  methods: a raw witness is not a generated-to-source position. No subprocess coverage is inferred.
+- **Stdio sample:** only `--stdio` collects the [diagnostic lifecycle](../packages/language-server/test/integration/diagnostic-pull-lifecycle.test.ts)
+  server. It checks shutdown/exit on success so the child can flush its own profile. Ordinary teardown
+  still hard-kills the server. Expect six handler calls, three native-configuration checks and zero
+  client-owned parser checks in that HTML cycle. The Vitest worker did not run the handler. Keep
+  these counts separate; other servers, extension hosts, Workers and browsers are not measured.
+
+The command prints a fresh directory under `.temp/owner-coverage` or accepts `--out` with a **new**
+directory under an existing parent. Keep it private: a raw child profile can be large and contain paths
+and source data. Use `node scripts/owner-coverage/run.mjs --verify DIRECTORY` to recheck the original
+receipt, evidence and selected files without rerunning tests. This is local consistency checking, not
+proof that every dependency was rebuilt. A failed test, missing or ambiguous script, stale selected
+emit or absent required profile fails the command; don't count an incomplete run as untouched code.
+
+Run the collector controls with `node --test --test-concurrency=1 scripts/owner-coverage/*.test.mjs`
+after building semantic-runtime. Coverage helps find a path to challenge. It doesn't establish that
+the assertion would catch a bad result, or how the implementation scales.
+
 ## Give an application a history
 
 The [assignment-form regression](../packages/language-server/test/integration/diagnostics-workspace-history.test.ts)
