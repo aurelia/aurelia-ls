@@ -1,12 +1,30 @@
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { reportFixtureSelectionErrors, selectFixturePaths } from './fixture-selection.mjs';
 import {
   appBuilderGeneratedFixtureDetailRequest,
   appBuilderGeneratedFixturePublicResponseSnapshot,
   normalizeFixtureRootValue,
 } from './app-builder-generated-fixture-snapshots.mjs';
-import {
+
+const packageRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
+const workspaceRoot = path.resolve(packageRoot, '../..');
+const manifestName = 'semantic-fixture.json';
+
+const writeVerificationSnapshots = process.argv.includes('--write');
+const { paths: manifests, errors } = await selectFixturePaths({
+  args: process.argv.slice(2).filter((arg) => arg !== '--write'),
+  defaults: [
+    { root: path.join(packageRoot, 'fixtures/app-builder') },
+    { root: path.join(packageRoot, 'fixtures/pressure') },
+  ],
+  collect: collectManifestFiles,
+  manifestName,
+});
+
+// Do not boot the runtime just to reject a bad selection.
+const {
   ExpectedSemanticEffect,
   ExpectedSemanticEffectFilter,
   FixtureVerificationRequest,
@@ -17,78 +35,32 @@ import {
   readFixtureVerificationSnapshot,
   sourcePlanHasCompleteText,
   verifyFixtureEffects,
-} from '../out/index.js';
+} = errors.length === 0 ? await import('../out/index.js') : {};
 
-const packageRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
-const workspaceRoot = path.resolve(packageRoot, '../..');
-const defaultManifestRoots = [
-  path.join(packageRoot, 'fixtures/app-builder'),
-  path.join(packageRoot, 'fixtures/pressure'),
-];
-
-const writeVerificationSnapshots = process.argv.includes('--write');
-const requestedRootArgs = process.argv.slice(2).filter((arg) => arg !== '--write');
-const requestedRoots = await Promise.all(requestedRootArgs.map(resolveRequestedRoot));
-const manifests = requestedRoots.length > 0
-  ? await discoverManifestFiles(requestedRoots)
-  : await discoverManifestFiles(defaultManifestRoots);
-const results = [];
-
-for (const manifestPath of manifests) {
-  results.push(await verifyFixtureManifest(manifestPath, { writeVerificationSnapshots }));
-}
-
-const failed = results.filter((result) => !result.ok);
-const summary = {
-  ok: failed.length === 0 && (requestedRoots.length === 0 || results.length > 0),
-  fixtureCount: results.length,
-  fixtures: results,
-};
-
-if (!summary.ok) {
-  console.error(JSON.stringify(summary, null, 2));
-  process.exitCode = 1;
+if (errors.length > 0) {
+  reportFixtureSelectionErrors(errors);
 } else {
-  console.log(JSON.stringify(summary, null, 2));
-}
-
-async function discoverManifestFiles(roots) {
-  const discovered = [];
-  for (const root of roots) {
-    await collectManifestFiles(root, discovered);
+  const results = [];
+  for (const manifestPath of manifests) {
+    results.push(await verifyFixtureManifest(manifestPath, { writeVerificationSnapshots }));
   }
-  return discovered.sort();
-}
-
-async function resolveRequestedRoot(arg) {
-  if (path.isAbsolute(arg)) {
-    return path.resolve(arg);
+  const summary = {
+    ok: results.every((result) => result.ok),
+    fixtureCount: results.length,
+    fixtures: results,
+  };
+  if (!summary.ok) {
+    console.error(JSON.stringify(summary, null, 2));
+    process.exitCode = 1;
+  } else {
+    console.log(JSON.stringify(summary, null, 2));
   }
-  const candidates = [
-    path.resolve(packageRoot, arg),
-    path.resolve(workspaceRoot, arg),
-    path.resolve(process.cwd(), arg),
-  ];
-  for (const candidate of candidates) {
-    if (await isManifestRoot(candidate) || await directoryExists(candidate)) {
-      return candidate;
-    }
-  }
-  return candidates[0];
-}
-
-async function isManifestRoot(root) {
-  return await fileExists(root) || await fileExists(path.join(root, 'semantic-fixture.json'));
 }
 
 async function collectManifestFiles(root, discovered) {
-  if (isSupportedManifestName(path.basename(root))) {
-    discovered.push(root);
-    return;
-  }
   for (const entry of await readdirIfExists(root)) {
     const childPath = path.join(root, entry.name);
-    if (entry.isFile() && isSupportedManifestName(entry.name)) {
+    if (entry.isFile() && entry.name === manifestName) {
       discovered.push(childPath);
     } else if (entry.isDirectory()) {
       await collectManifestFiles(childPath, discovered);
@@ -162,10 +134,6 @@ async function verifyFixtureManifest(manifestPath, options) {
     generatedAppBuilderIdempotencyIssues: generatedAppBuilderIdempotencyVerification.failures.length,
     failures,
   };
-}
-
-function isSupportedManifestName(fileName) {
-  return fileName === 'semantic-fixture.json';
 }
 
 function expectedEffectsFromManifest(manifest) {
@@ -730,18 +698,6 @@ async function fileExists(filePath) {
     return true;
   } catch (error) {
     if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR' || error?.code === 'EISDIR') {
-      return false;
-    }
-    throw error;
-  }
-}
-
-async function directoryExists(dirPath) {
-  try {
-    await readdir(dirPath);
-    return true;
-  } catch (error) {
-    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') {
       return false;
     }
     throw error;

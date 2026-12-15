@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { reportFixtureSelectionErrors, selectFixturePaths } from './fixture-selection.mjs';
 
 const packageRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const workspaceRoot = path.resolve(packageRoot, '../..');
@@ -20,48 +21,43 @@ const defaultFixtureRootSpecs = [
     include: (root) => isDefaultTypecheckPressureFixtureName(path.basename(root)),
   },
 ];
-const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'aurelia-ls-fixture-typecheck-'));
-
-try {
-  const requestedRoots = await Promise.all(process.argv.slice(2).map(resolveRequestedRoot));
-  const fixtureRoots = requestedRoots.length > 0
-    ? await discoverTypecheckableFixtureRoots(requestedRoots.map((root) => ({
-        root,
-        include: () => true,
-      })))
-    : await discoverTypecheckableFixtureRoots(defaultFixtureRootSpecs);
-  const pathMappings = await aureliaPackagePathMappings();
-  const results = [];
-
-  for (const root of fixtureRoots) {
-    results.push(await typecheckFixture(root, pathMappings));
-  }
-
-  const failed = results.filter((result) => !result.ok);
-  const summary = {
-    ok: failed.length === 0,
-    fixtureCount: results.length,
-    fixtures: results,
-  };
-  if (failed.length > 0) {
-    console.error(JSON.stringify(summary, null, 2));
-    process.exitCode = 1;
-  } else {
-    console.log(JSON.stringify(summary, null, 2));
-  }
-} finally {
-  await rm(tempRoot, { recursive: true, force: true });
+const { paths, errors } = await selectFixturePaths({
+  args: process.argv.slice(2),
+  defaults: defaultFixtureRootSpecs,
+  collect: collectTypecheckableFixtureRoots,
+});
+if (errors.length > 0) {
+  reportFixtureSelectionErrors(errors);
+} else {
+  await runTypechecks(paths);
 }
 
-async function discoverTypecheckableFixtureRoots(rootSpecs) {
-  const discovered = [];
-  for (const spec of rootSpecs) {
-    await collectTypecheckableFixtureRoots(spec.root, discovered, spec.include);
+async function runTypechecks(fixtureRoots) {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'aurelia-ls-fixture-typecheck-'));
+  try {
+    const pathMappings = await aureliaPackagePathMappings();
+    const results = [];
+    for (const root of fixtureRoots) {
+      results.push(await typecheckFixture(root, pathMappings, tempRoot));
+    }
+
+    const summary = {
+      ok: results.every((result) => result.ok),
+      fixtureCount: results.length,
+      fixtures: results,
+    };
+    if (!summary.ok) {
+      console.error(JSON.stringify(summary, null, 2));
+      process.exitCode = 1;
+    } else {
+      console.log(JSON.stringify(summary, null, 2));
+    }
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
   }
-  return discovered.sort();
 }
 
-async function collectTypecheckableFixtureRoots(root, discovered, include) {
+async function collectTypecheckableFixtureRoots(root, discovered, include = () => true) {
   const hasTsconfig = await fileExists(path.join(root, 'tsconfig.json'));
   const hasPackageTypecheck = await fileExists(path.join(root, 'package.json'))
     && hasTsconfig;
@@ -81,23 +77,6 @@ async function collectTypecheckableFixtureRoots(root, discovered, include) {
   discovered.push(root);
 }
 
-async function resolveRequestedRoot(arg) {
-  if (path.isAbsolute(arg)) {
-    return path.resolve(arg);
-  }
-  const candidates = [
-    path.resolve(packageRoot, arg),
-    path.resolve(workspaceRoot, arg),
-    path.resolve(process.cwd(), arg),
-  ];
-  for (const candidate of candidates) {
-    if (await fileExists(path.join(candidate, 'package.json')) || await directoryExists(candidate)) {
-      return candidate;
-    }
-  }
-  return candidates[0];
-}
-
 async function aureliaPackagePathMappings() {
   const mappings = {};
   for (const packageRoot of frameworkPackageRoots) {
@@ -115,24 +94,24 @@ async function aureliaPackagePathMappings() {
       if (!await fileExists(typesPath)) {
         continue;
       }
-      mappings[packageJson.name] = [slash(path.relative(workspaceRoot, typesPath))];
+      mappings[packageJson.name] = [slash(typesPath)];
     }
   }
   const frameworkViteTypes = path.join(workspaceRoot, 'aurelia/node_modules/vite/dist/node/index.d.ts');
   if (await fileExists(frameworkViteTypes)) {
     // Tooling declarations and fixture configs must share one Vite type universe across major versions.
-    mappings.vite = [slash(path.relative(workspaceRoot, frameworkViteTypes))];
+    mappings.vite = [slash(frameworkViteTypes)];
   }
   return mappings;
 }
 
-async function typecheckFixture(root, pathMappings) {
+async function typecheckFixture(root, pathMappings, tempRoot) {
   const packageJson = await readJsonIfExists(path.join(root, 'package.json'));
   const tsconfigPath = path.join(root, 'tsconfig.json');
   if (packageJson == null || !await fileExists(tsconfigPath)) {
     const sourceFiles = await collectTypeScriptFixtureSourceFiles(root);
     if (sourceFiles.length > 0) {
-      return typecheckSourceOnlyFixture(root, sourceFiles, pathMappings);
+      return typecheckSourceOnlyFixture(root, sourceFiles, pathMappings, tempRoot);
     }
     return {
       fixture: slash(path.relative(workspaceRoot, root)),
@@ -141,18 +120,12 @@ async function typecheckFixture(root, pathMappings) {
     };
   }
 
-  const overlayPath = path.join(tempRoot, `${safeFileName(path.relative(packageRoot, root))}.tsconfig.json`);
-  await writeFile(overlayPath, JSON.stringify({
-    extends: slash(tsconfigPath),
-    compilerOptions: {
-      baseUrl: slash(workspaceRoot),
-      paths: pathMappings,
-      ignoreDeprecations: '6.0',
-      noEmit: true,
-    },
-  }, null, 2));
-
-  const diagnostics = readTypecheckDiagnostics(overlayPath);
+  // Extending a fixture from a temporary tsconfig can select the temp directory's
+  // implicit **/* (including another fixture's HTML shim) instead of the app.
+  const config = ts.readConfigFile(tsconfigPath, ts.sys.readFile);
+  const diagnostics = config.error
+    ? [formatDiagnostic(config.error)]
+    : readTypecheckDiagnostics(root, config.config, pathMappings, tsconfigPath);
 
   return {
     fixture: slash(path.relative(workspaceRoot, root)),
@@ -162,8 +135,7 @@ async function typecheckFixture(root, pathMappings) {
   };
 }
 
-async function typecheckSourceOnlyFixture(root, sourceFiles, pathMappings) {
-  const overlayPath = path.join(tempRoot, `${safeFileName(path.relative(packageRoot, root))}.tsconfig.json`);
+async function typecheckSourceOnlyFixture(root, sourceFiles, pathMappings, tempRoot) {
   const templateModulePath = path.join(tempRoot, 'fixture-template-modules.d.ts');
   await writeFile(templateModulePath, [
     "declare module '*.html' {",
@@ -172,7 +144,7 @@ async function typecheckSourceOnlyFixture(root, sourceFiles, pathMappings) {
     '}',
     '',
   ].join('\n'));
-  await writeFile(overlayPath, JSON.stringify({
+  const diagnostics = readTypecheckDiagnostics(root, {
     compilerOptions: {
       target: 'ES2022',
       module: 'ESNext',
@@ -181,15 +153,9 @@ async function typecheckSourceOnlyFixture(root, sourceFiles, pathMappings) {
       strict: true,
       skipLibCheck: true,
       allowArbitraryExtensions: true,
-      baseUrl: slash(workspaceRoot),
-      paths: pathMappings,
-      ignoreDeprecations: '6.0',
-      noEmit: true,
     },
     files: [...sourceFiles, templateModulePath].map(slash),
-  }, null, 2));
-
-  const diagnostics = readTypecheckDiagnostics(overlayPath);
+  }, pathMappings);
 
   return {
     fixture: slash(path.relative(workspaceRoot, root)),
@@ -200,17 +166,22 @@ async function typecheckSourceOnlyFixture(root, sourceFiles, pathMappings) {
   };
 }
 
-function readTypecheckDiagnostics(configPath) {
-  const config = ts.readConfigFile(configPath, ts.sys.readFile);
-  if (config.error != null) {
-    return [formatDiagnostic(config.error)];
-  }
+function readTypecheckDiagnostics(root, config, pathMappings, configPath) {
   const parsed = ts.parseJsonConfigFileContent(
-    config.config,
+    config,
     ts.sys,
-    path.dirname(configPath),
+    root,
+    { ignoreDeprecations: '6.0', noEmit: true },
+    configPath,
   );
-  const program = ts.createProgram(parsed.fileNames, parsed.options);
+  if (parsed.fileNames.length === 0 && parsed.errors.length === 0) {
+    return ['No TypeScript inputs selected. For solution configurations, select the referenced projects directly.'];
+  }
+  const program = ts.createProgram({
+    rootNames: parsed.fileNames,
+    options: { ...parsed.options, paths: { ...pathMappings, ...parsed.options.paths } },
+    projectReferences: parsed.projectReferences,
+  });
   return [...parsed.errors, ...ts.getPreEmitDiagnostics(program)].map(formatDiagnostic);
 }
 
@@ -258,18 +229,6 @@ async function fileExists(filePath) {
   }
 }
 
-async function directoryExists(dirPath) {
-  try {
-    await readdir(dirPath);
-    return true;
-  } catch (error) {
-    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') {
-      return false;
-    }
-    throw error;
-  }
-}
-
 async function collectTypeScriptFixtureSourceFiles(root) {
   const srcRoot = path.join(root, 'src');
   const files = [];
@@ -292,10 +251,6 @@ async function collectTypeScriptFiles(root, files) {
 
 function slash(value) {
   return value.replaceAll(path.sep, '/');
-}
-
-function safeFileName(value) {
-  return slash(value).replace(/[^a-z0-9._-]/gi, '_');
 }
 
 function isDefaultTypecheckPressureFixtureName(fileName) {

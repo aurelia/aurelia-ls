@@ -4,59 +4,68 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { reportFixtureSelectionErrors, selectFixturePaths } from './fixture-selection.mjs';
 
 const packageRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const workspaceRoot = path.resolve(packageRoot, '../..');
 const workspaceRequire = createRequire(path.join(workspaceRoot, 'package.json'));
-const { chromium } = workspaceRequire('playwright');
-const defaultFixtureRoot = path.join(packageRoot, 'fixtures/app-builder');
-const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'aurelia-ls-fixture-runtime-'));
-
-const start = Number(process.env.FIXTURE_RUNTIME_START ?? process.env.SMOKE_START ?? 0);
-const limitValue = process.env.FIXTURE_RUNTIME_LIMIT ?? process.env.SMOKE_LIMIT;
-const limit = limitValue == null ? Number.POSITIVE_INFINITY : Number(limitValue);
 const keepTemp = process.env.FIXTURE_RUNTIME_KEEP_TEMP === '1';
 
-const requestedRootSpecs = process.argv.slice(2);
-const fixtureRootSpecs = requestedRootSpecs.length === 0
-  ? [defaultFixtureRoot]
-  : await Promise.all(requestedRootSpecs.map(resolveRequestedRoot));
-
-try {
-  const fixtureRoots = (await discoverRunnableFixtureRoots(fixtureRootSpecs)).slice(start, start + limit);
-  const results = [];
-  for (const fixtureRoot of fixtureRoots) {
-    results.push(await smokeFixtureRuntime(fixtureRoot));
-  }
-
-  const failures = results.filter((result) => !result.ok);
-  const summary = {
-    ok: failures.length === 0,
-    tempRoot: slash(tempRoot),
-    start,
-    limit: Number.isFinite(limit) ? limit : null,
-    fixtureCount: results.length,
-    failures,
-    fixtures: results,
-  };
-  if (failures.length > 0) {
-    console.error(JSON.stringify(summary, null, 2));
-    process.exitCode = 1;
-  } else {
-    console.log(JSON.stringify(summary, null, 2));
-  }
-} finally {
-  if (!keepTemp && process.exitCode !== 1) {
-    await rm(tempRoot, { recursive: true, force: true });
-  }
+const { paths, errors } = await selectFixturePaths({
+  args: process.argv.slice(2),
+  defaults: [{ root: path.join(packageRoot, 'fixtures/app-builder') }],
+  collect: collectRunnableFixtureRoots,
+});
+const start = shardBound('FIXTURE_RUNTIME_START', 'SMOKE_START', 0);
+const limit = shardBound('FIXTURE_RUNTIME_LIMIT', 'SMOKE_LIMIT', Number.POSITIVE_INFINITY);
+if (errors.length > 0) {
+  reportFixtureSelectionErrors(errors);
+} else {
+  await runSmoke(paths.slice(start, start + limit));
 }
 
-async function discoverRunnableFixtureRoots(rootSpecs) {
-  const discovered = [];
-  for (const root of rootSpecs) {
-    await collectRunnableFixtureRoots(root, discovered);
+function shardBound(primary, fallback, defaultValue) {
+  const option = process.env[primary] == null ? fallback : primary;
+  const raw = process.env[option];
+  if (raw == null) return defaultValue;
+  const value = Number(raw);
+  if (!raw.trim() || !Number.isSafeInteger(value) || value < 0) {
+    errors.push({ option, value: raw, reason: 'expected-nonnegative-safe-integer' });
   }
-  return discovered.sort();
+  return value;
+}
+
+async function runSmoke(fixtureRoots) {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'aurelia-ls-fixture-runtime-'));
+  try {
+    const results = [];
+    for (const fixtureRoot of fixtureRoots) {
+      results.push(await smokeFixtureRuntime(fixtureRoot, tempRoot));
+    }
+
+    const failures = results.filter((result) => !result.ok);
+    const summary = {
+      ok: failures.length === 0,
+      tempRoot: slash(tempRoot),
+      start,
+      limit: Number.isFinite(limit) ? limit : null,
+      eligibleFixtureCount: paths.length,
+      emptyShard: fixtureRoots.length === 0,
+      fixtureCount: results.length,
+      failures,
+      fixtures: results,
+    };
+    if (failures.length > 0) {
+      console.error(JSON.stringify(summary, null, 2));
+      process.exitCode = 1;
+    } else {
+      console.log(JSON.stringify(summary, null, 2));
+    }
+  } finally {
+    if (!keepTemp && process.exitCode !== 1) {
+      await rm(tempRoot, { recursive: true, force: true });
+    }
+  }
 }
 
 async function collectRunnableFixtureRoots(root, discovered) {
@@ -75,9 +84,9 @@ async function collectRunnableFixtureRoots(root, discovered) {
   }
 }
 
-async function smokeFixtureRuntime(fixtureRoot) {
+async function smokeFixtureRuntime(fixtureRoot, tempRoot) {
   const fixtureName = slash(path.relative(packageRoot, fixtureRoot));
-  const copiedRoot = await copyFixture(fixtureRoot);
+  const copiedRoot = await copyFixture(fixtureRoot, tempRoot);
   const install = runShell('pnpm install --silent --no-frozen-lockfile', copiedRoot, 180_000);
   if (!install.ok) {
     return failedFixture(fixtureName, 'install', install, copiedRoot);
@@ -105,7 +114,7 @@ async function smokeFixtureRuntime(fixtureRoot) {
   };
 }
 
-async function copyFixture(fixtureRoot) {
+async function copyFixture(fixtureRoot, tempRoot) {
   const copiedRoot = path.join(tempRoot, safeFileName(path.relative(packageRoot, fixtureRoot)));
   await rm(copiedRoot, { recursive: true, force: true });
   await cp(fixtureRoot, copiedRoot, { recursive: true });
@@ -113,6 +122,7 @@ async function copyFixture(fixtureRoot) {
 }
 
 async function renderFixture(root) {
+  const { chromium } = workspaceRequire('playwright');
   const fixtureRequire = createRequire(path.join(root, 'package.json'));
   const { createServer } = await import(pathToFileURL(fixtureRequire.resolve('vite')).href);
   const server = await createServer({
@@ -197,23 +207,6 @@ function failedFixture(fixture, phase, detail, copiedRoot) {
   };
 }
 
-async function resolveRequestedRoot(arg) {
-  if (path.isAbsolute(arg)) {
-    return path.resolve(arg);
-  }
-  const candidates = [
-    path.resolve(packageRoot, arg),
-    path.resolve(workspaceRoot, arg),
-    path.resolve(process.cwd(), arg),
-  ];
-  for (const candidate of candidates) {
-    if (await directoryExists(candidate)) {
-      return candidate;
-    }
-  }
-  return candidates[0];
-}
-
 async function readJsonIfExists(filePath) {
   try {
     return JSON.parse(await readFile(filePath, 'utf8'));
@@ -231,18 +224,6 @@ async function fileExists(filePath) {
     return true;
   } catch (error) {
     if (error?.code === 'ENOENT') {
-      return false;
-    }
-    throw error;
-  }
-}
-
-async function directoryExists(dirPath) {
-  try {
-    await readdir(dirPath);
-    return true;
-  } catch (error) {
-    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') {
       return false;
     }
     throw error;

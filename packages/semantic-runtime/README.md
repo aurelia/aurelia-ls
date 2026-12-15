@@ -40,9 +40,12 @@ pnpm --filter @aurelia-ls/semantic-runtime contract:suite -- --domain forms --ti
 ```
 
 The suite builds once, then runs the selected row-backed contracts. Use `--list`
-to see available routes, domains, tiers, and scripts. Route filters accept exact
-route IDs or dotted prefixes. The contracts check semantic effects and exported
-product rows without depending on snapshots or internal helper structure.
+alone to see the registry, or with filters to preview the selection without
+building. Route filters accept exact IDs, aliases and dotted prefixes. Repeat a
+filter or separate alternatives with commas or semicolons. Routes, domains and
+tiers intersect; unknown or blank terms and empty selections fail before build.
+The contracts check semantic effects and exported product rows without depending
+on snapshots or internal helper structure.
 Successful child scripts are compact by default; use `--verbose` for full JSON
 while debugging.
 
@@ -52,6 +55,23 @@ Run generic fixture typechecking or manifest-backed effect verification with:
 pnpm --filter @aurelia-ls/semantic-runtime check:fixture-typecheck
 pnpm --filter @aurelia-ls/semantic-runtime check:fixture-manifests
 ```
+
+The fixture checks accept directories (including collections); manifest verification
+also accepts a `semantic-fixture.json` file. Relative paths resolve from this package,
+then the workspace, then the invoking directory. Each input must exist and select at
+least one eligible fixture. Selection errors are reported together before running any
+fixture or writing verification snapshots. Overlapping inputs run each path once.
+Packages with a tsconfig use its file selection; for inputless solution configs
+select the referenced projects directly. Source-only fixtures use TypeScript
+files under `src` and an HTML declaration shim.
+
+Without arguments, typechecking selects generated fixtures and `app-pattern-*` /
+`app-builder-*` pressure fixtures; manifest verification scans both collections.
+`check:fixture-runtime` defaults to runnable generated apps and installs and builds
+copies. Its optional `FIXTURE_RUNTIME_START` and `FIXTURE_RUNTIME_LIMIT` (fallbacks
+`SMOKE_START` and `SMOKE_LIMIT`) are nonnegative integers applied after selection.
+A zero limit or a start past the last app reports `emptyShard: true` and the
+pre-slice `eligibleFixtureCount`; it cannot hide a missing root.
 
 Fixture lanes have distinct roles. `fixtures/pressure` contains analyzer
 pressure, including migrated app-pattern fixtures. Its `app-builder-*` entries
