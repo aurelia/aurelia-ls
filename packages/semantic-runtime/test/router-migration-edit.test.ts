@@ -235,3 +235,33 @@ test('a second viewport, dynamic default, lazy identity or competing written id 
     expect(edit(rows[0]!.text), script).toMatchObject({ status: 'refused', edit: null });
   }
 }, 120_000);
+
+test('a change in physical ownership revokes a cached edit even when the file bytes are identical', async () => {
+  const { root, dispose: remove } = routerReviewApp('installed');
+  dispose.push(remove);
+  const host = new NodeSemanticRuntimeProjectInputHost();
+  const physical = host.realpath.bind(host);
+  const file = path.join(root, 'app.html');
+  let linked = false;
+  vi.spyOn(host, 'realpath').mockImplementation(value => linked && path.resolve(value) === file
+    ? path.resolve(root, '../elsewhere/app.html') : physical(value));
+  const runtime = await createSemanticRuntime({
+    workspaceRoot: root, projects: [{ rootDir: root, projectKey: request.projectKey }],
+    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(host),
+  });
+  dispose.push(() => runtime.retireWorkspaceIncarnation());
+  const check = () => {
+    const { rows, revision } = runtime.routerMigration(request).value;
+    return runtime.routerMigrationEdit({ ...request, revision, siteId: rows[0]!.siteId });
+  };
+  const initial = check();
+  expect(initial.value.status).toBe('proposed');
+  expect(check().value.proposalId).toBe(initial.value.proposalId);
+  linked = true;
+  expect(receipt(initial)?.isCurrent()).toBe(false);
+  expect(check().value).toMatchObject({
+    status: 'refused', edit: null, proposalId: null, reason: expect.stringMatching(/link inside this workspace/),
+  });
+  linked = false;
+  expect(check().value).toEqual(initial.value);
+}, 90_000);

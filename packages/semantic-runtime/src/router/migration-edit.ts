@@ -1,8 +1,10 @@
+import path from 'node:path';
 import type {
   SemanticRouterMigrationEdit as Edit, SemanticRouterMigrationEditOutcome as Outcome, SemanticRouterMigrationOutcome as OutcomeBase,
   SemanticRouterMigrationEditPlacement as PlacementReview, SemanticRouterMigrationEntry as Entry,
   SemanticRouterMigrationSource as Source,
 } from '../api/router-migration.js';
+import { isHostPathWithin, sameHostPath } from '../boot/host-files.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import type { SemanticRouterMigrationTarget } from '../framework/versions.js';
 import type { KernelStore } from '../kernel/store.js';
@@ -37,6 +39,7 @@ export interface MigrationEditRefusal {
 }
 
 export interface MigrationEditProof {
+  readonly physicalSource: string;
   readonly edit: Edit;
   readonly placements: readonly PlacementProof[];
   readonly errors: readonly string[];
@@ -211,6 +214,18 @@ export function inspectMigrationSite(
 ): MigrationEditProof | MigrationEditRefusal | string {
   const first = entries[0]!;
   const source = edit ? { ...edit.source, end: edit.source.start + edit.newText.length } : first.source;
+  // Lexical ownership is established by the inventory, but a directory
+  // inside it may be a link. Respect an explicitly opened workspace alias;
+  // below it, require the project and source to keep their relative paths.
+  // Read through the generation so retargeting invalidates a warm proposal.
+  const { workspaceRootDir, rootDir, inputGeneration: { host } } = app.project;
+  const root = host.realpath(workspaceRootDir);
+  const physicalSource = host.realpath(source.filePath);
+  if (!isHostPathWithin(rootDir, workspaceRootDir) || !isHostPathWithin(source.filePath, rootDir)
+    || !sameHostPath(host.realpath(rootDir), path.resolve(root, path.relative(workspaceRootDir, rootDir)))
+    || !sameHostPath(physicalSource, path.resolve(root, path.relative(workspaceRootDir, source.filePath)))) {
+    return 'The project or source resolves through a link inside this workspace. Open its actual folder and review again.';
+  }
   const { groups, resolver } = collectMigrationGroups(store, app, signal, ROUTER_EDIT_TARGET, source);
   const [group] = groups.values();
   if (groups.size !== 1 || !group || group.length !== entries.length) {
@@ -264,7 +279,7 @@ export function inspectMigrationSite(
   }
   return {
     edit: edit ?? { source, oldText: first.text, newText: [...proposals][0]! },
-    placements, errors: sourceErrors(app, source, edit),
+    physicalSource, placements, errors: sourceErrors(app, source, edit),
   };
 }
 
@@ -284,6 +299,7 @@ function checkIssued(effect: EffectProof, label: string): string | null {
 export function verifyMigrationChange(
   entries: readonly Entry[], current: MigrationEditProof, edited: MigrationEditProof,
 ): MigrationEditDecision | string {
+  if (!sameHostPath(current.physicalSource, edited.physicalSource)) return 'The physical source changed during review.';
   if (JSON.stringify(current.errors) !== JSON.stringify(edited.errors)) {
     return 'The replacement changes TypeScript errors in this project. Check callers, overloads and guard return types before editing.';
   }

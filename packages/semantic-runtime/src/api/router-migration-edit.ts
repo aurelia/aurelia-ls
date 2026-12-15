@@ -21,7 +21,7 @@ export function migrationEditResult(
     const evidence = { ...basis, ...decision, edit: proof.edit };
     const encoded = JSON.stringify(evidence);
     if (Buffer.byteLength(encoded) <= 128 * 1024) {
-      return { ...evidence, status: 'proposed', proposalId: createHash('sha256').update(encoded).digest('base64url') };
+      return { ...evidence, status: 'proposed', proposalId: createHash('sha256').update(JSON.stringify(proof.physicalSource)).update(encoded).digest('base64url') };
     }
     reason = 'The complete placement comparison is too large for a single preview. No placements were dropped to authorize a change.';
   }
