@@ -17,6 +17,7 @@ import {
 import {
   canonicalTypeSystemPath,
   frameworkRegistrationCapabilityFromString,
+  SemanticRuntimeAnswerSelection,
   semanticTemplateDocumentOwnershipOwnsSource,
   type SemanticProjectCandidateSummary,
   type SemanticRuntimeSummary,
@@ -1029,7 +1030,7 @@ export async function handleRenameFromTs(
       status: refused ? "refused" : "blocked",
       reason,
       message,
-      ...(answer.selection === "exact" && activeSource && selectedMemberName ? { selectedMemberName } : {}),
+      ...(answer.selection === SemanticRuntimeAnswerSelection.Exact && activeSource && selectedMemberName ? { selectedMemberName } : {}),
       templateReferenceCount,
       typeScriptReferenceCount,
       candidateCount,

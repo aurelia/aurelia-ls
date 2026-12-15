@@ -9,6 +9,7 @@ import {
   isRouterRedesignProfile,
   SemanticRuntimeAnswerCoverage,
   SemanticRuntimeAnswerResult,
+  SemanticRuntimeAnswerSelection,
   type SemanticRuntimeAnswer,
   type SemanticTemplateRenameResult,
 } from "@aurelia-ls/semantic-runtime";
@@ -389,7 +390,7 @@ function renameCandidateResponseError(
   const message = displayText || response.summary;
   const data: RenameCandidateRefusalData = {
     reason,
-    ...(response.selection === "exact" && activeSource && selectedMemberName ? { selectedMemberName } : {}),
+    ...(response.selection === SemanticRuntimeAnswerSelection.Exact && activeSource && selectedMemberName ? { selectedMemberName } : {}),
     ...(editBlocker ? { editBlocker } : {}),
     candidates: mapping.value,
     mappingFailures: mapping.failures,
