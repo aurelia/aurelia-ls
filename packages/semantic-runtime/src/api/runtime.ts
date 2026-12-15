@@ -615,11 +615,6 @@ interface SemanticProjectShapeCacheEntry {
   readonly reads: readonly SemanticRuntimeProjectInputRead[];
 }
 
-/** Wrap a public app-query materializer in the active query-claim and continuation envelope. */
-type SemanticAppCurrentQueryAnswerer = <TValue>(
-  materialize: () => SemanticRuntimeAnswer<TValue>,
-) => SemanticRuntimeAnswer<TValue>;
-
 function answerSemanticAppQuerySelectorProblem(
   query: SemanticAppQuery,
 ): SemanticRuntimeAnswer<unknown> | null {
@@ -4659,6 +4654,7 @@ export class SemanticApp {
         ),
       };
     }
+    // Own the claim and response envelope here, never in the individual dispatch cases.
     const answerCurrentQuery = <TValue>(
       materialize: () => SemanticRuntimeAnswer<TValue>,
     ): SemanticRuntimeAnswer<TValue> => this.answerQuery(
@@ -4682,13 +4678,10 @@ export class SemanticApp {
         return routeAnswer;
       });
     }
-    return this.answerCatalogQuery(query, answerCurrentQuery);
+    return answerCurrentQuery(() => this.answerCatalogQuery(query));
   }
 
-  private answerCatalogQuery(
-    query: SemanticAppQuery,
-    answerCurrentQuery: SemanticAppCurrentQueryAnswerer,
-  ): SemanticRuntimeAnswer<unknown> {
+  private answerCatalogQuery(query: SemanticAppQuery): SemanticRuntimeAnswer<unknown> {
     const catalogRow = semanticAppQueryCatalogRow(query.kind as SemanticAppQueryKind);
     switch (catalogRow.group) {
       case 'overview':
@@ -4702,245 +4695,229 @@ export class SemanticApp {
       case 'dialog':
       case 'framework':
       case 'router':
-        return this.answerOverviewSourceDiagnosticQuery(query, answerCurrentQuery);
+        return this.answerOverviewSourceDiagnosticQuery(query);
       case 'observation':
       case 'state':
       case 'i18n':
-        return this.answerObservationStateQuery(query, answerCurrentQuery);
+        return this.answerObservationStateQuery(query);
       case 'resources':
       case 'template':
       case 'rendering':
-        return this.answerResourceTemplateRenderingQuery(query, answerCurrentQuery);
+        return this.answerResourceTemplateRenderingQuery(query);
       case 'binding':
       case 'controls':
-        return this.answerBindingControlQuery(query, answerCurrentQuery);
+        return this.answerBindingControlQuery(query);
       default:
-        return this.answerUnsupportedCatalogQuery(query, answerCurrentQuery);
+        return this.answerUnsupportedCatalogQuery(query);
     }
   }
 
-  private answerOverviewSourceDiagnosticQuery(
-    query: SemanticAppQuery,
-    answerCurrentQuery: SemanticAppCurrentQueryAnswerer,
-  ): SemanticRuntimeAnswer<unknown> {
+  private answerOverviewSourceDiagnosticQuery(query: SemanticAppQuery): SemanticRuntimeAnswer<unknown> {
     switch (query.kind) {
       case SemanticAppQueryKind.Summary:
-        return answerCurrentQuery(() => this.summary());
+        return this.summary();
       case SemanticAppQueryKind.AppOverview:
-        return answerCurrentQuery(() => this.overview({
+        return this.overview({
           diagnosticPageSize: query.diagnosticPageSize,
           analysisLimitationPageSize: query.analysisLimitationPageSize,
           openSeamPageSize: query.openSeamPageSize,
-        }));
+        });
       case SemanticAppQueryKind.SourceFiles:
-        return answerCurrentQuery(() => this.sourceFiles(query.page, query.detail));
+        return this.sourceFiles(query.page, query.detail);
       case SemanticAppQueryKind.UnresolvedModules:
-        return answerCurrentQuery(() => this.unresolvedModules(query.page));
+        return this.unresolvedModules(query.page);
       case SemanticAppQueryKind.OpenSeams:
-        return answerCurrentQuery(() => this.openSeams(query.page, query.detail, query));
+        return this.openSeams(query.page, query.detail, query);
       case SemanticAppQueryKind.OpenSeamSummary:
-        return answerCurrentQuery(() => this.openSeamSummary(query.page, query));
+        return this.openSeamSummary(query.page, query);
       case SemanticAppQueryKind.OpenSeamSites:
-        return answerCurrentQuery(() => this.openSeamSites(query.page, query));
+        return this.openSeamSites(query.page, query);
       case SemanticAppQueryKind.AnalysisLimitations:
-        return answerCurrentQuery(() => this.analysisLimitations(query.page, query.sourceFile));
+        return this.analysisLimitations(query.page, query.sourceFile);
       case SemanticAppQueryKind.AppDiagnostics:
-        return answerCurrentQuery(() => this.appDiagnostics(query));
+        return this.appDiagnostics(query);
       case SemanticAppQueryKind.AppDiagnosticSummary:
-        return answerCurrentQuery(() => this.appDiagnosticSummary(query));
+        return this.appDiagnosticSummary(query);
       case SemanticAppQueryKind.TypeScriptDiagnostics:
-        return answerCurrentQuery(() => this.typeScriptDiagnostics(query.page, query.sourceFile));
+        return this.typeScriptDiagnostics(query.page, query.sourceFile);
       case SemanticAppQueryKind.TypeScriptDiagnosticSummary:
-        return answerCurrentQuery(() => this.typeScriptDiagnosticSummary(query.page, query.sourceFile));
+        return this.typeScriptDiagnosticSummary(query.page, query.sourceFile);
       case SemanticAppQueryKind.EvaluationIssues:
-        return answerCurrentQuery(() => this.evaluationIssues(query.page, query.detail));
+        return this.evaluationIssues(query.page, query.detail);
       case SemanticAppQueryKind.ConfigurationIssues:
-        return answerCurrentQuery(() => this.configurationIssues(query.page, query.detail));
+        return this.configurationIssues(query.page, query.detail);
       case SemanticAppQueryKind.DiIssues:
-        return answerCurrentQuery(() => this.diIssues(query.page, query.detail));
+        return this.diIssues(query.page, query.detail);
       case SemanticAppQueryKind.AppTopology:
-        return answerCurrentQuery(() => this.appTopology(query.detail, query.includeTypeSurfaces));
+        return this.appTopology(query.detail, query.includeTypeSurfaces);
       case SemanticAppQueryKind.ValidationIssues:
-        return answerCurrentQuery(() => this.validationIssues(query.page, query.detail));
+        return this.validationIssues(query.page, query.detail);
       case SemanticAppQueryKind.FetchClientIssues:
-        return answerCurrentQuery(() => this.fetchClientIssues(query.page, query.detail));
+        return this.fetchClientIssues(query.page, query.detail);
       case SemanticAppQueryKind.DialogIssues:
-        return answerCurrentQuery(() => this.dialogIssues(query.page, query.detail));
+        return this.dialogIssues(query.page, query.detail);
       case SemanticAppQueryKind.FrameworkCapabilityDemands:
-        return answerCurrentQuery(() => this.frameworkCapabilityDemands(query.page, query.detail, query.sourceFile));
+        return this.frameworkCapabilityDemands(query.page, query.detail, query.sourceFile);
       case SemanticAppQueryKind.FrameworkCapabilityExplanation:
-        return answerCurrentQuery(() => this.frameworkCapabilityExplanation(query));
+        return this.frameworkCapabilityExplanation(query);
       case SemanticAppQueryKind.RouterOverview:
-        return answerCurrentQuery(() => this.routerOverview({
+        return this.routerOverview({
           rowPageSize: query.rowPageSize ?? query.page?.size,
           detail: query.detail,
-        }));
+        });
       default:
-        return this.answerUnsupportedCatalogQuery(query, answerCurrentQuery);
+        return this.answerUnsupportedCatalogQuery(query);
     }
   }
 
-  private answerObservationStateQuery(
-    query: SemanticAppQuery,
-    answerCurrentQuery: SemanticAppCurrentQueryAnswerer,
-  ): SemanticRuntimeAnswer<unknown> {
+  private answerObservationStateQuery(query: SemanticAppQuery): SemanticRuntimeAnswer<unknown> {
     switch (query.kind) {
       case SemanticAppQueryKind.ObservationIssues:
-        return answerCurrentQuery(() => this.observationIssues(query.page, query.detail));
+        return this.observationIssues(query.page, query.detail);
       case SemanticAppQueryKind.ComputedObservationDefinitions:
-        return answerCurrentQuery(() => this.computedObservationDefinitions(query.page, query.detail));
+        return this.computedObservationDefinitions(query.page, query.detail);
       case SemanticAppQueryKind.ComputedObserverSources:
-        return answerCurrentQuery(() => this.computedObserverSources(query.page, query.detail));
+        return this.computedObserverSources(query.page, query.detail);
       case SemanticAppQueryKind.ComputedObserverObservedDependencies:
-        return answerCurrentQuery(() => this.computedObserverObservedDependencies(
+        return this.computedObserverObservedDependencies(
           query.page,
           query.detail,
           query.observedDependencyLocus,
-        ));
+        );
       case SemanticAppQueryKind.RuntimeEffects:
-        return answerCurrentQuery(() => this.runtimeEffects(query.page, query.detail));
+        return this.runtimeEffects(query.page, query.detail);
       case SemanticAppQueryKind.RuntimeEffectObservedDependencies:
-        return answerCurrentQuery(() => this.runtimeEffectObservedDependencies(
+        return this.runtimeEffectObservedDependencies(
           query.page,
           query.detail,
           query.observedDependencyLocus,
-        ));
+        );
       case SemanticAppQueryKind.ProxyObservableEscapes:
-        return answerCurrentQuery(() => this.proxyObservableEscapes(query.page, query.detail));
+        return this.proxyObservableEscapes(query.page, query.detail);
       case SemanticAppQueryKind.RuntimeExpressionAccessUses:
-        return answerCurrentQuery(() => this.runtimeExpressionAccessUses(query.page, query.detail));
+        return this.runtimeExpressionAccessUses(query.page, query.detail);
       case SemanticAppQueryKind.StateStores:
-        return answerCurrentQuery(() => this.stateStores(query.page, query.detail));
+        return this.stateStores(query.page, query.detail);
       case SemanticAppQueryKind.StateGetterBindings:
-        return answerCurrentQuery(() => this.stateGetterBindings(query.page, query.detail));
+        return this.stateGetterBindings(query.page, query.detail);
       case SemanticAppQueryKind.StateIssues:
-        return answerCurrentQuery(() => this.stateIssues(query.page, query.detail));
+        return this.stateIssues(query.page, query.detail);
       case SemanticAppQueryKind.I18nTranslationKeys:
-        return answerCurrentQuery(() => this.i18nTranslationKeys(query.page, query.detail));
+        return this.i18nTranslationKeys(query.page, query.detail);
       case SemanticAppQueryKind.I18nTranslationBindings:
-        return answerCurrentQuery(() => this.i18nTranslationBindings(query.page, query.detail));
+        return this.i18nTranslationBindings(query.page, query.detail);
       default:
-        return this.answerUnsupportedCatalogQuery(query, answerCurrentQuery);
+        return this.answerUnsupportedCatalogQuery(query);
     }
   }
 
-  private answerResourceTemplateRenderingQuery(
-    query: SemanticAppQuery,
-    answerCurrentQuery: SemanticAppCurrentQueryAnswerer,
-  ): SemanticRuntimeAnswer<unknown> {
+  private answerResourceTemplateRenderingQuery(query: SemanticAppQuery): SemanticRuntimeAnswer<unknown> {
     switch (query.kind) {
       case SemanticAppQueryKind.ResourceInventory:
-        return answerCurrentQuery(() => this.resourceInventory(query.page, query.includeTypeSurfaces));
+        return this.resourceInventory(query.page, query.includeTypeSurfaces);
       case SemanticAppQueryKind.ResourceDefinitions:
-        return answerCurrentQuery(() => this.resourceDefinitions(query.page, query.detail));
+        return this.resourceDefinitions(query.page, query.detail);
       case SemanticAppQueryKind.ResourceIssues:
-        return answerCurrentQuery(() => this.resourceIssues(query.page, query.detail));
+        return this.resourceIssues(query.page, query.detail);
       case SemanticAppQueryKind.ResourceVisibility:
-        return answerCurrentQuery(() => this.resourceVisibility(query.page, query.detail));
+        return this.resourceVisibility(query.page, query.detail);
       case SemanticAppQueryKind.TemplateResourceAvailability:
-        return answerCurrentQuery(() => this.templateResourceAvailability(query));
+        return this.templateResourceAvailability(query);
       case SemanticAppQueryKind.ResourceAvailabilityExplanation:
-        return answerCurrentQuery(() => this.resourceAvailabilityExplanation(query));
+        return this.resourceAvailabilityExplanation(query);
       case SemanticAppQueryKind.TemplateCompilations:
-        return answerCurrentQuery(() => this.templateQueries.templateCompilations(query.page, query.detail));
+        return this.templateQueries.templateCompilations(query.page, query.detail);
       case SemanticAppQueryKind.TemplateDocumentOwnership:
-        return answerCurrentQuery(() => this.templateDocumentOwnership());
+        return this.templateDocumentOwnership();
       case SemanticAppQueryKind.AttributeInterpretationExplanation:
-        return answerCurrentQuery(() => this.attributeInterpretationExplanation(query));
+        return this.attributeInterpretationExplanation(query);
       case SemanticAppQueryKind.TemplateCompletions:
-        return answerCurrentQuery(() => this.templateQueries.templateCompletions(query));
+        return this.templateQueries.templateCompletions(query);
       case SemanticAppQueryKind.TemplateCursorInfo:
-        return answerCurrentQuery(() => this.templateQueries.templateCursorInfo(query));
+        return this.templateQueries.templateCursorInfo(query);
       case SemanticAppQueryKind.TemplateReferences:
-        return answerCurrentQuery(() => this.templateQueries.templateReferences(query));
+        return this.templateQueries.templateReferences(query);
       case SemanticAppQueryKind.TemplateRename:
-        return answerCurrentQuery(() => this.templateQueries.templateRename(query));
+        return this.templateQueries.templateRename(query);
       case SemanticAppQueryKind.TemplateRenameFromTypeScript:
-        return answerCurrentQuery(() => this.templateQueries.templateRenameFromTypeScript(query));
+        return this.templateQueries.templateRenameFromTypeScript(query);
       case SemanticAppQueryKind.TemplateCodeActions:
-        return answerCurrentQuery(() => this.templateQueries.templateCodeActions(query));
+        return this.templateQueries.templateCodeActions(query);
       case SemanticAppQueryKind.TemplateSemanticTokens:
-        return answerCurrentQuery(() => this.templateQueries.templateSemanticTokens(query));
+        return this.templateQueries.templateSemanticTokens(query);
       case SemanticAppQueryKind.TemplateFoldingRanges:
-        return answerCurrentQuery(() => this.templateQueries.templateFoldingRanges(query));
+        return this.templateQueries.templateFoldingRanges(query);
       case SemanticAppQueryKind.TemplateInlayHints:
-        return answerCurrentQuery(() => this.templateQueries.templateInlayHints(query));
+        return this.templateQueries.templateInlayHints(query);
       case SemanticAppQueryKind.TemplateDiagnostics:
-        return answerCurrentQuery(() => this.templateQueries.templateDiagnostics(query));
+        return this.templateQueries.templateDiagnostics(query);
       case SemanticAppQueryKind.RuntimeControllers:
-        return answerCurrentQuery(() => this.runtimeControllers(query.page, query.detail));
+        return this.runtimeControllers(query.page, query.detail);
       case SemanticAppQueryKind.RuntimeWatchers:
-        return answerCurrentQuery(() => this.runtimeWatchers(query.page, query.detail));
+        return this.runtimeWatchers(query.page, query.detail);
       case SemanticAppQueryKind.RuntimeWatcherObservedDependencies:
-        return answerCurrentQuery(() => this.runtimeWatcherObservedDependencies(
+        return this.runtimeWatcherObservedDependencies(
           query.page,
           query.detail,
           query.observedDependencyLocus,
-        ));
+        );
       case SemanticAppQueryKind.RuntimeCompositions:
-        return answerCurrentQuery(() => this.runtimeCompositions(query.page, query.detail));
+        return this.runtimeCompositions(query.page, query.detail);
       case SemanticAppQueryKind.TemplateContentProjections:
-        return answerCurrentQuery(() => this.templateContentProjections(query.page, query.detail));
+        return this.templateContentProjections(query.page, query.detail);
       default:
-        return this.answerUnsupportedCatalogQuery(query, answerCurrentQuery);
+        return this.answerUnsupportedCatalogQuery(query);
     }
   }
 
-  private answerBindingControlQuery(
-    query: SemanticAppQuery,
-    answerCurrentQuery: SemanticAppCurrentQueryAnswerer,
-  ): SemanticRuntimeAnswer<unknown> {
+  private answerBindingControlQuery(query: SemanticAppQuery): SemanticRuntimeAnswer<unknown> {
     switch (query.kind) {
       case SemanticAppQueryKind.BindingTargetAccesses:
-        return answerCurrentQuery(() => this.bindingTargetAccesses(query.page, query.detail));
+        return this.bindingTargetAccesses(query.page, query.detail);
       case SemanticAppQueryKind.TargetOperations:
-        return answerCurrentQuery(() => this.targetOperations(query.page, query.detail));
       case SemanticAppQueryKind.BindingTargetOperations:
-        return answerCurrentQuery(() => this.targetOperations(query.page, query.detail));
+        return this.targetOperations(query.page, query.detail);
       case SemanticAppQueryKind.BindingSourceOperations:
-        return answerCurrentQuery(() => this.bindingSourceOperations(query.page, query.detail));
+        return this.bindingSourceOperations(query.page, query.detail);
       case SemanticAppQueryKind.BindingBehaviorApplications:
-        return answerCurrentQuery(() => this.bindingBehaviorApplications(query.page, query.detail));
+        return this.bindingBehaviorApplications(query.page, query.detail);
       case SemanticAppQueryKind.ValueConverterApplications:
-        return answerCurrentQuery(() => this.valueConverterApplications(query.page, query.detail));
+        return this.valueConverterApplications(query.page, query.detail);
       case SemanticAppQueryKind.BindingValueChannels:
-        return answerCurrentQuery(() => this.bindingValueChannels(query.page, query.detail));
+        return this.bindingValueChannels(query.page, query.detail);
       case SemanticAppQueryKind.BindingValueChannelSummary:
-        return answerCurrentQuery(() => this.bindingValueChannelSummary(query.page));
+        return this.bindingValueChannelSummary(query.page);
       case SemanticAppQueryKind.BindingDataFlows:
-        return answerCurrentQuery(() => this.bindingDataFlows(query.page, query.detail));
+        return this.bindingDataFlows(query.page, query.detail);
       case SemanticAppQueryKind.BindingUncertaintyExplanation:
-        return answerCurrentQuery(() => this.bindingUncertaintyExplanation(query));
+        return this.bindingUncertaintyExplanation(query);
       case SemanticAppQueryKind.BindingDataFlowSummary:
-        return answerCurrentQuery(() => this.bindingDataFlowSummary(query.page));
+        return this.bindingDataFlowSummary(query.page);
       case SemanticAppQueryKind.ControlUseInventory:
-        return answerCurrentQuery(() => this.controlUseInventory(query.page, query.detail));
+        return this.controlUseInventory(query.page, query.detail);
       case SemanticAppQueryKind.BindingObservedDependencySummary:
-        return answerCurrentQuery(() => this.bindingObservedDependencySummary(
+        return this.bindingObservedDependencySummary(
           query.page,
           query.observedDependencyLocus,
-        ));
+        );
       case SemanticAppQueryKind.BindingObservedDependencies:
-        return answerCurrentQuery(() => this.bindingObservedDependencies(
+        return this.bindingObservedDependencies(
           query.page,
           query.detail,
           query.observedDependencyLocus,
-        ));
+        );
       default:
-        return this.answerUnsupportedCatalogQuery(query, answerCurrentQuery);
+        return this.answerUnsupportedCatalogQuery(query);
     }
   }
 
-  private answerUnsupportedCatalogQuery(
-    query: SemanticAppQuery,
-    answerCurrentQuery: SemanticAppCurrentQueryAnswerer,
-  ): SemanticRuntimeAnswer<unknown> {
-    return answerCurrentQuery(() => answer(
+  private answerUnsupportedCatalogQuery(query: SemanticAppQuery): SemanticRuntimeAnswer<unknown> {
+    return answer(
       SemanticRuntimeAnswerResult.Unsupported,
       `Semantic app query '${query.kind}' is not supported by the operational API surface.`,
       { query },
       NON_APPLICABLE_ANSWER_OPTIONS,
-    ));
+    );
   }
 
   private answerQuery<TValue>(
@@ -5719,25 +5696,47 @@ export class SemanticApp {
       : `Binding observation was not checked at analysisDepth='${depth}'. Use analysisDepth='binding-observation' to include it.`;
   }
 
+  /**
+   * Named product tables and catalog dispatch share one page contract. Summaries,
+   * observation issues and diagnostics have different totals or completeness rules.
+   */
+  private answerRowTable<TRow>(
+    query: Pick<SemanticAppQuery, 'kind' | 'page' | 'detail' | 'observedDependencyLocus'>,
+    label: string,
+    readRows: (
+      emission: AureliaAppWorldProjectEmission,
+      store: KernelStore,
+      handles: boolean,
+      locus?: SemanticObservedDependencyLocus | null,
+    ) => readonly TRow[],
+    requiredFor: string = label + ' rows',
+  ): SemanticRuntimeAnswer<{ readonly rows: readonly TRow[] }> {
+    const claimed = this.answerPublicQueryIfNeeded<{ readonly rows: readonly TRow[] }>(query);
+    if (claimed != null) return claimed;
+    const unsupported = this.requireQueryDepth(query.kind, requiredFor, () => ({ rows: [] }));
+    if (unsupported != null) return unsupported;
+    const rows = readRows(
+      this.emission,
+      this.runtime.workspace.store,
+      includeHandles(query.detail ?? SemanticRuntimeDetail.Compact),
+      query.observedDependencyLocus,
+    );
+    const paged = pageRows(rows, query.page);
+    return answer(
+      SemanticRuntimeAnswerResult.Answered,
+      `Returned ${paged.rows.length} of ${rows.length} ${label} row(s).`,
+      { rows: paged.rows },
+      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    );
+  }
+
   evaluationIssues(
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticEvaluationIssuesResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticEvaluationIssuesResult>({
-      kind: SemanticAppQueryKind.EvaluationIssues,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const rows = readEvaluationIssueRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} evaluation issue row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.EvaluationIssues, page, detail },
+      'evaluation issue', readEvaluationIssueRows,
     );
   }
 
@@ -5745,21 +5744,9 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticConfigurationIssuesResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticConfigurationIssuesResult>({
-      kind: SemanticAppQueryKind.ConfigurationIssues,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const rows = readConfigurationIssueRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} configuration issue row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.ConfigurationIssues, page, detail },
+      'configuration issue', readConfigurationIssueRows,
     );
   }
 
@@ -5767,21 +5754,9 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticDiIssuesResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticDiIssuesResult>({
-      kind: SemanticAppQueryKind.DiIssues,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const rows = readDiIssueRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} DI issue row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.DiIssues, page, detail },
+      'DI issue', readDiIssueRows,
     );
   }
 
@@ -5816,21 +5791,9 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticComputedObservationDefinitionsResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticComputedObservationDefinitionsResult>({
-      kind: SemanticAppQueryKind.ComputedObservationDefinitions,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const rows = readComputedObservationDefinitionRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} computed observation definition row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.ComputedObservationDefinitions, page, detail },
+      'computed observation definition', readComputedObservationDefinitionRows,
     );
   }
 
@@ -5838,21 +5801,9 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticComputedObserverSourcesResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticComputedObserverSourcesResult>({
-      kind: SemanticAppQueryKind.ComputedObserverSources,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const rows = readComputedObserverSourceRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} computed observer source row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.ComputedObserverSources, page, detail },
+      'computed observer source', readComputedObserverSourceRows,
     );
   }
 
@@ -5861,27 +5812,9 @@ export class SemanticApp {
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
     locus?: SemanticObservedDependencyLocus | null,
   ): SemanticRuntimeAnswer<SemanticComputedObserverObservedDependenciesResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticComputedObserverObservedDependenciesResult>({
-      kind: SemanticAppQueryKind.ComputedObserverObservedDependencies,
-      page,
-      detail,
-      observedDependencyLocus: locus,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const rows = readComputedObserverObservedDependencyRows(
-      this.emission,
-      this.runtime.workspace.store,
-      includeHandles(detail),
-      locus,
-    );
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} computed observer observed dependency row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.ComputedObserverObservedDependencies, page, detail, observedDependencyLocus: locus },
+      'computed observer observed dependency', readComputedObserverObservedDependencyRows,
     );
   }
 
@@ -5889,21 +5822,9 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticRuntimeEffectResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticRuntimeEffectResult>({
-      kind: SemanticAppQueryKind.RuntimeEffects,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const rows = readRuntimeEffectRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} source-level runtime effect row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.RuntimeEffects, page, detail },
+      'source-level runtime effect', readRuntimeEffectRows,
     );
   }
 
@@ -5912,27 +5833,9 @@ export class SemanticApp {
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
     locus?: SemanticObservedDependencyLocus | null,
   ): SemanticRuntimeAnswer<SemanticRuntimeEffectObservedDependenciesResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticRuntimeEffectObservedDependenciesResult>({
-      kind: SemanticAppQueryKind.RuntimeEffectObservedDependencies,
-      page,
-      detail,
-      observedDependencyLocus: locus,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const rows = readRuntimeEffectObservedDependencyRows(
-      this.emission,
-      this.runtime.workspace.store,
-      includeHandles(detail),
-      locus,
-    );
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} source-level runtime effect observed-dependency row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.RuntimeEffectObservedDependencies, page, detail, observedDependencyLocus: locus },
+      'source-level runtime effect observed-dependency', readRuntimeEffectObservedDependencyRows,
     );
   }
 
@@ -5940,21 +5843,9 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticProxyObservableEscapesResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticProxyObservableEscapesResult>({
-      kind: SemanticAppQueryKind.ProxyObservableEscapes,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const rows = readProxyObservableEscapeRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} source-level ProxyObservable escape row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.ProxyObservableEscapes, page, detail },
+      'source-level ProxyObservable escape', readProxyObservableEscapeRows,
     );
   }
 
@@ -6002,21 +5893,9 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticStateStoresResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticStateStoresResult>({
-      kind: SemanticAppQueryKind.StateStores,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const rows = readStateStoreRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} @aurelia/state store configuration row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.StateStores, page, detail },
+      '@aurelia/state store configuration', readStateStoreRows,
     );
   }
 
@@ -6024,21 +5903,9 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticStateGetterBindingsResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticStateGetterBindingsResult>({
-      kind: SemanticAppQueryKind.StateGetterBindings,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const rows = readStateGetterBindingRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} source-level @fromState binding definition row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.StateGetterBindings, page, detail },
+      'source-level @fromState binding definition', readStateGetterBindingRows,
     );
   }
 
@@ -6046,21 +5913,9 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticStateIssuesResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticStateIssuesResult>({
-      kind: SemanticAppQueryKind.StateIssues,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const rows = readStateIssueRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} @aurelia/state issue row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.StateIssues, page, detail },
+      '@aurelia/state issue', readStateIssueRows,
     );
   }
 
@@ -6068,21 +5923,9 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticI18nTranslationKeysResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticI18nTranslationKeysResult>({
-      kind: SemanticAppQueryKind.I18nTranslationKeys,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const rows = readI18nTranslationKeyRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} static i18n translation key row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.I18nTranslationKeys, page, detail },
+      'static i18n translation key', readI18nTranslationKeyRows,
     );
   }
 
@@ -6090,27 +5933,10 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticI18nTranslationBindingsResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticI18nTranslationBindingsResult>({
-      kind: SemanticAppQueryKind.I18nTranslationBindings,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const unsupported = this.requireAnalysisDepth(
-      SemanticAppAnalysisDepth.BindingObservation,
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.I18nTranslationBindings, page, detail },
+      'rendered i18n translation binding', readI18nTranslationBindingRows,
       'i18n translation binding parameter dependencies',
-      { rows: [] } satisfies SemanticI18nTranslationBindingsResult,
-    );
-    if (unsupported != null) return unsupported;
-    const rows = readI18nTranslationBindingRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} rendered i18n translation binding row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
     );
   }
 
@@ -6118,21 +5944,9 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticValidationIssuesResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticValidationIssuesResult>({
-      kind: SemanticAppQueryKind.ValidationIssues,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const rows = readValidationIssueRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} @aurelia/validation issue row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.ValidationIssues, page, detail },
+      '@aurelia/validation issue', readValidationIssueRows,
     );
   }
 
@@ -6140,21 +5954,9 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticFetchClientIssuesResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticFetchClientIssuesResult>({
-      kind: SemanticAppQueryKind.FetchClientIssues,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const rows = readFetchClientIssueRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} @aurelia/fetch-client issue row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.FetchClientIssues, page, detail },
+      '@aurelia/fetch-client issue', readFetchClientIssueRows,
     );
   }
 
@@ -6162,21 +5964,9 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticDialogIssuesResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticDialogIssuesResult>({
-      kind: SemanticAppQueryKind.DialogIssues,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const rows = readDialogIssueRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} @aurelia/dialog issue row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.DialogIssues, page, detail },
+      '@aurelia/dialog issue', readDialogIssueRows,
     );
   }
 
@@ -6327,21 +6117,9 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticResourceIssuesResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticResourceIssuesResult>({
-      kind: SemanticAppQueryKind.ResourceIssues,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const rows = readResourceIssueRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} resource metadata issue row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.ResourceIssues, page, detail },
+      'resource metadata issue', readResourceIssueRows,
     );
   }
 
@@ -6398,21 +6176,9 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticRuntimeControllerResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticRuntimeControllerResult>({
-      kind: SemanticAppQueryKind.RuntimeControllers,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const rows = readRuntimeControllerRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} runtime controller hydration row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.RuntimeControllers, page, detail },
+      'runtime controller hydration', readRuntimeControllerRows,
     );
   }
 
@@ -6420,21 +6186,9 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticRuntimeWatcherResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticRuntimeWatcherResult>({
-      kind: SemanticAppQueryKind.RuntimeWatchers,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const rows = readRuntimeWatcherRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} runtime watcher row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.RuntimeWatchers, page, detail },
+      'runtime watcher', readRuntimeWatcherRows,
     );
   }
 
@@ -6443,27 +6197,9 @@ export class SemanticApp {
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
     locus?: SemanticObservedDependencyLocus | null,
   ): SemanticRuntimeAnswer<SemanticRuntimeWatcherObservedDependencyResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticRuntimeWatcherObservedDependencyResult>({
-      kind: SemanticAppQueryKind.RuntimeWatcherObservedDependencies,
-      page,
-      detail,
-      observedDependencyLocus: locus,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const rows = readRuntimeWatcherObservedDependencyRows(
-      this.emission,
-      this.runtime.workspace.store,
-      includeHandles(detail),
-      locus,
-    );
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} runtime watcher observed-dependency row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.RuntimeWatcherObservedDependencies, page, detail, observedDependencyLocus: locus },
+      'runtime watcher observed-dependency', readRuntimeWatcherObservedDependencyRows,
     );
   }
 
@@ -6471,29 +6207,9 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticRuntimeCompositionResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticRuntimeCompositionResult>({
-      kind: SemanticAppQueryKind.RuntimeCompositions,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const unsupported = this.requireAnalysisDepth(
-      SemanticAppAnalysisDepth.BindingObservation,
-      'runtime composition rows',
-      { rows: [] } satisfies SemanticRuntimeCompositionResult,
-    );
-    if (unsupported != null) {
-      return unsupported;
-    }
-    const rows = readRuntimeCompositionRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} runtime composition row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.RuntimeCompositions, page, detail },
+      'runtime composition', readRuntimeCompositionRows,
     );
   }
 
@@ -6501,25 +6217,9 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticTemplateContentProjectionResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticTemplateContentProjectionResult>({
-      kind: SemanticAppQueryKind.TemplateContentProjections,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const rows = readTemplateContentProjectionRows(
-      this.emission,
-      this.runtime.workspace.store,
-      includeHandles(detail),
-    );
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} template content-projection row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.TemplateContentProjections, page, detail },
+      'template content-projection', readTemplateContentProjectionRows,
     );
   }
 
@@ -6527,29 +6227,9 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticBindingTargetAccessResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticBindingTargetAccessResult>({
-      kind: SemanticAppQueryKind.BindingTargetAccesses,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const unsupported = this.requireAnalysisDepth(
-      SemanticAppAnalysisDepth.BindingTargets,
-      'runtime binding target-access rows',
-      { rows: [] } satisfies SemanticBindingTargetAccessResult,
-    );
-    if (unsupported != null) {
-      return unsupported;
-    }
-    const rows = readBindingTargetAccessRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} runtime binding target-access row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.BindingTargetAccesses, page, detail },
+      'runtime binding target-access', readBindingTargetAccessRows,
     );
   }
 
@@ -6557,29 +6237,10 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticTargetOperationResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticTargetOperationResult>({
-      kind: SemanticAppQueryKind.TargetOperations,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const unsupported = this.requireAnalysisDepth(
-      SemanticAppAnalysisDepth.BindingTargets,
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.TargetOperations, page, detail },
+      'runtime target-operation', readTargetOperationRows,
       'combined runtime target-operation rows',
-      { rows: [] } satisfies SemanticTargetOperationResult,
-    );
-    if (unsupported != null) {
-      return unsupported;
-    }
-    const rows = readTargetOperationRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} runtime target-operation row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
     );
   }
 
@@ -6602,29 +6263,9 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticBindingSourceOperationResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticBindingSourceOperationResult>({
-      kind: SemanticAppQueryKind.BindingSourceOperations,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const unsupported = this.requireAnalysisDepth(
-      SemanticAppAnalysisDepth.BindingTargets,
-      'runtime binding source-operation rows',
-      { rows: [] } satisfies SemanticBindingSourceOperationResult,
-    );
-    if (unsupported != null) {
-      return unsupported;
-    }
-    const rows = readBindingSourceOperationRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} runtime binding source-operation row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.BindingSourceOperations, page, detail },
+      'runtime binding source-operation', readBindingSourceOperationRows,
     );
   }
 
@@ -6632,29 +6273,9 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticBindingBehaviorApplicationResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticBindingBehaviorApplicationResult>({
-      kind: SemanticAppQueryKind.BindingBehaviorApplications,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const unsupported = this.requireAnalysisDepth(
-      SemanticAppAnalysisDepth.BindingTargets,
-      'runtime binding-behavior application rows',
-      { rows: [] } satisfies SemanticBindingBehaviorApplicationResult,
-    );
-    if (unsupported != null) {
-      return unsupported;
-    }
-    const rows = readBindingBehaviorApplicationRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} runtime binding-behavior application row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.BindingBehaviorApplications, page, detail },
+      'runtime binding-behavior application', readBindingBehaviorApplicationRows,
     );
   }
 
@@ -6662,29 +6283,9 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticValueConverterApplicationResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticValueConverterApplicationResult>({
-      kind: SemanticAppQueryKind.ValueConverterApplications,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const unsupported = this.requireAnalysisDepth(
-      SemanticAppAnalysisDepth.BindingObservation,
-      'runtime value-converter application rows',
-      { rows: [] } satisfies SemanticValueConverterApplicationResult,
-    );
-    if (unsupported != null) {
-      return unsupported;
-    }
-    const rows = readValueConverterApplicationRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} runtime value-converter application row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.ValueConverterApplications, page, detail },
+      'runtime value-converter application', readValueConverterApplicationRows,
     );
   }
 
@@ -6692,29 +6293,9 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticBindingValueChannelResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticBindingValueChannelResult>({
-      kind: SemanticAppQueryKind.BindingValueChannels,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const unsupported = this.requireAnalysisDepth(
-      SemanticAppAnalysisDepth.BindingObservation,
-      'runtime binding value-channel rows',
-      { rows: [] } satisfies SemanticBindingValueChannelResult,
-    );
-    if (unsupported != null) {
-      return unsupported;
-    }
-    const rows = readBindingValueChannelRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} runtime binding value-channel row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.BindingValueChannels, page, detail },
+      'runtime binding value-channel', readBindingValueChannelRows,
     );
   }
 
@@ -6728,18 +6309,18 @@ export class SemanticApp {
     if (claimed != null) {
       return claimed;
     }
-    const unsupported = this.requireAnalysisDepth(
-      SemanticAppAnalysisDepth.BindingObservation,
+    const unsupported = this.requireQueryDepth(
+      SemanticAppQueryKind.BindingValueChannelSummary,
       'runtime binding value-channel summary rows',
-      {
-        displayText: 'Binding value-channel summary requires analysisDepth=\'binding-observation\'.',
+      depth => ({
+        displayText: `Binding value-channel summary requires analysisDepth='${depth}'.`,
         totalRows: 0,
         summaryRows: 0,
         observerCouplingRows: 0,
         channelsWithoutObserverCouplings: 0,
         rows: [],
         observerCouplings: [],
-      } satisfies SemanticBindingValueChannelSummaryResult,
+      } satisfies SemanticBindingValueChannelSummaryResult),
     );
     if (unsupported != null) {
       return unsupported;
@@ -6758,29 +6339,9 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticBindingDataFlowResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticBindingDataFlowResult>({
-      kind: SemanticAppQueryKind.BindingDataFlows,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const unsupported = this.requireAnalysisDepth(
-      SemanticAppAnalysisDepth.BindingObservation,
-      'runtime binding data-flow rows',
-      { rows: [] } satisfies SemanticBindingDataFlowResult,
-    );
-    if (unsupported != null) {
-      return unsupported;
-    }
-    const rows = readBindingDataFlowRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} runtime binding data-flow row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.BindingDataFlows, page, detail },
+      'runtime binding data-flow', readBindingDataFlowRows,
     );
   }
 
@@ -6791,16 +6352,15 @@ export class SemanticApp {
     if (claimed != null) {
       return claimed;
     }
-    const unavailableValue: SemanticBindingUncertaintyExplanationResult = {
-      displayText: 'Binding uncertainty explanation requires analysisDepth=\'binding-observation\'.',
-      projectKey: this.emission.project.projectKey,
-      explanation: null,
-      contenders: [],
-    };
-    const unsupported = this.requireAnalysisDepth(
-      SemanticAppAnalysisDepth.BindingObservation,
+    const unsupported = this.requireQueryDepth(
+      SemanticAppQueryKind.BindingUncertaintyExplanation,
       'binding uncertainty explanation',
-      unavailableValue,
+      depth => ({
+        displayText: `Binding uncertainty explanation requires analysisDepth='${depth}'.`,
+        projectKey: this.emission.project.projectKey,
+        explanation: null,
+        contenders: [],
+      } satisfies SemanticBindingUncertaintyExplanationResult),
     );
     if (unsupported != null) {
       return unsupported;
@@ -6817,33 +6377,9 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticRuntimeExpressionAccessUseResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticRuntimeExpressionAccessUseResult>({
-      kind: SemanticAppQueryKind.RuntimeExpressionAccessUses,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const unsupported = this.requireAnalysisDepth(
-      SemanticAppAnalysisDepth.BindingObservation,
-      'runtime expression access-use rows',
-      { rows: [] } satisfies SemanticRuntimeExpressionAccessUseResult,
-    );
-    if (unsupported != null) {
-      return unsupported;
-    }
-    const rows = readRuntimeExpressionAccessUseRows(
-      this.emission,
-      this.runtime.workspace.store,
-      includeHandles(detail),
-    );
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} runtime expression access-use row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.RuntimeExpressionAccessUses, page, detail },
+      'runtime expression access-use', readRuntimeExpressionAccessUseRows,
     );
   }
 
@@ -6857,16 +6393,16 @@ export class SemanticApp {
     if (claimed != null) {
       return claimed;
     }
-    const unsupported = this.requireAnalysisDepth(
-      SemanticAppAnalysisDepth.BindingObservation,
+    const unsupported = this.requireQueryDepth(
+      SemanticAppQueryKind.BindingDataFlowSummary,
       'runtime binding data-flow summary rows',
-      {
-        displayText: 'Binding data-flow summary requires analysisDepth=\'binding-observation\'.',
+      depth => ({
+        displayText: `Binding data-flow summary requires analysisDepth='${depth}'.`,
         totalRows: 0,
         summaryRows: 0,
         issueRows: [],
         rows: [],
-      } satisfies SemanticBindingDataFlowSummaryResult,
+      } satisfies SemanticBindingDataFlowSummaryResult),
     );
     if (unsupported != null) {
       return unsupported;
@@ -6885,29 +6421,9 @@ export class SemanticApp {
     page?: SemanticRuntimePageInput,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
   ): SemanticRuntimeAnswer<SemanticControlUseInventoryResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticControlUseInventoryResult>({
-      kind: SemanticAppQueryKind.ControlUseInventory,
-      page,
-      detail,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const unsupported = this.requireAnalysisDepth(
-      SemanticAppAnalysisDepth.BindingObservation,
-      'authored control-use inventory rows',
-      { rows: [] } satisfies SemanticControlUseInventoryResult,
-    );
-    if (unsupported != null) {
-      return unsupported;
-    }
-    const rows = readControlUseInventoryRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} authored control-use inventory row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.ControlUseInventory, page, detail },
+      'authored control-use inventory', readControlUseInventoryRows,
     );
   }
 
@@ -6916,35 +6432,9 @@ export class SemanticApp {
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
     locus?: SemanticObservedDependencyLocus | null,
   ): SemanticRuntimeAnswer<SemanticBindingObservedDependencyResult> {
-    const claimed = this.answerPublicQueryIfNeeded<SemanticBindingObservedDependencyResult>({
-      kind: SemanticAppQueryKind.BindingObservedDependencies,
-      page,
-      detail,
-      observedDependencyLocus: locus,
-    });
-    if (claimed != null) {
-      return claimed;
-    }
-    const unsupported = this.requireAnalysisDepth(
-      SemanticAppAnalysisDepth.BindingObservation,
-      'runtime binding observed-dependency rows',
-      { rows: [] } satisfies SemanticBindingObservedDependencyResult,
-    );
-    if (unsupported != null) {
-      return unsupported;
-    }
-    const rows = readBindingObservedDependencyRows(
-      this.emission,
-      this.runtime.workspace.store,
-      includeHandles(detail),
-      locus,
-    );
-    const paged = pageRows(rows, page);
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${rows.length} runtime binding observed-dependency row(s).`,
-      { rows: paged.rows },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+    return this.answerRowTable(
+      { kind: SemanticAppQueryKind.BindingObservedDependencies, page, detail, observedDependencyLocus: locus },
+      'runtime binding observed-dependency', readBindingObservedDependencyRows,
     );
   }
 
@@ -6960,16 +6450,16 @@ export class SemanticApp {
     if (claimed != null) {
       return claimed;
     }
-    const unsupported = this.requireAnalysisDepth(
-      SemanticAppAnalysisDepth.BindingObservation,
+    const unsupported = this.requireQueryDepth(
+      SemanticAppQueryKind.BindingObservedDependencySummary,
       'runtime binding observed-dependency summary rows',
-      {
-        displayText: 'Binding observed-dependency summary requires analysisDepth=\'binding-observation\'.',
+      depth => ({
+        displayText: `Binding observed-dependency summary requires analysisDepth='${depth}'.`,
         totalRows: 0,
         summaryRows: 0,
         memberSourceStateRows: [],
         rows: [],
-      } satisfies SemanticBindingObservedDependencySummaryResult,
+      } satisfies SemanticBindingObservedDependencySummaryResult),
     );
     if (unsupported != null) {
       return unsupported;
@@ -6988,18 +6478,19 @@ export class SemanticApp {
     );
   }
 
-  private requireAnalysisDepth<TValue>(
-    requiredDepth: SemanticAppAnalysisDepth,
+  private requireQueryDepth<TValue>(
+    kind: SemanticAppQuery['kind'],
     label: string,
-    value: TValue,
+    unavailable: (depth: SemanticAppQueryCatalogRow['minimumAnalysisDepth']) => TValue,
   ): SemanticRuntimeAnswer<TValue> | null {
+    const { minimumAnalysisDepth: requiredDepth } = semanticAppQueryCatalogRow(kind);
     if (semanticAppAnalysisDepthSatisfies(this.emission.analysisDepth, requiredDepth)) {
       return null;
     }
     return answer(
       SemanticRuntimeAnswerResult.Unsupported,
       `${label} require analysisDepth='${requiredDepth}', but this app was opened with analysisDepth='${this.emission.analysisDepth}'.`,
-      value,
+      unavailable(requiredDepth),
       NON_APPLICABLE_ANSWER_OPTIONS,
     );
   }

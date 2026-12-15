@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { expect, test } from 'vitest';
-import type { SemanticTemplateCompilationResult } from '../src/api/contracts.js';
+import { semanticRuntimeAnalysisReceiptFor } from '../src/api/analysis-receipt.js';
+import { SemanticObservedDependencyLocusKind, type SemanticTemplateCompilationResult } from '../src/api/contracts.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { capturedAttributeSyntaxForDynamicInstruction } from '../src/template/runtime-resource-ownership.js';
 
@@ -48,3 +49,44 @@ test('summaries and operation rows count captured instructions under their autho
     expect(summary.runtimeBindingTargetOperations).toBeGreaterThan(0);
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 45_000);
+
+test('named tables share claim and depth policy without conflating aliases, partial answers or loci', async () => {
+  const workspaceRoot = path.resolve(import.meta.dirname, '../fixtures/pressure/mixed-form-surfaces');
+  const runtime = await createSemanticRuntime({ workspaceRoot });
+  try {
+    const app = await runtime.openApp({ analysisDepth: 'binding-targets' });
+    expect(app.observationIssues()).toMatchObject({ result: 'answered', coverage: 'open' });
+    for (const result of [app.bindingDataFlows(), app.bindingDataFlowSummary(), app.i18nTranslationBindings()]) {
+      expect(result).toMatchObject({
+        result: 'unsupported', coverage: 'not-applicable',
+        summary: expect.stringContaining("require analysisDepth='binding-observation'"),
+      });
+    }
+
+    const page = { size: 1 };
+    const first = app.targetOperations(page, 'handles');
+    const alias = app.bindingTargetOperations(page, 'handles');
+    expect(first.value.rows[0]?.handles).toBeDefined();
+    expect(alias.value).toEqual(first.value);
+    expect(semanticRuntimeAnalysisReceiptFor(first)?.isCurrent()).toBe(true);
+    const next = { ...page, cursor: first.page!.nextCursor! };
+    expect(next.cursor).toBeTruthy();
+    expect(app.targetOperations(next, 'handles').value.rows).toHaveLength(1);
+    expect(app.bindingTargetOperations(next, 'handles')).toMatchObject({
+      result: 'invalid', page: { cursorProblem: { kind: 'query-mismatch' } },
+    });
+
+    const deep = await runtime.openApp({ analysisDepth: 'binding-observation' });
+    const sample = deep.bindingObservedDependencies({ size: 1 }).value.rows[0]!;
+    const locus = { kind: SemanticObservedDependencyLocusKind.Owner, ownerKey: sample.owner.ownerKey } as const;
+    const direct = deep.bindingObservedDependencies({ size: 0 }, 'compact', locus);
+    expect(direct.page!.totalRows).toBeGreaterThan(0);
+    expect(direct.page!.totalRows).toBeLessThan(deep.bindingObservedDependencies({ size: 0 }).page!.totalRows);
+    const query = { kind: 'binding-observed-dependencies', observedDependencyLocus: locus, page: { size: 0 } } as const;
+    const batch = await runtime.answerAppQueries({ queries: [query], appRetention: 'retain-app' });
+    expect(batch.value.rows[0]!.answer).toMatchObject({
+      result: 'answered', coverage: 'complete',
+      page: { totalRows: direct.page!.totalRows, returnedRows: 0 }, value: { rows: [] },
+    });
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
