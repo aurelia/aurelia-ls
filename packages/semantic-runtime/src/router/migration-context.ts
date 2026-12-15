@@ -14,6 +14,7 @@ import {
   type RouterOptionsModel,
   type ViewportCustomElementModel,
 } from './model.js';
+import { routerProviderProblem } from './imperative.js';
 import { RouteEagerPathGenerationIndex } from './route-eager-path-generation.js';
 import type { RouteInstructionOccurrence } from './route-instruction-materialization.js';
 import { closedRouteTable } from './route-recognition-materialization.js';
@@ -51,11 +52,13 @@ export class MigrationContexts {
   readonly occurrences = new Map<ProductHandle, RouteInstructionOccurrence[]>();
   readonly guardOwners = new Map<IdentityHandle, Set<ProductHandle>>();
   readonly roots: Placement[] = [];
+  private readonly providers = new Map<RouterOptionsModel, string | null>();
   private readonly localRegistries = new Set<IdentityHandle>();
 
   constructor(
     readonly store: KernelStore, readonly app: AureliaAppWorldProjectEmission,
     readonly target: SemanticRouterMigrationTarget, readonly signal?: AbortSignal,
+    readonly selected?: SemanticRouterMigrationSource,
   ) {
     this.configs = routeConfigIndex(app.routeContexts);
     this.generation = new RouteEagerPathGenerationIndex(app.routeContexts, app.routeRecognizer);
@@ -131,6 +134,21 @@ export class MigrationContexts {
       }
     }
     for (const occurrence of app.routeInstructions.occurrences) append(this.occurrences, occurrence.attribute, occurrence);
+  }
+
+  includes(source: SemanticRouterMigrationSource): boolean {
+    const { selected } = this;
+    return selected == null || (source.filePath === selected.filePath && source.end > selected.start && source.start < selected.end);
+  }
+
+  /** Only the provider under this registration is invariant. Local overrides,
+   * receiver provenance and the importer still need their own checks. */
+  providerProblem(options: RouterOptionsModel): string | null {
+    const cached = this.providers.get(options);
+    if (cached !== undefined) return cached;
+    const problem = routerProviderProblem(this.app, options);
+    this.providers.set(options, problem);
+    return problem;
   }
 
   hasLocalRegistry(placement: Placement | null, owner: IdentityHandle | null | undefined): boolean {

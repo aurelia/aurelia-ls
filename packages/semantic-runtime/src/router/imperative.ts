@@ -1,3 +1,4 @@
+import path from 'node:path';
 import ts from 'typescript';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import { AppTaskSlot } from '../configuration/app-task.js';
@@ -8,11 +9,11 @@ import { NavigationImports } from './imperative-imports.js';
 import type { IdentityHandle, ProductHandle } from '../kernel/handles.js';
 import type { KernelStore } from '../kernel/store.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
-import { navigationCall, navigationEscape, projectNavigationCall } from './imperative-calls.js';
+import { bindNavigationCall, navigationCall, navigationEscape, projectNavigationCall } from './imperative-calls.js';
 import { collectGuardNavigation } from './imperative-guards.js';
 import { createImperativeOwnerReader, imperativeOwnerClasses, imperativeSources } from './imperative-owners.js';
 import { createImperativeReceiverReader } from './imperative-receivers.js';
-import type { ImperativeNavigationInput } from './imperative-types.js';
+import type { ImperativeNavigationInput, ImperativeNavigationSource } from './imperative-types.js';
 import type { RouterOptionsModel } from './model.js';
 import { registeredRouterEdge } from './router-package.js';
 
@@ -64,10 +65,10 @@ export function imperativeRegistrationProblem(
   app: AureliaAppWorldProjectEmission,
   input: ImperativeNavigationInput,
   options: RouterOptionsModel | null,
+  provider = options && routerProviderProblem(app, options),
 ): string | null {
   if (options == null) return 'No single active RouterConfiguration registration was established for this app.';
   if (options.registrationProblem != null) return options.registrationProblem;
-  const provider = routerProviderProblem(app, options);
   if (provider != null || input.kind === 'guard') return provider;
   const root = app.appWorld.configuration.appRoots.find(row => row.productHandle === options.appRoot.productHandle);
   if (input.needsHydratedContext && input.ownerIdentity != null && root?.component?.identityHandle === input.ownerIdentity) {
@@ -104,17 +105,22 @@ export function collectImperativeNavigation(
   app: AureliaAppWorldProjectEmission,
   signal?: AbortSignal,
   guardOwners?: Map<IdentityHandle, Set<ProductHandle>>,
+  selected?: ImperativeNavigationSource,
 ): readonly ImperativeNavigationInput[] {
   signal?.throwIfAborted();
   const sources = imperativeSources(app);
   const classes = imperativeOwnerClasses(app, sources, signal);
   const inputs = [...collectGuardNavigation(store, app, signal, guardOwners, classes)];
+  // A template-only file can have no overlapping TypeScript calls, but still
+  // needs guard evidence above. A script needs all declarations and writes.
+  if (selected && !sources.some(script => path.resolve(script.fileName) === selected.filePath)) return inputs;
   const readReceiver = createImperativeReceiverReader(app, signal, sources);
   const owners = createImperativeOwnerReader(app, classes);
   const imports = new Set(app.preTemplate.framework.packages
     .filter(row => row.role === 'router' && row.kind !== 'dependency')
     .map(row => canonicalTypeSystemPath(row.importer)));
   for (const script of sources) {
+    const selectedFile = !selected || path.resolve(script.fileName) === selected.filePath;
     signal?.throwIfAborted();
     const localRouterImport = imports.has(canonicalTypeSystemPath(script.fileName));
     const visit = (node: ts.Node): void => {
@@ -124,11 +130,18 @@ export function collectImperativeNavigation(
         const shape = navigationCall(app, node, readReceiver,
           localRouterImport || candidates.some(owner => owner.ownerIdentity != null));
         if (shape != null) {
-          for (const owner of candidates) inputs.push(projectNavigationCall(app, node, shape, owner, readReceiver));
+          for (const owner of candidates) {
+            // Alias depth and receiver evidence depend on earlier reads. Bind
+            // in inventory order; only project arguments in overlapping calls.
+            const binding = bindNavigationCall(app, node, shape, owner, readReceiver);
+            if (selectedFile && (!selected || (node.end > selected.start && node.pos < selected.end))) {
+              inputs.push(projectNavigationCall(app, node, shape, owner, binding));
+            }
+          }
         }
       } else if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
         const escape = navigationEscape(node, readReceiver);
-        if (escape != null) {
+        if (escape != null && selectedFile) {
           for (const owner of owners(node)) inputs.push({ ...owner, ...escape });
         }
       }

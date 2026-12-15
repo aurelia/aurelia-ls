@@ -124,7 +124,7 @@ export function* templateMigrationInputs(
       const host = owners.get(handle);
       const attribute = host?.attributes.find(attr => attr.productHandle === handle);
       const source = index.source(attribute?.sourceAddressHandle);
-      if (source == null || attribute == null || host == null) continue;
+      if (source == null || attribute == null || host == null || !index.includes(source)) continue;
       // Read only the host span admitted for this compiler product and generation.
       // Reconstructing the string would lose quote style, escapes and whitespace.
       const text = texts.read(source.filePath)?.text.slice(source.start, source.end);

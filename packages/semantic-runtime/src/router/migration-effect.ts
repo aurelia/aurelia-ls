@@ -368,12 +368,10 @@ function renderedHref(scope: Placement, path: string, suffix: string, input: Mig
   return address(scope, path, suffix);
 }
 
-function readAddress(resolver: NavigationResolver, origin: Placement, value: string | null, preview: boolean, legacy: boolean): Match | null {
-  if (value == null) return null;
-  const prefix = (origin.options.basePath ?? '').replace(/\/$/u, '') + (origin.options.useUrlFragmentHash ? '/#/' : '/');
+function readAddress(resolver: NavigationResolver, root: Placement, value: string, preview: boolean, legacy: boolean): Match | null {
+  const prefix = (root.options.basePath ?? '').replace(/\/$/u, '') + (root.options.useUrlFragmentHash ? '/#/' : '/');
   if (!value.startsWith(prefix)) return null;
   const raw = value.slice(prefix.length);
-  const root = rootOf(origin);
   try {
     let pick = scalar(resolver, root, raw, preview, null, legacy, !legacy).attempt;
     if (legacy && pick.kind === 'no-path') pick = scalar(resolver, root, raw, true).attempt;
@@ -384,17 +382,20 @@ function readAddress(resolver: NavigationResolver, origin: Placement, value: str
   }
 }
 
-/** Entry is a pure lookup on the captured root. Copy, reload and historical
- * roles often use identical URLs. Keep the roles but recognize each spelling
- * only once within this placement and interpretation, including misses. */
-function entries(resolver: NavigationResolver, scope: Placement, preview: boolean, legacy: boolean) {
-  const reads = new Map<string, Match | null>();
+/** Only cold entry starts from the root (all children share its options).
+ * Keep copy, reload and historical roles separate, but recognize a spelling
+ * once per captured root and interpretation, including unresolved entries. */
+function entries(resolver: NavigationResolver, scope: Placement, reading: Reading) {
+  const root = rootOf(scope);
+  const reads = resolver.entryReads.get(root) ?? new Map<string, Match | null>();
+  resolver.entryReads.set(root, reads);
   return (value: string | null) => {
     if (value == null) return null;
-    const cached = reads.get(value);
+    const key = reading + ':' + value;
+    const cached = reads.get(key);
     if (cached !== undefined) return cached;
-    const match = readAddress(resolver, scope, value, preview, legacy);
-    reads.set(value, match);
+    const match = readAddress(resolver, root, value, reading !== 'active', reading === 'legacy');
+    reads.set(key, match);
     return match;
   };
 }
@@ -552,7 +553,7 @@ export function evaluate(
   // Entry belongs to the routing context, not to the result of dispatch.
   // A guard can veto this click while a previously issued URL (or a copy
   // under LegacyUrlSyntax) independently selects a different, unguarded page.
-  const enter = generator(input) ? undefined : entries(resolver, scope, preview, reading === 'legacy');
+  const enter = generator(input) ? undefined : entries(resolver, scope, reading);
   try {
     return enter ? { ...navigation(resolver, input, scope, reading, enter), enter }
       : generate(resolver, input, scope, reading);

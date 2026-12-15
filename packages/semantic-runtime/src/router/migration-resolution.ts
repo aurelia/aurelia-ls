@@ -65,7 +65,28 @@ function sourceForMatch(route: RouteConfigModel, match: Destination['match'], pa
 /** Resolve in one placement, against the existing config, endpoint and viewport
  * products. No additional application, checker, DI registration or parser execution. */
 export class NavigationResolver {
-  constructor(readonly index: MigrationContexts) {}
+  readonly entryReads = new Map<Placement, Map<string, Match | null>>();
+  private readonly children = new Map<Placement, Map<RouteConfigModel, Placement[]>>();
+  private readonly agentViewports = new Map<IdentityHandle, Set<IdentityHandle | null>>();
+
+  constructor(readonly index: MigrationContexts) {
+    for (const agent of index.app.routeRuntimeTopology.readViewportAgents()) {
+      const ids = this.agentViewports.get(agent.identityHandle) ?? new Set<IdentityHandle | null>();
+      ids.add(agent.viewport.identityHandle);
+      this.agentViewports.set(agent.identityHandle, ids);
+    }
+    // Index final placements, not paths or names. A config can have several
+    // receiving hosts, or no known host, under the same exact parent.
+    for (const placement of index.placements.values()) {
+      const { parent, owner } = placement;
+      if (!parent) continue;
+      const table = this.children.get(parent) ?? new Map<RouteConfigModel, Placement[]>();
+      const placements = table.get(owner) ?? [];
+      placements.push(placement);
+      table.set(owner, placements);
+      this.children.set(parent, table);
+    }
+  }
 
   guarded(match: Match): boolean {
     const identity = match.config.component?.resolvedIdentityHandle;
@@ -113,12 +134,14 @@ export class NavigationResolver {
   }
 
   child(match: Match): Placement | null {
-    const matches = [...this.index.placements.values()].filter(item =>
-      item.parent === match.scope && item.owner === match.config
-      && (item.context.hostingViewportAgentCandidate == null || this.index.app.routeRuntimeTopology.readViewportAgents()
-        .some(agent => agent.identityHandle === item.context.hostingViewportAgentCandidate?.identityHandle
-          && match.scope.viewports.some(view => view.identityHandle === agent.viewport.identityHandle
-            && view.name === match.destination.viewport))));
+    const candidates = this.children.get(match.scope)?.get(match.config);
+    if (!candidates) return null;
+    const matches = candidates.filter(item => {
+      const host = item.context.hostingViewportAgentCandidate;
+      if (!host) return true;
+      const ids = host.identityHandle == null ? null : this.agentViewports.get(host.identityHandle);
+      return match.scope.viewports.some(view => ids?.has(view.identityHandle) && view.name === match.destination.viewport);
+    });
     return matches.length === 1 ? matches[0]! : null;
   }
 

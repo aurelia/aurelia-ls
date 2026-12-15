@@ -5,6 +5,8 @@ import { semanticRuntimeAnalysisReceiptFor as receipt } from '../src/api/analysi
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { LATEST_ROUTER_MIGRATION_TARGET } from '../src/framework/versions.js';
 import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
+import * as imperative from '../src/router/imperative.js';
+import * as navigation from '../src/router/imperative-calls.js';
 import * as inspection from '../src/router/migration-edit.js';
 import { MutableProjectSourceOverlay } from './support/incremental-conformance.js';
 import { chained, declarations, links, parameterLinks, renamed, routerReviewApp } from './support/router-review-app.js';
@@ -38,6 +40,44 @@ async function review(script = declarations, template = links) {
   const edit = (text: string, index = 0) => runtime.routerMigrationEdit(select(text, index)).value;
   return { runtime, options, overlay, rows, select, inventory, edit, root };
 }
+
+test('edit proofs project only overlapping calls and keep guards from elsewhere in the program', async () => {
+  const calls = vi.spyOn(navigation, 'projectNavigationCall');
+  const providers = vi.spyOn(imperative, 'routerProviderProblem');
+  const repeat = Array.from({ length: 10 }, (_, i) => "read" + i + "() { return this.router.load('reports'); }");
+  // Resolving the second half of a long alias chain independently would
+  // exceed the receiver depth limit and reject a site the inventory proved.
+  const chain = Array.from({ length: 88 }, (_, i) =>
+    'const r' + (i + 1) + '=r' + i + ';' + (i === 43 ? "r44.load('reports');" : '')).join('\n');
+  repeat.push("last() { const r0=this.router; " + chain + "\nreturn r88.load('reports'); }");
+  const script = "import { resolve } from '@aurelia/kernel';\nimport { IRouter } from '@aurelia/router';\n"
+    + declarations.replace('class App {}', 'class App { readonly router = resolve(IRouter); ' + repeat.join('\n') + ' }');
+  const { edit, rows, overlay, root, runtime, select } = await review(script, '<a load="reports">x</a><au-viewport></au-viewport>');
+  expect(rows.filter(row => row.kind === 'imperative')).toHaveLength(12);
+  expect(calls).toHaveBeenCalledTimes(12);
+  expect(providers).toHaveBeenCalledTimes(1);
+
+  calls.mockClear();
+  providers.mockClear();
+  expect(edit('load="reports"').status).toBe('proposed');
+  expect(calls).not.toHaveBeenCalled();
+  expect(providers).toHaveBeenCalledTimes(2);
+  const last = select("'reports'", 11);
+  const proposal = runtime.routerMigrationEdit(last);
+  expect(proposal.value.status).toBe('proposed');
+  expect(proposal.value.edit?.source.start).toBe(script.lastIndexOf("'reports'"));
+  expect(calls).toHaveBeenCalledTimes(2);
+  expect(providers).toHaveBeenCalledTimes(4);
+  expect(runtime.routerMigrationEdit(last).value).toEqual(proposal.value);
+  expect(calls).toHaveBeenCalledTimes(2);
+  expect(providers).toHaveBeenCalledTimes(4);
+  overlay.write(path.join(root, 'app.ts'), script.replace('class Report {}', 'class Report { canLoad() { return false; } }'));
+  expect(edit('load="reports"').status).toBe('stale');
+  const guarded = runtime.routerMigration({ ...request, kind: 'template' }).value;
+  expect(guarded.rows[0]!.status).toBe('unknown');
+  const decision = runtime.routerMigrationEdit({ ...request, siteId: guarded.rows[0]!.siteId, revision: guarded.revision });
+  expect(decision.value.status).toBe('refused');
+}, 90_000);
 
 test('re-lower one quoted link, re-enter both old URLs, and never apply the private trial', async () => {
   const token = "load = 'reports'";

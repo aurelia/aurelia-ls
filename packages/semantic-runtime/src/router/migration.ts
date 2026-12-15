@@ -8,7 +8,7 @@ import type { KernelStore } from '../kernel/store.js';
 import type { ProductHandle } from '../kernel/handles.js';
 import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
 import { collectGuardNavigation } from './imperative-guards.js';
-import { collectImperativeNavigation, imperativeRegistrationProblem, routerProviderProblem } from './imperative.js';
+import { collectImperativeNavigation, imperativeRegistrationProblem } from './imperative.js';
 import { MigrationContexts } from './migration-context.js';
 import { evaluate, generator, withHistory, type Effect } from './migration-effect.js';
 import { routerInterpretation } from './interpretation.js';
@@ -17,7 +17,8 @@ import { NavigationResolver } from './migration-resolution.js';
 import { templateMigrationInputs } from './migration-templates.js';
 
 function* imperativeInputs(index: MigrationContexts): Iterable<MigrationInput> {
-  for (const input of collectImperativeNavigation(index.store, index.app, index.signal, index.guardOwners)) {
+  for (const input of collectImperativeNavigation(index.store, index.app, index.signal, index.guardOwners, index.selected)) {
+    if (!index.includes(input.source)) continue;
     const base = {
       kind: input.kind, operation: input.operation, text: input.text, source: input.source,
       owner: input.ownerName, ownerSource: input.ownerSource, ownerIdentity: input.ownerIdentity, value: input.value, slot: null,
@@ -42,7 +43,7 @@ function* imperativeInputs(index: MigrationContexts): Iterable<MigrationInput> {
       if (input.kind === 'guard' && (placement.parent == null
         || placement.owner.component?.resolvedIdentityHandle !== input.ownerIdentity
         || (input.guardRoots != null && !input.guardRoots.some(root => root === options.appRoot.productHandle)))) continue;
-      const reason = input.reason ?? imperativeRegistrationProblem(index.app, input, options);
+      const reason = input.reason ?? imperativeRegistrationProblem(index.app, input, options, index.providerProblem(options));
       yield { ...base, placement, options, ...(reason == null ? {} : { reason, excluded: 'unknown' as const }) };
     }
   }
@@ -174,7 +175,7 @@ function assess(resolver: NavigationResolver, input: MigrationInput): MigrationR
   const base = common(input, resolver.index);
   const provider = input.options == null ? null : resolver.index.hasLocalRegistry(input.placement, input.ownerIdentity)
     ? 'A local dependency registry may override the router or context in this component tree. Check its DI provider.'
-    : routerProviderProblem(resolver.index.app, input.options);
+    : resolver.index.providerProblem(input.options);
   if (input.excluded != null || provider != null) {
     const status = input.excluded ?? 'unknown';
     const reason = input.reason ?? provider ?? 'This source is not proved to be a router instruction.';
@@ -322,11 +323,12 @@ function alternatives(resolver: NavigationResolver, group: readonly MigrationRev
         : changesHref ? 'Changes the rendered href. It does not repair previously shared URLs.'
         : 'Review only. Verify activation and historical URLs separately.' });
   }
+  const mounts = candidates.length > 0 && accepted.length === 0 && group.length > 1
+    ? [...new Set(group.map(item => item.row.placement ?? item.row.owner ?? 'unknown'))].join(', ') : null;
   return group.map(({ row }) => {
     if (row.status !== 'changed') return row;
-    if (candidates.length > 0 && accepted.length === 0 && group.length > 1) {
-      const mounts = [...new Set(group.map(item => item.row.placement ?? item.row.owner ?? 'unknown'))];
-      return { ...row, reason: row.reason + ' No shared alternative is proved across ' + mounts.join(', ') + '.',
+    if (mounts != null) {
+      return { ...row, reason: row.reason + ' No shared alternative is proved across ' + mounts + '.',
         manualChecks: [...row.manualChecks, conflict ?? 'Review each mount before changing this shared source.'] };
     }
     return { ...row, alternatives: accepted };
@@ -384,7 +386,7 @@ export function collectMigrationGroups(
   store: KernelStore, app: AureliaAppWorldProjectEmission, signal: AbortSignal | undefined,
   target: SemanticRouterMigrationTarget, selected?: SemanticRouterMigrationRow['source'],
 ) {
-  const index = new MigrationContexts(store, app, target, signal);
+  const index = new MigrationContexts(store, app, target, signal, selected);
   const resolver = new NavigationResolver(index);
   const groups = new Map<string, MigrationReview[]>();
   // The imperative pass indexes guard declarations for both kinds of site.
@@ -392,7 +394,6 @@ export function collectMigrationGroups(
     for (const input of inputs) {
       signal?.throwIfAborted();
       const { source } = input;
-      if (selected != null && (source.filePath !== selected.filePath || source.end <= selected.start || source.start >= selected.end)) continue;
       const key = JSON.stringify([source.filePath, source.start, source.end, input.kind, input.operation]);
       const group = groups.get(key) ?? [];
       group.push(assess(resolver, input));

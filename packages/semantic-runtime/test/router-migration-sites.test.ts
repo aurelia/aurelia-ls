@@ -8,6 +8,39 @@ import { declarations, parameterLinks, routerReviewApp } from './support/router-
 
 const request = { projectKey: 'harbor', target: LATEST_ROUTER_MIGRATION_TARGET, inquiryProfile: 'lsp-cursor' } as const;
 
+test('identical historical addresses resolve under the exact app root and reading', async () => {
+  const { root, save, dispose } = routerReviewApp('installed');
+  const app = (owner: string) => `
+@customElement({ name: '${owner.toLowerCase()}-archive', template: 'Archive' }) class ${owner}Archive {}
+@customElement({ name: '${owner.toLowerCase()}-report', template: 'Report' }) class ${owner}Report {}
+@route({routes: [
+  { id: 'reports', path: 'archive', component: ${owner}Archive },
+  { id: 'list', path: 'reports', component: ${owner}Report }
+]})
+@customElement({ name: '${owner.toLowerCase()}-app', template: ${owner.toLowerCase()} }) class ${owner} {}
+new Aurelia().register(StandardConfiguration,RouterConfiguration).app({host:document.body, component:${owner}}).start();
+`;
+  save('app.ts', `import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
+import { route, RouterConfiguration } from '@aurelia/router';
+import east from './app.html';
+import west from './west.html';
+${app('East')}${app('West')}`);
+  const links = '<a load="reports">x</a><a load="reports">y</a><au-viewport></au-viewport>';
+  save('app.html', links);
+  save('west.html', links);
+  const runtime = await createSemanticRuntime({ workspaceRoot: root, projects: [{ rootDir: root, projectKey: request.projectKey }] });
+  try {
+    const { rows } = runtime.routerMigration(request).value;
+    expect(rows.map(row => row.owner)).toEqual(['East', 'East', 'West', 'West']);
+    for (const { owner, before, after, legacy } of rows) {
+      expect(before).toMatchObject({ href: '/reports', address: '/archive', destination: { component: owner + 'Archive' } });
+      expect(after?.previousHref?.component).toBe(owner + 'Report');
+      expect(legacy?.previousHref?.component).toBe(owner + 'Archive');
+      expect(after?.previousAddress?.component).toBe(owner + 'Archive');
+    }
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 60_000);
+
 test('two reviewed changes leave a shared disagreement and a residual href change, not two more edits', async () => {
   const { root, save, dispose } = routerReviewApp('installed');
   const overlay = new MutableProjectSourceOverlay();

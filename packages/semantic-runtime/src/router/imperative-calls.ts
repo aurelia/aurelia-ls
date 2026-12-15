@@ -170,29 +170,40 @@ export function navigationEscape(
   };
 }
 
-export function projectNavigationCall(
+export function bindNavigationCall(
   app: AureliaAppWorldProjectEmission,
   call: ts.CallExpression,
   shape: CallShape,
   owner: ImperativeOwner,
   read: ReceiverReader,
+) {
+  const argument = call.arguments[shape.argument ?? 0];
+  const context = shape.reason != null || shape.receiver == null || argument == null ? null
+    : navigationContext(app, call, shape.operation, shape.receiver, owner, read);
+  return { argument, context };
+}
+
+export function projectNavigationCall(
+  app: AureliaAppWorldProjectEmission,
+  call: ts.CallExpression,
+  shape: CallShape,
+  owner: ImperativeOwner,
+  { argument, context }: ReturnType<typeof bindNavigationCall>,
 ): ImperativeNavigationInput {
   const { receiver, operation } = shape;
-  const argument = call.arguments[shape.argument ?? 0];
   const anchor = argument ?? call.expression;
   const site = {
     ...owner, kind: 'imperative' as const, operation, source: imperativeSource(anchor), text: anchor.getText(),
     receiver: receiver?.receiver ?? null, routerManifest: receiver?.routerManifest ?? null,
     contract: receiver?.contract, kernelManifest: receiver?.kernelManifest,
   };
-  if (shape.reason != null || receiver == null || argument == null) {
+  if (context == null || argument == null) {
     const reason = shape.reason ?? 'No navigation argument was supplied.';
     return {
       ...site, ownership: shape.local ? 'not-ours' : 'gap', context: 'unknown', reason,
       value: { kind: 'unknown', reason },
     };
   }
-  const context = navigationContext(app, call, operation, receiver, owner, read);
   const value = readNavigationValue(app, argument);
   if (context.context !== 'root' && owner.ownerIdentity == null && context.reason == null) {
     return {
