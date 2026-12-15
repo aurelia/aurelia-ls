@@ -240,12 +240,12 @@ async function passiveDiskChanges(root, config, admitted, target, peer) {
       assert.deepStrictEqual(rows(peerDocument), sibling);
     };
 
-    async function settle(label, start, expected, file) {
+    async function settle(label, start, expected, file, undoFrom) {
       const first = rows(document);
       const owners = expected.length ? [projectPath] : [];
       const input = file ? vscode.Uri.file(file).toString() : null;
       const retained = file === target.model ? sentinel[0] : null;
-      const options = { start, input, uri, version: document.version, owners, expected, retained };
+      const options = { start, input, uri, version: document.version, owners, expected, retained, undoFrom };
       const deadline = Date.now() + 60_000;
       let stableSince;
       while (Date.now() < deadline) {
@@ -254,7 +254,7 @@ async function passiveDiskChanges(root, config, admitted, target, peer) {
         if (proof && isDeepStrictEqual(current, expected)) {
           stableSince ??= Date.now();
           if (Date.now() - stableSince >= 600) {
-            assert.strictEqual(document.version, options.version);
+            assert.strictEqual(document.version, proof.version);
             console.log("[aurelia-passive]", JSON.stringify({ label, uri, first, proof, current, events: events.slice(start) }));
             return;
           }
@@ -293,9 +293,35 @@ async function passiveDiskChanges(root, config, admitted, target, peer) {
     assert(document.isDirty);
     assert.strictEqual(fs.readFileSync(target.uri.fsPath, "utf8"), target.html);
     const undo = events.length;
-    await vscode.commands.executeCommand("undo");
-    assert.strictEqual(document.getText(), target.html);
-    await settle("undo", undo, full);
+    const undoFrom = document.version;
+    const sample = () => ({
+      version: document.version, active: vscode.window.activeTextEditor?.document === document,
+      windowFocused: vscode.window.state.focused, restored: document.getText() === target.html,
+      dirty: document.isDirty, rows: rows(document),
+    });
+    // The active model alone does not route Undo. In particular 1.91 can
+    // send it to a focused DOM input instead. Target the existing group
+    // only after both the passive endpoints and the v2 report were proven.
+    events.push({ phase: "before-undo", ...sample() });
+    await vscode.commands.executeCommand("workbench.action.focusActiveEditorGroup");
+    const listener = vscode.workspace.onDidChangeTextDocument(event => {
+      if (!event.contentChanges.length) return;
+      const isUndo = event.reason === vscode.TextDocumentChangeReason.Undo;
+      if (event.document !== document && !isUndo) return;
+      events.push({ phase: "undo-change", undo: isUndo, target: event.document === document, ...sample() });
+    });
+    try {
+      assert.strictEqual(vscode.window.activeTextEditor?.document, document);
+      assert.strictEqual(document.version, undoFrom);
+      assert.strictEqual(document.getText(), changed);
+      await vscode.commands.executeCommand("undo");
+      events.push({ phase: "undo-return", ...sample() });
+      await settle("undo", undo, full, undefined, undoFrom);
+      assert.strictEqual(document.getText(), target.html);
+      assert.strictEqual(fs.readFileSync(target.uri.fsPath, "utf8"), target.html);
+    } finally {
+      listener.dispose();
+    }
   } catch (error) {
     console.error("[aurelia-passive] incomplete", JSON.stringify(events.slice(-40)));
     throw error;

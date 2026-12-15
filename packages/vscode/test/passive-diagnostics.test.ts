@@ -124,4 +124,29 @@ describe("passive Worker delivery evidence", () => {
     events[events.length - 1] = { phase: "collection", rows: read(50) };
     expect(passiveSettlement(events, { ...phase, expected })).toBeNull();
   });
+
+  test("requires one actual Undo and fresh evidence whether the command returns early or late", () => {
+    const expected = expectedRows(original, "greeting", "nativeOnly");
+    const change = { phase: "undo-change", undo: true, active: true, target: true, restored: true, version: 3 };
+    const early = { phase: "undo-return", version: 2, restored: false };
+    const late = { phase: "undo-return", version: 3, restored: true };
+    const options = { start: 0, uri, owners, expected, undoFrom: 2, version: 2 };
+    const current = delivery(expected).slice(1).map((event): Event => ({
+      ...event,
+      ...(event.phase === "analysis" ? { sources: [uri] } : {}),
+      ...(event.documentVersion ? { documentVersion: 3 } : {}),
+      ...(typeof event.request === "number" ? { request: event.request + 1 } : {}),
+    }));
+    expect(passiveSettlement([early, change, ...current], options)).toMatchObject({ version: 3 });
+    expect(passiveSettlement([change, late, ...current], { ...options, version: 3 })).toMatchObject({ version: 3 });
+    expect(passiveSettlement([late, ...current], options)).toBeNull();
+    expect(passiveSettlement([early, ...current, change], options)).toBeNull();
+    expect(passiveSettlement([early, change, ...current.filter(row => row.phase !== "ownership")], options))
+      .toBeNull();
+    expect(passiveSettlement([early, change, ...current.slice(0, -1)], options)).toBeNull();
+    expect(() => passiveSettlement([early, change, ...current, change], options)).toThrow(/exactly one/);
+    for (const wrong of [{ undo: false }, { target: false }, { active: false }, { restored: false }, { version: 4 }]) {
+      expect(() => passiveSettlement([early, { ...change, ...wrong }, ...current], options)).toThrow(/Undo/);
+    }
+  });
 });

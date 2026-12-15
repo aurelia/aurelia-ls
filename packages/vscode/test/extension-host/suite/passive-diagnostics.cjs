@@ -105,9 +105,21 @@ function observeWorker(vscode, target, events) {
 
 // A phase with no new result stays pending, even if the collection already
 // looks right. An excluded file and a repaired member are different proofs.
-function passiveSettlement(events, { start, input, uri, version, owners, expected, retained }) {
+function passiveSettlement(events, { start, input, uri, version, owners, expected, retained, undoFrom }) {
   const invalid = events.find(event => event.phase === "invalid");
   if (invalid) throw new Error(invalid.reason);
+  if (undoFrom != null) {
+    // Command completion is not an edit receipt. Accept the event on either
+    // side of that boundary, but never borrow an earlier ownership or pull.
+    const changes = events.slice(start).filter(event => event.phase === "undo-change");
+    if (!changes.length) return null;
+    assert.equal(changes.length, 1, "Expected exactly one Undo transition");
+    const [change] = changes;
+    assert(change.undo && change.target && change.active && change.restored, "Wrong Undo reason, document, focus or text");
+    assert.equal(change.version, undoFrom + 1, "Undo skipped a version");
+    start = events.indexOf(change);
+    version = change.version;
+  }
   const find = (from, phase, match = () => true) =>
     events.findIndex((event, i) => i >= from && event.phase === phase && match(event));
   if (retained) {
