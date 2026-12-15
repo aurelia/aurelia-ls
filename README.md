@@ -113,6 +113,7 @@ for focused product setup, tests, and extension debugging.
 ## Documentation
 
 - [Getting Started](docs/getting-started.md)
+- [Choosing a test](docs/testing.md)
 - [Project Configuration V1](docs/project-configuration.md)
 - [VS Code extension reference](packages/vscode/README.md)
 - [MCP package and protocol reference](packages/mcp/README.md)

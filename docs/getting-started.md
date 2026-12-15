@@ -161,6 +161,9 @@ closure without running lifecycle scripts.
 
 ## Running Tests
 
+See [Choosing a test](testing.md) for what each suite can establish and how
+to exercise a workspace that changes while a file is open.
+
 Run the fast product check after changing diagnostics or either product adapter.
 
 ```bash

@@ -7,7 +7,7 @@ native VS Code presentation primitives.
 Structure:
 - `core/`: workspace/session ownership, protocol routing, lifecycle, and logging units
 - `features/`: feature modules and command flows
-- `integration/`: activation smoke (VS Code runner) + bundled server smoke
+- `integration/`: Vitest activation with stubs and bundled server smoke
 - `extension-host/`: opt-in VS Code Extension Development Host reliability tests
 - `helpers/`: VS Code API stubs and test utilities
 
@@ -21,7 +21,9 @@ Guidelines:
   changes update their request-time ownership and visible state; they do not
   dispose and recreate commands, providers, or views.
 - Avoid real filesystem/network; use stubs.
-- Activation test runs under `@vscode/test-electron` (set `VSCODE_RUNNER=1`).
+- [Activation](integration/activation.test.ts) exercises the real client application
+  with a stub VS Code API and language client. This is not a host launch.
+  Use the [test selection guide](../../../docs/testing.md) to choose the next layer.
 - Extension-host reliability tests launch real VS Code against a disposable
   multi-root workspace containing `fixtures/hello-world` and an unowned plain
   TypeScript project. `pnpm test:vscode:extension-host` serially launches three
