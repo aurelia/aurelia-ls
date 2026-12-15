@@ -1,7 +1,8 @@
 import path from 'node:path';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
 import { LATEST_ROUTER_MIGRATION_TARGET } from '../src/framework/versions.js';
+import * as projections from '../src/api/router-migration-sites.js';
 import { migrationSelectorKey, RouterMigrationInventory } from '../src/api/router-migration-inventory.js';
 import type { SemanticRouterMigrationRequest, SemanticRouterMigrationRow } from '../src/api/router-migration.js';
 
@@ -206,6 +207,61 @@ const sites = (inventory: RouterMigrationInventory, options: Partial<SemanticRou
   const query = { ...request, ...options };
   return inventory.sitePage(query, 'sites:' + migrationSelectorKey(query, 'workspace'));
 };
+
+function pressure(length: number, distinct: number, width: number) {
+  return build(Array.from({ length }, (_, i) => ({
+    source: at(i * 20), kind: 'template', operation: 'load', text: 'reports', status: 'unknown',
+    owner: 'App', ownerSource: null, registration: null, installedVersion: null, activeProfile: null,
+    after: null, legacy: null, reason: 'control', alternatives: [], manualChecks: ['verify'],
+    before: { summary: 'x'.repeat(width) + i % distinct, address: null, destination: null, href: null,
+      reload: null, copied: null, disposition: 'unknown' },
+  })));
+}
+
+test('small pages stay bounded when a retained review nearly fills the placement budget', () => {
+  const limit = 4 * 1024 * 1024;
+  const flat = pressure(880, 880, 4096);
+  expect(flat.bytes).toBeLessThanOrEqual(limit);
+  expect(ask(flat, { page: { size: 50 } }).value.rows[49]!.before?.summary).toBe('x'.repeat(4096) + '49');
+
+  const project = vi.spyOn(projections, 'projectMigrationSite');
+  try {
+    for (const distinct of [600, 644]) {
+      const inventory = pressure(2400, distinct, 5150);
+      const controller = new AbortController();
+      const first = sites(inventory, { status: 'unknown', signal: controller.signal, page: { size: 50 } });
+      expect(inventory.retainedView()).toBe(inventory);
+      expect(inventory.bytes).toBeLessThanOrEqual(limit);
+      controller.abort();
+      let cursor = first.page!.nextCursor;
+      for (const start of [50, 100]) {
+        project.mockClear();
+        const next = sites(inventory, { status: 'unknown', page: { size: 50, cursor } });
+        expect(project.mock.calls.length).toBeLessThanOrEqual(distinct === 600 ? 0 : 51);
+        expect(next.value.rows).toHaveLength(50);
+        expect(next.value.rows[0]!.source.start).toBe(start * 20);
+        expect(next.value.rows[0]!.counts.rows).toBe(1);
+        expect(next.value.pageCounts.unknown).toBe(50);
+        const detail = ask(inventory, { siteId: next.value.rows[0]!.siteId });
+        expect(detail.value.rows[0]!.id).toBe(next.value.rows[0]!.rowId);
+        expect(detail.value.rows[0]!.before?.summary).toBe('x'.repeat(5150) + start);
+        cursor = next.page!.nextCursor;
+      }
+    }
+  } finally { project.mockRestore(); }
+});
+
+test('construction stops interning once even the detached records cannot be retained', () => {
+  const records = new projections.MigrationRecords<{ proof: string }>(2048);
+  const proof = 'x'.repeat(512);
+  const one = records.record({ id: 1 }, { proof });
+  expect(records.record({ id: 2 }, { proof }).body).toBe(one.body);
+  for (let id = 3; id <= 10; id++) records.record({ id }, { proof: proof + id });
+  expect(records.bytes).toBeGreaterThan(2048);
+  const over = records.bytes;
+  expect(records.record({ id: 11 }, { proof }).body).not.toBe(one.body);
+  expect(records.bytes).toBe(over);
+});
 
 test('a site filter must match the same placement without hiding dissent or grouping distinct spellings by value', () => {
   const inventory = build([

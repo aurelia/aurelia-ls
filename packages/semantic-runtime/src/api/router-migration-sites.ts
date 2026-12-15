@@ -205,26 +205,54 @@ function pageCounts(rows: readonly Site[]): Counts {
   return total;
 }
 
-/** Construction only. Count each distinct wire body once, plus every location
- * and its reference. Retain the shared objects, not a second set of JSON keys. */
+export const migrationRetentionLimit = 4 * 1024 * 1024;
+export type MigrationSpan = readonly [file: number, start: number, end: number];
+
+/** Construction only. Charge each exact file spelling and body once, plus every
+ * location and its reference. Keep neither the table nor its JSON keys once
+ * retention is impossible. The detached projection still has every location. */
 export class MigrationRecords<T extends object> {
   private readonly table = new Map<string, T>();
+  private readonly fileIds = new Map<string, number>();
+  readonly files: string[] = [];
+  // A retention charge, not the wire size. Once over the limit it remains
+  // a lower bound: the rest of the records are only used by this request.
   bytes = 0;
 
-  record<L extends object>(location: L, body: T): L & { readonly body: T } {
-    const encoded = JSON.stringify(body);
-    const shared = this.table.get(encoded);
-    if (!shared) {
-      this.table.set(encoded, body);
-      this.bytes += Buffer.byteLength(encoded);
+  constructor(private readonly limit = migrationRetentionLimit) {}
+
+  span({ filePath, start, end }: Site['source']): MigrationSpan {
+    let file = this.fileIds.get(filePath);
+    if (file == null) {
+      file = this.files.length;
+      this.files.push(filePath);
+      this.fileIds.set(filePath, file);
+      this.bytes += Buffer.byteLength(JSON.stringify(filePath));
     }
-    this.bytes += Buffer.byteLength(JSON.stringify(location)) + Uint32Array.BYTES_PER_ELEMENT;
+    return [file, start, end];
+  }
+
+  record<L extends object>(location: L, body: T): L & { readonly body: T } {
+    let shared: T | undefined;
+    if (this.bytes <= this.limit) {
+      const encoded = JSON.stringify(body);
+      shared = this.table.get(encoded);
+      this.bytes += Buffer.byteLength(JSON.stringify(location)) + Uint32Array.BYTES_PER_ELEMENT;
+      if (!shared) this.bytes += Buffer.byteLength(encoded);
+      if (this.bytes <= this.limit && !shared) this.table.set(encoded, body);
+    }
+    if (this.bytes > this.limit && this.table.size) this.table.clear();
     return { ...location, body: shared ?? body };
   }
 }
 
+export function migrationSource(files: readonly string[], [file, start, end]: MigrationSpan): Site['source'] {
+  return { filePath: files[file]!, start, end };
+}
+
 type SiteBody = Omit<Site, 'siteId' | 'rowId' | 'source'>;
-type SiteLocation = Pick<Site, 'siteId' | 'rowId' | 'source'> & { readonly body: SiteBody };
+type SiteLocation = Pick<Site, 'siteId' | 'rowId'> & { readonly span: MigrationSpan; readonly body: SiteBody };
+type SiteReplay = (id: string, signal?: AbortSignal) => Site;
 type SiteHeader = Omit<SemanticRouterMigrationSitesResult, 'rows' | 'pageCounts' | 'summary'>;
 
 /** A single filter's detached, source-addressed projection. The full inventory
@@ -233,7 +261,9 @@ type SiteHeader = Omit<SemanticRouterMigrationSitesResult, 'rows' | 'pageCounts'
 export class RouterMigrationSiteIndex {
   readonly bytes: number;
   readonly projectKey: string;
-  private readonly locations: SiteLocation[] = [];
+  private readonly locations: readonly (SiteLocation | string)[];
+  private readonly files: readonly string[];
+  private readonly replay?: SiteReplay;
   private readonly limited: boolean;
 
   constructor(
@@ -242,14 +272,32 @@ export class RouterMigrationSiteIndex {
     private readonly sourceSummary: string,
     private readonly coverage: SemanticRuntimeAnswerCoverage,
     sites: Iterable<Site>,
+    fallback?: { readonly budget: number; readonly replay: SiteReplay },
   ) {
     this.projectKey = header.projectKey;
-    const records = new MigrationRecords<SiteBody>();
+    const records = new MigrationRecords<SiteBody>(fallback?.budget);
+    const locations: SiteLocation[] = [];
+    let order: string[] | undefined;
+    let limited = false;
     for (const { siteId, rowId, source, ...body } of sites) {
-      this.locations.push(records.record({ siteId, rowId, source }, body));
+      limited ||= body.omissions.length > 0;
+      if (order) {
+        order.push(siteId);
+        continue;
+      }
+      locations.push(records.record({ siteId, rowId, span: records.span(source) }, body));
+      if (fallback && records.bytes > fallback.budget) {
+        // The placement bounds reserve this order and matching membership.
+        // Never rebuild all summaries to advance a small continuation.
+        order = locations.map(row => row.siteId);
+        locations.length = 0;
+        this.replay = fallback.replay;
+      }
     }
-    this.bytes = records.bytes;
-    this.limited = this.locations.some(location => location.body.omissions.length > 0);
+    this.locations = order ?? locations;
+    this.files = order ? [] : records.files;
+    this.bytes = order ? (order.length + header.selected.rows) * Uint32Array.BYTES_PER_ELEMENT : records.bytes;
+    this.limited = limited;
   }
 
   sitePage(
@@ -263,9 +311,11 @@ export class RouterMigrationSiteIndex {
     }, {
       maxSize: Math.min(request.pagePolicy?.maxSize ?? 200, 200),
       maxRowsJsonBytes: Math.min(request.pagePolicy?.maxRowsJsonBytes ?? 256 * 1024, 256 * 1024),
-    }), ({ siteId, rowId, source, body }) => {
+    }), location => {
       request.signal?.throwIfAborted();
-      return { siteId, rowId, source, ...structuredClone(body) };
+      if (typeof location === 'string') return this.replay!(location, request.signal);
+      const { siteId, rowId, span, body } = location;
+      return { siteId, rowId, source: migrationSource(this.files, span), ...structuredClone(body) };
     }, { unboundCursorBasis: () => revision });
     const invalid = selectionProblem != null || page.cursorProblem != null;
     const summary = page.cursorProblem?.message ?? (selectionProblem != null

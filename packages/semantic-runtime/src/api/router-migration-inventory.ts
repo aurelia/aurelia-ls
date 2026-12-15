@@ -24,10 +24,12 @@ import {
   type SemanticRouterMigrationResult, type SemanticRouterMigrationRow, type SemanticRouterMigrationSource,
   type SemanticRouterMigrationSitesResult,
 } from './router-migration.js';
-import { describeMigrationSite, MigrationRecords, projectMigrationSite, RouterMigrationSiteIndex } from './router-migration-sites.js';
+import {
+  describeMigrationSite, MigrationRecords, migrationRetentionLimit, migrationSource, type MigrationSpan,
+  projectMigrationSite, RouterMigrationSiteIndex,
+} from './router-migration-sites.js';
 
 const order = 'router-migration:source-placement:1';
-const retentionLimit = 4 * 1024 * 1024;
 const ownerLimit = 512;
 
 function digest(value: string): string {
@@ -124,10 +126,11 @@ export function migrationSourceCoverage(
 interface PlacementBody {
   readonly fields: Omit<SemanticRouterMigrationEntry, 'id' | 'siteId' | 'source'>;
   readonly evidence?: RouterMigrationSiteEvidence;
-  readonly ownerDigest: string | null;
+  readonly ownerDigest?: string;
 }
 
-interface Placement extends Pick<SemanticRouterMigrationEntry, 'id' | 'siteId' | 'source'> {
+interface Placement extends Pick<SemanticRouterMigrationEntry, 'id' | 'siteId'> {
+  readonly span: MigrationSpan;
   readonly ordinal: number;
   readonly body: PlacementBody;
 }
@@ -140,8 +143,8 @@ class SourcePlacements {
   private ordered = true;
 
   add(row: Placement): void {
-    const last = this.rows.at(-1)?.source;
-    if (last && (last.start > row.source.start || last.end > row.source.end)) this.ordered = false;
+    const last = this.rows.at(-1)?.span;
+    if (last && (last[1] > row.span[1] || last[2] > row.span[2])) this.ordered = false;
     this.rows.push(row);
   }
 
@@ -151,16 +154,17 @@ class SourcePlacements {
     let high = this.rows.length;
     while (low < high) {
       const mid = (low + high) >>> 1;
-      if (this.rows[mid]!.source.end <= offset) low = mid + 1;
+      if (this.rows[mid]!.span[2] <= offset) low = mid + 1;
       else high = mid;
     }
-    while (high < this.rows.length && this.rows[high]!.source.start <= offset) high++;
+    while (high < this.rows.length && this.rows[high]!.span[1] <= offset) high++;
     return this.rows.slice(low, high);
   }
 }
 
-function expand({ source, id, siteId, body }: Placement): SemanticRouterMigrationEntry {
-  return { source, ...body.fields, id, siteId };
+function projectGroup(group: ReturnType<typeof describeMigrationSite>, matches: ReadonlySet<string> | null) {
+  const matching = matches == null ? group.all : group.all.filter(row => matches.has(row.id));
+  return projectMigrationSite(group, matching, count);
 }
 
 function count(rows: readonly (SemanticRouterMigrationEntry | Placement)[]): SemanticRouterMigrationCounts {
@@ -224,7 +228,8 @@ function boundEvidence(row: SemanticRouterMigrationRow): SemanticRouterMigration
 export class RouterMigrationInventory {
   readonly revision: string;
   readonly totals: SemanticRouterMigrationCounts;
-  readonly bytes: number;
+  private readonly storage: number;
+  private readonly files: readonly string[];
   private readonly rows: readonly Placement[];
   private readonly byId = new Map<string, Placement>();
   private readonly bySite = new Map<string, Placement[]>();
@@ -271,8 +276,10 @@ export class RouterMigrationInventory {
       const { source, ...fields } = boundEvidence(row);
       const id = digest(`${this.revision}:row:${ordinal}`);
       const siteId = digest(`${this.revision}:site:${site}`);
-      const ownerDigest = row.owner != null && row.owner.length > ownerLimit ? digest(JSON.stringify(row.owner)) : null;
-      const placement = records.record({ source, id, siteId, ordinal }, { fields, evidence: evidence?.get(row), ownerDigest });
+      const placement = records.record({ span: records.span(source), id, siteId, ordinal }, {
+        fields, evidence: evidence?.get(row),
+        ...(row.owner != null && row.owner.length > ownerLimit ? { ownerDigest: digest(JSON.stringify(row.owner)) } : {}),
+      });
       this.byId.set(id, placement);
       const members = this.bySite.get(siteId) ?? [];
       members.push(placement);
@@ -283,8 +290,9 @@ export class RouterMigrationInventory {
       this.byFile.set(file, authored);
       return placement;
     });
-    // The indexes and single continuation window reference these same locations by ordinal.
-    this.bytes = records.bytes + 4 * Uint32Array.BYTES_PER_ELEMENT * this.rows.length;
+    this.files = records.files;
+    // Three secondary indexes and one filtered selection reference these same locations.
+    this.storage = records.bytes + 4 * Uint32Array.BYTES_PER_ELEMENT * this.rows.length;
     this.totals = count(this.rows);
     const abbreviated = this.rows.some(row => row.body.fields.omissions.length > 0);
     this.truncated = abbreviated || discoveryLimit != null;
@@ -305,6 +313,24 @@ export class RouterMigrationInventory {
       ...(abbreviated ? ['Some evidence is abbreviated. Check the original source for fields listed in omissions.'] : []),
       'Check guards, activation and saved URLs in the application. Static destinations are not completed navigations.',
     ];
+  }
+
+  /** Reserve one ordinal for site order and one for filter membership per placement.
+   * If summaries would exceed the balance, the retained index can replay just a page. */
+  get bytes(): number {
+    return this.storage + Math.max(2 * Uint32Array.BYTES_PER_ELEMENT * this.rows.length, this.siteIndex?.bytes ?? 0);
+  }
+
+  private expand({ span, id, siteId, body }: Placement): SemanticRouterMigrationEntry {
+    return { source: migrationSource(this.files, span), ...body.fields, id, siteId };
+  }
+
+  private describe(site: readonly Placement[], signal?: AbortSignal) {
+    return describeMigrationSite(site.map(row => this.expand(row)), id => this.byId.get(id)!.body.evidence, signal);
+  }
+
+  private replay(matches: ReadonlySet<string> | null, siteId: string, signal?: AbortSignal) {
+    return projectGroup(this.describe(this.bySite.get(siteId)!, signal), matches);
   }
 
   private select(request: SemanticRouterMigrationRequest, key: string, authoredSource: boolean) {
@@ -332,11 +358,12 @@ export class RouterMigrationInventory {
     const selected = candidates.filter(row => {
       signal?.throwIfAborted();
       const { fields, ownerDigest } = row.body;
+      const [pathId, start, end] = row.span;
       return (siteId == null || row.siteId === siteId)
         && (status == null || fields.status === status) && (kind == null || fields.kind === kind)
         && (owner == null || (ownerKey == null ? fields.owner === owner && ownerDigest == null : ownerDigest === ownerKey))
-        && (file == null || !byId || canonicalTypeSystemPath(row.source.filePath) === file)
-        && (offset == null || (row.source.start <= offset && offset < row.source.end));
+        && (file == null || !byId || canonicalTypeSystemPath(this.files[pathId]!) === file)
+        && (offset == null || (start <= offset && offset < end));
     });
     const counts = count(selected);
     this.lastSelection = { key, selected, counts };
@@ -358,7 +385,7 @@ export class RouterMigrationInventory {
     }), placement => {
       request.signal?.throwIfAborted();
       // One clone per placement: shared fields may not alias siblings in the caller's answer.
-      return structuredClone(expand(placement));
+      return structuredClone(this.expand(placement));
     }, { unboundCursorBasis: () => this.revision });
     const totals = this.totals;
     const invalid = selectionProblem != null || page.cursorProblem != null;
@@ -393,13 +420,11 @@ export class RouterMigrationInventory {
     const matches = selected === this.rows ? null : new Set(selected.map(row => row.id));
     const sites = matches == null ? [...this.bySite.values()]
       : [...new Set(selected.map(row => this.bySite.get(row.siteId)!))].sort((a, b) => a[0]!.ordinal - b[0]!.ordinal);
-    const evidence = (id: string) => this.byId.get(id)!.body.evidence;
-    const groups = sites.map(site => describeMigrationSite(site.map(expand), evidence, signal)).sort((a, b) => a.order - b.order);
+    const groups = sites.map(site => this.describe(site, signal)).sort((a, b) => a.order - b.order);
     function* project() {
       for (const group of groups) {
         signal?.throwIfAborted();
-        const matching = matches == null ? group.all : group.all.filter(row => matches.has(row.id));
-        yield projectMigrationSite(group, matching, count);
+        yield projectGroup(group, matches);
       }
     }
     const index = new RouterMigrationSiteIndex(queryKey, {
@@ -407,19 +432,18 @@ export class RouterMigrationInventory {
       target: this.target, targetRevision: frameworkRevision(this.target)!, revision: this.revision,
       inventoryBasisRevision: this.basisRevision, totals: this.totals, selected: counts,
       selectionProblem, manualChecks: this.manualChecks,
-    }, this.sourceSummary, this.coverage(false).coverage, project());
+    }, this.sourceSummary, this.coverage(false).coverage, project(), this.bytes > migrationRetentionLimit ? undefined : {
+      budget: migrationRetentionLimit - this.storage, replay: this.replay.bind(this, matches),
+    });
     const result = index.sitePage(request, queryKey);
-    if (result.result === SemanticRuntimeAnswerResult.Answered
-      && (this.bytes > retentionLimit || this.bytes + index.bytes <= retentionLimit)) {
-      this.siteIndex = index;
-    }
+    if (result.result === SemanticRuntimeAnswerResult.Answered) this.siteIndex = index;
     return result;
   }
 
   /** If the full evidence cannot fit, retain only the detached selection.
    * It cannot satisfy a different filter, a placement page or an edit. */
   retainedView(): RouterMigrationInventory | RouterMigrationSiteIndex {
-    return this.bytes > retentionLimit && this.siteIndex ? this.siteIndex : this;
+    return this.bytes > migrationRetentionLimit && this.siteIndex ? this.siteIndex : this;
   }
 
   private coverage(invalid: boolean) {
@@ -449,7 +473,7 @@ export class RouterMigrationCache<T extends { readonly projectKey: string; reado
   publish(key: string, inventory: T, receipt: SemanticRuntimeAnalysisReceipt): void {
     this.drop(key);
     // At most two projects, 4 MiB of serialized entries each. Larger reviews remain fully pageable.
-    if (inventory.bytes > retentionLimit) return;
+    if (inventory.bytes > migrationRetentionLimit) return;
     if (this.entries.size === 2) this.drop(this.entries.keys().next().value!);
     this.entries.set(key, { inventory, proof: receipt.fork() });
   }
