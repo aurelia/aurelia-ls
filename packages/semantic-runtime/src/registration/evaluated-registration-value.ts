@@ -4,6 +4,7 @@ import {
   closedStaticValueMemberValue,
   readStaticValueProperty,
 } from '../evaluation/property-access.js';
+import { compactEvaluationOpenSeams, EvaluationOpenSeamKind, type EvaluationOpenSeam } from '../evaluation/seams.js';
 import {
   EvaluationValueKind,
   type EvaluationClassValue,
@@ -35,6 +36,21 @@ export type EvaluatedRegistryValue =
 
 export interface EvaluatedRegistrationValueContext {
   sourceFileAddressHandleForNode(node: ts.Node): AddressHandle | null;
+}
+
+/** Project only pressure on active registration inputs. A module audit
+ * also contains unrelated branches and writes since overwritten exactly. */
+export function registrationKeyPressure(value: EvaluationValue | null): readonly EvaluationOpenSeam[] {
+  if (value?.kind !== EvaluationValueKind.Class) return [];
+  const metadata = value.properties.get('$au')?.value;
+  const keys = metadata?.kind === EvaluationValueKind.Object ? metadata.properties : null;
+  const inputs = [
+    value.properties.get('register'), value.properties.get('aliases'), value.properties.get('$au'),
+    keys?.get('type'), keys?.get('name'), keys?.get('aliases'),
+  ];
+  return compactEvaluationOpenSeams(inputs.flatMap(property => property?.openSeams.filter(seam =>
+    seam.seamKind === EvaluationOpenSeamKind.DynamicBranch || seam.seamKind === EvaluationOpenSeamKind.DynamicMutation,
+  ) ?? []));
 }
 
 export interface EvaluatedRegistrationValueSource {

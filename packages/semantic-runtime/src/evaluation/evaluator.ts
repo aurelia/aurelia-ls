@@ -82,6 +82,7 @@ import {
   type StaticInvocationEvaluation,
 } from './invocation.js';
 import { StaticModuleEvaluationResult } from './module-evaluation-result.js';
+import { visitConditionalWrites } from './conditional-writes.js';
 import {
   EvaluationBuiltinIterator,
   drainEvaluationIterator,
@@ -124,6 +125,7 @@ import {
   EvaluationNullValue,
   EvaluationNumberValue,
   EvaluationObjectProperty,
+  EvaluationObjectPropertyPresence,
   EvaluationObjectPropertyState,
   EvaluationObjectValue,
   EvaluationPromiseSettlementKind,
@@ -134,6 +136,7 @@ import {
   EvaluationUndefinedValue,
   EvaluationUnknownValue,
   EvaluationValueKind,
+  type EvaluationLocalPropertyCarrier,
   appendEvaluationStringLikePart,
   evaluationStringPatternFromConcatenation,
   isEvaluationLocalPropertyCarrier,
@@ -173,6 +176,27 @@ import {
 } from './value-pressure.js';
 
 const emptyEvaluationLabels: ReadonlySet<string> = new Set();
+
+function openPropertyWrite(
+  owner: EvaluationLocalPropertyCarrier,
+  name: string | null,
+  pressure: readonly EvaluationOpenSeam[],
+): void {
+  if (name == null) {
+    openEvaluationLocalPropertyMembership(owner, pressure);
+    return;
+  }
+  const property = owner.properties.get(name);
+  if (property != null) {
+    owner.properties.set(name, property.withState(EvaluationObjectPropertyState.Open, pressure));
+  } else {
+    const node = pressure[0]?.node ?? null;
+    owner.properties.set(name, new EvaluationObjectProperty(
+      name, new EvaluationUnknownValue('A possible write may supply this property.', node, true),
+      node, EvaluationObjectPropertyState.Open, pressure, EvaluationObjectPropertyPresence.Conditional, pressure,
+    ));
+  }
+}
 
 const enum StaticExpressionFlowKind {
   Value = 'value',
@@ -1358,6 +1382,18 @@ export class StaticEvaluator {
     depth: number,
   ): EvaluationCompletion {
     const condition = this.evaluateExpression(statement.expression, environment, moduleKey, depth + 1);
+    const truthy = readEvaluationTruthiness(condition);
+    if (truthy == null) {
+      visitConditionalWrites(statement, environment, (owner, name, target) => {
+        const checkpoint = this.causalOpenSeams.length;
+        this.open(EvaluationOpenSeamKind.DynamicBranch,
+          'An unresolved branch may change this property.', target, moduleKey,
+          [OpenSeamReasonKind.StaticEvaluationDynamicMutation]);
+        const pressure = this.consumeOpenSeamsSince(checkpoint);
+        openPropertyWrite(owner, name, pressure);
+        this.replayOpenSeams(pressure);
+      });
+    }
     if (condition.kind === EvaluationValueKind.BoundaryValue) {
       this.openPathBoundary(
         'If statement depended on a boundary condition.',
@@ -1371,7 +1407,6 @@ export class StaticEvaluator {
       this.materializeUnknownUse(condition, statement.expression, moduleKey, 'If statement depended on an open condition.', EvaluationOpenSeamKind.DynamicBranch);
       return new NormalEvaluationCompletion();
     }
-    const truthy = readEvaluationTruthiness(condition);
     if (truthy == null) {
       this.open(EvaluationOpenSeamKind.DynamicBranch, 'If statement condition did not reduce to known truthiness.', statement.expression, moduleKey);
       return new NormalEvaluationCompletion();
@@ -3460,17 +3495,7 @@ export class StaticEvaluator {
     const checkpoint = this.causalOpenSeams.length;
     this.open(EvaluationOpenSeamKind.DynamicMutation, 'Assignment depended on an open receiver.', target, moduleKey);
     const pressure = this.consumeOpenSeamsSince(checkpoint);
-    if (name == null) {
-      openEvaluationLocalPropertyMembership(candidate, pressure);
-    } else {
-      const property = candidate.properties.get(name);
-      if (property != null) {
-        candidate.properties.set(name, property.withState(EvaluationObjectPropertyState.Open, pressure));
-      } else {
-        candidate.mayHaveUnknownProperties = true;
-        candidate.retainShapeOpenSeams(pressure);
-      }
-    }
+    openPropertyWrite(candidate, name, pressure);
     this.replayOpenSeams(pressure);
     return true;
   }

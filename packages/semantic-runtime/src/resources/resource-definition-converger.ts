@@ -2,7 +2,7 @@ import path from 'node:path';
 import ts from 'typescript';
 import { resolveValueAlias } from '../evaluation/import-bindings.js';
 import { aureliaTemplateCompilerHookTargetForRegistryValue } from '../configuration/aurelia-evaluation-runtime.js';
-import { hasEvaluationRegisterFunction } from '../registration/evaluated-registration-value.js';
+import { hasEvaluationRegisterFunction, registrationKeyPressure } from '../registration/evaluated-registration-value.js';
 import { RegistrationValueKind } from '../registration/registration-reference.js';
 import { componentNamespaceRegistrations } from './namespace-registration.js';
 import type { SourceFileAdmission } from '../boot/frames.js';
@@ -2486,7 +2486,19 @@ function readResourceDependencies(
   const open: ConvergenceOpen[] = [
     ...convergenceOpenForReadPressure('Resource dependencies evaluation remained open.', read),
   ];
+  const keyRemainsOpen = (value: EvaluationValue | null, expression: ts.Expression | null) => {
+    const pressure = registrationKeyPressure(value);
+    if (pressure.length === 0) return false;
+    appendConvergenceOpen(
+      open,
+      'A conditional write leaves this dependency’s registration keys open.',
+      expression ?? value?.node,
+      [OpenSeamReasonKind.ResourceDefinitionDependencyEntryOpen, ...pressure.flatMap(seam => seam.reasonKinds)],
+    );
+    return true;
+  };
   for (const element of value.elements) {
+    if (keyRemainsOpen(element.value, element.expression)) continue;
     if (element.value.kind === EvaluationValueKind.ModuleNamespace && element.expression != null) {
       const admissions = componentNamespaceRegistrations(
         context, element.expression, element.value, element.openSeams,
@@ -2509,6 +2521,7 @@ function readResourceDependencies(
       for (const admission of admissions) {
         const registered = admission.registeredValue;
         const target = registered?.evaluatedValue;
+        if (keyRemainsOpen(target ?? null, element.expression)) continue;
         if (registered?.valueKind === RegistrationValueKind.PlainClass
           && (target?.kind === EvaluationValueKind.Class || target?.kind === EvaluationValueKind.Function)
           && admission.openSeams.length === 0) {

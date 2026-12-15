@@ -479,6 +479,39 @@ describe('static evaluator abrupt completion', () => {
     }
   });
 
+  test('an unresolved branch invalidates only direct writes to the retained receiver', () => {
+    const { context } = resourceContext([
+      "class Changed { static $au = { type: 'custom-element', name: 'changed' }; }",
+      "class Replaced { static $au = { type: 'custom-element', name: 'initial' }; }",
+      "class Untouched { static $au = { type: 'custom-element', name: 'untouched' }; }",
+      "class Shadow { static $au = { type: 'custom-element', name: 'outer' }; }",
+      "class After { static $au = { type: 'custom-element', name: 'initial' }; }",
+      "const metadata = Changed.$au;",
+      "if (window.document) {",
+      "  metadata['name'] = 'another';",
+      "  Replaced.$au = { type: 'custom-element', name: 'another' };",
+      "  Untouched.$au.unrelated = 'ignored';",
+      "  const Shadow = {}; Shadow.$au.name = 'inner';",
+      "  function local() { Untouched.$au.name = 'inside-function'; }",
+      "  const f = () => { Untouched.$au.name = 'inside-callback'; };",
+      "} else { After.$au.name = 'possible'; }",
+      "if (false) Untouched.$au.name = 'unreachable';",
+      "After.$au.name = 'final';",
+    ]);
+    const [changed, replaced, untouched, shadow, after] = new NamedResourceRecognizer().recognize(context);
+    expect(changed?.definition?.name).toBeNull();
+    expect(replaced?.definition).toBeNull();
+    for (const observation of [changed, replaced]) {
+      expect(observation?.openSeams.flatMap(open => open.reasonKinds)).toEqual(expect.arrayContaining([
+        OpenSeamReasonKind.StaticEvaluationDynamicBranch,
+        OpenSeamReasonKind.StaticEvaluationDynamicMutation,
+      ]));
+    }
+    expect(untouched?.definition?.name).toBe('untouched');
+    expect(shadow?.definition?.name).toBe('outer');
+    expect(after?.definition?.name).toBe('final');
+  });
+
   test('respects object-spread order while retaining resource metadata uncertainty', () => {
     const { context } = resourceContext([
       'const runtimeMetadata = unresolvedMetadata;',

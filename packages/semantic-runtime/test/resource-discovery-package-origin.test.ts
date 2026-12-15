@@ -84,6 +84,24 @@ describe('resource discovery package origin', () => {
     } finally { runtime.clearAnalysisCache(); }
   }, 90_000);
 
+  test('a possible key change vetoes only the affected namespace member until a definite overwrite', async () => {
+    const { entry, view, sibling, source, setDependency, select, runtime } = await namespaceConsumer(false);
+    try {
+      const peer = source.replace('ReleaseCard', 'OtherCard').replace('release-card', 'other-card');
+      const uncertain = source + "\nif (window.document) ReleaseCard.$au.name = 'conditional-card';\n" + peer;
+      writeText(entry, uncertain);
+      expect(await select(view)).toBeNull();
+      expect(await select(view, 'other-card')).toMatchObject({ targetName: 'OtherCard' });
+      expect(await select(sibling)).toBeNull();
+      setDependency('kit.ReleaseCard');
+      expect(await select(view)).toBeNull();
+      writeText(entry, uncertain + "\nReleaseCard.$au.name = 'release-card';");
+      expect(await select(view)).toMatchObject({ targetName: 'ReleaseCard' });
+      setDependency('kit');
+      expect(await select(view)).toMatchObject({ targetName: 'ReleaseCard' });
+    } finally { runtime.clearAnalysisCache(); }
+  }, 90_000);
+
   test.each([false, true])('module registries take precedence over enumeration (global=%s)', async global => {
     const { entry, view, sibling, source, select, runtime, main, mounted } = await namespaceConsumer(global);
     const expected = { targetName: 'ReleaseCard' };
@@ -176,6 +194,8 @@ describe('resource discovery package origin', () => {
       writeText(entry, source.replace('static $au', 'static register() {} static $au'));
       expect(await select(view, markup)).toBeNull();
       writeText(entry, source.replace('release-card', 'other-card'));
+      expect(await select(view, markup)).toBeNull();
+      writeText(entry, source + "\nif (window.document) ReleaseCard.$au.name = 'other-card';");
       expect(await select(view, markup)).toBeNull();
       writeText(entry, source);
       expect(await select(view, markup)).toMatchObject(expected);

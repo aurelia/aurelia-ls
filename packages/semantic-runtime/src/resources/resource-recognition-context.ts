@@ -3,7 +3,7 @@ import { normalizeModuleKey } from '../evaluation/module-graph.js';
 import { EvaluationRead, StaticEvaluationExpressionReader } from '../evaluation/expression-reader.js';
 import { readStaticValueProperty, StaticValueMemberReadKind } from '../evaluation/property-access.js';
 import { hasStaticModifier, readPropertyName } from '../evaluation/ts-syntax.js';
-import { EvaluationValueKind, type EvaluationValue } from '../evaluation/values.js';
+import { EvaluationObjectPropertyState, EvaluationValueKind, type EvaluationValue } from '../evaluation/values.js';
 import type { AddressHandle, EvidenceHandle } from '../kernel/handles.js';
 import type { StaticModuleEvaluationResult } from '../evaluation/module-evaluation-result.js';
 import type { TypeSystemProject } from '../type-system/project.js';
@@ -117,7 +117,8 @@ class ResourceExpressionReader extends StaticEvaluationExpressionReader {
         // Field projection can keep a candidate alongside its uncertainty.
         // Unlike execution, it need not discard all facts when the metadata
         // factory has an unrelated open effect.
-        const value = read.kind === StaticValueMemberReadKind.Value || read.kind === StaticValueMemberReadKind.Candidate
+        const value = read.kind === StaticValueMemberReadKind.Value || (read.kind === StaticValueMemberReadKind.Candidate
+          && owner.properties.get('$au')?.state === EvaluationObjectPropertyState.Closed)
           ? read.value : null;
         return new EvaluationRead(value, expression, read.openSeams);
       }

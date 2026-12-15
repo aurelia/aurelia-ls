@@ -9,7 +9,7 @@ import { linkedSourceAdmission, StaticProjectEvaluationSourceResult } from '../e
 import { EvaluationValueKind } from '../evaluation/values.js';
 import type { KernelStore } from '../kernel/store.js';
 import { packageNameForBareModuleSpecifier } from '../project-analysis/package-topology.js';
-import { evaluatedRegistryRegisterFunction } from '../registration/evaluated-registration-value.js';
+import { evaluatedRegistryRegisterFunction, registrationKeyPressure } from '../registration/evaluated-registration-value.js';
 import type { HtmlModuleDependency } from './resource-reference.js';
 
 export interface HtmlPackageExports {
@@ -75,7 +75,7 @@ export class HtmlPackageImports {
     const targets = record.exports.map(entry => entry.exportName).sort().flatMap(name => {
       const value = evaluator.readExportValue(key, name);
       if (value?.kind !== EvaluationValueKind.Class || value.declaration.getSourceFile() !== record.sourceFile
-        || !value.declaration.name) return [];
+        || !value.declaration.name || registrationKeyPressure(value).length) return [];
       const metadataOnly = evaluatedRegistryRegisterFunction(value) != null;
       if (metadataOnly && !aliased) return [];
       return [{ moduleKey: key, localName: value.declaration.name.text, metadataOnly }];
