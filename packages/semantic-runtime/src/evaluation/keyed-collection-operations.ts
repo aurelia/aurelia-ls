@@ -76,19 +76,21 @@ export function evaluationSetLookup(
     );
   }
   const openSeams: EvaluationOpenSeam[] = [];
+  let possibleMatch = false;
   for (let index = receiver.elements.length - 1; index >= 0; index -= 1) {
     const element = receiver.elements[index]!;
     if (element.openSeams.length > 0 || !canDriveKeyedCollectionIdentity(element.value)) {
       if (element.state === EvaluationKeyedCollectionEntryState.Deleted) {
         continue;
       }
+      possibleMatch = true;
       openSeams.push(...element.openSeams, ...element.presenceOpenSeams);
       continue;
     }
     const decision = evaluationSameValueZeroDecision(element.value, key.value);
     if (decision === EvaluationValueRelationKind.Match) {
       if (element.state === EvaluationKeyedCollectionEntryState.Deleted) {
-        return openSeams.length === 0
+        return !possibleMatch
           ? new EvaluationSetLookup(EvaluationKeyedCollectionLookupKind.Miss, element)
           : new EvaluationSetLookup(EvaluationKeyedCollectionLookupKind.Open, element, openSeams);
       }
@@ -101,10 +103,11 @@ export function evaluationSetLookup(
           );
     }
     if (decision === EvaluationValueRelationKind.Open) {
+      possibleMatch = true;
       openSeams.push(...element.openSeams, ...element.presenceOpenSeams);
     }
   }
-  return receiver.shape.hasExactMembership && openSeams.length === 0
+  return receiver.shape.hasExhaustiveKeys && !possibleMatch
     ? new EvaluationSetLookup(EvaluationKeyedCollectionLookupKind.Miss)
     : new EvaluationSetLookup(
         EvaluationKeyedCollectionLookupKind.Open,
@@ -132,19 +135,21 @@ export function evaluationMapLookup(
     );
   }
   const openSeams: EvaluationOpenSeam[] = [];
+  let possibleMatch = false;
   for (let index = receiver.entries.length - 1; index >= 0; index -= 1) {
     const entry = receiver.entries[index]!;
     if (entry.keyOpenSeams.length > 0 || !canDriveKeyedCollectionIdentity(entry.key)) {
       if (entry.state === EvaluationKeyedCollectionEntryState.Deleted) {
         continue;
       }
+      possibleMatch = true;
       openSeams.push(...entry.keyOpenSeams, ...entry.presenceOpenSeams);
       continue;
     }
     const decision = evaluationSameValueZeroDecision(entry.key, key.value);
     if (decision === EvaluationValueRelationKind.Match) {
       if (entry.state === EvaluationKeyedCollectionEntryState.Deleted) {
-        return openSeams.length === 0
+        return !possibleMatch
           ? new EvaluationMapLookup(EvaluationKeyedCollectionLookupKind.Miss, entry)
           : new EvaluationMapLookup(EvaluationKeyedCollectionLookupKind.Open, entry, openSeams);
       }
@@ -157,10 +162,11 @@ export function evaluationMapLookup(
           );
     }
     if (decision === EvaluationValueRelationKind.Open) {
+      possibleMatch = true;
       openSeams.push(...entry.keyOpenSeams, ...entry.presenceOpenSeams);
     }
   }
-  return receiver.shape.hasExactMembership && openSeams.length === 0
+  return receiver.shape.hasExhaustiveKeys && !possibleMatch
     ? new EvaluationMapLookup(EvaluationKeyedCollectionLookupKind.Miss)
     : new EvaluationMapLookup(
         EvaluationKeyedCollectionLookupKind.Open,
@@ -209,7 +215,7 @@ export function addEvaluationSetElement(
       presentElement = new EvaluationSetElement(canonical.value, expression);
       elements.push(presentElement);
     }
-    receiver.replaceElements(elements, receiver.shape.withOpenMembership(openSeams, null, false));
+    receiver.replaceElements(elements, receiver.shape.withOpenMembership(openSeams, null, false, 'exhaustive'));
     return new EvaluationSetLookup(
       EvaluationKeyedCollectionLookupKind.Match,
       presentElement,
@@ -293,7 +299,7 @@ export function setEvaluationMapEntry(
       );
       entries.push(entry);
     }
-    receiver.replaceEntries(entries, receiver.shape.withOpenMembership(openSeams, null, false));
+    receiver.replaceEntries(entries, receiver.shape.withOpenMembership(openSeams, null, false, 'exhaustive'));
     return new EvaluationMapLookup(
       EvaluationKeyedCollectionLookupKind.Match,
       entry,
@@ -350,7 +356,7 @@ export function deleteEvaluationSetElement(
   if (lookup.kind === EvaluationKeyedCollectionLookupKind.Open) {
     const openSeams = collectionMutationOpenSeams(key.openSeams, lookup.openSeams);
     const elements = receiver.elements.map((element) =>
-      element.state === EvaluationKeyedCollectionEntryState.Deleted
+      element.state === EvaluationKeyedCollectionEntryState.Deleted || !mayMatchKey(key, element.value, element.openSeams)
         ? element
         : element.withState(EvaluationKeyedCollectionEntryState.Conditional, openSeams)
     );
@@ -366,6 +372,7 @@ export function deleteEvaluationSetElement(
       openSeams,
       receiver.exactSize === 0 ? 0 : null,
       false,
+      'exhaustive',
     ));
   }
   return lookup;
@@ -396,7 +403,7 @@ export function deleteEvaluationMapEntry(
   if (lookup.kind === EvaluationKeyedCollectionLookupKind.Open) {
     const openSeams = collectionMutationOpenSeams(key.openSeams, lookup.openSeams);
     const entries = receiver.entries.map((entry) =>
-      entry.state === EvaluationKeyedCollectionEntryState.Deleted
+      entry.state === EvaluationKeyedCollectionEntryState.Deleted || !mayMatchKey(key, entry.key, entry.keyOpenSeams)
         ? entry
         : entry.withState(EvaluationKeyedCollectionEntryState.Conditional, openSeams)
     );
@@ -415,6 +422,7 @@ export function deleteEvaluationMapEntry(
       openSeams,
       receiver.exactSize === 0 ? 0 : null,
       false,
+      'exhaustive',
     ));
   }
   return lookup;
@@ -464,26 +472,27 @@ export function openConditionalCollectionWrite(
   }
 
   const seams = pressure();
-  const shape = overwriting ? receiver.shape : receiver.shape.withOpenMembership(seams, null, false);
-  const mayMatch = (candidate: EvaluationValue, open: readonly EvaluationOpenSeam[]) =>
-    key == null || open.length > 0 || evaluationSameValueZeroDecision(key, candidate) !== EvaluationValueRelationKind.Miss;
+  const knownKey = key != null && canDriveKeyedCollectionIdentity(key);
+  const shape = overwriting ? receiver.shape : receiver.shape.withOpenMembership(
+    seams, null, false, inserting && !knownKey ? 'open' : 'exhaustive',
+  );
 
   // A possible insertion needs its own candidate after any tombstone, not
   // a revived historical row or a definite absence from an earlier delete.
   const possibleKey = () => key == null
     ? new EvaluationUnknownValue('Conditional write key.', call, true)
     : canonicalEvaluationKeyedCollectionKey(key);
-  const keySeams = key && canDriveKeyedCollectionIdentity(key) ? [] : seams;
+  const keySeams = knownKey ? [] : seams;
   const conditional = EvaluationKeyedCollectionEntryState.Conditional;
   if (receiver.kind === EvaluationValueKind.Set) {
     const elements = inserting
       ? [...receiver.elements, new EvaluationSetElement(possibleKey(), call.arguments[0] ?? null, keySeams, conditional, seams)]
-      : receiver.elements.map(row => row.state !== EvaluationKeyedCollectionEntryState.Deleted && mayMatch(row.value, row.openSeams)
+      : receiver.elements.map(row => row.state !== EvaluationKeyedCollectionEntryState.Deleted && mayMatchKey(evidence, row.value, row.openSeams)
         ? row.withState(conditional, seams) : row);
     receiver.replaceElements(elements, shape);
   } else {
     const entries = receiver.entries.map(row => {
-      if (row.state === EvaluationKeyedCollectionEntryState.Deleted || !mayMatch(row.key, row.keyOpenSeams)) return row;
+      if (row.state === EvaluationKeyedCollectionEntryState.Deleted || !mayMatchKey(evidence, row.key, row.keyOpenSeams)) return row;
       return inserting ? row.withValueOpenSeams(seams) : row.withState(conditional, seams);
     });
     if (inserting && !overwriting) {
@@ -494,6 +503,15 @@ export function openConditionalCollectionWrite(
     }
     receiver.replaceEntries(entries, shape);
   }
+}
+
+function mayMatchKey(
+  key: EvaluationValueEvidence | null,
+  candidate: EvaluationValue,
+  open: readonly EvaluationOpenSeam[],
+): boolean {
+  return key == null || key.openSeams.length > 0 || open.length > 0
+    || evaluationSameValueZeroDecision(key.value, candidate) !== EvaluationValueRelationKind.Miss;
 }
 
 export function mayBeWeakCollectionKey(value: EvaluationValue): boolean {

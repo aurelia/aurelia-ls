@@ -346,6 +346,67 @@ describe('evaluation keyed-collection semantics', () => {
     }
   });
 
+  test('a definite miss stays false even when a different retained key has uncertain presence', () => {
+    const { environment } = evaluate([
+      "const map = new Map([[1, 'one'], [2, 'kept']]);",
+      'const set = new Set([1, 2]);',
+      'const key = {}, other = {}, kept = {};',
+      'const weak = new WeakSet([key, kept]);',
+      "if (flag) { map.set(3, 'new'); set.delete(1); weak.delete(key); }",
+      'const absent = map.has(90);',
+      'const mapMiss = map.delete(99);',
+      'const setMiss = set.delete(99);',
+      'const weakMiss = weak.delete(other);',
+      'const change = map.delete(3);',
+      'set.delete(1); weak.delete(key);',
+      'const value = map.get(2);',
+      'const member = set.has(2);',
+      'const present = weak.has(kept);',
+    ], boundaryHost('flag'));
+
+    for (const name of ['absent', 'mapMiss', 'setMiss', 'weakMiss']) {
+      expect(primitive(environment.readValue(name)), name).toBe(false);
+      expect(environment.readBinding(name)?.openSeams, name).toEqual([]);
+    }
+    expect(environment.readValue('change')?.kind).toBe(EvaluationValueKind.Unknown);
+    expect(primitive(environment.readValue('value'))).toBe('kept');
+    expect(primitive(environment.readValue('member'))).toBe(true);
+    expect(primitive(environment.readValue('present'))).toBe(true);
+  });
+
+  test('an unresolved insertion with no fixed key does not prove a negative lookup', () => {
+    const { environment } = evaluate([
+      'const set = new Set([1]);',
+      'if (flag) set.add(dynamic);',
+      'const absent = set.has(2);',
+      'const deleted = set.delete(3);',
+      'const survivor = set.has(1);',
+    ], boundaryHost('flag', 'dynamic'));
+
+    expect(environment.readValue('absent')?.kind).toBe(EvaluationValueKind.Unknown);
+    expect(environment.readValue('deleted')?.kind).toBe(EvaluationValueKind.Unknown);
+    expect(primitive(environment.readValue('survivor'))).toBe(true);
+  });
+
+  test.each([
+    'let a = x; if (flag) { a = y; a.delete(1); }',
+    'const bag = { a: x }; if (flag) { bag.a = y; bag.a.delete(1); }',
+    'const a = x; if (flag) { const a = y; a.delete(1); }',
+    "if (flag) { const removed = y.set(1, 'y').delete(1); }",
+  ])('a skipped arm follows its local receiver, never the displaced one: %s', operation => {
+    const { environment } = evaluate([
+      "const x = new Map([[1, 'x']]);",
+      "const y = new Map([[1, 'y']]);",
+      operation,
+      'const kept = x.get(1);',
+      'const changed = y.get(1);',
+    ], boundaryHost('flag'));
+
+    expect(primitive(environment.readValue('kept'))).toBe('x');
+    expect(environment.readBinding('kept')?.openSeams).toEqual([]);
+    expect(environment.readValue('changed')?.kind).toBe(EvaluationValueKind.Unknown);
+  });
+
   test('lets later exact mutations repair facts left open by dynamic keys', () => {
     const result = evaluate([
       "const map = new Map([['known', 1]]);",

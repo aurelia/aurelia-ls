@@ -657,6 +657,8 @@ export interface EvaluationKeyedCollectionShapeInit {
   readonly exactSize: number | null;
   /** Whether every active runtime key/member identity and presence is known. */
   readonly hasExactMembership: boolean;
+  /** A finite candidate list can still prove misses when individual presences are conditional. */
+  readonly hasExhaustiveKeys?: boolean;
   /** Whether retained active entries occupy exact runtime iteration positions. */
   readonly hasExactOrder: boolean;
   /** Pressure that prevents the active entry count from closing. */
@@ -680,6 +682,7 @@ export class EvaluationKeyedCollectionShape {
     sizeOpenSeams: readonly EvaluationOpenSeam[],
     membershipOpenSeams: readonly EvaluationOpenSeam[],
     orderOpenSeams: readonly EvaluationOpenSeam[],
+    readonly hasExhaustiveKeys = hasExactMembership,
   ) {
     if (exactSize != null && (!Number.isInteger(exactSize) || exactSize < 0)) {
       throw new Error('An exact evaluator keyed-collection size must be a non-negative integer.');
@@ -704,6 +707,7 @@ export class EvaluationKeyedCollectionShape {
       init.sizeOpenSeams,
       init.membershipOpenSeams,
       init.orderOpenSeams,
+      init.hasExhaustiveKeys,
     );
   }
 
@@ -719,10 +723,12 @@ export class EvaluationKeyedCollectionShape {
     openSeams: readonly EvaluationOpenSeam[],
     exactSize: number | null,
     hasExactOrder: boolean,
+    candidates: 'exhaustive' | 'open' = 'open',
   ): EvaluationKeyedCollectionShape {
     return EvaluationKeyedCollectionShape.from({
       exactSize,
       hasExactMembership: false,
+      hasExhaustiveKeys: this.hasExhaustiveKeys && candidates === 'exhaustive',
       hasExactOrder,
       sizeOpenSeams: exactSize == null ? [...this.sizeOpenSeams, ...openSeams] : this.sizeOpenSeams,
       membershipOpenSeams: [...this.membershipOpenSeams, ...openSeams],
@@ -741,6 +747,7 @@ export class EvaluationKeyedCollectionShape {
     return EvaluationKeyedCollectionShape.from({
       exactSize,
       hasExactMembership: this.hasExactMembership,
+      hasExhaustiveKeys: this.hasExhaustiveKeys,
       hasExactOrder: this.hasExactOrder,
       sizeOpenSeams: this.sizeOpenSeams,
       membershipOpenSeams: this.membershipOpenSeams,
