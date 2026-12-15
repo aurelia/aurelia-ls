@@ -233,20 +233,20 @@ function evaluationBigIntKey(text: string): bigint | string {
  * denotations match only themselves, never another carrier with the same label.
  */
 export class EvaluationKeyedAlternativeKeys {
-  private unparsedBigInts?: Map<string, symbol>;
+  private bigInts?: Map<string, bigint | symbol>;
 
   key(value: EvaluationValue): unknown {
     if (isEvaluationPrimitiveValue(value)) return readEvaluationPrimitive(value);
     if (value.kind !== EvaluationValueKind.BigInt) return evaluationValueLineageRoot(value);
 
-    const key = evaluationBigIntKey(value.text);
-    if (typeof key === 'bigint') return key;
-    // Text fallback must not alias an ordinary string with that spelling.
-    const unparsed = this.unparsedBigInts ??= new Map<string, symbol>();
-    let token = unparsed.get(key);
+    // Long delete/reinsert histories can repeat the same literal in both forks.
+    const keys = this.bigInts ??= new Map<string, bigint | symbol>();
+    let token = keys.get(value.text);
     if (token == null) {
-      token = Symbol();
-      unparsed.set(key, token);
+      const key = evaluationBigIntKey(value.text);
+      // Text fallback must not alias an ordinary string with that spelling.
+      token = typeof key === 'bigint' ? key : Symbol();
+      keys.set(value.text, token);
     }
     return token;
   }
