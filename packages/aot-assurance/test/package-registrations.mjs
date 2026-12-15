@@ -1,0 +1,225 @@
+import assert from 'node:assert/strict';
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { resolve } from 'node:path';
+import test from 'node:test';
+
+import { SemanticAotArtifactProvider } from '@aurelia-ls/aot';
+import { aureliaAot } from '@aurelia-ls/aot-vite';
+import official from '@aurelia/vite-plugin';
+import { chromium } from 'playwright';
+import { build } from 'vite';
+import { frameworkEsmAliases, frameworkPackages } from '../out/framework-esm.js';
+import { StaticBuildServer } from '../out/server.js';
+
+const packageName = '@release/card-kit';
+const template = '<release-card></release-card><board-peer></board-peer>';
+const imported = '<import from="@release/card-kit"></import>';
+
+async function stage(t, linked = true) {
+  const parent = await mkdtemp(resolve(tmpdir(), 'aot-package-'));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = resolve(parent, 'app');
+  const locator = resolve(root, 'node_modules', packageName);
+  const kit = linked ? resolve(parent, 'vendor/card-kit') : locator;
+  const file = name => resolve(root, 'src', name);
+  await mkdir(file('.'), { recursive: true });
+  await mkdir(resolve(root, 'node_modules/@release'), { recursive: true });
+  await cp(resolve(import.meta.dirname, '../../../fixtures/release-workspace/vendor/card-kit'), kit, { recursive: true });
+  if (linked) await symlink(kit, locator, 'junction');
+  await writeFile(resolve(root, 'package.json'), JSON.stringify({
+    name: 'board', type: 'module', dependencies: { aurelia: '2.0.0-rc.2', [packageName]: '1.0.0' },
+  }));
+  await writeFile(resolve(root, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: {
+      target: 'ES2023', module: 'ESNext', moduleResolution: 'Bundler',
+      paths: {
+        aurelia: [resolve(frameworkPackages, 'aurelia/dist/types/index.d.ts')],
+        '@aurelia/*': [resolve(frameworkPackages, '*/dist/types/index.d.ts')],
+      },
+    },
+    include: ['src'],
+  }));
+  await writeFile(resolve(root, 'index.html'),
+    '<!doctype html><board-app></board-app><script type="module" src="/src/main.ts"></script>');
+  const bootstrap = [
+    "import Aurelia from 'aurelia';",
+    "import { BoardApp } from './board-app';",
+    "import { BoardPeer } from './board-peer';",
+    'await Aurelia.register(BoardPeer).app(BoardApp).start();',
+    'window.ready = true;',
+  ].join('\n');
+  await writeFile(file('assets.d.ts'), "declare module '*.html' { const value:string; export default value; }");
+  // This is a use of the same package in type space, not another registration.
+  await writeFile(file('board-peer.ts'), "import { ReleaseCard } from '@release/card-kit'; export class BoardPeer { field!: ReleaseCard }");
+  await writeFile(file('board-peer.html'), '<release-card></release-card>');
+  const entry = resolve(kit, 'src/index.js');
+  const original = await readFile(entry, 'utf8');
+  const other = resolve(kit, 'src/other.js');
+  await writeFile(other, original.replace('release-card', 'other-card'));
+  async function author(shape) {
+    const dependency = { named: 'ReleaseCard', namespace: 'kit', member: 'kit.ReleaseCard' }[shape];
+    const script = shape === 'convention' || shape === 'global' ? 'export class BoardApp {}' : [
+      "import { customElement } from 'aurelia';",
+      "import template from './board-app.html';",
+      dependency == null ? '' : `import ${shape === 'named' ? '{ ReleaseCard }' : '* as kit'} from '@release/card-kit';`,
+      `@customElement({ name: 'board-app', template, dependencies: [${dependency ?? ''}] })`,
+      'export class BoardApp {}',
+    ].join('\n');
+    await writeFile(file('main.ts'), shape === 'global'
+      ? "import * as kit from '@release/card-kit';\n" + bootstrap.replace('register(BoardPeer)', 'register(BoardPeer, kit)')
+      : bootstrap);
+    await writeFile(file('board-app.ts'), script);
+    await writeFile(file('board-app.html'), (dependency || shape === 'global' ? '' : imported) + template);
+  }
+  return { root, entry, kit, other, original, file, author };
+}
+
+async function deliver({ root, file }, mode, { alias, plugin } = {}) {
+  const provider = new SemanticAotArtifactProvider();
+  const conventions = { include: root.replaceAll('\\', '/') + '/src/**/*.{ts,js,html}', transformStandardDecorators: true };
+  let receipt;
+  const preset = mode === 'jit' ? official({ ...conventions, useDev: false }) : aureliaAot({
+    provider, conventions, compilationMode: 'strict', receipt: { onReceipt(value) { receipt = value; } },
+  });
+  // The actual browser must consume compiled payloads, not repair a missed library at runtime.
+  const probe = {
+    name: 'observe-package-template-compilation',
+    enforce: 'post',
+    transform(code, id) {
+      if (resolve(id) !== file('main.ts')) return;
+      return `
+        import { TemplateCompiler } from '@aurelia/template-compiler';
+        const compile = TemplateCompiler.prototype.compile;
+        window.cardCompilations = 0;
+        TemplateCompiler.prototype.compile = function (def, ...args) {
+          if (typeof def.template === 'string' && def.name === 'release-card') window.cardCompilations++;
+          return compile.call(this, def, ...args);
+        };
+        ${code}
+      `;
+    },
+  };
+  await build({
+    root, configFile: false, mode: 'production', logLevel: 'silent', plugins: [plugin, preset, probe],
+    resolve: { alias: { ...frameworkEsmAliases(), ...alias } },
+    build: { target: 'es2022', minify: true, sourcemap: true },
+  });
+  return receipt;
+}
+
+async function read(browser, root) {
+  const server = new StaticBuildServer(resolve(root, 'dist'));
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    await page.goto(await server.start());
+    await page.waitForFunction(() => window.ready === true);
+    assert.deepEqual(errors, []);
+    return {
+      owner: await page.locator('board-app > release-card').allTextContents(),
+      peer: await page.locator('board-peer release-card').allTextContents(),
+      compilations: await page.evaluate(() => window.cardCompilations),
+    };
+  } finally {
+    await page.close();
+    await server.close();
+  }
+}
+
+test('JIT and strict AOT agree on package namespaces, named classes and default HTML values', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const linked = await stage(t);
+  for (const shape of ['namespace', 'member', 'named', 'value', 'convention', 'global']) {
+    const app = shape === 'convention' ? await stage(t, false) : linked;
+    await app.author(shape);
+    const active = shape !== 'value';
+    const expected = { owner: [active ? 'Package card' : ''], peer: [shape === 'global' ? 'Package card' : ''] };
+    await deliver(app, 'jit');
+    assert.deepEqual(await read(browser, app.root), { ...expected, compilations: active ? 1 : 0 }, 'JIT ' + shape);
+    const receipt = await deliver(app, 'strict');
+    assert.deepEqual(await read(browser, app.root), { ...expected, compilations: 0 }, 'strict ' + shape);
+    const cards = receipt.artifacts.filter(a => a.definitionName === 'release-card');
+    assert.deepEqual(cards.map(a => resolve(a.sourcePath)), active ? [app.entry] : []);
+  }
+});
+
+test('an alternate package entry cannot silently supply an already compiled template', async t => {
+  const app = await stage(t);
+  const alias = { [packageName]: app.other };
+  for (const shape of ['namespace', 'member', 'convention', 'global']) {
+    await app.author(shape);
+    await assert.rejects(deliver(app, 'strict', { alias }), /Cannot verify resource '@release\/card-kit'/u);
+  }
+
+  // There is no declaration to bridge now; the source itself is the package entry.
+  const manifest = resolve(app.kit, 'package.json');
+  const pkg = JSON.parse(await readFile(manifest, 'utf8'));
+  delete pkg.exports['.'].types;
+  await writeFile(manifest, JSON.stringify(pkg));
+  await rm(resolve(app.kit, 'src/index.d.ts'));
+  await app.author('namespace');
+  await assert.rejects(deliver(app, 'strict', { alias }), /Cannot verify resource '@release\/card-kit'/u);
+});
+
+test('a late import rewrite or replacement source fails after package resolution succeeded', async t => {
+  const app = await stage(t);
+  const drift = {
+    name: 'replace-consumer-import',
+    enforce: 'post',
+    transform(code, id) {
+      if (id.endsWith('/board-app.html?aurelia-aot') || id.endsWith('/board-app.ts')) {
+        // Retain the old module in importedIds. Graph membership alone is not binding identity.
+        if (code.includes(packageName)) return code.replaceAll(packageName, app.other.replaceAll('\\', '/'))
+          + '\nimport "@release/card-kit";';
+      }
+    },
+  };
+  for (const shape of ['namespace', 'convention']) {
+    await app.author(shape);
+    await assert.rejects(deliver(app, 'strict', { plugin: drift }), /emitted binding of a package resource changed/u);
+  }
+  const replaceSource = {
+    name: 'replace-module-content',
+    enforce: 'pre',
+    load(id) { if (resolve(id) === app.entry) return app.original.replace('release-card', 'other-card'); },
+  };
+  await assert.rejects(deliver(app, 'strict', { plugin: replaceSource }), /differs from the admitted AOT build input/u);
+});
+
+test('a barrel cannot authorize its leaf and a no-op registration cannot conceal a replacement', async t => {
+  const app = await stage(t);
+  await app.author('namespace');
+  const leaf = resolve(app.kit, 'src/card.js');
+  await writeFile(leaf, app.original);
+  await writeFile(app.entry, "export { ReleaseCard } from './card.js';");
+  await assert.rejects(deliver(app, 'strict', { alias: { [packageName]: app.other } }), /Cannot verify/u);
+  await writeFile(app.entry, app.original + '\nexport function register() {}');
+  for (const shape of ['namespace', 'global']) {
+    await app.author(shape);
+    await assert.rejects(deliver(app, 'strict', { alias: { [packageName]: leaf } }), /Cannot verify/u);
+  }
+});
+
+test('a declaration, partial inventory or register override cannot authorize a whole HTML import', async t => {
+  const app = await stage(t);
+  await app.author('convention');
+  const manifest = resolve(app.kit, 'package.json');
+  const pkg = JSON.parse(await readFile(manifest, 'utf8'));
+  const original = pkg.exports['.'].import;
+  pkg.exports['.'].import = './src/other.js';
+  await writeFile(manifest, JSON.stringify(pkg));
+  const refusal = /dependency '@release\/card-kit' without one whole resource module/u;
+  await assert.rejects(deliver(app, 'strict'), refusal);
+  pkg.exports['.'].import = original;
+  await writeFile(manifest, JSON.stringify(pkg));
+  for (const extra of ['export function register() {}', 'export const mixed = { register() {} };']) {
+    await writeFile(app.entry, app.original + '\n' + extra);
+    await assert.rejects(deliver(app, 'strict'), refusal);
+  }
+  await writeFile(app.entry, app.original);
+  const receipt = await deliver(app, 'strict');
+  assert.ok(receipt.artifacts.some(a => a.definitionName === 'release-card'));
+});

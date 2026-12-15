@@ -17,6 +17,45 @@ import { AotArtifactError, type AotRawSourceMap } from './template-module-emitte
 export const AOT_RUNTIME_MODULE_SPECIFIER = AOT_COMPILER_PATCH_RUNTIME_MODULE_ID;
 
 /**
+ * An imported module id alone cannot bind a resource: another plugin can
+ * redirect the value import and leave a side-effect import of the old id.
+ * Check binding identity on actual JS, after decorators and type erasure.
+ */
+export function resourceImportBindingsMatch(
+  path: string, source: string, output: string, specifiers: ReadonlySet<string>,
+): boolean {
+  const expected = importBindings(path, source);
+  const actual = importBindings('output.js', output);
+  const matched = new Set<string>();
+  for (const [local, binding] of expected) {
+    if (!specifiers.has(binding.specifier)) continue;
+    const delivered = actual.get(local);
+    if (delivered == null) continue;
+    if (delivered.specifier !== binding.specifier || delivered.name !== binding.name) return false;
+    matched.add(binding.specifier);
+  }
+  return matched.size === specifiers.size;
+}
+
+function importBindings(path: string, text: string) {
+  const result = new Map<string, { readonly specifier: string; readonly name: string | null }>();
+  for (const statement of ts.createSourceFile(path, text, ts.ScriptTarget.Latest).statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
+    const clause = statement.importClause;
+    if (!clause || clause.isTypeOnly) continue;
+    const specifier = statement.moduleSpecifier.text;
+    if (clause.name) result.set(clause.name.text, { specifier, name: 'default' });
+    const named = clause.namedBindings;
+    if (!named) continue;
+    if (ts.isNamespaceImport(named)) result.set(named.name.text, { specifier, name: null });
+    else for (const item of named.elements) {
+      if (!item.isTypeOnly) result.set(item.name.text, { specifier, name: (item.propertyName ?? item.name).text });
+    }
+  }
+  return result;
+}
+
+/**
  * The bridge's default export is a DOM template, not the HTML loader's string. Check additional
  * consumers of the exact carrier import on the owning checker before retiring that generation.
  */

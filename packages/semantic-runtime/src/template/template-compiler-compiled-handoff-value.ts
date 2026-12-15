@@ -208,6 +208,8 @@ export interface TemplateCompilerCompiledHandoffDependencyReference {
   readonly localName: string | null;
   /** Component-scoped main/named resource registrations requested by an HTML module import. */
   readonly importAliases?: Readonly<Record<string, string>>;
+  /** Preserve a non-local namespace's authored import, never substitute a path into the package. */
+  readonly htmlImport?: { readonly specifier: string; readonly closedSourcePath: string | null };
   readonly dependencyKind: ResourceDependencyReference['dependencyKind'];
   readonly registryKind: ResourceDependencyReference['registryKind'];
   readonly cssModulesInput: null | {
@@ -1034,6 +1036,10 @@ function dependencyReference(
     moduleKey: dependency.moduleKey,
     localName: dependency.localName,
     ...(dependency.htmlModule?.aliases.size ? { importAliases: Object.fromEntries(dependency.htmlModule.aliases) } : {}),
+    ...(dependency.moduleKey == null && dependency.htmlModule != null ? { htmlImport: {
+      specifier: dependency.htmlModule.specifier,
+      closedSourcePath: dependency.htmlModule.closedSourcePath,
+    } } : {}),
     dependencyKind: dependency.dependencyKind,
     registryKind: dependency.registryKind,
     cssModulesInput: dependency.cssModulesInput == null ? null : {

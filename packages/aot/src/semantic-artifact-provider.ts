@@ -52,6 +52,7 @@ import {
   AotSourceTransformEmitter,
   AotSourceTransformError,
   assertTemplateValueUse,
+  resourceImportBindingsMatch,
   type AotSourceTransformArtifact,
   type AotSourceTransformBrowserFacadePlan,
   type AotSourceTransformConfigurationPlan,
@@ -317,9 +318,12 @@ interface BuildPublication {
   session: SemanticAotBuildSession | null;
 }
 
+type CompilerResourceImport = ReturnType<typeof materializeSemanticAppTemplateCompilerHandoffs>['compilerResourceImports'][number];
+
 export class SemanticAotBuildSession {
   readonly #inputs: readonly WatchedInput[];
   readonly #watchFiles: readonly string[];
+  readonly #packageImports = new Map<string, CompilerResourceImport[]>();
   readonly #publication: BuildPublication;
   readonly #runtimeTemplates: readonly string[];
   readonly #runtimeTemplateKeys: ReadonlySet<string>;
@@ -357,6 +361,7 @@ export class SemanticAotBuildSession {
     readonly advisories: readonly SemanticAotBuildAdvisory[] = [],
     inputs: readonly WatchedInput[] = [],
     publication: BuildPublication = { session: null },
+    scriptImports: readonly CompilerResourceImport[] = [],
   ) {
     this.#inputs = inputs;
     this.#watchFiles = Object.freeze(inputs.map(input => input.fileName));
@@ -394,6 +399,43 @@ export class SemanticAotBuildSession {
       resource.disposition === 'explicit-runtime' ? [resource.source!.path!] : [],
     ));
     this.#runtimeTemplateKeys = new Set(this.#runtimeTemplates.map(canonicalPath));
+    if (compilation.fallbackScope !== 'application') {
+      for (const edge of scriptImports) this.#addPackageImport(edge);
+      for (const resource of pending) {
+        for (const definition of resource.handoff.definitions) {
+          for (const { htmlImport } of definition.header.dependencies) {
+            if (htmlImport?.closedSourcePath == null) continue;
+            this.#addPackageImport({
+              importer: resource.templateSourcePath,
+              specifier: htmlImport.specifier,
+              sourcePath: path.resolve(resource.projectRoot, htmlImport.closedSourcePath),
+            });
+          }
+        }
+      }
+    }
+  }
+
+  #addPackageImport(edge: CompilerResourceImport): void {
+    const key = canonicalPath(edge.importer);
+    const imports = this.#packageImports.get(key) ?? [];
+    imports.push(Object.freeze({ ...edge }));
+    this.#packageImports.set(key, imports);
+  }
+
+  /** Runtime edges whose resolution the delivery host must corroborate before publishing. */
+  public packageImportsFor(request: SemanticAotTemplateRequest) {
+    if (!this.#packageImports.size) return null;
+    const key = canonicalPath(request.sourcePath);
+    const imports = this.#packageImports.get(key);
+    if (imports == null) return null;
+    const source = this.admittedSources.get(key);
+    const specifiers = new Set(imports.flatMap(edge => edge.specifier == null ? [] : [edge.specifier]));
+    return {
+      imports: Object.freeze(imports),
+      matchesScriptBindings: (code: string) => source != null
+        && resourceImportBindingsMatch(request.sourcePath, source, code, specifiers),
+    };
   }
 
   /** Absolute matched HTML paths. Whole-application fallback does not declare local islands. */
@@ -896,6 +938,7 @@ export class SemanticAotArtifactProvider {
         advisories,
         watch,
         publication,
+        batch.compilerResourceImports,
       );
     } catch (error) {
       // Earlier entrypoint refusals still have boot admissions and configuration reads to watch for repair.

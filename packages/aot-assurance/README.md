@@ -18,6 +18,10 @@ Run `pnpm --filter @aurelia-ls/aot-assurance controls:built` after building for 
 separate untimed challenges. The composition cases compare literal conditional
 choices, controller teardown, writeback and receiver-dependent input modes against
 real JIT. Recursive spread and open-name controls require actual refusals.
+The [package controls](test/package-registrations.mjs) compare real JIT and strict builds for linked and
+installed resources, including named and namespace dependencies, component vs global registration and
+markup-only imports. They count actual runtime compilation of the library template. Negative cases change
+resolution, loader output or the final consumer while keeping the original library declaration.
 The hybrid fixture needs an executable setter: it checks a strict refusal,
 evidence for the compiled siblings, the official loader, lazy runtime compiler
 calls, and failures at HTML metadata and template-value boundaries.

@@ -11,6 +11,7 @@ import { AotViteError } from "./aot-vite-error.js";
 import { createTemplateAssetResolver } from "./template-assets.js";
 import { checkCompilerPackages } from "./compiler-target.js";
 import { WatchInputs, runtimeStyleInputs } from "./watch-inputs.js";
+import { ResourceImports } from "./resource-imports.js";
 import {
   isAotTemplateId,
   sourcePathFromAotTemplateId,
@@ -84,6 +85,7 @@ export type {
   AotReceiptFrameworkLinkPackage,
   AotReceiptOptions,
   AotReceiptRenderedModule,
+  AotResourceImportPlan,
   AotRuntimeConfigurationMode,
   AotExistingRawSourceMap,
   AotNominatedEntry,
@@ -129,6 +131,7 @@ interface VirtualModuleClaim {
 }
 
 interface EnvironmentState {
+  readonly resourceImports: ResourceImports;
   devIds?: Map<string, VirtualModuleClaim>;
   readonly runtimeTemplates: Map<string, string>;
   readonly dependencies: Set<string>;
@@ -149,6 +152,7 @@ class EnvironmentBuildRegistry {
     let state = this.#states.get(environment);
     if (state === undefined) {
       state = {
+        resourceImports: new ResourceImports(),
         runtimeTemplates: new Map(),
         dependencies: new Set(),
         assetWarnings: [],
@@ -337,6 +341,7 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
               "An AOT input changed during compilation; refusing to publish a stale watch build.");
           }
         }
+        state.resourceImports.assertGraph(id => this.getModuleInfo(id));
         if (state.artifacts.size > 0 || state.sourceTransformDigests.size > 0) {
           checkCompilerPackages(this.getModuleIds(), effectiveOptions.compilerTarget);
         }
@@ -387,6 +392,8 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
 
       const state = registry.for(this.environment);
       const session = await requireBuildSession(state, sourcePath);
+      await state.resourceImports.verify(session, sourcePath, id, server != null,
+        specifier => this.resolve(specifier, id, { skipSelf: true }));
       if (session.transformSource == null) {
         return null;
       }
@@ -394,6 +401,9 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
       let artifact: AotSourceTransformArtifact | null;
       try {
         artifact = await session.transformSource({ sourcePath, code });
+        if (!server && session.packageImportsFor && session.ownsSource?.({ sourcePath })) {
+          state.resourceImports.recordValidatedSource(sourcePath);
+        }
       } catch (cause) {
         throw new AotViteError(
           "AOT_VITE_ARTIFACT_FAILED",
@@ -624,8 +634,8 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
       const sourcePath = sourcePathFromAotTemplateId(id);
       if (server) checkDevelopmentTemplate(server, sourcePath);
       let artifact;
+      const session = await requireBuildSession(state, id);
       try {
-        const session = await requireBuildSession(state, id);
         artifact = await session.artifactFor({ sourcePath });
       } catch (cause) {
         throw new AotViteError(
@@ -637,6 +647,8 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
       }
 
       validateArtifact(artifact, sourcePath);
+      await state.resourceImports.verify(session, sourcePath, id, server != null,
+        specifier => this.resolve(specifier, id, { skipSelf: true }), artifact.code);
       if (artifact.payload != null) {
         claimResourcePayload(state, artifact.payload);
       }

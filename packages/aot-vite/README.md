@@ -11,6 +11,19 @@ paired compiler/parser/runtime and conventions preview at Aurelia `af62886741`, 
 `compilerTarget: 'post-rc2-preview'` on `aureliaAot` explicitly. The packages still report RC.2.
 This is not automatic branch detection or a claim about a future published 2.0 build.
 
+### Source-shipped package registrations
+
+The semantic provider identifies direct JavaScript resource imports that contributed to a compiled registration.
+The adapter checks the consuming module's resolution, validates the selected source through the ordinary source
+transform, then checks the production module graph and retained import bindings. Reachability alone is not enough:
+an unrelated or side-effect import may still reach the original file after a plugin redirects the value import.
+For a generated HTML definition the complete emitted code must survive unchanged. This check is not a general
+equivalence proof for arbitrary plugin rewrites to executable JavaScript.
+
+Use the direct package entry. If an alias, package condition, barrel, external or optimized dependency prevents
+verification, align the build and semantic inputs or use JIT. The development adapter skips installed
+`node_modules` source transforms and does not claim support for those compiled package entries.
+
 ### Static URLs in HTML
 
 The preview processes static template assets by default. Configure `conventions.templateAssets` with

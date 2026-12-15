@@ -457,7 +457,7 @@ function planDependencies(
   request: AotTemplateModuleEmissionRequest,
   definitions: readonly TemplateCompilerCompiledHandoffDefinition[],
 ): AotDefinitionDependencyPlan {
-  const variableByModule = new Map<string, string>();
+  const variableBySpecifier = new Map<string, string>();
   const byDefinitionId = new Map<string, readonly string[]>();
   const attachment = request.handoff.address.sourceAttachment;
   let needsAliasRegistry = false;
@@ -470,12 +470,11 @@ function planDependencies(
         && (attachment.carrierKind === ResourceCarrierKind.Convention || attachment.carrierKind === ResourceCarrierKind.Decorator)
         && dependency.moduleKey === attachment.owningModuleKey && dependency.localName != null
         && dependency.identityHandle != null && String(dependency.dependencyKind) === 'resource') return [];
-      validateDependency(dependency, definition.definitionId, request);
-      const moduleKey = dependency.moduleKey!;
-      let variable = variableByModule.get(moduleKey);
+      const specifier = dependencySpecifier(dependency, definition.definitionId, request);
+      let variable = variableBySpecifier.get(specifier);
       if (variable == null) {
-        variable = `$dependency${variableByModule.size}`;
-        variableByModule.set(moduleKey, variable);
+        variable = `$dependency${variableBySpecifier.size}`;
+        variableBySpecifier.set(specifier, variable);
       }
       if (dependency.importAliases == null) return variable;
       needsAliasRegistry = true;
@@ -484,32 +483,34 @@ function planDependencies(
     });
     byDefinitionId.set(definition.definitionId, variables);
   }
-  const imports = [...variableByModule].map(([moduleKey, variable]) => {
-    const target = pathForModuleKey(moduleKey, request);
-    const specifier = relativeModuleSpecifier(request.sourcePath, target);
-    return `import * as ${variable} from ${JSON.stringify(specifier)};`;
-  });
+  const imports = [...variableBySpecifier].map(([specifier, variable]) =>
+    `import * as ${variable} from ${JSON.stringify(specifier)};`);
   if (needsAliasRegistry) imports.unshift("import { aliasedResourcesRegistry as $aliasedResourcesRegistry } from '@aurelia/kernel';");
   return { imports, byDefinitionId };
 }
 
-function validateDependency(
+function dependencySpecifier(
   dependency: TemplateCompilerCompiledHandoffDependencyReference,
   definitionId: string,
   request: AotTemplateModuleEmissionRequest,
-): void {
-  if (
-    dependency.moduleKey == null
-    || dependency.localName != null
-    || dependency.registryKind != null
-    || dependency.cssModulesInput != null
-    || String(dependency.dependencyKind) !== 'resource'
-  ) {
-    throw unsupportedHeader(
-      request,
-      `Definition '${definitionId}' has dependency '${dependency.keyName ?? '(unnamed)'}' without one whole resource module.`,
-    );
+): string {
+  const { moduleKey, htmlImport } = dependency;
+  if (dependency.localName == null && dependency.registryKind == null && dependency.cssModulesInput == null
+    && String(dependency.dependencyKind) === 'resource') {
+    if (moduleKey != null && htmlImport == null) {
+      return relativeModuleSpecifier(request.sourcePath, pathForModuleKey(moduleKey, request));
+    }
+    // Keep the convention preprocessor's namespace import. The captured
+    // target proves identity; importing its private path bypasses exports.
+    if (moduleKey == null && htmlImport?.closedSourcePath && dependency.importAliases == null
+      && request.handoff.address.sourceAttachment?.templateModuleRole === CustomElementTemplateModuleRole.DefinitionModule) {
+      return htmlImport.specifier;
+    }
   }
+  throw unsupportedHeader(
+    request,
+    `Definition '${definitionId}' has dependency '${htmlImport?.specifier ?? dependency.keyName ?? '(unnamed)'}' without one whole resource module.`,
+  );
 }
 
 function pathForModuleKey(moduleKey: string, request: AotTemplateModuleEmissionRequest): string {

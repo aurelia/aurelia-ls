@@ -301,9 +301,17 @@ export interface AotBuildAdvisory {
   readonly sourcePath: string | null;
 }
 
+/** Source-shipped resources: validate the actual package edge of this consumer, not just package presence. */
+export interface AotResourceImportPlan {
+  /** An indirect edge without a verified specifier is an explicit refusal. */
+  readonly imports: readonly { readonly specifier: string | null; readonly sourcePath: string }[];
+  matchesScriptBindings(code: string): boolean;
+}
+
 export interface AotBuildSession {
   hotTemplateFor?(request: AotTemplateRequest): AotHotTemplate | undefined;
   ownsSource?(request: AotTemplateRequest): boolean;
+  packageImportsFor?(request: AotTemplateRequest): AotResourceImportPlan | null;
   /** Detached build inputs, including negative reads, for invalidation. Never sent to a browser. */
   readonly watchFiles?: readonly string[];
   isCurrent?(): boolean;

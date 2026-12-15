@@ -3,12 +3,25 @@ import { describe, expect, it } from 'vitest';
 
 import {
   AotSourceTransformEmitter,
+  resourceImportBindingsMatch,
   type AotSourceTransformBrowserFacadePlan,
   type AotSourceTransformConfigurationPlan,
   type AotSourceTransformResourcePlan,
 } from '../src/source-transform.js';
 
 describe('AOT source transform', () => {
+  it('requires the surviving JS import to supply the original package bindings', () => {
+    const app = "import { Card as C, type Options } from '@demo/cards'; import * as kit from '@demo/kit';";
+    const match = (code: string) => resourceImportBindingsMatch(
+      'board.ts', app, code, new Set(['@demo/cards', '@demo/kit']),
+    );
+    const emitted = "import * as kit from '@demo/kit'; import {Card as C} from '@demo/cards';";
+    expect(match(emitted)).toBe(true);
+    expect(match(emitted.replace('Card as C', 'Other as C'))).toBe(false);
+    expect(match(emitted.replace('* as kit from ', ''))).toBe(false);
+    expect(match(emitted.replace('@demo/kit', 'replacement') + "import '@demo/kit';")).toBe(false);
+  });
+
   it('attaches distinct compiler payloads after decorator and static targets without rewriting metadata', () => {
     const sourcePath = 'C:/app/src/resources.ts';
     const code = [

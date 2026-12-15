@@ -57,6 +57,14 @@ Supported same-file convention peers are attached once by the official conventio
 back from their carrier into the generated HTML module. Unresolved dependency composition, registry-valued
 dependencies and executable header values remain subject to the complete emitter's fail-closed checks.
 
+For a source-shipped package, the component's TypeScript `dependencies: [kit]` remains in its carrier.
+The compiler uses the proven registration effects without replacing that expression with a list of exports.
+By contrast, a convention HTML `<import from="@demo/cards">` produces a namespace import in the complete
+definition module. It needs a proven whole namespace: a partial resource inventory, ambiguous entry or
+registry override is insufficient. The emitted import retains the package specifier rather than referring
+to a file inside the installation. Importing only the default HTML text does not consume those dependencies.
+Build hosts must check the session's package import plans against their [actual graph](../aot-vite/README.md).
+
 The v11 detached handoff carries the selected compiler target in its variant identity. The default is the RC.2
 control. The explicit `post-rc2-preview` target creates a fresh semantic runtime with the preview selected
 before its first compiler world. This target preserves linked controller continuations, element-bound native

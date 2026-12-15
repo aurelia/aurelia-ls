@@ -3,6 +3,8 @@ import path from 'node:path';
 import type { SemanticApp } from '../api/runtime.js';
 import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
+import { evaluationModuleHostPathKey, ResolvedEvaluationModuleSourceScope } from '../evaluation/package-origin.js';
+import { EvaluationValueKind } from '../evaluation/values.js';
 import {
   semanticSourceReferenceMatchesFilePath,
   type SemanticSourceReference,
@@ -150,6 +152,12 @@ export class SemanticAppTemplateCompilerHandoffBatch {
       readonly source: SemanticSourceReference | null;
       readonly demand: string;
     } | null,
+    /** Script imports required by compiler registrations. No specifier means a direct edge was not proven. */
+    readonly compilerResourceImports: readonly {
+      readonly importer: string;
+      readonly specifier: string | null;
+      readonly sourcePath: string;
+    }[],
   ) {}
 }
 
@@ -316,6 +324,7 @@ export function materializeSemanticAppTemplateCompilerHandoffs(
       requirements,
       inputs.sourcePaths,
       inputs.potentialRuntimeContentHook,
+      inputs.packageImports,
     );
     app.requireCurrent();
     return batch;
@@ -361,6 +370,7 @@ function compilerResourceInputs(
 ) {
   const scopes = new Set<TemplateResourceScope>();
   const definitions = new Set<ProductHandle>();
+  const registrations = new Map<ProductHandle, Set<AddressHandle>>();
   const headers = new Set<ProductHandle>();
   const witnesses = new Set<AddressHandle>();
   for (const { compilation, runtimeAnalysis } of resources) {
@@ -378,7 +388,14 @@ function compilerResourceInputs(
       if (lookup.sourceAddressHandle != null) witnesses.add(lookup.sourceAddressHandle);
     }
     for (const resource of [...scope.lookups.map(lookup => lookup.winner), ...scope.syntaxResources]) {
-      if (resource.definitionProductHandle != null) definitions.add(resource.definitionProductHandle);
+      if (resource.definitionProductHandle != null) {
+        definitions.add(resource.definitionProductHandle);
+        if (resource.sourceAddressHandle != null) {
+          const sites = registrations.get(resource.definitionProductHandle) ?? new Set<AddressHandle>();
+          sites.add(resource.sourceAddressHandle);
+          registrations.set(resource.definitionProductHandle, sites);
+        }
+      }
       else if (resource.resourceProductHandle != null) headers.add(resource.resourceProductHandle);
       if (resource.sourceAddressHandle != null) witnesses.add(resource.sourceAddressHandle);
     }
@@ -395,10 +412,62 @@ function compilerResourceInputs(
   const runtimeDemand = requirements.resources.reasons.find(reason =>
     reason.reasonKind === RuntimeRegistrationRequirementReasonKind.RuntimeTemplateCompilationRequired);
   let potentialRuntimeContentHook: SemanticAppTemplateCompilerHandoffBatch['potentialRuntimeContentHook'] = null;
+  const imports = new Map<string, SemanticAppTemplateCompilerHandoffBatch['compilerResourceImports'][number]>();
+  // Associate a shipped resource with the consuming registration, not every
+  // import of its module. Sibling consumers can import the same type solely
+  // for annotations; that import need not survive the build.
+  const requireImport = (importer: string, sourcePath: string) => {
+    if (!/\.[cm]?js$/u.test(sourcePath)) return;
+    const evaluation = emission.preTemplate.evaluation;
+    const origin = evaluation.packageOriginForModuleKey(sourcePath);
+    if (origin?.sourceScope !== ResolvedEvaluationModuleSourceScope.ExternalDependency
+      || evaluation.packageOriginForModuleKey(importer)?.packageInstance.instanceKey === origin.packageInstance.instanceKey) return;
+    // Even a namespace register() which publishes no resources is a compiler
+    // input: a substituted module could make a previously plain tag active.
+    paths.add(importer);
+    paths.add(sourcePath);
+    const sameModule = origin.buildLinks.filter(link =>
+      evaluationModuleHostPathKey(link.physicalRuntimePath) === evaluationModuleHostPathKey(link.physicalSourcePath));
+    const edges = [...origin.directImports, ...sameModule].filter(link =>
+      evaluationModuleHostPathKey(link.containingFile) === evaluationModuleHostPathKey(importer));
+    // A package barrel may supply a class from another module. Absence of
+    // direct import evidence must not silently authorize that leaf.
+    for (const specifier of edges.length ? edges.map(edge => edge.moduleSpecifier) : [null]) {
+      imports.set(JSON.stringify([importer, specifier, sourcePath]), { importer, specifier, sourcePath });
+    }
+  };
+  for (const source of emission.preTemplate.configuration.sources) {
+    for (const step of source.observations.flatMap(observation => observation.steps)) {
+      if (step.executionOrdinal == null) continue;
+      for (const admission of step.registrationAdmissions) {
+        const value = admission.registeredValue?.evaluatedValue;
+        if (value?.kind === EvaluationValueKind.ModuleNamespace) {
+          requireImport(path.resolve(emission.project.rootDir, source.admission.path),
+            path.resolve(emission.project.rootDir, value.moduleKey));
+        }
+      }
+    }
+  }
   for (const attachment of emission.resources.readDefinitionSourceAttachments()) {
     if (!definitions.has(attachment.definitionProductHandle) && !headers.has(attachment.headerProductHandle)) continue;
+    const definition = store.readProductDetail(ResourceProductDetails.Definition, attachment.definitionProductHandle);
+    if (attachment.carrier != null) {
+      const owner = attachment.carrier.sourceFilePath;
+      if (definition?.type === ResourceDefinitionKind.CustomElement || definition?.type === ResourceDefinitionKind.CustomAttribute) {
+        for (const dependency of definition.dependencies) {
+          if (dependency.moduleKey != null && dependency.htmlModule == null) {
+            requireImport(owner, path.resolve(emission.project.rootDir, dependency.moduleKey));
+          }
+        }
+      }
+      for (const site of registrations.get(attachment.definitionProductHandle) ?? []) {
+        const source = sourceFileAddressForAddress(store, site);
+        if (source?.role === SourceFileRole.AppSource) {
+          requireImport(sourceFileAddressHostPath(emission.project.workspaceRootDir, source), owner);
+        }
+      }
+    }
     if (runtimeDemand != null && potentialRuntimeContentHook == null) {
-      const definition = store.readProductDetail(ResourceProductDetails.Definition, attachment.definitionProductHandle);
       if (definition?.type === ResourceDefinitionKind.CustomElement && definition.processContent != null) {
         potentialRuntimeContentHook = {
           resourceName: definition.name,
@@ -412,7 +481,7 @@ function compilerResourceInputs(
       if (span != null) paths.add(span.sourceFilePath);
     }
   }
-  return { sourcePaths: [...paths].sort(), potentialRuntimeContentHook };
+  return { sourcePaths: [...paths].sort(), packageImports: [...imports.values()], potentialRuntimeContentHook };
 }
 
 function resourceAddress(
