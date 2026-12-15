@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { ManagedSemanticWorkspaceOperationScope } from './managed-operation-scope.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import {
   semanticSourceReferenceHostPath,
@@ -137,6 +138,7 @@ class ResourceInventoryCandidate {
   firstVisibilityAddress: AddressHandle | null = null;
   hasOpenVisibility = false;
   localOrdinal = 0;
+  localOwner: ResourceInventoryCandidate | null = null;
   builtIn: BuiltInResourceFacts | null = null;
   definition: FullResourceDefinition | null = null;
   header: ResourceDefinitionHeaderEmission | BuiltInResource | null = null;
@@ -169,6 +171,12 @@ interface ResourceInventoryProjection {
   readonly rows: readonly SemanticResourceInventoryRow[];
   readonly completeness: SemanticResourceInventoryCompleteness;
   readonly page: SemanticRuntimePageResult;
+}
+
+/** @internal Finalized emission facts only. Never retain the builder's projected rows, sources or type surfaces. */
+export interface PreparedResourceInventory {
+  readonly orderedCandidates: readonly ResourceInventoryCandidate[];
+  readonly completeness: SemanticResourceInventoryCompleteness;
 }
 
 interface ResourceInventoryCandidateProjectionBasis {
@@ -408,15 +416,13 @@ export class ResourceInventoryBuilder {
   ) {}
 
   read(page?: SemanticRuntimePageInput): ResourceInventoryProjection {
-    this.collect();
-    const orderedCandidates = this.candidates
-      .map((candidate, ordinal) => ({
-        candidate,
-        ordinal,
-        orderingKey: this.projectionBasisFor(candidate).orderingKey,
-      }))
-      .sort((left, right) => left.orderingKey.localeCompare(right.orderingKey) || left.ordinal - right.ordinal)
-      .map((entry) => entry.candidate);
+    // Consume a single prepared order, never a previous answer. The ordinary page scope still validates
+    // every cursor, and this page's fresh builder projects only its window under its own answer transaction.
+    const operation = ManagedSemanticWorkspaceOperationScope.forStore(this.store);
+    const previous = operation?.resourceInventory;
+    if (operation != null) operation.resourceInventory = undefined;
+    const prepared = page?.cursor == null ? undefined : previous?.get(this.emission);
+    const orderedCandidates = prepared?.orderedCandidates ?? this.collectInOrder();
     const paged = pageProjectedRows(
       orderedCandidates,
       page,
@@ -432,11 +438,30 @@ export class ResourceInventoryBuilder {
         ],
       },
     );
+    const completeness = prepared?.completeness ?? this.completeness();
+    if (operation != null && paged.page.nextCursor != null && paged.page.returnedRows > 0) {
+      // Weak ownership lets explicit app disposal release its emission even during a long operation.
+      operation.resourceInventory = prepared == null
+        ? new WeakMap([[this.emission, { orderedCandidates, completeness }]])
+        : previous;
+    }
     return {
       rows: paged.rows,
-      completeness: this.completeness(),
+      completeness: { ...completeness },
       page: paged.page,
     };
+  }
+
+  private collectInOrder(): readonly ResourceInventoryCandidate[] {
+    this.collect();
+    return this.candidates
+      .map((candidate, ordinal) => ({
+        candidate,
+        ordinal,
+        orderingKey: this.projectionBasisFor(candidate).orderingKey,
+      }))
+      .sort((left, right) => left.orderingKey.localeCompare(right.orderingKey) || left.ordinal - right.ordinal)
+      .map((entry) => entry.candidate);
   }
 
   collect(): void {
@@ -782,9 +807,7 @@ export class ResourceInventoryBuilder {
           declarationModes: definitionProjection.declarationModes,
         };
     const identityKey = basis.identityKey;
-    const owner = candidate.localOwnerHandle == null
-      ? null
-      : this.candidatesByHandle.get(handleKey(candidate.localOwnerHandle)) ?? null;
+    const owner = candidate.localOwner;
     const ownerBasis = owner == null ? null : this.projectionBasisFor(owner);
     const ownerRowSource = ownerBasis == null
       ? null
@@ -891,7 +914,7 @@ export class ResourceInventoryBuilder {
       return candidate.identityKey;
     }
     if (candidate.localOwnerHandle != null) {
-      const owner = this.candidatesByHandle.get(handleKey(candidate.localOwnerHandle)) ?? null;
+      const owner = candidate.localOwner;
       const ownerKey = owner == null
         ? semanticKey('unresolved-template-family', [this.emission.project.projectKey, candidate.localOwnerHandle])
         : this.identityKeyFor(owner, this.primaryCandidateSources(owner));
@@ -990,6 +1013,7 @@ export class ResourceInventoryBuilder {
     for (const candidate of this.candidates) {
       const owner = candidate.localOwnerHandle;
       if (owner != null) {
+        candidate.localOwner = this.candidatesByHandle.get(handleKey(owner)) ?? null;
         candidate.localOrdinal = nextOrdinal(locals, JSON.stringify([owner, candidate.resourceKind, candidate.name]));
       }
     }

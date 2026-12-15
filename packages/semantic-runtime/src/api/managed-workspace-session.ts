@@ -1,5 +1,3 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
-
 import type {
   SemanticRuntimeAnalysisBasis,
   SemanticRuntimeAnswer,
@@ -19,6 +17,7 @@ import {
   semanticRuntimeAnalysisReceiptFor,
 } from './analysis-receipt.js';
 import { SemanticRuntime } from './runtime.js';
+import { ManagedSemanticWorkspaceOperationScope } from './managed-operation-scope.js';
 import {
   semanticRuntimeOptionsForWorkspaceDescriptor,
   semanticWorkspaceDescriptorForRuntimeOptions,
@@ -170,12 +169,6 @@ interface ManagedSemanticWorkspaceIncarnation {
   resolveDrain: (() => void) | null;
 }
 
-interface ManagedSemanticWorkspaceOperationScope {
-  readonly session: ManagedSemanticWorkspaceSession;
-  readonly parent: ManagedSemanticWorkspaceOperationScope | null;
-  active: boolean;
-}
-
 type ManagedSemanticWorkspaceOperationAction =
   | 'run'
   | 'analysis-cache-overview'
@@ -185,7 +178,6 @@ type ManagedSemanticWorkspaceOperationAction =
 type ManagedSemanticWorkspaceTransitionKind = 'reconcile' | 'clear-analysis-cache' | 'dispose';
 
 let nextManagedSessionSequence = 0n;
-const managedSemanticWorkspaceOperationScopes = new AsyncLocalStorage<ManagedSemanticWorkspaceOperationScope>();
 
 /** Raised when a completed callback no longer describes the source world pinned at its ingress. */
 export class ManagedSemanticWorkspaceOperationStaleError extends Error {
@@ -435,19 +427,12 @@ export class ManagedSemanticWorkspaceSession {
     try {
       let result!: TResult;
       try {
-        const operationScope: ManagedSemanticWorkspaceOperationScope = {
-          session: this,
-          parent: managedSemanticWorkspaceOperationScopes.getStore() ?? null,
-          active: true,
-        };
+        const operationScope = new ManagedSemanticWorkspaceOperationScope(this, incarnation.runtime.workspace.store);
         try {
           let callbackFailure: unknown;
           let callbackFailed = false;
           try {
-            result = await managedSemanticWorkspaceOperationScopes.run(
-              operationScope,
-              () => operation(incarnation.runtime, context),
-            );
+            result = await operationScope.run(() => operation(incarnation.runtime, context));
           } catch (error) {
             callbackFailed = true;
             callbackFailure = error;
@@ -461,7 +446,7 @@ export class ManagedSemanticWorkspaceSession {
             rethrowConsumerFailure(runtimeCallOutcome.error);
           }
         } finally {
-          operationScope.active = false;
+          operationScope.close();
         }
       } catch (error) {
         context.close();
@@ -765,18 +750,11 @@ export class ManagedSemanticWorkspaceSession {
 
     const currentnessAfterClear = this.observeIncarnationCurrentness(incarnation);
     const outcome = analysisCacheClearOutcome(incarnation, currentnessAfterClear);
-    const operationScope: ManagedSemanticWorkspaceOperationScope = {
-      session: this,
-      parent: managedSemanticWorkspaceOperationScopes.getStore() ?? null,
-      active: true,
-    };
+    const operationScope = new ManagedSemanticWorkspaceOperationScope(this);
     try {
-      return await managedSemanticWorkspaceOperationScopes.run(
-        operationScope,
-        () => project(answer, outcome),
-      );
+      return await operationScope.run(() => project(answer, outcome));
     } finally {
-      operationScope.active = false;
+      operationScope.close();
       this.observeIncarnationCurrentness(incarnation);
     }
   }
@@ -850,8 +828,7 @@ export class ManagedSemanticWorkspaceSession {
 
   private assertNotReentrant(action: ManagedSemanticWorkspaceOperationAction): void {
     for (
-      let scope: ManagedSemanticWorkspaceOperationScope | null =
-        managedSemanticWorkspaceOperationScopes.getStore() ?? null;
+      let scope = ManagedSemanticWorkspaceOperationScope.current();
       scope != null;
       scope = scope.parent
     ) {
