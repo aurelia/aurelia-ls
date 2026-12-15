@@ -1,0 +1,112 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, expect, test, vi } from 'vitest';
+
+import { semanticRuntimeAnalysisReceiptFor } from '../src/api/analysis-receipt.js';
+import { createSemanticRuntime } from '../src/api/runtime.js';
+import { LetBindingInstruction } from '../src/template/instruction-ir.js';
+import { TypeSystemProject } from '../src/type-system/project.js';
+
+const html = '@aurelia/runtime-html';
+const compiler = '@aurelia/template-compiler';
+const rc1 = '2.0.0-rc.1';
+const rc2 = '2.0.0-rc.2';
+const runtimeTypes = [
+  'export declare class Aurelia { register(...values: unknown[]): this; app(input: object): this; start(): void; }',
+  'export declare const StandardConfiguration: unknown;',
+  'export declare function customElement(options: object): (value: any) => void;',
+].join('\n');
+
+const roots: string[] = [];
+afterEach(() => {
+  vi.restoreAllMocks();
+  for (const root of roots.splice(0)) rmSync(root, { force: true, recursive: true });
+});
+
+function fixture() {
+  const root = mkdtempSync(path.join(tmpdir(), 'aurelia-owners-'));
+  roots.push(root);
+  function put(file: string, value: string | object) {
+    const target = path.join(root, file);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, typeof value === 'string' ? value : JSON.stringify(value));
+  }
+  function install(base: string, name: string, version: string, types = 'export {};') {
+    const dir = path.join(base, 'node_modules', name);
+    put(path.join(dir, 'package.json'), { name, version, type: 'module', types: 'index.d.ts', main: 'index.js' });
+    put(path.join(dir, 'index.d.ts'), types);
+    put(path.join(dir, 'index.js'), 'throw Error("Never execute the resolved package");');
+  }
+  put('package.json', { name: 'review', type: 'module' });
+  put('tsconfig.json', { compilerOptions: {
+    target: 'ES2022', module: 'NodeNext', moduleResolution: 'NodeNext', noLib: true, types: [],
+  }, include: ['src'] });
+  return { root, put, install };
+}
+
+test('the admitted import selects its own compiler even if the same file also requires the same package', async () => {
+  const { root, put, install } = fixture();
+  const base = 'node_modules/' + html;
+  put(base + '/package.json', { name: html, version: rc2, exports: { '.': {
+    import: { types: './esm/index.d.mts', default: './esm/index.mjs' },
+    require: { types: './cjs/index.d.cts', default: './cjs/index.cjs' },
+  } } });
+  for (const [dir, mode] of [['esm', 'm'], ['cjs', 'c']]) {
+    put(base + '/' + dir + '/index.d.' + mode + 'ts', runtimeTypes);
+    put(base + '/' + dir + '/index.' + mode + 'js', 'throw Error("Never execute either entry");');
+  }
+  const esm = base + '/esm';
+  const cjs = base + '/cjs';
+  install(esm, compiler, rc1);
+  install(cjs, compiler, rc2);
+  const primary = "import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';";
+  const secondary = "import helper = require('@aurelia/runtime-html'); export const decorator = helper.customElement;";
+  function source(first: string, second: string) {
+    put('src/main.ts', [
+      first, second,
+      "@customElement({ name: 'example', template: '<let order_id.bind=\"value\"></let>' })",
+      "class App { value = 'ok'; }",
+      'new Aurelia().register(StandardConfiguration).app({ component: App, host: document.body }).start();',
+    ].join('\n'));
+  }
+  source(primary, secondary);
+  for (let index = 0; index < 12; ++index) {
+    put('src/peer' + index + '.ts', "export { customElement } from '@aurelia/runtime-html';");
+  }
+
+  const reads = vi.spyOn(TypeSystemProject.prototype, 'readImplementationPackageEdge');
+  const runtime = await createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root' });
+  async function check(version: string) {
+    reads.mockClear();
+    const app = await runtime.openApp({ analysisDepth: 'binding-observation' });
+    const selection = app.emission.preTemplate.framework;
+    const inputs = selection.packages.filter(row => row.name === html && row.importer === path.join(root, 'src/main.ts'));
+    expect(inputs.map(row => [row.mode, row.role])).toEqual(expect.arrayContaining([
+      ['import', 'compiler'], ['require', 'other'],
+    ]));
+    expect(selection.packages.filter(row => row.name === compiler && row.role === 'compiler')).toMatchObject([
+      { importer: path.join(root, esm, 'index.mjs'), version },
+    ]);
+    const targets = app.emission.templates.resources.flatMap(resource =>
+      resource.compilation.compiledTemplate.instructions.filter(i => i instanceof LetBindingInstruction).map(i => i.target));
+    expect(targets).toEqual([version === rc1 ? 'orderId' : 'order_id']);
+    return semanticRuntimeAnalysisReceiptFor(app.summary())!;
+  }
+  try {
+    const receipt = await check(rc1);
+    // All 13 ESM sites and the CJS site keep their direct edges. Only downstream
+    // resolution from an already-selected implementation may be shared.
+    const probes = reads.mock.calls.filter(([, name]) => name === compiler);
+    expect(probes.map(([importer]) => importer).sort()).toEqual([
+      path.join(root, cjs, 'index.cjs'), path.join(root, esm, 'index.mjs'),
+    ]);
+    install(esm, compiler, rc2);
+    expect(receipt.isCurrent()).toBe(false);
+    await check(rc2);
+    install(esm, compiler, rc1);
+    await check(rc1);
+    source(secondary, primary);
+    await check(rc1);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);

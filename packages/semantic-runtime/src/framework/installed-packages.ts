@@ -92,11 +92,16 @@ function typeOnly(statement: ts.ImportDeclaration | ts.ExportDeclaration): boole
  */
 export class FrameworkPackageGraph {
   readonly packages: readonly SemanticFrameworkPackage[];
-  private readonly imports = new Map<string, Map<string, Set<SemanticFrameworkPackage>>>();
+  // A file can import AND require the same specifier. Use the exact literal
+  // referenced by the admitted value, not whichever spelling was seen last.
+  private readonly imports = new Map<string, Map<number, SemanticFrameworkPackage>>();
+  private readonly children = new Map<SemanticFrameworkPackage, readonly SemanticFrameworkPackage[]>();
 
   constructor(typeSystem: TypeSystemProject, app: StaticProjectEvaluationResult, tooling: StaticProjectEvaluationResult) {
     const rows = new Map<string, SemanticFrameworkPackage>();
-    const children = new Map<SemanticFrameworkPackage, readonly SemanticFrameworkPackage[]>();
+    // Resolution reads belong to this capture. Share only probes *from* a
+    // selected entry; never skip the importing site's own resolution.
+    const probes = new Map<string, ProjectPackageEdge>();
     const visit = (owner: TypeSystemProject, edge: ProjectPackageEdge, role: Role, kind: Kind): SemanticFrameworkPackage => {
       const key = JSON.stringify([owner.configFilePath, edge.importer, edge.specifier, edge.mode, kind, role]);
       const prior = rows.get(key);
@@ -108,7 +113,15 @@ export class FrameworkPackageGraph {
       const deps = row.name == null || (role === 'router' && kind === 'dependency') ? null : dependencies.get(row.name);
       if (kind !== 'type' && row.status !== 'mismatch' && deps != null && importer != null) {
         const mode = row.mode === 'import' ? ts.ModuleKind.ESNext : row.mode === 'require' ? ts.ModuleKind.CommonJS : undefined;
-        children.set(row, deps.map(name => visit(owner, owner.readImplementationPackageEdge(importer, name, mode), role, 'dependency')));
+        this.children.set(row, deps.map(name => {
+          const input = JSON.stringify([owner.configFilePath, importer, name, mode]);
+          let selected = probes.get(input);
+          if (selected == null) {
+            selected = owner.readImplementationPackageEdge(importer, name, mode);
+            probes.set(input, selected);
+          }
+          return visit(owner, selected, role, 'dependency');
+        }));
       }
       return row;
     };
@@ -119,16 +132,14 @@ export class FrameworkPackageGraph {
         const key = canonicalTypeSystemPath(sourceFile.fileName);
         if (seen.has(key)) continue;
         seen.add(key);
-        const roots = new Map<string, Set<SemanticFrameworkPackage>>();
-        const add = (edge: ProjectPackageEdge, kind: Kind, canProvideCompiler = true) => {
+        const roots = new Map<number, SemanticFrameworkPackage>();
+        const add = (source: ts.StringLiteralLike, edge: ProjectPackageEdge, kind: Kind, canProvideCompiler = true) => {
           const name = frameworkName(edge.specifier) ?? frameworkName(edge.name)
             ?? frameworkName(edge.requested?.match(/^npm:(.+)@[^@]+$/u)?.[1] ?? null);
           if (name == null) return;
           const row = visit(typeSystem.forSourceFile(sourceFile.fileName), edge, roleFor(name), kind);
           if (canProvideCompiler && kind === 'value' && row.role === 'compiler') {
-            const closure = new Set([row]);
-            for (const parent of closure) for (const child of children.get(parent) ?? []) closure.add(child);
-            roots.set(edge.specifier, closure);
+            roots.set(source.getStart(sourceFile), row);
           }
         };
         for (const statement of sourceFile.statements) {
@@ -138,11 +149,12 @@ export class FrameworkPackageGraph {
             // The evaluator follows local barrels. Read their own imports and re-exports below;
             // treating all relative dependencies as possible compiler owners borrows unrelated apps.
             if (specifier.text.startsWith('.') || specifier.text.startsWith('node:')) continue;
-            add(typeSystem.readImportPackageEdge(specifier), typeOnly(statement) ? 'type' : 'value', importsCompiler(statement));
+            add(specifier, typeSystem.readImportPackageEdge(specifier), typeOnly(statement) ? 'type' : 'value',
+              importsCompiler(statement));
           } else if (ts.isImportEqualsDeclaration(statement) && ts.isExternalModuleReference(statement.moduleReference)) {
             const expression = statement.moduleReference.expression;
             if (ts.isStringLiteralLike(expression)) {
-              add(typeSystem.readPackageEdge(sourceFile.fileName, expression.text, ts.ModuleKind.CommonJS),
+              add(expression, typeSystem.readPackageEdge(sourceFile.fileName, expression.text, ts.ModuleKind.CommonJS),
                 statement.isTypeOnly ? 'type' : 'value');
             }
           } else if (ts.isVariableStatement(statement)) {
@@ -152,7 +164,7 @@ export class FrameworkPackageGraph {
                 || init.expression.text !== 'require' || init.arguments.length !== 1) continue;
               const argument = init.arguments[0]!;
               if (ts.isStringLiteralLike(argument) && frameworkName(argument.text) != null) {
-                add(typeSystem.readPackageEdge(sourceFile.fileName, argument.text, ts.ModuleKind.CommonJS), 'value');
+                add(argument, typeSystem.readPackageEdge(sourceFile.fileName, argument.text, ts.ModuleKind.CommonJS), 'value');
               }
             }
           }
@@ -164,12 +176,17 @@ export class FrameworkPackageGraph {
       a.importer.localeCompare(b.importer) || a.specifier.localeCompare(b.specifier) || a.kind.localeCompare(b.kind)));
   }
 
-  forImporter(fileName: string, specifier?: string): readonly SemanticFrameworkPackage[] {
+  forApp(imports: readonly ts.StringLiteralLike[], fallback: string | null): readonly SemanticFrameworkPackage[] {
     const closure = new Set<SemanticFrameworkPackage>();
-    for (const [name, rows] of this.imports.get(canonicalTypeSystemPath(fileName)) ?? []) {
-      if (specifier != null && name !== specifier) continue;
-      for (const row of rows) closure.add(row);
+    for (const specifier of imports) {
+      const file = specifier.getSourceFile();
+      const row = this.imports.get(canonicalTypeSystemPath(file.fileName))?.get(specifier.getStart(file));
+      if (row != null) closure.add(row);
     }
+    if (imports.length === 0 && fallback != null) {
+      for (const row of this.imports.get(canonicalTypeSystemPath(fallback))?.values() ?? []) closure.add(row);
+    }
+    for (const parent of closure) for (const child of this.children.get(parent) ?? []) closure.add(child);
     return this.packages.filter(row => row.role !== 'compiler' || closure.has(row));
   }
 }

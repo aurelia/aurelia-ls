@@ -41,9 +41,7 @@ export function selectAppFramework(
     const facade = configuration.aurelias.find(row => row.container.productHandle === root.container.productHandle);
     const file = sourceFileAddressForAddress(store, facade?.sourceAddressHandle ?? root.sourceAddressHandle);
     const admitted = standardConfigurationImporters(configuration, root, evaluation);
-    const edges = admitted.length > 0
-      ? admitted.flatMap(specifier => graph.forImporter(specifier.getSourceFile().fileName, specifier.text))
-      : file == null ? [] : graph.forImporter(sourceFileAddressHostPath(project.workspaceRootDir, file));
+    const edges = graph.forApp(admitted, file == null ? null : sourceFileAddressHostPath(project.workspaceRootDir, file));
     packagesByRoot.set(root, edges);
     for (const row of edges) selected.add(row);
     roots.set(root, selectFramework(profile, edges, active).rules);
