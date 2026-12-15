@@ -36,4 +36,17 @@ describe("AOT package delivery", () => {
     await expect(checks.verify(session, owner, owner, true, async () => ({ id: target })))
       .rejects.toThrow(/Cannot validate/);
   });
+
+  it("does not lend an earlier source validation to a different module ID for the same file", async () => {
+    const checks = new ResourceImports();
+    const alternate = target.replace("/index.js", "/./index.js");
+    await checks.verify(session, owner, owner, false, async () => ({ id: target }));
+    const graph = () => ({ code: "ok", importedIds: [alternate] });
+    checks.recordValidatedSource(target);
+    expect(() => checks.assertGraph(graph)).toThrow(/verified resource source/);
+    checks.recordValidatedSource(alternate);
+    const source = checks.assertGraph(graph);
+    expect(source(target)).toBe(target);
+    expect(source(alternate)).toBe(target);
+  });
 });

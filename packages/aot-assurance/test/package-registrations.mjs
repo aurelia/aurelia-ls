@@ -120,13 +120,49 @@ async function read(browser, root) {
     return {
       owner: await page.locator('board-app > release-card, board-app > other-card').allTextContents(),
       peer: await page.locator('board-peer release-card').allTextContents(),
-      compilations: await page.evaluate(() => window.cardCompilations),
+      ...await page.evaluate(() => ({
+        compilations: window.cardCompilations,
+        ...(window.sameCard == null ? {} : { sameCard: window.sameCard }),
+      })),
     };
   } finally {
     await page.close();
     await server.close();
   }
 }
+
+test('one package source cannot supply two live constructor identities through alternate path spellings', async t => {
+  const app = await stage(t, false);
+  await app.author('named');
+  const owner = (await readFile(app.file('board-app.ts'), 'utf8'))
+    .replace('class BoardApp {}', 'class BoardApp { static card = ReleaseCard; }');
+  await writeFile(app.file('board-app.ts'), owner);
+  await writeFile(app.file('board-peer.ts'), owner.replaceAll('board-app', 'board-peer').replace('BoardApp', 'BoardPeer'));
+  await writeFile(app.file('main.ts'), '\nwindow.sameCard = BoardApp.card === BoardPeer.card;', { flag: 'a' });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const file = app.entry.replaceAll('\\', '/');
+  const alias = file.replace('/index.js', '/./index.js');
+  let split = true;
+  const plugin = {
+    name: 'alternate-package-id',
+    enforce: 'pre',
+    resolveId(id, importer) {
+      if (id === packageName) return split && importer?.endsWith('/board-peer.ts') ? file : alias;
+    },
+  };
+  await deliver(app, 'jit', { plugin });
+  const observed = await read(browser, app.root);
+  assert.deepEqual(observed.owner, ['Package card']);
+  assert.deepEqual(observed.peer, ['Package card']);
+  assert.equal(observed.sameCard, false, 'identical text does not establish a shared class');
+  await assert.rejects(deliver(app, 'strict', { plugin }), /compiled package resource.*two modules/u);
+  split = false;
+  await deliver(app, 'strict', { plugin });
+  assert.deepEqual(await read(browser, app.root), {
+    owner: ['Package card'], peer: ['Package card'], compilations: 0, sameCard: true,
+  });
+});
 
 test('JIT and strict AOT agree on package namespaces, named classes and default HTML values', async t => {
   const browser = await chromium.launch();

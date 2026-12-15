@@ -4,18 +4,36 @@ This private package is the Vite 8 adapter for Aurelia AOT. It owns bundler
 ordering and build lifecycle, not semantic analysis or artifact generation.
 
 Start with the [independent npm installation and Vite configuration](PRIVATE-INSTALL.md).
-The one-shot control is Aurelia **2.0.0-rc.2**. The adapter checks resolved standard package entries,
-including nested installs, for the supported package version and duplicate core instances before delivery.
+The one-shot control is Aurelia **2.0.0-rc.2**. The adapter checks resolved standard compiler package
+entries, including nested installs, for the supported version. The conventions package is selected
+from the importing Vite plugin's ESM entry, not an incidental top-level or sibling CJS installation.
 Local forks, virtual aliases and unpublished changes cannot be qualified by a version string. For the
 paired compiler/parser/runtime and conventions preview at Aurelia `af62886741`, select
 `compilerTarget: 'post-rc2-preview'` on `aureliaAot` explicitly. The packages still report RC.2.
 This is not automatic branch detection or a claim about a future published 2.0 build.
 
+### Production module identity
+
+The version check does not establish a shared runtime instance. Within each output entry and
+its static and lazy imports, the adapter checks for multiple retained evaluations of the same
+core package or `@aurelia/router`. The router check concerns DI identity, not a router version pin.
+For example, a second copy of the exact router JS can make a detail view inject a different
+`IRouteContext` from the one the application registered.
+
+Different import spellings can converge on one Vite module ID. Conversely, a query suffix
+can create another evaluation of the same file. Resolve competing imports to one module ID.
+An erased import, a raw-string asset and two separate output entries with disjoint dependencies
+are not evidence of duplicate evaluation. An opaque virtual module is recognized as a copy only
+when its code matches a retained standard entry exactly. This is not a general detector for
+repackaged JS, runtime externals or scripts loaded separately by a host page.
+
 ### Source-shipped package registrations
 
 The semantic provider identifies direct JavaScript resource imports that contributed to a compiled registration.
 The adapter checks the consuming module's resolution, validates the selected source through the ordinary source
-transform, then checks the production module graph and retained import bindings. Reachability alone is not enough:
+transform, then checks the production module graph and retained import bindings. File normalization is for
+source ownership only: two live IDs for one compiled package source can supply distinct constructors.
+Reachability alone is not enough:
 an unrelated or side-effect import may still reach the original file after a plugin redirects the value import.
 For a generated HTML definition the complete emitted code must survive unchanged. This check is not a general
 equivalence proof for arbitrary plugin rewrites to executable JavaScript.

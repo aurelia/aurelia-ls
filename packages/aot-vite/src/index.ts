@@ -319,7 +319,7 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
       watchers.get(this.environment)?.close();
       watchers.delete(this.environment);
     },
-    async generateBundle() {
+    async generateBundle(_outputOptions, bundle) {
       // buildEnd runs before output hooks. A rejected output must not publish provider evidence.
       try {
         const state = registry.for(this.environment);
@@ -341,9 +341,11 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
               "An AOT input changed during compilation; refusing to publish a stale watch build.");
           }
         }
-        state.resourceImports.assertGraph(id => this.getModuleInfo(id));
+        const resourceSource = state.resourceImports.assertGraph(id => this.getModuleInfo(id));
         if (state.artifacts.size > 0 || state.sourceTransformDigests.size > 0) {
-          checkCompilerPackages(this.getModuleIds(), effectiveOptions.compilerTarget);
+          checkCompilerPackages(this.getModuleIds(), effectiveOptions.compilerTarget, {
+            bundle, read: id => this.getModuleInfo(id), resourceSource,
+          });
         }
       } catch (error) {
         registry.discard(this.environment);
@@ -402,7 +404,7 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
       try {
         artifact = await session.transformSource({ sourcePath, code });
         if (!server && session.packageImportsFor && session.ownsSource?.({ sourcePath })) {
-          state.resourceImports.recordValidatedSource(sourcePath);
+          state.resourceImports.recordValidatedSource(id);
         }
       } catch (cause) {
         throw new AotViteError(

@@ -6,7 +6,12 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { SemanticAotArtifactProvider } from '@aurelia-ls/aot';
+import { aureliaAot } from '@aurelia-ls/aot-vite';
+import official from '@aurelia/vite-plugin';
+import { build } from 'vite';
 import { ProductionBuildBatch } from '../out/build.js';
+import { frameworkEsmAliases } from '../out/framework-esm.js';
 import { assertAotBuildEvidence } from '../out/evidence.js';
 import { assertRoutedStorefrontBuildEvidence } from '../out/routed-storefront-expectations.js';
 import { StaticBuildServer } from '../out/server.js';
@@ -14,6 +19,69 @@ import { StaticBuildServer } from '../out/server.js';
 const packages = resolve(import.meta.dirname, '../..');
 const fixture = resolve(packages, 'semantic-runtime/fixtures/pressure/app-pattern-routed-catalog-storefront');
 const framework = resolve(packages, '../aurelia/packages');
+
+test('a second evaluation of the same router loses the detail context and must not earn an AOT receipt', async t => {
+  const outDir = await mkdtemp(resolve(tmpdir(), 'aot-router-identity-'));
+  t.after(() => rm(outDir, { recursive: true, force: true }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const alias = frameworkEsmAliases('router');
+  const router = alias['@aurelia/router'].replaceAll('\\', '/');
+  delete alias['@aurelia/router'];
+  const conventions = { include: '**/src/**/*.{ts,js,html}', transformStandardDecorators: true };
+  const provider = new SemanticAotArtifactProvider();
+  const receipts = [];
+  const preset = aureliaAot({
+    provider, conventions, runtimeConfiguration: 'require-replaceable',
+    receipt: { onReceipt(receipt) { receipts.push(receipt); } },
+  });
+  const modules = new Map();
+  const deliver = (plugins, split) => build({
+    root: fixture, configFile: false, logLevel: 'silent', resolve: { alias },
+    plugins: [{
+      name: 'split-detail-context',
+      enforce: 'pre',
+      resolveId(source, importer) {
+        if (source !== '@aurelia/router') return;
+        return split && importer?.endsWith('/item-detail-route.ts') ? router + '?peer' : router;
+      },
+      transform(code, id) {
+        if (id === router || id === router + '?peer') modules.set(id, code);
+      },
+    }, plugins],
+    build: { target: 'es2022', outDir, emptyOutDir: true },
+  });
+  async function visit(split) {
+    const server = new StaticBuildServer(outDir);
+    const page = await browser.newPage();
+    page.setDefaultTimeout(10_000);
+    try {
+      await page.goto(await server.start());
+      await page.waitForSelector('item-card');
+      const link = page.getByRole('link', { name: 'View details' }).first();
+      if (split) {
+        const [error] = await Promise.all([page.waitForEvent('pageerror'), link.click()]);
+        assert.match(error.message, /AUR0012:IRouteContext/u);
+      } else {
+        await link.click();
+        assert.equal(await page.locator('.item-detail h1').textContent(), 'Title 1');
+      }
+    } finally {
+      await page.close();
+      await server.close();
+    }
+  }
+  await deliver(official({ ...conventions, useDev: false }), true);
+  assert.equal(modules.size, 2);
+  assert.equal(modules.get(router), modules.get(router + '?peer'));
+  await visit(true);
+  await assert.rejects(deliver(preset, true), /one @aurelia\/router instance.*\?peer/u);
+  assert.equal(provider.evidence(), null);
+  assert.equal(receipts.length, 0);
+  await deliver(preset, false);
+  assert.equal(receipts.length, 1);
+  await visit(false);
+});
 
 // Observe real router transitions and the same live params/data read by the template.
 // In particular, a cancelled click can be followed by a *successful* restoration.
