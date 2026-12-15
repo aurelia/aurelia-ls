@@ -9,7 +9,9 @@ import {
   type RouterProjectsResponse,
 } from "@aurelia-ls/language-server/protocol";
 import { UserCommandsFeature } from "../../../out/features/commands/user-commands.js";
-import type { MigrationFilter, MigrationItem } from "../../../out/features/commands/router-migration-items.js";
+import {
+  placementItem, relatedSources, type MigrationFilter, type MigrationItem,
+} from "../../../out/features/commands/router-migration-items.js";
 import { AureliaCommand } from "../../../out/product-contract.js";
 import type { VscodeApi } from "../../../out/vscode-api.js";
 import { createTestServices } from "../../helpers/test-helpers.js";
@@ -325,10 +327,35 @@ test("shows full project counts and placement evidence, then revalidates the sit
   expect(items.find(item => item.site?.siteId === "shared")?.description).toContain("calls.js:1:18");
   expect(h.recorded.quickPicks.every(picker => picker.matchOnDescription && picker.matchOnDetail && !picker.visible)).toBe(true);
   const detail = h.message.mock.calls.map(([, options]) => options?.detail).join("\n");
-  for (const phrase of ["Leaf", "North", "ID wins.", "Path wins.", "/reports", "/archive", "Third", "previous address",
+  for (const phrase of ["Leaf", "North", "ID wins.", "Path wins.", "/reports", "/archive", "Third", "active href",
     "New copied address", "Verify bookmarks.", "Limited evidence: legacy"]) expect(detail).toContain(phrase);
   expect(h.recorded.shownDocuments[0]?.doc.uri.toString()).toBe(call.uri);
   expect(h.recorded.shownDocuments[0]?.opts).toMatchObject({ selection: range });
+});
+
+test("keeps historical href and written URL distinct, including unresolved destinations and equal names", () => {
+  const { vscode } = createVscodeApi();
+  Object.assign(vscode.workspace, { asRelativePath: (uri: Uri) => uri.fsPath });
+  const api = vscode as unknown as VscodeApi;
+  const link = { ...destination, declaration: placement, parameters: { id: "42" } };
+  const address = { ...destination, declaration: south, parameters: { id: "42@main" } };
+  const row: RouterMigrationEntry = {
+    ...entry, before: { ...before, href: "/items/42", address: "/items/42@main" },
+    after: { ...before, saved: link, previousHref: link, previousAddress: address },
+    legacy: { ...before, saved: link, previousHref: link, previousAddress: null },
+  };
+  const details = placementItem(api, row, "a46dfd2565").outcomes!;
+  expect(details).toContain("Active uses the current source");
+  expect(details).toMatch(/Open active href.*\/items\/42.*id="42"/u);
+  expect(details).toMatch(/Open active written address.*\/items\/42@main.*id="42@main"/u);
+  expect(details).toMatch(/Open active written address.*\/items\/42@main.*unresolved/u);
+  expect(details.match(/Open active /gu)).toHaveLength(4);
+  expect(relatedSources(api, row).filter(item => item.label.includes("active "))
+    .map(item => [item.label, item.source.uri])).toEqual([
+    ["#2595 · active href", placement.uri],
+    ["#2595 · active written address", south.uri],
+    ["LegacyUrlSyntax · active href", placement.uri],
+  ]);
 });
 
 test("navigates the second mount's declaration, not just the first matching owner", async () => {

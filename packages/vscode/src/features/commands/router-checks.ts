@@ -75,6 +75,7 @@ export class RouterChecks {
         section(name(site), lines, site.siteId);
       }
       section("App and deployment", [
+        "Before editing, record the copied link and the address after clicking. A fresh review uses the current source.",
         ...first.manualChecks,
         "Click from each parent. Test guards and Back and Forward in the running app.",
         "Open published links and bookmarks with the deployed base and server redirects. Check reload separately.",

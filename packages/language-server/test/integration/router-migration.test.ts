@@ -200,6 +200,11 @@ test("proposes only a selected router site and rechecks untouched inputs before 
     openDocument(connection, sibling, "html", html);
     const sites = await select();
     const plan = await proposal(sites.first);
+    expect(plan.placements[0]?.after).toMatchObject({
+      previousHref: { component: "Report", declaration: null },
+      previousAddress: { component: "Archive", declaration: null },
+    });
+    expect(JSON.stringify(plan.placements)).not.toContain("filePath");
     const replay = { ...sites.first, planKey: plan.planKey };
     expect(await request(replay)).toEqual(plan);
     expect(plan).toMatchObject({
@@ -354,6 +359,17 @@ test("router migration pages follow the selected app, closed JS and TS sites, di
     expect(repeated.map(row => row.source?.range?.start.line)).toEqual([0, 1]);
     expect(repeated[0]).toMatchObject({ status: "changed", installedVersion: rc, activeProfile: rc,
       source: { documentVersion: 1 }, before: { href: "/reports" }, after: { href: "/reports" } });
+    const firstLink = repeated[0]!;
+    expect(firstLink.before).toMatchObject({ href: "/reports", address: "/archive" });
+    expect(firstLink.before).not.toHaveProperty("previousAddress");
+    expect(firstLink.after).toMatchObject({
+      previousHref: { component: "Report", declaration: { uri: app } },
+      previousAddress: { component: "Archive", declaration: { uri: app } },
+    });
+    expect(firstLink.after?.saved).toEqual(firstLink.after?.previousHref);
+    expect(firstLink.legacy?.previousHref?.component).toBe("Archive");
+    expect(firstLink.after?.previousHref?.declaration?.range).not.toEqual(firstLink.after?.previousAddress?.declaration?.range);
+    expect(JSON.stringify(all)).not.toContain("filePath");
     expect(rows.some(row => row.kind === "guard" && row.operation === "canLoad")).toBe(true);
     expect(rows.some(row => row.status === "gap")).toBe(true);
     expect(rows.some(row => row.status === "unknown")).toBe(true);

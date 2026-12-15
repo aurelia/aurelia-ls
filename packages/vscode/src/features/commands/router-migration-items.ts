@@ -1,5 +1,5 @@
 import type {
-  ReviewLocation, RouterMigrationDestination, RouterMigrationEntry, RouterMigrationOutcome, RouterMigrationEditOutcome,
+  ReviewLocation, RouterMigrationDestination, RouterMigrationEntry, RouterMigrationOutcome,
   RouterMigrationParams, RouterMigrationReview, RouterMigrationSite, RouterMigrationSiteReview,
 } from "@aurelia-ls/language-server/protocol";
 import type { QuickPickItem } from "vscode";
@@ -85,7 +85,27 @@ function describeDestination(destination: RouterMigrationDestination): string {
   ].filter(Boolean).join(" · ");
 }
 
-export function behavior(label: string, value: RouterMigrationOutcome | RouterMigrationEditOutcome | null): string | null {
+/** Text and navigation must name the same entry. Inventory URLs come from
+ * the active profile on today's source; the edit comparison instead uses
+ * the literal original URLs in its proof. Neither is browser history. */
+function previousEntries(value: RouterMigrationOutcome, original?: RouterMigrationOutcome | null) {
+  if (original === undefined) {
+    return [["original link", null, value.previousHref], ["original address", null, value.previousAddress]] as const;
+  }
+  if ("previousHref" in value || "previousAddress" in value) {
+    return [
+      ["active href", original?.href, value.previousHref],
+      ["active written address", original?.address, value.previousAddress],
+    ] as const;
+  }
+  // saved is a compatibility fallback, not a third destination.
+  if (!value.saved) return [];
+  return original?.href != null
+    ? [["active href", original.href, value.saved]] as const
+    : [["active written address", original?.address, value.saved]] as const;
+}
+
+export function behavior(label: string, value: RouterMigrationOutcome | null, original?: RouterMigrationOutcome | null): string | null {
   if (!value) return null;
   return [
     `${label}: ${value.summary}`,
@@ -94,10 +114,10 @@ export function behavior(label: string, value: RouterMigrationOutcome | RouterMi
     value.address != null && `Address / generated text: ${JSON.stringify(value.address)}`,
     value.copied && `Open copied link: ${describeDestination(value.copied)}`,
     value.reload && `Reload: ${describeDestination(value.reload)}`,
-    ...("previousHref" in value ? [
-      value.previousHref && `Open original link: ${describeDestination(value.previousHref)}`,
-      value.previousAddress && `Open original address: ${describeDestination(value.previousAddress)}`,
-    ] : [value.saved && `Open previous address: ${describeDestination(value.saved)}`]),
+    ...previousEntries(value, original).map(([role, url, to]) => {
+      if (url == null && !to) return null;
+      return `Open ${role}${url == null ? "" : " " + JSON.stringify(url)}: ${to ? describeDestination(to) : "unresolved"}`;
+    }),
   ].filter(Boolean).join("\n");
 }
 
@@ -125,7 +145,11 @@ export function placementItem(vscode: VscodeApi, row: RouterMigrationEntry, pin:
     description: placement && owner && !placement.startsWith(owner + " ") ? owner : "",
     detail: singleLine([delta, reason].filter(Boolean).join(" · ")),
     outcomes: sides.some(([, value]) => value != null)
-      ? [...sides.map(([label, value]) => behavior(label, value)), limits].filter(Boolean).join("\n\n")
+      ? [
+        "Active uses the current source, not a snapshot from before your edits.",
+        ...sides.map(([label, value]) => behavior(label, value, row.before)),
+        limits,
+      ].filter(Boolean).join("\n\n")
       : undefined,
     explanation: [
       [`${group} · ${kind} · ${location(vscode, source)}`, placementLabel && `Owner / placement: ${placementLabel}`,
@@ -160,7 +184,9 @@ export function relatedSources(vscode: VscodeApi, row: RouterMigrationEntry): Re
     add(`${name} · destination`, value.destination?.declaration);
     add(`${name} · copied link`, value.copied?.declaration);
     add(`${name} · reload`, value.reload?.declaration);
-    add(`${name} · previous address`, value.saved?.declaration);
+    for (const [role, , to] of previousEntries(value, row.before)) {
+      add(`${name} · ${role}`, to?.declaration);
+    }
   }
   return items;
 }

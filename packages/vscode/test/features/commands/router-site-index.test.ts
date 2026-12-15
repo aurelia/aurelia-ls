@@ -56,6 +56,8 @@ test("300 identical links share cold-entry checks without merging site obligatio
   pick.mockImplementationOnce(items => [single(items)[0]!]);
   await checks.show(token, async () => true);
   const items = pick.mock.calls[0]![0];
+  expect(items.some(item => item.label.startsWith("Before editing, record the copied link")
+    && item.label.includes("current source"))).toBe(true);
   expect(single(items).map(item => item.description)).toEqual(["300 sites · entry only", "app.html:1:3 · load"]);
   expect(items.filter(item => item.label === "Reopen old written URL /reports")).toHaveLength(1);
   expect(items.filter(item => item.label === local)).toHaveLength(2);

@@ -10,7 +10,8 @@ import { createTestOperation } from "./test-request-guard.js";
 
 test("only primary graph evidence authorizes a shared workspace module, never a sibling app or an arbitrary secondary source", async () => {
   const root = createFixture(Object.fromEntries([
-    "app/entry.ts", "app/route.ts", "common/service.ts", "common/other.ts", "elsewhere/entry.ts", "nested/excluded.ts",
+    "app/entry.ts", "app/route.ts", "app/previous-link.ts", "app/previous-address.ts",
+    "common/service.ts", "common/other.ts", "elsewhere/entry.ts", "nested/excluded.ts",
   ].map(file => [file, "row"])));
   try {
     symlinkSync(path.join(root, "nested"), path.join(root, "alias"), process.platform === "win32" ? "junction" : "dir");
@@ -28,7 +29,9 @@ test("only primary graph evidence authorizes a shared workspace module, never a 
     const rows = ["app/entry.ts", "common/service.ts", "elsewhere/entry.ts", "alias/excluded.ts", "common/wrong/entry.ts"].map((file, i) => ({
       id: String(i), kind: "imperative", source: source(file),
       ownerSource: source("common/service.ts"), registration: source("app/entry.ts"), placementSource: source("app/route.ts"),
-      before: outcome, after: outcome, legacy: outcome,
+      before: outcome,
+      after: { ...outcome, previousHref: destination("app/previous-link.ts"), previousAddress: destination("app/previous-address.ts") },
+      legacy: { ...outcome, previousHref: destination("elsewhere/entry.ts"), previousAddress: null },
     }));
     const opened: string[] = [];
     let revision = "same";
@@ -47,15 +50,24 @@ test("only primary graph evidence authorizes a shared workspace module, never a 
       }),
       nativeProjectConfigurations: () => ({ value: { rows: [] } }),
       routerMigration: () => ({
-        result: "answered", analysisBasis: { revision }, page: { returnedRows: rows.length },
+        result: "answered", analysisBasis: { revision }, page: { returnedRows: rows.length, totalRows: rows.length },
         value: { projectKey: project.projectKey, projectRoot: project.projectRootDir,
-          target: "redesign-2595-a46dfd2565", targetRevision: "a46dfd2565", revision: "inventory", rows },
+          target: "redesign-2595-a46dfd2565", targetRevision: "a46dfd2565", revision: "inventory",
+          selected: { rows: rows.length }, rows },
       }),
     });
     const params = { uri: fileUri(root, "app/entry.ts"), documentVersion: 1, target: "redesign-2595-a46dfd2565" } as const;
     const review = await handleRouterMigration(ctx, params, operation);
     if (review.status !== "review") throw new Error(review.status);
-    expect(opened.sort()).toEqual(["app/entry.ts", "app/route.ts", "common/service.ts"].map(name => fileUri(root, name)).sort());
+    expect(review.rows[0]?.before).not.toHaveProperty("previousHref");
+    expect(review.rows[0]?.before).not.toHaveProperty("previousAddress");
+    expect(review.rows[0]?.after?.previousHref?.declaration?.uri).toBe(fileUri(root, "app/previous-link.ts"));
+    expect(review.rows[0]?.after?.previousAddress?.declaration?.uri).toBe(fileUri(root, "app/previous-address.ts"));
+    expect(review.rows[0]?.legacy?.previousHref?.declaration).toBeNull();
+    expect(review.rows[0]?.legacy?.previousAddress).toBeNull();
+    expect(opened.sort()).toEqual([
+      "app/entry.ts", "app/route.ts", "app/previous-link.ts", "app/previous-address.ts", "common/service.ts",
+    ].map(name => fileUri(root, name)).sort());
     expect(review.rows[1]?.source).toMatchObject({ workspaceDependency: true, uri: fileUri(root, "common/service.ts") });
     expect(review.rows[1]?.ownerSource).toEqual(review.rows[1]?.source);
     expect(review.rows[0]?.ownerSource).toBeNull();
@@ -70,7 +82,7 @@ test("only primary graph evidence authorizes a shared workspace module, never a 
     expect(JSON.stringify(review)).not.toContain("filePath");
     revision = "input-only-change";
     expect(await handleRouterMigration(ctx, { ...params, reviewKey: review.reviewKey }, operation)).toEqual({ status: "stale" });
-    expect(opened).toHaveLength(3);
+    expect(opened).toHaveLength(5);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

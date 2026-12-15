@@ -1,21 +1,17 @@
 import { statSync } from "node:fs";
-import {
-  LATEST_ROUTER_MIGRATION_TARGET,
-  type SemanticRouterMigrationDestination,
-  type SemanticRouterMigrationEditOutcome,
-} from "@aurelia-ls/semantic-runtime";
+import { LATEST_ROUTER_MIGRATION_TARGET } from "@aurelia-ls/semantic-runtime";
 import { ErrorCodes, ResponseError } from "vscode-languageserver/node";
 import type { ServerContext } from "../context.js";
 import { mapSemanticRuntimeWorkspaceEditRows } from "../mapping/lsp-types.js";
 import type {
-  RouterMigrationDestination, RouterMigrationEditOutcome, RouterMigrationEditParams,
+  RouterMigrationEditParams,
   RouterMigrationEditPlacement, RouterMigrationEditResponse,
 } from "../protocol.js";
 import type { SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-session.js";
 import { stableDigest } from "../utils/stable-digest.js";
 import { projectEditTargetProblem } from "./rename-targets.js";
 import { selectReviewProject } from "./review-project.js";
-import { routerReviewIdentity } from "./router-migration.js";
+import { projectRouterOutcome as outcome, routerReviewIdentity } from "./router-migration.js";
 
 const selectors = new Set(["uri", "documentVersion", "target", "siteId", "revision", "reviewKey", "planKey"]);
 const validKey = (value: unknown) => typeof value === "string" && value.length > 0 && value.length <= 128;
@@ -28,20 +24,6 @@ function validateRequest(params: RouterMigrationEditParams): void {
     throw new ResponseError(ErrorCodes.InvalidParams,
       "Select a current #2595 migration site and its exact inventory revision. Do not supply edits or filters.");
   }
-}
-
-// The project review owns navigation. The edit comparison needs outcomes, never raw declaration paths.
-function destination(value?: SemanticRouterMigrationDestination | null): RouterMigrationDestination | null {
-  return value == null ? null : { ...value, declaration: null };
-}
-
-function outcome(value: SemanticRouterMigrationEditOutcome | null): RouterMigrationEditOutcome | null {
-  return value == null ? null : {
-    summary: value.summary, disposition: value.disposition, href: value.href, address: value.address,
-    destination: destination(value.destination), copied: destination(value.copied), reload: destination(value.reload),
-    saved: destination(value.saved), previousHref: destination(value.previousHref),
-    previousAddress: destination(value.previousAddress),
-  };
 }
 
 /** A read-only proposal. Only the editing client can confirm, recheck and apply it. */

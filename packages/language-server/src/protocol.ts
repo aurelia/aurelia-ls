@@ -577,12 +577,18 @@ export interface RouterMigrationParams extends Pick<SemanticRouterMigrationReque
 export type RouterMigrationDestination = Omit<SemanticRouterMigrationDestination, "declaration"> & {
   readonly declaration: ReviewLocation | null;
 };
-export type RouterMigrationOutcome = Omit<SemanticRouterMigrationOutcome, "destination" | "reload" | "copied" | "saved"> & {
+// Destination declarations are host paths in the semantic result. Only carry
+// scalar fields through unchanged, even if a future comparison adds a role.
+export interface RouterMigrationOutcome extends Pick<SemanticRouterMigrationOutcome,
+  "href" | "address" | "disposition" | "summary"> {
   readonly destination: RouterMigrationDestination | null;
   readonly reload: RouterMigrationDestination | null;
   readonly copied: RouterMigrationDestination | null;
   readonly saved: RouterMigrationDestination | null;
-};
+  /** Distinct prior href and written URL. Present null means no destination was established. */
+  readonly previousHref?: RouterMigrationDestination | null;
+  readonly previousAddress?: RouterMigrationDestination | null;
+}
 export type RouterMigrationEntry = Omit<SemanticRouterMigrationEntry,
   "source" | "ownerSource" | "placementSource" | "registration" | "before" | "after" | "legacy"> & {
   readonly source: ReviewLocation | null;

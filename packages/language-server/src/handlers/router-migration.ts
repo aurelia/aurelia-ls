@@ -9,13 +9,14 @@ import {
 import { ErrorCodes, ResponseError } from "vscode-languageserver/node";
 import type { ServerContext } from "../context.js";
 import type {
-  RouterMigrationDestination, RouterMigrationEntry, RouterMigrationOutcome,
+  ReviewLocation, RouterMigrationDestination, RouterMigrationEditOutcome, RouterMigrationEntry, RouterMigrationOutcome,
   RouterMigrationParams, RouterMigrationResponse, RouterMigrationReview,
   RouterMigrationSitesParams, RouterMigrationSitesResponse,
 } from "../protocol.js";
 import type { SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-session.js";
 import { stableDigest } from "../utils/stable-digest.js";
 import { selectReviewProject } from "./review-project.js";
+import type { ReviewSpan } from "./review-locations.js";
 
 const pagePolicy = { maxSize: 50, maxRowsJsonBytes: 128 * 1024 };
 
@@ -109,11 +110,36 @@ function* sourcePaths(rows: readonly SemanticRouterMigrationEntry[]) {
     }
     for (const outcome of [row.before, row.after, row.legacy]) {
       if (!outcome) continue;
-      for (const result of [outcome.destination, outcome.copied, outcome.reload, outcome.saved]) {
+      for (const result of [outcome.destination, outcome.copied, outcome.reload, outcome.saved,
+        outcome.previousHref, outcome.previousAddress]) {
         if (result?.declaration) yield result.declaration.filePath;
       }
     }
   }
+}
+
+// Only the inventory has navigable declarations. Trial edits retain both
+// historical roles for comparison, never a path from the hypothetical app.
+type Locate = (span: ReviewSpan | null) => ReviewLocation | null;
+export function projectRouterOutcome(value: SemanticRouterMigrationOutcome | null, locate?: Locate): RouterMigrationEditOutcome | null {
+  if (!value) return null;
+  const project = (to?: SemanticRouterMigrationDestination | null): RouterMigrationDestination | null =>
+    to == null ? null : { ...to, declaration: locate?.(to.declaration) ?? null };
+  const { summary, disposition, href, address } = value;
+  return {
+    summary, disposition, href, address,
+    destination: project(value.destination), copied: project(value.copied),
+    reload: project(value.reload), saved: project(value.saved),
+    previousHref: project(value.previousHref), previousAddress: project(value.previousAddress),
+  };
+}
+
+function inventoryOutcome(value: SemanticRouterMigrationOutcome | null, locate: Locate): RouterMigrationOutcome | null {
+  const projected = projectRouterOutcome(value, locate);
+  if (!projected || value?.previousHref !== undefined || value?.previousAddress !== undefined) return projected;
+  // Absence of the pair is not evidence that both entries failed to resolve.
+  const { previousHref: _href, previousAddress: _address, ...single } = projected;
+  return single;
 }
 
 export async function handleRouterMigration(
@@ -154,17 +180,11 @@ export async function handleRouterMigration(
   const locate = await scope.locations(sourcePaths(result.rows), observedModules);
   const rows = result.rows.map((row): RouterMigrationEntry => {
     const source = (span: Parameters<typeof locate>[0]) => locate(span, row.kind === "template" ? undefined : row.source);
-    const destination = (value?: SemanticRouterMigrationDestination | null): RouterMigrationDestination | null =>
-      value == null ? null : { ...value, declaration: source(value.declaration) };
-    const outcome = (value: SemanticRouterMigrationOutcome | null): RouterMigrationOutcome | null =>
-      value == null ? null : {
-        ...value, destination: destination(value.destination), copied: destination(value.copied),
-        reload: destination(value.reload), saved: destination(value.saved),
-      };
     return {
       ...row, source: source(row.source), ownerSource: source(row.ownerSource),
       placementSource: source(row.placementSource), registration: source(row.registration),
-      before: outcome(row.before), after: outcome(row.after), legacy: outcome(row.legacy),
+      before: inventoryOutcome(row.before, source), after: inventoryOutcome(row.after, source),
+      legacy: inventoryOutcome(row.legacy, source),
     };
   });
   const review = {
