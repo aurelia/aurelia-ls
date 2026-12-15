@@ -90,6 +90,7 @@ import {
 } from "./hover-card.js";
 import type { SemanticRuntimeLspDocumentSnapshot } from "../runtime/semantic-runtime-session.js";
 import { SourceDocument } from "../runtime/source-document.js";
+import { workspaceEditConflictFailures } from "./workspace-edit-conflicts.js";
 
 export type LookupReadableDocumentFn = (uri: DocumentUri) => TextDocument | null;
 export type LookupDocumentSnapshotFn = (
@@ -3630,16 +3631,16 @@ export function mapSemanticRuntimeWorkspaceEditRows(
     readonly emptyFailure: string;
   },
 ): SemanticRuntimeEditMapping {
-  const documentChanges = new Map<string, {
-    textDocument: { uri: string; version: number | null };
+  interface Target {
+    uri: string;
+    document: SourceDocument;
     edits: MappedSemanticRuntimeWorkspaceEdit[];
-    transaction: {
-      uri: string;
-      version: number | null;
-      contentRevision: string;
-      physicalPath: string | null;
-    };
-  }>();
+    physicalPath: string | null;
+  }
+  const targets = new Map<string, Target>();
+  // Track the first successful row for each document, preserving failure
+  // ordering even if earlier rows for that document were invalid.
+  const changes: Target[] = [];
   const failures: string[] = [];
   const originCanonical = options.documentUris.resolve(options.originDocument.uri).uri;
 
@@ -3667,7 +3668,22 @@ export function mapSemanticRuntimeWorkspaceEditRows(
       failures.push(`Edit ${rowLabel} targets a document with no readable text.`);
       continue;
     }
-    const document = new SourceDocument(snapshot);
+    let target = targets.get(canonical);
+    if (!target) {
+      const document = options.originDocument instanceof SourceDocument && snapshot === options.originDocument.snapshot
+        ? options.originDocument : new SourceDocument(snapshot);
+      target = { uri: canonical, document, edits: [], physicalPath: null };
+      targets.set(canonical, target);
+    }
+    const { document } = target;
+    // Keep reading through the caller's authority. Equal ranges or the
+    // same version number alone do not prove one transaction snapshot.
+    const first = document.snapshot;
+    if (first !== snapshot && (first.version !== snapshot.version || first.text !== snapshot.text
+      || first.uri !== snapshot.uri || first.languageId !== snapshot.languageId)) {
+      failures.push(`Edit ${rowLabel} targets a document that changed during edit mapping: ${canonical}.`);
+      continue;
+    }
     const range = semanticSourceRangeForDocument(source, document);
     if (range == null) {
       failures.push(`Edit ${rowLabel} has a span outside the current document text.`);
@@ -3682,36 +3698,27 @@ export function mapSemanticRuntimeWorkspaceEditRows(
         continue;
       }
     }
-    const existing = documentChanges.get(canonical);
-    const bucket = existing ?? {
-      textDocument: { uri: canonical, version: snapshot.version },
-      edits: [],
-      transaction: {
-        uri: canonical,
-        version: snapshot.version,
-        contentRevision: aureliaWorkspaceEditContentRevision(snapshot.text),
-        physicalPath: semanticRuntimeWorkspaceEditPhysicalPath(canonical, options.documentUris),
-      },
-    };
-    bucket.edits.push({
+    if (!target.edits.length) {
+      target.physicalPath = semanticRuntimeWorkspaceEditPhysicalPath(canonical, options.documentUris);
+      changes.push(target);
+    }
+    target.edits.push({
       range,
       newText: row.newText,
       startOffset: document.offsetAt(range.start),
       endOffset: document.offsetAt(range.end),
       label: rowLabel,
     });
-    documentChanges.set(canonical, bucket);
   }
 
-  for (const [uri, change] of documentChanges) {
-    failures.push(...semanticRuntimeWorkspaceEditConflictFailures(uri, change.edits));
-    if (change.transaction.version == null && change.transaction.physicalPath == null) {
+  for (const { uri, document, edits, physicalPath } of changes) {
+    for (const failure of workspaceEditConflictFailures(uri, edits)) failures.push(failure);
+    if (document.snapshot.version == null && physicalPath == null) {
       failures.push(`Closed edit target ${uri} has no stable physical source identity.`);
     }
   }
   const uriByPhysicalPath = new Map<string, string>();
-  for (const [uri, change] of documentChanges) {
-    const physicalPath = change.transaction.physicalPath;
+  for (const { uri, physicalPath } of changes) {
     if (physicalPath == null) continue;
     const existingUri = uriByPhysicalPath.get(physicalPath);
     if (existingUri != null && existingUri !== uri) {
@@ -3726,25 +3733,25 @@ export function mapSemanticRuntimeWorkspaceEditRows(
   if (failures.length > 0) {
     return { edit: null, failures };
   }
-  return documentChanges.size === 0
-    ? { edit: null, failures: [options.emptyFailure] }
-    : {
-        edit: {
-          documentChanges: [...documentChanges.values()]
-            .sort((left, right) => left.textDocument.uri.localeCompare(right.textDocument.uri))
-            .map((change) => ({
-            textDocument: change.textDocument,
-            edits: change.edits.map(({ range, newText }) => ({ range, newText })),
-            })),
-          aureliaWorkspaceEditTransaction: {
-            schema: AURELIA_WORKSPACE_EDIT_TRANSACTION_SCHEMA,
-            documents: [...documentChanges.values()]
-              .map((change) => change.transaction)
-              .sort((left, right) => left.uri.localeCompare(right.uri)),
-          },
-        },
-        failures: [],
-      };
+  if (!changes.length) return { edit: null, failures: [options.emptyFailure] };
+  changes.sort((left, right) => left.uri.localeCompare(right.uri));
+  return {
+    edit: {
+      documentChanges: changes.map(({ uri, document, edits }) => ({
+        textDocument: { uri, version: document.snapshot.version },
+        edits: edits.map(({ range, newText }) => ({ range, newText })),
+      })),
+      aureliaWorkspaceEditTransaction: {
+        schema: AURELIA_WORKSPACE_EDIT_TRANSACTION_SCHEMA,
+        documents: changes.map(({ uri, document, physicalPath }) => ({
+          uri, version: document.snapshot.version,
+          contentRevision: aureliaWorkspaceEditContentRevision(document.snapshot.text),
+          physicalPath,
+        })),
+      },
+    },
+    failures: [],
+  };
 }
 
 function semanticRuntimeWorkspaceEditPhysicalPath(
@@ -3758,43 +3765,6 @@ function semanticRuntimeWorkspaceEditPhysicalPath(
   } catch {
     return null;
   }
-}
-
-function semanticRuntimeWorkspaceEditConflictFailures(
-  uri: string,
-  edits: readonly MappedSemanticRuntimeWorkspaceEdit[],
-): string[] {
-  const failures: string[] = [];
-  for (let leftIndex = 0; leftIndex < edits.length; leftIndex += 1) {
-    const left = edits[leftIndex]!;
-    for (let rightIndex = leftIndex + 1; rightIndex < edits.length; rightIndex += 1) {
-      const right = edits[rightIndex]!;
-      const leftIsInsertion = left.startOffset === left.endOffset;
-      const rightIsInsertion = right.startOffset === right.endOffset;
-      if (
-        leftIsInsertion
-        && rightIsInsertion
-        && left.startOffset === right.startOffset
-      ) {
-        failures.push(
-          `Edits ${JSON.stringify(left.label)} and ${JSON.stringify(right.label)} in ${uri} are duplicate insertions at offset ${left.startOffset}.`,
-        );
-        continue;
-      }
-
-      const overlaps = leftIsInsertion
-        ? right.startOffset < left.startOffset && left.startOffset < right.endOffset
-        : rightIsInsertion
-          ? left.startOffset < right.startOffset && right.startOffset < left.endOffset
-          : left.startOffset < right.endOffset && right.startOffset < left.endOffset;
-      if (overlaps) {
-        failures.push(
-          `Edits ${JSON.stringify(left.label)} and ${JSON.stringify(right.label)} in ${uri} overlap; workspace edits must use disjoint half-open ranges.`,
-        );
-      }
-    }
-  }
-  return failures;
 }
 
 export function mapSemanticRuntimeTemplateCodeActions(

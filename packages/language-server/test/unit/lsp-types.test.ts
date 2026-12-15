@@ -1,6 +1,6 @@
 import { testSourceDocument } from "./test-request-guard.js";
 import path from "node:path";
-import { describe, test, expect } from "vitest";
+import { describe, test, expect, vi } from "vitest";
 import {
   CodeActionKind,
   CompletionItemKind,
@@ -1413,6 +1413,53 @@ describe("source-backed edit mapping", () => {
     expect(mapping.failures).toEqual([
       expect.stringContaining("span outside the current document text"),
     ]);
+  });
+
+  test("indexes an edit target once even when many rows touch different lines", () => {
+    const text = Array.from({ length: 128 }, (_, i) => `🚢${i}: value\r\n`).join("");
+    const document = TextDocument.create(definitionUri, "typescript", 7, text);
+    const rows = [...text.matchAll(/value/gu)].map(match =>
+      semanticEditAt(document.uri, text, match.index, match.index + 5, "name"));
+    const create = vi.spyOn(TextDocument, "create");
+    try {
+      const mapping = mapRenameEdits(document, rows);
+      expect(mapping.failures).toEqual([]);
+      expect(mapping.edit?.documentChanges).toEqual([expect.objectContaining({
+        edits: rows.map((row, line) => {
+          const character = `🚢${line}: `.length;
+          return {
+            range: { start: { line, character }, end: { line, character: character + row.oldText.length } },
+            newText: "name",
+          };
+        }),
+      })]);
+      expect(create).toHaveBeenCalledOnce();
+    } finally {
+      create.mockRestore();
+    }
+  });
+
+  test("does not mix two different snapshots into one target transaction", () => {
+    const originDocument = TextDocument.create("file:///C:/projects/app/src/app.html", "html", 1, "");
+    const run = (later: { version: number; text: string }) => {
+      const first = { uri: definitionUri, languageId: "typescript", version: 3, text: "a b" };
+      const edits = [
+        semanticEditAt(definitionUri, first.text, 0, 1, "A"),
+        semanticEditAt(definitionUri, later.text, 2, 3, "B"),
+      ];
+      return mapSemanticRuntimeTemplateRenameEdit(
+        { value: { status: "available", edits } } as never,
+        vi.fn().mockReturnValueOnce(first).mockReturnValueOnce({ ...first, ...later }),
+        { documentUris: appDocumentUris, originDocument },
+      );
+    };
+    expect(run({ version: 3, text: "a b" }).edit).not.toBeNull();
+    // Both old-text checks still pass: only the gap or version changed.
+    for (const later of [{ version: 3, text: "a-b" }, { version: 4, text: "a b" }]) {
+      const result = run(later);
+      expect(result.edit).toBeNull();
+      expect(result.failures).toEqual([expect.stringContaining("changed during edit mapping")]);
+    }
   });
 
   test("rejects true overlap as an all-or-nothing rename failure", () => {
