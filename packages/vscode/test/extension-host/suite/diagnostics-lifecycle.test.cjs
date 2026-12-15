@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("path");
 const { isDeepStrictEqual } = require("node:util");
 const vscode = require("vscode");
-const { connectEditorUi } = require("./editor-ui.cjs");
+const { connectEditorUi, waitFor } = require("./editor-ui.cjs");
 const { diagnosticRows, expectedRows, observeWorker, passiveSettlement } = require("./passive-diagnostics.cjs");
 
 const aureliaWorkspace = process.env.AURELIA_LS_EXTENSION_HOST_WORKSPACE;
@@ -310,12 +310,38 @@ async function passiveDiskChanges(root, config, admitted, target, peer) {
 
     // Separate position control, not a rename-provider or F2 claim. Undo
     // puts the old range back in the right place, so verify before Undo.
+    // Enter and undo one character in the same foreground editor. Focusing
+    // a background model only at Undo left the shortcut's recipient unclear.
+    const page = await connectEditorUi();
+    const range = new vscode.Selection(document.positionAt(full[0].start), document.positionAt(full[0].end));
+    editor.selection = range;
+    await vscode.commands.executeCommand("workbench.action.focusActiveEditorGroup");
+    await page.bringToFront();
+    const targetEditor = page.locator(
+      '.part.editor .editor-group-container.active .monaco-editor[data-uri="' + uri + '"]:visible',
+    );
+    const carrier = targetEditor.locator(".native-edit-context, textarea.inputarea");
+    await carrier.focus();
+    const requireTemplateFocus = async () => {
+      await page.waitForFunction(uri => {
+        const input = document.activeElement;
+        return document.hasFocus() && input?.matches(".native-edit-context, textarea.inputarea")
+          && input.closest(".monaco-editor.focused")?.getAttribute("data-uri") === uri;
+      }, uri, { timeout: 10_000 });
+      const focused = await page.locator(".monaco-editor.focused").evaluateAll(editors =>
+        editors.map(editor => editor.getAttribute("data-uri")));
+      assert.deepStrictEqual(focused, [uri], "Expected only the target template to claim keyboard focus");
+      assert.strictEqual(vscode.window.activeTextEditor?.document, document);
+    };
+    await requireTemplateFocus();
+    checkViews();
     const start = events.length;
-    const range = new vscode.Range(document.positionAt(full[0].start), document.positionAt(full[0].end));
-    assert(await editor.edit(edit => edit.replace(range, "salute")));
-    const changed = target.html.replace("greeting", "salute");
+    const changed = target.html.replace("greeting", "s");
+    await page.keyboard.press("s");
+    await waitFor(() => document.version > version, "Expected the shortened name in the active template");
+    assert.strictEqual(document.version, version + 1);
     assert.strictEqual(document.getText(), changed);
-    await settle("shorter edit", start, expectedRows(changed, "salute", "nativeOnly"));
+    await settle("shorter edit", start, expectedRows(changed, "s", "nativeOnly"));
     assert(document.isDirty);
     assert.strictEqual(fs.readFileSync(target.uri.fsPath, "utf8"), target.html);
     const undo = events.length;
@@ -325,20 +351,8 @@ async function passiveDiskChanges(root, config, admitted, target, peer) {
       windowFocused: vscode.window.state.focused, restored: document.getText() === target.html,
       dirty: document.isDirty, rows: rows(document),
     });
-    // Do not touch the renderer until the passive endpoints and the v2
-    // ranges are proven. An active model is not a keyboard target: the
-    // generic Undo command can go to a different workbench input.
     events.push({ phase: "before-undo", ...sample() });
-    const page = await connectEditorUi();
-    await vscode.commands.executeCommand("workbench.action.focusActiveEditorGroup");
-    await page.bringToFront();
-    const targetEditor = page.locator(
-      '.part.editor .editor-group-container.active .monaco-editor[data-uri="' + uri + '"]:visible',
-    );
-    const carrier = targetEditor.locator(".native-edit-context, textarea.inputarea");
-    await carrier.focus();
-    assert(await carrier.evaluate(element => element === element.ownerDocument.activeElement),
-      "Expected keyboard focus on the target editor before Undo");
+    await requireTemplateFocus();
     const listener = vscode.workspace.onDidChangeTextDocument(event => {
       if (!event.contentChanges.length) return;
       const isUndo = event.reason === vscode.TextDocumentChangeReason.Undo;
@@ -349,8 +363,17 @@ async function passiveDiskChanges(root, config, admitted, target, peer) {
       assert.strictEqual(vscode.window.activeTextEditor?.document, document);
       assert.strictEqual(document.version, undoFrom);
       assert.strictEqual(document.getText(), changed);
-      await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
-      events.push({ phase: "undo-return", ...sample() });
+      const probe = await carrier.evaluateHandle(observeUndoKey);
+      let keys;
+      try {
+        await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+        events.push({ phase: "undo-return", ...sample() });
+      } finally {
+        keys = await probe.evaluate(stop => stop()).finally(() => probe.dispose());
+      }
+      events.push({ phase: "undo-key", keys });
+      assert.strictEqual(keys.length, 1, "Expected one Undo keypress");
+      assert(keys[0].target && keys[0].focused && keys[0].trusted, "Undo keypress did not reach the active template");
       await settle("undo", undo, full, undefined, undoFrom);
       assert.strictEqual(document.getText(), target.html);
       assert.strictEqual(fs.readFileSync(target.uri.fsPath, "utf8"), target.html);
@@ -364,6 +387,22 @@ async function passiveDiskChanges(root, config, admitted, target, peer) {
     stop();
     for (const subscription of subscriptions) subscription.dispose();
   }
+}
+
+// Runs in the private workbench. Return only routing facts, never text or other keys.
+function observeUndoKey(input) {
+  const keys = [];
+  function observe(event) {
+    if (event.key.toLowerCase() !== "z" || !(event.ctrlKey || event.metaKey)) return;
+    keys.push({ event, target: event.target === input, focused: document.hasFocus() });
+  }
+  document.addEventListener("keydown", observe, true);
+  return () => {
+    document.removeEventListener("keydown", observe, true);
+    return keys.map(({ event, target, focused }) => ({
+      target, focused, trusted: event.isTrusted, handled: event.defaultPrevented,
+    }));
+  };
 }
 
 function viewModelText(templateName) {

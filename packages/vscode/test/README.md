@@ -56,8 +56,9 @@ Guidelines:
   quiet configuration defaults, command/view activation, and workspace-root
   retirement. The rename and product/support Worker shards use a private loopback
   workbench connection for literal F2 and Undo. The latter observes the external
-  changes and the shortened edit before connecting to the renderer. It requires
-  a single Undo on the intended document and the corresponding diagnostic ranges.
+  changes before connecting to the renderer. It types one character over the
+  selected name, checks both diagnostic ranges and requires one Undo shortcut
+  and one real Undo event on the same template, followed by restored diagnostics.
   Set `AURELIA_LS_EXTENSION_HOST_GREP` to a Mocha grep pattern when
   iterating on one host journey, or pass
   `--shard=worker-lifecycle|rename-reliability|product-support` directly to the
