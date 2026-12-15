@@ -1,5 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { validateQueryExpectation } from "../scripts/semantic-conformance-expectations.mjs";
+import {
+  collectAssertionPages,
+  needsAllPages,
+  validateQueryExpectation,
+  valuesAtPath,
+} from "../scripts/semantic-conformance-expectations.mjs";
 
 describe("semantic conformance predicate preflight", () => {
   test("does not mistake an unknown threshold for a presence check", () => {
@@ -27,5 +32,100 @@ describe("semantic conformance predicate preflight", () => {
       query: { kind: "template-completions", options: { page: { size: 2 } } },
       rows: [{ rowPath: "value.candidates", fields: { "edit.replacementText": "title" } }],
     }, "case")).not.toThrow();
+  });
+});
+
+describe("semantic conformance paging", () => {
+  const query = { kind: "template-completions", page: { size: 20 }, sourceFilePath: "app.html" };
+  const first = {
+    result: "answered", coverage: "open", selection: "exact", analysisBasis: { revision: "a" },
+    value: { candidates: [{ name: "one" }] },
+    page: { size: 20, cursor: null, nextCursor: "more", returnedRows: 1, totalRows: 2, exhausted: false, byteClamped: true },
+  };
+  const last = {
+    ...first,
+    value: { candidates: [{ name: "two" }] },
+    page: { ...first.page, cursor: "more", nextCursor: null, exhausted: true, byteClamped: false },
+  };
+
+  test("does not mistake a missing or malformed collection for an empty one", () => {
+    expect(() => valuesAtPath(first, "value.rows")).toThrow(/Unknown rowPath/u);
+    expect(() => valuesAtPath(first, "value.candidates[].name[]")).toThrow(/Expected an array/u);
+    expect(valuesAtPath({ value: { rows: [] } }, "value.rows[].bindables")).toEqual([]);
+    const nested = { value: { rows: [{}, { bindables: [{ name: "test" }] }] } };
+    expect(valuesAtPath(nested, "value.rows[].bindables")).toEqual([{ name: "test" }]);
+  });
+
+  test("negative and exact predicates default to the whole collection, not the current page", () => {
+    const absent = { rows: [{ rowPath: "value.candidates", fields: { name: "two" }, absent: true }] };
+    expect(needsAllPages(absent)).toBe(true);
+    expect(needsAllPages({ ...absent, query: { fetchAllPages: false } })).toBe(false);
+    expect(needsAllPages({ rows: [{ count: 1 }] })).toBe(true);
+    expect(needsAllPages({ equals: { "value.rows.length": 0 } })).toBe(true);
+    expect(needsAllPages({ rows: [{ atLeast: 1 }] })).toBe(false);
+    expect(needsAllPages({ query: { fetchAllPages: true }, rows: [{ atLeast: 1 }] })).toBe(true);
+  });
+
+  test("a short first page does not hide a later candidate or change semantic coverage", async () => {
+    const calls: unknown[] = [];
+    const answer = await collectAssertionPages({
+      answerAppQuery: async (request: unknown) => { calls.push(request); return last; },
+    }, query, first);
+    expect(calls).toEqual([{ ...query, page: { size: 20, cursor: "more" } }]);
+    expect(answer.value.candidates).toEqual([{ name: "one" }, { name: "two" }]);
+    expect(answer.coverage).toBe("open");
+    expect(first.value.candidates).toHaveLength(1);
+  });
+
+  test("only joins the paged array, not other payloads such as candidateRows", async () => {
+    const answer = await collectAssertionPages({
+      answerAppQuery: async () => ({ ...last, value: { rows: [{ name: "two" }], candidateRows: [1] } }),
+    }, { kind: "template-references" }, { ...first, value: { rows: [{ name: "one" }], candidateRows: [1] } });
+    expect(answer.value).toEqual({ rows: [{ name: "one" }, { name: "two" }], candidateRows: [1] });
+  });
+
+  test("accepts a genuinely absent reference target without a page", async () => {
+    const none = { ...first, selection: "absent", page: null, value: { rows: [] } };
+    expect(await collectAssertionPages({}, { kind: "template-references" }, none)).toBe(none);
+    await expect(collectAssertionPages({}, query, none)).rejects.toThrow(/missing page/u);
+  });
+
+  test.each([
+    ["missing continuation", { ...first.page, nextCursor: null }],
+    ["unexpected terminal cursor", { ...first.page, totalRows: 1, exhausted: true }],
+    ["premature exhaustion", { ...first.page, nextCursor: null, exhausted: true }],
+    ["bad reported row count", { ...first.page, returnedRows: 2 }],
+    ["wrong cursor", { ...first.page, cursor: "elsewhere" }],
+    ["invalid cursor", { ...first.page, cursorProblem: { kind: "stale" } }],
+  ])("rejects %s instead of certifying absence", async (_label, page) => {
+    await expect(collectAssertionPages({}, query, { ...first, page })).rejects.toThrow(/query-wide/u);
+  });
+
+  test("a size-zero summary cannot certify absence when results exist", async () => {
+    const empty = { ...first, value: { candidates: [] }, page: { ...first.page, size: 0, returnedRows: 0 } };
+    await expect(collectAssertionPages({}, query, empty)).rejects.toThrow(/no progress/u);
+    const none = { ...empty, page: { ...empty.page, exhausted: true, nextCursor: null, totalRows: 0 } };
+    expect(await collectAssertionPages({}, query, none)).toBe(none);
+  });
+
+  test("rejects a repeated continuation even when it contains a row", async () => {
+    const initial = { ...first, page: { ...first.page, totalRows: 3 } };
+    const duplicate = { ...initial, page: { ...initial.page, cursor: "more" } };
+    await expect(collectAssertionPages({ answerAppQuery: async () => duplicate }, query, initial))
+      .rejects.toThrow(/repeated/u);
+  });
+
+  test.each([
+    { ...last, result: "invalid" },
+    { ...last, analysisBasis: { revision: "b" } },
+    { ...last, coverage: "complete" },
+    { ...last, value: { rows: [{ name: "two" }] } },
+    { ...last, value: { candidates: [null] } },
+    { ...last, page: { ...last.page, totalRows: 3 } },
+    { ...last, page: { ...last.page, cursor: null } },
+    null,
+  ])("rejects a malformed or incompatible next answer (%#)", async (response) => {
+    await expect(collectAssertionPages({ answerAppQuery: async () => response }, query, first))
+      .rejects.toThrow(/query-wide/u);
   });
 });

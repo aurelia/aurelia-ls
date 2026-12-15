@@ -11,7 +11,13 @@ import {
   authoredMarkerSpan,
   authoredSourceSpanForSpec,
 } from './semantic-conformance-source-locus.mjs';
-import { validateQueryExpectation } from './semantic-conformance-expectations.mjs';
+import {
+  collectAssertionPages,
+  ConformanceEvidenceError,
+  needsAllPages,
+  validateQueryExpectation,
+  valuesAtPath,
+} from './semantic-conformance-expectations.mjs';
 
 const packageRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const defaultMatrixPath = path.join(packageRoot, 'semantic-conformance/matrix.json');
@@ -205,6 +211,7 @@ async function runAssertion(assertion) {
         break;
     }
   } catch (error) {
+    if (error instanceof ConformanceEvidenceError) throw new Error(`${assertion.id}: ${error.message}`, { cause: error });
     failures.push(error instanceof Error ? error.stack ?? error.message : String(error));
   }
   const rawOutcome = failures.length === 0 ? 'passed' : 'failed';
@@ -475,7 +482,7 @@ function assertQueryCatalogExpectations(assertion, failures, notes) {
 }
 
 async function answerForExpectation(context, runtime, query, expectation) {
-  const fetchAllPages = expectation.query?.fetchAllPages === true;
+  const fetchAllPages = needsAllPages(expectation) && catalogRowFor(query.kind)?.supportsPaging === true;
   const cacheKey = JSON.stringify({
     fixtureRoot: context.fixtureRoot,
     query,
@@ -485,37 +492,8 @@ async function answerForExpectation(context, runtime, query, expectation) {
   if (cached != null) {
     return cached;
   }
-  let answer = await runtime.answerAppQuery(query);
-  if (fetchAllPages && Array.isArray(answer.value?.rows)) {
-    const rows = [...answer.value.rows];
-    let cursor = answer.page?.nextCursor ?? null;
-    let lastAnswer = answer;
-    while (cursor != null) {
-      lastAnswer = await runtime.answerAppQuery({
-        ...query,
-        page: {
-          ...(query.page ?? {}),
-          cursor,
-        },
-      });
-      rows.push(...(lastAnswer.value?.rows ?? []));
-      cursor = lastAnswer.page?.nextCursor ?? null;
-    }
-    answer = {
-      ...lastAnswer,
-      value: {
-        ...lastAnswer.value,
-        rows,
-      },
-      page: {
-        ...(lastAnswer.page ?? {}),
-        cursor: query.page?.cursor ?? null,
-        nextCursor: null,
-        returnedRows: rows.length,
-        totalRows: lastAnswer.page?.totalRows ?? rows.length,
-      },
-    };
-  }
+  const first = await runtime.answerAppQuery(query);
+  const answer = fetchAllPages ? await collectAssertionPages(runtime, query, first) : first;
   queryAnswerCache.set(cacheKey, answer);
   return answer;
 }
@@ -1039,25 +1017,6 @@ function valueAtPath(value, pathExpression) {
     current = current[segment];
   }
   return current;
-}
-
-function valuesAtPath(value, pathExpression) {
-  let values = [value];
-  for (const rawSegment of pathExpression.split('.')) {
-    const flatten = rawSegment.endsWith('[]');
-    const segment = flatten ? rawSegment.slice(0, -2) : rawSegment;
-    values = values.flatMap((candidate) => {
-      const next = candidate?.[segment];
-      if (next == null) {
-        return [];
-      }
-      if (flatten) {
-        return Array.isArray(next) ? next : [];
-      }
-      return [next];
-    });
-  }
-  return values.flatMap((candidate) => Array.isArray(candidate) ? candidate : [candidate]);
 }
 
 function expect(condition, message, failures) {

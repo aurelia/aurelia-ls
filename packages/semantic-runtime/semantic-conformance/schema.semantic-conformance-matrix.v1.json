@@ -108,7 +108,10 @@
         "diagnosticProjection": { "type": "string" },
         "includeAuthoringTemplates": { "type": "boolean" },
         "appRetention": { "type": "string" },
-        "fetchAllPages": { "type": "boolean" },
+        "fetchAllPages": {
+          "type": "boolean",
+          "description": "True checks the entire paged collection. False explicitly tests the requested page. Omission defaults to the entire collection for absent, count and collection length checks."
+        },
         "options": { "type": "object" },
         "sourceFile": {
           "oneOf": [

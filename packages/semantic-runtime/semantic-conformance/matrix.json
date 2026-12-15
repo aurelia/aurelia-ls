@@ -3086,7 +3086,8 @@
               "query": {
                 "kind": "template-completions",
                 "cursor": { "marker": "<bindable-precedence-card\n    ", "position": "after-marker" },
-                "options": { "page": { "size": 100 } }
+                "fetchAllPages": true,
+                "options": { "page": { "size": 1 } }
               },
               "rows": [
                 { "rowPath": "value.candidates", "fields": { "candidateKind": "bindable-attribute", "name": "definition-value" }, "count": 1 },

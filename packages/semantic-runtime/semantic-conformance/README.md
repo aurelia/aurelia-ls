@@ -53,8 +53,14 @@ nonnegative number of matches, `atLeast` for a positive minimum and `absent: tru
 such as `countAtLeast` abort matrix preflight rather than falling back to a check for any match. The contents of
 `fields`, `equals`, `catalog` and query `options` remain product-specific.
 
-Corpus-wide row assertions must set `query.fetchAllPages: true`. Public answers can hit the JSON byte budget before the
-requested row-count limit, so asserting against only the first page makes conformance depend on unrelated DTO growth.
+For a paged collection, set `query.fetchAllPages: true` to match across every page of `value.rows` or, for template
+completions, `value.candidates`. A short page need not be the last page. Absence, exact count and collection length
+checks default to all pages, since a match on a later page can invalidate the assertion. Other checks default to the
+requested page. Use `query.fetchAllPages: false` for deliberately page-local assertions (for example a size-zero
+summary). Query-wide checks must start at the beginning and account for the entire advertised total. A missing,
+repeated or stalled continuation is an evidence failure, not proof of absence. Only the paged collection is joined;
+transport metadata and nonpaged siblings belong to the initial response. Exhausting returned rows says nothing about
+semantic completeness; check `coverage` independently.
 
 Focused examples:
 
