@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
 import { copyFile, mkdtemp, mkdir, readFile, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, test } from "vitest";
+import { isCliEntry } from "../../../scripts/is-cli-entry.mjs";
 import {
   LaneDetectionError,
   discoverLaneDetectionPlan,
@@ -251,12 +252,19 @@ describe("aggregate lane detection", () => {
 
   test.each(["direct", "aliased"])("enters both %s CLIs but stays inert on import", async (mode) => {
     const fixture = await createFixture({ alpha: { hover: [probe("one"), probe("two")] } });
+    await mkdir(join(fixture.repoRoot, "scripts"));
+    await copyFile(new URL("../../../scripts/is-cli-entry.mjs", import.meta.url), join(fixture.repoRoot, "scripts", "is-cli-entry.mjs"));
     for (const name of ["detect-lanes.mjs", "run-lane.mjs"]) {
       await copyFile(new URL(`../scripts/${name}`, import.meta.url), join(fixture.packageRoot, "scripts", name));
     }
-    const alias = join(fixture.repoRoot, "aliased package");
+    const aliasRoot = await mkdtemp(join(tmpdir(), "aurelia-lane-alias-"));
+    temporaryRoots.push(aliasRoot);
+    const checkout = join(aliasRoot, "linked checkout");
+    const alias = join(checkout, "packages", "linked package");
     if (mode === "aliased") {
-      await symlink(fixture.packageRoot, alias, process.platform === "win32" ? "junction" : "dir");
+      const linkType = process.platform === "win32" ? "junction" : "dir";
+      await symlink(fixture.repoRoot, checkout, linkType);
+      await symlink(fixture.packageRoot, alias, linkType);
     }
     const scripts = join(mode === "aliased" ? alias : fixture.packageRoot, "scripts");
     const detector = join(scripts, "detect-lanes.mjs");
@@ -275,12 +283,21 @@ describe("aggregate lane detection", () => {
       const bad = invoke(entry, "--not-a-flag");
       expect(bad.status).toBe(1);
       expect(bad.stderr).toContain("--not-a-flag");
-      // In an eval, even a matching argv[1] is an argument rather than the entry module.
-      const imported = invoke("--input-type=module", "--eval",
-        `await import(${JSON.stringify(pathToFileURL(entry).href)}); console.log("imported");`,
-        "--", entry, "--not-a-flag");
-      expect(imported.status, imported.stderr).toBe(0);
-      expect(imported.stdout.trim()).toBe("imported");
+      // Older Node resolves the module's path but still passes the alias in argv.
+      const meta = { url: pathToFileURL(await realpath(entry)).href };
+      const namesake = join(aliasRoot, basename(entry));
+      const source = `await import(${JSON.stringify(pathToFileURL(entry).href)}); console.log("imported");`;
+      await writeFile(namesake, source);
+      const legacy = (path: string, ...execArgv: string[]) => isCliEntry(meta, { argv: [process.execPath, path], execArgv });
+      expect(legacy(entry)).toBe(true);
+      expect(legacy(namesake)).toBe(false);
+      expect(legacy(entry, "--eval", source)).toBe(false);
+      const evaluate = ["--input-type=module", "--eval", source, "--"];
+      for (const args of [[namesake], [...evaluate, entry], [...evaluate, "no-such-file"]]) {
+        const imported = invoke(...args, "--not-a-flag");
+        expect(imported.status, imported.stderr).toBe(0);
+        expect(imported.stdout.trim()).toBe("imported");
+      }
     }
   });
 

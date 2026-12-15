@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 
 import { spawn } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { isCliEntry } from "../../../scripts/is-cli-entry.mjs";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PACKAGE_ROOT = path.resolve(SCRIPT_DIR, "..");
@@ -2753,19 +2754,7 @@ function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export function isLaneEntry(meta) {
-  // Early Node 22 lacks import.meta.main. argv may retain a junction or symlink
-  // while the ESM loader uses the physical path, even for the entry module.
-  const entry = process.argv[1];
-  return meta.main ?? (entry != null
-    && !process.execArgv.some((arg, index, args) =>
-      arg === "-e" || arg === "-pe" || arg === "--eval" || arg.startsWith("--eval=")
-      || ((arg === "-p" || arg === "--print") && args[index + 1]?.startsWith("-") === false))
-    && existsSync(entry)
-    && realpathSync(entry) === realpathSync(fileURLToPath(meta.url)));
-}
-
-if (isLaneEntry(import.meta)) {
+if (isCliEntry(import.meta)) {
   main().catch((error) => {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;

@@ -6,7 +6,8 @@ import { lstat, readFile, readdir, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { isLaneEntry, supportedLaneNames } from "./run-lane.mjs";
+import { isCliEntry } from "../../../scripts/is-cli-entry.mjs";
+import { supportedLaneNames } from "./run-lane.mjs";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_PACKAGE_ROOT = resolve(SCRIPT_DIR, "..");
@@ -777,7 +778,7 @@ async function main() {
   console.log(`Aggregate lane detection matched ${summary.pairs} pair(s) and ${summary.probes} probe(s).`);
 }
 
-if (isLaneEntry(import.meta)) {
+if (isCliEntry(import.meta)) {
   main().catch((error) => {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;

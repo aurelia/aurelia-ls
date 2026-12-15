@@ -27,6 +27,7 @@ import {
   sep,
 } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isCliEntry } from "../../../scripts/is-cli-entry.mjs";
 import { publicationSubtreeContentShape } from "../test/extension-host/resource-discovery-host-driver.cjs";
 import { createTestSelection } from "../test/extension-host/test-completion.cjs";
 import { pageDrainMainSource } from "../test/fixtures/resource-discovery-page-drain.mjs";
@@ -7889,17 +7890,6 @@ function regularNonSymbolicFileExists(filePath) {
   }
 }
 
-// Older supported Node releases lack import.meta.main. The CLI can retain a
-// junction or symlink in argv even when the module URL has been resolved.
-// In eval mode argv[1] is user data, possibly the very path being imported.
-const isDirectEntry = import.meta.main ?? (
-  process.argv[1] != null
-  && !process.execArgv.some((arg, index, args) =>
-    arg === "-e" || arg === "-pe" || arg === "--eval" || arg.startsWith("--eval=")
-    || ((arg === "-p" || arg === "--print") && args[index + 1]?.startsWith("-") === false))
-  && existsSync(process.argv[1])
-  && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
-);
-if (isDirectEntry) {
+if (isCliEntry(import.meta)) {
   await main();
 }
