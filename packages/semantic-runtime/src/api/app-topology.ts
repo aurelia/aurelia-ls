@@ -37,7 +37,8 @@ import {
   RuntimeBindingTargetKind,
   RuntimeBindingTargetOperationKind,
 } from '../template/runtime-binding.js';
-import type { RuntimeObservedDependencyOccurrence } from '../observation/runtime-observed-dependency.js';
+import { unwrapExpressionAstNodeParens } from '../expression/parse-result-inspection.js';
+import { RuntimeExpressionHotDetails, RuntimeExpressionProductDetails } from '../runtime-expression/product-details.js';
 import { RuntimeControllerCreationKind } from '../template/runtime-controller.js';
 import {
   classifyCheckerTypeShape,
@@ -55,7 +56,6 @@ import {
 } from '../router/model.js';
 import { emptyBindableTypeSurface, projectBindableTypeSurface } from './bindable-projection.js';
 import {
-  bindingProjectionResources,
   readBindingTargetAccessRows,
   readBindingDataFlowRows,
   readTargetOperationRows,
@@ -63,7 +63,6 @@ import {
 } from './binding-projections.js';
 import {
   ResourceLocalBindings,
-  resourceLocalBindingObservedDependencies,
 } from '../template/runtime-resource-ownership.js';
 import { readRuntimeControllerRows } from './controller-projections.js';
 import type {
@@ -1557,8 +1556,6 @@ function collectServiceInteractionBindings(
   const classByElement = componentClassNameByDefinitionElementName(definitions);
   const injected = serviceInjectionSitesByComponentMember(injections);
   const byMember = serviceInteractionSitesByComponentMember(interactions, roleByPath, emission.project);
-  let dependencies: ReturnType<typeof bindingObservedDependenciesByDataFlow> | undefined;
-  const readDependencies = () => dependencies ??= bindingObservedDependenciesByDataFlow(store, emission);
   let count = 0;
   for (const flow of dataFlows) {
     const componentClassName = classByElement.get(flow.definitionName);
@@ -1598,9 +1595,10 @@ function collectServiceInteractionBindings(
     const direct = singleSourceRootName(flow.sourceRootName);
     if (direct != null) {
       const key = semanticApplicationComponentMemberKey(componentClassName, direct);
+      let members: readonly string[] | undefined;
       for (const site of injected.get(key) ?? []) {
         if (!dataFlowRootSlotMatchesSourcePath(store, emission, flow, direct, site.sourcePath)) continue;
-        const members = serviceInteractionBindingMemberNames(flow, direct, readDependencies);
+        members ??= serviceInteractionBindingMemberNames(store, flow, direct);
         for (const operation of serviceInteractionOperationKindsForDataFlow(flow)) {
           for (const member of members) {
             record(direct, site, operation, member);
@@ -1684,23 +1682,6 @@ function serviceInjectionSitesByComponentMember(
   return injectionsByMember;
 }
 
-/** The join needs occurrence names, not a second public projection with handles, owners and row keys. */
-function bindingObservedDependenciesByDataFlow(
-  store: KernelStore,
-  emission: AureliaAppWorldProjectEmission,
-): ReadonlyMap<ProductHandle, readonly RuntimeObservedDependencyOccurrence[]> {
-  const byFlow = new Map<ProductHandle, RuntimeObservedDependencyOccurrence[]>();
-  for (const resource of bindingProjectionResources(emission)) {
-    for (const dependency of resourceLocalBindingObservedDependencies(store, resource)) {
-      const flow = dependency.dataFlowProductHandle;
-      const occurrences = byFlow.get(flow) ?? [];
-      occurrences.push(dependency.occurrence);
-      byFlow.set(flow, occurrences);
-    }
-  }
-  return byFlow;
-}
-
 function dataFlowRootSlotMatchesSourcePath(
   store: KernelStore,
   emission: AureliaAppWorldProjectEmission,
@@ -1766,44 +1747,30 @@ function serviceInteractionBindingMemberName(sourceName: string, sourceRootName:
 }
 
 function serviceInteractionBindingMemberNames(
-  dataFlow: SemanticBindingDataFlowRow,
-  sourceRootName: string,
-  readDependencies: () => ReturnType<typeof bindingObservedDependenciesByDataFlow>,
+  store: KernelStore,
+  flow: SemanticBindingDataFlowRow,
+  rootName: string,
 ): readonly string[] {
-  const sourceName = dataFlow.sourceName;
-  if (sourceName == null) {
-    return [];
+  if (flow.sourceName == null) return [];
+  // A listener describes the invoked handler, not all of its argument reads.
+  if (flow.valueChannelKind === RuntimeBindingValueChannelKind.EventHandlerInvocation) {
+    return [serviceInteractionBindingMemberName(flow.sourceName, rootName)];
   }
-  if (dataFlow.valueChannelKind === RuntimeBindingValueChannelKind.EventHandlerInvocation) {
-    return [serviceInteractionBindingMemberName(sourceName, sourceRootName)];
-  }
-  const dataFlowProductHandle = dataFlow.handles?.dataFlowProductHandle ?? null;
-  const observedDependencies = dataFlowProductHandle == null
-    ? []
-    : readDependencies().get(dataFlowProductHandle) ?? [];
-  const memberNames = uniqueServiceInteractionObservedRootMemberNames(observedDependencies, sourceRootName);
-  return memberNames.length > 0
-    ? memberNames
-    : [serviceInteractionBindingMemberName(sourceName, sourceRootName)];
-}
 
-function uniqueServiceInteractionObservedRootMemberNames(
-  observedDependencies: readonly RuntimeObservedDependencyOccurrence[],
-  sourceRootName: string,
-): readonly string[] {
-  const memberNames: string[] = [];
-  const prefix = `${sourceRootName}.`;
-  for (const dependency of observedDependencies) {
-    const sourceName = dependency.sourceName;
-    if (dependency.sourceRootName !== sourceRootName || sourceName?.startsWith(prefix) !== true) {
-      continue;
-    }
-    const memberName = sourceName.slice(prefix.length).split(/[.[(]/u)[0] ?? '';
-    if (memberName.length > 0 && !memberNames.includes(memberName)) {
-      memberNames.push(memberName);
-    }
+  // Follow the flow's own accesses. Result observations can carry the display of a
+  // whole binary expression but have no authored member token. Nested paths contribute
+  // their direct root member once, even when a two-way binding spends it twice.
+  const names = new Set<string>();
+  for (const handle of flow.handles?.accessUseProductHandles ?? []) {
+    const use = store.readProductDetail(RuntimeExpressionProductDetails.AccessUse, handle);
+    if (use?.occurrenceHandle == null || use.lexicalLocal
+      || use.scopeProductHandle !== flow.handles?.bindingScopeProductHandle) continue;
+    const node = store.readHotDetail(RuntimeExpressionHotDetails.TemplateAccessOccurrence, use.occurrenceHandle)?.expression;
+    if (node?.$kind !== 'AccessMember' && node?.$kind !== 'CallMember') continue;
+    const receiver = unwrapExpressionAstNodeParens(node.object);
+    if (receiver.$kind === 'AccessScope' && receiver.name.name === rootName) names.add(node.name.name);
   }
-  return memberNames;
+  return names.size > 0 ? [...names] : [serviceInteractionBindingMemberName(flow.sourceName, rootName)];
 }
 
 function stripTrailingCallDisplay(sourceName: string): string {

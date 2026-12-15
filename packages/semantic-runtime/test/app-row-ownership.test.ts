@@ -132,3 +132,41 @@ test('overview counts each authored injection site joined to a binding, and excl
     expect(overview.value.topology.value.counts).toMatchObject({ injections: 2, serviceInteractionBindings: 2 });
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 60_000);
+
+test('binding results, nested values and callback locals do not become extra service members', async () => {
+  const workspaceRoot = path.resolve(import.meta.dirname, '../fixtures/pressure/listener-method-reference');
+  const template = path.join(workspaceRoot, 'src/listener-method-reference-app.html');
+  const overlay = new Map([
+    [template, [
+      '<input value.two-way="state.lastEventType">',
+      '<span>${state.submittedCount + state.lastEventType}</span>',
+      '<b>${state.items.map(state => state.child)}</b>',
+      '<b>${state.lastEventType.length}</b>',
+    ].join('\n')],
+    [path.join(workspaceRoot, 'src/state/listener-state.ts'),
+      "export class ListenerState { submittedCount = 0; lastEventType = ''; items = [{ child:'value' }]; }"],
+  ]);
+  const runtime = await createSemanticRuntime({
+    workspaceRoot,
+    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost({
+      readFile: file => overlay.get(path.resolve(file)),
+      fileExists: file => overlay.has(path.resolve(file)) || undefined,
+    })),
+  });
+  try {
+    const app = await runtime.openApp({ analysisDepth: 'binding-observation' });
+    const rows = app.appTopology().value.serviceInteractionBindings;
+    expect(rows.map(row => [row.bindingSourceName, row.interactionOperationKind, row.interactionMemberName])).toEqual([
+      ['state.items.map()', 'read', 'items'],
+      ['state.lastEventType', 'read', 'lastEventType'],
+      ['state.lastEventType', 'write', 'lastEventType'],
+      ['state.lastEventType.length', 'read', 'lastEventType'],
+      ['state.submittedCount + state.lastEventType', 'read', 'lastEventType'],
+      ['state.submittedCount + state.lastEventType', 'read', 'submittedCount'],
+    ]);
+    expect(app.overview().value.topology.value.counts.serviceInteractionBindings).toBe(6);
+    expect(app.bindingObservedDependencies({ size: 100 }).value.rows.some(row =>
+      row.occurrence.dependencyKind === 'binding-result-collection-read' && row.occurrence.expressionKind === 'Binary'
+    )).toBe(true);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
