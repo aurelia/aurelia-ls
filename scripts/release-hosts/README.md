@@ -36,10 +36,10 @@ node scripts/release-hosts/checker.mjs "$tarball" "$sha256" 7.0.2 "$out/alias.js
 ```
 
 Repeat the three TS7 checks for `7.1.1-rc` with fresh receipt names. Use
-`--check-guidance` on successful candidate installs to assert that the
-MCP text and structured answers both identify the analyzer and workspace
-relationship, without directing users to an incompatible peer. Omit this
-flag for historical packages and negative controls.
+`--check-guidance` on candidate builds, including the negative controls.
+Successful calls must identify the analyzer and workspace relationship in
+both text and structured answers without recommending an incompatible peer.
+Omit this flag for historical packages.
 
 For a guest OS, copy just `checker.mjs`, `corpus.mjs`, `install.mjs`, the
 reference and the tarball. Use the guest's own Node, npm and temporary
@@ -54,7 +54,11 @@ on 24.14.0. This samples versions, not every platform or peer combination.
   install without restarting. Compare TypeScript's actual module admission
   and template diagnostics through a nearer mapping and restoration.
 - **Negative:** require missing-entry failure, native TS7 peer rejection and
-  failure on deliberately omitted checker. Do not bypass these for real use.
+  failure on deliberately omitted checker. With `--check-guidance`, then
+  make only TypeScript 7 available from the parent directory to reproduce
+  the lookup after a warning-only install. Every packaged executable must
+  exit with advice on stderr and no protocol output. Do not bypass peer
+  requirements for real use.
 - **TS7 sidecar / dual:** an independent native app or a TS6 compatibility
   alias next to native TS7. Exercise both CLIs, rename, a removed option and
   Unicode template-literal inference. **Green means the checker divergence

@@ -23,7 +23,10 @@ from 0.2.0.
 
 Use Node `>=22.13 <25` and TypeScript `>=5.9 <7` for the MCP server.
 If the app declares `typescript@7`, normal project-local npm installation
-reports a peer conflict (`ERESOLVE`). Use the [separate tools setup](#if-the-app-uses-typescript-7)
+reports a peer conflict (`ERESOLVE`). Other package managers can install
+with a warning instead. If the server then resolves TypeScript 7, it cannot
+start: the published 0.3.4 server can fail with a `TypeError` before the
+handshake. Use the [separate tools setup](#if-the-app-uses-typescript-7)
 instead of overriding that check.
 
 For an app with a supported TypeScript version, install the tarball as a

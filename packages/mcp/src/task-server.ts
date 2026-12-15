@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import './check-compiler-api.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { serve } from './serve.js';
 import { SemanticRuntimeSessionRegistry } from './session-registry.js';

@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -20,7 +21,6 @@ const { layout, offline } = values;
 assert.ok(['local', 'sidecar', 'dual', 'negative'].includes(layout));
 const seven = ['7.0.2', '7.1.1-rc'].includes(version);
 assert.ok(seven ? layout !== 'local' : /^([56])\.\d+\.\d+$/.test(version) && ['local', 'sidecar'].includes(layout));
-assert.ok(!values['check-guidance'] || layout !== 'negative', 'A refused install cannot return checker guidance');
 assert.ok(output && !existsSync(output), 'Provide a fresh receipt path');
 const artifact = archive(file, hash);
 const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'aurelia host-')));
@@ -61,6 +61,29 @@ function negative() {
   assert.notEqual(omitted.status, 0);
   assert.equal(omitted.stdout, '');
   record('checker-absent', { status: omitted.status, entry: sha(entry) });
+  if (values['check-guidance']) {
+    // Reproduce the runtime lookup after a warning-only install without
+    // bypassing npm's direct peer check or changing the installed package.
+    make(base, { typescript: version });
+    install(base, offline);
+    const manifest = createRequire(entry).resolve('typescript/package.json');
+    assert.equal(realpathSync(manifest), realpathSync(path.join(base, 'node_modules/typescript/package.json')));
+    assert.equal(read(manifest).version, version);
+    const refused = {};
+    for (const name of ['au-mcp.js', 'au-query.js', 'au-tasks.js']) {
+      const bin = path.join(path.dirname(entry), name);
+      if (!existsSync(bin)) continue;
+      const result = run([bin]);
+      assert.equal(result.status, 1, result.stderr);
+      assert.equal(result.stdout, '');
+      assert.match(result.stderr, /TypeScript compiler API \(>=5\.9 <7\)/);
+      assert.match(result.stderr, /TypeScript 6 in a separate tools directory/);
+      assert.doesNotMatch(result.stderr, /TypeError|at file:|node_modules/);
+      refused[name] = { entry: sha(bin), message: result.stderr.trim() };
+    }
+    assert.ok(refused['au-mcp.js']);
+    record('unsupported-api', refused);
+  }
 }
 
 const valid = '<template>🚢 <span>${greeting}</span> <b>${delivery.label}</b></template>\r\n';
