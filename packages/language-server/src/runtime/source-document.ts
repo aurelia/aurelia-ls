@@ -4,19 +4,24 @@ import type { SemanticRuntimeLspDocumentSnapshot } from "./semantic-runtime-sess
 
 /** A semantic source snapshot uses raw UTF-16 offsets. LSP positions refer to the editor's decoded text. */
 export class SourceDocument implements TextDocument {
-  private readonly editor: TextDocument;
+  private model?: TextDocument;
   private readonly prefixLength: number;
 
   constructor(readonly snapshot: SemanticRuntimeLspDocumentSnapshot) {
     // An open buffer has already consumed any file BOM. A leading U+FEFF in that buffer is authored text.
     this.prefixLength = snapshot.version === null && snapshot.text.startsWith("\uFEFF") ? 1 : 0;
-    this.editor = TextDocument.create(snapshot.uri, snapshot.languageId, snapshot.version ?? 0,
-      snapshot.text.slice(this.prefixLength));
   }
 
-  get uri(): string { return this.editor.uri; }
-  get languageId(): string { return this.editor.languageId; }
-  get version(): number { return this.editor.version; }
+  // Snapshot-only reads never need an editor model. All projections of
+  // this document share the line offsets computed by the first range read.
+  private get editor(): TextDocument {
+    return this.model ??= TextDocument.create(this.uri, this.languageId, this.version,
+      this.snapshot.text.slice(this.prefixLength));
+  }
+
+  get uri(): string { return this.snapshot.uri; }
+  get languageId(): string { return this.snapshot.languageId; }
+  get version(): number { return this.snapshot.version ?? 0; }
   get lineCount(): number { return this.editor.lineCount; }
   getLineRange(line: number): Range { return this.editor.getLineRange(line); }
   getEOLCharacters(line: number): string { return this.editor.getEOLCharacters(line); }

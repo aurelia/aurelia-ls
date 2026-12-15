@@ -1,5 +1,5 @@
 import { MessageType, type Position } from "vscode-languageserver/node";
-import { TextDocument } from "vscode-languageserver-textdocument";
+import type { TextDocument } from "vscode-languageserver-textdocument";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import {
@@ -100,7 +100,7 @@ export interface SemanticRuntimeLspOperationDocuments {
   openDocument(uri: DocumentUri): TextDocument | null;
   ensureProgramDocument(uri: DocumentUri): TextDocument | null;
   lookupDocumentSnapshot(uri: DocumentUri): SemanticRuntimeLspDocumentSnapshot | null;
-  lookupWorkspaceDocumentSnapshot(uri: DocumentUri): SemanticRuntimeLspDocumentSnapshot | null;
+  lookupWorkspaceDocument(uri: DocumentUri): SourceDocument | null;
   lookupReadableDocument(uri: DocumentUri, purpose?: "definition"): SourceDocument | null;
 }
 
@@ -1762,9 +1762,11 @@ export class SemanticRuntimeLspSession {
 
 class SemanticRuntimeLspOperationDocumentsScope implements SemanticRuntimeLspOperationDocuments {
   private active = true;
-  private readonly workspaceSnapshots = new Map<DocumentUri, SemanticRuntimeLspDocumentSnapshot | null>();
-  private readonly externalSourceTextByUri = new Map<DocumentUri, string | null>();
-  private readonly openDocuments = new Map<DocumentUri, TextDocument | null>();
+  // Share only the immutable documents within this operation. Access checks
+  // still run at each entry point; a readable dependency is not an edit target.
+  private readonly workspaceDocuments = new Map<DocumentUri, SourceDocument | null>();
+  private readonly externalDocuments = new Map<DocumentUri, SourceDocument | null>();
+  private readonly metadataByUri = new Map<DocumentUri, SemanticRuntimeLspOpenDocumentMetadata | null>();
 
   constructor(
     private readonly documentUris: WorkspaceDocumentUris,
@@ -1781,45 +1783,28 @@ class SemanticRuntimeLspOperationDocumentsScope implements SemanticRuntimeLspOpe
       return null;
     }
     const canonical = this.documentUris.resolve(uri).uri;
-    if (this.openDocuments.has(canonical)) {
-      return this.openDocuments.get(canonical) ?? null;
-    }
-    const metadata = this.readOpenDocumentMetadata(canonical);
-    if (metadata == null) {
-      this.openDocuments.set(canonical, null);
-      return null;
-    }
-    const snapshot = this.lookupDocumentSnapshot(canonical);
-    const document = snapshot == null
-      ? null
-      : TextDocument.create(snapshot.uri, metadata.languageId, metadata.version, snapshot.text);
-    this.openDocuments.set(canonical, document);
-    return document;
+    return this.readOpenDocumentMetadata(canonical) == null ? null : this.lookupWorkspaceDocument(canonical);
   }
 
-  ensureProgramDocument(uri: DocumentUri): TextDocument | null {
+  ensureProgramDocument(uri: DocumentUri): SourceDocument | null {
     this.assertActive();
-    const snapshot = this.lookupDocumentSnapshot(uri);
-    return snapshot == null ? null : new SourceDocument(snapshot);
+    return this.documentUris.ownsDocument(uri) ? this.lookupWorkspaceDocument(uri) : null;
   }
 
   lookupDocumentSnapshot(uri: DocumentUri): SemanticRuntimeLspDocumentSnapshot | null {
-    this.assertActive();
-    return this.documentUris.ownsDocument(uri)
-      ? this.lookupWorkspaceDocumentSnapshot(uri)
-      : null;
+    return this.ensureProgramDocument(uri)?.snapshot ?? null;
   }
 
-  lookupWorkspaceDocumentSnapshot(uri: DocumentUri): SemanticRuntimeLspDocumentSnapshot | null {
+  lookupWorkspaceDocument(uri: DocumentUri): SourceDocument | null {
     this.assertActive();
     const resolved = this.documentUris.resolve(uri);
     const canonical = resolved.uri;
-    if (this.workspaceSnapshots.has(canonical)) {
-      return this.workspaceSnapshots.get(canonical) ?? null;
+    if (this.workspaceDocuments.has(canonical)) {
+      return this.workspaceDocuments.get(canonical) ?? null;
     }
     const filePath = this.documentUris.workspaceHostPath(canonical);
     if (filePath == null) {
-      this.workspaceSnapshots.set(canonical, null);
+      this.workspaceDocuments.set(canonical, null);
       return null;
     }
     const metadata = this.readOpenDocumentMetadata(canonical);
@@ -1827,7 +1812,7 @@ class SemanticRuntimeLspOperationDocumentsScope implements SemanticRuntimeLspOpe
     // cursor coordinates or a versionless workspace edit against the other path on disk.
     // Nor can a dirty locator lend its version to new disk bytes after retargeting.
     if (this.linkedPresentationUri?.(filePath) !== undefined) {
-      this.workspaceSnapshots.set(canonical, null);
+      this.workspaceDocuments.set(canonical, null);
       return null;
     }
     const text = this.readSourceText(filePath);
@@ -1839,16 +1824,15 @@ class SemanticRuntimeLspOperationDocumentsScope implements SemanticRuntimeLspOpe
           version: metadata?.version ?? null,
           text,
         });
-    this.workspaceSnapshots.set(canonical, snapshot);
-    return snapshot;
+    const document = snapshot == null ? null : new SourceDocument(snapshot);
+    this.workspaceDocuments.set(canonical, document);
+    return document;
   }
 
   lookupReadableDocument(uri: DocumentUri, purpose?: "definition"): SourceDocument | null {
     this.assertActive();
-    const workspaceSnapshot = this.lookupWorkspaceDocumentSnapshot(uri);
-    if (workspaceSnapshot != null) {
-      return new SourceDocument(workspaceSnapshot);
-    }
+    const document = this.lookupWorkspaceDocument(uri);
+    if (document != null) return document;
     const resolved = this.documentUris.resolve(uri);
     const canonical = resolved.uri;
     if (resolved.hostPath == null) return null;
@@ -1857,29 +1841,30 @@ class SemanticRuntimeLspOperationDocumentsScope implements SemanticRuntimeLspOpe
       // F12 can follow a unique live alias, but never invent coordinates on the saved dependency.
       // Do not change the document lookup used for edits, diagnostics or request admission.
       if (purpose !== "definition" || !presentation) return null;
-      const live = this.lookupDocumentSnapshot(presentation);
-      return live?.version != null && live.text === this.readSourceText(resolved.hostPath)
-        ? new SourceDocument(live) : null;
+      const live = this.ensureProgramDocument(presentation);
+      return live?.snapshot.version != null && live.snapshot.text === this.readSourceText(resolved.hostPath)
+        ? live : null;
     }
     if (this.documentUris.workspaceHostPath(canonical) != null) return null;
-    if (!this.externalSourceTextByUri.has(canonical)) {
-      this.externalSourceTextByUri.set(canonical, this.readSourceText(resolved.hostPath) ?? null);
+    if (!this.externalDocuments.has(canonical)) {
+      const text = this.readSourceText(resolved.hostPath);
+      this.externalDocuments.set(canonical, text == null ? null : new SourceDocument(Object.freeze({
+        uri: canonical, languageId: languageIdForSource(canonical), version: null, text,
+      })));
     }
-    const text = this.externalSourceTextByUri.get(canonical);
-    return text == null ? null : new SourceDocument({
-      uri: canonical, languageId: languageIdForSource(canonical), version: null, text,
-    });
+    return this.externalDocuments.get(canonical) ?? null;
   }
 
   close(): void {
     this.active = false;
-    this.workspaceSnapshots.clear();
-    this.externalSourceTextByUri.clear();
-    this.openDocuments.clear();
+    this.workspaceDocuments.clear();
+    this.externalDocuments.clear();
+    this.metadataByUri.clear();
   }
 
   private readOpenDocumentMetadata(uri: DocumentUri): SemanticRuntimeLspOpenDocumentMetadata | null {
     this.assertActive();
+    if (this.metadataByUri.has(uri)) return this.metadataByUri.get(uri) ?? null;
     let metadata: SemanticRuntimeLspOpenDocumentMetadata | null;
     try {
       metadata = this.openDocumentMetadata(uri);
@@ -1892,6 +1877,7 @@ class SemanticRuntimeLspOperationDocumentsScope implements SemanticRuntimeLspOpe
         `Open-document metadata for '${metadata.uri}' does not describe requested document '${uri}'.`,
       );
     }
+    this.metadataByUri.set(uri, metadata);
     return metadata;
   }
 

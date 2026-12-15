@@ -10,7 +10,6 @@ import {
   type SymbolInformation,
   type WorkspaceSymbolParams,
 } from "vscode-languageserver/node";
-import { SourceDocument } from "../runtime/source-document.js";
 import type {
   SemanticResourceDefinitionRow,
 } from "@aurelia-ls/semantic-runtime";
@@ -108,16 +107,14 @@ function workspaceSymbolForResource(
     };
   }
 
-  const canonicalUri = ctx.documentUris.resolve(uri).uri;
-  const snapshot = operation.documents.lookupWorkspaceDocumentSnapshot(canonicalUri);
-  if (snapshot == null) {
+  const document = operation.documents.lookupWorkspaceDocument(uri);
+  if (document == null) {
     return {
       value: null,
       failures: [`Resource '${name}' target document is unavailable in the current operation.`],
     };
   }
 
-  const document = new SourceDocument(snapshot);
   const range = semanticSourceRangeForDocument(source, document);
   if (range == null) {
     return {
@@ -130,7 +127,7 @@ function workspaceSymbolForResource(
     value: {
       name,
       kind: resourceSymbolKind(definition),
-      location: { uri: snapshot.uri, range },
+      location: { uri: document.uri, range },
       containerName: resourceSymbolDetail(definition),
     },
     failures: [],

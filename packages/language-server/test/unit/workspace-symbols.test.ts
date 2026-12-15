@@ -3,7 +3,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { LSPErrorCodes, ResponseError, SymbolKind } from "vscode-languageserver/node";
 import { handleWorkspaceSymbols } from "../../src/handlers/workspace-symbols.js";
-import { createTestOperation } from "./test-request-guard.js";
+import { createTestOperation, testSourceDocument } from "./test-request-guard.js";
 import { testWorkspaceDocumentUris } from "./test-document-uris.js";
 
 const workspaceRoot = path.resolve("test-workspace");
@@ -36,18 +36,10 @@ function answer<T>(rows: T[]) {
 
 function createMockContext(input: { text: string; definitions: unknown[] }) {
   const resourceDefinitions = vi.fn(() => answer(input.definitions));
-  const lookupWorkspaceDocumentSnapshot = vi.fn((uri: string) =>
-    uri === resourceUri
-      ? {
-          uri: resourceUri,
-          languageId: "typescript",
-          version: null,
-          text: input.text,
-        }
-      : null,
-  );
+  const document = testSourceDocument(resourceUri, input.text);
+  const lookupWorkspaceDocument = vi.fn((uri: string) => uri === resourceUri ? document : null);
   const operation = createTestOperation({
-    documents: { lookupWorkspaceDocumentSnapshot },
+    documents: { lookupWorkspaceDocument },
     resourceDefinitions,
   });
 
@@ -61,7 +53,7 @@ function createMockContext(input: { text: string; definitions: unknown[] }) {
     logger: { log: vi.fn(), info: vi.fn(), error: vi.fn(), warn: vi.fn() },
     operation,
     resourceDefinitions,
-    lookupWorkspaceDocumentSnapshot,
+    lookupWorkspaceDocument,
   };
 }
 
@@ -136,7 +128,7 @@ describe("runtime-backed workspace symbols", () => {
       },
     ]);
     expect(ctx.resourceDefinitions).toHaveBeenCalledTimes(1);
-    expect(ctx.lookupWorkspaceDocumentSnapshot).toHaveBeenCalledWith(resourceUri);
+    expect(ctx.lookupWorkspaceDocument).toHaveBeenCalledWith(resourceUri);
   });
 
   test("matches syntax-resource facts and maps their authored class declarations", async () => {

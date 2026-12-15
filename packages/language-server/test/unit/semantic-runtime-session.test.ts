@@ -2761,6 +2761,32 @@ describe("SemanticRuntimeLspSession", () => {
 });
 
 describe("SemanticRuntimeLspSession diagnostic receipt cache", () => {
+  test("shares editor coordinates inside one read but never across operations or after egress", async () => {
+    const root = minimalFixtureRoot();
+    const uri = pathToFileURL(path.join(root, "src/app.html")).href;
+    const source = "\uFEFF🚢\r\n<div></div>";
+    const buffers = new TestDocumentStore();
+    buffers.add(TextDocument.create(uri, "html", 3, source));
+    const session = createSession(root, buffers);
+    try {
+      const read = () => session.runRequest(null, ({ documents }) => {
+        const document = documents.lookupReadableDocument(uri)!;
+        expect(documents.lookupReadableDocument(uri)).toBe(document);
+        expect(documents.ensureProgramDocument(uri)).toBe(document);
+        expect(documents.openDocument(uri)).toBe(document);
+        expect(documents.lookupDocumentSnapshot(uri)).toBe(document.snapshot);
+        expect(document.positionAt(3)).toEqual({ line: 0, character: 3 });
+        expect(document.positionAt(5)).toEqual({ line: 1, character: 0 });
+        return { document, documents };
+      });
+      const first = await read();
+      expect(() => first.documents.lookupReadableDocument(uri)).toThrow(/after request egress/);
+      expect((await read()).document).not.toBe(first.document);
+    } finally {
+      await session.dispose();
+    }
+  });
+
   test("a linked open buffer never becomes a versionless cursor or edit target at another URI", async () => {
     const { workspaceRoot, nestedRoot, nestedSourcePath } = createNestedMarkerWorkspace();
     const link = path.join(workspaceRoot, "node_modules", "state");
@@ -2777,7 +2803,10 @@ describe("SemanticRuntimeLspSession diagnostic receipt cache", () => {
         expect(documents.openDocument(physical)).toBeNull();
         expect(documents.lookupReadableDocument(physical)).toBeNull();
         expect(documents.lookupReadableDocument(physical, "definition")?.uri).toBe(logical);
-        expect(documents.lookupReadableDocument(physical, "definition")?.version).toBe(3);
+        const destination = documents.lookupReadableDocument(physical, "definition");
+        expect(destination?.version).toBe(3);
+        expect(destination).toBe(documents.lookupReadableDocument(logical));
+        expect(documents.lookupReadableDocument(physical)).toBeNull();
         expect(documents.lookupDocumentSnapshot(physical)).toBeNull();
       });
       const replacement = path.join(workspaceRoot, "replacement");
@@ -2947,7 +2976,7 @@ describe("SemanticRuntimeLspSession diagnostic receipt cache", () => {
     const render = vi.fn((operation) => [{
       text: operation.documents.lookupReadableDocument(externalUri)?.getText() ?? null,
       authoredSnapshot: operation.documents.lookupDocumentSnapshot(externalUri),
-      workspaceSnapshot: operation.documents.lookupWorkspaceDocumentSnapshot(externalUri),
+      workspaceSnapshot: operation.documents.lookupWorkspaceDocument(externalUri),
     }]);
 
     const first = await session.runDiagnosticRequest(null, diagnosticRequest(htmlUri), render);

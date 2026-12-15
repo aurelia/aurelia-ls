@@ -26,7 +26,7 @@ export function createTestOperation(
       openDocument: () => null,
       ensureProgramDocument: () => null,
       lookupDocumentSnapshot: () => null,
-      lookupWorkspaceDocumentSnapshot: () => null,
+      lookupWorkspaceDocument: () => null,
       lookupReadableDocument: () => null,
       ...documents,
     },
@@ -76,7 +76,7 @@ interface LegacyHandlerTestContext {
   readonly openDocument?: (uri: string) => unknown;
   readonly ensureProgramDocument?: (uri: string) => unknown;
   readonly lookupDocumentSnapshot?: (uri: string) => unknown;
-  readonly lookupWorkspaceDocumentSnapshot?: (uri: string) => unknown;
+  readonly lookupWorkspaceDocument?: (uri: string) => SourceDocument | null;
   readonly lookupText?: (uri: string) => string | null;
   readonly logger?: Readonly<Record<string, ((message: string) => void) | undefined>>;
   readonly connection?: {
@@ -94,10 +94,8 @@ export function createContextTestOperation(
       openDocument: (uri: string) => ctx.openDocument?.(uri) ?? null,
       ensureProgramDocument: (uri: string) => ctx.ensureProgramDocument?.(uri) ?? null,
       lookupDocumentSnapshot: (uri: string) => ctx.lookupDocumentSnapshot?.(uri) ?? null,
-      lookupWorkspaceDocumentSnapshot: (uri: string) =>
-        ctx.lookupWorkspaceDocumentSnapshot?.(uri)
-        ?? ctx.lookupDocumentSnapshot?.(uri)
-        ?? textSnapshot(uri, ctx.lookupText?.(uri) ?? null),
+      lookupWorkspaceDocument: (uri: string) =>
+        ctx.lookupWorkspaceDocument?.(uri) ?? testSourceDocument(uri, ctx.lookupText?.(uri) ?? null),
       lookupReadableDocument: (uri: string) => testSourceDocument(uri, ctx.lookupText?.(uri) ?? null),
     },
     deferEffect: (effect: unknown) => publishTestEffect(ctx, effect),
