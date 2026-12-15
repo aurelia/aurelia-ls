@@ -6,6 +6,7 @@ import {
   type ExtensionHostObservation,
 } from "../../../out/extension-host-observation.js";
 import { ResourceExplorerProvider } from "../../../out/features/views/resource-explorer.js";
+import { reviewAnalysisLimitations } from "../../../out/features/analysis-limitations/review.js";
 import { AureliaCommand } from "../../../out/product-contract.js";
 import type { VscodeApi } from "../../../out/vscode-api.js";
 import { createVscodeApi } from "../../helpers/vscode-stub.js";
@@ -209,6 +210,7 @@ function limitationRow(input: {
   readonly findingKey?: string;
   readonly sourceUri?: string;
   readonly configurationSource?: boolean;
+  readonly configUri?: string;
 } = {}): AnalysisLimitationItem {
   const source = {
     state: "available" as const,
@@ -241,7 +243,7 @@ function limitationRow(input: {
         ? {
             state: "available" as const,
             location: {
-              uri: "file:///repo/aurelia.project.json",
+              uri: input.configUri ?? "file:///repo/aurelia.project.json",
               range: { start: { line: 6, character: 4 }, end: { line: 6, character: 58 } },
             },
           }
@@ -256,6 +258,7 @@ function limitationsResponse(
     readonly rows: readonly AnalysisLimitationItem[];
     readonly candidateCount?: number;
     readonly suppressedCandidateCount?: number;
+    readonly policy?: AnalysisLimitationItem["effectivePolicy"];
     readonly coverage?: "complete" | "open";
     readonly page?: unknown;
   }[],
@@ -272,6 +275,7 @@ function limitationsResponse(
           candidateCount,
           coverage,
           page,
+          policy,
           projectKey,
           rows,
           suppressedCandidateCount,
@@ -283,8 +287,11 @@ function limitationsResponse(
             coverage: coverage ?? "complete",
             page: page ?? null,
           },
-          policyFile: { uri: `${owner.uri}/aurelia.project.json`, exists: false },
-          effectivePolicies: [],
+          policyFile: {
+            uri: policy?.source.state === "available" ? policy.source.location.uri : `${owner.uri}/aurelia.project.json`,
+            exists: policy?.authority === "project-configuration",
+          },
+          effectivePolicies: policy ? [policy] : [],
           candidateCount: candidateCount ?? rows.length,
           suppressedCandidateCount: suppressedCandidateCount ?? 0,
           rows,
@@ -516,7 +523,7 @@ describe("ResourceExplorerProvider", () => {
     await harness.provider.refresh();
 
     expect(harness.view.message).toBe(
-      "Analysis is limited. Finding policy hides the current details.",
+      "Analysis is limited in repo · app. 1 finding hidden by policy.",
     );
     expect(harness.view.message).not.toContain("Review Analysis Limitations");
     expect(harness.provider.analysisLimitationsForReview()).toEqual([]);
@@ -544,6 +551,7 @@ describe("ResourceExplorerProvider", () => {
 
     expect(harness.view.message).toContain("Analysis may be limited");
     expect(harness.view.message).toContain("previous review");
+    expect(harness.view.message).not.toContain("hidden");
     expect(harness.provider.analysisLimitationsForReview()).toEqual([]);
     expect(harness.recorded.contextValues.get("aurelia.resourceExplorerHasAnalysisReview")).toBe(false);
   });
@@ -683,6 +691,119 @@ describe("ResourceExplorerProvider", () => {
     expect(projectRoots).toHaveLength(2);
     expect(projectRoots.find((node) => node.label.includes("shop"))?.description).toContain("analysis limited");
     expect(projectRoots.find((node) => node.label.includes("admin"))?.description).not.toContain("analysis limited");
+  });
+
+  test("keeps the right policy identifiable when a same-key project disappears from Review", async () => {
+    const amber = workspace("file:///private/amber", "store");
+    const birch = workspace("file:///private/birch", "store");
+    const root = (owner: typeof amber) => `${owner.uri}/apps/shop`;
+    const inventory = (owner: typeof amber) =>
+      response([readyProject([], "twins", "open", "answered", root(owner))], owner);
+    const hidden = new Set<string>();
+    const limitations = (owner: typeof amber) => {
+      const row = limitationRow({
+        sourceUri: `${root(owner)}/src/main.ts`,
+        configurationSource: true,
+        configUri: `${root(owner)}/aurelia.project.json`,
+      });
+      const off = hidden.has(owner.key);
+      return limitationsResponse([{
+        projectKey: "twins",
+        rows: off ? [] : [row],
+        candidateCount: 1,
+        suppressedCandidateCount: off ? 1 : 0,
+        policy: off ? { ...row.effectivePolicy, disposition: "off" } : row.effectivePolicy,
+      }], owner);
+    };
+    const harness = createHarness(
+      async () => combinedResponse(inventory(amber), inventory(birch)),
+      async () => combinedResponse(limitations(birch), limitations(amber)),
+    );
+    const { provider, vscode, recorded } = harness;
+    await provider.refresh();
+    const entries = provider.analysisLimitationsForReview();
+    const labels = (await roots(provider)).map(node => node.label);
+    expect(labels[0]).toContain("amber");
+    expect(labels[1]).toContain("birch");
+    expect(entries.map(entry => entry.projectLabel)).toEqual(labels);
+    expect(entries[0].row.findingKey).toBe(entries[1].row.findingKey);
+
+    type Choice = { label: string; description: string; detail: string };
+    const picker = vi.fn(async (choices: readonly Choice[]) =>
+      choices.find(item => item.label.startsWith("Open Configuration") && item.label.includes("amber")));
+    Object.assign(vscode.window, { showQuickPick: picker });
+    const recheck = async () => {
+      hidden.add(amber.key);
+      await provider.refresh();
+      return provider.analysisLimitationsForReview();
+    };
+    expect(await reviewAnalysisLimitations(vscode, { warn: vi.fn() }, entries, recheck)).toBe(false);
+    const choices = picker.mock.calls[0][0];
+    expect(choices.map(item => item.label)).toEqual([
+      `${labels[0]} · apps/shop/src/main.ts:4:9`,
+      `${labels[1]} · apps/shop/src/main.ts:4:9`,
+      `Open Configuration · ${labels[0]}`,
+      `Open Configuration · ${labels[1]}`,
+    ]);
+    expect(choices.slice(0, 2).every(item => item.detail.startsWith("information (aurelia.project.json)"))).toBe(true);
+    expect(choices.slice(2).every(item => item.description === "information · apps/shop/aurelia.project.json:7:5")).toBe(true);
+    expect(choices.map(({ label, description, detail }) => [label, description, detail]).flat().join(" "))
+      .not.toMatch(/file:|private|semantic-runtime:|finding:/u);
+    expect(recorded.openedDocuments).toEqual([]);
+    expect(recorded.infoMessages[0]).toContain(labels[0]);
+    expect(recorded.infoMessages[0]).not.toContain("Run Review");
+    const tree = await roots(provider);
+    expect(tree[0].description).toContain("1 finding hidden by aurelia.project.json");
+    expect(tree[0].accessibilityLabel).toContain("1 finding hidden by aurelia.project.json");
+    expect(tree[1].description).not.toContain("hidden");
+    expect(tree.every(node => node.description.includes("incomplete"))).toBe(true);
+    expect(recorded.contextValues.get("aurelia.resourceExplorerHasAnalysisReview")).toBe(true);
+
+    picker.mockImplementationOnce(async items => items.find(item => item.label.startsWith("Open Configuration")));
+    expect(await reviewAnalysisLimitations(vscode, { warn: vi.fn() }, provider.analysisLimitationsForReview(), recheck))
+      .toBe(true);
+    expect(picker.mock.calls[1][0].map(item => item.label)).toEqual([choices[1].label, choices[3].label]);
+    expect(recorded.openedDocuments[0].uri.toString()).toBe(`${root(birch)}/aurelia.project.json`);
+
+    hidden.add(birch.key);
+    await provider.refresh();
+    expect(provider.analysisLimitationsForReview()).toEqual([]);
+    expect(recorded.contextValues.get("aurelia.resourceExplorerHasAnalysisReview")).toBe(false);
+    expect((await roots(provider)).every(node => node.description.includes("1 finding hidden"))).toBe(true);
+    hidden.clear();
+    await provider.refresh();
+    expect(provider.analysisLimitationsForReview()).toEqual(entries);
+    expect((await roots(provider)).some(node => node.description.includes("hidden"))).toBe(false);
+  });
+
+  test("counts only current project suppression, never an off setting alone or an incomplete page", async () => {
+    const policy = { ...limitationRow({ configurationSource: true }).effectivePolicy, disposition: "off" as const };
+    const project = { projectKey: "app", rows: [], policy };
+    const suppressed = { ...project, candidateCount: 2, suppressedCandidateCount: 2 };
+    const snapshots = [
+      limitationsResponse([project]),
+      limitationsResponse([suppressed]),
+      limitationsResponse([{ ...suppressed, page: { exhausted: false, nextCursor: "more" } }]),
+      limitationsResponse([{ ...suppressed, coverage: "open" }]),
+      limitationsResponse([{ ...suppressed, suppressedCandidateCount: 3 }]),
+    ];
+    const { provider, view, recorded } = createHarness(
+      async () => response([readyProject([], "app", "open")]),
+      async () => snapshots.shift(),
+    );
+    await provider.refresh();
+    expect(view.message).toContain("discovery is incomplete");
+    expect(view.message).not.toContain("hidden");
+    await provider.refresh();
+    expect(view.message).toContain("2 findings hidden by aurelia.project.json");
+    expect(view.message).not.toContain("Review Analysis Limitations");
+    for (let i = 0; i < 3; i++) {
+      await provider.refresh();
+      expect(view.message).toContain("previous review");
+      expect(view.message).not.toContain("hidden");
+      expect(provider.analysisLimitationsForReview()).toEqual([]);
+      expect(recorded.contextValues.get("aurelia.resourceExplorerHasAnalysisReview")).toBe(false);
+    }
   });
 
   test("marks retained multi-project limitations as a previous uncertain review", async () => {

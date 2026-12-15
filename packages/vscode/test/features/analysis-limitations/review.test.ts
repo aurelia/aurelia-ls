@@ -11,11 +11,11 @@ const dynamicRegistrationSpreadRuleId: `${AnalysisLimitationItem["ruleId"]}` =
   "aurelia.analysis.dynamic-registration-spread";
 const openCoverage: `${AnalysisLimitationItem["currentCoverage"]}` = "open";
 
-function row(configured: boolean, sourceLine = 4): AnalysisLimitationItem {
+function row(configured: boolean, sourceLine = 4, root = "file:///repo"): AnalysisLimitationItem {
   const source = {
     state: "available" as const,
     location: {
-      uri: "file:///repo/src/main.ts",
+      uri: `${root}/src/main.ts`,
       range: { start: { line: sourceLine, character: 3 }, end: { line: sourceLine, character: 15 } },
     },
   };
@@ -43,7 +43,7 @@ function row(configured: boolean, sourceLine = 4): AnalysisLimitationItem {
         ? {
             state: "available" as const,
             location: {
-              uri: "file:///repo/aurelia.project.json",
+              uri: `${root}/aurelia.project.json`,
               range: { start: { line: 8, character: 2 }, end: { line: 8, character: 60 } },
             },
           }
@@ -55,7 +55,9 @@ function row(configured: boolean, sourceLine = 4): AnalysisLimitationItem {
 function entry(configured: boolean, sourceLine = 4): AnalysisLimitationReviewEntry {
   return {
     workspaceKey: "file:///repo",
+    workspaceUri: "file:///repo",
     projectKey: "app",
+    projectLabel: "repo · app",
     fingerprint: "semantic-runtime:one",
     row: row(configured, sourceLine),
   };
@@ -78,9 +80,9 @@ describe("analysis limitation review", () => {
     expect(opened).toBe(true);
     expect(showQuickPick.mock.calls[0]?.[0]).toEqual([
       expect.objectContaining({
-        label: "Engine finding title",
-        description: "Engine explanation of uncertainty.",
-        detail: "Engine-authored next action.",
+        label: "repo · app · src/main.ts:5:4",
+        description: "Engine finding title",
+        detail: "information (default) · Engine explanation of uncertainty. Engine-authored next action.",
       }),
     ]);
     expect(recorded.openedDocuments[0]?.uri.toString()).toBe("file:///repo/src/main.ts");
@@ -105,10 +107,13 @@ describe("analysis limitation review", () => {
       async (selected) => [selected],
     );
 
-    const items = showQuickPick.mock.calls[0]?.[0] as readonly { readonly label: string }[];
-    expect(items.map((item) => item.label)).toEqual([
-      "Engine finding title",
-      "Open Configuration",
+    expect(showQuickPick.mock.calls[0]?.[0]).toMatchObject([
+      { label: "repo · app · src/main.ts:5:4", detail: expect.stringContaining("information (aurelia.project.json)") },
+      {
+        label: "Open Configuration · repo · app",
+        description: "information · aurelia.project.json:9:3",
+        detail: "Engine finding title",
+      },
     ]);
     expect(recorded.openedDocuments[0]?.uri.toString()).toBe("file:///repo/aurelia.project.json");
 
@@ -122,6 +127,53 @@ describe("analysis limitation review", () => {
       async (selected) => [selected],
     );
     expect((absentPicker.mock.calls[0]?.[0] as readonly unknown[])).toHaveLength(1);
+  });
+
+  test("distinguishes authored sites in a nested project, preserving one exact policy target and cancellation", async () => {
+    const { vscode, recorded } = createVscodeApi();
+    const items = vi.fn(async (_items: readonly unknown[]) => undefined);
+    Object.assign(vscode.window, { showQuickPick: items });
+    const entries = [4, 9].map((line): AnalysisLimitationReviewEntry => {
+      const finding = row(true, line, "file:///repo/apps/my%20app");
+      return {
+        ...entry(true),
+        row: {
+          ...finding,
+          findingKey: `finding:internal:${line}`,
+          effectivePolicy: { ...finding.effectivePolicy, disposition: "warning" },
+        },
+      };
+    });
+    const reprove = vi.fn();
+    expect(await reviewAnalysisLimitations(vscode as never, { warn: vi.fn() }, entries, reprove)).toBe(false);
+    expect(items.mock.calls[0]![0]).toMatchObject([
+      { label: "repo · app · apps/my app/src/main.ts:5:4", detail: expect.stringContaining("warning (aurelia.project.json)") },
+      { label: "repo · app · apps/my app/src/main.ts:10:4" },
+      { label: "Open Configuration · repo · app", description: "warning · apps/my app/aurelia.project.json:9:3" },
+    ]);
+    expect(reprove).not.toHaveBeenCalled();
+    expect(recorded.openedDocuments).toEqual([]);
+  });
+
+  test("does not mistake an unavailable configured location for a default or offer a guessed target", async () => {
+    const { vscode, recorded } = createVscodeApi();
+    const items = vi.fn(async (rows: readonly unknown[]) => rows[0]);
+    Object.assign(vscode.window, { showQuickPick: items });
+    const selected = entry(true);
+    const unavailable = { state: "unavailable", reason: "source-range-mismatch" } as const;
+    const input = {
+      ...selected,
+      row: {
+        ...selected.row, source: unavailable,
+        effectivePolicy: { ...selected.row.effectivePolicy, source: unavailable },
+      },
+    };
+    expect(await reviewAnalysisLimitations(vscode as never, { warn: vi.fn() }, [input], async () => [input])).toBe(false);
+    expect(items.mock.calls[0]![0]).toMatchObject([{
+      label: "repo · app · Source unavailable",
+      detail: expect.stringContaining("information (aurelia.project.json)"),
+    }]);
+    expect(recorded.openedDocuments).toEqual([]);
   });
 
   test("re-proves the accepted finding and refuses a row that vanished while the picker was open", async () => {
@@ -140,7 +192,7 @@ describe("analysis limitation review", () => {
     expect(reprove).toHaveBeenCalledOnce();
     expect(recorded.openedDocuments).toEqual([]);
     expect(recorded.infoMessages).toContain(
-      "This analysis limitation changed while the review was open. Run Review Analysis Limitations again.",
+      "Could not confirm this limitation for repo · app. Check the project in Aurelia Resources.",
     );
   });
 
@@ -157,5 +209,19 @@ describe("analysis limitation review", () => {
 
     const selection = recorded.shownDocuments[0]?.opts as { readonly selection?: { readonly start?: { readonly line?: number } } };
     expect(selection.selection?.start?.line).toBe(9);
+  });
+
+  test("does not navigate to the former setting when the same level now comes from the default", async () => {
+    const { vscode, recorded } = createVscodeApi();
+    Object.assign(vscode.window, { showQuickPick: async (items: readonly unknown[]) => items.at(-1) });
+    const opened = await reviewAnalysisLimitations(
+      vscode as unknown as VscodeApi,
+      { warn: vi.fn() },
+      [entry(true)],
+      async () => [{ ...entry(false), fingerprint: "semantic-runtime:two" }],
+    );
+    expect(opened).toBe(false);
+    expect(recorded.openedDocuments).toEqual([]);
+    expect(recorded.infoMessages).toEqual(["The exact Aurelia project configuration location is not currently available."]);
   });
 });

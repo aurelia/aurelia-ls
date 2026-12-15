@@ -1,35 +1,32 @@
 import type { AnalysisLimitationItem, AnalysisLimitationSourceTarget } from "@aurelia-ls/language-server/protocol";
+import path from "node:path";
 import type { ClientLogger } from "../../log.js";
 import type { VscodeApi } from "../../vscode-api.js";
+import { workspaceFolderContainsUri } from "../../workspace-activation.js";
 
 export interface AnalysisLimitationReviewEntry {
   readonly workspaceKey: string;
+  readonly workspaceUri: string;
   readonly projectKey: string;
+  /** The Explorer's visible owner label, including collisions with projects that have no review rows. */
+  readonly projectLabel: string;
   readonly fingerprint: string;
   readonly row: AnalysisLimitationItem;
 }
 
-type ReviewQuickPickItem =
-  | {
-      readonly itemKind: "finding";
-      readonly label: string;
-      readonly description: string;
-      readonly detail: string;
-      readonly entry: AnalysisLimitationReviewEntry;
-    }
-  | {
-      readonly itemKind: "configuration";
-      readonly label: string;
-      readonly description: string;
-      readonly detail: string;
-      readonly entry: AnalysisLimitationReviewEntry;
-    };
+interface ReviewQuickPickItem {
+  readonly itemKind: "finding" | "configuration";
+  readonly label: string;
+  readonly description: string;
+  readonly detail: string;
+  readonly entry: AnalysisLimitationReviewEntry;
+}
 
 export type AnalysisLimitationReprove = (
   entry: AnalysisLimitationReviewEntry,
 ) => Promise<readonly AnalysisLimitationReviewEntry[]>;
 
-/** Presents only engine-authored finding text and exact URI-safe navigation targets. */
+/** Labels are for choosing, never for resolving a destination. */
 export async function reviewAnalysisLimitations(
   vscode: VscodeApi,
   logger: Pick<ClientLogger, "warn">,
@@ -45,24 +42,24 @@ export async function reviewAnalysisLimitations(
 
   const items: ReviewQuickPickItem[] = entries.map((entry) => ({
     itemKind: "finding",
-    label: entry.row.title,
-    description: entry.row.explanation,
-    detail: entry.row.action,
+    label: `${entry.projectLabel} · ${locationLabel(vscode, entry, entry.row.source)}`,
+    description: entry.row.title,
+    detail: `${policyLabel(entry.row)} · ${entry.row.explanation} ${entry.row.action}`,
     entry,
   }));
-  for (const { entry } of distinctConfigurationSources(entries)) {
+  for (const { entry, source } of distinctConfigurationSources(entries)) {
     items.push({
       itemKind: "configuration",
-      label: "Open Configuration",
-      description: "Aurelia finding policy",
-      detail: "Open the exact project policy that controls this finding.",
+      label: `Open Configuration · ${entry.projectLabel}`,
+      description: `${entry.row.effectivePolicy.disposition} · ${locationLabel(vscode, entry, source)}`,
+      detail: entry.row.title,
       entry,
     });
   }
 
   const selected = await vscode.window.showQuickPick<ReviewQuickPickItem>(items, {
     title: "Aurelia Analysis Limitations",
-    placeHolder: "Review what prevents complete static analysis",
+    placeHolder: "Editor findings for the default apps shown in Aurelia Resources",
     matchOnDescription: true,
     matchOnDetail: true,
   });
@@ -73,6 +70,27 @@ export async function reviewAnalysisLimitations(
     return openExactSource(vscode, logger, current.row.effectivePolicy.source, "configuration");
   }
   return openExactSource(vscode, logger, current.row.source, "finding");
+}
+
+function policyLabel({ effectivePolicy }: AnalysisLimitationItem): string {
+  const origin = effectivePolicy.authority === "default" ? "default" : "aurelia.project.json";
+  return `${effectivePolicy.disposition} (${origin})`;
+}
+
+function locationLabel(
+  vscode: VscodeApi,
+  entry: AnalysisLimitationReviewEntry,
+  source: AnalysisLimitationSourceTarget,
+): string {
+  if (source.state !== "available") return "Source unavailable";
+  // An enabled nested folder may not be the workspace session that supplied this project.
+  const root = vscode.Uri.parse(entry.workspaceUri, true);
+  const uri = vscode.Uri.parse(source.location.uri, true);
+  const file = workspaceFolderContainsUri({ uri: root }, uri)
+    ? path.relative(root.fsPath, uri.fsPath).split(path.sep).join("/")
+    : path.posix.basename(uri.path);
+  const { line, character } = source.location.range.start;
+  return `${file}:${line + 1}:${character + 1}`;
 }
 
 function distinctConfigurationSources(
@@ -113,7 +131,7 @@ async function reproveSelection(
     });
   }
   await vscode.window.showInformationMessage(
-    "This analysis limitation changed while the review was open. Run Review Analysis Limitations again.",
+    `Could not confirm this limitation for ${selected.projectLabel}. Check the project in Aurelia Resources.`,
   );
   return null;
 }

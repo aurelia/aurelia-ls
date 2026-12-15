@@ -198,14 +198,9 @@ function buildTree(
   const labels = projectRootLabels(units);
   const rootContexts = projectRootContexts(units);
   const collisionScents = resourceCollisionScents(units, labels);
-  const limitedProjects = new Map<string, "current-limited" | "stale-limited">();
-  for (const entry of analysisLimitations) {
-    if (entry.kind !== "current-limited" && entry.kind !== "stale-limited") continue;
-    limitedProjects.set(
-      projectAnalysisIdentity(entry.workspaceKey, entry.projectKey),
-      entry.kind,
-    );
-  }
+  const limitedProjects = new Map(analysisLimitations.map((entry) => [
+    projectAnalysisIdentity(entry.workspaceKey, entry.projectKey), entry,
+  ]));
   if (units.length === 1) {
     return buildProjectUnit(
       units[0]!,
@@ -251,7 +246,7 @@ function projectRootNode(
   rootContext: string,
   staleWorkspaceKeys: ReadonlySet<string>,
   collisionScents: ReadonlyMap<object, string>,
-  analysisLimitation: "current-limited" | "stale-limited" | null,
+  analysisLimitation: AnalysisLimitationPublication | null,
 ): TreeNode {
   const result = unit.result;
   const states = rowStatesForUnit(unit, staleWorkspaceKeys);
@@ -269,9 +264,9 @@ function projectRootNode(
     : result == null
       ? statefulDescription("no Aurelia project", states)
       : projectCountDescription(resourceCount, projectResultIncomplete(result), states);
-  const description = analysisLimitation === "current-limited"
-    ? `${baseDescription} · analysis limited`
-    : analysisLimitation === "stale-limited"
+  const description = analysisLimitation?.kind === "current-limited"
+    ? [hiddenFindings(analysisLimitation), baseDescription, "analysis limited"].filter(Boolean).join(" · ")
+    : analysisLimitation?.kind === "stale-limited"
       ? `${baseDescription} · analysis may be limited · previous review`
       : baseDescription;
   const issueKind = projectIssueKind(unit, staleWorkspaceKeys);
@@ -850,6 +845,12 @@ function uniqueRootScent(unit: ProjectUnit, peers: readonly ProjectUnit[]): stri
   const scent = resourceProjectRootScent(projectRootUri(unit), roots);
   const matching = peers.filter((peer) => resourceProjectRootScent(projectRootUri(peer), roots) === scent);
   if (matching.length === 1) return scent;
+  // Two folders can contain the same nested app layout. Try their workspace roots before an ordinal.
+  const folders = matching.map((peer) => peer.workspace.uri);
+  const folder = resourceProjectRootScent(unit.workspace.uri, folders);
+  if (matching.every((peer) => peer === unit || resourceProjectRootScent(peer.workspace.uri, folders) !== folder)) {
+    return `${folder} · ${scent}`;
+  }
   const ordered = [...matching].sort((left, right) => unitStableKey(left).localeCompare(unitStableKey(right)));
   return `${scent} · project ${ordered.indexOf(unit) + 1} of ${ordered.length}`;
 }
@@ -981,11 +982,20 @@ export class ResourceExplorerProvider implements TreeDataProvider<TreeNode>, Dis
 
   /** Current, exact-generation rows suitable for explicit source navigation. */
   analysisLimitationsForReview(): readonly AnalysisLimitationReviewEntry[] {
+    if (this.#response == null) return [];
+    // Include hidden peers in the same collision set as the tree, even if only one choice remains.
+    const labels = new Map<string, string>();
+    for (const [unit, label] of projectRootLabels(projectUnits(this.#response))) {
+      if (unit.result == null) continue;
+      labels.set(projectAnalysisIdentity(unit.workspace.key, unit.result.project.projectKey), label);
+    }
     return this.#analysisLimitations.flatMap((publication) =>
       publication.kind === "current-limited" && publication.fingerprint != null && publication.result != null
         ? publication.result.rows.map((row) => ({
             workspaceKey: publication.workspaceKey,
+            workspaceUri: publication.workspaceUri,
             projectKey: publication.projectKey,
+            projectLabel: labels.get(projectAnalysisIdentity(publication.workspaceKey, publication.projectKey))!,
             fingerprint: publication.fingerprint!,
             row,
           }))
@@ -1681,6 +1691,7 @@ function authoritativeAnalysisLimitationsResult(
   if (
     result.answer.result !== "answered"
     || result.answer.coverage !== "complete"
+    || !Array.isArray(result.rows)
     || !fullyDrainedAnalysisLimitationPage(result)
   ) {
     return false;
@@ -1769,6 +1780,19 @@ function hasCurrentAnalysisLimitationRows(publications: readonly AnalysisLimitat
   );
 }
 
+/** Suppression is counted for the whole joined project, not for individual rules or source files. */
+function hiddenFindings(publication: AnalysisLimitationPublication): string | null {
+  const { kind, result } = publication;
+  if (kind !== "current-limited" || result == null || result.suppressedCandidateCount === 0) return null;
+  const count = result.suppressedCandidateCount;
+  const off = result.effectivePolicies?.filter((policy) => policy.disposition === "off") ?? [];
+  const origin = result.policyFile?.exists && off.length > 0
+    && off.every((policy) => policy.authority === "project-configuration")
+    ? "aurelia.project.json"
+    : "policy";
+  return `${count} finding${count === 1 ? "" : "s"} hidden by ${origin}`;
+}
+
 function withSingleProjectAnalysisMessage(
   resourceMessage: string | undefined,
   response: ResourceInventorySnapshot | null,
@@ -1784,9 +1808,11 @@ function withSingleProjectAnalysisMessage(
     entry.workspaceKey === unit.workspace.key && entry.projectKey === projectKey
   );
   const analysisMessage = limitation?.kind === "current-limited"
-    ? limitation.result != null && limitation.result.rows.length === 0
-      ? "Analysis is limited. Finding policy hides the current details."
-      : "Analysis is limited. Review Analysis Limitations for details."
+    ? [
+        resourceMessage == null ? `Analysis is limited in ${baseProjectLabel(unit)}` : "Analysis is limited",
+        hiddenFindings(limitation),
+        limitation.result?.rows.length ? "Review Analysis Limitations for details" : null,
+      ].filter(Boolean).join(". ") + "."
     : limitation?.kind === "stale-limited"
       ? "Analysis may be limited — showing the previous review until refresh succeeds."
       : undefined;

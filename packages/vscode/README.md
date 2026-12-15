@@ -176,9 +176,13 @@ Palette.
 
 ### Analysis limitations
 
-When the **Aurelia Resources** view reports a current analysis limitation eligible for review, choose
-**Review Analysis Limitations** from the view title to inspect its exact source and reason. Version 1
-`aurelia.project.json` files can control the presentation of the currently admitted rule:
+Choose **Review Analysis Limitations** from the **Aurelia Resources** view title when there are findings to
+review. The picker covers the default apps shown in the view, not necessarily the active editor's project.
+Check the project, file and location before choosing a finding. Its level comes from the rule default or
+the project's `aurelia.project.json`. **Open Configuration** goes to the exact setting when available.
+The editor uses synchronized changes, which can differ from the saved files an agent reads.
+
+Versions 1 and 2 of `aurelia.project.json` support this rule:
 
 ```json
 {
@@ -191,7 +195,8 @@ When the **Aurelia Resources** view reports a current analysis limitation eligib
 
 The accepted dispositions are `off`, `information`, `warning`, and `error`. They change consumer presentation only.
 `off` can suppress the projected finding and its review row; it does not erase the underlying limitation or change
-resource coverage in **Aurelia Resources**. Version 1 also owns `authoredSources.excludedRoots`; see the shared
+resource coverage in **Aurelia Resources**. A hidden count is for the displayed project, not the current file.
+If all findings are hidden, there is nothing to select for that project. See the shared
 [Project Configuration](https://github.com/aurelia/aurelia-ls/blob/main/docs/project-configuration.md) contract for
 defaults and failure behavior.
 
