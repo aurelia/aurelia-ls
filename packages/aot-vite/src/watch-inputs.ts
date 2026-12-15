@@ -3,14 +3,14 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { AotViteError } from "./aot-vite-error.js";
+import { conventionsEntry } from "./compiler-target.js";
 import type { AotConventionOptions } from "./contracts.js";
+
+const fromAdapter = createRequire(import.meta.url);
 
 /** Match the official HTML loader's file-pair search, including earlier candidates that are absent today. */
 export function runtimeStyleInputs(html: string, options?: AotConventionOptions): readonly string[] {
-  // Resolve from the actual plugin, not an unrelated top-level installation. Its public
-  // normalizer merges and orders custom extensions with this version's defaults.
-  const plugin = createRequire(import.meta.url).resolve("@aurelia/vite-plugin");
-  const { preprocessOptions } = createRequire(plugin)("@aurelia/plugin-conventions") as {
+  const { preprocessOptions } = fromAdapter(conventionsEntry) as {
     readonly preprocessOptions: (options?: AotConventionOptions) => Required<Pick<AotConventionOptions,
       "enableConventions" | "cssExtensions" | "templateExtensions" | "useProcessedFilePairFilename">>;
   };
