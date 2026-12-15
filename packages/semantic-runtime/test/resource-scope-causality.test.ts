@@ -4,6 +4,13 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 
 import { createSemanticRuntime } from '../src/index.js';
+import { AppWorldResourceVisibilityComposer } from '../src/configuration/app-world-resource-visibility.js';
+import { Container } from '../src/di/container.js';
+import { ContainerResourceSlot } from '../src/di/container-slot.js';
+import { ContainerIdentityKind } from '../src/kernel/identity.js';
+import { AttributePatternDefinition } from '../src/resources/attribute-pattern-definition.js';
+import { ResourceDefinitionIndex, ResourceDefinitionIndexEntry } from '../src/resources/resource-definition-index.js';
+import { ResourceTargetReference } from '../src/resources/resource-reference.js';
 import {
   TemplateResourceScopeExclusionReason,
   TemplateResourceScopeLane,
@@ -12,6 +19,39 @@ import {
 const packageRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 
 describe('template resource-scope causality', () => {
+  test('keeps parsed slots in discovery order when a missing or syntax-only product cannot authorize aliases', async () => {
+    const runtime = await createSemanticRuntime({
+      workspaceRoot: pressureFixture('resource-registration-duplicates'),
+      storeKey: 'resource-scope-parsed-slots',
+    });
+    try {
+      const { emission: { appWorld } } = await runtime.openApp({ analysisDepth: 'runtime-topology' });
+      const handles = runtime.workspace.store.handles;
+      const container = new Container(
+        handles.product('slots'), handles.identity('slots'), ContainerIdentityKind.Root, null, null, null,
+      );
+      const syntax = new AttributePatternDefinition(
+        handles.product('pattern'), null, null, new ResourceTargetReference(null, null, 'Pattern'), [],
+      );
+      const definitions = new ResourceDefinitionIndex([new ResourceDefinitionIndexEntry('pattern', 'Pattern', null, syntax)]);
+      const names = ['unresolved', 'first', 'unknown', 'second'];
+      names.forEach((name, index) => {
+        container.registerResource(new ContainerResourceSlot(
+          handles.product(name), container.toReference(), `au:resource:custom-element:${name}`,
+          handles.identity(name), null, index % 2 === 0 ? null : syntax.productHandle, null, null, null,
+        ));
+      });
+
+      const scope = new AppWorldResourceVisibilityComposer().construct(
+        container, appWorld.diWorld, appWorld.configuredResources, definitions, null,
+      );
+      expect(scope.resources.map((resource) => resource.name)).toEqual(names);
+      expect(scope.lookups.map((lookup) => lookup.winner)).toEqual(scope.resources);
+    } finally {
+      runtime.retireWorkspaceIncarnation();
+    }
+  });
+
   test('retains DI duplicate, alias, and partial-registration losses without changing effective winners', async () => {
     const runtime = await createSemanticRuntime({
       workspaceRoot: pressureFixture('resource-registration-duplicates'),

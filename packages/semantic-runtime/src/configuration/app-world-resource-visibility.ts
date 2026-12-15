@@ -24,7 +24,6 @@ import {
   TemplateResourceScopeResolution,
 } from '../template/compiler-world.js';
 import {
-  sameTemplateVisibleResource,
   TemplateResourceVisibilityKind,
   TemplateVisibleResource,
 } from '../template/compiler-world-reference.js';
@@ -66,8 +65,9 @@ export class AppWorldResourceVisibilityComposer {
 class AppWorldResourceVisibilityFrame {
   private readonly resources: TemplateVisibleResource[] = [];
   private readonly exclusions: TemplateResourceScopeExclusion[] = [];
-  private readonly seenLookupKeys = new Set<string>();
-  private readonly seenResourceProducts = new Set<ProductHandle>();
+  // Parsed keys can carry a product without a projectable definition. They count for exclusions
+  // but must not authorize folding later keys into aliases of the first one.
+  private readonly resolvedProducts = new Set<ProductHandle>();
   private readonly winnerByLookupKey = new Map<string, VisibleResourceWinner>();
   private readonly winnerByResourceProduct = new Map<ProductHandle, VisibleResourceWinner>();
   private readonly blockedByLookupKey = new Map<string, TemplateResourceScopeBlockedLookup>();
@@ -94,7 +94,6 @@ class AppWorldResourceVisibilityFrame {
       if (this.winnerByLookupKey.has(blocked.lookupKey) || this.blockedByLookupKey.has(blocked.lookupKey)) {
         continue;
       }
-      this.seenLookupKeys.add(blocked.lookupKey);
       this.blockedByLookupKey.set(blocked.lookupKey, blocked);
     }
   }
@@ -113,25 +112,15 @@ class AppWorldResourceVisibilityFrame {
       winner.sourceAddressHandle,
     ));
     return new TemplateResourceScopeResolution(
-      this.effectiveResources(),
+      this.resources,
       terminalAppScopeExclusions(this.exclusions, this.winnerByLookupKey),
       lookups,
       [...this.blockedByLookupKey.values()],
     );
   }
 
-  private effectiveResources(): readonly TemplateVisibleResource[] {
-    const winners = [...this.winnerByLookupKey.values()].map((winner) => winner.resource);
-    const rootProductHandle = rootComponentDefinition(this.appRoot, this.resourceDefinitions)?.productHandle ?? null;
-    return this.resources.filter((resource, index) => {
-      if (resource.resourceProductHandle === rootProductHandle) return true;
-      if (!winners.some((winner) => sameTemplateVisibleResource(winner, resource))) return false;
-      return this.resources.findIndex((candidate) => sameTemplateVisibleResource(candidate, resource)) === index;
-    });
-  }
-
   private addVisibleSlotResource(visibleSlot: VisibleContainerResourceSlot): void {
-    if (this.seenLookupKeys.has(visibleSlot.resourceKey)) {
+    if (this.winnerByLookupKey.has(visibleSlot.resourceKey)) {
       this.recordVisibleSlotConflict(visibleSlot);
       return;
     }
@@ -149,12 +138,11 @@ class AppWorldResourceVisibilityFrame {
     if (configuredResource == null || configuredResource.resource.productHandle == null) {
       return false;
     }
-    if (this.seenResourceProducts.has(configuredResource.resource.productHandle)) {
+    if (this.resolvedProducts.has(configuredResource.resource.productHandle)) {
       this.rememberNormalizedSlot(visibleSlot, configuredResource.resource.productHandle);
       return true;
     }
-    this.seenLookupKeys.add(visibleSlot.resourceKey);
-    this.seenResourceProducts.add(configuredResource.resource.productHandle);
+    this.resolvedProducts.add(configuredResource.resource.productHandle);
     const resource = new TemplateVisibleResource(
       configuredResource.resource.resourceKind,
       configuredResource.resource.name,
@@ -165,13 +153,7 @@ class AppWorldResourceVisibilityFrame {
       visibleSlot.visibilityKind,
       visibleSlot.sourceAddressHandle ?? configuredResource.resource.sourceAddressHandle,
     );
-    this.resources.push(resource);
-    this.rememberWinner(
-      resource,
-      visibleSlotLane(visibleSlot),
-      [visibleSlot.resourceKey],
-      visibleSlot.keySourceAddressHandle,
-    );
+    this.rememberWinner(visibleSlot, resource);
     return true;
   }
 
@@ -182,7 +164,7 @@ class AppWorldResourceVisibilityFrame {
     }
     if (
       resourceDefinition.productHandle != null
-      && this.seenResourceProducts.has(resourceDefinition.productHandle)
+      && this.resolvedProducts.has(resourceDefinition.productHandle)
     ) {
       this.rememberNormalizedSlot(visibleSlot, resourceDefinition.productHandle);
       return true;
@@ -193,17 +175,10 @@ class AppWorldResourceVisibilityFrame {
       visibleSlot.sourceAddressHandle,
     );
     if (resource == null) return false;
-    this.seenLookupKeys.add(visibleSlot.resourceKey);
     if (resource.resourceProductHandle != null) {
-      this.seenResourceProducts.add(resource.resourceProductHandle);
+      this.resolvedProducts.add(resource.resourceProductHandle);
     }
-    this.resources.push(resource);
-    this.rememberWinner(
-      resource,
-      visibleSlotLane(visibleSlot),
-      [visibleSlot.resourceKey],
-      visibleSlot.keySourceAddressHandle,
-    );
+    this.rememberWinner(visibleSlot, resource);
     return true;
   }
 
@@ -212,7 +187,6 @@ class AppWorldResourceVisibilityFrame {
     if (parsedKey == null || parsedKey.resourceKind === ResourceDefinitionKind.BindingCommand) {
       return;
     }
-    this.seenLookupKeys.add(visibleSlot.resourceKey);
     const resource = new TemplateVisibleResource(
       parsedKey.resourceKind,
       parsedKey.name,
@@ -223,28 +197,18 @@ class AppWorldResourceVisibilityFrame {
       visibleSlot.visibilityKind,
       visibleSlot.sourceAddressHandle,
     );
-    this.resources.push(resource);
-    this.rememberWinner(
-      resource,
-      visibleSlotLane(visibleSlot),
-      [visibleSlot.resourceKey],
-      visibleSlot.keySourceAddressHandle,
-    );
+    this.rememberWinner(visibleSlot, resource);
   }
 
   retainRootOwnerResource(): void {
     const rootDefinition = rootComponentDefinition(this.appRoot, this.resourceDefinitions);
-    if (rootDefinition == null) return;
+    if (rootDefinition?.productHandle == null || this.winnerByResourceProduct.has(rootDefinition.productHandle)) return;
     const root = visibleResourceForDefinition(
       rootDefinition,
       TemplateResourceVisibilityKind.AppRoot,
       this.appRoot?.component?.addressHandle ?? rootDefinition.sourceAddressHandle,
     );
-    if (root == null || this.resources.some((resource) =>
-      resource.resourceProductHandle != null
-      && resource.resourceProductHandle === root.resourceProductHandle
-    )) return;
-    this.resources.unshift(root);
+    if (root != null) this.resources.unshift(root);
   }
 
   private addVisibleSlotExclusion(visible: VisibleContainerResourceSlotExclusion): void {
@@ -349,7 +313,6 @@ class AppWorldResourceVisibilityFrame {
   ): void {
     const winner = this.winnerByResourceProduct.get(resourceProductHandle);
     if (winner != null) {
-      this.seenLookupKeys.add(visibleSlot.resourceKey);
       this.winnerByLookupKey.set(visibleSlot.resourceKey, new VisibleResourceWinner(
         winner.resource,
         visibleSlotLane(visibleSlot),
@@ -358,21 +321,17 @@ class AppWorldResourceVisibilityFrame {
     }
   }
 
-  private rememberWinner(
-    resource: TemplateVisibleResource,
-    lane: TemplateResourceScopeLane,
-    lookupKeys: readonly string[],
-    sourceAddressHandle: TemplateVisibleResource['sourceAddressHandle'],
-  ): void {
-    const winner = new VisibleResourceWinner(resource, lane, sourceAddressHandle);
+  // Only a first winner appends a row. Known products spend additional aliases through rememberNormalizedSlot;
+  // parsed keys retain their distinct kind/name even if their product is absent or shared. The root owner is
+  // the only context-only insertion, so the resulting order needs no second lookup or deduplication pass.
+  private rememberWinner(visibleSlot: VisibleContainerResourceSlot, resource: TemplateVisibleResource): void {
+    const winner = new VisibleResourceWinner(resource, visibleSlotLane(visibleSlot), visibleSlot.keySourceAddressHandle);
+    this.resources.push(resource);
+    this.winnerByLookupKey.set(visibleSlot.resourceKey, winner);
     if (resource.resourceProductHandle != null) {
       this.winnerByResourceProduct.set(resource.resourceProductHandle, winner);
     }
-    for (const key of lookupKeys) {
-      this.winnerByLookupKey.set(key, winner);
-    }
   }
-
 }
 
 interface VisibleContainerResourceSlot {
