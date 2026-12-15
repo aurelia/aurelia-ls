@@ -4,6 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const { chromium } = require("playwright");
 const vscode = require("vscode");
+const { observeF2Attempt, observeFocusedRename } = require("./f2-attempt.cjs");
 
 const workspaceRoot = process.env.AURELIA_LS_EXTENSION_HOST_WORKSPACE;
 const extensionId = "AureliaEffect.aurelia-2";
@@ -43,6 +44,9 @@ suite("extension-host IDE reliability", () => {
   let subscription;
   let diagnosticsSubscription;
   let renameUiPage;
+  let attempt;
+  const modes = ["closed", "open"];
+  const title = mode => `real F2 state rename is one undo unit with my-app.ts ${mode}`;
 
   suiteSetup(async () => {
     subscription = vscode.workspace.onDidChangeTextDocument((event) => {
@@ -88,17 +92,33 @@ suite("extension-host IDE reliability", () => {
     diagnosticsSubscription?.dispose();
   });
 
-  setup(async () => {
+  setup(async function() {
+    const mode = modes.find(candidate => title(candidate) === this.currentTest.title);
+    if (mode) {
+      attempt = observeF2Attempt(vscode, mode, relativeWorkspacePath, captureWorkspaceStage);
+      attempt.stage("before-reset");
+    }
     changeLog = [];
     diagnosticsChangeLog = [];
     await resetWorkspaceToBaseline();
+    attempt?.stage("after-reset");
     changeLog = [];
     diagnosticsChangeLog = [];
   });
 
-  for (const targetMode of ["closed", "open"]) {
-    test(`real F2 state rename is one undo unit with my-app.ts ${targetMode}`, async () => {
-      await runStateF2Journey(renameUiPage, targetMode);
+  teardown(async function() {
+    if (!attempt) return;
+    const current = attempt;
+    attempt = undefined;
+    const receipt = await current.finish(this.currentTest.state);
+    const file = path.join(workspaceRoot, "..", `state-rename-real-f2-${current.targetMode}-attempt.json`);
+    fs.writeFileSync(file, JSON.stringify(receipt, null, 2));
+    console.log("[aurelia-extension-host] real F2 attempt", file);
+  });
+
+  for (const targetMode of modes) {
+    test(title(targetMode), async () => {
+      await runStateF2Journey(renameUiPage, targetMode, attempt);
     }).timeout(REAL_F2_RELIABILITY_TIMEOUT_MS);
   }
 
@@ -1005,7 +1025,7 @@ async function connectRenameUiPage() {
   throw new Error(`rename UI driver found no VS Code workbench page on CDP port ${port}`);
 }
 
-async function runStateF2Journey(page, targetMode) {
+async function runStateF2Journey(page, targetMode, attempt) {
   const affected = ["src/my-app.html", "src/my-app.ts"];
   if (targetMode === "open") {
     await showDocument("src/my-app.ts");
@@ -1017,10 +1037,19 @@ async function runStateF2Journey(page, targetMode) {
   const before = captureWorkspaceStage("before-rename");
   assert.strictEqual(before.files["src/my-app.ts"].isOpen, targetMode === "open");
   assertStateTokenContract(before, "state", 11, 0, affected, "before rename");
+  for (const rel of affected) {
+    assert.strictEqual(before.files[rel].isDirty, false, `Unexpected dirty input: ${rel}`);
+    assert.strictEqual(before.files[rel].diskSha256, sha256(workspaceBaseline.get(rel)), `Disk drift: ${rel}`);
+    assert.strictEqual(before.files[rel].effectiveSha256, before.files[rel].diskSha256, `Buffer drift: ${rel}`);
+  }
 
   changeLog = [];
-  await renameThroughF2(page, origin, "state.selectionProgressPercent", "state", "state2");
-  await waitForStateTokenContract("state2", 11, 0, affected, "after real F2 rename");
+  try {
+    await renameThroughF2(page, origin, "state.selectionProgressPercent", "state", "state2", attempt);
+    await waitForStateTokenContract("state2", 11, 0, affected, "after real F2 rename");
+  } finally {
+    attempt.stage("after-attempt");
+  }
   await waitForRenamePersistencePolicy(before, targetMode, "after real F2 rename");
   await waitForDiagnosticsClean(affected, "after real F2 rename");
   const renamed = captureWorkspaceStage("after-rename");
@@ -1088,7 +1117,7 @@ async function runStateF2Journey(page, targetMode) {
   console.log(`[aurelia-extension-host] real F2 receipt ${receiptPath}`);
 }
 
-async function renameThroughF2(page, document, needle, oldName, newName) {
+async function renameThroughF2(page, document, needle, oldName, newName, attempt) {
   const editor = await vscode.window.showTextDocument(document, { preview: false });
   const position = positionForNeedle(document, needle, oldName);
   editor.selection = new vscode.Selection(position, position);
@@ -1105,7 +1134,8 @@ async function renameThroughF2(page, document, needle, oldName, newName) {
     "real F2 journey should find a Monaco editor input");
   const editorInput = editorInputs.last();
   await editorInput.focus();
-  await page.waitForFunction(() => document.activeElement?.matches(".native-edit-context, textarea.inputarea"));
+  attempt.watch(await page.waitForFunction(observeFocusedRename));
+  attempt.checkpoint("F2", { position });
   await page.keyboard.press("F2");
   const input = page.locator(".rename-box input.rename-input").first();
   try {
@@ -1134,13 +1164,18 @@ async function renameThroughF2(page, document, needle, oldName, newName) {
     }));
     throw new Error(`native F2 did not expose the rename input; ui=${JSON.stringify(uiState)}; ${error.message}`);
   }
-  assert.strictEqual(await input.inputValue(), oldName,
+  const initial = await input.inputValue();
+  attempt.checkpoint("offered", { initial });
+  assert.strictEqual(initial, oldName,
     "native rename input should initialize with the authored state token");
   await input.fill(newName);
-  assert.strictEqual(await input.inputValue(), newName,
+  const typed = await input.inputValue();
+  attempt.checkpoint("submit", { typed });
+  assert.strictEqual(typed, newName,
     "native rename input should contain the requested state2 token");
   await input.press("Enter");
   await input.waitFor({ state: "hidden", timeout: 60_000 });
+  attempt.checkpoint("hidden");
 }
 
 async function renameThroughProvider(document, needle, oldName, newName) {
