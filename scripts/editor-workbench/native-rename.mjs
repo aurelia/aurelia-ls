@@ -72,18 +72,19 @@ async function check({ page, read, snap }) {
   assert.equal(read("app.ts"), script);
   assert.equal(read("app.html"), template);
 
+  // VS Code can persist a refactoring before the next renderer observation.
+  // Assert the result, not a transient dirty tab.
+  const persist = async (label, expectedScript, expectedTemplate) => {
+    const saved = () => read("app.ts") === expectedScript && read("app.html") === expectedTemplate;
+    await until(label + " applied", async () => saved() || await page.locator(".tab.dirty").count());
+    await saveAll(page);
+    await until(label + " exact files", saved);
+    await snap(label);
+  };
   await f2(page, "greeting", "salute");
-  const dirty = page.locator(".tab.dirty").first();
-  await dirty.waitFor();
-  await saveAll(page);
-  await snap("saved");
-  assert.equal(read("app.ts"), script.replaceAll("greeting", "salute"));
-  assert.equal(read("app.html"), template.replaceAll("greeting", "salute"));
+  await persist("saved", script.replaceAll("greeting", "salute"), template.replaceAll("greeting", "salute"));
   await page.keyboard.press("Control+z");
-  await dirty.waitFor();
-  await saveAll(page);
-  assert.equal(read("app.ts"), script);
-  assert.equal(read("app.html"), template);
+  await persist("undo", script, template);
 
   const line = script.slice(0, script.indexOf("const localValue")).split("\n").length;
   await page.keyboard.press("Control+g");
@@ -92,11 +93,7 @@ async function check({ page, read, snap }) {
   await input.press("Enter");
   await input.waitFor({ state: "hidden" });
   await f2(page, "localValue", "renamedLocal");
-  await dirty.waitFor();
-  await saveAll(page);
-  await snap("local");
-  assert.equal(read("app.ts"), script.replaceAll("localValue", "renamedLocal"));
-  assert.equal(read("app.html"), template);
+  await persist("local", script.replaceAll("localValue", "renamedLocal"), template);
   await until("native local rename", () => trace().split(/\r?\n(?=\d{4}-\d\d-\d\d )/u).some(entry =>
     entry.includes("Sending request 'textDocument/rename - ") && entry.includes('"newName": "renamedLocal"')));
 }
