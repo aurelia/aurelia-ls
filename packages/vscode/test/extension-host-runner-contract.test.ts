@@ -771,8 +771,7 @@ describe("Extension Host support runner", () => {
       .toContain("--installed-vsix may only be provided once");
   });
 
-  test("keeps installed hosts on the inert driver and does not disable installed extensions", () => {
-    const source = readFileSync(runnerPath, "utf8");
+  test("uses the inert driver's extension mode and the external product-support harness", () => {
     const suiteSource = readFileSync(
       fileURLToPath(new URL("extension-host/suite/index.cjs", import.meta.url)),
       "utf8",
@@ -781,14 +780,6 @@ describe("Extension Host support runner", () => {
       fileURLToPath(new URL("extension-host/suite/product-surface.test.cjs", import.meta.url)),
       "utf8",
     );
-    const start = source.indexOf("export async function runInstalledVsixExtensionHostTests");
-    const end = source.indexOf("function extensionHostEnvironment", start);
-    const installed = source.slice(start, end);
-    expect(start).toBeGreaterThanOrEqual(0);
-    expect(installed).toContain("extensionDevelopmentPath: installedDriverRoot");
-    expect(installed).toContain("verifyInstalledInventory(receipt");
-    expect(installed).toContain("requireSameRepositoryState(before");
-    expect(installed).not.toContain('"--disable-extensions"');
     expect(suiteSource).not.toContain("product.extensionMode");
     expect(suiteSource).not.toContain("driver.extensionMode");
     expect(suiteSource).toContain("driverApi?.extensionMode");
@@ -799,7 +790,7 @@ describe("Extension Host support runner", () => {
   test("installs one verified VSIX and revalidates it around the full host suite", async () => {
     const root = join(contractTempRoot, randomUUID());
     const repositoryRoot = resolve(dirname(runnerPath), "../../..");
-    const repositoryHead = "b".repeat(40);
+    const repositoryHead = createHash("sha256").update(root).digest("hex").slice(0, 40);
     const installedRoot = resolve(
       dirname(runnerPath),
       `../../../.temp/vscode-extension-host/installed/${repositoryHead.slice(0, 12)}/current-stable`,
@@ -829,30 +820,27 @@ describe("Extension Host support runner", () => {
           vscodeEngine: "^1.91.0",
         }),
       });
-      const calls = {
-        artifactVerification: 0,
-        install: 0,
-        inventory: 0,
-        launch: 0,
-        receipt: 0,
-        repository: 0,
-        report: 0,
-      };
-      const inventoryContexts: unknown[][] = [];
+      const calls: string[] = [];
+      const driver = resolve(dirname(runnerPath), "../test/installed-driver");
       const runner = await import(pathToFileURL(runnerPath).href);
       const plan = runner.parseRunnerArguments([
         "--worker",
         "--current-stable",
         "--installed-vsix",
-        "--shard=product-support",
       ]);
-      const result = await runner.runExtensionHostTests(plan, {
+      const run = (changeBundle = false) => runner.runExtensionHostTests(plan, {
         artifactPaths: () => ({ vsix: artifactPath }),
+        allocateEditorUiPort: () => 9411,
         electron: {
           ProgressReportStage: { ResolvedVersion: "resolvedVersion" },
           makeConsoleReporter: async () => ({ error() {}, report() {} }),
-          downloadAndUnzipVSCode: async ({ reporter }: { reporter: { report(value: unknown): void } }) => {
-            reporter.report({ stage: "resolvedVersion", version: "1.123.4" });
+          downloadAndUnzipVSCode: async (options: {
+            reporter: { report(value: unknown): void };
+            extensionDevelopmentPath: string;
+          }) => {
+            calls.push("resolve");
+            expect(options.extensionDevelopmentPath).toBe(driver);
+            options.reporter.report({ stage: "resolvedVersion", version: "1.123.4" });
             return process.execPath;
           },
           runTests: async (options: {
@@ -860,15 +848,21 @@ describe("Extension Host support runner", () => {
             extensionTestsEnv: Record<string, string>;
             launchArgs: string[];
           }) => {
-            calls.launch += 1;
-            expect(options.extensionDevelopmentPath.replaceAll("\\", "/"))
-              .toMatch(/packages\/vscode\/test\/installed-driver$/u);
-            expect(options.extensionTestsEnv.AURELIA_LS_EXTENSION_HOST_PRODUCT_MODE)
-              .toBe("installed-vsix");
-            expect(options.extensionTestsEnv.AURELIA_LS_INSTALLED_PRODUCT_PATH)
-              .toBe(productRoot);
+            const env = options.extensionTestsEnv;
+            const shard = env.AURELIA_LS_EXTENSION_HOST_SHARD;
+            calls.push(shard);
+            expect(options.extensionDevelopmentPath).toBe(driver);
+            expect(env.AURELIA_LS_EXTENSION_HOST_PRODUCT_MODE).toBe("installed-vsix");
+            expect(env.AURELIA_LS_INSTALLED_PRODUCT_PATH).toBe(productRoot);
+            expect(options.launchArgs).toContain(`--user-data-dir=${join(root, shard, "profile", "user-data")}`);
+            expect(options.launchArgs).toContain(`--extensions-dir=${join(installedRoot, "extensions")}`);
             expect(options.launchArgs).not.toContain("--disable-extensions");
+            const ui = shard !== "worker-lifecycle";
+            expect(env.AURELIA_LS_EDITOR_UI_CDP_PORT).toBe(ui ? "9411" : undefined);
+            expect(options.launchArgs.filter(arg => arg.startsWith("--remote-debugging-")))
+              .toEqual(ui ? ["--remote-debugging-address=127.0.0.1", "--remote-debugging-port=9411"] : []);
             completeMockLaunch(options);
+            if (changeBundle) writeFileSync(join(productRoot, "dist/extension.cjs"), "drift");
           },
         },
         gitState: () => ({ head: repositoryHead, status: "", submodules: "exact" }),
@@ -879,31 +873,32 @@ describe("Extension Host support runner", () => {
             Minimum191: "vscode-1.91-vsix-source",
             Current: "vscode-target-platform-size",
           },
-          requireArtifactReceipt: () => { calls.receipt += 1; },
-          requireSameRepositoryState: () => { calls.repository += 1; },
+          requireArtifactReceipt: () => calls.push("receipt"),
+          requireSameRepositoryState: () => calls.push("repository"),
           requireSuccessfulProcess: () => {},
           runChildProcess: async () => ({ exitCode: 0, signal: null, error: null }),
           testElectronEvidence: () => ({}),
           verifyInstalledInventory: (...args: unknown[]) => {
-            calls.inventory += 1;
-            inventoryContexts.push(args.slice(-2));
+            calls.push("inventory");
+            expect(args.slice(0, 2)).toEqual([receipt, productRoot]);
+            expect(args.slice(-2)).toEqual(["1.123.4", "vscode-target-platform-size"]);
           },
         },
         installVsix: async () => {
-          calls.install += 1;
+          calls.push("install");
           return { exitCode: 0, signal: null, error: null };
         },
         packageJson: { name: "aurelia-2", version: "0.5.1" },
-        prepareWorkspace: () => mockProductSupportWorkspace(root),
-        authenticateReport: () => { calls.report += 1; },
+        prepareWorkspace: (shard: string) => mockProductSupportWorkspace(join(root, shard)),
+        authenticateReport: () => calls.push("report"),
         verifyVsix: async () => {
-          calls.artifactVerification += 1;
+          calls.push("archive");
           return receipt;
         },
       });
 
-      expect(result).toMatchObject({
-        passed: 1,
+      expect(await run()).toMatchObject({
+        passed: 3,
         focusedGrep: Boolean(process.env.AURELIA_LS_EXTENSION_HOST_GREP),
         artifactPath,
         artifactSha256: receipt.artifact.sha256,
@@ -912,19 +907,14 @@ describe("Extension Host support runner", () => {
         resolvedVersion: "1.123.4",
         versionLane: "current-stable",
       });
-      expect(calls).toEqual({
-        artifactVerification: 2,
-        install: 1,
-        inventory: 2,
-        launch: 1,
-        receipt: 2,
-        repository: 1,
-        report: 1,
-      });
-      expect(inventoryContexts).toEqual([
-        ["1.123.4", "vscode-target-platform-size"],
-        ["1.123.4", "vscode-target-platform-size"],
+      expect(calls).toEqual([
+        "archive", "receipt", "resolve", "install", "inventory",
+        "worker-lifecycle", "inventory", "rename-reliability", "inventory",
+        "product-support", "report", "inventory", "archive", "receipt", "repository",
       ]);
+      calls.length = 0;
+      await expect(run(true)).rejects.toThrow(/Installed VSIX static contract changed/u);
+      expect(calls.slice(-2)).toEqual(["worker-lifecycle", "inventory"]);
     } finally {
       assertContractTempPath(root);
       rmSync(root, { recursive: true, force: true });
@@ -953,10 +943,28 @@ describe("Extension Host support runner", () => {
       .toContain("may only run the product-support shard");
   });
 
-  test("rejects a minimum download that does not resolve exactly to 1.91.0", () => {
-    expect(readMinimumResolutionFailure()).toContain(
+  test("requires one exact resolved version before preparing a shard", async () => {
+    const runner = await import(pathToFileURL(runnerPath).href);
+    const plan = runner.parseRunnerArguments(["--worker", "--minimum", "--shard=rename-reliability"]);
+    const resolveVersions = (...versions: unknown[]) => runner.runExtensionHostTests(plan, {
+      electron: {
+        ProgressReportStage: { ResolvedVersion: "resolvedVersion" },
+        makeConsoleReporter: () => ({ report() {} }),
+        downloadAndUnzipVSCode: ({ reporter }: { reporter: { report(value: unknown): void } }) => {
+          for (const version of versions) reporter.report({ stage: "resolvedVersion", version });
+          return "mock-vscode";
+        },
+      },
+      prepareWorkspace: () => { throw new Error("workspace must not materialize"); },
+    });
+    await expect(resolveVersions("1.92.0")).rejects.toThrow(
       "minimum Extension Host lane resolved 1.92.0; expected exactly 1.91.0",
     );
+    await expect(resolveVersions()).rejects.toThrow(/did not report an exact version/u);
+    await expect(resolveVersions("1.92.0", "1.91.0")).rejects.toThrow(/reported 2 exact versions/u);
+    await expect(resolveVersions("1.91.0", "1.91.0")).rejects.toThrow(/reported 2 exact versions/u);
+    await expect(resolveVersions("1.91.0-insider")).rejects.toThrow(/non-stable version/u);
+    await expect(resolveVersions(["1.91.0"])).rejects.toThrow(/non-stable version/u);
   });
 
   test("does not start an editor UI driver for the IPC control", () => {
@@ -3244,6 +3252,8 @@ function readExecutionProbe(transport: "--worker" | "--ipc" = "--worker"): Execu
         runTests: async (options) => {
           activeLaunches += 1;
           maxConcurrentLaunches = Math.max(maxConcurrentLaunches, activeLaunches);
+          if (!options.launchArgs.includes("--disable-extensions")) throw new Error("development extension isolation");
+          if (options.extensionTestsEnv.AURELIA_LS_EXTENSION_HOST_PRODUCT_MODE !== "development") throw new Error("mode");
           launches.push({
             shard: options.extensionTestsEnv.AURELIA_LS_EXTENSION_HOST_SHARD,
             expectedActualVersion:
@@ -3329,34 +3339,6 @@ function readExecutionProbe(transport: "--worker" | "--ipc" = "--worker"): Execu
   expect(result.status).toBe(0);
   const outputLines = result.stdout.trim().split(/\r?\n/u);
   return JSON.parse(outputLines.at(-1) ?? "") as ExecutionProbe;
-}
-
-function readMinimumResolutionFailure(): string {
-  const runnerUrl = new URL("../scripts/run-extension-host-tests.mjs", import.meta.url).href;
-  const source = `
-    const runner = await import(${JSON.stringify(runnerUrl)});
-    const plan = runner.parseRunnerArguments([
-      "--worker", "--minimum", "--shard=rename-reliability",
-    ]);
-    await runner.runExtensionHostTests(plan, {
-      electron: {
-        ProgressReportStage: { ResolvedVersion: "resolvedVersion" },
-        makeConsoleReporter: async () => ({ error() {}, report() {} }),
-        downloadAndUnzipVSCode: async ({ reporter }) => {
-          reporter.report({ stage: "resolvedVersion", version: "1.92.0" });
-          return "mock-vscode";
-        },
-        runTests: async () => { throw new Error("launch must not run"); },
-      },
-      prepareWorkspace: () => { throw new Error("workspace must not materialize"); },
-    });
-  `;
-  const result = spawnSync(process.execPath, ["--input-type=module", "--eval", source], {
-    encoding: "utf8",
-    windowsHide: true,
-  });
-  expect(result.status).not.toBe(0);
-  return `${result.stdout}\n${result.stderr}`;
 }
 
 function writeContractFiles(root: string, files: Readonly<Record<string, string>>): void {

@@ -242,46 +242,37 @@ export async function runExtensionHostTests(plan, dependencies = {}) {
     return runInstalledVsixExtensionHostTests(plan, dependencies);
   }
   const electron = dependencies.electron ?? await import("@vscode/test-electron");
-  const prepareWorkspace = dependencies.prepareWorkspace ?? prepareTestWorkspace;
-  const authenticateReport = dependencies.authenticateReport
-    ?? authenticateProductSupportReport;
-  const staticContractHasher = dependencies.staticContractHasher
-    ?? (dependencies.staticContractSha256 == null
-      ? () => extensionHostStaticContractSha256(extensionDevelopmentPath)
-      : () => dependencies.staticContractSha256);
-  const allocateEditorUiPort = dependencies.allocateEditorUiPort ?? allocateLoopbackPort;
-  const staticContractSha256 = plan.shards.includes("product-support")
-    ? staticContractHasher()
-    : null;
-  const {
-    downloadAndUnzipVSCode,
-    makeConsoleReporter,
-    ProgressReportStage,
-    runTests,
-  } = electron;
+  const readDevelopmentContract = dependencies.staticContractHasher
+    ?? (() => dependencies.staticContractSha256 ?? extensionHostStaticContractSha256(extensionDevelopmentPath));
+  const staticContractSha256 = plan.shards.includes("product-support") ? readDevelopmentContract() : null;
   console.log(
     `[aurelia-extension-host] resolving vscode=${plan.versionLane} `
       + `transport=${plan.transport} shards=${plan.shards.join(",")}`,
   );
-  const consoleReporter = await makeConsoleReporter();
-  let resolvedVersion;
-  const vscodeExecutablePath = await downloadAndUnzipVSCode({
+  const host = await resolveTestHost(plan, electron, extensionDevelopmentPath);
+  return launchShards(plan, host, dependencies, { staticContractSha256, readDevelopmentContract });
+}
+
+async function resolveTestHost(plan, electron, driverRoot) {
+  const consoleReporter = await electron.makeConsoleReporter();
+  const versions = [];
+  const vscodeExecutablePath = await electron.downloadAndUnzipVSCode({
     version: plan.version,
-    extensionDevelopmentPath,
+    extensionDevelopmentPath: driverRoot,
     reporter: {
       error: (error) => consoleReporter.error(error),
       report: (report) => {
         consoleReporter.report(report);
-        if (report.stage === ProgressReportStage.ResolvedVersion) {
-          resolvedVersion = report.version;
-        }
+        if (report.stage === electron.ProgressReportStage.ResolvedVersion) versions.push(report.version);
       },
     },
   });
-  if (resolvedVersion === undefined) {
-    throw new Error("VS Code download resolution did not report an exact version.");
+  const [resolvedVersion] = versions;
+  if (versions.length > 1) {
+    throw new Error(`VS Code download resolution reported ${versions.length} exact versions; expected one.`);
   }
-  if (!/^\d+\.\d+\.\d+$/u.test(resolvedVersion)) {
+  if (resolvedVersion == null) throw new Error("VS Code download resolution did not report an exact version.");
+  if (typeof resolvedVersion !== "string" || !/^\d+\.\d+\.\d+$/u.test(resolvedVersion)) {
     throw new Error(`VS Code download resolution reported a non-stable version: ${resolvedVersion}`);
   }
   if (plan.versionLane === "minimum" && resolvedVersion !== minimumVSCodeVersion) {
@@ -289,7 +280,17 @@ export async function runExtensionHostTests(plan, dependencies = {}) {
       `The minimum Extension Host lane resolved ${resolvedVersion}; expected exactly ${minimumVSCodeVersion}.`,
     );
   }
+  return { vscodeExecutablePath, resolvedVersion, driverRoot, runTests: electron.runTests };
+}
 
+// Selection and launch are identical except for where the product is loaded.
+// Development pins the support build. A single VSIX install spans all shards
+// and is independently reauthenticated after every successful launch.
+async function launchShards(plan, host, dependencies, { staticContractSha256, readDevelopmentContract, installed }) {
+  const { resolvedVersion, vscodeExecutablePath, driverRoot, runTests } = host;
+  const prepareWorkspace = dependencies.prepareWorkspace ?? prepareTestWorkspace;
+  const authenticateReport = dependencies.authenticateReport ?? authenticateProductSupportReport;
+  const allocateEditorUiPort = dependencies.allocateEditorUiPort ?? allocateLoopbackPort;
   const selection = createTestSelection();
   for (const shard of plan.shards) {
     const workspace = prepareWorkspace(shard, {
@@ -298,50 +299,38 @@ export async function runExtensionHostTests(plan, dependencies = {}) {
       versionLane: plan.versionLane,
       resolvedVersion,
     });
-    console.log(
-      `[aurelia-extension-host] launching shard=${shard} `
-        + `requestedVersion=${plan.versionLane} transport=${plan.transport}`,
-    );
-    const editorUiPort = needsEditorUi(plan, shard)
-      ? await allocateEditorUiPort()
-      : null;
-    const extensionTestsEnv = extensionHostEnvironment(
-      plan,
-      shard,
-      workspace,
-      resolvedVersion,
-      editorUiPort,
-    );
+    if (installed == null) {
+      console.log(
+        `[aurelia-extension-host] launching shard=${shard} `
+          + `requestedVersion=${plan.versionLane} transport=${plan.transport}`,
+      );
+    }
+    const port = needsEditorUi(plan, shard) ? await allocateEditorUiPort() : null;
     const fullShard = await selection.launch(runTests, {
       vscodeExecutablePath,
-      extensionDevelopmentPath,
+      extensionDevelopmentPath: driverRoot,
       extensionTestsPath,
       launchArgs: [
         workspace.testWorkspace,
         `--user-data-dir=${workspace.userDataDirectory}`,
-        `--extensions-dir=${workspace.extensionsDirectory}`,
-        "--disable-extensions",
+        `--extensions-dir=${installed?.extensionsDirectory ?? workspace.extensionsDirectory}`,
+        ...(installed == null ? ["--disable-extensions"] : []),
         "--disable-workspace-trust",
         "--skip-welcome",
         "--skip-release-notes",
-        ...(editorUiPort == null
-          ? []
-          : [
-              "--remote-debugging-address=127.0.0.1",
-              `--remote-debugging-port=${editorUiPort}`,
-            ]),
+        ...(port == null ? [] : ["--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${port}`]),
       ],
-      extensionTestsEnv,
+      extensionTestsEnv: extensionHostEnvironment(plan, shard, workspace, resolvedVersion, port, installed),
     });
     if (shard === "product-support") {
-      const postRunStaticContractSha256 = staticContractHasher();
-      if (postRunStaticContractSha256 !== staticContractSha256) {
+      if (installed == null && readDevelopmentContract() !== staticContractSha256) {
         throw new Error("The Extension Host static contract changed during launch.");
       }
       if (fullShard || existsSync(workspace.resourceDiscoveryReport)) {
         authenticateReport({ plan, resolvedVersion, staticContractSha256, workspace });
       }
     }
+    installed?.recheck();
   }
   return selection.finish();
 }
@@ -379,27 +368,8 @@ export async function runInstalledVsixExtensionHostTests(plan, dependencies = {}
     throw new Error("Verified VSIX bytes changed before Extension Host acceptance.");
   }
 
-  const consoleReporter = await electron.makeConsoleReporter();
-  let resolvedVersion;
-  const vscodeExecutablePath = await electron.downloadAndUnzipVSCode({
-    version: plan.version,
-    extensionDevelopmentPath: installedDriverRoot,
-    reporter: {
-      error: (error) => consoleReporter.error(error),
-      report: (report) => {
-        consoleReporter.report(report);
-        if (report.stage === electron.ProgressReportStage.ResolvedVersion) resolvedVersion = report.version;
-      },
-    },
-  });
-  if (resolvedVersion == null) throw new Error("VS Code download resolution did not report an exact version.");
-  if (!/^\d+\.\d+\.\d+$/u.test(resolvedVersion)) {
-    throw new Error(`Installed Extension Host resolution reported a non-stable version: ${resolvedVersion}.`);
-  }
-  if (plan.versionLane === "minimum" && resolvedVersion !== minimumVSCodeVersion) {
-    throw new Error(`The minimum installed Extension Host lane resolved ${resolvedVersion}; expected ${minimumVSCodeVersion}.`);
-  }
-
+  const host = await resolveTestHost(plan, electron, installedDriverRoot);
+  const { resolvedVersion, vscodeExecutablePath } = host;
   const installedRoot = join(tempRoot, "installed", before.head.slice(0, 12), plan.versionLane);
   const extensionsDirectory = join(installedRoot, "extensions");
   assertInside(tempRoot, installedRoot);
@@ -417,66 +387,35 @@ export async function runInstalledVsixExtensionHostTests(plan, dependencies = {}
   const installResult = await (dependencies.installVsix ?? runChildProcess)(installInvocation);
   const installCompleted = Date.now();
   requireSuccessfulProcess(installResult, "Installed VSIX Extension Host installation");
-  let product = discoverInstalledProduct(extensionsDirectory, receipt.identity);
   const packageManifestProfile = plan.versionLane === "minimum"
     ? installedPackageManifestProfile.Minimum191
     : installedPackageManifestProfile.Current;
-  verifyInstalledInventory(receipt, product.extensionPath, {
-    startedEpochMilliseconds: installStarted,
-    completedEpochMilliseconds: installCompleted,
-  }, resolvedVersion, packageManifestProfile);
-
-  const staticContractSha256 = extensionHostStaticContractSha256(product.extensionPath);
-  const installedProductPath = product.extensionPath;
-  const selection = createTestSelection();
-  for (const shard of plan.shards) {
-    const workspace = (dependencies.prepareWorkspace ?? prepareTestWorkspace)(shard, {
-      transport: plan.transport,
-      version: plan.version,
-      versionLane: plan.versionLane,
-      resolvedVersion,
-    });
-    const editorUiPort = needsEditorUi(plan, shard)
-      ? await (dependencies.allocateEditorUiPort ?? allocateLoopbackPort)()
-      : null;
-    const env = extensionHostEnvironment(plan, shard, workspace, resolvedVersion, editorUiPort, {
-      product,
-      identity: receipt.identity,
-      extensionsDirectory,
-    });
-    const fullShard = await selection.launch(electron.runTests, {
-      vscodeExecutablePath,
-      extensionDevelopmentPath: installedDriverRoot,
-      extensionTestsPath,
-      launchArgs: [
-        workspace.testWorkspace,
-        `--user-data-dir=${workspace.userDataDirectory}`,
-        `--extensions-dir=${extensionsDirectory}`,
-        "--disable-workspace-trust",
-        "--skip-welcome",
-        "--skip-release-notes",
-        ...(editorUiPort == null ? [] : ["--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${editorUiPort}`]),
-      ],
-      extensionTestsEnv: env,
-    });
-    if (shard === "product-support" && (fullShard || existsSync(workspace.resourceDiscoveryReport))) {
-      (dependencies.authenticateReport ?? authenticateProductSupportReport)({
-        plan, resolvedVersion, staticContractSha256, workspace,
-      });
-    }
-    product = discoverInstalledProduct(extensionsDirectory, receipt.identity);
-    if (!sameHostPath(product.extensionPath, installedProductPath)) {
+  const installWindow = { startedEpochMilliseconds: installStarted, completedEpochMilliseconds: installCompleted };
+  function verifyInstallation(expectedPath) {
+    const { extensionPath } = discoverInstalledProduct(extensionsDirectory, receipt.identity);
+    if (expectedPath != null && !sameHostPath(extensionPath, expectedPath)) {
       throw new Error("Installed VSIX product path changed during full host acceptance.");
     }
-    verifyInstalledInventory(receipt, product.extensionPath, {
-      startedEpochMilliseconds: installStarted,
-      completedEpochMilliseconds: installCompleted,
-    }, resolvedVersion, packageManifestProfile);
-    if (extensionHostStaticContractSha256(product.extensionPath) !== staticContractSha256) {
-      throw new Error("Installed VSIX static contract changed during full host acceptance.");
-    }
+    verifyInstalledInventory(receipt, extensionPath, installWindow, resolvedVersion, packageManifestProfile);
+    return extensionPath;
   }
-  const counts = selection.finish();
+
+  const installedProductPath = verifyInstallation();
+  const staticContractSha256 = extensionHostStaticContractSha256(installedProductPath);
+  const counts = await launchShards(plan, host, dependencies, {
+    staticContractSha256,
+    installed: {
+      extensionPath: installedProductPath,
+      extensionsDirectory,
+      identity: receipt.identity,
+      recheck() {
+        const path = verifyInstallation(installedProductPath);
+        if (extensionHostStaticContractSha256(path) !== staticContractSha256) {
+          throw new Error("Installed VSIX static contract changed during full host acceptance.");
+        }
+      },
+    },
+  });
   const finalReceipt = await verifyArtifact(dependencies.archiveDependencies ?? {});
   requireArtifactReceipt(finalReceipt, before);
   if (JSON.stringify(finalReceipt) !== JSON.stringify(receipt)) throw new Error("VSIX receipt changed during full host acceptance.");
@@ -528,7 +467,7 @@ function extensionHostEnvironment(plan, shard, workspace, resolvedVersion, edito
     AURELIA_LS_EXTENSION_HOST_PRODUCT_MODE: installed == null ? "development" : "installed-vsix",
     AURELIA_LS_EXTENSION_HOST_HARNESS_ROOT: extensionDevelopmentPath,
     ...(installed == null ? {} : {
-      AURELIA_LS_INSTALLED_PRODUCT_PATH: installed.product.extensionPath,
+      AURELIA_LS_INSTALLED_PRODUCT_PATH: installed.extensionPath,
       AURELIA_LS_INSTALLED_EXTENSIONS_ROOT: installed.extensionsDirectory,
       AURELIA_LS_INSTALLED_SOURCE_EXTENSION_ROOT: extensionDevelopmentPath,
       AURELIA_LS_INSTALLED_DRIVER_ROOT: installedDriverRoot,
