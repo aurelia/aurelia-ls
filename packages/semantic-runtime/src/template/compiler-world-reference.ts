@@ -135,6 +135,37 @@ export function sameTemplateVisibleResource(
     && left.sourceAddressHandle === right.sourceAddressHandle;
 }
 
+/** Scope-local membership. A handle narrows the search; only the full ordered witness decides equality. */
+export class TemplateVisibleResourceSet {
+  private readonly buckets = new Map<string, TemplateVisibleResource[]>();
+
+  static lookupWinners(lookups: Iterable<{ readonly winner: TemplateVisibleResource }>): TemplateVisibleResourceSet {
+    const winners = new TemplateVisibleResourceSet();
+    for (const lookup of lookups) winners.addIfAbsent(lookup.winner);
+    return winners;
+  }
+
+  has(resource: TemplateVisibleResource): boolean {
+    return this.buckets.get(this.key(resource))?.some((entry) =>
+      entry === resource || sameTemplateVisibleResource(entry, resource)
+    ) ?? false;
+  }
+
+  addIfAbsent(resource: TemplateVisibleResource): boolean {
+    if (this.has(resource)) return false;
+    const key = this.key(resource);
+    const bucket = this.buckets.get(key);
+    if (bucket == null) this.buckets.set(key, [resource]);
+    else bucket.push(resource);
+    return true;
+  }
+
+  private key(resource: TemplateVisibleResource): string {
+    return resource.resourceProductHandle ?? resource.definitionProductHandle
+      ?? resource.resourceIdentityHandle ?? resource.sourceAddressHandle ?? resource.name;
+  }
+}
+
 /** Reference to a compiler service without retaining a runtime singleton instance. */
 export class TemplateCompilerServiceReference {
   constructor(

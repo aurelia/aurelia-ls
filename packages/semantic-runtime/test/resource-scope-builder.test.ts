@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import type { IdentityHandle, ProductHandle } from '../src/kernel/handles.js';
+import type { AddressHandle, IdentityHandle, ProductHandle } from '../src/kernel/handles.js';
 import { ResourceDefinitionKind } from '../src/resources/resource-kind.js';
 import {
   TemplateResourceScopeExclusionReason,
@@ -84,6 +84,47 @@ describe('template resource-scope merging', () => {
       lookup.winner.resourceProductHandle === routeOwner.resourceProductHandle
     )).toBe(false);
     expect(resolution.exclusions).toEqual([]);
+  });
+
+  test('matches cloned winners but retains distinct same-product witnesses in context order', () => {
+    const member = visibleResource('card', 'product:card', ['a', 'b']);
+    const winner = visibleResource('card', 'product:card', ['a', 'b']);
+    const lookup = new TemplateResourceScopeLookup(
+      'au:resource:custom-element:card', winner, TemplateResourceScopeLane.Inherited, null,
+    );
+    const child = visibleResource('child', 'product:child');
+    const reordered = visibleResource('card', 'product:card', ['b', 'a']);
+    const duplicate = visibleResource('card', 'product:card', ['b', 'a']);
+    const open = new TemplateVisibleResource(
+      member.resourceKind, member.name, member.aliases, member.resourceProductHandle, member.resourceIdentityHandle,
+      member.definitionProductHandle, TemplateResourceVisibilityKind.Open, null,
+    );
+    const sourced = new TemplateVisibleResource(
+      member.resourceKind, member.name, member.aliases, member.resourceProductHandle, member.resourceIdentityHandle,
+      member.definitionProductHandle, member.visibilityKind, 'source:card' as AddressHandle,
+    );
+
+    const resolution = mergeVisibleResourceScopeResolution(
+      [child], [member, reordered, open, sourced], [], [lookup], [], [duplicate],
+    );
+    expect(resolution.resources).toEqual([reordered, open, sourced, child, member]);
+    expect(resolution.resources[0]).toBe(reordered);
+    expect(resolution.resources.at(-1)).toBe(member);
+    expect(resolution.lookups[0]?.winner).toBe(winner);
+  });
+
+  test('reuses inherited context only when every handleless witness is already present', () => {
+    const context = (alias: string) => new TemplateVisibleResource(
+      ResourceDefinitionKind.CustomElement, 'card', [alias], null, null, null,
+      TemplateResourceVisibilityKind.Routeable, null,
+    );
+    const inherited = [context('first'), context('second')];
+    const retained = [context('second'), context('first')];
+    expect(mergeVisibleResourceScopeResolution([], inherited, [], [], [], retained).resources).toBe(inherited);
+    const added = context('third');
+    const result = mergeVisibleResourceScopeResolution([], inherited, [], [], [], [...retained, added]);
+    expect(result.resources).toEqual([...inherited, added]);
+    expect(result.lookups).toEqual([]);
   });
 
   test('retains the exact local winner and inherited loser for a shadowed runtime key', () => {

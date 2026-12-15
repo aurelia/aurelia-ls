@@ -26,6 +26,7 @@ import {
 import {
   sameTemplateVisibleResource,
   TemplateVisibleResource,
+  TemplateVisibleResourceSet,
 } from './compiler-world-reference.js';
 import type { TemplateResourceVisibilityKind } from './compiler-world-reference.js';
 
@@ -80,15 +81,7 @@ export function mergeVisibleResourceScopeResolution(
   /** Additional compiler-context membership that owns no lookup key; inherited context members always persist. */
   retainedContextResources: readonly TemplateVisibleResource[] | null = null,
 ): TemplateResourceScopeResolution {
-  if (
-    preferred.length === 0
-    && (
-      retainedContextResources == null
-      || retainedContextResources.every((retained) =>
-        inherited.some((resource) => sameTemplateVisibleResource(resource, retained))
-      )
-    )
-  ) {
+  if (preferred.length === 0 && alreadyRetained(inherited, retainedContextResources)) {
     return new TemplateResourceScopeResolution(
       inherited,
       inheritedExclusions,
@@ -96,13 +89,8 @@ export function mergeVisibleResourceScopeResolution(
       inheritedBlockedLookups,
     );
   }
-  const inheritedContextResources = inherited.filter((resource) =>
-    !inheritedLookups.some((lookup) => sameTemplateVisibleResource(lookup.winner, resource))
-  );
-  const contextResources = distinctVisibleResources([
-    ...inheritedContextResources,
-    ...(retainedContextResources ?? []),
-  ]);
+  const inheritedWinners = TemplateVisibleResourceSet.lookupWinners(inheritedLookups);
+  const inheritedContextResources = inherited.filter((resource) => !inheritedWinners.has(resource));
   const localLookups = new Map<string, TemplateResourceScopeLookup>();
   const localBlockedLookups = new Map<string, TemplateResourceScopeBlockedLookup>();
   // Every parent row becomes inherited relative to this derived compiler scope, irrespective of the lane it had in
@@ -213,10 +201,12 @@ export function mergeVisibleResourceScopeResolution(
     ...localResources,
     ...inherited,
   ], effectiveLookups.values());
-  const effectiveResources = distinctVisibleResources([
-    ...contextResources,
+  const seen = new TemplateVisibleResourceSet();
+  const effectiveResources = [
+    ...inheritedContextResources,
+    ...(retainedContextResources ?? []),
     ...lookupResources,
-  ]);
+  ].filter((resource) => seen.addIfAbsent(resource));
   const winnerByLookupKey = new Map([...effectiveLookups].map(([key, lookup]) => [
     key,
     new ResourceScopeWinner(lookup.winner, lookup.lane, lookup.sourceAddressHandle),
@@ -229,16 +219,17 @@ export function mergeVisibleResourceScopeResolution(
   );
 }
 
-function distinctVisibleResources(
-  resources: readonly TemplateVisibleResource[],
-): readonly TemplateVisibleResource[] {
-  const distinct: TemplateVisibleResource[] = [];
-  for (const resource of resources) {
-    if (!distinct.some((candidate) => sameTemplateVisibleResource(candidate, resource))) {
-      distinct.push(resource);
-    }
+function alreadyRetained(
+  inherited: readonly TemplateVisibleResource[],
+  retained: readonly TemplateVisibleResource[] | null,
+): boolean {
+  if (retained == null || retained.length === 0) return true;
+  if (retained.length === 1) {
+    return inherited.some((resource) => sameTemplateVisibleResource(resource, retained[0]!));
   }
-  return distinct;
+  const members = new TemplateVisibleResourceSet();
+  for (const resource of inherited) members.addIfAbsent(resource);
+  return retained.every((resource) => members.has(resource));
 }
 
 function isAttributeRegistrationResource(resource: TemplateVisibleResource): boolean {
@@ -292,11 +283,11 @@ function distinctLookupWinners(
   preferredOrder: readonly TemplateVisibleResource[],
   lookups: Iterable<TemplateResourceScopeLookup>,
 ): readonly TemplateVisibleResource[] {
-  const effectiveWinners = [...lookups].map((lookup) => lookup.winner);
+  const effectiveWinners = TemplateVisibleResourceSet.lookupWinners(lookups);
   const resources: TemplateVisibleResource[] = [];
   const seenProducts = new Set<ProductHandle>();
   for (const resource of preferredOrder) {
-    if (!effectiveWinners.some((winner) => sameTemplateVisibleResource(winner, resource))) {
+    if (!effectiveWinners.has(resource)) {
       continue;
     }
     const handle = resource.resourceProductHandle;

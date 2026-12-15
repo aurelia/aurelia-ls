@@ -30,8 +30,8 @@ import {
 } from '../resources/resource-kind.js';
 import type { ResourceDefinitionKind } from '../resources/resource-kind.js';
 import {
-  sameTemplateVisibleResource,
   TemplateResourceVisibilityKind,
+  TemplateVisibleResourceSet,
   type TemplateVisibleResource,
 } from '../template/compiler-world-reference.js';
 import {
@@ -331,12 +331,10 @@ export function readSemanticTemplateResourceAvailability(
 
   const selected = requestedScope ?? selectedScopes[0]!;
   const selectedScope = selected.selection.resource.compilation.compilerWorld.resourceScope;
-  const exactLookupWinners = distinctVisibleLookupWinners(selectedScope.lookups.map((lookup) => lookup.winner));
+  const exactLookupWinners = TemplateVisibleResourceSet.lookupWinners(selectedScope.lookups);
   // Preserve the established broad-scope presentation order while excluding owner-only and other non-winning rows.
-  const exactWinners = selectedScope.resources.filter((resource) =>
-    exactLookupWinners.some((winner) => sameTemplateVisibleResource(winner, resource))
-  );
-  const rows = exactWinners
+  const rows = selectedScope.resources
+    .filter((resource) => exactLookupWinners.has(resource))
     .map((visibleResource) => {
       const resource = inventory.rowForVisibleResource(visibleResource);
       return resource == null
@@ -381,18 +379,6 @@ export function readSemanticTemplateResourceAvailability(
       coverage,
     },
   );
-}
-
-function distinctVisibleLookupWinners(
-  resources: readonly TemplateVisibleResource[],
-): readonly TemplateVisibleResource[] {
-  const rows: TemplateVisibleResource[] = [];
-  for (const resource of resources) {
-    if (!rows.some((candidate) => sameTemplateVisibleResource(candidate, resource))) {
-      rows.push(resource);
-    }
-  }
-  return rows;
 }
 
 /** @internal Shared exact-identity projection used by bounded resource inquiry families. */
