@@ -440,6 +440,25 @@ selectors return `result=unsupported` with the accepted affordance.
 related queries. `includeAppProfile` and `includeAppQueryClaimProfiles` are
 profiling fields and are normally omitted.
 
+### Diagnostic coverage and paging (development build)
+
+Read `coverage` on the diagnostic answer itself. For a batch, inspect each
+`structuredContent.value.value.rows[i].answer`; a complete batch can contain
+incomplete answers. The app overview samples only available products.
+
+An `authoringTemplateLimit` can leave one of several owners of the **same**
+HTML file unchecked. A truncated answer can return every observed diagnostic
+(even zero) with `presentation.complete: true`. That flag describes the
+presentation of the observed rows, not coverage of all eligible owners.
+Conversely, `page.size: 0` can return zero of two rows with complete coverage.
+Paging changes which results you see, not which owners were checked.
+
+Follow the reason in the diagnostic answer's `value.displayText`. For an
+authoring limit, repeat the same diagnostic query without the limit and
+without the old cursor. A later limited request can reuse that wider
+analysis. Don't infer truncation from the limit alone or assume that
+removing it can repair a source-discovery gap.
+
 ### Review a router link (development preview)
 
 On a saved template, put the cursor **inside the value** of a root link.

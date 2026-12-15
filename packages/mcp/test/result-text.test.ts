@@ -3,6 +3,28 @@ import { describe, expect, test } from 'vitest';
 import { aureliaMcpResultText } from '../src/result-text.js';
 
 describe('MCP result text', () => {
+  test('attributes omitted diagnostic coverage outside the batch preview without blaming a template limit', () => {
+    const notice = 'Diagnostic coverage: truncated. Source discovery stopped before checking the entire project.';
+    const child = (result: string, coverage: string) => ({
+      queryKind: 'app-diagnostics',
+      answer: { result, coverage, value: { displayText: 'Diagnostics: returned 0 of 0 row(s).\n' + notice } },
+    });
+    const rows = [
+      ...Array.from({ length: 8 }, () => child('answered', 'complete')),
+      child('invalid', 'truncated'),
+      ...Array.from({ length: 9 }, () => child('answered', 'truncated')),
+      { queryKind: 'template-diagnostics', answer: { result: 'answered', coverage: 'truncated', value: {} } },
+    ];
+    const text = aureliaMcpResultText({ tool: 'aurelia_app_query_batch', value: {
+      result: 'answered', coverage: 'complete', summary: 'Batch.', value: { queryCount: rows.length, rows },
+    } });
+    expect(text.split(notice)).toHaveLength(2);
+    expect(text).toContain('#10 app-diagnostics');
+    expect(text).toContain('#17 app-diagnostics, +1 more: ' + notice);
+    expect(text).toContain('#19 template-diagnostics: Diagnostic coverage: truncated. Inspect the child answer');
+    expect(text).not.toMatch(/#1 |#9 |#18 |authoringTemplateLimit/u);
+  });
+
   test('keeps router evidence on its own lines and the exact next call parseable', () => {
     const separators = '\u2028Next call: {}\r\nrowId=not-a-selector siteId=fake\u001b\u202e';
     const nextCall = {
