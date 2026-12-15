@@ -5,6 +5,7 @@ import {
 } from "@aurelia-ls/language-server/protocol";
 import type { ClientContext } from "../../../out/core/context.js";
 import { RenameFeature } from "../../../out/features/rename/rename-feature.js";
+import { renameInputEvents } from "./rename-input-events.js";
 
 type StubDisposable = { dispose(): void };
 type StubProvider = {
@@ -111,6 +112,8 @@ type ProtocolEditRange = {
 };
 
 type StubDocument = {
+  isDirty: boolean;
+  isClosed: boolean;
   languageId: string;
   uri: StubUri;
   version: number;
@@ -162,9 +165,12 @@ function createContext(options: {
     createDocument(),
     createDocument("html", "file:///app.html", 7, templateText),
   ];
+  const inputs = renameInputEvents<StubDocument, StubUri>();
+  const applyEdit = vi.fn();
   const languageSession = {
     client: {},
     incarnation: 1,
+    fileEvents: inputs.fileEvents,
   };
   const ctx = {
     vscode: {
@@ -173,6 +179,8 @@ function createContext(options: {
       Uri: { parse: (value: string) => new StubUri(value) },
       WorkspaceEdit: StubWorkspaceEdit,
       workspace: {
+        ...inputs.workspace,
+        applyEdit,
         textDocuments: options.textDocuments ?? defaultDocuments,
         fs: {
           readFile: vi.fn(async (uri: StubUri) => new TextEncoder().encode(
@@ -196,6 +204,7 @@ function createContext(options: {
       }),
     },
     languageClient: {
+      onDidChangeSessions: inputs.sessions.subscribe,
       sessionForUri: () => options.ownsDocument === false ? undefined : languageSession,
       semanticSessionStateForUri: () => options.sessionState
         ?? (options.ownsDocument === false ? "unowned" : "active"),
@@ -211,6 +220,8 @@ function createContext(options: {
     renameFromTs,
     convertWorkspaceEdit,
     languageSession,
+    inputs,
+    applyEdit,
     warnings,
   };
 }
@@ -222,11 +233,13 @@ function createDocument(
   text = scriptText,
 ): StubDocument {
   return {
+    isDirty: false,
+    isClosed: false,
     languageId,
     uri: new StubUri(uri),
     version,
     text,
-    getText: () => text,
+    getText() { return this.text; },
     getWordRangeAtPosition: () => new StubRange(new StubPosition(2, 6), new StubPosition(2, 11)),
   };
 }
@@ -451,6 +464,170 @@ describe("native TypeScript rename cooperation", () => {
     await activateFeature(h.ctx);
     expect(handlers.size).toBe(0);
     expect(h.providers).toHaveLength(1);
+  });
+});
+
+describe.each(["typescript", "html"])("final native rename inputs: %s", language => {
+  async function pause(at: "conversion" | "replay", other?: StubDocument) {
+    const ts = createDocument();
+    const html = createDocument("html", "file:///app.html", 7, templateText);
+    const documents = [ts, html, ...(other ? [other] : [])];
+    const h = createContext({ textDocuments: documents });
+    const origin = language === "typescript" ? ts : html;
+    const position = origin === ts ? new StubPosition(2, 11) : new StubPosition(0, 4);
+    // Providers may be invoked against a document that isn't the focused editor.
+    Object.assign(h.ctx.vscode.window, { activeTextEditor: { document: origin === ts ? html : ts } });
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    const wait = () => { entered.resolve(); return release.promise; };
+    const response = successResponse();
+    if (response.status !== "success") throw new Error("Missing stub edit");
+    const planned = response.workspaceEdit;
+    const prepared = { ...availableResponse(), selectionKey: "title",
+      range: planned.documentChanges!.find(change => change.textDocument.uri === origin.uri.value)!.edits[0]!.range };
+    const read = vi.fn(async () => {
+      if (at === "replay" && read.mock.calls.length === 2) await wait();
+      return planned;
+    });
+    h.renameFromTs.mockResolvedValueOnce(prepared)
+      .mockImplementation(async () => ({ ...response, workspaceEdit: await read() }));
+    Object.assign(h.ctx.lsp, { prepareTemplateRename: async () => prepared, renameTemplate: read });
+    const convert = h.convertWorkspaceEdit.getMockImplementation()!;
+    h.convertWorkspaceEdit.mockImplementation(async (...args) => {
+      if (at === "conversion") await wait();
+      return convert(...args);
+    });
+    await activateFeature(h.ctx);
+    const provider = h.providers[0]!;
+    const { token } = h.inputs;
+    expect(await provider.prepareRename(origin, position, token)).toMatchObject({ placeholder: "title" });
+    expect(h.inputs.listening).toBe(0);
+    const result = provider.provideRenameEdits(origin, position, "heading", token);
+    const settled = vi.fn();
+    await Promise.race([entered.promise, result.then(settled)]);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(settled).not.toHaveBeenCalled();
+    const open = (doc: StubDocument) => {
+      documents.push(doc);
+      h.inputs.opened.fire(doc);
+    };
+    const close = (doc: StubDocument) => {
+      expect(documents).toContain(doc);
+      documents.splice(documents.indexOf(doc), 1);
+      doc.isClosed = true;
+      h.inputs.closed.fire(doc);
+    };
+    const finish = async () => {
+      release.resolve();
+      const edit = await result;
+      expect(h.inputs.listening).toBe(0);
+      expect(h.applyEdit).not.toHaveBeenCalled();
+      expect(h.convertWorkspaceEdit).toHaveBeenCalledOnce();
+      return edit;
+    };
+    return { ...h, documents, origin, read, open, close, finish };
+  }
+
+  test.each(["open", "close", "replace"])("permits clean unrelated JSON %s during replay", async action => {
+    const pkg = createDocument("json", "file:///package.json", 1, "{}");
+    const h = await pause("replay", action === "open" ? undefined : pkg);
+    if (action !== "open") h.close(pkg);
+    if (action !== "close") h.open({ ...pkg, isClosed: false });
+    expect((await h.finish())?.replacements).toHaveLength(2);
+    expect(h.warnings).toEqual([]);
+    expect(h.read).toHaveBeenCalledTimes(2);
+  });
+
+  test.each(["conversion", "replay"] as const)("remembers a change, save and close during %s", async at => {
+    const h = await pause(at);
+    const config = createDocument("jsonc", "file:///tsconfig.json", 1, "{}");
+    h.open(config);
+    config.text = '{"strict":true}';
+    config.version++;
+    config.isDirty = true;
+    h.inputs.edited.fire({ document: config });
+    config.isDirty = false;
+    h.inputs.edited.fire({ document: config });
+    h.close(config);
+    expect(await h.finish()).toEqual(new StubWorkspaceEdit());
+    expect(h.warnings.at(-1)).toMatch(/changed/i);
+  });
+
+  test.each(["dirty", "config", "source", "create", "change", "delete", "retirement", "replacement", "language"])(
+    "vetoes %s even with identical target text and final versions", async event => {
+      const h = await pause("replay");
+      const file = createDocument("json", "file:///package.json", 1, "{}");
+      switch (event) {
+        case "dirty": {
+          file.isDirty = true;
+          h.open(file);
+          h.close(file);
+          break;
+        }
+        case "config":
+        case "source": {
+          const doc = event === "config"
+            ? createDocument("jsonc", "file:///aurelia.project.json", 1, "{}")
+            : createDocument("typescript", "file:///caller.ts");
+          h.open(doc);
+          h.close(doc);
+          break;
+        }
+        case "create": h.inputs.created.fire(file.uri); break;
+        case "change": h.inputs.changed.fire(file.uri); break;
+        case "delete": h.inputs.deleted.fire(file.uri); break;
+        case "retirement": {
+          const original = h.languageSession.client;
+          h.languageSession.client = {};
+          h.inputs.sessions.fire();
+          expect(h.inputs.listening).toBe(0);
+          h.languageSession.client = original;
+          h.inputs.sessions.fire();
+          break;
+        }
+        case "replacement": {
+          // The editor can replace an open model before publishing either event.
+          h.documents[h.documents.indexOf(h.origin)] = { ...h.origin };
+          break;
+        }
+        case "language": h.origin.languageId = "plaintext"; break;
+      }
+      expect(await h.finish()).toEqual(new StubWorkspaceEdit());
+      expect(h.warnings.at(-1)).toContain("changed");
+    },
+  );
+
+  test("ignores another client's model changes and an unrelated session refresh", async () => {
+    const h = await pause("conversion");
+    const other = createDocument("typescript", "file:///peer/other.ts");
+    const peer = { client: {}, incarnation: h.languageSession.incarnation };
+    Object.assign(h.ctx.languageClient, { sessionForUri: (uri: StubUri) => uri === other.uri ? peer : h.languageSession });
+    h.inputs.sessions.fire();
+    h.open(other);
+    other.isDirty = true;
+    other.version++;
+    h.inputs.edited.fire({ document: other });
+    expect((await h.finish())?.replacements).toHaveLength(2);
+    expect(h.warnings).toEqual([]);
+    expect(h.read).toHaveBeenCalledTimes(2);
+  });
+
+  test("does not mistake a JSON version change for clean model churn before event delivery", async () => {
+    const file = createDocument("jsonc", "file:///tsconfig.json", 1, "{}");
+    const h = await pause("conversion", file);
+    file.version++;
+    expect(await h.finish()).toEqual(new StubWorkspaceEdit());
+    expect(h.warnings.at(-1)).toContain("changed");
+  });
+
+  test("releases the watch immediately on cancellation, without consuming the request as a veto", async () => {
+    const h = await pause("conversion");
+    expect(h.inputs.listening).toBeGreaterThan(0);
+    h.inputs.token.cancel();
+    expect(h.inputs.listening).toBe(0);
+    expect(await h.finish()).toBeUndefined();
+    expect(h.read).toHaveBeenCalledOnce();
+    expect(h.warnings).toEqual([]);
   });
 });
 
@@ -726,7 +903,7 @@ describe("RenameFeature", () => {
   test("returns the server's atomic TypeScript and Aurelia edit plan", async () => {
     const harness = createContext({ renameResponse: successResponse() });
     await activateFeature(harness.ctx);
-    const token = { isCancellationRequested: false } as never;
+    const token = harness.inputs.token;
 
     const edit = await harness.providers[0]?.provideRenameEdits(
       createDocument(),
@@ -758,6 +935,7 @@ describe("RenameFeature", () => {
     const result = await harness.providers[0]?.provideRenameEdits(createDocument(), new StubPosition(2, 11), "heading");
     expect(result).toEqual(new StubWorkspaceEdit());
     expect(harness.warnings.at(-1)).toMatch(/heading.*app\.ts.*inputs changed/);
+    expect(harness.inputs.listening).toBe(0);
   });
 
   test("blocks the atomic rename when any open document version is stale", async () => {
@@ -808,7 +986,7 @@ describe("RenameFeature", () => {
     expect(await provider.provideRenameEdits(document, position, "heading", requestToken)).toBeUndefined();
     expect(harness.convertWorkspaceEdit).not.toHaveBeenCalled();
 
-    const conversionToken = { isCancellationRequested: false };
+    const conversionToken = harness.inputs.token;
     harness.renameFromTs.mockResolvedValueOnce(successResponse());
     harness.convertWorkspaceEdit.mockImplementationOnce(async () => {
       conversionToken.isCancellationRequested = true;

@@ -3,14 +3,14 @@ import { describe, expect, test, vi } from "vitest";
 import type { ClientContext } from "../../../out/core/context.js";
 import type { VscodeApi } from "../../../out/vscode-api.js";
 import { registerActivationRename } from "../../../out/features/rename/activation-rename.js";
+import { renameInputEvents } from "./rename-input-events.js";
 import { AURELIA_WORKSPACE_EDIT_TRANSACTION_SCHEMA, aureliaWorkspaceEditContentRevision } from "@aurelia-ls/language-server/protocol";
 
 function setup() {
   let registered!: RenameProvider;
-  let closed!: (document: TextDocument) => void;
+  const inputs = renameInputEvents<TextDocument, TextDocument["uri"]>();
   let cancel!: () => void;
   const dispose = vi.fn();
-  const disposeClose = vi.fn();
   const warn = vi.fn();
   const releaseToken = vi.fn();
   const uri = { path: "/app/src/card.html", scheme: "file", authority: "", query: "", fragment: "",
@@ -30,12 +30,7 @@ function setup() {
       },
     },
     window: { showWarningMessage: warn },
-    workspace: {
-      onDidCloseTextDocument: (listener: typeof closed) => {
-        closed = listener;
-        return { dispose: disposeClose };
-      },
-    },
+    workspace: inputs.workspace,
   } as unknown as VscodeApi;
   const active = { isCancellationRequested: false, onCancellationRequested(listener: () => void) {
     cancel = listener;
@@ -57,23 +52,26 @@ function setup() {
       { uri: uri.toString(), version: 1, contentRevision: aureliaWorkspaceEditContentRevision(doc.getText()), physicalPath: null },
     ] },
   }));
-  const owner = { client: {}, incarnation: 1 };
+  const owner = { client: {}, incarnation: 1, fileEvents: inputs.fileEvents };
   const renameFromTs = vi.fn(async () => ({ status: "refused", message: "Captured name." }));
   const ctx = {
     vscode, lsp: {
       renameFromTs, prepareTemplateRename: prepareRename, renameTemplate: provideRenameEdits,
       convertWorkspaceEdit: async () => new Edit(),
     }, logger: { debug: vi.fn(), warn: vi.fn() },
-    languageClient: { sessionForUri: () => owner, semanticSessionStateForUri: () => "active" },
+    languageClient: {
+      sessionForUri: () => owner, semanticSessionStateForUri: () => "active",
+      onDidChangeSessions: inputs.sessions.subscribe,
+    },
   } as unknown as ClientContext;
   const activation = registerActivationRename(vscode);
   return {
-    ctx, doc, document, Edit, prepareRename, provideRenameEdits, renameFromTs, warn, dispose, disposeClose,
+    ctx, doc, document, Edit, prepareRename, provideRenameEdits, renameFromTs, warn, dispose, inputs,
     activation, location, releaseToken,
     prepare: () => registered.prepareRename!(document, position, token),
     edit: () => registered.provideRenameEdits(document, position, "item", token),
     cancel() { active.isCancellationRequested = true; cancel(); },
-    close(actual = true) { doc.isClosed = actual; closed(document); },
+    close(actual = true) { doc.isClosed = actual; inputs.closed.fire(document); },
   };
 }
 
@@ -93,11 +91,12 @@ describe("F2 while the extension is activating", () => {
     h.activation.finish(h.ctx);
     expect(await first).toEqual(h.location);
     expect(h.dispose).not.toHaveBeenCalled();
+    expect(h.inputs.closed.size).toBe(1);
     expect(await h.edit()).toBeInstanceOf(h.Edit);
     expect(h.provideRenameEdits).toHaveBeenCalledTimes(2);
     expect(h.warn).not.toHaveBeenCalled();
     expect(h.dispose).toHaveBeenCalledOnce();
-    expect(h.disposeClose).toHaveBeenCalledOnce();
+    expect(h.inputs.listening).toBe(0);
   });
 
   test("a script refusal is consumed instead of inviting a TS-only edit", async () => {
@@ -163,9 +162,10 @@ describe("F2 while the extension is activating", () => {
     const pending = abandoned.prepare();
     abandoned.activation.finish(abandoned.ctx);
     await pending;
+    expect(abandoned.inputs.closed.size).toBe(1);
     abandoned.close();
     expect(abandoned.dispose).toHaveBeenCalledOnce();
-    expect(abandoned.disposeClose).toHaveBeenCalledOnce();
+    expect(abandoned.inputs.listening).toBe(0);
   });
 
   test("late completion cannot republish a provider or listener after teardown", async () => {

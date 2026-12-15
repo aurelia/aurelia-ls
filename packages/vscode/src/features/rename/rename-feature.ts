@@ -5,7 +5,8 @@ import type { ClientContext } from "../../core/context.js";
 import type { RenameFromTsResponse } from "../../types.js";
 import { assertWorkspaceEditTransactionCurrent } from "../../workspace-edit-versions.js";
 import { assertRenamePlan, nativeRenameBoundary } from "./native-rename.js";
-import { AureliaSemanticSessionState, type AureliaLanguageClientSession } from "../../client-core.js";
+import { AureliaSemanticSessionState } from "../../client-core.js";
+import { projectInputScope } from "../project-inputs.js";
 import { SCRIPT_LANGUAGE_IDS, TEMPLATE_LANGUAGE_IDS } from "../../client-languages.js";
 import { coordinateNativeTypeScriptRename } from "./typescript-native.js";
 
@@ -70,7 +71,12 @@ export function createRenameProvider(ctx: ClientContext): RenameProvider {
       boundary.edits(document, position, newName, token, async selectionKey => {
         const session = ownerFor(document);
         if (!session) return undefined;
-        const incarnation = session.incarnation;
+        const inputs = projectInputScope(ctx, document, session);
+        const assertSessionCurrent = () => {
+          if (!inputs.sameSession(document.uri)) {
+            throw new Error("Aurelia cross-domain rename was blocked because the workspace session changed; retry the rename.");
+          }
+        };
         const uri = document.uri.toString();
         const version = document.version;
         const script = SCRIPT_LANGUAGE_IDS.has(document.languageId);
@@ -80,7 +86,7 @@ export function createRenameProvider(ctx: ClientContext): RenameProvider {
         if (!script && selectionKey == null) {
           const prepared = await lsp.prepareTemplateRename(uri, position, token);
           if (token?.isCancellationRequested) return undefined;
-          assertSessionCurrent(ctx, document, session, incarnation);
+          assertSessionCurrent();
           if (!prepared) return undefined;
           selectionKey = prepared.selectionKey;
         }
@@ -90,29 +96,34 @@ export function createRenameProvider(ctx: ClientContext): RenameProvider {
 
         const plan = await read();
         if (token?.isCancellationRequested) return undefined;
-        assertSessionCurrent(ctx, document, session, incarnation);
+        assertSessionCurrent();
         if (!plan) return undefined;
-        const edit = await lsp.convertWorkspaceEdit(session, plan, token);
-        if (token?.isCancellationRequested) return undefined;
-        assertSessionCurrent(ctx, document, session, incarnation);
-        if (!edit) throw new Error("Aurelia rename returned no convertible workspace edit.");
+        // An unedited dependency can move and close before the final open-set check.
+        // Observe through conversion, semantic replay and disk/physical alias validation.
+        const watch = inputs.watch({
+          token, editTargets: plan.aureliaWorkspaceEditTransaction?.documents.map(row => row.uri) ?? [],
+        });
+        try {
+          const edit = await lsp.convertWorkspaceEdit(session, plan, token);
+          if (token?.isCancellationRequested) return undefined;
+          assertSessionCurrent();
+          if (!edit) throw new Error("Aurelia rename returned no convertible workspace edit.");
 
-        // Even an unedited caller can move during the semantic replay or disk/alias checks.
-        const inputs = new Map(vscode.workspace.textDocuments.filter(open =>
-          languageClient.sessionForUri(open.uri)?.client === session.client).map(open => [open, open.version]));
-        const fresh = await read();
-        if (token?.isCancellationRequested) return undefined;
-        assertSessionCurrent(ctx, document, session, incarnation);
-        assertRenamePlan(selectionKey, plan, fresh);
-        // Do not await another server request after validating the exact closed bytes and physical aliases.
-        await assertWorkspaceEditTransactionCurrent(vscode, plan, "Aurelia rename was blocked because target documents changed", edit);
-        assertSessionCurrent(ctx, document, session, incarnation);
-        const open = vscode.workspace.textDocuments.filter(item => languageClient.sessionForUri(item.uri)?.client === session.client);
-        if (open.length !== inputs.size || open.some(item => item.isClosed || inputs.get(item) !== item.version)) {
-          throw new Error("A document changed while checking the rename. Retry the rename.");
+          const fresh = await read();
+          if (token?.isCancellationRequested) return undefined;
+          assertSessionCurrent();
+          assertRenamePlan(selectionKey, plan, fresh);
+          // Keep the specific transaction refusal ahead of the broader session input check.
+          await assertWorkspaceEditTransactionCurrent(vscode, plan, "Aurelia rename was blocked because target documents changed", edit);
+          assertSessionCurrent();
+          if (!watch.editInputsCurrent()) {
+            throw new Error("The project inputs or workspace changed while checking the rename. Retry the rename.");
+          }
+          ctx.logger.debug(`[Rename] validated atomic transaction for ${edit.entries().length} files`);
+          return edit;
+        } finally {
+          watch.dispose();
         }
-        ctx.logger.debug(`[Rename] validated atomic transaction for ${edit.entries().length} files`);
-        return edit;
       }),
   };
 }
@@ -137,21 +148,6 @@ async function scriptEdit(
   if (result.status === "not-applicable") return null;
   if (result.status !== "success") throw new Error("Aurelia rename returned a prepare result for an edit request.");
   return result.workspaceEdit;
-}
-
-function assertSessionCurrent(
-  ctx: ClientContext,
-  document: TextDocument,
-  originatingSession: AureliaLanguageClientSession,
-  originatingIncarnation: number,
-): void {
-  const current = ctx.languageClient.sessionForUri(document.uri);
-  if (
-    current?.client !== originatingSession.client
-    || current.incarnation !== originatingIncarnation
-  ) {
-    throw new Error("Aurelia cross-domain rename was blocked because the workspace session changed; retry the rename.");
-  }
 }
 
 function scriptRenameFailure(response: Extract<RenameFromTsResponse, { status: "blocked" | "refused" }>): Error {

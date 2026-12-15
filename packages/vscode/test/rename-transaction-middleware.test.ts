@@ -18,6 +18,7 @@ import {
   aureliaWorkspaceEditContentRevision,
   type ProtocolWorkspaceEdit,
 } from "@aurelia-ls/language-server/protocol";
+import { renameInputEvents } from "./features/rename/rename-input-events.js";
 import { createRenameProvider } from "../out/features/rename/rename-feature.js";
 import { createMiddleware } from "../out/client-middleware.js";
 import { canonicalWorkspaceHostPath } from "../out/core/uri-identity.js";
@@ -59,7 +60,7 @@ describe("rename transaction middleware", () => {
       harness.originDocument as never,
       { line: 0, character: 3 } as never,
       "heading",
-      { isCancellationRequested: false } as never,
+      harness.inputs.token as never,
     );
 
     expect(edit).toBe(harness.convertedEdit);
@@ -82,7 +83,7 @@ describe("rename transaction middleware", () => {
       harness.originDocument as never,
       { line: 0, character: 3 } as never,
       "heading",
-      { isCancellationRequested: false } as never,
+      harness.inputs.token as never,
     )).resolves.toBe(harness.convertedEdit);
   });
 
@@ -95,7 +96,7 @@ describe("rename transaction middleware", () => {
       harness.originDocument as never,
       { line: 0, character: 3 } as never,
       "heading",
-      { isCancellationRequested: false } as never,
+      harness.inputs.token as never,
     )).resolves.toEqual(harness.veto);
     expect(harness.showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/target documents changed.*content changed/iu));
 
@@ -113,10 +114,69 @@ describe("rename transaction middleware", () => {
       harness.originDocument as never,
       { line: 0, character: 3 } as never,
       "heading",
-      { isCancellationRequested: false } as never,
+      harness.inputs.token as never,
     )).resolves.toEqual(harness.veto);
     expect(harness.showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/target documents changed.*content changed/iu));
   });
+
+  test("still observes a watcher-only dependency change during the final disk reads", async () => {
+    const h = renameHarness();
+    const read = h.vscode.workspace.fs.readFile;
+    const disk = vi.spyOn(h.vscode.workspace.fs, "readFile").mockImplementationOnce(async uri => {
+      const bytes = await read(uri);
+      h.inputs.changed.fire(new StubUri(pathToFileURL(path.join(h.root, "package.json")).toString()));
+      return bytes;
+    });
+    const result = await h.rename.provideRenameEdits(
+      h.originDocument as never, { line: 0, character: 3 } as never, "heading", h.inputs.token as never,
+    );
+    expect(disk).toHaveBeenCalledOnce();
+    expect(h.rawClient.sendRequest).toHaveBeenCalledTimes(2);
+    expect(result).toEqual(h.veto);
+    expect(h.showWarningMessage).toHaveBeenCalledWith(expect.stringContaining("changed"));
+    expect(h.inputs.listening).toBe(0);
+  });
+
+  test.each(["transient target", "physical alias", "unrelated"])(
+    "checks a clean JSON model against transaction identities: %s", async mode => {
+      // Exercise the trust boundary with a synthetic JSON target, not a claim about supported rename kinds.
+      const h = renameHarness({ jsonTarget: true, targetText: '{"caption": "title"}' });
+      let uri = pathToFileURL(h.targetPath).toString().replace("app.json", "%61pp.json");
+      if (mode === "physical alias") {
+        const alias = path.join(h.root, "alias");
+        symlinkDirectory(path.dirname(h.targetPath), alias);
+        uri = pathToFileURL(path.join(alias, "app.json")).toString();
+      } else if (mode === "unrelated") {
+        const other = path.join(h.root, "package.json");
+        writeFileSync(other, h.targetText);
+        uri = pathToFileURL(other).toString();
+      }
+      const model = stubDocument(uri, "json", 1, h.targetText);
+      h.rawClient.sendRequest.mockResolvedValueOnce(h.protocolEdit).mockImplementationOnce(async () => {
+        h.vscode.workspace.textDocuments.push(model);
+        h.inputs.opened.fire(model);
+        if (mode === "transient target") {
+          h.vscode.workspace.textDocuments.pop();
+          model.isClosed = true;
+          h.inputs.closed.fire(model);
+        }
+        return h.protocolEdit;
+      });
+      const result = await h.rename.provideRenameEdits(
+        h.originDocument as never, { line: 0, character: 3 } as never, "heading", h.inputs.token as never,
+      );
+      if (mode === "unrelated") {
+        expect(result).toBe(h.convertedEdit);
+        expect(h.showWarningMessage).not.toHaveBeenCalled();
+      } else {
+        expect(result).toEqual(h.veto);
+        expect(h.showWarningMessage).toHaveBeenCalledWith(expect.stringContaining(
+          mode === "physical alias" ? "aliases an open document" : "changed",
+        ));
+      }
+      expect(h.inputs.listening).toBe(0);
+    },
+  );
 
   test("refuses the whole rename when an open target version mutates during conversion", async () => {
     const harness = renameHarness({ openTarget: true });
@@ -129,7 +189,7 @@ describe("rename transaction middleware", () => {
       harness.originDocument as never,
       { line: 0, character: 3 } as never,
       "heading",
-      { isCancellationRequested: false } as never,
+      harness.inputs.token as never,
     )).resolves.toEqual(harness.veto);
     expect(harness.showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/target documents changed.*expected version 1.*editor has 2/iu));
   });
@@ -141,7 +201,7 @@ describe("rename transaction middleware", () => {
       harness.originDocument as never,
       { line: 0, character: 3 } as never,
       "heading",
-      { isCancellationRequested: false } as never,
+      harness.inputs.token as never,
     )).resolves.toEqual(harness.veto);
     expect(harness.showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/workspace session changed/iu));
 
@@ -164,7 +224,7 @@ describe("rename transaction middleware", () => {
 
     const result = await harness.middleware.resolveCodeAction?.(
       action as never,
-      { isCancellationRequested: false } as never,
+      harness.inputs.token as never,
       vi.fn(),
     );
 
@@ -198,7 +258,7 @@ describe("rename transaction middleware", () => {
       harness.originDocument as never,
       { line: 0, character: 3 } as never,
       "heading",
-      { isCancellationRequested: false } as never,
+      harness.inputs.token as never,
     )).resolves.toEqual(harness.veto);
     expect(harness.showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/target documents changed.*physical identity changed/iu));
   });
@@ -206,6 +266,7 @@ describe("rename transaction middleware", () => {
 
 function renameHarness(options: {
   openTarget?: boolean;
+  jsonTarget?: boolean;
   afterConversion?: (paths: { targetPath: string }) => void;
   targetText?: string;
   retireDuringConversion?: boolean;
@@ -216,7 +277,7 @@ function renameHarness(options: {
   const sourceRoot = path.join(root, "src");
   mkdirSync(sourceRoot, { recursive: true });
   const originPath = path.join(sourceRoot, "app.html");
-  const targetPath = path.join(sourceRoot, "app.ts");
+  const targetPath = path.join(sourceRoot, options.jsonTarget ? "app.json" : "app.ts");
   const originText = "<p>title</p>\n";
   const targetText = options.targetText ?? "export const title = true;\n";
   writeFileSync(originPath, originText, "utf8");
@@ -247,7 +308,9 @@ function renameHarness(options: {
       return [new StubUri(change.textDocument.uri), change.edits];
     }),
   };
+  const inputs = renameInputEvents<ReturnType<typeof stubDocument>, StubUri>();
   const harness = {
+    inputs,
     afterConversion: options.afterConversion ?? (() => {}),
     targetPath,
     targetText,
@@ -277,6 +340,7 @@ function renameHarness(options: {
     WorkspaceEdit: class { readonly entries = []; },
     Uri: { parse: (value: string) => new StubUri(value) },
     workspace: {
+      ...inputs.workspace,
       textDocuments: [originDocument, ...(targetDocument == null ? [] : [targetDocument])],
       workspaceFolders: [],
       getConfiguration: () => ({ get: () => "auto" }),
@@ -286,6 +350,7 @@ function renameHarness(options: {
   };
   return {
     ...harness,
+    vscode,
     veto,
     rawClient,
     logger,
@@ -293,7 +358,9 @@ function renameHarness(options: {
     rename: createRenameProvider({
       vscode, logger,
       languageClient: {
-        sessionForUri: () => currentIncarnation == null ? undefined : { client: rawClient, incarnation: currentIncarnation },
+        onDidChangeSessions: inputs.sessions.subscribe,
+        sessionForUri: () => currentIncarnation == null ? undefined
+          : { client: rawClient, incarnation: currentIncarnation, fileEvents: inputs.fileEvents },
         semanticSessionStateForUri: () => "active",
       },
       lsp: {
@@ -323,6 +390,8 @@ function symlinkDirectory(target: string, link: string): void {
 function stubDocument(uri: string, languageId: string, version: number, text: string) {
   return {
     uri: new StubUri(uri),
+    isClosed: false,
+    isDirty: false,
     languageId,
     version,
     getText: () => text,

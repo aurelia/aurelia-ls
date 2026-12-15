@@ -4,19 +4,12 @@ import type { ClientContext } from "../../core/context.js";
 import type { OwnContribution } from "../../core/feature.js";
 import { documentUriIdentityKey, sameDocumentUri } from "../../core/uri-identity.js";
 import { workspaceFolderContainsUri } from "../../workspace-activation.js";
-import { hasSynchronizedLanguage } from "../../client-languages.js";
+import { diskOnlyJson, projectInputScope } from "../project-inputs.js";
 import { capturePreviewReturn } from "./edit-preview.js";
 
 // All reviews on this extension instance compete for the same picker. A slow
 // response must not replace another command's newer UI, even in another root.
 const activeReviews = new WeakMap<ClientContext, CancellationTokenSource>();
-
-// Other providers can load package.json or tsconfig.json in the background
-// while the review is resolving. For clean, unsynchronized JSON the worker
-// still reads disk: the editor model's lifetime changes no input. This never
-// exempts text changes, file watcher events or a reviewed source's identity.
-const diskOnlyJson = (open: TextDocument) => !open.isDirty && /\.jsonc?$/iu.test(open.uri.path)
-  && !hasSynchronizedLanguage(open);
 
 /** Neither command arguments nor old reviews supply the origin. */
 export function projectReviewCommand(
@@ -51,95 +44,25 @@ export function projectReviewCommand(
 }
 
 export function projectReviewSession(
-  { vscode, languageClient }: ClientContext,
+  ctx: ClientContext,
   cancellation: CancellationTokenSource,
   title: string,
 ) {
+  const { vscode, languageClient } = ctx;
   const { token } = cancellation;
   const document = vscode.window.activeTextEditor?.document;
   if (document == null || document.isUntitled) return null;
   const session = languageClient.sessionForUri(document.uri);
   if (!session) return null;
-  const { client, incarnation } = session;
+  const inputs = projectInputScope(ctx, document, session);
   const params = { uri: document.uri.toString(), documentVersion: document.version };
-  const sameSession = (uri: Uri) => {
-    const owner = languageClient.sessionForUri(uri);
-    return owner != null && owner.client === client && owner.incarnation === incarnation;
-  };
+  const { sameSession } = inputs;
   const sameOrigin = () => !token.isCancellationRequested && !document.isClosed
     && vscode.window.activeTextEditor?.document === document && sameSession(document.uri);
   const current = () => sameOrigin() && document.version === params.documentVersion;
-  // A project review may sit in a picker or a native diff after its last read.
-  // Losing that Worker must revoke the UI as well as requests. Do not bind this
-  // lease to editor focus: inspecting a read-only diff deliberately changes it.
-  const watchProject = (editTargets?: ReadonlySet<string | null>) => {
-    let revision = 0;
-    type State = { version: number; diskOnly: boolean };
-    const observed = new WeakMap<TextDocument, State>();
-    const initial = editTargets && new Map<TextDocument, State>();
-    const diskOnly = (open: TextDocument) => diskOnlyJson(open)
-      && !editTargets?.has(documentUriIdentityKey(vscode, open.uri));
-    const observe = (open: TextDocument) => {
-      const state = { version: open.version, diskOnly: diskOnly(open) };
-      observed.set(open, state);
-      return state;
-    };
-    // At commitment protect the entire session, not only known review file
-    // kinds. Keep watching while converting, replaying and checking aliases.
-    const input = (uri: Uri) => (editTargets || /\.(?:[cm]?[jt]sx?|html|jsonc?|css)$/iu.test(uri.path)) && sameSession(uri);
-    for (const open of vscode.workspace.textDocuments) {
-      if (input(open.uri)) {
-        const state = observe(open);
-        initial?.set(open, state);
-      }
-    }
-    const change = (uri: Uri) => { if (editTargets || input(uri)) revision++; };
-    const subscriptions = [
-      languageClient.onDidChangeSessions(() => { if (!sameSession(document.uri)) cancellation.cancel(); }),
-      vscode.workspace.onDidOpenTextDocument(open => {
-        if (open === document && !hasSynchronizedLanguage(open)) cancellation.cancel();
-        if (!input(open.uri)) return;
-        const { diskOnly } = observe(open);
-        if (!diskOnly) revision++;
-      }),
-      vscode.workspace.onDidChangeTextDocument(({ document: open }) => {
-        const previous = observed.get(open);
-        if (previous?.version === open.version && previous.diskOnly === diskOnly(open)) return;
-        if (input(open.uri)) {
-          observe(open);
-          revision++;
-        }
-      }),
-      vscode.workspace.onDidCloseTextDocument(open => {
-        if (open === document && open.isClosed) cancellation.cancel();
-        const previous = observed.get(open);
-        if (previous && (!previous.diskOnly || previous.version !== open.version || !diskOnly(open))) revision++;
-        observed.delete(open);
-      }),
-      ...session.fileEvents.flatMap(watcher => [
-        watcher.onDidCreate(change), watcher.onDidChange(change), watcher.onDidDelete(change),
-      ]),
-    ];
-    // A non-modal notification can outlive cancellation until the user responds.
-    // Release our observers immediately, not only on command settlement.
-    const dispose = () => { for (const subscription of subscriptions.splice(0)) subscription.dispose(); };
-    subscriptions.push(token.onCancellationRequested(dispose));
-    // Events catch transient edits (including edits followed by close). Check
-    // the actual open set too: a model can move before its event is delivered.
-    const editInputsCurrent = () => {
-      if (!initial || revision || !current()) return false;
-      const now = new Set(vscode.workspace.textDocuments.filter(doc => sameSession(doc.uri)));
-      for (const [doc, state] of initial) {
-        if (doc.version !== state.version || state.diskOnly !== diskOnly(doc)) return false;
-        if (!state.diskOnly && (doc.isClosed || !now.has(doc))) return false;
-      }
-      for (const doc of now) {
-        if (!initial.has(doc) && !diskOnly(doc)) return false;
-      }
-      return true;
-    };
-    return { get revision() { return revision; }, dispose, editInputsCurrent };
-  };
+  // Retire the UI on Worker loss, but allow a diff to temporarily take focus.
+  const watchProject = (editTargets?: Iterable<string>) =>
+    inputs.watch({ token, onRetire: () => cancellation.cancel(), editTargets });
   const read = <T>(request: () => Promise<T>) => vscode.window.withProgress({
     location: vscode.ProgressLocation.Notification, title, cancellable: true,
   }, async (_, progress) => {
@@ -243,9 +166,8 @@ export function projectReviewSession(
     return { ready: () => ready(), unsaved, navigate };
   };
   const watchEdit = (uris: Iterable<string>) => {
-    const targets = new Set([...uris].map(uri => documentUriIdentityKey(vscode, uri)));
-    const watch = watchProject(targets);
-    return { current: watch.editInputsCurrent, dispose: watch.dispose };
+    const watch = watchProject(uris);
+    return { current: () => current() && watch.editInputsCurrent(), dispose: watch.dispose };
   };
   return { params, current, sameOrigin, read, guard, watchProject, watchEdit };
 }
