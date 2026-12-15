@@ -456,6 +456,29 @@ describe('static evaluator abrupt completion', () => {
     expect(observation?.openSeams.some((open) => open.reasonKinds.length > 0)).toBe(true);
   });
 
+  test('reads the current class slot without replaying an obsolete partial initializer', () => {
+    const { context } = resourceContext([
+      'function metadata() {',
+      '  unresolvedMetadataEffect();',
+      "  return { type: 'custom-element', name: 'initial-card' };",
+      '}',
+      'class RevisedCard { static $au = metadata(); }',
+      "RevisedCard.$au = { type: 'custom-element', name: 'current-card' };",
+      'class UnknownCard { static $au = metadata(); }',
+      'UnknownCard.$au.name = unknownName();',
+      'class UncertainReceiver { static $au = metadata(); }',
+      "UncertainReceiver.$au['name'] = 'attempted-card';",
+    ]);
+    const [revised, unknown, uncertain] = new NamedResourceRecognizer().recognize(context);
+    expect(revised?.definition?.name).toBe('current-card');
+    for (const observation of [unknown, uncertain]) {
+      // The factory retained a candidate rather than a proven receiver. Do
+      // not grant either its old name or a speculative replacement.
+      expect(observation?.definition?.name).toBeNull();
+      expect(observation?.openSeams.some(open => open.reasonKinds.length > 0)).toBe(true);
+    }
+  });
+
   test('respects object-spread order while retaining resource metadata uncertainty', () => {
     const { context } = resourceContext([
       'const runtimeMetadata = unresolvedMetadata;',

@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import { normalizeModuleKey } from '../evaluation/module-graph.js';
 import { EvaluationRead, StaticEvaluationExpressionReader } from '../evaluation/expression-reader.js';
-import { closedStaticValueMemberValue, readStaticValueProperty } from '../evaluation/property-access.js';
+import { readStaticValueProperty, StaticValueMemberReadKind } from '../evaluation/property-access.js';
 import { hasStaticModifier, readPropertyName } from '../evaluation/ts-syntax.js';
 import { EvaluationValueKind, type EvaluationValue } from '../evaluation/values.js';
 import type { AddressHandle, EvidenceHandle } from '../kernel/handles.js';
@@ -114,7 +114,12 @@ class ResourceExpressionReader extends StaticEvaluationExpressionReader {
       const owner = this.environment.readValue(member.parent.name.text);
       if (owner?.kind === EvaluationValueKind.Class && owner.declaration === member.parent) {
         const read = readStaticValueProperty(owner, '$au', expression);
-        return new EvaluationRead(closedStaticValueMemberValue(read), expression, read.openSeams);
+        // Field projection can keep a candidate alongside its uncertainty.
+        // Unlike execution, it need not discard all facts when the metadata
+        // factory has an unrelated open effect.
+        const value = read.kind === StaticValueMemberReadKind.Value || read.kind === StaticValueMemberReadKind.Candidate
+          ? read.value : null;
+        return new EvaluationRead(value, expression, read.openSeams);
       }
     }
     return super.evaluateExpression(expression);

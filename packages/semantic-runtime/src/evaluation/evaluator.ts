@@ -3396,6 +3396,7 @@ export class StaticEvaluator {
     if (ts.isPropertyAccessExpression(target)) {
       const receiver = reference.receiver!;
       if (this.writeHostedProperty(receiver, target.name.text, evidence, target, moduleKey)) return;
+      if (this.openCandidateWrite(receiver, target.name.text, target, moduleKey)) return;
       if (writeStaticOwnProperty(receiver, target.name.text, value, node, evidence.openSeams) || receiver.kind === EvaluationValueKind.BoundaryValue) {
         this.recordValueMutation(receiver);
         return;
@@ -3412,6 +3413,7 @@ export class StaticEvaluator {
       const argument = reference.argument;
       const name = argument == null ? null : evaluationPropertyKeyString(argument);
       if (name != null && this.writeHostedProperty(receiver, name, evidence, target, moduleKey)) return;
+      if (this.openCandidateWrite(receiver, name, target, moduleKey)) return;
       if (receiver.kind === EvaluationValueKind.BoundaryValue) {
         this.recordValueMutation(receiver);
         return;
@@ -3442,6 +3444,35 @@ export class StaticEvaluator {
       return;
     }
     this.open(EvaluationOpenSeamKind.DynamicMutation, 'Assignment target is not a supported identifier or object property.', target, moduleKey);
+  }
+
+  /** A pressured receiver cannot authorize a write, but a later projection
+   * must not report the candidate's old field as if no write were possible. */
+  private openCandidateWrite(
+    receiver: EvaluationValue,
+    name: string | null,
+    target: ts.Node,
+    moduleKey: string,
+  ): boolean {
+    if (receiver.kind !== EvaluationValueKind.Unknown) return false;
+    const candidate = receiver.retainedCandidate;
+    if (candidate == null || !isEvaluationLocalPropertyCarrier(candidate)) return false;
+    const checkpoint = this.causalOpenSeams.length;
+    this.open(EvaluationOpenSeamKind.DynamicMutation, 'Assignment depended on an open receiver.', target, moduleKey);
+    const pressure = this.consumeOpenSeamsSince(checkpoint);
+    if (name == null) {
+      openEvaluationLocalPropertyMembership(candidate, pressure);
+    } else {
+      const property = candidate.properties.get(name);
+      if (property != null) {
+        candidate.properties.set(name, property.withState(EvaluationObjectPropertyState.Open, pressure));
+      } else {
+        candidate.mayHaveUnknownProperties = true;
+        candidate.retainShapeOpenSeams(pressure);
+      }
+    }
+    this.replayOpenSeams(pressure);
+    return true;
   }
 
   private recordBindingMutation(environment: ModuleEnvironmentRecord, name: string): void {
