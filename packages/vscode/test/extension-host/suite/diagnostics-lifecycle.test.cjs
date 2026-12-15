@@ -324,11 +324,13 @@ async function passiveDiskChanges(root, config, admitted, target, peer) {
       windowFocused: vscode.window.state.focused, restored: document.getText() === target.html,
       dirty: document.isDirty, rows: rows(document),
     });
-    // The active model alone does not route Undo. In particular 1.91 can
-    // send it to a focused DOM input instead. Target the existing group
-    // only after both the passive endpoints and the v2 report were proven.
+    // Only after proving the passive endpoints and the v2 report, target
+    // the existing editor group. In a background window even its textarea
+    // can intercept Undo as a DOM edit. Focus non-input workbench chrome
+    // so the command falls back to the active editor's model instead.
     events.push({ phase: "before-undo", ...sample() });
     await vscode.commands.executeCommand("workbench.action.focusActiveEditorGroup");
+    await vscode.commands.executeCommand("workbench.action.focusStatusBar");
     const listener = vscode.workspace.onDidChangeTextDocument(event => {
       if (!event.contentChanges.length) return;
       const isUndo = event.reason === vscode.TextDocumentChangeReason.Undo;
