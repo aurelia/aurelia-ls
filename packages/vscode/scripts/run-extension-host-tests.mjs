@@ -575,29 +575,11 @@ function prepareTestWorkspace(shard, lane) {
   mkdirSync(extensionsDirectory, { recursive: true });
   cpSync(sourceWorkspace, aureliaWorkspace, { recursive: true });
   cpSync(sourceWorkspace, secondaryAureliaWorkspace, { recursive: true });
-  let resourceDiscoveryDescriptor = null;
-  let resourceDiscoverySourceManifest = null;
-  let resourceDiscoveryFixtureManifest = null;
-  let resourceDiscoveryLedger = null;
-  let resourceDiscoveryReport = null;
-  let resourceDiscoverySourceManifestSha256 = null;
-  let resourceDiscoveryFixtureSha256 = null;
-  let resourceDiscoveryDescriptorSha256 = null;
-  if (routedAureliaWorkspace != null) {
-    const evidence = materializeResourceDiscoveryHostWorkspace({
-      lane,
-      shardRoot,
-      workspaceRoot: routedAureliaWorkspace,
-    });
-    resourceDiscoveryDescriptor = evidence.descriptor;
-    resourceDiscoverySourceManifest = evidence.sourceManifest;
-    resourceDiscoveryFixtureManifest = evidence.fixtureManifest;
-    resourceDiscoveryLedger = evidence.ledger;
-    resourceDiscoveryReport = evidence.report;
-    resourceDiscoverySourceManifestSha256 = evidence.sourceManifestSha256;
-    resourceDiscoveryFixtureSha256 = evidence.fixtureSha256;
-    resourceDiscoveryDescriptorSha256 = evidence.descriptorSha256;
-  }
+  const evidence = routedAureliaWorkspace == null ? null : materializeResourceDiscoveryHostWorkspace({
+    lane,
+    shardRoot,
+    workspaceRoot: routedAureliaWorkspace,
+  });
   writeFileSync(
     join(aureliaWorkspace, "aurelia.project.json"),
     "{\n  // JSONC syntax is intentional.\n  \"version\": 1,\n}\n",
@@ -666,15 +648,7 @@ function prepareTestWorkspace(shard, lane) {
     secondaryAureliaWorkspace,
     excludedAureliaWorkspace,
     plainTypeScriptWorkspace,
-    routedAureliaWorkspace,
-    resourceDiscoveryDescriptor,
-    resourceDiscoverySourceManifest,
-    resourceDiscoveryFixtureManifest,
-    resourceDiscoveryLedger,
-    resourceDiscoveryReport,
-    resourceDiscoverySourceManifestSha256,
-    resourceDiscoveryFixtureSha256,
-    resourceDiscoveryDescriptorSha256,
+    ...resourceDiscoveryWorkspaceEvidence(routedAureliaWorkspace, evidence),
     testWorkspace,
     userDataDirectory,
     extensionsDirectory,
@@ -706,7 +680,42 @@ function disposableShardRoot(versionLane, transport, shard) {
   return root;
 }
 
+// Both the plan rehearsal and an actual host launch bind these paths and
+// digests before verifying the independently reread workspace contents.
+function resourceDiscoveryWorkspaceEvidence(routedAureliaWorkspace, evidence) {
+  return {
+    routedAureliaWorkspace,
+    resourceDiscoveryDescriptor: evidence?.descriptor ?? null,
+    resourceDiscoverySourceManifest: evidence?.sourceManifest ?? null,
+    resourceDiscoveryFixtureManifest: evidence?.fixtureManifest ?? null,
+    resourceDiscoveryLedger: evidence?.ledger ?? null,
+    resourceDiscoveryReport: evidence?.report ?? null,
+    resourceDiscoverySourceManifestSha256: evidence?.sourceManifestSha256 ?? null,
+    resourceDiscoveryFixtureSha256: evidence?.fixtureSha256 ?? null,
+    resourceDiscoveryDescriptorSha256: evidence?.descriptorSha256 ?? null,
+  };
+}
+
+function readSourceManifest(path, validate, expectedSha256 = null) {
+  const label = "committed Resource Discovery fixture manifest";
+  const bytes = readBoundedRegularFile(path, 8 * 1024 * 1024, label);
+  const sourceManifestSha256 = sha256(bytes);
+  if (expectedSha256 != null) requireHash(sourceManifestSha256, expectedSha256, "pre-launch source manifest sha256");
+  const sourceManifest = parseJsonObject(bytes, label);
+  validate(sourceManifest);
+  return { sourceManifest, sourceManifestSha256 };
+}
+
+function requiredGenerator(generators, input) {
+  const writer = Object.hasOwn(generators, input.id) ? generators[input.id] : undefined;
+  if (typeof writer !== "function") {
+    throw new Error(`No Resource Discovery generator is registered for '${input.id}' ${input.generatorVersion}.`);
+  }
+  return writer;
+}
+
 export function materializeResourceDiscoveryHostWorkspace({
+  expectedSourceManifestSha256,
   lane,
   shardRoot,
   workspaceRoot,
@@ -725,74 +734,32 @@ export function materializeResourceDiscoveryHostWorkspace({
   }
   mkdirSync(workspaceRoot, { recursive: true });
 
-  const sourceManifestBytes = readBoundedRegularFile(
-    sourceManifestPath,
-    8 * 1024 * 1024,
-    "committed Resource Discovery fixture manifest",
+  const { sourceManifest, sourceManifestSha256 } = readSourceManifest(
+    sourceManifestPath, manifestValidator, expectedSourceManifestSha256,
   );
-  const sourceManifest = parseJsonObject(
-    sourceManifestBytes,
-    "committed Resource Discovery fixture manifest",
-  );
-  manifestValidator(sourceManifest);
   validateRequestedLane(sourceManifest.lanePolicy, lane);
 
   const materializedFiles = new Map();
   const materializedLinks = [];
   for (const input of sourceManifest.copyInputs) {
-    materializeCopyInput({
-      input,
-      materializedFiles,
-      sourceFixturesRoot,
-      workspaceRoot,
-    });
+    materializeCopyInput({ input, materializedFiles, sourceFixturesRoot, workspaceRoot });
   }
+  const write = (destination, relativePath, content) =>
+    writeGeneratedFile({ destination, relativePath, content, materializedFiles, workspaceRoot });
+  const link = (destination, relativePath, target) => {
+    materializedLinks.push(materializePackageLink({ destination, relativePath, target, workspaceRoot }));
+  };
   for (const input of sourceManifest.generatedInputs) {
     if (!input.lanes.includes(lane.versionLane)) continue;
-    const writer = generators[input.id];
-    if (typeof writer !== "function") {
-      throw new Error(
-        `No Resource Discovery generator is registered for '${input.id}' ${input.generatorVersion}.`,
-      );
-    }
+    const writer = requiredGenerator(generators, input);
     writer({
       input: Object.freeze({ ...input }),
       lane: Object.freeze({ ...lane }),
       workspaceRoot,
-      write(relativePath, content) {
-        writeGeneratedFile({
-          content,
-          destination: input.destination,
-          materializedFiles,
-          relativePath,
-          workspaceRoot,
-        });
-      },
-      writeWorkspace(relativePath, content) {
-        writeGeneratedFile({
-          content,
-          destination: ".",
-          materializedFiles,
-          relativePath,
-          workspaceRoot,
-        });
-      },
-      link(relativePath, target) {
-        materializedLinks.push(materializePackageLink({
-          destination: input.destination,
-          relativePath,
-          target,
-          workspaceRoot,
-        }));
-      },
-      linkWorkspace(relativePath, target) {
-        materializedLinks.push(materializePackageLink({
-          destination: ".",
-          relativePath,
-          target,
-          workspaceRoot,
-        }));
-      },
+      write: (path, content) => write(input.destination, path, content),
+      writeWorkspace: (path, content) => write(".", path, content),
+      link: (path, target) => link(input.destination, path, target),
+      linkWorkspace: (path, target) => link(".", path, target),
     });
   }
   witnessAuthenticator(
@@ -803,12 +770,7 @@ export function materializeResourceDiscoveryHostWorkspace({
   );
   for (const specifier of rootWorkspaceDependencySpecifiers) {
     const target = realpathSync(join(semanticRuntimeDependencies, ...specifier.split("/")));
-    materializedLinks.push(materializePackageLink({
-      destination: ".",
-      relativePath: `node_modules/${specifier}`,
-      target,
-      workspaceRoot,
-    }));
+    link(".", `node_modules/${specifier}`, target);
   }
 
   const descriptor = semanticWorkspaceDescriptor(sourceManifest, workspaceRoot, lane.versionLane);
@@ -827,7 +789,7 @@ export function materializeResourceDiscoveryHostWorkspace({
   const renderedManifest = {
     ...sourceManifest,
     schemaVersion: "aurelia-resource-discovery-host-fixture-rendered/1",
-    sourceManifestSha256: sha256(sourceManifestBytes),
+    sourceManifestSha256,
     lane: lane.versionLane,
     transport: lane.transport,
     workspaceRoot: normalize(resolve(workspaceRoot)),
@@ -847,7 +809,7 @@ export function materializeResourceDiscoveryHostWorkspace({
     fixtureManifest: fixtureManifestPath,
     ledger: join(workspaceRoot, productSupportEvidenceNames.ledger),
     report: join(workspaceRoot, productSupportEvidenceNames.report),
-    sourceManifestSha256: sha256(sourceManifestBytes),
+    sourceManifestSha256,
     fixtureSha256: sha256(fixtureBytes),
     descriptorSha256,
   });
@@ -859,26 +821,14 @@ export function validateResourceDiscoveryPlanInputs({
   generators = resourceDiscoveryGeneratedInputWriters,
   lane = null,
 } = {}) {
-  const sourceManifestBytes = readBoundedRegularFile(
-    sourceManifestPath,
-    8 * 1024 * 1024,
-    "committed Resource Discovery fixture manifest",
-  );
-  const sourceManifest = parseJsonObject(
-    sourceManifestBytes,
-    "committed Resource Discovery fixture manifest",
-  );
-  validateSourceFixtureManifest(sourceManifest);
+  const { sourceManifest, sourceManifestSha256 } = readSourceManifest(sourceManifestPath, validateSourceFixtureManifest);
   for (const input of sourceManifest.copyInputs) {
-    validateCopyInputSource(input, sourceFixturesRoot);
+    collectCopyInput(input, sourceFixturesRoot);
   }
+  // Validate even writers inactive on the selected lane. The dry run is
+  // separate from actually proving a rendered lane against this same source.
   for (const input of sourceManifest.generatedInputs) {
-    const writer = generators[input.id];
-    if (typeof writer !== "function") {
-      throw new Error(
-        `No Resource Discovery generator is registered for '${input.id}' ${input.generatorVersion}.`,
-      );
-    }
+    const writer = requiredGenerator(generators, input);
     writer({
       input: Object.freeze({ ...input }),
       lane: Object.freeze({
@@ -894,16 +844,16 @@ export function validateResourceDiscoveryPlanInputs({
       linkWorkspace() {},
     });
   }
-  const materialized = lane == null
-    ? null
-    : validatePlannedResourceDiscoveryLane({
-        generators,
-        lane,
-        sourceFixturesRoot,
-        sourceManifestPath,
-      });
+  let materialized;
+  if (lane == null) {
+    readSourceManifest(sourceManifestPath, validateSourceFixtureManifest, sourceManifestSha256);
+  } else {
+    materialized = validatePlannedResourceDiscoveryLane({
+      generators, lane, sourceFixturesRoot, sourceManifestPath, expectedSourceManifestSha256: sourceManifestSha256,
+    });
+  }
   return Object.freeze({
-    sourceManifestSha256: sha256(sourceManifestBytes),
+    sourceManifestSha256,
     copyInputCount: sourceManifest.copyInputs.length,
     generatedInputCount: sourceManifest.generatedInputs.length,
     materializedLane: materialized?.versionLane ?? null,
@@ -912,64 +862,26 @@ export function validateResourceDiscoveryPlanInputs({
   });
 }
 
-function validatePlannedResourceDiscoveryLane({
-  generators,
-  lane,
-  sourceFixturesRoot,
-  sourceManifestPath,
-}) {
+function validatePlannedResourceDiscoveryLane({ lane, ...inputs }) {
   const validationRoot = join(tempRoot, "plan-validation", randomUUID());
   const shardRoot = join(validationRoot, lane.versionLane, lane.transport, "product-support");
   const workspaceRoot = join(shardRoot, "routed-catalog-storefront");
   assertDisposablePathBoundary(validationRoot, "Resource Discovery plan validation root");
   try {
-    const evidence = materializeResourceDiscoveryHostWorkspace({
-      generators,
-      lane,
-      shardRoot,
-      sourceFixturesRoot,
-      sourceManifestPath,
-      workspaceRoot,
-    });
+    const evidence = materializeResourceDiscoveryHostWorkspace({ ...inputs, lane, shardRoot, workspaceRoot });
     writeFileSync(evidence.ledger, "{}\n", { flag: "wx" });
     writeFileSync(evidence.report, "{}\n", { flag: "wx" });
-    const sourceBytes = readBoundedRegularFile(
-      sourceManifestPath,
+    const { sourceManifest, fixture, descriptorBytes } = authenticateResourceDiscoveryFixture(
+      resourceDiscoveryWorkspaceEvidence(workspaceRoot, evidence),
+      lane,
       8 * 1024 * 1024,
-      "planned Resource Discovery source manifest",
-    );
-    const sourceFixture = parseJsonObject(sourceBytes, "planned Resource Discovery source manifest");
-    const fixtureBytes = readBoundedRegularFile(
-      evidence.fixtureManifest,
-      8 * 1024 * 1024,
-      "planned rendered Resource Discovery fixture",
-      workspaceRoot,
-    );
-    const fixture = parseJsonObject(fixtureBytes, "planned rendered Resource Discovery fixture");
-    const descriptorBytes = readBoundedRegularFile(
-      evidence.descriptor,
-      4 * 1024 * 1024,
-      "planned Resource Discovery descriptor",
-      workspaceRoot,
     );
     const descriptor = parseJsonObject(descriptorBytes, "planned Resource Discovery descriptor");
-    validateSourceFixtureManifest(sourceFixture);
-    validateRenderedManifestPreservation(sourceFixture, fixture);
-    requireHash(
-      fixture.sourceManifestSha256,
-      sha256(sourceBytes),
-      "planned rendered fixture sourceManifestSha256",
-    );
-    requireEqual(fixture.lane, lane.versionLane, "planned rendered fixture lane");
-    requireEqual(fixture.transport, lane.transport, "planned rendered fixture transport");
-    requireSamePath(fixture.workspaceRoot, workspaceRoot, "planned rendered fixture workspaceRoot");
-    requireHash(fixture.descriptorSha256, sha256(descriptorBytes), "planned descriptorSha256");
     requireEqual(
       JSON.stringify(descriptor),
-      JSON.stringify(semanticWorkspaceDescriptor(sourceFixture, workspaceRoot, lane.versionLane)),
+      JSON.stringify(semanticWorkspaceDescriptor(sourceManifest, workspaceRoot, lane.versionLane)),
       "planned semantic workspace descriptor",
     );
-    authenticateRenderedCorpus(fixture, workspaceRoot);
     return Object.freeze({
       versionLane: lane.versionLane,
       fileCount: fixture.files.length,
@@ -1265,7 +1177,7 @@ function validateRequestedLane(lanePolicy, lane) {
   }
 }
 
-function materializeCopyInput({ input, materializedFiles, sourceFixturesRoot, workspaceRoot }) {
+function collectCopyInput(input, sourceFixturesRoot) {
   const fixtureRoot = resolve(sourceFixturesRoot, ...input.sourceFixture.split("/"));
   assertInside(sourceFixturesRoot, fixtureRoot);
   const fixtureRecord = lstatSync(fixtureRoot);
@@ -1286,11 +1198,16 @@ function materializeCopyInput({ input, materializedFiles, sourceFixturesRoot, wo
       relativeFiles.add(include);
     }
   }
+  return { fixtureRoot, relativeFiles };
+}
+
+function materializeCopyInput({ input, materializedFiles, sourceFixturesRoot, workspaceRoot }) {
+  const { fixtureRoot, relativeFiles } = collectCopyInput(input, sourceFixturesRoot);
+  const destinationRoot = input.destination === "."
+    ? workspaceRoot
+    : resolve(workspaceRoot, ...input.destination.split("/"));
   for (const relativePath of [...relativeFiles].sort((left, right) => left.localeCompare(right))) {
     const sourcePath = resolve(fixtureRoot, ...relativePath.split("/"));
-    const destinationRoot = input.destination === "."
-      ? workspaceRoot
-      : resolve(workspaceRoot, ...input.destination.split("/"));
     const destinationPath = resolve(destinationRoot, ...relativePath.split("/"));
     assertInside(workspaceRoot, destinationPath);
     registerMaterializedFile(workspaceRoot, destinationPath, materializedFiles);
@@ -1300,26 +1217,6 @@ function materializeCopyInput({ input, materializedFiles, sourceFixturesRoot, wo
       errorOnExist: true,
       force: false,
     });
-  }
-}
-
-function validateCopyInputSource(input, sourceFixturesRoot) {
-  const fixtureRoot = resolve(sourceFixturesRoot, ...input.sourceFixture.split("/"));
-  assertInside(sourceFixturesRoot, fixtureRoot);
-  const fixtureRecord = lstatSync(fixtureRoot);
-  if (!fixtureRecord.isDirectory() || fixtureRecord.isSymbolicLink()) {
-    throw new Error(`Copy input source must be a non-symbolic directory: ${input.sourceFixture}`);
-  }
-  assertRealPathInside(sourceFixturesRoot, fixtureRoot);
-  for (const include of input.include) {
-    if (include.endsWith("/**")) {
-      const includedRoot = resolve(fixtureRoot, ...include.slice(0, -3).split("/"));
-      assertInside(fixtureRoot, includedRoot);
-      collectRegularSourceFiles(fixtureRoot, includedRoot, new Set());
-    } else {
-      const sourcePath = resolve(fixtureRoot, ...include.split("/"));
-      requireRegularSourceFile(fixtureRoot, sourcePath, include);
-    }
   }
 }
 
@@ -1777,29 +1674,17 @@ function sourcePositionAt(text, offset, label) {
   return { line: lines.length - 1, character: lines.at(-1).replace(/\r$/u, "").length };
 }
 
-export function authenticateProductSupportReport({
-  plan,
-  resolvedVersion,
-  staticContractSha256,
+// Validate the materialized corpus separately from generating it. A plan
+// checks its descriptor projection; a launch also checks the report and ledger.
+function authenticateResourceDiscoveryFixture(
   workspace,
+  lane,
+  maxFixtureBytes,
   manifestValidator = validateSourceFixtureManifest,
-  factsValidator = validateFactsReceipt,
-}) {
-  if (!sha256Pattern.test(staticContractSha256 ?? "")) {
-    throw new Error("The Extension Host static contract hash is missing or malformed.");
-  }
-  const fixtureManifestPath = requiredWorkspaceEvidencePath(
-    workspace,
-    "resourceDiscoveryFixtureManifest",
-  );
-  const sourceManifestPath = requiredWorkspaceEvidencePath(
-    workspace,
-    "resourceDiscoverySourceManifest",
-  );
-  const descriptorPath = requiredWorkspaceEvidencePath(
-    workspace,
-    "resourceDiscoveryDescriptor",
-  );
+) {
+  const fixtureManifestPath = requiredWorkspaceEvidencePath(workspace, "resourceDiscoveryFixtureManifest");
+  const sourceManifestPath = requiredWorkspaceEvidencePath(workspace, "resourceDiscoverySourceManifest");
+  const descriptorPath = requiredWorkspaceEvidencePath(workspace, "resourceDiscoveryDescriptor");
   const ledgerPath = requiredWorkspaceEvidencePath(workspace, "resourceDiscoveryLedger");
   const reportPath = requiredWorkspaceEvidencePath(workspace, "resourceDiscoveryReport");
   const workspaceRoot = requiredWorkspaceEvidencePath(workspace, "routedAureliaWorkspace");
@@ -1812,23 +1697,70 @@ export function authenticateProductSupportReport({
     assertRealPathInside(workspaceRoot, evidencePath);
   }
 
-  const fixtureBytes = readBoundedRegularFile(
-    fixtureManifestPath,
-    16 * 1024 * 1024,
-    "rendered Resource Discovery fixture manifest",
-    workspaceRoot,
-  );
-  const sourceManifestBytes = readBoundedRegularFile(
+  const { sourceManifest, sourceManifestSha256 } = readSourceManifest(
     sourceManifestPath,
-    8 * 1024 * 1024,
-    "committed Resource Discovery fixture manifest",
+    manifestValidator,
+    requiredWorkspaceHash(workspace, "resourceDiscoverySourceManifestSha256"),
   );
+  const fixtureLabel = "rendered Resource Discovery fixture manifest";
+  const fixtureBytes = readBoundedRegularFile(fixtureManifestPath, maxFixtureBytes, fixtureLabel, workspaceRoot);
+  const fixtureSha256 = sha256(fixtureBytes);
+  requireHash(
+    fixtureSha256,
+    requiredWorkspaceHash(workspace, "resourceDiscoveryFixtureSha256"),
+    "pre-launch rendered fixture sha256",
+  );
+  const fixture = parseJsonObject(fixtureBytes, fixtureLabel);
   const descriptorBytes = readBoundedRegularFile(
     descriptorPath,
     4 * 1024 * 1024,
     "Resource Discovery semantic workspace descriptor",
     workspaceRoot,
   );
+  const descriptorSha256 = sha256(descriptorBytes);
+  requireHash(
+    descriptorSha256,
+    requiredWorkspaceHash(workspace, "resourceDiscoveryDescriptorSha256"),
+    "pre-launch descriptor sha256",
+  );
+  requireEqual(
+    fixture.schemaVersion,
+    "aurelia-resource-discovery-host-fixture-rendered/1",
+    "rendered fixture schemaVersion",
+  );
+  requireHash(fixture.sourceManifestSha256, sourceManifestSha256, "rendered fixture sourceManifestSha256");
+  validateRenderedManifestPreservation(sourceManifest, fixture);
+  requireEqual(fixture.lane, lane.versionLane, "rendered fixture lane");
+  requireEqual(fixture.transport, lane.transport, "rendered fixture transport");
+  requireSamePath(fixture.workspaceRoot, workspaceRoot, "rendered fixture workspaceRoot");
+  requireEqual(
+    fixture.descriptorRelativePath,
+    productSupportEvidenceNames.descriptor,
+    "rendered fixture descriptorRelativePath",
+  );
+  requireHash(fixture.descriptorSha256, descriptorSha256, "rendered fixture descriptorSha256");
+  authenticateRenderedCorpus(fixture, workspaceRoot);
+
+  return {
+    workspaceRoot, sourceManifest, fixture, fixtureManifestPath, fixtureSha256, descriptorBytes,
+    descriptorSha256, ledgerPath, reportPath,
+  };
+}
+
+export function authenticateProductSupportReport({
+  plan,
+  resolvedVersion,
+  staticContractSha256,
+  workspace,
+  manifestValidator = validateSourceFixtureManifest,
+  factsValidator = validateFactsReceipt,
+}) {
+  if (!sha256Pattern.test(staticContractSha256 ?? "")) {
+    throw new Error("The Extension Host static contract hash is missing or malformed.");
+  }
+  const {
+    workspaceRoot, fixture, fixtureManifestPath, fixtureSha256, descriptorSha256, ledgerPath, reportPath,
+  } = authenticateResourceDiscoveryFixture(workspace, plan, 16 * 1024 * 1024, manifestValidator);
   const ledgerBytes = readBoundedRegularFile(
     ledgerPath,
     resourceDiscoveryObservationLedgerMaxBytes,
@@ -1841,28 +1773,7 @@ export function authenticateProductSupportReport({
     "Resource Discovery acceptance report",
     workspaceRoot,
   );
-  const fixture = parseJsonObject(fixtureBytes, "rendered Resource Discovery fixture manifest");
-  const sourceFixture = parseJsonObject(
-    sourceManifestBytes,
-    "committed Resource Discovery fixture manifest",
-  );
   const report = parseJsonObject(reportBytes, "Resource Discovery acceptance report");
-  requireHash(
-    sha256(sourceManifestBytes),
-    requiredWorkspaceHash(workspace, "resourceDiscoverySourceManifestSha256"),
-    "pre-launch source manifest sha256",
-  );
-  requireHash(
-    sha256(fixtureBytes),
-    requiredWorkspaceHash(workspace, "resourceDiscoveryFixtureSha256"),
-    "pre-launch rendered fixture sha256",
-  );
-  requireHash(
-    sha256(descriptorBytes),
-    requiredWorkspaceHash(workspace, "resourceDiscoveryDescriptorSha256"),
-    "pre-launch descriptor sha256",
-  );
-
   exactKeys(report, [
     "schemaVersion",
     "requestedVersion",
@@ -1910,35 +1821,8 @@ export function authenticateProductSupportReport({
     "descriptorSha256",
   ], "acceptance report fixture receipt");
   requireSamePath(fixtureReceipt.path, fixtureManifestPath, "fixture receipt path");
-  requireHash(fixtureReceipt.sha256, sha256(fixtureBytes), "fixture receipt sha256");
-  const descriptorSha256 = sha256(descriptorBytes);
-  requireHash(
-    fixtureReceipt.descriptorSha256,
-    descriptorSha256,
-    "fixture receipt descriptorSha256",
-  );
-  requireEqual(
-    fixture.schemaVersion,
-    "aurelia-resource-discovery-host-fixture-rendered/1",
-    "rendered fixture schemaVersion",
-  );
-  manifestValidator(sourceFixture);
-  requireHash(
-    fixture.sourceManifestSha256,
-    sha256(sourceManifestBytes),
-    "rendered fixture sourceManifestSha256",
-  );
-  validateRenderedManifestPreservation(sourceFixture, fixture);
-  authenticateRenderedCorpus(fixture, workspaceRoot);
-  requireEqual(fixture.lane, plan.versionLane, "rendered fixture lane");
-  requireEqual(fixture.transport, plan.transport, "rendered fixture transport");
-  requireSamePath(fixture.workspaceRoot, workspaceRoot, "rendered fixture workspaceRoot");
-  requireEqual(
-    fixture.descriptorRelativePath,
-    productSupportEvidenceNames.descriptor,
-    "rendered fixture descriptorRelativePath",
-  );
-  requireHash(fixture.descriptorSha256, descriptorSha256, "rendered fixture descriptorSha256");
+  requireHash(fixtureReceipt.sha256, fixtureSha256, "fixture receipt sha256");
+  requireHash(fixtureReceipt.descriptorSha256, descriptorSha256, "fixture receipt descriptorSha256");
 
   const ledgerReceipt = exactObject(report.ledger, [
     "path",

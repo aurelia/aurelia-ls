@@ -1140,6 +1140,44 @@ describe("Extension Host support runner", () => {
     }
   });
 
+  test("a materialized plan cannot certify a different source manifest than it inspected", async () => {
+    const root = join(contractTempRoot, randomUUID());
+    const sourceManifestPath = join(root, "first.json");
+    try {
+      mkdirSync(root, { recursive: true });
+      const runner = await import(pathToFileURL(runnerPath).href);
+      const initial = readFileSync(committedFixturePath, "utf8");
+      writeFileSync(sourceManifestPath, initial);
+      const writers = runner.resourceDiscoveryGeneratedInputWriters;
+      const id = "long-suffix-duplicates";
+      let writes = 0;
+      const minimum = { transport: "worker", version: "1.91.0", versionLane: "minimum", resolvedVersion: "1.91.0" };
+      const validate = (changeAt: number, materialize = true) => runner.validateResourceDiscoveryPlanInputs({
+        sourceManifestPath,
+        lane: materialize ? minimum : null,
+        generators: {
+          ...writers,
+          [id]: (context: unknown) => {
+            if (++writes === changeAt) writeFileSync(sourceManifestPath, initial + " ");
+            writers[id](context);
+          },
+        },
+      });
+      expect(validate(0)).toMatchObject({
+        sourceManifestSha256: sha256File(sourceManifestPath), materializedLane: "minimum",
+      });
+      expect(writes).toBe(2); // preflight and the selected lane's actual writes
+      for (const [phase, materialize] of [[1, false], [1, true], [2, true]] as const) {
+        writes = 0;
+        writeFileSync(sourceManifestPath, initial);
+        expect(() => validate(phase, materialize)).toThrow(/source manifest sha256/u);
+      }
+    } finally {
+      assertContractTempPath(root);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("fails plan validation closed on generator and exact witness drift", async () => {
     const root = join(contractTempRoot, randomUUID());
     try {
@@ -1151,6 +1189,7 @@ describe("Extension Host support runner", () => {
       const baseline = JSON.parse(readFileSync(committedFixturePath, "utf8"));
       const cases: readonly [string, (manifest: MutableFixtureManifest) => void, RegExp][] = [
         ["unknown-generator", (manifest) => { manifest.generatedInputs[0].id = "unknown-generator"; }, /No Resource Discovery generator is registered/u],
+        ["inherited-generator", (manifest) => { manifest.generatedInputs[0].id = "constructor"; }, /No Resource Discovery generator is registered/u],
         ["empty-lanes", (manifest) => { manifest.generatedInputs[0].lanes = []; }, /lanes must not be empty/u],
         ["missing-witness", (manifest) => { delete manifest.witnesses.openCoverage; }, /witnesses fields must be exactly/u],
         ["unknown-witness", (manifest) => { manifest.witnesses.unknown = {}; }, /witnesses fields must be exactly/u],
@@ -2013,36 +2052,25 @@ describe("Extension Host support runner", () => {
         resourceDiscoveryFixtureSha256: evidence.fixtureSha256,
         resourceDiscoveryDescriptorSha256: evidence.descriptorSha256,
       };
-      expect(() => runner.authenticateProductSupportReport({
+      const inputs = {
         plan: { transport: "worker", version: "1.91.0", versionLane: "minimum" },
         resolvedVersion: "1.91.0",
         staticContractSha256,
         workspace,
         manifestValidator: () => {},
-      })).toThrow(/acceptance report facts\.tree fields must be exactly/u);
-      expect(runner.authenticateProductSupportReport({
-        plan: { transport: "worker", version: "1.91.0", versionLane: "minimum" },
-        resolvedVersion: "1.91.0",
-        staticContractSha256,
-        workspace,
-        manifestValidator: () => {},
-        factsValidator: () => {},
-      })).toMatchObject({ ledgerEventCount: 6, staticContractSha256 });
+      };
+      // The synthetic report deliberately stops at the receipt boundary.
+      // First prove that the real facts validator rejects its placeholder facts.
+      expect(() => runner.authenticateProductSupportReport(inputs))
+        .toThrow(/acceptance report facts\.tree fields must be exactly/u);
+      const verify = () => runner.authenticateProductSupportReport({ ...inputs, factsValidator: () => {} });
+      expect(verify()).toMatchObject({ ledgerEventCount: 6, staticContractSha256 });
 
       let oversizedFactsValidatorCalled = false;
-      truncateSync(
-        evidence.ledger,
-        runner.resourceDiscoveryObservationLedgerMaxBytes + 1,
-      );
+      truncateSync(evidence.ledger, runner.resourceDiscoveryObservationLedgerMaxBytes + 1);
       expect(() => runner.authenticateProductSupportReport({
-        plan: { transport: "worker", version: "1.91.0", versionLane: "minimum" },
-        resolvedVersion: "1.91.0",
-        staticContractSha256,
-        workspace,
-        manifestValidator: () => {},
-        factsValidator: () => {
-          oversizedFactsValidatorCalled = true;
-        },
+        ...inputs,
+        factsValidator: () => { oversizedFactsValidatorCalled = true; },
       })).toThrow(
         /Resource Discovery observation ledger must be a nonempty regular file no larger than 201326592 bytes/u,
       );
@@ -2053,51 +2081,27 @@ describe("Extension Host support runner", () => {
       const reportWithUnknownJourney = JSON.parse(sealedReport);
       reportWithUnknownJourney.journeys.push({ id: "unapproved-padding", status: "passed" });
       writeFileSync(evidence.report, `${JSON.stringify(reportWithUnknownJourney)}\n`);
-      expect(() => runner.authenticateProductSupportReport({
-        plan: { transport: "worker", version: "1.91.0", versionLane: "minimum" },
-        resolvedVersion: "1.91.0",
-        staticContractSha256,
-        workspace,
-        manifestValidator: () => {},
-        factsValidator: () => {},
-      })).toThrow(/unknown journey 'unapproved-padding'/u);
+      expect(verify).toThrow(/unknown journey 'unapproved-padding'/u);
       writeFileSync(evidence.report, sealedReport);
 
-      writeFileSync(evidence.ledger, `${ledger}{"tampered":true}\n`);
-      expect(() => runner.authenticateProductSupportReport({
-        plan: { transport: "worker", version: "1.91.0", versionLane: "minimum" },
-        resolvedVersion: "1.91.0",
-        staticContractSha256,
-        workspace,
-        manifestValidator: () => {},
-        factsValidator: () => {},
-      })).toThrow(/ledger receipt sha256/u);
-
-      writeFileSync(
-        evidence.fixtureManifest,
-        `${readFileSync(evidence.fixtureManifest, "utf8")} `,
-      );
-      expect(() => runner.authenticateProductSupportReport({
-        plan: { transport: "worker", version: "1.91.0", versionLane: "minimum" },
-        resolvedVersion: "1.91.0",
-        staticContractSha256,
-        workspace,
-        manifestValidator: () => {},
-        factsValidator: () => {},
-      })).toThrow(/pre-launch rendered fixture sha256/u);
+      for (const [file, error] of [
+        [evidence.ledger, /ledger receipt sha256/u],
+        [evidence.fixtureManifest, /pre-launch rendered fixture sha256/u],
+        [evidence.sourceManifest, /pre-launch source manifest sha256/u],
+        [evidence.descriptor, /pre-launch descriptor sha256/u],
+      ] as const) {
+        const original = readFileSync(file, "utf8");
+        writeFileSync(file, original + " ");
+        expect(verify).toThrow(error);
+        writeFileSync(file, original);
+      }
+      expect(verify()).toMatchObject({ ledgerEventCount: 6, staticContractSha256 });
 
       rmSync(evidence.report);
       const escapedReport = join(root, "escaped-report");
       mkdirSync(escapedReport, { recursive: true });
       symlinkSync(escapedReport, evidence.report, "junction");
-      expect(() => runner.authenticateProductSupportReport({
-        plan: { transport: "worker", version: "1.91.0", versionLane: "minimum" },
-        resolvedVersion: "1.91.0",
-        staticContractSha256,
-        workspace,
-        manifestValidator: () => {},
-        factsValidator: () => {},
-      })).toThrow(/outside/u);
+      expect(verify).toThrow(/outside/u);
     } finally {
       assertContractTempPath(root);
       rmSync(root, { recursive: true, force: true });
