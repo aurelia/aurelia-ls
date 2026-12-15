@@ -87,6 +87,20 @@ test("re-finds only the exact authored operation on fresh evidence, not an adjac
   expect(recover(refreshed, site())).toEqual({ status: "unmatched" });
 });
 
+test("recovery verifies only possible positions without assuming that a position identifies the site", () => {
+  const { memory, owner, recover } = harness();
+  memory.select(owner, review, site());
+  let texts = 0;
+  const rows = Array.from({ length: 300 }, (_, line) => ({
+    ...site(oldText, line), get text() { texts++; return oldText; },
+  }));
+  expect(recover(...rows)).toMatchObject({ status: "matched" });
+  expect(texts).toBe(1);
+  const other = { ...site(), source: { ...site().source!, uri: "file:///repo/src/other.html" } };
+  expect(recover(other)).toEqual({ status: "unmatched" });
+  expect(recover(...rows, site())).toEqual({ status: "unmatched" });
+});
+
 test("does not recover partial, off-project, unowned, moved or differently interpreted evidence", () => {
   const { memory, owner, recover } = harness();
   const source = site().source!;

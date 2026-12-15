@@ -20,6 +20,8 @@ type Recovery = { status: "none" | "unmatched" } | { status: "matched"; site: Ro
 interface Bookmark {
   readonly kind: RouterMigrationSite["kind"];
   readonly operation: string;
+  /** Cheap rejection only. A replacement and its original have the same start. */
+  readonly start: Range["start"];
   readonly images: readonly string[];
 }
 interface ProjectMemory {
@@ -54,7 +56,9 @@ function image(api: Api, review: Review, source: ReviewLocation | null, text: st
 }
 
 function matches(api: Api, review: Review, site: RouterMigrationSite, bookmark: Bookmark): boolean {
-  if (site.kind !== bookmark.kind || site.operation !== bookmark.operation || !complete(site)) return false;
+  const start = site.source?.range?.start;
+  if (start?.line !== bookmark.start.line || start.character !== bookmark.start.character
+    || site.kind !== bookmark.kind || site.operation !== bookmark.operation || !complete(site)) return false;
   const hash = image(api, review, site.source, site.text);
   return hash != null && bookmark.images.includes(hash);
 }
@@ -113,9 +117,10 @@ export class RouterReviewMemory {
   select(owner: Owner, review: Review, site: RouterMigrationSite): void {
     const state = this.#project(owner, review, true);
     if (!state) return;
+    const start = site.source?.range?.start;
     const hash = complete(site) ? image(this.api, review, site.source, site.text) : null;
-    state.selection = !hash ? null : state.recentEdits.find(edit => matches(this.api, review, site, edit))
-      ?? { kind: site.kind, operation: site.operation, images: [hash] };
+    state.selection = !hash || !start ? null : state.recentEdits.find(edit => matches(this.api, review, site, edit))
+      ?? { kind: site.kind, operation: site.operation, start: { ...start }, images: [hash] };
   }
 
   /** Only after successful applyEdit, using the exact authenticated diff's after text. */
