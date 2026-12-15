@@ -3,6 +3,7 @@ import path from "node:path";
 import { afterEach, expect, test } from "vitest";
 import type { ServerContext } from "../../src/context.js";
 import { handleRouterProjects } from "../../src/handlers/router-projects.js";
+import { selectReviewProject } from "../../src/handlers/review-project.js";
 import { aureliaWorkspaceEditContentRevision } from "../../src/protocol.js";
 import { SourceDocument } from "../../src/runtime/source-document.js";
 import { WorkspaceDocumentUris } from "../../src/utils/document-uri.js";
@@ -152,6 +153,40 @@ test("never projects another client, a sibling alias or an ambiguous admission i
   expect(queries).toEqual(["app"]);
   expect(ownership).toEqual([f.uri("workspace/app/ambiguous.ts")]);
   expect(f.reads).toEqual([]);
+});
+
+test("direct review and project selection agree on the workspace boundary, including an unsaved origin", async () => {
+  const f = fixture({ "actual/aurelia.project.json": "{}", "outer/main.ts": "" });
+  const rootDir = f.host("outer/app");
+  directoryLink(f.host("actual"), rootDir);
+  const owner = { projectKey: "app", projectRootDir: rootDir };
+  const config = f.uri("outer/app/aurelia.project.json");
+  const draft = f.uri("outer/app/draft.html");
+  const operation = createTestOperation({
+    documents: { ...f.documents, openDocument: (uri: string) =>
+      uri === config || uri === draft ? { version: 3 } : null },
+    workspaceSummary: () => ({ result: "answered", value: {
+      workspaceKey: "outer", nativeProjectConfigurationCount: 1, appCandidates: [{ projectKey: "app", rootDir }],
+    } }),
+    nativeProjectConfigurations: () => ({ result: "answered", value: { rows: [
+      { ...owner, filePath: f.host("outer/app/aurelia.project.json"), applicationState: "applied", diagnosticCount: 0 },
+    ] } }),
+    authoredSourceOwnership: () => ({ result: "answered", value: { owners: [owner] } }),
+  });
+  const select = (uri: string) => selectReviewProject(f.ctx, { uri, documentVersion: 3 }, operation);
+  const anchor = async () => (await handleRouterProjects(f.ctx, operation)).projects[0]?.anchor;
+
+  f.ctx.documentUris.configure(f.uri("outer"));
+  expect(await anchor()).toBeNull();
+  expect((await select(config)).status).toBe("unowned");
+  expect((await select(draft)).status).toBe("unowned");
+  expect(f.reads).toEqual([]);
+
+  // The same spelling is valid when the user explicitly opened that project as the workspace.
+  f.ctx.documentUris.configure(f.uri("outer/app"));
+  expect((await anchor())?.uri).toBe(config);
+  expect((await select(config)).status).toBe("ready");
+  expect((await select(draft)).status).toBe("ready");
 });
 
 test("a workspace junction supports a real authored script but retargeting invalidates an equal-byte anchor", async () => {

@@ -1,4 +1,4 @@
-import { realpathSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import path from "node:path";
 import {
   AURELIA_PROJECT_CONFIGURATION_FILE_NAME,
@@ -14,14 +14,7 @@ import type { SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-se
 import { isHostPathAtOrUnder } from "../utils/document-uri.js";
 import { stableDigest } from "../utils/stable-digest.js";
 import { reviewLocations } from "./review-locations.js";
-
-function physicalPath(file: string): string | null {
-  try {
-    return realpathSync.native(file);
-  } catch {
-    return null;
-  }
-}
+import { reviewWorkspace } from "./review-project.js";
 
 /** Project discovery is a read of boot admissions, not a scan of files named "app" or "main".
  * The chosen document only starts a new review. It grants no access to another project's edits. */
@@ -34,20 +27,11 @@ export async function handleRouterProjects(
   const summary = await operation.workspaceSummary();
   if (summary.result !== SemanticRuntimeAnswerResult.Answered) return { projects: [] };
   const { appCandidates, workspaceKey, nativeProjectConfigurationCount } = summary.value;
-  const physicalWorkspace = physicalPath(workspace);
-  const excluded = documentUris.excludedWorkspaceRoots.map(physicalPath);
+  const { physicalWorkspace, directPath } = reviewWorkspace(documentUris);
   const locate = reviewLocations(ctx, operation);
 
-  // The workspace itself can be opened through a junction. Interior links must not turn
-  // a local-looking script into a sibling app's document, even if both have identical text.
-  const direct = (file: string) => {
-    if (!physicalWorkspace || !documentUris.ownsDocument(file)) return false;
-    const resolved = physicalPath(file);
-    return resolved != null && !excluded.some(root => root && isHostPathAtOrUnder(resolved, root))
-      && documentUris.sameDocument(resolved, path.join(physicalWorkspace, path.relative(workspace, file)));
-  };
   const eligible = (file: string) => {
-    if (!direct(file)) return false;
+    if (!directPath(file)) return false;
     try {
       const info = statSync(file);
       return info.isFile() && info.nlink === 1;
@@ -103,7 +87,7 @@ export async function handleRouterProjects(
     if (!documentUris.ownsDocument(rootDir)) continue;
     const projectRootUri = documentUris.uriForHostPath(rootDir);
     const ambiguous = keys.get(projectKey) !== 1 || roots.get(documentUris.key(rootDir)) !== 1;
-    const available = !ambiguous && direct(rootDir);
+    const available = !ambiguous && directPath(rootDir) != null;
     const selected = available ? await anchorFor(project) : null;
     const reason = ambiguous ? "Several apps share a project identity. Open an unambiguous project folder."
       : !available ? "This project folder is missing, excluded or reached through a link."

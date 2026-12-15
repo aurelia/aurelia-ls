@@ -8,6 +8,22 @@ import type { SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-se
 import { isHostPathAtOrUnder } from "../utils/document-uri.js";
 import { reviewLocations, type ReviewSpan } from "./review-locations.js";
 
+/** A workspace may itself be a link. Project roots, discovery anchors and
+ * shared modules must resolve directly under that workspace's physical root. */
+export function reviewWorkspace(documentUris: ServerContext["documentUris"]) {
+  const workspace = documentUris.workspaceRoot;
+  const physicalWorkspace = workspace && physicalPath(workspace);
+  const excluded = documentUris.excludedWorkspaceRoots.map(physicalPath);
+  const isExcluded = (resolved: string) => excluded.some(root => root && isHostPathAtOrUnder(resolved, root));
+  function directPath(file: string): string | null {
+    if (!workspace || !physicalWorkspace || !documentUris.ownsDocument(file)) return null;
+    const resolved = physicalPath(file);
+    const expected = path.join(physicalWorkspace, path.relative(workspace, file));
+    return resolved && !isExcluded(resolved) && documentUris.sameDocument(resolved, expected) ? resolved : null;
+  }
+  return { physicalWorkspace, directPath, isExcluded };
+}
+
 /** Resolve the active file and every navigation destination inside the same managed read as the review. */
 export async function selectReviewProject(
   ctx: ServerContext,
@@ -30,17 +46,17 @@ export async function selectReviewProject(
   if (owners.length !== 1) return { status: owners.length === 0 ? "unowned" : "ambiguous" } as const;
   const { projectKey, projectRootDir } = owners[0]!;
   const projectRootUri = documentUris.uriForHostPath(projectRootDir);
-  const projectPath = physicalPath(projectRootDir);
-  const excluded = documentUris.excludedWorkspaceRoots.map(physicalPath);
-  const contained = (filePath: string, root = projectRootDir, realRoot = projectPath) => {
-    if (!isHostPathAtOrUnder(filePath, root) || realRoot == null) return false;
+  const { directPath, isExcluded } = reviewWorkspace(documentUris);
+  const projectPath = directPath(projectRootDir);
+  if (!projectPath) return { status: "unowned" } as const;
+  const contained = (filePath: string) => {
+    if (!isHostPathAtOrUnder(filePath, projectRootDir)) return false;
     const uri = documentUris.uriForHostPath(filePath);
     if (!ctx.ownsDocument(uri)) return false;
     // A synchronized new file can legitimately precede its first save.
     const resolved = physicalPath(filePath) ?? (operation.documents.openDocument(uri) == null
       ? null : physicalPath(path.dirname(filePath)));
-    return resolved != null && isHostPathAtOrUnder(resolved, realRoot)
-      && !excluded.some(root => root != null && isHostPathAtOrUnder(resolved, root));
+    return resolved != null && isHostPathAtOrUnder(resolved, projectPath) && !isExcluded(resolved);
   };
   if (!contained(origin)) return { status: "unowned" } as const;
 
@@ -57,19 +73,13 @@ export async function selectReviewProject(
   async function locations(paths: Iterable<string>, observedModules?: ReadonlySet<string>) {
     const destinations = new Set<string>();
     const shared = new Set<string>();
-    const workspace = documentUris.workspaceRoot;
-    const realWorkspace = observedModules && workspace ? physicalPath(workspace) : null;
     for (const filePath of new Set(paths)) {
       const local = isHostPathAtOrUnder(filePath, projectRootDir);
       if (local) {
         if (!contained(filePath)) continue;
       } else {
-        if (!observedModules?.has(filePath) || !workspace || !realWorkspace
-          || !contained(filePath, workspace, realWorkspace)) continue;
-        // A symlinked workspace root is fine, but an interior alias can hide a sibling application's
-        // source behind what looks like an otherwise unowned common module.
-        const actual = physicalPath(filePath);
-        if (!actual || !documentUris.sameDocument(actual, path.join(realWorkspace, path.relative(workspace, filePath)))) continue;
+        if (!observedModules?.has(filePath) || !directPath(filePath)
+          || !ctx.ownsDocument(documentUris.uriForHostPath(filePath))) continue;
       }
       const { owners } = (await operation.authoredSourceOwnership(documentUris.uriForHostPath(filePath))).value;
       if (local && owners.length === 1 && owners[0]!.projectKey === projectKey) destinations.add(filePath);
