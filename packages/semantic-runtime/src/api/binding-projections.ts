@@ -480,18 +480,17 @@ export function readBindingValueChannelSummary(
   const summaryRows = summarizeBindingValueChannels(rows);
   const observerCouplings = summarizeBindingValueChannelCouplings(rows);
   const channelsWithoutObserverCouplings = rows.filter((row) => row.observerCouplings.length === 0).length;
+  const openCount = summaryRows.reduce((sum, row) => sum + row.openCount, 0);
   return {
-    displayText: bindingValueChannelSummaryDisplayText(
-      rows.length,
-      summaryRows,
-      observerCouplings,
-      channelsWithoutObserverCouplings,
-    ),
-    totalRows: rows.length,
-    summaryRows: summaryRows.length,
+    ...bindingSummary(rows.length, summaryRows, {
+      title: 'value channels',
+      counts: `observer couplings ${formatCountRows(observerCouplings, (row) => String(row.observerCoupling))}, ` +
+        `uncoupled=${channelsWithoutObserverCouplings}, open=${openCount}`,
+      cluster: 'value-channel',
+      label: bindingValueChannelClusterLabel,
+    }),
     observerCouplingRows: observerCouplings.length,
     channelsWithoutObserverCouplings,
-    rows: summaryRows,
     observerCouplings,
   };
 }
@@ -555,11 +554,13 @@ export function readBindingDataFlowSummary(
   const summaryRows = summarizeBindingDataFlows(rows);
   const issueRows = summarizeBindingDataFlowIssues(rows);
   return {
-    displayText: bindingDataFlowSummaryDisplayText(rows.length, summaryRows, issueRows),
-    totalRows: rows.length,
-    summaryRows: summaryRows.length,
+    ...bindingSummary(rows.length, summaryRows, {
+      title: 'data-flow',
+      counts: `issues ${formatCountRows(issueRows, (row) => row.issueKind)}`,
+      cluster: 'data-flow',
+      label: bindingDataFlowClusterLabel,
+    }),
     issueRows,
-    rows: summaryRows,
   };
 }
 
@@ -587,11 +588,13 @@ export function readBindingObservedDependencySummary(
   const summaryRows = summarizeBindingObservedDependencies(facts);
   const memberSourceStateRows = summarizeBindingObservedDependencyMemberSourceStates(facts);
   return {
-    displayText: bindingObservedDependencySummaryDisplayText(facts.length, summaryRows, memberSourceStateRows),
-    totalRows: facts.length,
-    summaryRows: summaryRows.length,
+    ...bindingSummary(facts.length, summaryRows, {
+      title: 'observed dependencies',
+      counts: `member source states ${formatCountRows(memberSourceStateRows, (row) => row.observedMemberSourceState)}`,
+      cluster: 'observed-dependency',
+      label: bindingObservedDependencyClusterLabel,
+    }),
     memberSourceStateRows,
-    rows: summaryRows,
   };
 }
 
@@ -1366,64 +1369,35 @@ interface MutableNullableBooleanCounts {
   unknown: number;
 }
 
-function bindingValueChannelSummaryDisplayText(
-  totalRows: number,
-  rows: readonly SemanticBindingValueChannelSummaryRow[],
-  observerCouplings: readonly SemanticBindingValueChannelCouplingSummaryRow[],
-  channelsWithoutObserverCouplings: number,
-): string {
-  const openCount = rows.reduce((sum, row) => sum + row.openCount, 0);
-  const firstLine =
-    `Binding value channels: ${totalRows} row(s), ${rows.length} cluster(s), ` +
-    `observer couplings ${formatCountRows(observerCouplings, (row) => String(row.observerCoupling))}, ` +
-    `uncoupled=${channelsWithoutObserverCouplings}, open=${openCount}.`;
-  const topChannels = formatCountRows(
-    topCountRows(rows),
-    bindingValueChannelClusterLabel,
-    3,
-  );
-  return [
-    firstLine,
-    `Top value-channel clusters: ${topChannels}.`,
-  ].join('\n');
+// Keep the issuer's pre-page headline through the row-page spread, not on
+// the wire. A size-zero page cannot reconstruct it (e.g. open channels).
+const bindingRollup = Symbol('binding-summary-rollup');
+
+export function readBindingSummaryRollup(value: unknown): string | null {
+  if (value == null || typeof value !== 'object' || !(bindingRollup in value)) return null;
+  const rollup = value[bindingRollup];
+  return typeof rollup === 'string' ? rollup : null;
 }
 
-function bindingDataFlowSummaryDisplayText(
+function bindingSummary<TRow extends { readonly count: number }>(
   totalRows: number,
-  rows: readonly SemanticBindingDataFlowSummaryRow[],
-  issueRows: readonly SemanticBindingDataFlowIssueSummaryRow[],
-): string {
-  const firstLine =
-    `Binding data-flow: ${totalRows} row(s), ${rows.length} cluster(s), ` +
-    `issues ${formatCountRows(issueRows, (row) => row.issueKind)}.`;
-  const topFlows = formatCountRows(
-    topCountRows(rows),
-    bindingDataFlowClusterLabel,
-    3,
-  );
-  return [
-    firstLine,
-    `Top data-flow clusters: ${topFlows}.`,
-  ].join('\n');
-}
-
-function bindingObservedDependencySummaryDisplayText(
-  totalRows: number,
-  rows: readonly SemanticBindingObservedDependencySummaryRow[],
-  memberSourceStateRows: readonly SemanticBindingObservedDependencyMemberSourceStateSummaryRow[],
-): string {
-  const firstLine =
-    `Binding observed dependencies: ${totalRows} row(s), ${rows.length} cluster(s), ` +
-    `member source states ${formatCountRows(memberSourceStateRows, (row) => row.observedMemberSourceState)}.`;
-  const topDependencies = formatCountRows(
-    topCountRows(rows),
-    bindingObservedDependencyClusterLabel,
-    3,
-  );
-  return [
-    firstLine,
-    `Top observed-dependency clusters: ${topDependencies}.`,
-  ].join('\n');
+  rows: readonly TRow[],
+  display: {
+    title: string;
+    counts: string;
+    cluster: string;
+    label: (row: TRow) => string;
+  },
+) {
+  const rollup = `Binding ${display.title}: ${totalRows} row(s), ${rows.length} cluster(s), ${display.counts}.`;
+  const top = formatCountRows([...rows].sort((a, b) => b.count - a.count), display.label, 3);
+  return {
+    [bindingRollup]: rollup,
+    displayText: `${rollup}\nTop ${display.cluster} clusters: ${top}.`,
+    totalRows,
+    summaryRows: rows.length,
+    rows,
+  };
 }
 
 function bindingValueChannelClusterLabel(row: SemanticBindingValueChannelSummaryRow): string {
@@ -1462,15 +1436,6 @@ function bindingTargetLabel(
   targetProperty: string | null,
 ): string {
   return `${targetKind ?? 'unknown-target'}.${targetProperty ?? '*'}`;
-}
-
-function topCountRows<T extends { readonly count: number }>(
-  rows: readonly T[],
-  limit = 5,
-): readonly T[] {
-  return [...rows]
-    .sort((left, right) => right.count - left.count)
-    .slice(0, limit);
 }
 
 function formatCountRows<T extends { readonly count: number }>(

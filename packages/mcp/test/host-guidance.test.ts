@@ -15,6 +15,61 @@ async function ask(tools: readonly AureliaToolOperation[], name: string, input: 
   };
 }
 
+test('zero-row binding batches keep rollups across saved edits without promoting invalid children', async () => {
+  const app = routerReviewApp();
+  const adapter = new AureliaMcpSemanticRuntimeAdapter();
+  const tools = aureliaToolOperations(adapter);
+  const scope = { workspaceRoot: app.root, appRetention: 'retain-app' };
+  const page = { size: 0 };
+  const channels = { kind: 'binding-value-channel-summary', page };
+  const flows = { kind: 'binding-data-flow-summary', page };
+  const dependencies = { kind: 'binding-observed-dependency-summary', page };
+  const invalid = { ...channels, page: { ...page, cursor: 'invalid' } };
+  const batch = (queries: object[]) => ask(tools, 'aurelia_app_query_batch', { ...scope, queries });
+  try {
+    app.save('app.ts', `import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
+import template from './app.html';
+@customElement({ name: 'form-app', template }) export class App { title='OK'; active=true; }
+new Aurelia().register(StandardConfiguration).app({ host: document.body, component: App }).start();`);
+
+    for (const [html, state, coupling, issue] of [
+      ['<input value.bind="title">', 'source', null, null],
+      ['<input value.bind="bogus">', 'scope-open', null, 'source-type-unresolved'],
+      ['<input checked.bind="active" type="checkbox">', 'source', 'checked-boolean-sync', null],
+    ] as const) {
+      app.save('app.html', html);
+      // The three pairs have identical page and cluster counts. Only the
+      // pre-page rollups distinguish them in the text-only client.
+      const pair = await batch([channels, dependencies]);
+      expect(pair.answer.value).toMatchObject({ rows: [
+        { answer: { value: {
+          rows: [], channelsWithoutObserverCouplings: coupling == null ? 1 : 0,
+          observerCouplings: coupling == null ? [] : [{ observerCoupling: coupling, count: 1 }],
+        } } },
+        { answer: { value: { rows: [], memberSourceStateRows: [{ observedMemberSourceState: state, count: 1 }] } } },
+      ] });
+      const mixed = await batch([channels, flows, dependencies, invalid]);
+      const issueRows = issue == null ? [] : expect.arrayContaining([expect.objectContaining({ issueKind: issue, count: 1 })]);
+      expect(mixed.answer.value).toMatchObject({ rows: [
+        {}, { answer: { value: { rows: [], issueRows } } }, {}, { answer: { result: 'invalid' } },
+      ] });
+      for (const { text } of [pair, mixed]) {
+        expect(text.match(/Binding value channels:/gu)).toHaveLength(1);
+        expect(text).toContain(coupling == null
+          ? 'observer couplings none, uncoupled=1'
+          : `observer couplings ${coupling}=1, uncoupled=0`);
+        expect(text).toContain(`member source states ${state}=1`);
+        expect(text).not.toContain('Top value-channel clusters');
+      }
+      expect(mixed.text).toContain(issue == null ? 'issues none.' : `${issue}=1`);
+      expect(mixed.text).toContain('#4 binding-value-channel-summary result=invalid');
+    }
+  } finally {
+    await adapter.dispose();
+    app.dispose();
+  }
+}, 90_000);
+
 test('a workspace without a default app does not recommend opening the missing default', async () => {
   const app = routerReviewApp();
   const adapter = new AureliaMcpSemanticRuntimeAdapter();

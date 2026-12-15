@@ -267,6 +267,7 @@ import {
   readBindingObservedDependencyRows,
   readBindingBehaviorApplicationRows,
   readBindingSourceOperationRows,
+  readBindingSummaryRollup,
   readBindingTargetAccessRows,
   readValueConverterApplicationRows,
   readBindingValueChannelSummary,
@@ -3713,6 +3714,10 @@ function appQueryBatchDisplayText(
   }
   for (const row of input.rows.slice(0, APP_QUERY_BATCH_DISPLAY_ROW_LIMIT)) {
     lines.push(`${row.index + 1}. ${row.queryKind} [${row.materializationPolicy}]: ${row.answer.summary}`);
+    if (row.answer.result === SemanticRuntimeAnswerResult.Answered) {
+      const rollup = readBindingSummaryRollup(row.answer.value);
+      if (rollup != null) lines.push(`   ${trimDisplayLine(rollup)}`);
+    }
   }
   if (input.queryCount > APP_QUERY_BATCH_DISPLAY_ROW_LIMIT) {
     lines.push(`... ${input.queryCount - APP_QUERY_BATCH_DISPLAY_ROW_LIMIT} more query claim(s) omitted from text.`);

@@ -187,6 +187,8 @@ aggregate template expression type-cache counters, and opt-in phase memory delta
 attribution facts rather than ordinary app-building guidance.
 The batch value owns compact `displayText` too. It samples up to eight children (kind, materialization policy and
 answer summary), reports child exceptions separately and explains diagnostic omissions from **all** answered children.
+A sampled, answered binding summary also shows its compact pre-page rollup, even on a zero-size page.
+Refused children never contribute rollups, even if a cursor was rejected after computing the summary.
 Each distinct cause appears once with up to eight numbered labels and a count of the remainder. The collection's own
 coverage is independent of every child. Inspect `rows[i].answer` for the full details, paging and any child-specific
 guidance. Forward the batch text; do not reconstruct an omission from a child's display text or requested budget.
