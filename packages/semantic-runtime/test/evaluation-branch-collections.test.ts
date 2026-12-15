@@ -135,3 +135,26 @@ test('rejoins a cyclic Map into its source and refuses mismatched weak capabilit
   expect(lanes().join(new EvaluationSetValue([]), new EvaluationSetValue([], null, Shape.exact(0), true)))
     .toBeUndefined();
 });
+
+test('key matching grows with the rows, even when sibling order is reversed', () => {
+  function reads(size: number): number {
+    let count = 0;
+    const elements = Array.from({ length: size }, (_, i) => {
+      const value = new EvaluationNumberValue(i);
+      // Count input denotation reads, not elapsed time or native Map internals.
+      Object.defineProperty(value, 'value', { get() { count++; return i; } });
+      return new EvaluationSetElement(value, null);
+    });
+    const reverse = elements.map((_, i) => new EvaluationSetElement(new EvaluationNumberValue(i), null)).reverse();
+    const result = lanes().join(new EvaluationSetValue(elements), new EvaluationSetValue(reverse));
+    if (result?.kind !== EvaluationValueKind.Set) throw Error('Expected Set');
+    expect(result.elements).toHaveLength(size);
+    expect(result.shape.hasExactMembership).toBe(true);
+    expect(result.shape.hasExactOrder).toBe(false);
+    return count;
+  }
+
+  const small = reads(32);
+  expect(small).toBeGreaterThan(0);
+  expect(reads(64)).toBeLessThanOrEqual(3 * small);
+});

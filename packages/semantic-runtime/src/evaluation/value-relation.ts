@@ -121,7 +121,7 @@ export function evaluationStrictEqualityDecision(
   right: EvaluationValue,
 ): EvaluationValueRelationKind {
   if (left.kind === EvaluationValueKind.BigInt && right.kind === EvaluationValueKind.BigInt) {
-    return evaluationBigIntTextEqual(left.text, right.text)
+    return evaluationBigIntKey(left.text) === evaluationBigIntKey(right.text)
       ? EvaluationValueRelationKind.Match
       : EvaluationValueRelationKind.Miss;
   }
@@ -219,10 +219,35 @@ function isIncompleteEvaluationDenotation(value: EvaluationValue): boolean {
     || value.kind === EvaluationValueKind.StringPattern;
 }
 
-function evaluationBigIntTextEqual(left: string, right: string): boolean {
+function evaluationBigIntKey(text: string): bigint | string {
   try {
-    return BigInt(left.slice(0, -1)) === BigInt(right.slice(0, -1));
+    return BigInt(text.slice(0, -1));
   } catch {
-    return left === right;
+    return text;
+  }
+}
+
+/**
+ * Native Map keys for one branch reconciliation: same carrier or proven
+ * SameValueZero match. Distinct keys do NOT prove a runtime miss. Incomplete
+ * denotations match only themselves, never another carrier with the same label.
+ */
+export class EvaluationKeyedAlternativeKeys {
+  private unparsedBigInts?: Map<string, symbol>;
+
+  key(value: EvaluationValue): unknown {
+    if (isEvaluationPrimitiveValue(value)) return readEvaluationPrimitive(value);
+    if (value.kind !== EvaluationValueKind.BigInt) return evaluationValueLineageRoot(value);
+
+    const key = evaluationBigIntKey(value.text);
+    if (typeof key === 'bigint') return key;
+    // Text fallback must not alias an ordinary string with that spelling.
+    const unparsed = this.unparsedBigInts ??= new Map<string, symbol>();
+    let token = unparsed.get(key);
+    if (token == null) {
+      token = Symbol();
+      unparsed.set(key, token);
+    }
+    return token;
   }
 }

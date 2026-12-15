@@ -22,12 +22,12 @@ import {
   type EvaluationArrayUncertainty,
   EvaluationArrayUncertaintyKind,
   EvaluationArrayValue,
-  EvaluationBoundaryKind,
+  type EvaluationBoundaryKind,
   EvaluationBoundaryObjectValue,
   EvaluationClassValue,
   EvaluationFunctionValue,
   EvaluationInstanceValue,
-  EvaluationKeyedCollectionEntryState,
+  EvaluationKeyedCollectionEntryState as EntryState,
   EvaluationKeyedCollectionShape,
   EvaluationMapEntry,
   EvaluationMapValue,
@@ -37,13 +37,14 @@ import {
   EvaluationObjectValue,
   EvaluationSetElement,
   EvaluationSetValue,
-  EvaluationUnknownValue,
+  type EvaluationUnknownValue,
   EvaluationValueKind,
   mergeEvaluationArrayUncertainties,
   mergeEvaluationObjectUncertainties,
   type EvaluationValue,
 } from './values.js';
 import {
+  EvaluationKeyedAlternativeKeys,
   EvaluationValueRelationKind,
   bindEvaluationValueJoin,
   evaluationSameValueDecision,
@@ -117,24 +118,12 @@ class StaticEvaluationBranchJoiner {
     const value = this.joinValue(this.input.leftValue, this.input.rightValue, this.input.path);
     const leftExecutionTopology = mapStaticEvaluationExecutionTopologyValues(
       this.input.leftExecutionTopology,
-      (candidate, path) => this.projectSingleLaneValue(
-        candidate,
-        this.input.leftGraph,
-        this.input.rightGraph,
-        true,
-        path,
-      ),
+      (candidate, path) => this.projectSingleLaneValue(candidate, 'left', path),
       `${this.input.path}.execution.left`,
     );
     const rightExecutionTopology = mapStaticEvaluationExecutionTopologyValues(
       this.input.rightExecutionTopology,
-      (candidate, path) => this.projectSingleLaneValue(
-        candidate,
-        this.input.rightGraph,
-        this.input.leftGraph,
-        false,
-        path,
-      ),
+      (candidate, path) => this.projectSingleLaneValue(candidate, 'right', path),
       `${this.input.path}.execution.right`,
     );
 
@@ -593,9 +582,7 @@ class StaticEvaluationBranchJoiner {
         continue;
       }
       const property = leftProperty ?? rightProperty!;
-      const value = leftProperty == null
-        ? this.projectSingleLaneValue(property.value, this.input.rightGraph, this.input.leftGraph, false, `${path}.${name}`)
-        : this.projectSingleLaneValue(property.value, this.input.leftGraph, this.input.rightGraph, true, `${path}.${name}`);
+      const value = this.projectSingleLaneValue(property.value, leftProperty == null ? 'right' : 'left', `${path}.${name}`);
       result.set(name, new EvaluationObjectProperty(
         name,
         value,
@@ -641,14 +628,15 @@ class StaticEvaluationBranchJoiner {
 
   private projectSingleLaneValue(
     value: EvaluationValue,
-    laneGraph: StaticEvaluationSessionFork,
-    otherGraph: StaticEvaluationSessionFork,
-    laneIsLeft: boolean,
+    lane: 'left' | 'right',
     path: string,
   ): EvaluationValue {
     if (!isMutableEvaluationValue(value)) {
       return value;
     }
+    const laneIsLeft = lane === 'left';
+    const laneGraph = laneIsLeft ? this.input.leftGraph : this.input.rightGraph;
+    const otherGraph = laneIsLeft ? this.input.rightGraph : this.input.leftGraph;
     const source = laneGraph.sourceValue(value);
     if (source != null) {
       const other = otherGraph.forkValue(source);
@@ -821,31 +809,23 @@ class StaticEvaluationBranchJoiner {
       throw new StaticEvaluationBranchJoinUnsupported('Sibling Set capabilities did not align.');
     }
     this.writeValuePair(left, right, target);
-    const rows = this.joinSetRows(left, right, path);
-    const currentMembershipMatches = keyedCurrentMembershipMatches(left.elements, right.elements, (entry) => entry.value);
-    const exact = currentMembershipMatches
-      && left.shape.hasExactMembership
-      && right.shape.hasExactMembership;
-    const order = left.shape.hasExactOrder
-      && right.shape.hasExactOrder
-      && keyedCurrentCandidateRowsMatch(left.elements, right.elements, (entry) => entry.value, true);
-    const sizeDiffers = left.exactSize !== right.exactSize
-      || !evaluationOpenSeamSetsEqual(left.shape.sizeOpenSeams, right.shape.sizeOpenSeams);
-    const membershipDiffers = left.shape.hasExactMembership !== right.shape.hasExactMembership
-      || !keyedCurrentCandidateRowsMatch(left.elements, right.elements, (entry) => entry.value, false)
-      || !evaluationOpenSeamSetsEqual(left.shape.membershipOpenSeams, right.shape.membershipOpenSeams);
-    const orderDiffers = left.shape.hasExactOrder !== right.shape.hasExactOrder
-      || !keyedCurrentCandidateRowsMatch(left.elements, right.elements, (entry) => entry.value, true)
-      || !evaluationOpenSeamSetsEqual(left.shape.orderOpenSeams, right.shape.orderOpenSeams);
-    const shape = EvaluationKeyedCollectionShape.from({
-      exactSize: left.exactSize === right.exactSize ? left.exactSize : null,
-      hasExactMembership: exact,
-      hasExactOrder: order,
-      sizeOpenSeams: [...left.shape.sizeOpenSeams, ...right.shape.sizeOpenSeams, ...(sizeDiffers ? [this.input.branchSeam] : [])],
-      membershipOpenSeams: [...left.shape.membershipOpenSeams, ...right.shape.membershipOpenSeams, ...(membershipDiffers ? [this.input.branchSeam] : [])],
-      orderOpenSeams: [...left.shape.orderOpenSeams, ...right.shape.orderOpenSeams, ...(orderDiffers ? [this.input.branchSeam] : [])],
-    });
-    this.publish(common == null, () => target.replaceElements(rows, shape));
+    const joined = joinKeyedRows(
+      left.elements, right.elements, row => row.value,
+      (a, b, index) => new EvaluationSetElement(
+        this.joinValue(a.value, b.value, `${path}.key.${index}`),
+        sameReference(a.expression, b.expression),
+        this.joinKeyedSeams(a.openSeams, b.openSeams, a.expression === b.expression),
+        a.state === b.state ? a.state : EntryState.Conditional,
+        this.joinKeyedSeams(a.presenceOpenSeams, b.presenceOpenSeams, a.state === b.state),
+      ),
+      (row, lane, index) => new EvaluationSetElement(
+        this.projectSingleLaneValue(row.value, lane, `${path}.key.${index}`),
+        row.expression, row.openSeams, EntryState.Conditional,
+        [...row.presenceOpenSeams, this.input.branchSeam],
+      ),
+    );
+    const shape = this.joinKeyedShape(left.shape, right.shape, joined);
+    this.publish(common == null, () => target.replaceElements(joined.rows, shape));
     return target;
   }
 
@@ -858,255 +838,74 @@ class StaticEvaluationBranchJoiner {
       throw new StaticEvaluationBranchJoinUnsupported('Sibling Map capabilities did not align.');
     }
     this.writeValuePair(left, right, target);
-    const rows = this.joinMapRows(left, right, path);
-    const currentMembershipMatches = keyedCurrentMembershipMatches(left.entries, right.entries, (entry) => entry.key);
-    const exact = currentMembershipMatches
-      && left.shape.hasExactMembership
-      && right.shape.hasExactMembership;
-    const order = left.shape.hasExactOrder
-      && right.shape.hasExactOrder
-      && keyedCurrentCandidateRowsMatch(left.entries, right.entries, (entry) => entry.key, true);
-    const sizeDiffers = left.exactSize !== right.exactSize
-      || !evaluationOpenSeamSetsEqual(left.shape.sizeOpenSeams, right.shape.sizeOpenSeams);
-    const membershipDiffers = left.shape.hasExactMembership !== right.shape.hasExactMembership
-      || !keyedCurrentCandidateRowsMatch(left.entries, right.entries, (entry) => entry.key, false)
-      || !evaluationOpenSeamSetsEqual(left.shape.membershipOpenSeams, right.shape.membershipOpenSeams);
-    const orderDiffers = left.shape.hasExactOrder !== right.shape.hasExactOrder
-      || !keyedCurrentCandidateRowsMatch(left.entries, right.entries, (entry) => entry.key, true)
-      || !evaluationOpenSeamSetsEqual(left.shape.orderOpenSeams, right.shape.orderOpenSeams);
-    const shape = EvaluationKeyedCollectionShape.from({
-      exactSize: left.exactSize === right.exactSize ? left.exactSize : null,
-      hasExactMembership: exact,
-      hasExactOrder: order,
-      sizeOpenSeams: [...left.shape.sizeOpenSeams, ...right.shape.sizeOpenSeams, ...(sizeDiffers ? [this.input.branchSeam] : [])],
-      membershipOpenSeams: [...left.shape.membershipOpenSeams, ...right.shape.membershipOpenSeams, ...(membershipDiffers ? [this.input.branchSeam] : [])],
-      orderOpenSeams: [...left.shape.orderOpenSeams, ...right.shape.orderOpenSeams, ...(orderDiffers ? [this.input.branchSeam] : [])],
-    });
-    this.publish(common == null, () => target.replaceEntries(rows, shape));
+    const joined = joinKeyedRows(
+      left.entries, right.entries, row => row.key,
+      (a, b, index, mode) => {
+        // Preserve graph visitation order. Aligned histories retain every
+        // key/value pair. In a reconciled row only the live value survives.
+        const keyPath = `${path}.key.${index}`;
+        const valuePath = `${path}.value.${index}`;
+        let key: EvaluationValue;
+        let value: EvaluationValue;
+        if (mode === 'aligned') {
+          key = this.joinValue(a.key, b.key, keyPath);
+          value = this.joinValue(a.value, b.value, valuePath);
+        } else {
+          value = a.state === EntryState.Deleted
+            ? this.projectSingleLaneValue(b.value, 'right', valuePath)
+            : b.state === EntryState.Deleted
+              ? this.projectSingleLaneValue(a.value, 'left', valuePath)
+              : this.joinValue(a.value, b.value, valuePath);
+          key = this.joinValue(a.key, b.key, keyPath);
+        }
+        return new EvaluationMapEntry(
+          key, value,
+          sameReference(a.keyExpression, b.keyExpression),
+          sameReference(a.valueExpression, b.valueExpression),
+          this.joinKeyedSeams(a.keyOpenSeams, b.keyOpenSeams, a.keyExpression === b.keyExpression),
+          this.joinKeyedSeams(a.valueOpenSeams, b.valueOpenSeams,
+            a.valueExpression === b.valueExpression && sameEvaluationAlternativeValue(a.value, b.value)),
+          a.state === b.state ? a.state : EntryState.Conditional,
+          this.joinKeyedSeams(a.presenceOpenSeams, b.presenceOpenSeams, a.state === b.state),
+        );
+      },
+      (row, lane, index) => new EvaluationMapEntry(
+        this.projectSingleLaneValue(row.key, lane, `${path}.key.${index}`),
+        this.projectSingleLaneValue(row.value, lane, `${path}.value.${index}`),
+        row.keyExpression, row.valueExpression, row.keyOpenSeams, row.valueOpenSeams,
+        EntryState.Conditional,
+        [...row.presenceOpenSeams, this.input.branchSeam],
+      ),
+    );
+    const shape = this.joinKeyedShape(left.shape, right.shape, joined);
+    this.publish(common == null, () => target.replaceEntries(joined.rows, shape));
     return target;
   }
 
-  private joinSetRows(left: EvaluationSetValue, right: EvaluationSetValue, path: string): EvaluationSetElement[] {
-    if (keyedHistoriesAlign(left.elements, right.elements, (entry) => entry.value)) {
-      return left.elements.map((entry, index) => {
-        const other = right.elements[index]!;
-        return new EvaluationSetElement(
-          this.joinValue(entry.value, other.value, `${path}.key.${index}`),
-          sameReference(entry.expression, other.expression),
-          [
-            ...entry.openSeams,
-            ...other.openSeams,
-            ...(entry.expression === other.expression
-              && evaluationOpenSeamSetsEqual(entry.openSeams, other.openSeams)
-              ? []
-              : [this.input.branchSeam]),
-          ],
-          entry.state === other.state ? entry.state : EvaluationKeyedCollectionEntryState.Conditional,
-          [
-            ...entry.presenceOpenSeams,
-            ...other.presenceOpenSeams,
-            ...(entry.state === other.state
-              && evaluationOpenSeamSetsEqual(entry.presenceOpenSeams, other.presenceOpenSeams)
-              ? []
-              : [this.input.branchSeam]),
-          ],
-        );
-      });
-    }
-    const rows: EvaluationSetElement[] = [];
-    const leftRows = currentKeyedRows(left.elements, (row) => row.value);
-    const rightRows = currentKeyedRows(right.elements, (row) => row.value);
-    const matchedRight = new Set<number>();
-    for (const [leftIndex, entry] of leftRows.entries()) {
-      const rightIndex = matchingKeyedRowIndex(
-        rightRows,
-        entry.value,
-        (row) => row.value,
-        matchedRight,
-      );
-      const other = rightIndex == null ? null : rightRows[rightIndex]!;
-      if (rightIndex != null) {
-        matchedRight.add(rightIndex);
-      }
-      if (other == null) {
-        if (entry.state !== EvaluationKeyedCollectionEntryState.Deleted) {
-          rows.push(new EvaluationSetElement(
-            this.projectSingleLaneValue(entry.value, this.input.leftGraph, this.input.rightGraph, true, `${path}.key.${leftIndex}`),
-            entry.expression,
-            entry.openSeams,
-            EvaluationKeyedCollectionEntryState.Conditional,
-            [...entry.presenceOpenSeams, this.input.branchSeam],
-          ));
-        }
-        continue;
-      }
-      if (entry.state === EvaluationKeyedCollectionEntryState.Deleted
-        && other.state === EvaluationKeyedCollectionEntryState.Deleted) {
-        continue;
-      }
-      const sameState = entry.state === other.state;
-      rows.push(new EvaluationSetElement(
-        this.joinValue(entry.value, other.value, `${path}.key.${leftIndex}`),
-        sameReference(entry.expression, other.expression),
-        [
-          ...entry.openSeams,
-          ...other.openSeams,
-          ...(entry.expression === other.expression
-            && evaluationOpenSeamSetsEqual(entry.openSeams, other.openSeams)
-            ? []
-            : [this.input.branchSeam]),
-        ],
-        sameState ? entry.state : EvaluationKeyedCollectionEntryState.Conditional,
-        [
-          ...entry.presenceOpenSeams,
-          ...other.presenceOpenSeams,
-          ...(sameState && evaluationOpenSeamSetsEqual(entry.presenceOpenSeams, other.presenceOpenSeams)
-            ? []
-            : [this.input.branchSeam]),
-        ],
-      ));
-    }
-    for (let index = 0; index < rightRows.length; index += 1) {
-      const entry = rightRows[index]!;
-      if (matchedRight.has(index) || entry.state === EvaluationKeyedCollectionEntryState.Deleted) {
-        continue;
-      }
-      rows.push(new EvaluationSetElement(
-        this.projectSingleLaneValue(entry.value, this.input.rightGraph, this.input.leftGraph, false, `${path}.key.right.${index}`),
-        entry.expression,
-        entry.openSeams,
-        EvaluationKeyedCollectionEntryState.Conditional,
-        [...entry.presenceOpenSeams, this.input.branchSeam],
-      ));
-    }
-    return rows;
+  private joinKeyedShape(
+    left: EvaluationKeyedCollectionShape,
+    right: EvaluationKeyedCollectionShape,
+    agreement: KeyedAgreement,
+  ): EvaluationKeyedCollectionShape {
+    const sameSize = left.exactSize === right.exactSize;
+    return EvaluationKeyedCollectionShape.from({
+      exactSize: sameSize ? left.exactSize : null,
+      hasExactMembership: agreement.present && left.hasExactMembership && right.hasExactMembership,
+      hasExactOrder: agreement.ordered && left.hasExactOrder && right.hasExactOrder,
+      sizeOpenSeams: this.joinKeyedSeams(left.sizeOpenSeams, right.sizeOpenSeams, sameSize),
+      membershipOpenSeams: this.joinKeyedSeams(left.membershipOpenSeams, right.membershipOpenSeams,
+        agreement.candidates && left.hasExactMembership === right.hasExactMembership),
+      orderOpenSeams: this.joinKeyedSeams(left.orderOpenSeams, right.orderOpenSeams,
+        agreement.ordered && left.hasExactOrder === right.hasExactOrder),
+    });
   }
 
-  private joinMapRows(left: EvaluationMapValue, right: EvaluationMapValue, path: string): EvaluationMapEntry[] {
-    if (keyedHistoriesAlign(left.entries, right.entries, (entry) => entry.key)) {
-      return left.entries.map((entry, index) => {
-        const other = right.entries[index]!;
-        return new EvaluationMapEntry(
-          this.joinValue(entry.key, other.key, `${path}.key.${index}`),
-          this.joinValue(entry.value, other.value, `${path}.value.${index}`),
-          sameReference(entry.keyExpression, other.keyExpression),
-          sameReference(entry.valueExpression, other.valueExpression),
-          [
-            ...entry.keyOpenSeams,
-            ...other.keyOpenSeams,
-            ...(entry.keyExpression === other.keyExpression
-              && evaluationOpenSeamSetsEqual(entry.keyOpenSeams, other.keyOpenSeams)
-              ? []
-              : [this.input.branchSeam]),
-          ],
-          [
-            ...entry.valueOpenSeams,
-            ...other.valueOpenSeams,
-            ...(entry.valueExpression === other.valueExpression
-              && evaluationOpenSeamSetsEqual(entry.valueOpenSeams, other.valueOpenSeams)
-              && sameEvaluationAlternativeValue(entry.value, other.value)
-              ? []
-              : [this.input.branchSeam]),
-          ],
-          entry.state === other.state ? entry.state : EvaluationKeyedCollectionEntryState.Conditional,
-          [
-            ...entry.presenceOpenSeams,
-            ...other.presenceOpenSeams,
-            ...(entry.state === other.state
-              && evaluationOpenSeamSetsEqual(entry.presenceOpenSeams, other.presenceOpenSeams)
-              ? []
-              : [this.input.branchSeam]),
-          ],
-        );
-      });
-    }
-    const rows: EvaluationMapEntry[] = [];
-    const leftRows = currentKeyedRows(left.entries, (row) => row.key);
-    const rightRows = currentKeyedRows(right.entries, (row) => row.key);
-    const matchedRight = new Set<number>();
-    for (let index = 0; index < leftRows.length; index += 1) {
-      const entry = leftRows[index]!;
-      const rightIndex = matchingKeyedRowIndex(rightRows, entry.key, (row) => row.key, matchedRight);
-      const other = rightIndex == null ? null : rightRows[rightIndex]!;
-      if (rightIndex != null) {
-        matchedRight.add(rightIndex);
-      }
-      if (other == null) {
-        if (entry.state !== EvaluationKeyedCollectionEntryState.Deleted) {
-          rows.push(new EvaluationMapEntry(
-            this.projectSingleLaneValue(entry.key, this.input.leftGraph, this.input.rightGraph, true, `${path}.key.${index}`),
-            this.projectSingleLaneValue(entry.value, this.input.leftGraph, this.input.rightGraph, true, `${path}.value.${index}`),
-            entry.keyExpression,
-            entry.valueExpression,
-            entry.keyOpenSeams,
-            entry.valueOpenSeams,
-            EvaluationKeyedCollectionEntryState.Conditional,
-            [...entry.presenceOpenSeams, this.input.branchSeam],
-          ));
-        }
-        continue;
-      }
-      if (entry.state === EvaluationKeyedCollectionEntryState.Deleted
-        && other.state === EvaluationKeyedCollectionEntryState.Deleted) {
-        continue;
-      }
-      const sameState = entry.state === other.state;
-      const entryIsActive = entry.state !== EvaluationKeyedCollectionEntryState.Deleted;
-      const otherIsActive = other.state !== EvaluationKeyedCollectionEntryState.Deleted;
-      const value = entryIsActive && otherIsActive
-        ? this.joinValue(entry.value, other.value, `${path}.value.${index}`)
-        : entryIsActive
-          ? this.projectSingleLaneValue(entry.value, this.input.leftGraph, this.input.rightGraph, true, `${path}.value.${index}`)
-          : this.projectSingleLaneValue(other.value, this.input.rightGraph, this.input.leftGraph, false, `${path}.value.${index}`);
-      rows.push(new EvaluationMapEntry(
-        this.joinValue(entry.key, other.key, `${path}.key.${index}`),
-        value,
-        sameReference(entry.keyExpression, other.keyExpression),
-        sameReference(entry.valueExpression, other.valueExpression),
-        [
-          ...entry.keyOpenSeams,
-          ...other.keyOpenSeams,
-          ...(entry.keyExpression === other.keyExpression
-            && evaluationOpenSeamSetsEqual(entry.keyOpenSeams, other.keyOpenSeams)
-            ? []
-            : [this.input.branchSeam]),
-        ],
-        [
-          ...entry.valueOpenSeams,
-          ...other.valueOpenSeams,
-          ...(entry.valueExpression === other.valueExpression
-            && evaluationOpenSeamSetsEqual(entry.valueOpenSeams, other.valueOpenSeams)
-            && sameEvaluationAlternativeValue(entry.value, other.value)
-            ? []
-            : [this.input.branchSeam]),
-        ],
-        sameState ? entry.state : EvaluationKeyedCollectionEntryState.Conditional,
-        [
-          ...entry.presenceOpenSeams,
-          ...other.presenceOpenSeams,
-          ...(sameState && evaluationOpenSeamSetsEqual(entry.presenceOpenSeams, other.presenceOpenSeams)
-            ? []
-            : [this.input.branchSeam]),
-        ],
-      ));
-    }
-    for (let index = 0; index < rightRows.length; index += 1) {
-      const entry = rightRows[index]!;
-      if (matchedRight.has(index) || entry.state === EvaluationKeyedCollectionEntryState.Deleted) {
-        continue;
-      }
-      rows.push(new EvaluationMapEntry(
-        this.projectSingleLaneValue(entry.key, this.input.rightGraph, this.input.leftGraph, false, `${path}.key.right.${index}`),
-        this.projectSingleLaneValue(entry.value, this.input.rightGraph, this.input.leftGraph, false, `${path}.value.right.${index}`),
-        entry.keyExpression,
-        entry.valueExpression,
-        entry.keyOpenSeams,
-        entry.valueOpenSeams,
-        EvaluationKeyedCollectionEntryState.Conditional,
-        [...entry.presenceOpenSeams, this.input.branchSeam],
-      ));
-    }
-    return rows;
+  private joinKeyedSeams(
+    left: readonly EvaluationOpenSeam[],
+    right: readonly EvaluationOpenSeam[],
+    same: boolean,
+  ): readonly EvaluationOpenSeam[] {
+    return [...left, ...right, ...(same && evaluationOpenSeamSetsEqual(left, right) ? [] : [this.input.branchSeam])];
   }
 }
 
@@ -1196,7 +995,7 @@ function throwBranchJoinUnsupported(message: string): never {
   throw new StaticEvaluationBranchJoinUnsupported(message);
 }
 
-function keyedHistoriesAlign<TRow extends { readonly state: EvaluationKeyedCollectionEntryState }>(
+function keyedHistoriesAlign<TRow extends { readonly state: EntryState }>(
   left: readonly TRow[],
   right: readonly TRow[],
   key: (row: TRow) => EvaluationValue,
@@ -1208,91 +1007,74 @@ function keyedHistoriesAlign<TRow extends { readonly state: EvaluationKeyedColle
     );
 }
 
-function currentKeyedRows<TRow extends { readonly state: EvaluationKeyedCollectionEntryState }>(
-  rows: readonly TRow[],
-  key: (row: TRow) => EvaluationValue,
-): readonly TRow[] {
-  const current: TRow[] = [];
-  for (let index = rows.length - 1; index >= 0; index -= 1) {
-    const row = rows[index]!;
-    if (current.some((candidate) =>
-      sameEvaluationKeyedAlternative(key(row), key(candidate))
-    )) {
-      continue;
-    }
-    current.unshift(row);
-  }
-  return current;
+interface KeyedAgreement {
+  /** Definitely present keys determine whether already-exact membership stays exact. */
+  readonly present: boolean;
+  /** Both branches have the same non-deleted keys with the same presence states. */
+  readonly candidates: boolean;
+  /** Candidate states match in iteration order, ignoring deleted entries. */
+  readonly ordered: boolean;
 }
 
-function matchingKeyedRowIndex<TRow>(
-  rows: readonly TRow[],
-  keyValue: EvaluationValue,
-  key: (row: TRow) => EvaluationValue,
-  excluded: ReadonlySet<number>,
-): number | null {
-  for (let index = 0; index < rows.length; index += 1) {
-    if (!excluded.has(index)
-      && sameEvaluationKeyedAlternative(keyValue, key(rows[index]!))) {
-      return index;
-    }
-  }
-  return null;
-}
-
-function keyedCurrentMembershipMatches<TRow extends { readonly state: EvaluationKeyedCollectionEntryState }>(
+function joinKeyedRows<TRow extends { readonly state: EntryState }>(
   left: readonly TRow[],
   right: readonly TRow[],
   key: (row: TRow) => EvaluationValue,
-): boolean {
-  const leftActive = currentKeyedRows(left, key)
-    .filter((row) => row.state === EvaluationKeyedCollectionEntryState.Present);
-  const rightActive = currentKeyedRows(right, key)
-    .filter((row) => row.state === EvaluationKeyedCollectionEntryState.Present);
-  if (leftActive.length !== rightActive.length) {
-    return false;
+  pair: (a: TRow, b: TRow, index: number, mode: 'aligned' | 'current') => TRow,
+  single: (row: TRow, lane: 'left' | 'right', index: string) => TRow,
+): KeyedAgreement & { readonly rows: TRow[] } {
+  // Identical history also proves identical current keys and order. Retain
+  // tombstones for live iterators without building a current-key index.
+  if (keyedHistoriesAlign(left, right, key)) {
+    const rows = left.map((row, i) => pair(row, right[i]!, i, 'aligned'));
+    return { rows, present: true, candidates: true, ordered: true };
   }
-  const matched = new Set<number>();
-  for (const row of leftActive) {
-    const index = matchingKeyedRowIndex(rightActive, key(row), key, matched);
-    if (index == null) {
-      return false;
-    }
-    matched.add(index);
-  }
-  return true;
-}
 
-function keyedCurrentCandidateRowsMatch<TRow extends { readonly state: EvaluationKeyedCollectionEntryState }>(
-  left: readonly TRow[],
-  right: readonly TRow[],
-  key: (row: TRow) => EvaluationValue,
-  ordered: boolean,
-): boolean {
-  const leftRows = currentKeyedRows(left, key)
-    .filter((row) => row.state !== EvaluationKeyedCollectionEntryState.Deleted);
-  const rightRows = currentKeyedRows(right, key)
-    .filter((row) => row.state !== EvaluationKeyedCollectionEntryState.Deleted);
-  if (leftRows.length !== rightRows.length) {
-    return false;
-  }
-  if (ordered) {
-    return leftRows.every((row, index) =>
-      row.state === rightRows[index]!.state
-      && sameEvaluationKeyedAlternative(key(row), key(rightRows[index]!))
-    );
-  }
-  const matched = new Set<number>();
-  for (const row of leftRows) {
-    const index = rightRows.findIndex((candidate, candidateIndex) =>
-      !matched.has(candidateIndex)
-      && row.state === candidate.state
-      && sameEvaluationKeyedAlternative(key(row), key(candidate))
-    );
-    if (index < 0) {
-      return false;
+  const identities = new EvaluationKeyedAlternativeKeys();
+  function current(history: readonly TRow[]): Map<unknown, TRow> {
+    const latest = new Map<unknown, TRow>();
+    for (const row of history) {
+      const id = identities.key(key(row));
+      // Overwrite alone would keep the position of a deleted predecessor.
+      latest.delete(id);
+      latest.set(id, row);
     }
-    matched.add(index);
+    return latest;
   }
-  return true;
+
+  const leftRows = current(left);
+  const rightRows = current(right);
+  // All current rows (even deleted ones) have a stable path index. Only
+  // non-deleted rows consume a position in the candidate order.
+  const activeRight = [...rightRows.values()].filter(row => row.state !== EntryState.Deleted);
+  const rows: TRow[] = [];
+  let present = true;
+  let candidates = true;
+  let ordered = true;
+  let position = 0;
+  let leftIndex = 0;
+  for (const [id, a] of leftRows) {
+    const i = leftIndex++;
+    const b = rightRows.get(id);
+    const rightState = b?.state ?? EntryState.Deleted;
+    if ((a.state === EntryState.Present) !== (rightState === EntryState.Present)) {
+      present = false;
+    }
+    if (a.state !== rightState) candidates = false;
+    if (a.state === EntryState.Deleted) {
+      if (rightState === EntryState.Deleted) continue;
+    } else if (activeRight[position++] !== b) {
+      ordered = false;
+    }
+    rows.push(b == null ? single(a, 'left', String(i)) : pair(a, b, i, 'current'));
+  }
+  let rightIndex = 0;
+  for (const [id, b] of rightRows) {
+    const i = rightIndex++;
+    if (leftRows.has(id) || b.state === EntryState.Deleted) continue;
+    if (b.state === EntryState.Present) present = false;
+    candidates = false;
+    rows.push(single(b, 'right', `right.${i}`));
+  }
+  return { rows, present, candidates, ordered: candidates && ordered };
 }
