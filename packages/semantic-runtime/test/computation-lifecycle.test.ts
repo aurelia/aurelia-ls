@@ -47,6 +47,7 @@ import type {
   HotDetailHandle,
   KernelRecordHandle,
   ProductHandle,
+  ProvenanceHandle,
 } from "../src/kernel/handles.js";
 import { defineHotDetailSlot, readHotDetailEntry } from "../src/kernel/hot-details.js";
 import {
@@ -300,6 +301,14 @@ function publication(
   return new KernelPublicationPlan(new KernelStoreBatch(records, label));
 }
 
+function templateSourceProduct(
+  handle: ProductHandle,
+  provenance: ProvenanceHandle,
+  address: AddressHandle | null = null,
+): MaterializedProduct {
+  return new MaterializedProduct(handle, KernelVocabulary.Template.Source.key, null, address, provenance);
+}
+
 function defineTestProductDetailSlot<TDetail>(
   productKindKey: ProductKindKey,
   detailKind: string,
@@ -359,13 +368,7 @@ describe("computation lifecycle", () => {
     const hotHandle = store.handles.hotDetail("answer-local-durable-borrow:hot");
     const source = new SourceFileAddress(sourceHandle, "test", "src/durable.html", SourceLanguage.Html);
     const provenance = new ProvenanceRecord(provenanceHandle);
-    const product = new MaterializedProduct(
-      productHandle,
-      KernelVocabulary.Template.Source.key,
-      null,
-      sourceHandle,
-      provenanceHandle,
-    );
+    const product = templateSourceProduct(productHandle, provenanceHandle, sourceHandle);
     const productSlot = defineTestProductDetailSlot<{ readonly owner: string }>(
       KernelVocabulary.Template.Source.key,
       "test.answer-local-durable-product",
@@ -475,13 +478,7 @@ describe("computation lifecycle", () => {
       new KernelPublicationPlan(
         new KernelStoreBatch([
           new ProvenanceRecord(provenanceHandle),
-          new MaterializedProduct(
-            productHandle,
-            KernelVocabulary.Template.Source.key,
-            null,
-            null,
-            provenanceHandle,
-          ),
+          templateSourceProduct(productHandle, provenanceHandle),
         ], "active answer-local borrower"),
         [publishProductDetail(slot, productHandle, { source: answerHandle })],
       ),
@@ -640,13 +637,7 @@ describe("computation lifecycle", () => {
         new SourceFileAddress(ownerHandle, "test", "src/owner.html", SourceLanguage.Html),
         new MaterializationRecord(materializationHandle, ownerHandle),
         new ProvenanceRecord(provenanceHandle),
-        new MaterializedProduct(
-          productHandle,
-          KernelVocabulary.Template.Source.key,
-          null,
-          null,
-          provenanceHandle,
-        ),
+        templateSourceProduct(productHandle, provenanceHandle),
       ], "durable-domain-read-projection"),
       [publishProductDetail(slot, productHandle, detail)],
     ));
@@ -688,13 +679,7 @@ describe("computation lifecycle", () => {
       "test.exact-kernel-hot-detail",
       "Exact hot-detail computation input.",
     );
-    const product = () => new MaterializedProduct(
-      productHandle,
-      KernelVocabulary.Template.Source.key,
-      null,
-      null,
-      provenanceHandle,
-    );
+    const product = () => templateSourceProduct(productHandle, provenanceHandle);
     const produce = (version: number) => {
       const run = lifecycle.begin(locus("exact-kernel-producer"));
       const productDetail = { version };
@@ -780,13 +765,7 @@ describe("computation lifecycle", () => {
       "test.detail-slot-occupancy-hot-b",
       "Second hot-detail slot requested at the same hot handle.",
     );
-    const product = () => new MaterializedProduct(
-      productHandle,
-      KernelVocabulary.Template.Source.key,
-      null,
-      null,
-      provenanceHandle,
-    );
+    const product = () => templateSourceProduct(productHandle, provenanceHandle);
     const produce = (
       productSlot: typeof productSlotA | typeof productSlotB,
       hotSlot: typeof hotSlotA | typeof hotSlotB,
@@ -840,13 +819,7 @@ describe("computation lifecycle", () => {
     );
     store.commit(new KernelStoreBatch([
       new ProvenanceRecord(provenanceHandle),
-      new MaterializedProduct(
-        productHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        provenanceHandle,
-      ),
+      templateSourceProduct(productHandle, provenanceHandle),
     ], "negative-and-borrowed:product"));
 
     const negative = lifecycle.begin(locus("negative-exact-inputs"));
@@ -914,13 +887,7 @@ describe("computation lifecycle", () => {
     foreign.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
-        new MaterializedProduct(
-          productHandle,
-          KernelVocabulary.Template.Source.key,
-          null,
-          null,
-          provenanceHandle,
-        ),
+        templateSourceProduct(productHandle, provenanceHandle),
       ], "borrowed-payload:foreign"),
       [publishProductDetail(slot, productHandle, { targets: [] })],
     ));
@@ -985,13 +952,7 @@ describe("computation lifecycle", () => {
     store.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
-        new MaterializedProduct(
-          productHandle,
-          KernelVocabulary.Template.Source.key,
-          null,
-          null,
-          provenanceHandle,
-        ),
+        templateSourceProduct(productHandle, provenanceHandle),
       ], "immediate-borrowed-payload:existing"),
       [publishProductDetail(slot, productHandle, existingProductDetail)],
       [publishHotDetail(hotSlot, productHandle, hotHandle, existingHotDetail)],
@@ -1041,13 +1002,7 @@ describe("computation lifecycle", () => {
     run.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
-        new MaterializedProduct(
-          productHandle,
-          KernelVocabulary.Template.Source.key,
-          null,
-          null,
-          provenanceHandle,
-        ),
+        templateSourceProduct(productHandle, provenanceHandle),
       ], "read-before-own-write"),
       [publishProductDetail(productSlot, productHandle, { owner: "candidate" })],
       [publishHotDetail(hotSlot, productHandle, hotHandle, { owner: "candidate" })],
@@ -1176,13 +1131,7 @@ describe("computation lifecycle", () => {
         return noKernelDetailReferences(detail);
       },
     );
-    const product = new MaterializedProduct(
-      productHandle,
-      KernelVocabulary.Template.Source.key,
-      null,
-      null,
-      provenanceHandle,
-    );
+    const product = templateSourceProduct(productHandle, provenanceHandle);
     const productDetail = 1;
     const hotDetail = 1;
 
@@ -1525,13 +1474,7 @@ describe("computation lifecycle", () => {
       "test.child-carry-mutable-detail",
       "Mutable incumbent whose in-place changes must advance the detail revision.",
     );
-    const product = new MaterializedProduct(
-      productHandle,
-      KernelVocabulary.Template.Source.key,
-      null,
-      null,
-      provenanceHandle,
-    );
+    const product = templateSourceProduct(productHandle, provenanceHandle);
     const provenance = new ProvenanceRecord(provenanceHandle);
     const detail = { revision: 1 };
     const initial = store.replaceOwnedPublication(
@@ -1596,13 +1539,7 @@ describe("computation lifecycle", () => {
       initial.publish(new KernelPublicationPlan(
         new KernelStoreBatch([
           new ProvenanceRecord(provenanceHandle),
-          new MaterializedProduct(
-            productHandle,
-            KernelVocabulary.Template.Source.key,
-            null,
-            null,
-            provenanceHandle,
-          ),
+          templateSourceProduct(productHandle, provenanceHandle),
         ], "carry-mutated-closure:initial"),
         [publishProductDetail(slot, productHandle, detail)],
       ));
@@ -1952,13 +1889,7 @@ describe("computation lifecycle", () => {
         return KernelPublicationDecisionKind.Retain;
       },
     );
-    const product = () => new MaterializedProduct(
-      productHandle,
-      KernelVocabulary.Template.Source.key,
-      null,
-      null,
-      provenanceHandle,
-    );
+    const product = () => templateSourceProduct(productHandle, provenanceHandle);
 
     const initial = lifecycle.begin(locus("child-carry-preview-quiescence"));
     initial.withChildPartition(() => {
@@ -2009,13 +1940,8 @@ describe("computation lifecycle", () => {
       "test.child-carry-owner-witness",
       "Product-witness carry decision.",
     );
-    const product = (provenanceHandle: typeof firstProvenance) => new MaterializedProduct(
-      productHandle,
-      KernelVocabulary.Template.Source.key,
-      null,
-      null,
-      provenanceHandle,
-    );
+    const product = (provenanceHandle: typeof firstProvenance) =>
+      templateSourceProduct(productHandle, provenanceHandle);
 
     const initial = lifecycle.begin(locus("child-carry-owner-witness"));
     initial.withChildPartition(() => {
@@ -2145,13 +2071,7 @@ describe("computation lifecycle", () => {
       noKernelDetailReferences,
       () => comparison,
     );
-    const product = () => new MaterializedProduct(
-      productHandle,
-      KernelVocabulary.Template.Source.key,
-      null,
-      null,
-      provenanceHandle,
-    );
+    const product = () => templateSourceProduct(productHandle, provenanceHandle);
     const initialDetail = { value: 1 };
 
     const initial = lifecycle.begin(locus("child-carry-preview-drift"));
@@ -2402,13 +2322,7 @@ describe("computation lifecycle", () => {
     store.commit(new KernelStoreBatch([
       new SourceFileAddress(sourceHandle, "test", "src/source.html", SourceLanguage.Html),
       new ProvenanceRecord(provenanceHandle),
-      new MaterializedProduct(
-        productHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        provenanceHandle,
-      ),
+      templateSourceProduct(productHandle, provenanceHandle),
     ], "carry-kernel-rebase:foreign"));
     store.productDetails.add(productSlot, productHandle, { revision: 1 });
     store.hotDetails.add(hotSlot, productHandle, hotHandle, { revision: 1 });
@@ -2990,13 +2904,7 @@ describe("computation lifecycle", () => {
       run.publish(new KernelPublicationPlan(
         new KernelStoreBatch([
           new ProvenanceRecord(provenanceHandle),
-          new MaterializedProduct(
-            productHandle,
-            KernelVocabulary.Template.Source.key,
-            null,
-            null,
-            provenanceHandle,
-          ),
+          templateSourceProduct(productHandle, provenanceHandle),
         ], "child-staged-read:first"),
         [publishProductDetail(
           productSlot,
@@ -3077,13 +2985,7 @@ describe("computation lifecycle", () => {
       "test.child-hidden-prior-hot",
       "Prior-generation hot detail hidden from its replacement.",
     );
-    const product = () => new MaterializedProduct(
-      productHandle,
-      KernelVocabulary.Template.Source.key,
-      null,
-      null,
-      provenanceHandle,
-    );
+    const product = () => templateSourceProduct(productHandle, provenanceHandle);
     const initial = lifecycle.begin(locus("child-hidden-prior"));
     initial.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
@@ -3219,13 +3121,7 @@ describe("computation lifecycle", () => {
     );
     store.commit(new KernelStoreBatch([
       new ProvenanceRecord(provenanceHandle),
-      new MaterializedProduct(
-        productHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        provenanceHandle,
-      ),
+      templateSourceProduct(productHandle, provenanceHandle),
     ], "child-borrowed:foreign-product"));
     store.productDetails.add(productSlot, productHandle, { owner: "foreign" });
     store.hotDetails.add(hotSlot, productHandle, hotHandle, { owner: "foreign" });
@@ -3323,13 +3219,7 @@ describe("computation lifecycle", () => {
     );
     store.commit(new KernelStoreBatch([
       new ProvenanceRecord(targetProvenanceHandle),
-      new MaterializedProduct(
-        targetProductHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        targetProvenanceHandle,
-      ),
+      templateSourceProduct(targetProductHandle, targetProvenanceHandle),
     ], "child-borrowed-structural:foreign"));
     store.productDetails.add(targetProductSlot, targetProductHandle, { owner: "foreign" });
     store.hotDetails.add(targetHotSlot, targetProductHandle, targetHotHandle, { owner: "foreign" });
@@ -3357,13 +3247,7 @@ describe("computation lifecycle", () => {
       run.publish(new KernelPublicationPlan(
         new KernelStoreBatch([
           new ProvenanceRecord(sourceProvenanceHandle),
-          new MaterializedProduct(
-            sourceProductHandle,
-            KernelVocabulary.Template.Source.key,
-            null,
-            null,
-            sourceProvenanceHandle,
-          ),
+          templateSourceProduct(sourceProductHandle, sourceProvenanceHandle),
         ], "child-borrowed-structural:consumer"),
         [publishProductDetail(sourceSlot, sourceProductHandle, {
           productHandle: targetProductHandle,
@@ -3407,13 +3291,7 @@ describe("computation lifecycle", () => {
     );
     store.commit(new KernelStoreBatch([
       new ProvenanceRecord(provenanceHandle),
-      new MaterializedProduct(
-        productHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        provenanceHandle,
-      ),
+      templateSourceProduct(productHandle, provenanceHandle),
     ], "child-borrowed-stale:product"));
     store.productDetails.add(productSlot, productHandle, { version: 1 });
     store.hotDetails.add(hotSlot, productHandle, hotHandle, { version: 1 });
@@ -3468,13 +3346,7 @@ describe("computation lifecycle", () => {
     );
     store.commit(new KernelStoreBatch([
       new ProvenanceRecord(provenanceHandle),
-      new MaterializedProduct(
-        productHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        provenanceHandle,
-      ),
+      templateSourceProduct(productHandle, provenanceHandle),
     ], "borrowed-domain-conflict:product"));
     store.productDetails.add(productSlot, productHandle, { owner: "foreign" });
     const run = lifecycle.begin(locus("borrowed-domain-conflict"));
@@ -3530,13 +3402,7 @@ describe("computation lifecycle", () => {
     );
     store.commit(new KernelStoreBatch([
       new ProvenanceRecord(provenanceHandle),
-      new MaterializedProduct(
-        productHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        provenanceHandle,
-      ),
+      templateSourceProduct(productHandle, provenanceHandle),
     ], "child-borrowed-slot:product"));
     store.productDetails.add(productSlot, productHandle, { owner: "foreign" });
     store.hotDetails.add(hotSlot, productHandle, hotHandle, { owner: "foreign" });
@@ -3595,13 +3461,7 @@ describe("computation lifecycle", () => {
       run.publish(new KernelPublicationPlan(
         new KernelStoreBatch([
           new ProvenanceRecord(provenanceHandle),
-          new MaterializedProduct(
-            productHandle,
-            KernelVocabulary.Template.Source.key,
-            null,
-            null,
-            provenanceHandle,
-          ),
+          templateSourceProduct(productHandle, provenanceHandle),
         ], "remainder-staged-read:if-absent"),
         [publishProductDetail(
           productSlot,
@@ -3800,13 +3660,7 @@ describe("computation lifecycle", () => {
       run.publish(new KernelPublicationPlan(
         new KernelStoreBatch([
           new ProvenanceRecord(provenanceHandle),
-          new MaterializedProduct(
-            productHandle,
-            KernelVocabulary.Template.Source.key,
-            null,
-            null,
-            provenanceHandle,
-          ),
+          templateSourceProduct(productHandle, provenanceHandle),
         ], "staged-envelope:producer"),
         [publishProductDetail(productSlot, productHandle, productDetail)],
         [publishHotDetail(hotSlot, productHandle, hotHandle, hotDetail)],
@@ -3849,13 +3703,7 @@ describe("computation lifecycle", () => {
     run.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
-        new MaterializedProduct(
-          productHandle,
-          KernelVocabulary.Template.Source.key,
-          null,
-          null,
-          provenanceHandle,
-        ),
+        templateSourceProduct(productHandle, provenanceHandle),
       ], "aborted-staged-bindings"),
       [publishProductDetail(productSlot, productHandle, productDetail)],
       [publishHotDetail(hotSlot, productHandle, hotHandle, hotDetail)],
@@ -3907,13 +3755,7 @@ describe("computation lifecycle", () => {
     run.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
-        new MaterializedProduct(
-          productHandle,
-          KernelVocabulary.Template.Source.key,
-          null,
-          null,
-          provenanceHandle,
-        ),
+        templateSourceProduct(productHandle, provenanceHandle),
       ], "rejected-staged-bindings"),
       [publishProductDetail(productSlot, productHandle, productDetail)],
       [publishHotDetail(hotSlot, productHandle, hotHandle, hotDetail)],
@@ -3940,13 +3782,7 @@ describe("computation lifecycle", () => {
       "Committed product-detail binding must survive rejected candidates.",
     );
     const detail = { productHandle };
-    const originalProduct = new MaterializedProduct(
-      productHandle,
-      KernelVocabulary.Template.Source.key,
-      null,
-      null,
-      provenanceHandle,
-    );
+    const originalProduct = templateSourceProduct(productHandle, provenanceHandle);
     const initial = lifecycle.begin(locus("rejected-product-detail-binding"));
     initial.publish(new KernelPublicationPlan(
       new KernelStoreBatch([new ProvenanceRecord(provenanceHandle), originalProduct], "binding:initial"),
@@ -3960,13 +3796,7 @@ describe("computation lifecycle", () => {
     replacement.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
-        new MaterializedProduct(
-          productHandle,
-          KernelVocabulary.Template.Source.key,
-          null,
-          null,
-          provenanceHandle,
-        ),
+        templateSourceProduct(productHandle, provenanceHandle),
       ], "binding:replacement"),
       [publishProductDetail(slot, productHandle, detail)],
     ));
@@ -3991,13 +3821,8 @@ describe("computation lifecycle", () => {
       "Generation-local product-detail envelope witness.",
     );
     const committedDetail = { productHandle };
-    const product = (addressHandle: AddressHandle) => new MaterializedProduct(
-      productHandle,
-      KernelVocabulary.Template.Source.key,
-      null,
-      addressHandle,
-      provenanceHandle,
-    );
+    const product = (addressHandle: AddressHandle) =>
+      templateSourceProduct(productHandle, provenanceHandle, addressHandle);
     const initialProduct = product(initialAddressHandle);
     const initial = lifecycle.begin(locus("changed-product-detail-envelope"));
     initial.publish(new KernelPublicationPlan(
@@ -4060,13 +3885,7 @@ describe("computation lifecycle", () => {
       "Committed hot-detail binding must survive rejected candidates.",
     );
     const detail = { handle: hotHandle };
-    const originalProduct = new MaterializedProduct(
-      productHandle,
-      KernelVocabulary.Template.Source.key,
-      null,
-      null,
-      provenanceHandle,
-    );
+    const originalProduct = templateSourceProduct(productHandle, provenanceHandle);
     const initial = lifecycle.begin(locus("rejected-hot-detail-binding"));
     initial.publish(new KernelPublicationPlan(
       new KernelStoreBatch([new ProvenanceRecord(provenanceHandle), originalProduct], "hot-binding:initial"),
@@ -4081,13 +3900,7 @@ describe("computation lifecycle", () => {
     replacement.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
-        new MaterializedProduct(
-          productHandle,
-          KernelVocabulary.Template.Source.key,
-          null,
-          null,
-          provenanceHandle,
-        ),
+        templateSourceProduct(productHandle, provenanceHandle),
       ], "hot-binding:replacement"),
       [],
       [publishHotDetail(slot, productHandle, hotHandle, detail)],
@@ -4114,13 +3927,8 @@ describe("computation lifecycle", () => {
       "Generation-local hot-detail owner witness.",
     );
     const committedDetail = { handle: hotHandle };
-    const product = (addressHandle: AddressHandle) => new MaterializedProduct(
-      productHandle,
-      KernelVocabulary.Template.Source.key,
-      null,
-      addressHandle,
-      provenanceHandle,
-    );
+    const product = (addressHandle: AddressHandle) =>
+      templateSourceProduct(productHandle, provenanceHandle, addressHandle);
     const initialProduct = product(initialAddressHandle);
     const initial = lifecycle.begin(locus("changed-hot-detail-owner"));
     initial.publish(new KernelPublicationPlan(
@@ -4197,13 +4005,7 @@ describe("computation lifecycle", () => {
       run.publish(publication("structural-child:envelopes", [
         new SourceFileAddress(fileHandle, "test", "src/structural.html", SourceLanguage.Html),
         new ProvenanceRecord(provenanceHandle),
-        new MaterializedProduct(
-          productHandle,
-          KernelVocabulary.Template.Source.key,
-          null,
-          null,
-          provenanceHandle,
-        ),
+        templateSourceProduct(productHandle, provenanceHandle),
       ]));
     });
     run.withChild(childLocus("span"), () => {
@@ -4263,13 +4065,7 @@ describe("computation lifecycle", () => {
     store.commit(new KernelStoreBatch([
       new SourceFileAddress(fileHandle, "test", "src/foreign.html", SourceLanguage.Html),
       new ProvenanceRecord(provenanceHandle),
-      new MaterializedProduct(
-        productHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        provenanceHandle,
-      ),
+      templateSourceProduct(productHandle, provenanceHandle),
     ], "foreign-structural:upstream"));
     const run = lifecycle.begin(locus("foreign-structural-reads"));
     run.withChild(childLocus("consumer"), () => {
@@ -4330,13 +4126,7 @@ describe("computation lifecycle", () => {
     store.commit(new KernelStoreBatch([
       new SourceFileAddress(linkedRecordHandle, "test", "src/linked.html", SourceLanguage.Html),
       new ProvenanceRecord(targetProvenanceHandle),
-      new MaterializedProduct(
-        targetProductHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        targetProvenanceHandle,
-      ),
+      templateSourceProduct(targetProductHandle, targetProvenanceHandle),
     ], "rich-detail-reads:targets"));
     store.productDetails.add(targetProductSlot, targetProductHandle, { revision: 1 });
     store.hotDetails.add(targetHotSlot, targetProductHandle, targetHotHandle, { revision: 1 });
@@ -4346,13 +4136,7 @@ describe("computation lifecycle", () => {
       run.publish(new KernelPublicationPlan(
         new KernelStoreBatch([
           new ProvenanceRecord(sourceProvenanceHandle),
-          new MaterializedProduct(
-            sourceProductHandle,
-            KernelVocabulary.Template.Source.key,
-            null,
-            null,
-            sourceProvenanceHandle,
-          ),
+          templateSourceProduct(sourceProductHandle, sourceProvenanceHandle),
         ], "rich-detail-reads:source"),
         [publishProductDetail(sourceSlot, sourceProductHandle, {
           recordHandle: linkedRecordHandle,
@@ -4423,13 +4207,7 @@ describe("computation lifecycle", () => {
         new KernelStoreBatch([
           new SourceFileAddress(linkedRecordHandle, "test", "src/child.html", SourceLanguage.Html),
           new ProvenanceRecord(targetProvenanceHandle),
-          new MaterializedProduct(
-            targetProductHandle,
-            KernelVocabulary.Template.Source.key,
-            null,
-            null,
-            targetProvenanceHandle,
-          ),
+          templateSourceProduct(targetProductHandle, targetProvenanceHandle),
         ], "rich-detail-child:target"),
         [publishProductDetail(targetProductSlot, targetProductHandle, { value: "product" })],
         [publishHotDetail(targetHotSlot, targetProductHandle, targetHotHandle, { value: "hot" })],
@@ -4439,13 +4217,7 @@ describe("computation lifecycle", () => {
       run.publish(new KernelPublicationPlan(
         new KernelStoreBatch([
           new ProvenanceRecord(sourceProvenanceHandle),
-          new MaterializedProduct(
-            sourceProductHandle,
-            KernelVocabulary.Template.Source.key,
-            null,
-            null,
-            sourceProvenanceHandle,
-          ),
+          templateSourceProduct(sourceProductHandle, sourceProvenanceHandle),
         ], "rich-detail-child:source"),
         [publishProductDetail(sourceSlot, sourceProductHandle, {
           record: linkedRecordHandle,
@@ -4502,26 +4274,14 @@ describe("computation lifecycle", () => {
     );
     store.commit(new KernelStoreBatch([
       new ProvenanceRecord(targetProvenanceHandle),
-      new MaterializedProduct(
-        targetProductHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        targetProvenanceHandle,
-      ),
+      templateSourceProduct(targetProductHandle, targetProvenanceHandle),
     ], "rich-detail-kind:target"));
     store.productDetails.add(actualSlot, targetProductHandle, { value: "actual" });
     const run = lifecycle.begin(locus("rich-detail-reference-kind"));
     run.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(sourceProvenanceHandle),
-        new MaterializedProduct(
-          sourceProductHandle,
-          KernelVocabulary.Template.Source.key,
-          null,
-          null,
-          sourceProvenanceHandle,
-        ),
+        templateSourceProduct(sourceProductHandle, sourceProvenanceHandle),
       ], "rich-detail-kind:source"),
       [publishProductDetail(sourceSlot, sourceProductHandle, { target: targetProductHandle })],
     ));
@@ -4559,13 +4319,7 @@ describe("computation lifecycle", () => {
       new KernelPublicationPlan(
         new KernelStoreBatch([
           new ProvenanceRecord(targetProvenanceHandle),
-          new MaterializedProduct(
-            targetProductHandle,
-            KernelVocabulary.Template.Source.key,
-            null,
-            null,
-            targetProvenanceHandle,
-          ),
+          templateSourceProduct(targetProductHandle, targetProvenanceHandle),
         ], "rich-detail-withdrawal:target"),
         [publishProductDetail(targetSlot, targetProductHandle, { value: "target" })],
       ),
@@ -4574,13 +4328,7 @@ describe("computation lifecycle", () => {
     );
     store.commit(new KernelStoreBatch([
       new ProvenanceRecord(sourceProvenanceHandle),
-      new MaterializedProduct(
-        sourceProductHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        sourceProvenanceHandle,
-      ),
+      templateSourceProduct(sourceProductHandle, sourceProvenanceHandle),
     ], "rich-detail-withdrawal:source"));
     store.productDetails.add(sourceSlot, sourceProductHandle, { target: targetProductHandle });
 
@@ -4597,13 +4345,7 @@ describe("computation lifecycle", () => {
       new KernelPublicationPlan(
         new KernelStoreBatch([
           new ProvenanceRecord(targetProvenanceHandle),
-          new MaterializedProduct(
-            targetProductHandle,
-            KernelVocabulary.Template.Source.key,
-            null,
-            null,
-            targetProvenanceHandle,
-          ),
+          templateSourceProduct(targetProductHandle, targetProvenanceHandle),
         ], "rich-detail-withdrawal:kind-change"),
         [publishProductDetail(
           replacementTargetSlot,
@@ -4664,13 +4406,7 @@ describe("computation lifecycle", () => {
       new SourceFileAddress(nestedHotRecordHandle, "test", "src/nested-hot.html", SourceLanguage.Html),
       new SourceFileAddress(unrelatedRecordHandle, "test", "src/unrelated.html", SourceLanguage.Html),
       new ProvenanceRecord(targetProvenanceHandle),
-      new MaterializedProduct(
-        targetProductHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        targetProvenanceHandle,
-      ),
+      templateSourceProduct(targetProductHandle, targetProvenanceHandle),
     ], "rich-detail-retention:foreign"));
     store.productDetails.add(targetSlot, targetProductHandle, { nested: nestedProductRecordHandle });
     store.hotDetails.add(targetHotSlot, targetProductHandle, targetHotHandle, { nested: nestedHotRecordHandle });
@@ -4680,13 +4416,7 @@ describe("computation lifecycle", () => {
       new KernelPublicationPlan(
         new KernelStoreBatch([
           new ProvenanceRecord(sourceProvenanceHandle),
-          new MaterializedProduct(
-            sourceProductHandle,
-            KernelVocabulary.Template.Source.key,
-            null,
-            null,
-            sourceProvenanceHandle,
-          ),
+          templateSourceProduct(sourceProductHandle, sourceProvenanceHandle),
         ], "rich-detail-retention:source"),
         [publishProductDetail(sourceSlot, sourceProductHandle, {
           direct: directRecordHandle,
@@ -4747,32 +4477,14 @@ describe("computation lifecycle", () => {
     store.commit(new KernelStoreBatch([
       new ProvenanceRecord(targetAProvenance),
       new ProvenanceRecord(targetBProvenance),
-      new MaterializedProduct(
-        targetA,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        targetAProvenance,
-      ),
-      new MaterializedProduct(
-        targetB,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        targetBProvenance,
-      ),
+      templateSourceProduct(targetA, targetAProvenance),
+      templateSourceProduct(targetB, targetBProvenance),
     ], "rich-detail-replacement:targets"));
     store.productDetails.add(targetSlot, targetA, { value: "a" });
     store.productDetails.add(targetSlot, targetB, { value: "b" });
     const records = () => new KernelStoreBatch([
       new ProvenanceRecord(sourceProvenanceHandle),
-      new MaterializedProduct(
-        sourceProductHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        sourceProvenanceHandle,
-      ),
+      templateSourceProduct(sourceProductHandle, sourceProvenanceHandle),
     ], "rich-detail-replacement:source");
     const initialDetail = { target: targetA };
     const initial = store.replaceOwnedPublication(
@@ -4842,13 +4554,7 @@ describe("computation lifecycle", () => {
       run.publish(new KernelPublicationPlan(
         new KernelStoreBatch([
           new ProvenanceRecord(provenanceHandle),
-          new MaterializedProduct(
-            productHandle,
-            KernelVocabulary.Template.Source.key,
-            null,
-            null,
-            provenanceHandle,
-          ),
+          templateSourceProduct(productHandle, provenanceHandle),
         ], "coalesced-if-absent:first"),
         [publishProductDetail(productSlot, productHandle, { owner: "first" }, KernelDetailAdmission.IfAbsent)],
         [publishHotDetail(hotSlot, productHandle, hotHandle, { owner: "first" }, KernelDetailAdmission.IfAbsent)],
@@ -4899,13 +4605,7 @@ describe("computation lifecycle", () => {
       run.publish(new KernelPublicationPlan(
         new KernelStoreBatch([
           new ProvenanceRecord(provenanceHandle),
-          new MaterializedProduct(
-            productHandle,
-            KernelVocabulary.Template.Source.key,
-            null,
-            null,
-            provenanceHandle,
-          ),
+          templateSourceProduct(productHandle, provenanceHandle),
         ], "replaced-if-absent:conditional"),
         [publishProductDetail(productSlot, productHandle, { owner: "conditional" }, KernelDetailAdmission.IfAbsent)],
         [publishHotDetail(
@@ -5248,13 +4948,7 @@ describe("computation lifecycle", () => {
     );
     store.commit(new KernelStoreBatch([
       new ProvenanceRecord(provenanceHandle),
-      new MaterializedProduct(
-        productHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        provenanceHandle,
-      ),
+      templateSourceProduct(productHandle, provenanceHandle),
     ], "superseded-borrowed-detail:product"));
     store.productDetails.add(productSlot, productHandle, { owner: "foreign" });
 
@@ -5289,13 +4983,7 @@ describe("computation lifecycle", () => {
     owner.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
-        new MaterializedProduct(
-          productHandle,
-          KernelVocabulary.Template.Source.key,
-          null,
-          null,
-          provenanceHandle,
-        ),
+        templateSourceProduct(productHandle, provenanceHandle),
       ], "producer-preflight:owner"),
       [publishProductDetail(productSlot, productHandle, { owner: "first" })],
     ));
@@ -5339,13 +5027,7 @@ describe("computation lifecycle", () => {
       new SourceFileAddress(firstHandle, "test", `src/first-${suffix}.html`, SourceLanguage.Html),
       new SourceFileAddress(secondHandle, "test", `src/second-${suffix}.html`, SourceLanguage.Html),
       new ProvenanceRecord(provenanceHandle),
-      new MaterializedProduct(
-        productHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        provenanceHandle,
-      ),
+      templateSourceProduct(productHandle, provenanceHandle),
     ];
     const initial = store.replaceOwnedPublication(
       KernelPublicationManifest.empty,
@@ -5439,13 +5121,7 @@ describe("computation lifecycle", () => {
         return KernelPublicationDecisionKind.Replace;
       },
     );
-    const product = () => new MaterializedProduct(
-      productHandle,
-      KernelVocabulary.Template.Source.key,
-      null,
-      null,
-      provenanceHandle,
-    );
+    const product = () => templateSourceProduct(productHandle, provenanceHandle);
     const initial = store.replaceOwnedPublication(
       KernelPublicationManifest.empty,
       new KernelPublicationPlan(
@@ -5499,13 +5175,7 @@ describe("computation lifecycle", () => {
         return KernelPublicationDecisionKind.Replace;
       },
     );
-    const product = () => new MaterializedProduct(
-      productHandle,
-      KernelVocabulary.Template.Source.key,
-      null,
-      null,
-      provenanceHandle,
-    );
+    const product = () => templateSourceProduct(productHandle, provenanceHandle);
     const initialDetail = { version: 1 };
     const initial = lifecycle.begin(locus("comparator-input-validation"));
     initial.publish(new KernelPublicationPlan(
@@ -5975,13 +5645,7 @@ describe("computation lifecycle", () => {
       "test.atomic-hot",
       "Computation publication hot-detail transaction witness.",
     );
-    const materializedProduct = new MaterializedProduct(
-      productHandle,
-      KernelVocabulary.Template.Source.key,
-      null,
-      null,
-      provenanceHandle,
-    );
+    const materializedProduct = templateSourceProduct(productHandle, provenanceHandle);
 
     const run0 = lifecycle.begin(locus("atomic"));
     run0.observe(revisions.observe("source:atomic"));
@@ -6107,13 +5771,7 @@ describe("computation lifecycle", () => {
         return KernelPublicationDecisionKind.Retain;
       },
     );
-    const product = new MaterializedProduct(
-      productHandle,
-      KernelVocabulary.Template.Source.key,
-      null,
-      null,
-      provenanceHandle,
-    );
+    const product = templateSourceProduct(productHandle, provenanceHandle);
     const productDetail = { revision: 1 };
     const hotDetail = { revision: 1 };
 
@@ -6196,13 +5854,7 @@ describe("computation lifecycle", () => {
     );
     const records = () => new KernelStoreBatch([
       new ProvenanceRecord(provenanceHandle),
-      new MaterializedProduct(
-        productHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        provenanceHandle,
-      ),
+      templateSourceProduct(productHandle, provenanceHandle),
     ], "slot-authority");
     const initial = store.replaceOwnedPublication(
       KernelPublicationManifest.empty,
@@ -6256,13 +5908,7 @@ describe("computation lifecycle", () => {
     );
     const records = () => new KernelStoreBatch([
       new ProvenanceRecord(provenanceHandle),
-      new MaterializedProduct(
-        productHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        provenanceHandle,
-      ),
+      templateSourceProduct(productHandle, provenanceHandle),
     ], "primitive-detail");
     const initial = store.replaceOwnedPublication(
       KernelPublicationManifest.empty,
@@ -6352,13 +5998,7 @@ describe("computation lifecycle", () => {
     );
     const publishAt = (revision: string, hotDetail = { value: 1 }) => {
       const addressHandle = store.handles.address(`hot-owner-refresh:source:${revision}`);
-      const product = new MaterializedProduct(
-        productHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        addressHandle,
-        provenanceHandle,
-      );
+      const product = templateSourceProduct(productHandle, provenanceHandle, addressHandle);
       const run = lifecycle.begin(locus("hot-owner-refresh"));
       run.publish(new KernelPublicationPlan(
         new KernelStoreBatch([
@@ -6409,13 +6049,7 @@ describe("computation lifecycle", () => {
       run.publish(new KernelPublicationPlan(new KernelStoreBatch([
         new SourceFileAddress(addressHandle, "test", `src/${revision}.html`, SourceLanguage.Html),
         new ProvenanceRecord(provenanceHandle),
-        new MaterializedProduct(
-          productHandle,
-          KernelVocabulary.Template.Source.key,
-          null,
-          addressHandle,
-          provenanceHandle,
-        ),
+        templateSourceProduct(productHandle, provenanceHandle, addressHandle),
       ], `foreign-hot-owner:${revision}`)));
       return run;
     };
@@ -6461,13 +6095,7 @@ describe("computation lifecycle", () => {
       expect(initial.commit().state).toBe(ComputationCommitState.Committed);
       const marker = store.markLifetime();
 
-      const owner = new MaterializedProduct(
-        ownerProductHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        ownerAddressHandle,
-        ownerProvenanceHandle,
-      );
+      const owner = templateSourceProduct(ownerProductHandle, ownerProvenanceHandle, ownerAddressHandle);
       store.publish(publication(`${storeKey}:foreign-owner`, [
         new SourceFileAddress(ownerAddressHandle, "test", `src/${storeKey}-owner.html`, SourceLanguage.Html),
         new ProvenanceRecord(ownerProvenanceHandle),
@@ -6583,13 +6211,7 @@ describe("computation lifecycle", () => {
     );
     store.commit(new KernelStoreBatch([
       new ProvenanceRecord(provenanceHandle),
-      new MaterializedProduct(
-        productHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        provenanceHandle,
-      ),
+      templateSourceProduct(productHandle, provenanceHandle),
     ], "stable-admission:product"));
 
     const stagedProduct = { owner: "staged" };
@@ -6648,13 +6270,8 @@ describe("computation lifecycle", () => {
       "Later failing hot-detail binding witness.",
     );
     const detail = { sourceAddressHandle: initialAddressHandle };
-    const product = (addressHandle: AddressHandle) => new MaterializedProduct(
-      productHandle,
-      KernelVocabulary.Template.Source.key,
-      null,
-      addressHandle,
-      provenanceHandle,
-    );
+    const product = (addressHandle: AddressHandle) =>
+      templateSourceProduct(productHandle, provenanceHandle, addressHandle);
     const initial = lifecycle.begin(locus("detail-binding-preflight"));
     initial.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
@@ -6708,13 +6325,7 @@ describe("computation lifecycle", () => {
       "Later failing hot-detail descriptor rollback witness.",
     );
     const detail = { sourceAddressHandle: addressHandle };
-    const product = new MaterializedProduct(
-      productHandle,
-      KernelVocabulary.Template.Source.key,
-      null,
-      addressHandle,
-      provenanceHandle,
-    );
+    const product = templateSourceProduct(productHandle, provenanceHandle, addressHandle);
     const unbindableHot = {} as { readonly handle?: string };
     const hotHandle = store.handles.hotDetail("fresh-detail-normalization-rollback:hot");
     Object.defineProperty(unbindableHot, "handle", {
@@ -6777,13 +6388,7 @@ describe("computation lifecycle", () => {
     run.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
-        new MaterializedProduct(
-          productHandle,
-          KernelVocabulary.Template.Source.key,
-          null,
-          null,
-          provenanceHandle,
-        ),
+        templateSourceProduct(productHandle, provenanceHandle),
       ], "superseded-candidate-lease:initial"),
       [publishProductDetail(
         productSlot,
@@ -6829,13 +6434,8 @@ describe("computation lifecycle", () => {
       "Frozen superseded candidate whose descriptor cannot be restored.",
     );
     const incumbent = { sourceAddressHandle: initialAddressHandle };
-    const product = (addressHandle: AddressHandle) => new MaterializedProduct(
-      productHandle,
-      KernelVocabulary.Template.Source.key,
-      null,
-      addressHandle,
-      provenanceHandle,
-    );
+    const product = (addressHandle: AddressHandle) =>
+      templateSourceProduct(productHandle, provenanceHandle, addressHandle);
     const initial = lifecycle.begin(locus("superseded-candidate-restoration-failure"));
     initial.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
@@ -6897,21 +6497,9 @@ describe("computation lifecycle", () => {
     );
     store.commit(new KernelStoreBatch([
       new ProvenanceRecord(firstProvenanceHandle),
-      new MaterializedProduct(
-        firstTargetHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        firstProvenanceHandle,
-      ),
+      templateSourceProduct(firstTargetHandle, firstProvenanceHandle),
       new ProvenanceRecord(secondProvenanceHandle),
-      new MaterializedProduct(
-        secondTargetHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        secondProvenanceHandle,
-      ),
+      templateSourceProduct(secondTargetHandle, secondProvenanceHandle),
     ], "product-detail-reference-mutation:targets"));
     store.productDetails.add(targetSlot, firstTargetHandle, { value: "first" });
     store.productDetails.add(targetSlot, secondTargetHandle, { value: "second" });
@@ -6921,13 +6509,7 @@ describe("computation lifecycle", () => {
     run.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(sourceProvenanceHandle),
-        new MaterializedProduct(
-          sourceProductHandle,
-          KernelVocabulary.Template.Source.key,
-          null,
-          null,
-          sourceProvenanceHandle,
-        ),
+        templateSourceProduct(sourceProductHandle, sourceProvenanceHandle),
       ], "product-detail-reference-mutation:source"),
       [publishProductDetail(sourceSlot, sourceProductHandle, detail)],
     ));
@@ -6962,13 +6544,7 @@ describe("computation lifecycle", () => {
       new KernelPublicationPlan(
         new KernelStoreBatch([
           new ProvenanceRecord(provenanceHandle),
-          new MaterializedProduct(
-            productHandle,
-            KernelVocabulary.Template.Source.key,
-            null,
-            null,
-            provenanceHandle,
-          ),
+          templateSourceProduct(productHandle, provenanceHandle),
         ], "final-currentness-reference-mutation:source"),
         [publishProductDetail(slot, productHandle, detail)],
       ),
@@ -7011,13 +6587,7 @@ describe("computation lifecycle", () => {
     run.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
-        new MaterializedProduct(
-          productHandle,
-          KernelVocabulary.Template.Source.key,
-          null,
-          null,
-          provenanceHandle,
-        ),
+        templateSourceProduct(productHandle, provenanceHandle),
       ], "hot-detail-reference-mutation:source"),
       [],
       [publishHotDetail(slot, productHandle, hotHandle, detail)],
@@ -7040,13 +6610,7 @@ describe("computation lifecycle", () => {
       noKernelDetailReferences,
       () => KernelPublicationDecisionKind.Retain,
     );
-    const product = () => new MaterializedProduct(
-      productHandle,
-      KernelVocabulary.Template.Source.key,
-      null,
-      null,
-      provenanceHandle,
-    );
+    const product = () => templateSourceProduct(productHandle, provenanceHandle);
     const incumbentDetail = { productHandle };
     const initial = lifecycle.begin(locus("retained-detail-final-validation"));
     initial.publish(new KernelPublicationPlan(
@@ -7103,13 +6667,7 @@ describe("computation lifecycle", () => {
     run.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
-        new MaterializedProduct(
-          productHandle,
-          KernelVocabulary.Template.Source.key,
-          null,
-          null,
-          provenanceHandle,
-        ),
+        templateSourceProduct(productHandle, provenanceHandle),
       ], "detail-validation-rollback"),
       [publishProductDetail(slot, productHandle, detail)],
     ));
@@ -7145,13 +6703,7 @@ describe("computation lifecycle", () => {
     run.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
-        new MaterializedProduct(
-          productHandle,
-          KernelVocabulary.Template.Source.key,
-          null,
-          null,
-          provenanceHandle,
-        ),
+        templateSourceProduct(productHandle, provenanceHandle),
       ], "normalized-handle-validation"),
       [publishProductDetail(slot, productHandle, detail)],
     ));
@@ -7190,13 +6742,7 @@ describe("computation lifecycle", () => {
     run.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
-        new MaterializedProduct(
-          productHandle,
-          KernelVocabulary.Template.Source.key,
-          null,
-          null,
-          provenanceHandle,
-        ),
+        templateSourceProduct(productHandle, provenanceHandle),
       ], "hot-detail-metadata-seal"),
       [],
       [publishHotDetail(slot, productHandle, hotHandle, detail)],
@@ -7235,13 +6781,7 @@ describe("computation lifecycle", () => {
     run.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
-        new MaterializedProduct(
-          productHandle,
-          KernelVocabulary.Template.Source.key,
-          null,
-          null,
-          provenanceHandle,
-        ),
+        templateSourceProduct(productHandle, provenanceHandle),
       ], "normalization-supersession"),
       [publishProductDetail(slot, productHandle, detail)],
     ));
@@ -7286,13 +6826,7 @@ describe("computation lifecycle", () => {
     run.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
-        new MaterializedProduct(
-          productHandle,
-          KernelVocabulary.Template.Source.key,
-          null,
-          null,
-          provenanceHandle,
-        ),
+        templateSourceProduct(productHandle, provenanceHandle),
       ], "final-descriptor-supersession"),
       [publishProductDetail(slot, productHandle, detail)],
     ));
@@ -7327,13 +6861,7 @@ describe("computation lifecycle", () => {
         return noKernelDetailReferences(detail);
       },
     );
-    const product = () => new MaterializedProduct(
-      productHandle,
-      KernelVocabulary.Template.Source.key,
-      null,
-      null,
-      provenanceHandle,
-    );
+    const product = () => templateSourceProduct(productHandle, provenanceHandle);
     const incumbentDetail = { productHandle };
     const initial = lifecycle.begin(locus("final-projector-supersession"));
     initial.publish(new KernelPublicationPlan(
@@ -7406,13 +6934,7 @@ describe("computation lifecycle", () => {
     run.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
-        new MaterializedProduct(
-          productHandle,
-          KernelVocabulary.Template.Source.key,
-          null,
-          null,
-          provenanceHandle,
-        ),
+        templateSourceProduct(productHandle, provenanceHandle),
       ], "final-hot-projector-currentness"),
       [],
       [publishHotDetail(slot, productHandle, hotHandle, detail)],
@@ -7440,13 +6962,8 @@ describe("computation lifecycle", () => {
       "test.detail-binding-atomicity-product",
       "Stateful product-detail binding atomicity witness.",
     );
-    const product = (addressHandle: AddressHandle) => new MaterializedProduct(
-      productHandle,
-      KernelVocabulary.Template.Source.key,
-      null,
-      addressHandle,
-      provenanceHandle,
-    );
+    const product = (addressHandle: AddressHandle) =>
+      templateSourceProduct(productHandle, provenanceHandle, addressHandle);
     const initialDetail = { sourceAddressHandle: initialAddressHandle };
     const initial = lifecycle.begin(locus("detail-binding-atomicity"));
     initial.publish(new KernelPublicationPlan(
@@ -7673,13 +7190,7 @@ describe("computation lifecycle", () => {
       run.publish(new KernelPublicationPlan(
         new KernelStoreBatch([
           new ProvenanceRecord(provenanceHandle),
-          new MaterializedProduct(
-            productHandle,
-            KernelVocabulary.Template.Source.key,
-            null,
-            null,
-            provenanceHandle,
-          ),
+          templateSourceProduct(productHandle, provenanceHandle),
         ], `lifetime:${local}`),
         [publishProductDetail(detailSlot, productHandle, { revision })],
         [publishHotDetail(hotSlot, productHandle, hotHandle, { revision })],
@@ -7699,13 +7210,7 @@ describe("computation lifecycle", () => {
     const answerProvenanceHandle = store.handles.provenance("lifetime:answer-local");
     store.commit(new KernelStoreBatch([
       new ProvenanceRecord(answerProvenanceHandle),
-      new MaterializedProduct(
-        answerProductHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        answerProvenanceHandle,
-      ),
+      templateSourceProduct(answerProductHandle, answerProvenanceHandle),
     ], "lifetime:answer-local"));
     store.productDetails.add(detailSlot, answerProductHandle, { revision: 99 });
     const answerHotHandle = store.handles.hotDetail("hot:lifetime:answer-local");
@@ -7744,13 +7249,7 @@ describe("computation lifecycle", () => {
       run.publish(new KernelPublicationPlan(
         new KernelStoreBatch([
           new ProvenanceRecord(provenanceHandle),
-          new MaterializedProduct(
-            productHandle,
-            KernelVocabulary.Template.Source.key,
-            null,
-            null,
-            provenanceHandle,
-          ),
+          templateSourceProduct(productHandle, provenanceHandle),
         ], `selective-lifetime:${owner}`),
         [publishProductDetail(detailSlot, productHandle, { owner })],
         [publishHotDetail(hotSlot, productHandle, hotHandle, { owner })],
@@ -7767,13 +7266,7 @@ describe("computation lifecycle", () => {
     const answerProvenanceHandle = store.handles.provenance("selective-lifetime:answer-local");
     store.commit(new KernelStoreBatch([
       new ProvenanceRecord(answerProvenanceHandle),
-      new MaterializedProduct(
-        answerProductHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        answerProvenanceHandle,
-      ),
+      templateSourceProduct(answerProductHandle, answerProvenanceHandle),
     ], "selective-lifetime:answer-local"));
     store.productDetails.add(detailSlot, answerProductHandle, { owner: "answer-local" });
     const answerHotHandle = store.handles.hotDetail("hot:selective-lifetime:answer-local");
@@ -7820,13 +7313,7 @@ describe("computation lifecycle", () => {
       new SourceFileAddress(indexedHandle, "test", "src/indexed.html", SourceLanguage.Html),
       new SourceFileAddress(unrelatedHandle, "test", "src/unrelated.html", SourceLanguage.Html),
       new ProvenanceRecord(provenanceHandle),
-      new MaterializedProduct(
-        productHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        provenanceHandle,
-      ),
+      templateSourceProduct(productHandle, provenanceHandle),
     ], "selective-input-retention:foreign"));
     const productDetail = { owner: "foreign" };
     const hotDetail = { owner: "foreign" };
@@ -7864,13 +7351,7 @@ describe("computation lifecycle", () => {
     const initial = lifecycle.begin(locus("structural-lifetime-closure"));
     initial.publish(new KernelPublicationPlan(new KernelStoreBatch([
       new ProvenanceRecord(initialProvenanceHandle),
-      new MaterializedProduct(
-        productHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        initialProvenanceHandle,
-      ),
+      templateSourceProduct(productHandle, initialProvenanceHandle),
     ], "structural-lifetime-closure:initial")));
     expect(initial.commit().state).toBe(ComputationCommitState.Committed);
     const marker = store.markLifetime();
@@ -7884,13 +7365,7 @@ describe("computation lifecycle", () => {
 
     const replacement = lifecycle.begin(locus("structural-lifetime-closure"));
     replacement.publish(new KernelPublicationPlan(new KernelStoreBatch([
-      new MaterializedProduct(
-        productHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        foreignProvenanceHandle,
-      ),
+      templateSourceProduct(productHandle, foreignProvenanceHandle),
     ], "structural-lifetime-closure:replacement")));
     expect(replacement.commit().state).toBe(ComputationCommitState.Committed);
 
@@ -7916,13 +7391,7 @@ describe("computation lifecycle", () => {
     const initial = lifecycle.begin(locus("lifetime-dependency-closure"));
     initial.publish(new KernelPublicationPlan(new KernelStoreBatch([
       new ProvenanceRecord(initialProvenanceHandle),
-      new MaterializedProduct(
-        productHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        initialProvenanceHandle,
-      ),
+      templateSourceProduct(productHandle, initialProvenanceHandle),
     ], "lifetime-dependency-closure:initial")));
     expect(initial.commit().state).toBe(ComputationCommitState.Committed);
     const marker = store.markLifetime();
@@ -7943,13 +7412,7 @@ describe("computation lifecycle", () => {
       replacement.observe(read);
     }
     replacement.publish(new KernelPublicationPlan(new KernelStoreBatch([
-      new MaterializedProduct(
-        productHandle,
-        KernelVocabulary.Template.Source.key,
-        null,
-        null,
-        foreignProvenanceHandle,
-      ),
+      templateSourceProduct(productHandle, foreignProvenanceHandle),
     ], "lifetime-dependency-closure:replacement")));
     expect(replacement.commit().state).toBe(ComputationCommitState.Committed);
     const generation = lifecycle.admitCommittedGeneration(
