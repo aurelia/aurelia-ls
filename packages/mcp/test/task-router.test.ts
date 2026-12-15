@@ -1,7 +1,9 @@
+import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';
 import { declarations, routerReviewApp } from '../../semantic-runtime/test/support/router-review-app.js';
 import { SemanticRuntimeSessionRegistry } from '../src/session-registry.js';
+import { aureliaTaskOperations } from '../src/tasks/index.js';
 import { routerTask } from '../src/tasks/router.js';
 
 test('a filtered task page keeps other mounts visible without consuming them or repeating the selected site', async () => {
@@ -29,6 +31,7 @@ new Aurelia().register(StandardConfiguration,RouterConfiguration).app({host:docu
     });
     const first = await ask({ ...byStatus, page: { size: 1 } });
     expect(first.answer.value).toMatchObject({
+      editReview: null,
       totals: { sites: 2, rows: 4 }, selected: { sites: 2, rows: 2 }, pageCounts: { sites: 1, rows: 1 },
       sites: [{
         totalPlacements: 2, placements: [{ status: 'changed', alternatives: [] }],
@@ -47,8 +50,15 @@ new Aurelia().register(StandardConfiguration,RouterConfiguration).app({host:docu
     expect(second.text).not.toContain('Next call:');
     const siteId = first.text.match(/siteId=(\S+)/u)![1]!;
     expect(second.text).not.toContain(siteId);
-    const site = await ask({ siteId });
+    const call = JSON.parse(first.text.match(/^Site call: (.+)$/m)![1]!);
+    expect(call).toEqual({
+      name: 'aurelia_router_migration', arguments: { workspaceRoot, projectKey, compareTo, siteId, page: { size: 8 } },
+    });
+    expect((await ask({ siteId, page: { size: 1 } })).answer.value).toMatchObject({ editReview: null });
+    const site = await ask(call.arguments);
+    expect(site.text).toContain('Change review [refused]');
     expect(site.answer.value).toMatchObject({
+      editReview: { status: 'refused', siteId, edit: null },
       selected: { rows: 2, sites: 1 }, sites: [{ siteId, neighbors: [], placements: expect.arrayContaining([
         expect.objectContaining({ status: 'changed' }), expect.objectContaining({ status: 'unchanged' }),
       ]) }],
@@ -65,11 +75,51 @@ new Aurelia().register(StandardConfiguration,RouterConfiguration).app({host:docu
     for (const selector of [{ rowId }, { siteId }, next.arguments]) {
       const stale = await ask(selector);
       expect(stale.answer).toMatchObject({ result: 'invalid', value: { sites: [], nextCall: null } });
-      expect(stale.text).not.toMatch(/rowId=|Next call:|Archive/);
+      expect(stale.text).not.toMatch(/rowId=|Next call:|Archive|Change review|Site call:/);
     }
     const recheck = await ask({ ...byStatus, offset: 5 });
     expect(recheck.answer.value).toMatchObject({ selected: { rows: 0 }, sites: [] });
     expect(recheck.text).toContain('does not verify compatibility');
+  } finally {
+    await sessions.disposeAll();
+    app.dispose();
+  }
+}, 90_000);
+
+test('a project can inspect an observed dependency but cannot borrow its edit scope', async () => {
+  const app = routerReviewApp();
+  const sessions = new SemanticRuntimeSessionRegistry();
+  try {
+    for (const name of ['alpha', 'beta']) {
+      mkdirSync(path.join(app.root, name));
+      for (const file of ['tsconfig.json', 'typings.d.ts']) {
+        app.save(name + '/' + file, readFileSync(path.join(app.root, file), 'utf8'));
+      }
+      app.save(name + '/package.json', JSON.stringify({
+        name, type: 'module', dependencies: { '@aurelia/runtime-html': '2.0.0-rc.2' },
+      }));
+    }
+    app.save('alpha/unrelated.ts', 'export const x = 1;');
+    app.save('alpha/page.ts', `import { customElement } from '@aurelia/runtime-html';
+import { IRouter } from '@aurelia/router';
+@customElement({ name: 'demo-page', template: 'Demo' })
+export class Page { jump(r: IRouter) { return r.load('reports'); } }`);
+    app.save('beta/app.html', '<au-viewport></au-viewport>');
+    app.save('beta/app.ts', "import { Page } from '../alpha/page';\n"
+      + declarations.replace('routes:[', "routes:[{path:'shop',component:Page},"));
+    const operation = aureliaTaskOperations(sessions).find(tool => tool.name === 'aurelia_router_migration')!;
+    const request = {
+      workspaceRoot: app.root, projectKey: 'beta', compareTo: 'redesign-2595-a46dfd2565', filePath: 'alpha/page.ts',
+    };
+    const result = await operation.invoke(request);
+    expect(result.structuredContent.value).toMatchObject({
+      result: 'answered', value: { projectKey: 'beta', sites: [{ kind: 'imperative' }], editReview: null },
+    });
+    const next = (result.structuredContent.value as { value: { siteCall: { arguments: unknown } } }).value.siteCall;
+    expect((await operation.invoke(next.arguments)).structuredContent.value).toMatchObject({
+      value: { projectKey: 'beta', editReview: { status: 'refused', edit: null } },
+    });
+    await expect(operation.invoke({ ...request, filePath: 'alpha/unrelated.ts' })).rejects.toThrow(/observed dependency/);
   } finally {
     await sessions.disposeAll();
     app.dispose();

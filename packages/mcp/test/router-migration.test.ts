@@ -93,8 +93,10 @@ test('stdio: discover, page and re-read exact migration evidence, then save, rec
       const result = await read<AureliaMcpRouterMigration>(projectTool, { ...base, ...input }, 'invalid');
       expect(result.value.rows).toHaveLength(0);
       expect(result.value.nextCall).toBeNull();
+      expect(result.value.editReview).toBeNull();
+      expect(result.value.siteCall).toBeNull();
       expect(result.text).toContain('Restart');
-      expect(result.text).not.toMatch(/Alternative:|Next call:|rowId=/);
+      expect(result.text).not.toMatch(/Alternative:|Next call:|rowId=|Change review|Site call:/);
       return result;
     }
 
@@ -172,8 +174,54 @@ test('stdio: discover, page and re-read exact migration evidence, then save, rec
     }
     const site = await review({ siteId: calls[0]!.siteId });
     expect(site.value.rows).toEqual([calls[0]]);
+    expect(site.value.editReview).toMatchObject({ status: 'refused', edit: null });
     const source = { filePath: link.source.filePath, offset: link.source.start };
     expect((await review({ source })).value.rows).toEqual([link]);
+
+    // Neither a placement nor a filtered site may authorize an edit. Follow
+    // the site call from text, clearing filters but keeping workspace scope.
+    for (const [origin, replacement] of [[link, 'load="route: reports"'], [calls[0]!, "{ component: 'reports' }"]] as const) {
+      const focused = await review({
+        compareTo: corrected, status: 'changed', kind: origin.kind,
+        source: { filePath: origin.source.filePath, offset: origin.source.start },
+      });
+      const row = focused.value.rows[0]!;
+      expect(focused.value.editReview).toBeNull();
+      const call = JSON.parse(focused.text.match(/^Site call: (.+)$/m)![1]!);
+      expect(call).toEqual(focused.value.siteCall);
+      expect(call).toEqual({
+        name: projectTool, arguments: { ...base, compareTo: corrected, siteId: row.siteId, page: { size: 200 } },
+      });
+      for (const extra of [{ rowId: row.id }, { status: 'changed' }, { page: { size: 0 } }]) {
+        const filtered = await review({ ...call.arguments, ...extra });
+        expect(filtered.value.editReview).toBeNull();
+        expect(filtered.text).not.toContain('Proposal only at');
+      }
+      const trial = await read<AureliaMcpRouterMigration>(call.name, call.arguments);
+      expect(trial.value.editReview).toMatchObject({
+        status: 'proposed', revision: focused.value.revision, siteId: row.siteId,
+        inventoryBasisRevision: trial.answer.analysisBasis!.revision, projectKey, target: corrected,
+        edit: { source: row.source, oldText: row.text, newText: replacement },
+        placements: [{
+          rowId: row.id,
+          editedBefore: { destination: { component: 'Archive' } },
+          editedAfter: {
+            destination: { component: 'Archive' }, address: '/archive',
+            previousHref: origin.kind === 'template' ? { component: 'Report' } : null,
+            previousAddress: { component: 'Archive' },
+          },
+        }],
+      });
+      expect(trial.text).toContain(JSON.stringify(replacement));
+      expect(trial.text).toContain('No writes.');
+      if (origin.kind === 'template') {
+        expect(row.after).toMatchObject({
+          previousHref: { component: 'Report' }, previousAddress: { component: 'Archive' },
+        });
+        expect(focused.text).toContain('old href: Report');
+        expect(focused.text).toContain('old written URL: Archive');
+      }
+    }
 
     const scope = { status: 'changed', kind: 'imperative', page: { size: 1 } };
     const one = await review(scope);
@@ -239,6 +287,7 @@ new Aurelia().register(StandardConfiguration,RouterConfiguration.customize({useU
     expect(ids).toHaveLength(2);
     const ownerPage = await review({ siteId: ids[0]![2], page: { size: 1 } });
     expect(ownerPage.value.rows).toEqual([a]);
+    expect(ownerPage.value.editReview).toBeNull();
     const next = JSON.parse(ownerPage.text.match(/^Next call: (.+)$/m)![1]!);
     expect((await read<AureliaMcpRouterMigration>(next.name, next.arguments)).value.rows).toEqual([b]);
     expect((await review({ rowId: ids[1]![1] })).value.rows).toEqual([b]);

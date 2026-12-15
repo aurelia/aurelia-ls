@@ -314,8 +314,10 @@ for the scope of the modeled behavior.
    For example, add `"kind": "imperative", "status": "changed"` to the
    request above and omit `page`. Then **replace** those filters with
    `"siteId": "<returned siteId>"` to check every context. Use `rowId`
-   for details about one owner and placement. Both re-reads use the same
-   bounded evidence shape as the list. Rows include the half-open UTF-16
+   for details about one owner and placement. If a page shows just one
+   site, `siteCall` (printed as **Site call:**) can do the unfiltered
+   lookup for you. It's a separate question, **not** the paged `nextCall`.
+   Keep the same project and workspace boundaries. Rows include the half-open UTF-16
    source range, and where known, owner, mount, registration and destination
    declaration ranges. Do not select by spelling or by array index.
 
@@ -337,6 +339,14 @@ for the scope of the modeled behavior.
    and what the server returns. An anchor with `load="reports"` is a
    separate control: disabling `href` handling does not disable `load`.
 
+   Record the active **rendered href and written URL separately before
+   editing**. If they differ, `after` and `legacy` distinguish opening
+   the active href (`previousHref`) from entering the active written
+   address (`previousAddress`). A present null means unresolved. The
+   compatibility field `saved` follows the active href when present,
+   otherwise the written address. These comparisons use **today's saved
+   project**, not an archive of URLs from earlier versions of its files.
+
    Inspect `reason`, `alternatives[].preserves`, `tradeoff` and
    `manualChecks`. Verify old public URLs and actual activation separately.
    Do not migrate a `not-ours` namesake. An `unknown` or a coverage `gap`,
@@ -353,6 +363,38 @@ for the scope of the modeled behavior.
    stale evidence and restart. An in-flight edit can instead cause a
    retryable tool error. Run `aurelia_diagnostic_overview` separately for
    the active app.
+
+#### Review one source change without writing
+
+On the development build, pass only `siteId` alongside the workspace,
+project, view and target. Use a fresh page large enough for every placement.
+Check `structuredContent.value.value.editReview`:
+
+- `null`: no change review on a list, filtered request, partial page or
+  continuation. A row alternative describes a possible spelling on the
+  proposal, **not** a verified edit. Compact lists need not print them all.
+- `refused`: inspect `reason` and the unedited placements. A change that
+  works under North can still navigate to the wrong page under South.
+  The original proposal pin is comparison-only.
+- `omitted`: the full decision exceeds the separate 32 KiB JSON budget.
+  Don't assemble edits from partial evidence.
+- `proposed`: inspect the exact `edit.source`, `oldText`, `newText`,
+  `preserves`, `tradeoffs`, and `manualChecks`. Each placement compares the
+  original source and the trial (`editedBefore`, `editedAfter`,
+  `editedLegacy`: active RC.2, corrected proposal, proposal with legacy
+  URL entry). These are static predictions, not live navigation results.
+
+For example, `load="route: reports"` and `router.load({ component: 'reports' })`
+can preserve Archive at `/archive` while a previously copied `/reports`
+opens Report under the proposal. A valid route, a component name alone or
+an empty changed filter doesn't prove the original intent was preserved.
+Compare the destination, parameters, viewport and addresses against the
+**pre-edit** record. Keep a repeated call or link as an unchanged control.
+
+MCP never applies a change. Re-read the same site, check the review identity
+and exact source text immediately before editing externally, then save and
+start a fresh comparison. A second edit needs its own fresh review. Check
+real activation, Back, reloads and the previously recorded URLs in the app.
 
 ### Inspect Vite build and development settings (development preview)
 

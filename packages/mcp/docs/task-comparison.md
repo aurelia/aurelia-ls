@@ -90,8 +90,13 @@ refusals are answers: inspect their status and coverage, not just exit code.
   counts are not site counts. Summary rows are grouped only within a page;
   related placements outside a filter or page are labeled separately and
   do not consume its cursor. Drop other filters and use `siteId` to inspect
-  every placement or `rowId` for the individual outcome evidence. Check
-  manual obligations, including old URLs. Neither proposal pin is GA.
+  every placement or `rowId` for the individual outcome evidence. For an
+  imported file, provide the consuming app's `projectKey`; reading a dependency
+  does not grant edit scope. Follow `siteCall` when offered to request the
+  [read-only change review](reference-v0.3.0.md#review-one-source-change-without-writing).
+  It requires the complete site on a fresh page (task limit: eight placements).
+  Before any external change record both the rendered link and written URL.
+  A fresh comparison can't recover old bookmarks. Neither proposal pin is GA.
 - Offline examples are not checked against the selected app. Documentation
   is labeled by its bundled source revision when known. A returned section
   selector may distinguish repeated headings; pass it unchanged, not as a URL.

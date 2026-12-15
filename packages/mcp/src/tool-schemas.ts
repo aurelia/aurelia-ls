@@ -242,7 +242,7 @@ export const projectConfigurationsInputSchema = {
   rowId: z.string().min(1).max(128).optional()
     .describe('Router migration only: copy rows[].id to re-read one placement. Start without other filters or an old cursor.'),
   siteId: z.string().min(1).max(128).optional()
-    .describe('Router migration only: copy rows[].siteId for all placements. Start without other filters or an old cursor.'),
+    .describe('Router migration only: use rows[].siteId alone for all placements and a read-only change review. No other filters or old cursor.'),
   sourceFilePaths: z.array(z.string()).nullable().optional()
     .describe('Native views only: exact absolute or workspace-relative aurelia.project.json paths. Omit for all; [] selects none.'),
   ...pageShape,

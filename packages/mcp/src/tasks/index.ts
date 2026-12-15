@@ -84,7 +84,11 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
       const filePath = input.filePath ? path.resolve(input.workspaceRoot, input.filePath) : undefined;
       return sessions.run({ workspaceRoot: input.workspaceRoot }, async (context, workspaceDescriptor) => {
         const scope = { ...input, workspaceRoot: workspaceDescriptor.workspaceRoot, filePath };
-        const selected = selectProject(context, scope);
+        // A selected app's migration may contain observed dependencies
+        // authored by another project. SR validates this filter against
+        // the inventory itself, not just the file's authoring scope.
+        const selected = name === 'aurelia_router_migration' && scope.projectKey
+          ? scope.projectKey : selectProject(context, scope);
         const { answer, text } = typeof selected === 'string' ? await task(context, selected, scope) : selected;
         const { continuations: _expertOnly, value, ...envelope } = answer;
         return projectAureliaMcpToolResult({
@@ -113,13 +117,13 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
         compareTo: z.enum(['installed', ...SEMANTIC_FRAMEWORK_TARGETS]).optional().describe('Optional comparison profile.'), page },
       run('aurelia_framework', frameworkTask)),
     operation('aurelia_router_migration', 'Review router migration',
-      'Compare template links, calls and guard redirects with an unpublished router proposal, including shared placements and URLs.',
+      'Compare template links, calls and guard redirects with an unpublished router proposal. Use siteId alone for a read-only change review across mounts and old URLs.',
       { ...project, filePath: file.optional().describe('Filter to navigation in one file.'),
         offset: z.number().int().nonnegative().optional().describe('UTF-16 offset in filePath.'),
         compareTo: z.enum(SEMANTIC_ROUTER_MIGRATION_TARGETS).describe(`Pinned target; latest: ${LATEST_ROUTER_MIGRATION_TARGET}.`),
         kind: z.enum(SEMANTIC_ROUTER_MIGRATION_KINDS).optional().describe('Filter by operation family.'),
         status: z.enum(SEMANTIC_ROUTER_MIGRATION_STATUSES).optional().describe('Filter by placement outcome.'),
-        siteId: z.string().min(1).max(128).optional().describe('Inspect all placements with the returned siteId.'),
+        siteId: z.string().min(1).max(128).optional().describe('Use alone to inspect every placement and review a possible source change. No writes.'),
         rowId: z.string().min(1).max(128).optional().describe('Inspect one placement with the returned rowId.'),
         page },
       run('aurelia_router_migration', routerTask)),

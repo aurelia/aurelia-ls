@@ -114,9 +114,7 @@ export class AureliaMcpSemanticRuntimeAdapter {
       return this.answerWorkspace(
         aureliaMcpToolNames.projectConfigurations,
         snapshot,
-        context => projectRouterMigration(snapshot, context.runtime.routerMigration({
-          ...migration, pagePolicy: MCP_PAGE_POLICY, inquiryProfile: 'mcp-orientation',
-        })),
+        context => projectRouterMigration(context, snapshot, migration, MCP_PAGE_POLICY),
         project,
       );
     }

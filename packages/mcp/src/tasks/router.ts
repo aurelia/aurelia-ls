@@ -12,7 +12,7 @@ import {
   type SemanticRuntimeAnswer,
   type SemanticRuntimePageInput,
 } from '@aurelia-ls/semantic-runtime';
-import { oneLine, outcomeLines } from '../router-migration.js';
+import { editReviewLines, oneLine, outcomeLines, readRouterMigration } from '../router-migration.js';
 
 interface RouterTaskInput {
   readonly workspaceRoot: string;
@@ -26,7 +26,6 @@ interface RouterTaskInput {
   readonly page?: SemanticRuntimePageInput;
 }
 
-const defaultSize = 5;
 const pagePolicy = { maxSize: 8, maxRowsJsonBytes: 32 * 1024 };
 
 function counts(label: string, c: SemanticRouterMigrationCounts): string {
@@ -44,27 +43,23 @@ export function routerTask(
   const { workspaceRoot, compareTo, filePath, offset, kind, status, siteId, rowId, page } = input;
   if (offset != null && filePath == null) throw new TypeError('An offset requires filePath.');
   const scope = { projectKey, target: compareTo, inquiryProfile: 'mcp-orientation' } as const;
-  const answer = context.runtime.routerMigration({
-    ...scope, kind, status, siteId, rowId, pagePolicy,
+  const { answer, editReview, site, next, guidance } = readRouterMigration(context, {
+    ...scope, kind, status, siteId, rowId, page,
     source: filePath == null ? undefined : { filePath, offset },
-    page: { size: page?.size ?? defaultSize, cursor: page?.cursor },
-  });
+  }, pagePolicy);
   const { rows, ...inventory } = answer.value;
   const { totals, selected, pageCounts, revision, targetRevision, activeProfile, manualChecks } = inventory;
-  const restart = 'Restart without IDs or a cursor after edits. An empty result does not verify compatibility.';
-  if (answer.result !== SemanticRuntimeAnswerResult.Answered) {
+  if (guidance == null) {
     return {
-      answer: { ...answer, value: { ...inventory, sites: [], guidance: restart, nextCall: null } },
-      text: oneLine(`${answer.result}: ${answer.summary} ${restart}`),
+      answer: { ...answer, value: { ...inventory, sites: [], guidance, nextCall: null, siteCall: null, editReview: null } },
+      text: oneLine(`${answer.result}: ${answer.summary} Restart without IDs or a cursor.`),
     };
   }
-  const nextCall = answer.page?.nextCursor == null ? null : {
-    name: 'aurelia_router_migration',
-    arguments: {
-      workspaceRoot, projectKey, compareTo, filePath, offset, kind, status, siteId, rowId,
-      page: { size: answer.page.size || defaultSize, cursor: answer.page.nextCursor },
-    },
-  };
+  const call = (selectors: Partial<RouterTaskInput>) => ({
+    name: 'aurelia_router_migration', arguments: { workspaceRoot, projectKey, compareTo, ...selectors },
+  });
+  const nextCall = next && call({ filePath, offset, kind, status, siteId, rowId, page: next });
+  const siteCall = site && call(site);
   const detail = siteId != null || rowId != null;
   const file = (name: string) => path.relative(workspaceRoot, name).split(path.sep).join('/');
   const location = (source: SemanticRouterMigrationSource) => `${file(source.filePath)}@${source.start}..${source.end}`;
@@ -74,6 +69,9 @@ export function routerTask(
     counts('Project', totals),
     counts('Selected', selected) + ` Page: ${pageCounts.rows} placements / ${pageCounts.sites} sites.`,
     'Workspace-relative paths @ UTF-16 start..end (exclusive). A site can span statuses and pages.',
+    guidance,
+    ...(siteCall ? ['Site call: ' + JSON.stringify(siteCall)] : []),
+    ...editReviewLines(editReview, location),
   ];
 
   function placement(row: SemanticRouterMigrationEntry, neighbor: boolean) {
@@ -94,17 +92,10 @@ export function routerTask(
       const { disposition, summary } = value;
       if (!full) {
         lines.push(`  ${label} [${disposition}]: ${summary}`);
-        return { disposition, summary };
+        const { href, address, previousHref, previousAddress } = value;
+        return { disposition, summary, href, address, previousHref, previousAddress };
       }
-      const display = { ...value };
-      for (const key of ['destination', 'copied', 'saved', 'reload'] as const) {
-        const target = value[key];
-        if (target?.declaration) {
-          const declaration = { ...target.declaration, filePath: file(target.declaration.filePath) };
-          display[key] = { ...target, declaration };
-        }
-      }
-      lines.push(...outcomeLines(label, display).map(line => '  ' + line));
+      lines.push(...outcomeLines(label, value, location).map(line => '  ' + line));
       return value;
     }
     const same = after != null && legacy != null && JSON.stringify(after) === JSON.stringify(legacy);
@@ -116,8 +107,10 @@ export function routerTask(
       before: original, after: proposed, legacy: same ? proposed : outcome('LegacyUrlSyntax', legacy),
       alternatives, manualChecks, omissions,
     };
-    for (const option of alternatives) {
-      lines.push(`  Review ${JSON.stringify(option.value)}: ${option.preserves} ${option.tradeoff}`);
+    if (!editReview && pageCounts.sites === 1) {
+      for (const option of alternatives) {
+        lines.push(`  Review ${JSON.stringify(option.value)}: ${option.preserves} ${option.tradeoff}`);
+      }
     }
     for (const check of manualChecks) if (check !== reason) lines.push('  Check: ' + check);
     if (omissions.length) lines.push('  Omitted or abbreviated: ' + omissions.join(', '));
@@ -173,14 +166,10 @@ export function routerTask(
       neighbors: related.map(row => placement(row, true)),
     };
   });
-  const guidance = (sites.length
-    ? 'For full evidence repeat with workspaceRoot, projectKey, compareTo and only siteId (all placements) or rowId (one). '
-    : selected.rows === 0 ? 'No selected placements. Check coverage and filters. ' : '')
-    + restart;
-  lines.push(...manualChecks, guidance);
+  lines.push(...manualChecks);
   if (nextCall) lines.push('Next call: ' + JSON.stringify(nextCall));
   return {
-    answer: { ...answer, value: { ...inventory, sites, guidance, nextCall } },
+    answer: { ...answer, value: { ...inventory, sites, guidance, nextCall, siteCall, editReview } },
     text: lines.map(oneLine).join('\n'),
   };
 }

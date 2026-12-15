@@ -11,7 +11,7 @@ const buildProfileGuidance = 'For Vite, call aurelia_project_configurations with
 const frameworkGuidance = 'For Aurelia versions, use aurelia_workspace_overview with projectPage.size=10, match the root, then call aurelia_project_configurations with that projectKey and view=framework. Inspect installed packages and active policy first. Repeat with compareTo from targets for a hypothetical review. Unknown is not unchanged. After saving, restart without a cursor.';
 const migrationGuidance = 'For an explicit router upgrade review, call aurelia_project_configurations with the selected projectKey, '
   + `view=router-migration and compareTo=${LATEST_ROUTER_MIGRATION_TARGET} (unpublished). `
-  + 'Start with page.size=0 for totals, then follow nextCall. Inspect all placements with siteId and one with rowId. After saving restart without IDs or cursor.';
+  + 'Start with page.size=0 for totals, then follow nextCall. Use siteId alone for all placements and a read-only change review; rowId is one placement. Record the original href and written URL separately. After saving restart without IDs or cursor.';
 
 export const AURELIA_MCP_SERVER_INSTRUCTIONS = [
   'Use aurelia_workspace_overview first for a cheap project/app map.',

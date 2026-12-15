@@ -3,6 +3,9 @@ import {
   SEMANTIC_ROUTER_MIGRATION_TARGETS,
   SemanticRuntimeAnswerResult,
   isRouterRedesignProfile,
+  type ManagedSemanticWorkspaceOperationContext,
+  type SemanticRouterMigrationEditResult,
+  type SemanticRuntimePagePolicy,
   type SemanticRouterMigrationCounts,
   type SemanticRouterMigrationDestination,
   type SemanticRouterMigrationEntry,
@@ -16,13 +19,19 @@ import { aureliaMcpToolNames, type AureliaMcpProjectConfigurationsInput } from '
 
 const defaultSize = 5;
 
+interface MigrationCall {
+  readonly name: typeof aureliaMcpToolNames.projectConfigurations;
+  readonly arguments: AureliaMcpProjectConfigurationsInput;
+}
+
+type EditReview = SemanticRouterMigrationEditResult | { status: 'omitted'; reason: string; edit: null };
+
 export interface AureliaMcpRouterMigration extends SemanticRouterMigrationResult {
   readonly view: 'router-migration';
   readonly guidance: string | null;
-  readonly nextCall: {
-    readonly name: typeof aureliaMcpToolNames.projectConfigurations;
-    readonly arguments: AureliaMcpProjectConfigurationsInput;
-  } | null;
+  readonly nextCall: MigrationCall | null;
+  readonly siteCall: MigrationCall | null;
+  readonly editReview: EditReview | null;
 }
 
 function filters({ kind, status, owner, source, rowId, siteId }: AureliaMcpProjectConfigurationsInput) {
@@ -59,54 +68,95 @@ export function routerMigrationRequest(
   if (page?.cursor != null && page.cursor.length > 512) {
     throw new TypeError('Migration cursor too long. Restart without page.cursor.');
   }
-  return {
-    projectKey, target: compareTo, ...selection,
-    page: { size: page?.size ?? defaultSize, cursor: page?.cursor },
+  return { projectKey, target: compareTo, ...selection, page: page ?? undefined };
+}
+
+/** A complete, explicitly requested site is the only route to a change
+ * preview. Even one selected row can hide another owner behind a filter. */
+function readEdit(
+  context: ManagedSemanticWorkspaceOperationContext,
+  siteId: string,
+  answer: SemanticRuntimeAnswer<SemanticRouterMigrationResult>,
+): EditReview | null {
+  const { projectKey, target, revision, rows } = answer.value;
+  const result = context.runtime.routerMigrationEdit({ projectKey, target, siteId, revision, inquiryProfile: 'mcp-orientation' });
+  const review = result.value;
+  if (result.result !== SemanticRuntimeAnswerResult.Answered || review.status === 'stale'
+    || review.revision !== revision || review.inventoryBasisRevision !== answer.analysisBasis?.revision
+    || review.projectKey !== projectKey || review.target !== target || review.siteId !== siteId
+    || review.targetRevision !== answer.value.targetRevision || review.activeProfile !== answer.value.activeProfile
+    || (review.status === 'proposed' && (review.placements.length !== rows.length
+      || rows.some((row, i) => row.siteId !== siteId || review.placements[i]?.rowId !== row.id)))) {
+    throw new Error('Router review changed. Restart without IDs or a cursor.');
+  }
+  // No subset of the proof can stand in for the whole-site decision.
+  return Buffer.byteLength(JSON.stringify(review)) <= 32 * 1024 ? review : {
+    status: 'omitted', edit: null,
+    reason: 'The full comparison exceeds the MCP preview budget. Review all placements manually.',
   };
 }
 
-/** SR owns row selection, identities, freshness and limits. Only project
- * public callee arguments here; never turn a migration page into an app query. */
-export function projectRouterMigration(
-  input: AureliaMcpProjectConfigurationsInput,
-  answer: SemanticRuntimeAnswer<SemanticRouterMigrationResult>,
-): SemanticRuntimeAnswer<AureliaMcpRouterMigration> {
+/** Both transports use the issuing inventory for selection, page and trial.
+ * Only their public call shapes and response budgets differ. */
+export function readRouterMigration(
+  context: ManagedSemanticWorkspaceOperationContext, request: SemanticRouterMigrationRequest,
+  pagePolicy: SemanticRuntimePagePolicy,
+) {
+  const answer = context.runtime.routerMigration({
+    ...request, pagePolicy, inquiryProfile: 'mcp-orientation',
+    page: { size: request.page?.size ?? defaultSize, cursor: request.page?.cursor },
+  });
   const { value, page } = answer;
   const valid = answer.result === SemanticRuntimeAnswerResult.Answered;
-  const nextCall = valid && page?.nextCursor != null ? {
+  const next = valid && page?.nextCursor != null ? { size: page.size || defaultSize, cursor: page.nextCursor } : null;
+  const { siteId, kind, status, source, owner, rowId } = request;
+  const focused = siteId != null && kind == null && status == null && source == null
+    && owner == null && rowId == null && request.page?.cursor == null;
+  const onlySite = valid && value.pageCounts.sites === 1 ? value.rows[0]?.siteId : null;
+  const editReview = focused && onlySite === siteId && value.rows.length === value.selected.rows
+    ? readEdit(context, siteId, answer) : null;
+  const size = pagePolicy.maxSize ?? defaultSize;
+  const site = onlySite && !editReview && (!focused || page?.size !== size)
+    ? { siteId: onlySite, page: { size } } : null;
+  const guidance = valid ? migrationGuidance(value, next != null, editReview != null) : null;
+  return { answer, editReview, site, next, guidance };
+}
+
+export function projectRouterMigration(
+  context: ManagedSemanticWorkspaceOperationContext, input: AureliaMcpProjectConfigurationsInput,
+  request: SemanticRouterMigrationRequest, pagePolicy: SemanticRuntimePagePolicy,
+): SemanticRuntimeAnswer<AureliaMcpRouterMigration> {
+  const { answer, editReview, site, next, guidance } = readRouterMigration(context, request, pagePolicy);
+  const { value } = answer;
+  const call = (selection: Partial<AureliaMcpProjectConfigurationsInput>): MigrationCall => ({
     name: aureliaMcpToolNames.projectConfigurations,
     arguments: {
-      workspaceRoot: input.workspaceRoot,
-      projectRootHints: input.projectRootHints,
+      workspaceRoot: input.workspaceRoot, projectRootHints: input.projectRootHints,
       excludedWorkspaceRoots: input.excludedWorkspaceRoots,
-      projectKey: value.projectKey,
-      view: 'router-migration',
-      compareTo: value.target,
-      ...filters(input),
-      page: { size: page.size || defaultSize, cursor: page.nextCursor },
+      projectKey: value.projectKey, view: 'router-migration', compareTo: value.target, ...selection,
     },
-  } as const : null;
+  });
   return {
     ...answer,
     value: {
-      ...value,
-      view: 'router-migration',
-      nextCall,
-      guidance: valid ? migrationGuidance(value, nextCall != null) : null,
+      ...value, view: 'router-migration', guidance, editReview,
+      nextCall: next && call({ ...filters(input), page: next }),
+      siteCall: site && call(site),
     },
   };
 }
 
-function migrationGuidance(value: SemanticRouterMigrationResult, hasNext: boolean): string {
+function migrationGuidance(value: SemanticRouterMigrationResult, hasNext: boolean, reviewed: boolean): string {
   const restart = 'After saving, restart without IDs or cursor. An empty result does not verify compatibility.';
   if (value.totals.rows === 0) return restart;
   if (value.selected.rows === 0) return 'No matches. Remove the filters to see other sites. ' + restart;
   if (value.pageCounts.rows === 0) return (hasNext
     ? 'Follow nextCall to inspect the selected rows. '
     : 'End of selected rows. ') + restart;
-  return 'For this project and target, use rowId=rows[].id for one placement or siteId=rows[].siteId for all placements. '
-    + 'Start that lookup without other filters or a cursor. '
-    + 'Inspect every owner before acting on an alternative. ' + restart;
+  const focus = reviewed ? '' : 'Use siteId alone for a read-only change review (all placements in one page, no filters or cursor). '
+    + 'A rowId selects only one placement. Alternatives are not verified edits. ';
+  return focus + 'Prior URLs are from these saved sources under active rules, not earlier files. '
+    + 'Record the href and written URL separately before editing. ' + restart;
 }
 
 export function isRouterMigration(value: unknown): value is AureliaMcpRouterMigration {
@@ -126,17 +176,17 @@ function location(source: SemanticRouterMigrationSource): string {
   return `${source.filePath}@${source.start}..${source.end}`;
 }
 
-function destination(value: SemanticRouterMigrationDestination): string {
+function destination(value: SemanticRouterMigrationDestination, format: typeof location): string {
   const { component, id, match, parameters, viewport, declaration } = value;
   return `${component} (match=${match}`
     + (id == null ? '' : ` id=${JSON.stringify(id)}`)
     + (viewport == null ? '' : ` viewport=${JSON.stringify(viewport)}`)
     + (Object.keys(parameters).length ? ` parameters=${JSON.stringify(parameters)}` : '')
     + ')'
-    + (declaration == null ? '' : ` at ${location(declaration)}`);
+    + (declaration == null ? '' : ` at ${format(declaration)}`);
 }
 
-export function outcomeLines(label: string, value: SemanticRouterMigrationOutcome): string[] {
+export function outcomeLines(label: string, value: SemanticRouterMigrationOutcome, format = location): string[] {
   const lines = [`${label} [${value.disposition}]: ${value.summary}`];
   const addresses = [];
   if (value.href != null) addresses.push('rendered href=' + JSON.stringify(value.href));
@@ -146,21 +196,49 @@ export function outcomeLines(label: string, value: SemanticRouterMigrationOutcom
   // Within just this outcome, print an identical destination (including
   // its declaration and parameters) once, retaining every way it is read.
   const destinations = new Map<string, { labels: string[]; target: SemanticRouterMigrationDestination }>();
-  for (const key of ['destination', 'copied', 'saved', 'reload'] as const) {
+  // When the two prior URLs differ, saved aliases previousHref. Never
+  // present it as if it also covered the previous written address.
+  const roles = 'previousHref' in value
+    ? ['destination', 'copied', 'reload', 'previousHref', 'previousAddress'] as const
+    : ['destination', 'copied', 'saved', 'reload'] as const;
+  for (const key of roles) {
     const target = value[key];
     if (target == null) continue;
     const identity = JSON.stringify(target);
     const group = destinations.get(identity) ?? { labels: [], target };
-    group.labels.push(key === 'destination' ? 'target' : key);
+    group.labels.push(key === 'destination' ? 'target' : key === 'previousHref' ? 'old href'
+      : key === 'previousAddress' ? 'old written URL' : key);
     destinations.set(identity, group);
   }
   for (const { labels, target } of destinations.values()) {
-    lines.push('  ' + labels.join(' + ') + ': ' + destination(target));
+    lines.push('  ' + labels.join(' + ') + ': ' + destination(target, format));
   }
   return lines;
 }
 
-function entryLines(row: SemanticRouterMigrationEntry): string[] {
+export function editReviewLines(review: EditReview | null, format = location): string[] {
+  if (!review) return [];
+  const lines = [`Change review [${review.status}]: ${review.reason}`];
+  if (review.status === 'omitted') return lines;
+  if (review.edit != null) {
+    const { source, oldText, newText } = review.edit;
+    lines.push(`Proposal only at ${format(source)}: ${JSON.stringify(oldText)} → ${JSON.stringify(newText)}`,
+      'No writes. Recheck the site and exact old text before making the change yourself.',
+      ...review.preserves.map(text => 'Preserves: ' + text),
+      ...review.tradeoffs.map(text => 'Trade-off: ' + text));
+    for (const row of review.placements) {
+      lines.push(`With this edit: ${row.owner ?? '?'} · ${row.placement ?? '?'} (${row.rowId})`);
+      for (const [label, outcome] of [
+        ['Active', row.editedBefore], ['Proposal', row.editedAfter], ['Proposal + LegacyUrlSyntax', row.editedLegacy],
+      ] as const) {
+        if (outcome) lines.push(`  ${label} [${outcome.disposition}]: ${outcome.summary}`);
+      }
+    }
+  }
+  return [...lines, ...review.manualChecks.map(check => 'Check: ' + check), 'Saved source without the proposed change:'];
+}
+
+function entryLines(row: SemanticRouterMigrationEntry, showOptions: boolean): string[] {
   const lines = [
     `[${row.status}] ${row.kind} ${row.operation} ${JSON.stringify(row.text)} at ${location(row.source)}`,
     `rowId=${row.id} siteId=${row.siteId}`,
@@ -172,8 +250,10 @@ function entryLines(row: SemanticRouterMigrationEntry): string[] {
   if (row.before != null) lines.push(...outcomeLines('Before', row.before));
   if (row.after != null) lines.push(...outcomeLines('After', row.after));
   if (row.legacy != null) lines.push(...outcomeLines('With LegacyUrlSyntax', row.legacy));
-  for (const option of row.alternatives) {
-    lines.push(`Alternative: ${JSON.stringify(option.value)}. Preserves: ${option.preserves} Trade-off: ${option.tradeoff}`);
+  if (showOptions) {
+    for (const option of row.alternatives) {
+      lines.push(`Alternative: ${JSON.stringify(option.value)}. Preserves: ${option.preserves} Trade-off: ${option.tradeoff}`);
+    }
   }
   for (const check of row.manualChecks) lines.push('Check: ' + check);
   if (row.omissions.length) lines.push('Omitted evidence: ' + row.omissions.join('; '));
@@ -198,9 +278,11 @@ export function routerMigrationText(report: AureliaMcpRouterMigration): string {
     counts('Selected', report.selected),
     counts('This page', report.pageCounts),
     'A site can appear under multiple statuses. Locations are half-open UTF-16 offsets.',
-    ...report.manualChecks.map(check => 'Project check: ' + check),
-    ...report.rows.flatMap(entryLines),
     report.guidance,
+    ...(report.siteCall ? ['Site call: ' + JSON.stringify(report.siteCall)] : []),
+    ...editReviewLines(report.editReview),
+    ...report.manualChecks.map(check => 'Project check: ' + check),
+    ...report.rows.flatMap(row => entryLines(row, !report.editReview && report.pageCounts.sites === 1)),
     ...(report.nextCall == null ? [] : ['Next call: ' + JSON.stringify(report.nextCall)]),
   ].map(oneLine).join('\n');
 }
