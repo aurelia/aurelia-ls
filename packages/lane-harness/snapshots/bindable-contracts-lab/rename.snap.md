@@ -2024,7 +2024,8 @@ diff --git a/src/binding-contract-surfaces.ts b/src/binding-contract-surfaces.ts
     "data": {
       "candidates": [],
       "mappingFailures": [],
-      "reason": "unsupported-resource-kind"
+      "reason": "unsupported-resource-kind",
+      "selectedMemberName": "one-time"
     },
     "message": "Resource 'one-time' is not renameable from this template position."
   },
@@ -2041,7 +2042,8 @@ diff --git a/src/binding-contract-surfaces.ts b/src/binding-contract-surfaces.ts
     "data": {
       "candidates": [],
       "mappingFailures": [],
-      "reason": "unsupported-resource-kind"
+      "reason": "unsupported-resource-kind",
+      "selectedMemberName": "one-time"
     },
     "message": "Resource 'one-time' is not renameable from this template position."
   },

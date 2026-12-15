@@ -1921,7 +1921,8 @@ diff --git a/src/contracts.ts b/src/contracts.ts
     "data": {
       "candidates": [],
       "mappingFailures": [],
-      "reason": "typescript-rename-not-allowed"
+      "reason": "typescript-rename-not-allowed",
+      "selectedMemberName": "length"
     },
     "message": "TypeScript does not allow length to be renamed. You cannot rename elements that are defined in the standard TypeScript library."
   },
@@ -1938,7 +1939,8 @@ diff --git a/src/contracts.ts b/src/contracts.ts
     "data": {
       "candidates": [],
       "mappingFailures": [],
-      "reason": "typescript-rename-not-allowed"
+      "reason": "typescript-rename-not-allowed",
+      "selectedMemberName": "length"
     },
     "message": "TypeScript does not allow length to be renamed. You cannot rename elements that are defined in the standard TypeScript library."
   },

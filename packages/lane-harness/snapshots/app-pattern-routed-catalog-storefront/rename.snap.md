@@ -1210,7 +1210,8 @@ diff --git a/src/routes/item-list-route.html b/src/routes/item-list-route.html
     "data": {
       "candidates": [],
       "mappingFailures": [],
-      "reason": "resource-name-has-no-authored-source"
+      "reason": "resource-name-has-no-authored-source",
+      "selectedMemberName": "repeat"
     },
     "message": "Resource name 'repeat' is convention-derived or otherwise has no authored name token to rename."
   },
@@ -1227,7 +1228,8 @@ diff --git a/src/routes/item-list-route.html b/src/routes/item-list-route.html
     "data": {
       "candidates": [],
       "mappingFailures": [],
-      "reason": "resource-name-has-no-authored-source"
+      "reason": "resource-name-has-no-authored-source",
+      "selectedMemberName": "repeat"
     },
     "message": "Resource name 'repeat' is convention-derived or otherwise has no authored name token to rename."
   },
@@ -3137,7 +3139,8 @@ diff --git a/src/routes/item-list-route.html b/src/routes/item-list-route.html
     "data": {
       "candidates": [],
       "mappingFailures": [],
-      "reason": "invalid-new-name"
+      "reason": "invalid-new-name",
+      "selectedMemberName": "item-card"
     },
     "message": "Rename target 'ItemCard' is not a valid Aurelia template resource name. Use lowercase letters, digits, '_' or '-' because Aurelia resolves template element and attribute names from lowercased HTML."
   },
@@ -3511,7 +3514,8 @@ _No in-memory diff._
     "data": {
       "candidates": [],
       "mappingFailures": [],
-      "reason": "invalid-new-name"
+      "reason": "invalid-new-name",
+      "selectedMemberName": "searchText"
     },
     "message": "Rename target 'not-valid-name' is not a valid TypeScript identifier."
   },
