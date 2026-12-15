@@ -298,7 +298,7 @@ function successResponse(): RenameResponse {
   };
 }
 
-function notApplicableResponse(candidateCount = 0): RenameResponse {
+function notApplicableResponse(candidateCount = 0): Extract<RenameResponse, { status: "not-applicable" }> {
   return {
     status: "not-applicable",
     reason: candidateCount > 0 ? "unverified-candidates-only" : "no-aurelia-references",
@@ -332,6 +332,127 @@ async function activateFeature(ctx: ClientContext): Promise<StubDisposable> {
     },
   };
 }
+
+describe("native TypeScript rename cooperation", () => {
+  const position = new StubPosition(2, 11);
+  const location = { range: { start: position, end: new StubPosition(2, 15) }, placeholder: "title" };
+  const partial = { changes: { "file:///app.ts": [{ range: location.range, newText: "heading" }] } };
+
+  function native(h: ReturnType<typeof createContext>, active = true) {
+    type Transform = (result: unknown, context: unknown) => Promise<unknown>;
+    const handlers = new Map<string, Transform>();
+    const api = {
+      registerLspMiddleware(method: string, handler: Transform) {
+        handlers.set(method, handler);
+        return { dispose() { handlers.delete(method); } };
+      },
+    };
+    const activate = vi.fn(async () => api);
+    const extension = { isActive: active, activate, exports: api as typeof api | undefined };
+    const getExtension = vi.fn((id: string) => id === "TypeScriptTeam.native-preview" ? extension : undefined);
+    Object.assign(h.ctx.vscode, { extensions: { getExtension } });
+    const transform = (method: string, result: unknown, uri = "file:///app.ts") =>
+      handlers.get("textDocument/" + method)!(result, { params: { textDocument: { uri }, position } });
+    return { handlers, transform, activate, extension };
+  }
+
+  test("a later native provider yields both the location and a partial edit to the single Aurelia provider", async () => {
+    const h = createContext({ renameResponse: availableResponse() });
+    const { transform, handlers } = native(h);
+    const activation = await activateFeature(h.ctx);
+    expect(await transform("prepareRename", location)).toEqual({ defaultBehavior: true });
+    expect(await transform("rename", partial)).toBeNull();
+    expect(h.renameFromTs).toHaveBeenCalledWith("file:///app.ts", position, undefined, undefined, 1);
+    expect(h.convertWorkspaceEdit).not.toHaveBeenCalled();
+    expect(h.providers).toHaveLength(1);
+    const provider = h.providers[0]!;
+    expect(await provider.prepareRename(createDocument(), position)).toMatchObject({ placeholder: "title" });
+    expect(h.renameFromTs).toHaveBeenCalledTimes(3);
+    activation.dispose();
+    expect(handlers.size).toBe(0);
+  });
+
+  test("passes through exact native-only ranges, edit metadata and unrelated files", async () => {
+    const h = createContext();
+    const { transform } = native(h);
+    await activateFeature(h.ctx);
+    expect(await transform("prepareRename", location)).toBe(location);
+    expect(await transform("rename", partial)).toBe(partial);
+    expect(await transform("rename", null)).toBeNull();
+    expect(await transform("rename", partial, "file:///app.html")).toBe(partial);
+    expect(await transform("rename", partial, "file:///closed.ts")).toBe(partial);
+    Object.assign(h.ctx.languageClient, { semanticSessionStateForUri: () => "unowned" });
+    expect(await transform("prepareRename", location)).toBe(location);
+    expect(h.renameFromTs).toHaveBeenCalledTimes(2);
+  });
+
+  test.each(["error", "worker", "changed", "candidate", "ambiguous", "transition"])(
+    "does not reauthorize a native-only edit after %s", async reason => {
+      const doc = createDocument();
+      const h = createContext({ textDocuments: [doc] });
+      const { transform } = native(h);
+      await activateFeature(h.ctx);
+      if (reason === "transition") {
+        Object.assign(h.ctx.languageClient, { semanticSessionStateForUri: () => "transitioning" });
+      }
+      h.renameFromTs.mockImplementation(async () => {
+        if (reason === "error") throw new Error("transport lost");
+        if (reason === "worker") h.languageSession.incarnation++;
+        if (reason === "changed") doc.version++;
+        if (reason === "ambiguous") return { ...notApplicableResponse(), reason: "source-project-ambiguous" };
+        return notApplicableResponse(reason === "candidate" ? 1 : 0);
+      });
+      expect(await transform("prepareRename", location)).toEqual({ defaultBehavior: true });
+      expect(await transform("rename", partial)).toBeNull();
+      expect(h.convertWorkspaceEdit).not.toHaveBeenCalled();
+    },
+  );
+
+  test("defers native activation until the first script and ignores an activation finishing after teardown", async () => {
+    const html = createDocument("html", "file:///app.html", 7, templateText);
+    const h = createContext({ textDocuments: [html] });
+    const { handlers, activate } = native(h, false);
+    let open!: (doc: StubDocument) => void;
+    const dispose = vi.fn();
+    Object.assign(h.ctx.vscode.workspace, {
+      onDidOpenTextDocument(listener: typeof open) { open = listener; return { dispose }; },
+    });
+    const feature = await activateFeature(h.ctx);
+    open(html);
+    expect(activate).not.toHaveBeenCalled();
+    open(createDocument());
+    expect(dispose).toHaveBeenCalledOnce();
+    feature.dispose();
+    await Promise.resolve();
+    expect(activate).toHaveBeenCalledOnce();
+    expect(handlers.size).toBe(0);
+  });
+
+  test("a partially supported API retains the edit veto if preparation is unsupported", async () => {
+    const h = createContext({ renameResponse: availableResponse() });
+    const { extension, handlers, transform } = native(h);
+    const api = extension.exports!;
+    const register = api.registerLspMiddleware.bind(api);
+    api.registerLspMiddleware = (method, transform) => {
+      if (method === "textDocument/prepareRename") throw new Error("unsupported");
+      return register(method, transform);
+    };
+    const feature = await activateFeature(h.ctx);
+    expect(h.ctx.logger.warn).toHaveBeenCalledOnce();
+    expect(await transform("rename", partial)).toBeNull();
+    feature.dispose();
+    expect(handlers.size).toBe(0);
+  });
+
+  test("a native version without the optional API leaves the ordinary provider registered", async () => {
+    const h = createContext();
+    const { extension, handlers } = native(h);
+    extension.exports = undefined;
+    await activateFeature(h.ctx);
+    expect(handlers.size).toBe(0);
+    expect(h.providers).toHaveLength(1);
+  });
+});
 
 describe("RenameFeature", () => {
   test("registers one stable provider for templates and scripts", async () => {

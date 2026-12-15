@@ -232,13 +232,22 @@ For example, given `@bindable({ attribute: 'display-label' }) labelText`:
 
 Use **F2** for an immediate rename. A refused Aurelia rename shows a warning and
 returns no edits rather than falling through to a script-only or tag-only change.
-Ordinary TypeScript symbols without Aurelia references still use the built-in provider.
+Ordinary TypeScript symbols without Aurelia references still use their TypeScript provider.
 If the Aurelia Worker restarts or you change the workspace's activation mode while
 the F2 input is open, an already claimed rename can no longer be submitted.
 Wait for the project to reopen, then invoke F2 again.
 Outside an active Aurelia workspace, or when the Aurelia Worker is unavailable,
 an unclaimed native rename cannot promise template propagation. Restore Aurelia
 support before renaming a symbol used across files.
+
+**Using the TypeScript 7 native extension?** VS Code can ask that extension
+first, even for a member used in a template. When the native extension exposes
+its rename middleware, Aurelia asks it to yield those requests to the same
+cross-file rename checks. This does not switch Aurelia's template checker to
+TypeScript 7. If another provider handles the rename without that cooperation,
+use **Aurelia: Preview Rename** to inspect both the script and template edits.
+Do not treat a script-only rename as proof that no template uses the symbol.
+
 Shared markup requires the components using an occurrence to agree on its declaration.
 Unresolved candidates, capture of another binding and stale targets can block the whole operation.
 

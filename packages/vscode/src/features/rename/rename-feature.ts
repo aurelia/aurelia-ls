@@ -7,6 +7,7 @@ import { assertWorkspaceEditTransactionCurrent } from "../../workspace-edit-vers
 import { assertRenamePlan, nativeRenameBoundary } from "./native-rename.js";
 import { AureliaSemanticSessionState, type AureliaLanguageClientSession } from "../../client-core.js";
 import { SCRIPT_LANGUAGE_IDS, TEMPLATE_LANGUAGE_IDS } from "../../client-languages.js";
+import { coordinateNativeTypeScriptRename } from "./typescript-native.js";
 
 export const renameLanguages = [...SCRIPT_LANGUAGE_IDS, ...TEMPLATE_LANGUAGE_IDS];
 
@@ -20,6 +21,7 @@ export const RenameFeature: ClientFeature = {
   id: "rename.tsPropagate",
   activate: (ctx, own) => {
     own(ctx.vscode.languages.registerRenameProvider(renameLanguages, createRenameProvider(ctx)));
+    coordinateNativeTypeScriptRename(ctx, own, (document, position) => prepareScript(ctx, document, position));
   },
 };
 
@@ -116,7 +118,7 @@ export function createRenameProvider(ctx: ClientContext): RenameProvider {
 }
 
 async function prepareScript(
-  ctx: ClientContext, document: TextDocument, position: Position, token: CancellationToken,
+  ctx: ClientContext, document: TextDocument, position: Position, token?: CancellationToken,
 ): Promise<RenamePreparation | undefined> {
   const result = await ctx.lsp.renameFromTs(document.uri.toString(), position, undefined, token, document.version);
   if (result.status === "blocked" || result.status === "refused") throw new Error(renameFailureMessage(result));
