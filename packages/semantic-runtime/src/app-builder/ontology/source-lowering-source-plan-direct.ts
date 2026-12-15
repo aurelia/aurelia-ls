@@ -2244,7 +2244,7 @@ type CollectionRelationshipTarget =
 
 type InvalidRelationship = (
   summary: string,
-  detail?: Pick<AppBuilderSourceLoweringSourcePlanIssue, 'inputFacetId' | 'fieldNames' | 'seedRecordIndex'>,
+  detail?: Pick<AppBuilderSourceLoweringSourcePlanIssue, 'inputFacetId' | 'fieldNames' | 'seedRecordIndex' | 'relationshipNames'>,
 ) => void;
 
 function relationshipFamily(kind: AppBuilderDomainRelationshipKind): 'reference' | 'owned' | 'nested' {
@@ -2284,6 +2284,7 @@ function collectionRelationships(
   const byFamily: Record<ReturnType<typeof relationshipFamily>, AppBuilderSourceLoweringSourcePlanIssue[]> = {
     reference: [], owned: [], nested: [],
   };
+  const generatedMembers = new Map<string, string>();
   for (const relationship of relationships) {
     // A routed request can supply relationships for several route areas;
     // a local collection instead requires every relationship to belong to it.
@@ -2300,7 +2301,7 @@ function collectionRelationships(
       targetRef: targetRef ?? undefined,
       inputFacetId: AppBuilderInputFacetId.DomainRelationships,
       ...detail,
-      relationshipNames: [relationship.name],
+      relationshipNames: detail?.relationshipNames ?? [relationship.name],
       summary,
     });
     if (relationship.fromEntityName !== primaryDomain.entityTypeName) {
@@ -2308,11 +2309,13 @@ function collectionRelationships(
       invalid(`Relationship '${relationship.name}' must name fromEntityName='${primaryDomain.entityTypeName}' for this ${owner} primary entity.`);
     }
 
-    if (family === 'reference') {
-      validateReferenceDescriptor(routed, primaryDomain, relationship, invalid);
-    } else {
-      validateNestedMember(routed, primaryDomain, relationship, invalid);
+    // Identity references consume a scalar. All other relationships add
+    // constructor members to the same primary entity, regardless of family.
+    if (family !== 'reference' || relationship.localValueKind === AppBuilderDomainRelationshipLocalValueKind.Object) {
+      validateGeneratedMember(routed, primaryDomain, relationship, family, generatedMembers, invalid);
     }
+    if (family === 'reference') validateReferenceDescriptor(routed, primaryDomain, relationship, invalid);
+    else validateNestedDescriptor(routed, relationship, invalid);
     if (family === 'nested') {
       // A value object has fields but no entity identity. Keep its explicit
       // scope even when the primary entity is the only declared entity.
@@ -2391,21 +2394,51 @@ function materializeRelationshipDomain(
   return null;
 }
 
-function validateNestedMember(
+function validateGeneratedMember(
   routed: boolean,
   primary: AppBuilderDomainDescriptor,
+  relationship: AppBuilderDomainRelationshipDescriptor,
+  family: ReturnType<typeof relationshipFamily>,
+  generatedMembers: Map<string, string>,
+  invalid: InvalidRelationship,
+): void {
+  const { name, localFieldName } = relationship;
+  if (localFieldName == null || !appBuilderIsTypeScriptIdentifier(localFieldName)) {
+    if (family === 'reference') {
+      invalid(routed
+        ? `Relationship '${name}' must name a TypeScript-safe localFieldName for the generated object-valued relationship member.`
+        : `Relationship '${name}' must name a TypeScript-safe localFieldName for object-valued local reference source.`);
+    } else if (localFieldName == null || localFieldName.trim().length === 0) {
+      const requirement = family === 'nested' ? 'nested value objects have'
+        : routed ? 'owned child source has' : 'owned child arrays have';
+      invalid(`Relationship '${name}' must name localFieldName so ${requirement} a generated parent member.`);
+    } else {
+      invalid(`Relationship '${name}' localFieldName '${localFieldName}' must be a TypeScript-safe generated member name.`);
+    }
+    return;
+  }
+  const previous = generatedMembers.get(localFieldName);
+  if (localFieldName === primary.identityMemberName) {
+    invalid(`Relationship '${name}' localFieldName '${localFieldName}' conflicts with the identity member on primary entity '${primary.entityTypeName}'.`);
+  } else if (primary.fields.some((field) => field.name === localFieldName)) {
+    invalid(family === 'reference'
+      ? `Relationship '${name}' uses object-valued local source, so localFieldName '${localFieldName}' must not collide with a scalar primary-domain field.`
+      : `Relationship '${name}' localFieldName '${localFieldName}' conflicts with a scalar field on primary entity '${primary.entityTypeName}'.`);
+  } else if (previous != null) {
+    invalid(`Relationships '${previous}' and '${name}' both generate member '${localFieldName}' on primary entity '${primary.entityTypeName}'.`,
+      { relationshipNames: [previous, name] });
+  } else if (relationship.fromEntityName === primary.entityTypeName) {
+    generatedMembers.set(localFieldName, name);
+  }
+}
+
+function validateNestedDescriptor(
+  routed: boolean,
   relationship: AppBuilderDomainRelationshipDescriptor,
   invalid: InvalidRelationship,
 ): void {
   const valueObject = relationship.kind === AppBuilderDomainRelationshipKind.NestedValueObject;
-  const { name, localFieldName } = relationship;
-  if (localFieldName == null || localFieldName.trim().length === 0) {
-    const requirement = valueObject ? 'nested value objects have'
-      : routed ? 'owned child source has' : 'owned child arrays have';
-    invalid(`Relationship '${name}' must name localFieldName so ${requirement} a generated parent member.`);
-  } else if (primary.fields.some((field) => field.name === localFieldName)) {
-    invalid(`Relationship '${name}' localFieldName '${localFieldName}' conflicts with a scalar field on primary entity '${primary.entityTypeName}'.`);
-  }
+  const { name } = relationship;
   if (relationship.foreignFieldName != null) {
     invalid(valueObject
       ? `Relationship '${name}' is a nested value object and should not supply foreignFieldName; nested values are not related identity lookups.`
@@ -2504,17 +2537,8 @@ function validateReferenceDescriptor(
 ): void {
   const { name, localFieldName } = relationship;
   const member = routed ? localFieldName : normalizedSourceInputText(localFieldName);
-  const localField = primary.fields.find((field) => field.name === member);
-  if (relationship.localValueKind === AppBuilderDomainRelationshipLocalValueKind.Object) {
-    if (member == null || !appBuilderIsTypeScriptIdentifier(member)) {
-      invalid(routed
-        ? `Relationship '${name}' must name a TypeScript-safe localFieldName for the generated object-valued relationship member.`
-        : `Relationship '${name}' must name a TypeScript-safe localFieldName for object-valued local reference source.`);
-    }
-    if (routed && localField != null) {
-      invalid(`Relationship '${name}' uses object-valued local source, so localFieldName '${member}' must not collide with a scalar primary-domain field.`);
-    }
-  } else if (localField == null) {
+  if (relationship.localValueKind !== AppBuilderDomainRelationshipLocalValueKind.Object
+    && !primary.fields.some((field) => field.name === member)) {
     const reason = routed ? '' : ' for identity-valued local reference source';
     invalid(`Relationship '${name}' must name a localFieldName present on primary entity '${primary.entityTypeName}'${reason}.`);
   }

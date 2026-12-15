@@ -93,6 +93,52 @@ test.each(collections)('%s keeps relationship diagnostics ordered by family and 
   ]);
 });
 
+test.each(collections)('%s keeps generated members distinct from fields and each other', (kind, fixture) => {
+  const { request, relationship } = collectionRequest(fixture);
+  const owned = relationship('checkpoints');
+  const nested = relationship('effort');
+  nested.required = false;
+  const invalid = (member: string, ...relationshipNames: string[]) => {
+    const plan = appBuilderSourceLoweringSourcePlan(request);
+    expect(plan.sourcePlan).toBeNull();
+    expect(plan.issues).toContainEqual(expect.objectContaining({
+      issueKind: `${kind}-invalid-relationship-descriptor`,
+      inputFacetId: 'domain-relationships',
+      relationshipNames,
+      summary: expect.stringContaining(member),
+    }));
+  };
+  owned.localFieldName = 'not-a-member';
+  invalid('not-a-member', 'checkpoints');
+  owned.localFieldName = 'extra';
+  nested.localFieldName = 'extra';
+  invalid('extra', 'checkpoints', 'effort');
+  nested.localFieldName = 'id';
+  invalid('id', 'effort');
+  nested.localFieldName = 'unit/name';
+  invalid('unit/name', 'effort');
+  nested.localFieldName = '$estimate';
+  const valid = appBuilderSourceLoweringSourcePlan(request);
+  expect(valid.issues).toEqual([]);
+  expect(valid.sourcePlan!.files.some(file => file.text?.text.includes('readonly $estimate:'))).toBe(true);
+});
+
+test.each([
+  'component-pair-task-object-assignment-section',
+  'router-backed-task-object-assignment-table-browser',
+])('%s cannot emit two assignee members for one object reference', fixture => {
+  const { request, fields } = collectionRequest(fixture);
+  expect(appBuilderSourceLoweringSourcePlan(request).issues).toEqual([]);
+  fields.push({ entityName: 'TaskItem', name: 'assignee', title: 'Assignee', valueKind: 'text' });
+  const plan = appBuilderSourceLoweringSourcePlan(request);
+  expect(plan.sourcePlan).toBeNull();
+  expect(plan.issues).toContainEqual(expect.objectContaining({
+    inputFacetId: 'domain-relationships',
+    relationshipNames: ['assignee'],
+    summary: expect.stringContaining('scalar'),
+  }));
+});
+
 test('architecture option next steps execute through the same query dispatcher', () => {
   const steps = appBuilderArchitectureOptions({ scaleHints: ['compact'] }).rows[0]!.queryPlan!;
   expect(steps).toHaveLength(4);
