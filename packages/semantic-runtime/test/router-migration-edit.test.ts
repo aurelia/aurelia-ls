@@ -54,7 +54,8 @@ test('re-lower one quoted link, re-enter both old URLs, and never apply the priv
       before: { href: '/reports', address: '/archive', destination: { component: 'Archive' } },
       after: { destination: { component: 'Report' }, previousHref: { component: 'Report' }, previousAddress: { component: 'Archive' } },
       editedBefore: { href: '/reports', address: '/archive' },
-      editedAfter: { href: '/archive', copied: { component: 'Archive' }, previousHref: { component: 'Report' } },
+      editedAfter: { href: '/archive', copied: { component: 'Archive' },
+        saved: { component: 'Report' }, previousHref: { component: 'Report' } },
       editedLegacy: { href: '/archive', previousHref: { component: 'Archive' }, reload: { component: 'Archive' } },
     }],
   });

@@ -174,11 +174,12 @@ function effectProof(
   // declaration later in the same TS file must still point to current text.
   const atSource = (value: Outcome['destination'] | undefined) => value == null ? null
     : { ...value, declaration: original(value.declaration, edit) };
-  const { previousHref, previousAddress, summary } = previousEntries(effect, old);
+  const { previousHref, previousAddress, saved, summary } = previousEntries(effect, old);
   return {
     outcome: {
       ...outcome, destination: atSource(outcome.destination), copied: atSource(outcome.copied),
-      reload: atSource(outcome.reload), previousHref: atSource(previousHref), previousAddress: atSource(previousAddress), summary,
+      reload: atSource(outcome.reload), saved: atSource(saved),
+      previousHref: atSource(previousHref), previousAddress: atSource(previousAddress), summary,
     },
     target: targetKey(resolver, attempt.kind === 'match' ? attempt : null, edit),
     copy: targetKey(resolver, enter?.(outcome.href) ?? null, edit),

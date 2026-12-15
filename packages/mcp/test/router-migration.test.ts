@@ -207,6 +207,7 @@ test('stdio: discover, page and re-read exact migration evidence, then save, rec
           editedBefore: { destination: { component: 'Archive' } },
           editedAfter: {
             destination: { component: 'Archive' }, address: '/archive',
+            saved: { component: origin.kind === 'template' ? 'Report' : 'Archive' },
             previousHref: origin.kind === 'template' ? { component: 'Report' } : null,
             previousAddress: { component: 'Archive' },
           },
