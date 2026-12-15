@@ -27,10 +27,11 @@ const serverEntry = path.join(
   "main.js",
 );
 
-export function startServer(cwd: string) {
+export function startServer(cwd: string, coverageDirectory?: string) {
   const entry = process.env.AURELIA_LS_TEST_SERVER;
   const child = spawn(process.execPath, [entry == null ? serverEntry : path.resolve(entry), "--stdio"], {
     cwd,
+    env: coverageDirectory ? { ...process.env, NODE_V8_COVERAGE: coverageDirectory } : undefined,
     stdio: ["pipe", "pipe", "pipe"],
   });
   const stderr: string[] = [];

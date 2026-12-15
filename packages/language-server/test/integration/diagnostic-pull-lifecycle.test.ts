@@ -1,5 +1,7 @@
 import { expect, test, vi } from "vitest";
+import { once } from "node:events";
 import fs from "node:fs";
+import { join } from "node:path";
 import {
   changeDocument,
   createAureliaAppFixture,
@@ -27,7 +29,8 @@ test("real stdio diagnostics prove full, unchanged, edit invalidation, and uncha
     "src/app.html": initialHtml,
   });
   const uri = fileUri(fixture, "src/app.html");
-  const { connection, child, dispose, getStderr, pullDiagnosticReport } = startServer(fixture);
+  const coverage = process.env.AURELIA_LS_STDIO_COVERAGE_DIRECTORY;
+  const { connection, child, dispose, getStderr, pullDiagnosticReport } = startServer(fixture, coverage);
   const refreshes = observeDiagnosticRefreshes();
   const requests = vi.spyOn(connection, "sendRequest");
 
@@ -98,10 +101,34 @@ test("real stdio diagnostics prove full, unchanged, edit invalidation, and uncha
     expect(await pullDiagnosticReport(uri, repaired.resultId)).toEqual({
       kind: "unchanged", resultId: repaired.resultId, retainedItems: [],
     });
+
+    // Only the opt-in sample needs Node to flush the child profile on normal exit.
+    // Keep every diagnostic assertion above and the hard-kill fallback below.
+    if (coverage) {
+      let timer: ReturnType<typeof setTimeout>;
+      try {
+        await Promise.race([
+          Promise.all([
+            once(child, "close"),
+            connection.sendRequest("shutdown").then(() => connection.sendNotification("exit")),
+          ]),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error("stdio coverage shutdown timed out")), 2_000);
+          }),
+        ]);
+        expect([child.exitCode, child.signalCode]).toEqual([0, null]);
+        fs.writeFileSync(join(coverage, "parent.json"), JSON.stringify({
+          workerPid: process.pid, pid: child.pid, argv: child.spawnargs,
+          code: child.exitCode, signal: child.signalCode, coverage,
+        }), { flag: "wx" });
+      } finally {
+        clearTimeout(timer);
+      }
+    }
   } finally {
     requests.mockRestore();
     dispose();
-    child.kill("SIGKILL");
+    if (!coverage || (child.exitCode == null && child.signalCode == null)) child.kill("SIGKILL");
     await waitForExit(child);
     fs.rmSync(fixture, { recursive: true, force: true });
   }
