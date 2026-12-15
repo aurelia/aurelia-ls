@@ -8,7 +8,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { installWorkbench } from "./install.mjs";
 import { journeys, f2 } from "./journeys.mjs";
-import { runWindow, saveAll, until } from "./window.mjs";
+import { renameRefusal, runWindow, saveAll, until } from "./window.mjs";
 
 const { values } = parseArgs({ options: {
   code: { type: "string" }, vsix: { type: "string" }, "extension-root": { type: "string" },
@@ -97,10 +97,12 @@ async function keyFile(page, name) {
   await until("open " + name, async () => (await page.title()).startsWith(name));
 }
 
-async function refusal({ page, read, snap }, from, to) {
+async function refusal({ page, read, snap, reference }, from, to) {
   const before = sources(read);
   await f2(page, from, to);
-  const blocked = page.locator(".notifications-toasts").getByText(/Aurelia rename blocked/iu).first();
+  const blocked = reference
+    ? page.locator(".notifications-toasts").getByText(/Aurelia rename blocked/iu).first()
+    : renameRefusal(page, to);
   await until("refusal or actual edit", async () => await blocked.isVisible() || await page.locator(".tab.dirty").count());
   const refused = await blocked.isVisible();
   await snap("outcome");
@@ -157,7 +159,7 @@ for (const side of ["reference", "candidate"]) {
         async check(context) {
           sample.inputs = roots.map(root => inputs(path.join(app, root)));
           if (side === "candidate") assert.deepEqual(sample.inputs, evidence.runs.reference.cases[name].inputs);
-          sample.outcome = await journey.check(context) ?? "passed";
+          sample.outcome = await journey.check({ ...context, reference: side === "reference" }) ?? "passed";
           save();
           if (side === "candidate" && journey.expected) assert.deepEqual(sample.outcome, journey.expected);
         },

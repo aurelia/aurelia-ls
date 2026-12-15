@@ -41,6 +41,14 @@ export async function command(page, name) {
   await input.press("Enter");
 }
 
+// A preparation warning (or a previous attempt) can still be visible on
+// submit. A refusal must identify the name we actually asked to use.
+export function renameRefusal(page, proposed) {
+  return page.locator(".notifications-toasts")
+    .getByText(/Cannot rename |No rename to |Aurelia rename blocked to /u)
+    .filter({ hasText: "“" + proposed + "”" }).first();
+}
+
 export async function saveAll(page) {
   await page.keyboard.press("Control+k");
   await page.keyboard.press("s");

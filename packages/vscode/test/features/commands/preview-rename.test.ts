@@ -122,8 +122,22 @@ test.each([script, template])("previews the complete rename at %s and submits ex
     expect(h.renameFromTs).not.toHaveBeenCalled();
   }
   expect(h.apply).toHaveBeenCalledExactlyOnceWith(h.converted);
-  expect(h.pick.mock.calls[0]![0][0]?.description).toBe("3 replacements in 2 files");
+  expect(h.pick.mock.calls[0]![0][0]).toMatchObject({
+    label: "Continue to Confirmation", description: "3 replacements in 2 files",
+  });
+  expect(h.warn.mock.calls[0]?.[2]?.title).toBe("Apply Rename");
   expect(h.warn.mock.calls[0]?.[1]?.detail).toContain("display-label");
+});
+
+test("a stopped confirmation belongs to that attempt, not the next review of the same names", async () => {
+  const h = harness();
+  h.readPlan.mockResolvedValueOnce(plan()).mockResolvedValueOnce(plan("new inputs"));
+  await h.run();
+  expect(h.apply).not.toHaveBeenCalled();
+  expect(h.warn.mock.calls.at(-1)?.[0]).toContain("Confirmation stopped for label → caption");
+  await h.run();
+  expect(h.readPlan).toHaveBeenCalledTimes(4);
+  expect(h.apply).toHaveBeenCalledExactlyOnceWith(h.converted);
 });
 
 test("shows both exact read-only snapshots, pauses until the matching tab closes and does not apply on cancel", async () => {

@@ -9,7 +9,7 @@ import { parseArgs } from "node:util";
 import { buildInstallInvocation, runChildProcess } from "../../packages/vscode/scripts/verify-installed-vsix.mjs";
 import { installWorkbench } from "./install.mjs";
 import { f2 } from "./journeys.mjs";
-import { runWindow, saveAll, until } from "./window.mjs";
+import { renameRefusal, runWindow, saveAll, until } from "./window.mjs";
 
 const { values } = parseArgs({ options: {
   code: { type: "string" }, vsix: { type: "string" }, "native-vsix": { type: "string" },
@@ -64,10 +64,11 @@ async function check({ page, read, snap }) {
   receipt.nativeServer = server;
 
   await f2(page, "greeting", "item");
-  const blocked = page.locator(".notifications-toasts").getByText(/Aurelia rename blocked/iu).first();
+  const blocked = renameRefusal(page, "item");
   await until("refusal or partial rename", async () => await blocked.isVisible() || await page.locator(".tab.dirty").count());
   await snap("refused");
   assert(await blocked.isVisible(), "Expected an explicit refusal of repeat-local capture");
+  assert.match(await blocked.innerText(), /Cannot rename “greeting” to “item”: name conflict\./u);
   assert.equal(await page.locator(".tab.dirty").count(), 0);
   assert.equal(read("app.ts"), script);
   assert.equal(read("app.html"), template);

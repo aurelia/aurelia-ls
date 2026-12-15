@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { until, command, saveAll as save } from "./window.mjs";
+import { until, command, renameRefusal, saveAll as save } from "./window.mjs";
 
 const model = "product-card.ts";
 const view = "product-card.html";
@@ -113,7 +113,7 @@ const retire = {
     // continue with a local-only built-in HTML tag edit.
     await input.fill("ProductCard");
     await input.press("Enter");
-    await page.locator(".notifications-toasts").getByText(/Aurelia rename blocked/i).first().waitFor();
+    await renameRefusal(page, "ProductCard").waitFor();
     await snap("refused");
     assert.equal(await page.locator(".tab.dirty").count(), 0);
     assert.equal(read(model), declaration);

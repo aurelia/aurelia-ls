@@ -257,7 +257,8 @@ Unresolved candidates, capture of another binding and stale targets can block th
 **For a preview you intend to leave open, use Aurelia: Preview Rename.** Place
 the cursor on the symbol, enter the new name and review the proposed replacements.
 Select a replacement to inspect that file in a read-only diff. Close the diff tab
-to return to the list. Choose **Apply All Changes** and then **Apply Rename**, or
+to return to the list. Choose **Continue to Confirmation** to review the scope.
+Only **Apply Rename** submits the edit. You can also
 press Escape to cancel. The command rechecks the full plan, including inputs that
 are not themselves edited, before submitting one workspace edit. Undo once to
 roll back the rename without losing earlier unsaved changes.

@@ -58,7 +58,7 @@ function discovery(page) {
 }
 
 // The extension-host API can see this action, but not its actual modal.
-async function explain({ page, snap, read }) {
+async function explain({ page, snap, read, reference }) {
   const before = read(view);
   // Establish that the active template has a working provider, then cancel
   // its picker. The next keystroke must belong to this editor, not discovery.
@@ -86,19 +86,40 @@ async function explain({ page, snap, read }) {
   await picker.locator(".monaco-list-row").filter({ hasText: "product-card" }).first().waitFor();
   await page.keyboard.press("Escape");
   await picker.waitFor({ state: "hidden" });
-  await page.keyboard.press("Control+.");
   const item = page.getByText("Explain how Aurelia uses this attribute", { exact: true }).first();
-  await item.waitFor();
-  await snap("action");
-  // The minimum host guards a newly opened Quick Fix menu against stray
-  // pointer events. Accept its focused action with the keyboard.
-  await page.keyboard.press("Enter");
   const dialog = page.locator(".monaco-dialog-box:visible").first();
-  await dialog.waitFor();
-  assert.match(await dialog.innerText(), /Aurelia gives value\.bind one runtime effect/u);
+  const open = async first => {
+    await page.keyboard.press("Control+.");
+    await item.waitFor();
+    if (first) await snap("action");
+    // The minimum host guards a newly opened Quick Fix menu against stray
+    // pointer events. Accept its focused action with the keyboard.
+    await page.keyboard.press("Enter");
+    await dialog.waitFor();
+    const body = (await dialog.innerText()).replace(/\s+/gu, " ");
+    assert.match(body, /Aurelia gives value\.bind one runtime effect/u);
+    if (reference) return;
+    assert.match(body, /Authored value: titleText/u);
+    assert.equal(body.match(/titleText/gu)?.length, 1);
+    assert.match(body, /Property binding/u);
+    assert.doesNotMatch(body, /typed effect rows|Refresh this explanation|compiler products|aliasLabel/iu);
+    await dialog.getByRole("button", { name: "Show attribute", exact: true }).waitFor();
+  };
+  await open(true);
   await snap("effect");
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
+  if (!reference) {
+    await open(false);
+    await page.keyboard.press("Enter");
+    await dialog.waitFor({ state: "hidden" });
+    await inFile(page, view);
+    await page.locator(".part.statusbar:visible").getByText(/Ln 2, Col 20 \(10 selected\)/u).first().waitFor();
+    await snap("attribute");
+    assert.equal(await dialog.isVisible(), false);
+    assert.equal(await page.locator(".tab.dirty").count(), 0);
+    await page.keyboard.press("Escape");
+  }
   await page.keyboard.press("Control+End");
   await page.keyboard.insertText("draft");
   await page.locator(".tab.dirty").first().waitFor();

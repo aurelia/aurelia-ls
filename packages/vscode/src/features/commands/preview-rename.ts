@@ -41,8 +41,8 @@ function previewItems(vscode: VscodeApi, edit: ProtocolWorkspaceEdit, sources: R
     ? `Keeping ${aliases.total} explicit public alias use${aliases.total === 1 ? "" : "s"} unchanged: ${aliases.examples.join(", ")}`
     : undefined;
   if (preserved) items.unshift({ action: "aliases", label: "Public names stay unchanged", detail: preserved });
-  items.unshift({ action: "apply", label: "Apply All Changes", description: summary,
-    detail: "Select a replacement below to compare the whole file first." });
+  items.unshift({ action: "apply", label: "Continue to Confirmation", description: summary,
+    detail: "Or select a replacement below to compare the whole file first." });
   return { items, summary, preserved };
 }
 
@@ -55,7 +55,7 @@ export function createRenamePreview(ctx: ClientContext, own: OwnContribution) {
     } catch (error) {
       if (!cancellation.token.isCancellationRequested) {
         const reason = error instanceof Error ? error.message : String(error);
-        await vscode.window.showWarningMessage(`Aurelia rename blocked: ${reason}`);
+        await vscode.window.showWarningMessage(`Aurelia rename: ${reason}`);
       }
       return false;
     }
@@ -132,7 +132,7 @@ async function previewRename(
   const stillCurrent = () => session.current() && opened.every(({ doc, version }) => !doc.isClosed && doc.version === version);
   while (stillCurrent()) {
     const item = await vscode.window.showQuickPick(items, {
-      title, placeHolder: "Review file diffs or apply the complete rename", matchOnDetail: true, matchOnDescription: true,
+      title, placeHolder: "Review file diffs or continue to confirmation", matchOnDetail: true, matchOnDescription: true,
     }, token);
     if (!item || token.isCancellationRequested) return false;
     if (!stillCurrent()) throw new Error(changed);
@@ -149,9 +149,9 @@ async function previewRename(
       confirm,
     );
     if (!choice) return false;
-    if (!stillCurrent()) throw new Error(changed);
     const inputs = session.watchEdit(sources.keys());
     try {
+      if (!stillCurrent()) throw new Error(changed);
       const converted = await lsp.convertWorkspaceEdit(owner, edit, token);
       if (!converted || !stillCurrent() || !inputs.current()) throw new Error(changed);
       const replay = await session.read(readPlan);
@@ -160,6 +160,11 @@ async function previewRename(
       if (!stillCurrent() || !inputs.current()) throw new Error(changed);
       if (!await vscode.workspace.applyEdit(converted)) throw new Error(cancelled);
       return true;
+    } catch (error) {
+      // The warning can outlive this review, even beside a new plan for the
+      // same names. Describe this confirmation, not the next plan's validity.
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new Error(`Confirmation stopped for ${initial.placeholder} → ${newName}. ${reason}`, { cause: error });
     } finally {
       inputs.dispose();
     }

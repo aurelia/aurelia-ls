@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { until, saveAll } from "./window.mjs";
+import { until, saveAll, renameRefusal, command } from "./window.mjs";
 import { migrationJourneys, routeSetup } from "./migration.mjs";
 import { continuous } from "./continuous.mjs";
 import { authoring } from "./authoring.mjs";
@@ -28,7 +28,7 @@ export async function f2(page, oldName, newName) {
 async function refusal({ page, read, snap }, from, to) {
   const before = current(read);
   await f2(page, from, to);
-  await page.locator(".notifications-toasts").getByText(/Aurelia rename blocked/i).first().waitFor();
+  await renameRefusal(page, to).waitFor();
   await snap("refused");
   assert.equal(await page.locator(".tabs-container .tab.dirty").count(), 0, "Partial edit left in a buffer");
   await saveAll(page);
@@ -63,57 +63,73 @@ const renamed = before => ({
   [view]: before[view].replace("labelText", "headlineText"),
 });
 
-async function preview(context, { changeOtherFile }) {
+async function preview(context, intervention) {
   const { page, read, write, snap } = context;
   const before = current(read);
-  const input = page.locator(".quick-input-widget input:visible").first();
-  await page.keyboard.press("F1");
-  await input.fill(">Aurelia: Preview Rename");
-  await page.getByText("Aurelia: Preview Rename", { exact: true }).first().waitFor();
-  await input.press("Enter");
-  await until("rename prompt", async () => await input.isVisible() && await input.inputValue() === "labelText");
-  await input.fill("headlineText");
-  await input.press("Enter");
-  const apply = page.getByText("Apply All Changes", { exact: true }).first();
-  await apply.waitFor();
   const picker = page.locator(".quick-input-widget:visible").first();
-  const summary = await picker.innerText();
-  assert.match(summary, /2 replacements in 2 files/u);
-  assert.match(summary, /unchanged: display-label/u);
-  await snap("plan");
-  if (!changeOtherFile) {
-    await picker.getByText("labelText → headlineText", { exact: true }).first().click();
-    const diff = page.locator(".part.editor .monaco-diff-editor:visible").first();
-    await until("old and new text in the native diff", async () => {
-      if (!await diff.isVisible()) return false;
-      const text = await diff.innerText();
-      return text.includes("labelText") && text.includes("headlineText");
-    });
-    assert.equal(await picker.isVisible(), false, "The picker obscures the diff");
-    await snap("diff");
-    await page.keyboard.press("Control+w");
-    await apply.waitFor();
-  }
-  await apply.click();
-  const confirm = page.getByText("Apply Rename", { exact: true }).first();
+  const proceed = picker.getByText("Continue to Confirmation", { exact: true }).first();
+  const confirm = page.locator(".monaco-dialog-box:visible").getByText("Apply Rename", { exact: true }).first();
+  const review = async (label, count) => {
+    await command(page, "Aurelia: Preview Rename");
+    const input = picker.locator("input:visible").first();
+    await until("rename prompt", async () => await input.isVisible() && await input.inputValue() === "labelText");
+    await input.fill("headlineText");
+    await input.press("Enter");
+    await proceed.waitFor();
+    const summary = await picker.innerText();
+    assert.ok(summary.includes(`${count} replacements in ${count} files`));
+    assert.match(summary, /unchanged: display-label/u);
+    assert.equal(summary.includes("p.labelText"), count === 3);
+    await snap(label);
+    return summary;
+  };
+  const initial = await review("plan", 2);
+  await picker.getByText("labelText → headlineText", { exact: true }).first().click();
+  const diff = page.locator(".part.editor .monaco-diff-editor:visible").first();
+  // The outgoing picker can still have bounds while the first diff frame
+  // paints. Require both the readable diff and a retired picker together.
+  await until("unobscured old and new text in the native diff", async () => {
+    if (await picker.isVisible() || !await diff.isVisible()) return false;
+    const text = await diff.innerText();
+    return text.includes("labelText") && text.includes("headlineText");
+  });
+  await snap("diff");
+  await page.keyboard.press("Control+w");
+  await proceed.click();
   await confirm.waitFor();
   await snap("confirmation");
   assert.deepEqual(current(read), before, "Review must not write to the app");
-  if (changeOtherFile) {
-    // Not an edit target: validating only the two displayed edits would miss this use.
-    const external = before[app] + "\nexport function readLabel(p: ProductCard) { return p.labelText; }\n";
-    write(app, external);
+  if (intervention) {
+    // Both invalidate the reviewed inputs, only a new use widens the edit.
+    const comment = intervention === "comment";
+    before[app] += comment ? "\n// Reviewed the card contract.\n"
+      : "\nexport function readLabel(p: ProductCard) { return p.labelText; }\n";
+    write(app, before[app]);
     await confirm.click();
-    await page.locator(".notifications-toasts").getByText(/Aurelia rename blocked/i).first().waitFor();
+    await page.locator(".notifications-toasts").getByText(/Confirmation stopped for labelText → headlineText/u).first().waitFor();
     await snap("stale");
+    assert.equal(await page.locator(".tab.dirty").count(), 0);
     await saveAll(page);
-    assert.deepEqual(current(read), { ...before, [app]: external });
-  } else {
-    await confirm.click();
-    await saveAndCheck(context, renamed(before), "applied");
-    await page.keyboard.press("Control+z");
-    await saveAndCheck(context, before, "undone");
+    assert.deepEqual(current(read), before);
+    const next = await review("fresh", comment ? 2 : 3);
+    if (!comment) {
+      await page.keyboard.press("Escape");
+      await picker.waitFor({ state: "hidden" });
+      assert.deepEqual(current(read), before);
+      return;
+    }
+    assert.equal(next, initial);
+    await proceed.click();
+    await confirm.waitFor();
+    await snap("reconfirm");
+    assert.deepEqual(current(read), before);
   }
+  // An old refusal for these same names can still be visible. Check the
+  // actual result, including that Undo preserves the external comment.
+  await confirm.click();
+  await saveAndCheck(context, renamed(before), "applied");
+  await page.keyboard.press("Control+z");
+  await saveAndCheck(context, before, "undone");
 }
 
 export const journeys = {
@@ -129,8 +145,9 @@ export const journeys = {
       await saveAndCheck(context, renamed(before), "renamed");
     },
   },
-  preview: { setup: computedAlias, check: context => preview(context, { changeOtherFile: false }) },
-  stale: { setup: computedAlias, check: context => preview(context, { changeOtherFile: true }) },
+  preview: { setup: computedAlias, check: context => preview(context) },
+  stale: { setup: computedAlias, check: context => preview(context, "consumer") },
+  recheck: { setup: computedAlias, check: context => preview(context, "comment") },
   route: {
     settings: { "aurelia.routerComparison": "redesign-2595-a46dfd2565", "editor.suggest.showWords": false },
     setup: routeSetup,

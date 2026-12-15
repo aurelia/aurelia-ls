@@ -87,7 +87,7 @@ support for Aurelia templates.
 | Journey | What to look for |
 |---|---|
 | `related` | With Find active, Alt+R toggles regex. With Find closed, it opens the related script and returns to the template. |
-| `explain` | Wait for the independent template diagnostic, visit `package.json` symbols, return to HTML, cancel resource discovery and use Ctrl+. on `value.bind`. Read the real explanation dialog, dismiss it, type, undo and save without changing source. This checks an analyzed template, not command availability during startup. |
+| `explain` | Wait for an independent template diagnostic, visit `package.json` symbols, return to HTML and invoke Ctrl+. on `value.bind`. Check the scoped dialog shows the authored value once, dismiss it, then use **Show attribute** and check selection of the name. Type, undo and save without changing source. Reference comparisons keep the earlier title and dismissal control. |
 | `available` | Remove a resource registration with the picker open. The old selection must not navigate. Open an unaffected attribute, restore the registration and navigate to the component. |
 | `review-interrupt` | Type over a route id during a multi-page review. No obsolete picker may take the keystrokes. The new review must use unsaved input, and Undo must restore all 60 changed links. |
 | `typing` | Type successive incomplete and incorrect member names, repair, undo, redo, save a mistake, close, reopen and repair again. Keep the unrelated Problem and exact UTF-16 locations; verify hover and F12 on the corrected file with its original BOM and CRLF. |
@@ -107,7 +107,8 @@ support for Aurelia templates.
 | `primary` | Renaming a custom attribute's primary bindable from a named option also moves its literal `defaultProperty`. The unqualified `display-hint.bind` stays as written. Check all five edits and undo once. |
 | `undo` | A computed public alias survives rename, one undo and one redo, including the initially closed view. |
 | `preview` | Inspect an unobscured read-only diff, close it, confirm all replacements, then undo once. |
-| `stale` | Add a new reference to a third file while confirmation is open. The old plan must not apply. |
+| `stale` | Add a new reference to a third file while confirmation is open. Reject the old plan and require the extra reader in a fresh proposal. Dismiss without applying. |
+| `recheck` | Add just a comment instead. Reject the old confirmation, request the same two-file proposal anew, explicitly confirm and undo. The comment must survive both steps. |
 | `quickfix` | Add the missing member externally while its Quick Fix menu is on screen. Accepting that same action must not add another declaration. |
 | `route` | Accept a suggestion without overwriting query or fragment, undo, then prove a proposed destination on hover doesn't change the active definition. |
 
