@@ -3,8 +3,11 @@ import {
   SEMANTIC_ROUTER_MIGRATION_STATUSES,
   isRouterRedesignProfile,
   type SemanticRouterMigrationDestination,
-  type SemanticRouterMigrationEntry,
   type SemanticRouterMigrationOutcome,
+  type SemanticRouterMigrationResult,
+  type SemanticRouterMigrationSitesRequest,
+  type SemanticRouterMigrationSitesResult,
+  type SemanticRuntimeAnswer,
 } from "@aurelia-ls/semantic-runtime";
 import { ErrorCodes, ResponseError } from "vscode-languageserver/node";
 import type { ServerContext } from "../context.js";
@@ -54,15 +57,18 @@ function validateRequest(params: RouterMigrationParams): void {
   }
 }
 
-/** The site index is a separate cursor domain. A site may span many placement
- * pages; never infer its classification or ownership from the rows on a page. */
-export async function handleRouterMigrationSites(
-  ctx: ServerContext,
-  params: RouterMigrationSitesParams,
-  operation: SemanticRuntimeLspOperation,
-): Promise<RouterMigrationSitesResponse> {
+type Inventory = SemanticRouterMigrationResult | SemanticRouterMigrationSitesResult;
+
+/** Same origin, project admission, and review identity on both surfaces. A site may
+ * have more placements than fit on a page; never use one unit's count for another. */
+async function reviewPage<T extends Inventory, Row>(
+  ctx: ServerContext, params: RouterMigrationParams, operation: SemanticRuntimeLspOperation,
+  unit: "sites" | "rows",
+  read: (request: SemanticRouterMigrationSitesRequest) => SemanticRuntimeAnswer<T>,
+  project: (row: T["rows"][number], source: Locate) => Row,
+) {
   validateRequest(params);
-  if ("rowId" in params || "projectKey" in params || "source" in params) {
+  if (unit === "sites" && ("rowId" in params || "projectKey" in params || "source" in params)) {
     throw new ResponseError(ErrorCodes.InvalidParams, "Choose an open origin and site filters, not a row, project or path.");
   }
   const scope = await selectReviewProject(ctx, params, operation);
@@ -72,40 +78,64 @@ export async function handleRouterMigrationSites(
   if (currentFile && scope.fromConfig) {
     throw new ResponseError(ErrorCodes.InvalidParams, "Choose a template or script for a current-file review.");
   }
-  const answer = operation.routerMigrationSites({
+  const answer = read({
     projectKey, target, kind, status, owner, siteId,
     source: currentFile ? { filePath: scope.origin } : undefined,
-    page: { size: params.page?.size ?? 50, cursor: params.page?.cursor ?? null }, pagePolicy,
+    page: { size: params.page?.size ?? (unit === "sites" ? 50 : 25), cursor: params.page?.cursor ?? null }, pagePolicy,
   });
   const { value: result, page } = answer;
-  if (page?.cursorProblem || result.selectionProblem) return { status: "stale" };
-  if (String(answer.result) !== "answered" || !page || !answer.analysisBasis || !result.inventoryBasisRevision
+  if (page?.cursorProblem || result.selectionProblem) return { status: "stale" } as const;
+  const bySite = "inventoryBasisRevision" in result;
+  const revision = bySite ? result.inventoryBasisRevision : answer.analysisBasis?.revision;
+  if (String(answer.result) !== "answered" || !page || !answer.analysisBasis || !revision
+    || bySite !== (unit === "sites") || page.totalRows !== result.selected[unit]
     || result.projectKey !== projectKey || !ctx.documentUris.sameDocument(result.projectRoot, projectRootUri)
-    || result.target !== target || !result.targetRevision || !result.revision || result.rows.length !== page.returnedRows
-    || result.rows.length > pagePolicy.maxSize || page.totalRows !== result.selected.sites) {
-    return { status: "unavailable" };
+    || result.target !== target || !result.targetRevision || !result.revision
+    || result.rows.length !== page.returnedRows || result.rows.length > pagePolicy.maxSize) {
+    return { status: "unavailable" } as const;
   }
-  const basis = routerReviewIdentity(scope.project, result, ctx.documentUris.key(params.uri), result.inventoryBasisRevision);
-  if (params.reviewKey != null && params.reviewKey !== basis.reviewKey) return { status: "stale" };
-  const observed = new Set(result.rows.filter(site => site.kind !== "template").map(site => site.source.filePath));
-  const locate = await scope.locations(result.rows.map(site => site.source.filePath), observed);
-  const rows = result.rows.map(site => ({
-    ...site, source: locate(site.source, site.kind === "template" ? undefined : site.source),
-  }));
+
+  // A dependency-only edit must invalidate even an unfiltered first-page navigation.
+  const basis = routerReviewIdentity(scope.project, result, ctx.documentUris.key(params.uri), revision);
+  if (params.reviewKey != null && params.reviewKey !== basis.reviewKey) return { status: "stale" } as const;
+  const observed = new Set(result.rows.filter(row => row.kind !== "template").map(row => row.source.filePath));
+  const locate = await scope.locations(sourcePaths(result.rows), observed);
+  const rows = result.rows.map(row => project(row, span => locate(span, row.kind === "template" ? undefined : row.source)));
   const review = {
     ...basis, page, rows, selected: result.selected, pageCounts: result.pageCounts,
     manualChecks: result.manualChecks, summary: result.summary,
   };
-  return {
-    ...review, status: "review", coverage: answer.coverage,
-    evidenceKey: stableDigest({ kind: "sites", review, filters: { kind, status, owner, siteId, currentFile } }),
-  };
+  const filters = { kind, status, owner, siteId, currentFile };
+  const evidenceKey = stableDigest(bySite ? { kind: "sites", review, filters }
+    : { review, filters: { ...filters, rowId: params.rowId } });
+  return { ...review, status: "review", coverage: answer.coverage, evidenceKey } as const;
+}
+
+export function handleRouterMigrationSites(
+  ctx: ServerContext, params: RouterMigrationSitesParams, operation: SemanticRuntimeLspOperation,
+): Promise<RouterMigrationSitesResponse> {
+  return reviewPage(ctx, params, operation, "sites", request => operation.routerMigrationSites(request),
+    (site, source) => ({ ...site, source: source(site.source) }));
+}
+
+export function handleRouterMigration(
+  ctx: ServerContext, params: RouterMigrationParams, operation: SemanticRuntimeLspOperation,
+): Promise<RouterMigrationResponse> {
+  return reviewPage(ctx, params, operation, "rows", request => operation.routerMigration({ ...request, rowId: params.rowId }),
+    (row, source): RouterMigrationEntry => ({
+      ...row, source: source(row.source), ownerSource: source(row.ownerSource),
+      placementSource: source(row.placementSource), registration: source(row.registration),
+      before: inventoryOutcome(row.before, source), after: inventoryOutcome(row.after, source),
+      legacy: inventoryOutcome(row.legacy, source),
+    }));
 }
 
 /** Collect the unique file owners once for this page, including secondary destinations. */
-function* sourcePaths(rows: readonly SemanticRouterMigrationEntry[]) {
+function* sourcePaths(rows: Inventory["rows"]) {
   for (const row of rows) {
-    for (const span of [row.source, row.ownerSource, row.placementSource, row.registration]) {
+    yield row.source.filePath;
+    if (!("id" in row)) continue;
+    for (const span of [row.ownerSource, row.placementSource, row.registration]) {
       if (span != null) yield span.filePath;
     }
     for (const outcome of [row.before, row.after, row.legacy]) {
@@ -120,7 +150,7 @@ function* sourcePaths(rows: readonly SemanticRouterMigrationEntry[]) {
 
 // Only the inventory has navigable declarations. Trial edits retain both
 // historical roles for comparison, never a path from the hypothetical app.
-type Locate = (span: ReviewSpan | null) => ReviewLocation | null;
+type Locate = (span: ReviewSpan | null | undefined) => ReviewLocation | null;
 export function projectRouterOutcome(value: SemanticRouterMigrationOutcome | null, locate?: Locate): RouterMigrationEditOutcome | null {
   if (!value) return null;
   const project = (to?: SemanticRouterMigrationDestination | null): RouterMigrationDestination | null =>
@@ -140,59 +170,4 @@ function inventoryOutcome(value: SemanticRouterMigrationOutcome | null, locate: 
   // Absence of the pair is not evidence that both entries failed to resolve.
   const { previousHref: _href, previousAddress: _address, ...single } = projected;
   return single;
-}
-
-export async function handleRouterMigration(
-  ctx: ServerContext,
-  params: RouterMigrationParams,
-  operation: SemanticRuntimeLspOperation,
-): Promise<RouterMigrationResponse> {
-  validateRequest(params);
-  const scope = await selectReviewProject(ctx, params, operation);
-  if (scope.status !== "ready") return scope;
-  const { projectKey, projectRootUri } = scope.project;
-  const { target, kind, status, owner, rowId, siteId, currentFile } = params;
-  if (currentFile && scope.fromConfig) {
-    throw new ResponseError(ErrorCodes.InvalidParams, "Choose a template or script for a current-file review.");
-  }
-  const filters = { kind, status, owner, rowId, siteId, currentFile };
-  const answer = operation.routerMigration({
-    projectKey, target, kind, status, owner, rowId, siteId,
-    source: currentFile ? { filePath: scope.origin } : undefined,
-    page: { size: params.page?.size ?? 25, cursor: params.page?.cursor ?? null }, pagePolicy,
-  });
-  const result = answer.value;
-  const page = answer.page;
-  if (page?.cursorProblem || result.selectionProblem) return { status: "stale" };
-  if (String(answer.result) !== "answered" || !page || !answer.analysisBasis
-    || result.projectKey !== projectKey || !ctx.documentUris.sameDocument(result.projectRoot, projectRootUri)
-    || result.target !== target || !result.targetRevision || !result.revision
-    || result.rows.length !== page.returnedRows || result.rows.length > pagePolicy.maxSize) {
-    return { status: "unavailable" };
-  }
-
-  // This key covers the entire inventory, not merely the page or selected source. A dependency-only edit
-  // must not allow a continuation (or even a first-page navigation) to inherit earlier evidence.
-  const basis = routerReviewIdentity(scope.project, result, ctx.documentUris.key(params.uri), answer.analysisBasis.revision);
-  if (params.reviewKey != null && params.reviewKey !== basis.reviewKey) return { status: "stale" };
-
-  const observedModules = new Set(result.rows.filter(row => row.kind !== "template").map(row => row.source.filePath));
-  const locate = await scope.locations(sourcePaths(result.rows), observedModules);
-  const rows = result.rows.map((row): RouterMigrationEntry => {
-    const source = (span: Parameters<typeof locate>[0]) => locate(span, row.kind === "template" ? undefined : row.source);
-    return {
-      ...row, source: source(row.source), ownerSource: source(row.ownerSource),
-      placementSource: source(row.placementSource), registration: source(row.registration),
-      before: inventoryOutcome(row.before, source), after: inventoryOutcome(row.after, source),
-      legacy: inventoryOutcome(row.legacy, source),
-    };
-  });
-  const review = {
-    ...basis, selected: result.selected, pageCounts: result.pageCounts,
-    page, rows, manualChecks: result.manualChecks, summary: result.summary,
-  };
-  return {
-    ...review, status: "review", coverage: answer.coverage,
-    evidenceKey: stableDigest({ review, filters }),
-  };
 }

@@ -2,11 +2,51 @@ import { rmSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
 import type { ServerContext } from "../../src/context.js";
-import { handleRouterMigration } from "../../src/handlers/router-migration.js";
+import { handleRouterMigration, handleRouterMigrationSites } from "../../src/handlers/router-migration.js";
 import { SourceDocument } from "../../src/runtime/source-document.js";
 import { WorkspaceDocumentUris } from "../../src/utils/document-uri.js";
 import { createFixture, fileUri } from "../integration/helpers/lsp-harness.js";
 import { createTestOperation } from "./test-request-guard.js";
+
+test("page totals must count the selected unit, even on an empty page of a shared site", async () => {
+  const root = createFixture({ "entry.ts": "row" });
+  try {
+    const documentUris = new WorkspaceDocumentUris();
+    documentUris.configure(fileUri(root, "."));
+    const ctx = { documentUris, ownsDocument: (value: string) => documentUris.ownsDocument(value) } as ServerContext;
+    const project = { projectKey: "app", projectRootDir: root };
+    const params = {
+      uri: fileUri(root, "entry.ts"), documentVersion: 1, target: "redesign-2595-a46dfd2565", page: { size: 0 },
+    } as const;
+    const value = {
+      projectKey: "app", projectRoot: root, target: params.target, targetRevision: "a46dfd2565",
+      revision: "inventory", selected: { rows: 2, sites: 1 }, rows: [],
+    };
+    let rows = 2, sites = 1;
+    const operation = createTestOperation({
+      documents: { openDocument: () => ({ version: 1 }) },
+      authoredSourceOwnership: () => ({ value: { owners: [project] } }),
+      nativeProjectConfigurations: () => ({ value: { rows: [] } }),
+      routerMigration: () => ({
+        result: "answered", analysisBasis: { revision: "base" }, page: { returnedRows: 0, totalRows: rows }, value,
+      }),
+      routerMigrationSites: () => ({
+        result: "answered", analysisBasis: { revision: "index" }, page: { returnedRows: 0, totalRows: sites },
+        value: { ...value, inventoryBasisRevision: "base" },
+      }),
+    });
+    const index = await handleRouterMigrationSites(ctx, params, operation);
+    if (index.status !== "review") throw new Error(index.status);
+    const detail = await handleRouterMigration(ctx, { ...params, reviewKey: index.reviewKey }, operation);
+    expect(detail).toMatchObject({ status: "review", reviewKey: index.reviewKey, page: { totalRows: 2 } });
+    expect(index.page.totalRows).toBe(1);
+    [rows, sites] = [sites, rows];
+    expect(await handleRouterMigration(ctx, params, operation)).toEqual({ status: "unavailable" });
+    expect(await handleRouterMigrationSites(ctx, params, operation)).toEqual({ status: "unavailable" });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("only primary graph evidence authorizes a shared workspace module, never a sibling app or an arbitrary secondary source", async () => {
   const root = createFixture(Object.fromEntries([
