@@ -205,7 +205,7 @@ export class ResourceConventionTransformAdmission {
   }
 }
 
-export type ConventionRuleSelector = (importedAt: ts.Node) => readonly SemanticFrameworkRule[];
+export type ConventionRuleSelector = (viteFactories: readonly ts.Node[]) => readonly SemanticFrameworkRule[];
 
 /** Project-local convention-transform evidence indexed by the authored sources it actually reaches. */
 export class ResourceConventionTransformAdmissionIndex {
@@ -217,10 +217,10 @@ export class ResourceConventionTransformAdmissionIndex {
     selectRules?: ConventionRuleSelector,
   ) {
     // Exactly one official provider under every command. An adapter invocation owns its policy.
-    const origin = configuredGroups[0]?.[0]?.viteImport;
-    this.rules = selectRules != null && !invocation.length && origin != null
-      && configuredGroups.every(group => group.length === 1 && group[0]!.viteImport === origin)
-      ? selectRules(origin) : [];
+    // Two aliases can denote one provider; only package selection can tell.
+    const factories = configuredGroups.map(group => group.length === 1 ? group[0]!.viteImport : null);
+    this.rules = selectRules != null && !invocation.length && factories.length > 0
+      && factories.every(factory => factory != null) ? selectRules(factories) : [];
   }
 
   exportedClassesOnly(source: SourceFileAdmission): boolean {

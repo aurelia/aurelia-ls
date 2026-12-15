@@ -12,8 +12,10 @@ occurrence that supplied `StandardConfiguration`, then resolve the compiler from
 Only identical downstream probes in the same capture can share a result. The detached compiler handoff still
 checks the selected compiler packages against its separate build contract.
 
-Convention rules come from the Vite factory admitted for both build and serve and its own conventions dependency;
-they apply only to files the transform reaches. An unused plugin import cannot complete or override that pair.
+Convention rules come from the Vite factory admitted for both build and serve and its own conventions dependency.
+Follow the admitted import or CommonJS call, including an inline `require(...).default()`. Build and serve may use
+different aliases of the same pair; sharing a version does not make different conditional entries the same provider.
+The rules apply only to files the transform reaches. An unused plugin import cannot complete or override that pair.
 Installed router rules stay open until DI identifies the registration. The project report uses the router's
 per-root registration checks and requires a common release across registered roots and their runtimes. Independent
 apps can have separate coherent installations. A decorator-only import is not another registration.

@@ -92,12 +92,18 @@ function typeOnly(statement: ts.ImportDeclaration | ts.ExportDeclaration): boole
  */
 export class FrameworkPackageGraph {
   readonly packages: readonly SemanticFrameworkPackage[];
+  readonly conventions: readonly SemanticFrameworkPackage[];
   // A file can import AND require the same specifier. Use the exact literal
   // referenced by the admitted value, not whichever spelling was seen last.
   private readonly imports = new Map<string, Map<number, SemanticFrameworkPackage>>();
   private readonly children = new Map<SemanticFrameworkPackage, readonly SemanticFrameworkPackage[]>();
 
-  constructor(typeSystem: TypeSystemProject, app: StaticProjectEvaluationResult, tooling: StaticProjectEvaluationResult) {
+  constructor(
+    typeSystem: TypeSystemProject,
+    app: StaticProjectEvaluationResult,
+    tooling: StaticProjectEvaluationResult,
+    admittedViteFactories: readonly ts.Node[] = [],
+  ) {
     const rows = new Map<string, SemanticFrameworkPackage>();
     // Resolution reads belong to this capture. Share only probes *from* a
     // selected entry; never skip the importing site's own resolution.
@@ -172,6 +178,13 @@ export class FrameworkPackageGraph {
         if (roots.size > 0) this.imports.set(key, roots);
       }
     }
+    const readRequire = (file: string) => {
+      const owner = typeSystem.forSourceFile(file);
+      return visit(owner, owner.readPackageEdge(file, '@aurelia/vite-plugin', ts.ModuleKind.CommonJS), 'tooling', 'value');
+    };
+    const selected = [...new Set(admittedViteFactories)].map(source => this.forConventions(source, readRequire));
+    const first = selected[0];
+    this.conventions = first != null && selected.every(rows => sameConventionProvider(first, rows)) ? first : [];
     this.packages = Object.freeze([...rows.values()].sort((a, b) =>
       a.importer.localeCompare(b.importer) || a.specifier.localeCompare(b.specifier) || a.kind.localeCompare(b.kind)));
   }
@@ -183,11 +196,17 @@ export class FrameworkPackageGraph {
 
   /** Follow only the factory selected by convention admission. A second plugin
    * import in a helper or a dormant module is not its implementation. */
-  forConventions(source: ts.Node): readonly SemanticFrameworkPackage[] {
+  private forConventions(
+    source: ts.Node,
+    readRequire: (file: string) => SemanticFrameworkPackage,
+  ): readonly SemanticFrameworkPackage[] {
     const statement = ts.findAncestor(source, node => ts.isImportDeclaration(node) || ts.isExportDeclaration(node));
     const specifier = statement?.moduleSpecifier ?? (ts.isCallExpression(source) ? source.arguments[0] : null);
-    if (specifier == null || !ts.isStringLiteralLike(specifier)) return [];
-    const plugin = this.at(specifier);
+    const indexed = specifier != null && ts.isStringLiteralLike(specifier) ? this.at(specifier) : undefined;
+    // The tooling evaluator has proved this exact require supplied the Vite
+    // factory. It may be inside a member access, a plugin list or a command
+    // callback. Resolve it from its own file, not a scan of incidental calls.
+    const plugin = indexed ?? (ts.isCallExpression(source) ? readRequire(source.getSourceFile().fileName) : undefined);
     if (plugin?.role !== 'tooling' || plugin.specifier !== '@aurelia/vite-plugin') return [];
     return [plugin, ...(this.children.get(plugin) ?? [])];
   }
@@ -206,4 +225,18 @@ export class FrameworkPackageGraph {
     for (const parent of closure) for (const child of this.children.get(parent) ?? []) closure.add(child);
     return this.packages.filter(row => row.role !== 'compiler' || closure.has(row));
   }
+}
+
+/** Separate importers can select the same concrete pair. Equal versions alone
+ * do not join conditional entries or a helper's private installation. */
+function sameConventionProvider(
+  left: readonly SemanticFrameworkPackage[],
+  right: readonly SemanticFrameworkPackage[],
+): boolean {
+  return left.length === right.length && left.every((row, index) => {
+    const other = right[index]!;
+    return row === other || (row.runtimeFile != null && row.runtimeFile === other.runtimeFile
+      && row.manifest === other.manifest && row.mode === other.mode
+      && row.status === other.status && row.version === other.version);
+  });
 }

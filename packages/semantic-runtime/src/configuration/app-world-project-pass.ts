@@ -694,10 +694,14 @@ class AureliaAppWorldProjectConstructionFrame {
     const classDependencies = new DiClassDependencyProjectView(evaluation, typeSystem);
     const runtimeEffects = this.materializeRuntimeEffects(typeSystem, sourceExpressionWorld, classDependencies);
     const proxyObservableEscapes = this.materializeProxyObservableEscapes(typeSystem);
-    const packages = new FrameworkPackageGraph(typeSystem, evaluation, this.conventionToolingEvaluation.readBaseline());
+    // Capture once, including the actual Vite factories if admitted for every command.
+    const tooling = this.conventionToolingEvaluation.readBaseline();
+    let packages: FrameworkPackageGraph | undefined;
+    const capture = (factories?: readonly ts.Node[]) =>
+      packages ??= new FrameworkPackageGraph(typeSystem, evaluation, tooling, factories);
     const resources = this.recognizeResources(evaluation, typeSystem, this.support.buildCompilerTarget == null
-      ? origin => conventionRules(
-        this.frameworkProfile, packages.forConventions(origin), this.project.projectConfiguration.frameworkProfile,
+      ? factories => conventionRules(
+        this.frameworkProfile, capture(factories).conventions, this.project.projectConfiguration.frameworkProfile,
       )
       : undefined);
     const resourceIndex = this.indexResources(resources);
@@ -707,7 +711,7 @@ class AureliaAppWorldProjectConstructionFrame {
     const configuration = this.recognizeConfiguration(evaluation, typeSystem, resourceIndex);
     this.materializeConfigurationOptionShapeIssues(configuration);
     const framework = selectAppFramework(
-      this.publication, this.project, packages, this.frameworkProfile, configuration.readConfiguration(), evaluation,
+      this.publication, this.project, capture(), this.frameworkProfile, configuration.readConfiguration(), evaluation,
       resources.conventionRules,
     );
     const appWorld = this.composeAppWorld(configuration, resources, resourceIndex, typeSystem, framework);

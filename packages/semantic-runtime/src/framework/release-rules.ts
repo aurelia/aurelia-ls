@@ -102,12 +102,13 @@ export function frameworkTargetRule(target: SemanticFrameworkTarget, id: RuleId)
 
 const ruleIds = Object.keys(rules) as RuleId[];
 
-/** Called only after tooling admission selected a single factory for both commands. */
+/** A profile cannot supply shared transform reach when command providers disagree. */
 export function conventionRules(
   profile: SemanticFrameworkProfile,
   packages: readonly SemanticFrameworkPackage[],
   base: SemanticFrameworkProfile,
 ): readonly SemanticFrameworkRule[] {
+  if (packages.length === 0) return [];
   return ruleIds.filter(id => rules[id][0] === conventions)
     .map(id => selectRule(id, profile, packages, publishedRules, base));
 }

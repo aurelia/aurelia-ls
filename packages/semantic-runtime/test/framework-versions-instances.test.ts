@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 
 import { semanticRuntimeAnalysisReceiptFor } from '../src/api/analysis-receipt.js';
-import { createSemanticRuntime } from '../src/api/runtime.js';
+import { createSemanticRuntime, type SemanticApp } from '../src/api/runtime.js';
 import { materializeSemanticAppTemplateCompilerHandoffs } from '../src/template/browser-template.js';
 import { LetBindingInstruction } from '../src/template/instruction-ir.js';
 import { TypeSystemProject } from '../src/type-system/project.js';
@@ -14,6 +14,7 @@ const compiler = '@aurelia/template-compiler';
 const rc1 = '2.0.0-rc.1';
 const rc2 = '2.0.0-rc.2';
 const vite = '@aurelia/vite-plugin';
+const viteTypes = 'export default function make(options?: object): object[];';
 const conventions = '@aurelia/plugin-conventions';
 const router = '@aurelia/router';
 const recognizer = '@aurelia/route-recognizer';
@@ -43,26 +44,28 @@ function fixture() {
     put(path.join(dir, 'index.d.ts'), types);
     put(path.join(dir, 'index.js'), 'throw Error("Never execute the resolved package");');
   }
+  function conditional(name: string, version: string, types: string) {
+    const base = 'node_modules/' + name;
+    put(base + '/package.json', { name, version, exports: { '.': {
+      import: { types: './esm/index.d.mts', default: './esm/index.mjs' },
+      require: { types: './cjs/index.d.cts', default: './cjs/index.cjs' },
+    } } });
+    for (const [dir, mode] of [['esm', 'm'], ['cjs', 'c']]) {
+      put(base + '/' + dir + '/index.d.' + mode + 'ts', types);
+      put(base + '/' + dir + '/index.' + mode + 'js', 'throw Error("Never execute either entry");');
+    }
+    return { esm: base + '/esm', cjs: base + '/cjs' };
+  }
   put('package.json', { name: 'review', type: 'module' });
   put('tsconfig.json', { compilerOptions: {
     target: 'ES2022', module: 'NodeNext', moduleResolution: 'NodeNext', noLib: true, types: [],
   }, include: ['src'] });
-  return { root, put, install };
+  return { root, put, install, conditional };
 }
 
 test('the admitted import selects its own compiler even if the same file also requires the same package', async () => {
-  const { root, put, install } = fixture();
-  const base = 'node_modules/' + html;
-  put(base + '/package.json', { name: html, version: rc2, exports: { '.': {
-    import: { types: './esm/index.d.mts', default: './esm/index.mjs' },
-    require: { types: './cjs/index.d.cts', default: './cjs/index.cjs' },
-  } } });
-  for (const [dir, mode] of [['esm', 'm'], ['cjs', 'c']]) {
-    put(base + '/' + dir + '/index.d.' + mode + 'ts', runtimeTypes);
-    put(base + '/' + dir + '/index.' + mode + 'js', 'throw Error("Never execute either entry");');
-  }
-  const esm = base + '/esm';
-  const cjs = base + '/cjs';
+  const { root, put, install, conditional } = fixture();
+  const { esm, cjs } = conditional(html, rc2, runtimeTypes);
   install(esm, compiler, rc1);
   install(cjs, compiler, rc2);
   const primary = "import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';";
@@ -192,23 +195,31 @@ test('router compatibility follows each registration, not a product of every imp
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 60_000);
 
-test('only the selected Vite factory and its own conventions dependency fund pairing', async () => {
-  const { root, put, install } = fixture();
-  const base = 'node_modules/' + vite;
-  const types = 'export default function make(options?: object): object[];';
-  put(base + '/package.json', { name: vite, version: rc1, exports: { '.': {
-    import: { types: './esm/index.d.mts', default: './esm/index.mjs' },
-    require: { types: './cjs/index.d.cts', default: './cjs/index.cjs' },
-  } } });
-  for (const [dir, mode] of [['esm', 'm'], ['cjs', 'c']]) {
-    put(base + '/' + dir + '/index.d.' + mode + 'ts', types);
-    put(base + '/' + dir + '/index.' + mode + 'js', 'throw Error("Never execute a tooling package");');
+function viteFixture() {
+  const project = fixture();
+  project.put('src/token.ts', 'export class Token { query() { return "$authId"; } }');
+  project.put('src/token.html', '<p>Token</p>');
+  return { ...project, ...project.conditional(vite, rc1, viteTypes) };
+}
+
+function expectPairing(app: SemanticApp, expected: 'disabled' | 'enabled' | 'unknown', source?: string) {
+  const { framework, resources } = app.emission;
+  expect(framework.rules.find(row => row.id === 'conventions-static-au')?.state, source).toBe(expected);
+  expect(framework.observations.filter(row => row.rule === 'conventions-static-au').map(row => row.value))
+    .toEqual(expected === 'unknown' ? [] : [expected === 'enabled' ? 'paired' : 'not-paired']);
+  if (expected !== 'unknown') {
+    const paired = resources.readDefinitions().some(definition =>
+      definition.type === 'custom-element' && definition.name === 'token' && definition.template != null);
+    expect(paired).toBe(expected === 'enabled');
   }
-  const esm = base + '/esm';
-  const cjs = base + '/cjs';
+  return framework;
+}
+
+test('only the selected Vite factory and its own conventions dependency fund pairing', async () => {
+  const { root, put, install, esm, cjs } = viteFixture();
   install(esm, conventions, rc1);
   install(cjs, conventions, rc2);
-  install('src/other', vite, rc2, types);
+  install('src/other', vite, rc2, viteTypes);
   install('src/other', conventions, rc2);
   put('src/other/index.ts', 'import au from "@aurelia/vite-plugin"; export const unused = au;');
   put('vite.config.ts', [
@@ -216,19 +227,11 @@ test('only the selected Vite factory and its own conventions dependency fund pai
     'const spare = require("@aurelia/vite-plugin");',
     'export default () => ({ plugins: [au()] });',
   ].join('\n'));
-  put('src/token.ts', 'export class Token { query() { return "$authId"; } }');
-  put('src/token.html', '<p>Token</p>');
   const runtime = await createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root' });
   async function check(expected: 'disabled' | 'unknown') {
     const app = await runtime.openApp({ projectKey: runtime.workspace.projects[0]!.projectKey });
-    const selection = app.emission.framework;
+    const selection = expectPairing(app, expected);
     expect(selection.packages.filter(row => row.name === vite && row.kind === 'value')).toHaveLength(3);
-    expect(selection.rules.find(row => row.id === 'conventions-static-au')?.state).toBe(expected);
-    expect(selection.observations.filter(row => row.rule === 'conventions-static-au').map(row => row.value))
-      .toEqual(expected === 'disabled' ? ['not-paired'] : []);
-    const paired = app.emission.resources.readDefinitions().some(definition =>
-      definition.type === 'custom-element' && definition.name === 'token' && definition.template != null);
-    if (expected === 'disabled') expect(paired).toBe(false);
     return semanticRuntimeAnalysisReceiptFor(app.summary())!;
   }
   try {
@@ -241,5 +244,76 @@ test('only the selected Vite factory and its own conventions dependency fund pai
     await check('unknown');
     install(esm, conventions, rc1);
     await check('disabled');
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
+test('build and serve may use different bindings of one Vite provider, not different entries of one release', async () => {
+  const { root, put, install, esm, cjs } = viteFixture();
+  install(esm, conventions, rc1);
+  install(cjs, conventions, rc1);
+  put('tools/helper.ts', 'import prod from "@aurelia/vite-plugin"; export { prod };');
+  const command = 'export default ({command}) => ({plugins:[command === "build" ? prod() : dev()]});';
+  const dev = 'import dev from "@aurelia/vite-plugin"; ';
+  const aliases = 'import dev, {default as prod} from "@aurelia/vite-plugin"; ';
+  const split = dev + 'const prod = require("@aurelia/vite-plugin").default; ';
+  const helper = dev + 'import { prod } from "./tools/helper.js"; ';
+  put('vite.config.ts', aliases + command);
+  const runtime = await createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root' });
+  const projectKey = runtime.workspace.projects[0]!.projectKey;
+  async function check(bindings: string, shared: boolean) {
+    put('vite.config.ts', bindings + command);
+    expectPairing(await runtime.openApp({ projectKey }), shared ? 'disabled' : 'unknown', bindings);
+  }
+  try {
+    await check(aliases, true);
+    await check(dev + 'import prod from "@aurelia/vite-plugin"; ', true);
+    await check(dev + 'const prod = dev; ', true);
+    await check(helper, true);
+    install('tools', vite, rc1, viteTypes);
+    install('tools', conventions, rc1);
+    await check(helper, false);
+    await check(split, false);
+    install(cjs, conventions, rc2);
+    await check(split, false);
+    await check(aliases, true);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
+test('CommonJS convention pairing follows the admitted require, including member and inline calls', async () => {
+  const { root, put, install, conditional, esm, cjs } = viteFixture();
+  put('package.json', { name: 'review', type: 'commonjs' });
+  install(esm, conventions, rc2);
+  install(cjs, conventions, rc1);
+  const load = 'require("@aurelia/vite-plugin")';
+  const indirect = 'module.exports = { plugins: [au()] };';
+  const inline = 'module.exports = { plugins: [' + load + '.default()] };';
+  const dormant = 'const unused = ' + load + '; ';
+  const config = 'vite.config.cjs';
+  put(config, inline);
+  const runtime = await createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root' });
+  const projectKey = runtime.workspace.projects[0]!.projectKey;
+  try {
+    for (const source of [
+      inline,
+      'const au = ' + load + '.default; ' + indirect,
+      dormant + inline,
+      'const { default: au } = ' + load + '; ' + indirect,
+      'const plugin = ' + load + '; const au = plugin.default; ' + indirect,
+      'const provider = "@aurelia/vite-plugin"; const au = require(provider).default; ' + indirect,
+      'module.exports = ({command}) => ({plugins:[command === "build" ? ' + load + '.default() : ' + load + '.default()]});',
+      'module.exports = () => ({ plugins: [' + load + '.default()] });',
+    ]) {
+      put(config, source);
+      const framework = expectPairing(await runtime.openApp({ projectKey }), 'disabled', source);
+      expect(framework.packages.filter(row => row.name === conventions)).toMatchObject([{
+        importer: path.join(root, cjs, 'index.cjs'), version: rc1, mode: 'require',
+      }]);
+    }
+    install(cjs, conventions, rc2);
+    expectPairing(await runtime.openApp({ projectKey }), 'unknown');
+    conditional(vite, rc2, viteTypes);
+    expectPairing(await runtime.openApp({ projectKey }), 'enabled');
+    put(config, dormant + 'module.exports = { plugins: [] };');
+    expectPairing(await runtime.openApp({ projectKey }), 'unknown');
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 60_000);
