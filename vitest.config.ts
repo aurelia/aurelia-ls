@@ -7,7 +7,6 @@ export default defineConfig({
   test: {
     include: ["packages/*/test/**/*.test.ts"],
     globals: false,
-    globalSetup: ["./vitest.global-setup.ts"],
     testTimeout: 30000,
     hookTimeout: 30000, // Needed for coverage runs (instrumentation adds overhead)
     coverage: {

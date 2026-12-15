@@ -8,9 +8,6 @@ const vitestPkg = require.resolve("vitest/package.json");
 const vitestCli = path.join(path.dirname(vitestPkg), "vitest.mjs");
 
 const env = { ...process.env };
-env.AURELIA_RESOLUTION_STRIP_SOURCED_NODES ??= "1";
-env.AURELIA_HARNESS_TRIM ??= "1";
-
 const nodeOptions = env.NODE_OPTIONS ?? "";
 if (!/(?:^|\s)--max-old-space-size=\d+(?:\s|$)/.test(nodeOptions)) {
   env.NODE_OPTIONS = `${nodeOptions} --max-old-space-size=2048`.trim();
