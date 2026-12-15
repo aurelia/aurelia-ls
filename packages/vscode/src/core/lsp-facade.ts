@@ -499,12 +499,11 @@ export class LspFacade implements Disposable {
         message: "Aurelia cross-domain rename returned no status.",
       };
     } catch (err) {
-      const message = errorMessage(err);
-      this.#logger.warn("renameFromTs.request.failed", { message });
+      // #sendRequest records the failure without the name or refusal text.
       return {
         status: "blocked",
         reason: "request-failed",
-        message: `Aurelia cross-domain rename request failed: ${message}`,
+        message: `Aurelia cross-domain rename request failed: ${errorMessage(err)}`,
       };
     }
   }
@@ -659,12 +658,16 @@ export class LspFacade implements Disposable {
     token?: CancellationToken,
     retryPolicy: RequestRetryPolicy = "none",
   ): Promise<T> {
+    // Both the RPC error and its data can carry authored names and locations.
+    // Preserve the original for the rename UI, not the output channel.
+    const rename = method === "textDocument/prepareRename" || method === "textDocument/rename"
+      || method === AureliaProtocolRequest.RenameFromTypeScript;
+    const context = rename ? { method } : { method, workspace: session.workspace.uri };
     for (let attempt = 0; ; attempt += 1) {
       this.#assertSessionCurrent(session);
       const started = performance.now();
       this.#logger.debug("request", {
-        method,
-        workspace: session.workspace.uri,
+        ...context,
         hasParams: params != null,
         attempt: attempt + 1,
       });
@@ -677,8 +680,7 @@ export class LspFacade implements Disposable {
           : await session.client.sendRequest<T>(method, params, token);
         this.#assertSessionCurrent(session);
         this.#logger.debug("response", {
-          method,
-          workspace: session.workspace.uri,
+          ...context,
           durationMs: Math.round((performance.now() - started) * 10) / 10,
           attempt: attempt + 1,
         });
@@ -695,8 +697,7 @@ export class LspFacade implements Disposable {
           && (isContentModifiedError(error) || requestCancelled)
         ) {
           this.#logger.debug("request.retry", {
-            method,
-            workspace: session.workspace.uri,
+            ...context,
             attempt: attempt + 2,
             reason: requestCancelled ? "request-cancelled" : "content-modified",
           });
@@ -704,19 +705,19 @@ export class LspFacade implements Disposable {
         }
         if (requestCancelled && token?.isCancellationRequested) {
           this.#logger.debug("request.cancelled", {
-            method,
-            workspace: session.workspace.uri,
+            ...context,
             durationMs: Math.round((performance.now() - started) * 10) / 10,
             attempt: attempt + 1,
           });
           throw error;
         }
-        this.#logger.warn("request.failed", {
-          method,
-          workspace: session.workspace.uri,
+        const failure = {
+          ...context,
           durationMs: Math.round((performance.now() - started) * 10) / 10,
           attempt: attempt + 1,
-        }, error);
+        };
+        if (rename) this.#logger.warn("request.failed", { ...failure, reason: renameFailureKind(error) });
+        else this.#logger.warn("request.failed", failure, error);
         throw error;
       }
     }
@@ -914,26 +915,30 @@ class StaleLanguageClientSessionError extends Error {
   }
 }
 
-function isContentModifiedError(error: unknown): boolean {
+function requestErrorCode(error: unknown): unknown {
   try {
-    return error != null
-      && typeof error === "object"
-      && "code" in error
-      && error.code === LSPErrorCodes.ContentModified;
+    return error != null && typeof error === "object" && "code" in error ? error.code : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
-export function isRequestCancelledError(error: unknown): boolean {
-  try {
-    return error != null
-      && typeof error === "object"
-      && "code" in error
-      && error.code === LSPErrorCodes.RequestCancelled;
-  } catch {
-    return false;
+function renameFailureKind(error: unknown): string {
+  switch (requestErrorCode(error)) {
+    case LSPErrorCodes.RequestFailed: return "request-failed";
+    case LSPErrorCodes.RequestCancelled: return "request-cancelled";
+    case LSPErrorCodes.ServerCancelled: return "server-cancelled";
+    case LSPErrorCodes.ContentModified: return "content-modified";
+    default: return "other";
   }
+}
+
+function isContentModifiedError(error: unknown): boolean {
+  return requestErrorCode(error) === LSPErrorCodes.ContentModified;
+}
+
+export function isRequestCancelledError(error: unknown): boolean {
+  return requestErrorCode(error) === LSPErrorCodes.RequestCancelled;
 }
 
 function errorMessage(error: unknown): string {
