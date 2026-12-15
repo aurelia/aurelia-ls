@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { TextDocument } from "vscode-languageserver-textdocument";
+import { pageDrainMainSource } from "../../../vscode/test/fixtures/resource-discovery-page-drain.mjs";
 import {
   InquiryContinuationKind,
   FrameworkRegistrationCapability,
@@ -3936,32 +3937,7 @@ function generatePackageOriginInputs(
 }
 
 function generatePageDrainInputs(workspaceRoot: string): void {
-  const resources = Array.from({ length: 501 }, (_, index) => {
-    const suffix = index.toString().padStart(3, "0");
-    return {
-      className: `PageDrainResource${suffix}`,
-      resourceName: `page-drain-${suffix}`,
-    };
-  });
-  writeTextFile(path.join(workspaceRoot, "host-corpus", "page-drain", "src", "main.ts"), [
-    "import Aurelia, { customElement } from 'aurelia';",
-    "",
-    ...resources.flatMap(({ className, resourceName }) => [
-      `@customElement({ name: '${resourceName}', template: '<template>${resourceName}</template>' })`,
-      `export class ${className} {}`,
-      "",
-    ]),
-    "@customElement({ name: 'page-drain-app', template: '<template>page drain</template>' })",
-    "export class PageDrainApp {}",
-    "",
-    "Aurelia",
-    "  .register(",
-    ...resources.map(({ className }) => `    ${className},`),
-    "  )",
-    "  .app(PageDrainApp)",
-    "  .start();",
-    "",
-  ].join("\n"));
+  writeTextFile(path.join(workspaceRoot, "host-corpus", "page-drain", "src", "main.ts"), pageDrainMainSource());
 }
 
 function generateGuardrailInputs(workspaceRoot: string): string {

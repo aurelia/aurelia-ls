@@ -28,6 +28,7 @@ import {
 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { publicationSubtreeContentShape } from "../test/extension-host/resource-discovery-host-driver.cjs";
+import { pageDrainMainSource } from "../test/fixtures/resource-discovery-page-drain.mjs";
 import { extensionHostStaticContractSha256 } from "./extension-host-static-contract.mjs";
 import { minimumVSCodeVersion } from "./extension-host-version-contract.mjs";
 import {
@@ -1192,35 +1193,7 @@ function generatePageDrainInput(context) {
     "host-corpus/page-drain",
     ["current-stable"],
   );
-  const lines = [
-    "import Aurelia, { customElement } from 'aurelia';",
-    "",
-  ];
-  for (let index = 0; index <= 500; index += 1) {
-    const suffix = index.toString().padStart(3, "0");
-    lines.push(
-      `@customElement({ name: 'page-drain-${suffix}', template: '<template>page-drain-${suffix}</template>' })`,
-      `export class PageDrainResource${suffix} {}`,
-      "",
-    );
-  }
-  lines.push(
-    "@customElement({ name: 'page-drain-app', template: '<template>page drain</template>' })",
-    "export class PageDrainApp {}",
-    "",
-    "Aurelia",
-    "  .register(",
-  );
-  for (let index = 0; index <= 500; index += 1) {
-    lines.push(`    PageDrainResource${index.toString().padStart(3, "0")},`);
-  }
-  lines.push(
-    "  )",
-    "  .app(PageDrainApp)",
-    "  .start();",
-    "",
-  );
-  context.write("src/main.ts", lines.join("\n"));
+  context.write("src/main.ts", pageDrainMainSource());
 }
 
 function generateGuardrailInput(context) {
