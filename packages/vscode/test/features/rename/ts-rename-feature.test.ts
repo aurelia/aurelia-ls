@@ -95,7 +95,7 @@ type RenameResponse =
   | { status: "available"; range: ProtocolEditRange; placeholder: string; message: string; templateReferenceCount: number; typeScriptReferenceCount: number; candidateCount: number; candidates?: readonly RenameCandidate[] }
   | { status: "success"; workspaceEdit: ProtocolEdit; message: string; templateReferenceCount: number; typeScriptReferenceCount: number; candidateCount: number; candidates?: readonly RenameCandidate[] }
   | { status: "not-applicable"; reason: string; message: string; templateReferenceCount: number; typeScriptReferenceCount: number; candidateCount: number; candidates?: readonly RenameCandidate[] }
-  | { status: "refused"; reason: string; message: string; templateReferenceCount: number; typeScriptReferenceCount: number; candidateCount: number; candidates?: readonly RenameCandidate[] }
+  | { status: "refused"; reason: string; selectedMemberName?: string; message: string; templateReferenceCount: number; typeScriptReferenceCount: number; candidateCount: number; candidates?: readonly RenameCandidate[] }
   | { status: "blocked"; reason: string; message: string; failures?: readonly string[]; templateReferenceCount?: number; typeScriptReferenceCount?: number; candidateCount?: number; candidates?: readonly RenameCandidate[] };
 
 type RenameCandidate = {
@@ -556,6 +556,78 @@ describe("RenameFeature", () => {
     expect(await h.providers[0]!.provideRenameEdits(createDocument(), new StubPosition(2, 11), "heading"))
       .toEqual(new StubWorkspaceEdit());
     expect(h.warnings.at(-1)).toContain("changed");
+  });
+
+  test("attributes a declaration veto to its exact subject and remembers it only for that attempt", async () => {
+    const h = createContext();
+    await activateFeature(h.ctx);
+    const provider = h.providers[0]!;
+    const document = createDocument("html", "file:///app.html", 7, "<release-card></release-card>");
+    const position = new StubPosition(0, 4);
+    const detail = "The referenced declaration is readable, but outside this project’s edit scope.";
+    const refusal = Object.assign(new Error(detail), { data: {
+      reason: "source-not-editable", selectedMemberName: "release-card",
+      editBlocker: "resource-declaration-not-editable", candidates: [], mappingFailures: [],
+    } });
+    vi.mocked(h.ctx.lsp.prepareTemplateRename).mockRejectedValueOnce(refusal).mockResolvedValueOnce(null);
+
+    expect(await provider.prepareRename(document, position)).toBeDefined();
+    expect(h.warnings[0]).toMatch(/^Cannot rename “release-card”: declaration outside edit scope\./u);
+    expect(h.warnings[0]).toContain(detail);
+    expect(await provider.provideRenameEdits(document, position, "cancelled", { isCancellationRequested: true }))
+      .toBeUndefined();
+    expect(h.warnings).toHaveLength(1);
+    h.languageSession.incarnation++;
+    expect(await provider.provideRenameEdits(document, position, "ferry-card")).toEqual(new StubWorkspaceEdit());
+    expect(h.warnings[1]).toMatch(/^No rename to “ferry-card”: “release-card” blocked at first check\./u);
+    expect(h.warnings[1]).toContain(`app.html: ${detail}`);
+    expect(h.ctx.lsp.renameTemplate).not.toHaveBeenCalled();
+
+    // A genuinely new, unclaimed request may fall through to a native provider.
+    expect(await provider.prepareRename(document, position)).toBeUndefined();
+    expect(h.warnings).toHaveLength(2);
+  });
+
+  test("does not invent a declaration veto from a broad reason, old peer, or fallback word", async () => {
+    const h = createContext();
+    await activateFeature(h.ctx);
+    const provider = h.providers[0]!;
+    const document = createDocument("html", "file:///app.html", 7, "<release-card></release-card>");
+    const position = new StubPosition(0, 4);
+    const detail = "Resource name 'release-card' is declared in a readable source that this project may not edit.";
+    for (const data of [
+      { reason: "source-not-editable", selectedMemberName: "release-card", candidates: [], mappingFailures: [] },
+      { reason: "source-not-editable", candidates: [], mappingFailures: [] },
+      { reason: "source-not-editable", selectedMemberName: "not-an-answer", editBlocker: "resource-declaration-not-editable" },
+      undefined,
+    ]) {
+      vi.mocked(h.ctx.lsp.prepareTemplateRename).mockRejectedValueOnce(Object.assign(new Error(detail), { data }));
+      expect(await provider.prepareRename(document, position)).toBeDefined();
+      expect(h.warnings.at(-1)).not.toContain("declaration outside edit scope");
+      expect(h.warnings.at(-1)).toContain(detail);
+      if (data?.selectedMemberName === "release-card") expect(h.warnings.at(-1)).toContain("“release-card”");
+      else expect(h.warnings.at(-1)).not.toContain("Cannot rename “");
+      expect(await provider.provideRenameEdits(document, position, "ferry-card")).toEqual(new StubWorkspaceEdit());
+      expect(h.warnings.at(-1)).toContain("ferry-card");
+    }
+  });
+
+  test("names a script conflict found at submit without calling it a previous refusal", async () => {
+    const h = createContext();
+    await activateFeature(h.ctx);
+    const provider = h.providers[0]!;
+    const document = createDocument();
+    const position = new StubPosition(2, 11);
+    h.renameFromTs.mockResolvedValueOnce(availableResponse()).mockResolvedValueOnce({
+      status: "refused", reason: "name-conflict", selectedMemberName: "title", message: "Local already exists.",
+      templateReferenceCount: 1, typeScriptReferenceCount: 1, candidateCount: 0,
+    });
+    expect(await provider.prepareRename(document, position)).toBeDefined();
+    expect(h.warnings).toHaveLength(0);
+    expect(await provider.provideRenameEdits(document, position, "item")).toEqual(new StubWorkspaceEdit());
+    expect(h.warnings.at(-1)).toMatch(/^Cannot rename “title” to “item”: name conflict\./u);
+    expect(h.warnings.at(-1)).toContain("app.ts: Local already exists.");
+    expect(h.convertWorkspaceEdit).not.toHaveBeenCalled();
   });
 
   test("claims preparation only for a proven Aurelia cross-domain symbol", async () => {

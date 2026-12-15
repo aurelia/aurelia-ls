@@ -47,6 +47,7 @@ import type {
   SemanticTemplateResourceAvailabilityState,
   SemanticTemplateResourceAvailabilityRow,
   SemanticTemplateReferenceCandidateReason,
+  SemanticTemplateRenameResult,
 } from "@aurelia-ls/semantic-runtime";
 import type { Diagnostic, Position, Range, WorkspaceEdit } from "vscode-languageserver/node";
 
@@ -1798,9 +1799,11 @@ export interface RenameCandidateLocation {
   readonly reason: SemanticTemplateReferenceCandidateReason | `${SemanticTemplateReferenceCandidateReason}`;
 }
 
-/** RequestFailed data returned when standard LSP rename refuses unresolved authored candidates. */
+/** RequestFailed data for a semantic rename refusal. Never derive the subject from a fallback word range. */
 export interface RenameCandidateRefusalData {
   readonly reason: string | null;
+  readonly selectedMemberName?: string;
+  readonly editBlocker?: SemanticTemplateRenameResult["editBlocker"];
   readonly candidates: readonly RenameCandidateLocation[];
   readonly mappingFailures: readonly string[];
 }
@@ -1837,6 +1840,7 @@ export type RenameFromTsResponse = RenamePreparation & {
 } | {
   status: "refused";
   reason: string;
+  selectedMemberName?: string;
   message: string;
   templateReferenceCount: number;
   typeScriptReferenceCount: number;
@@ -1845,6 +1849,7 @@ export type RenameFromTsResponse = RenamePreparation & {
 } | {
   status: "blocked";
   reason: string;
+  selectedMemberName?: string;
   message: string;
   failures?: readonly string[];
   templateReferenceCount?: number;

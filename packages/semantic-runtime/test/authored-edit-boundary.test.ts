@@ -260,7 +260,7 @@ describe('authored edit boundary', () => {
     expect(excludedDeclaration?.source?.sourceFileRole).toBe('generated');
     expectSourceOwned(externalWidgetPath, false);
 
-    await expectRenameRefused('<external-widget>', 'external-widget');
+    await expectRenameRefused('<external-widget>', 'external-widget', 'resource-declaration-not-editable');
 
     const affectedTemplateReferences = await resourceReferences(
       '<owned-widget>',
@@ -386,7 +386,9 @@ describe('authored edit boundary', () => {
     });
   }
 
-  async function expectRenameRefused(marker: string, name: string): Promise<void> {
+  async function expectRenameRefused(
+    marker: string, name: string, blocker?: SemanticTemplateRenameResult['editBlocker'],
+  ): Promise<void> {
     for (const newName of [null, `${name}-renamed`]) {
       const rename = await answerQuery<SemanticTemplateRenameResult>({
         kind: SemanticAppQueryKind.TemplateRename,
@@ -400,6 +402,8 @@ describe('authored edit boundary', () => {
       });
       expect(rename.value.status).toBe(SemanticTemplateRenameStatus.NotAvailable);
       expect(rename.value.reason).toBe(SemanticTemplateRenameUnavailableReason.SourceNotEditable);
+      expect(rename.value.editBlocker).toBe(blocker);
+      expect(rename.value.selectedMemberName).toBe(name);
       expect(rename.value.edits).toEqual([]);
     }
   }

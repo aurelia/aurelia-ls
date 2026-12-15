@@ -446,6 +446,9 @@ export class SemanticAppTemplateQueries {
         context.selectedMemberName,
         context.targetSource,
         activeSource,
+        SemanticTemplateRenameStatus.NotAvailable,
+        SemanticRuntimeAnswerCoverage.Complete,
+        { editBlocker: 'resource-declaration-not-editable' },
       );
     }
 
@@ -2733,6 +2736,7 @@ function templateRenameUnavailable(
   status: SemanticTemplateRenameStatus = SemanticTemplateRenameStatus.NotAvailable,
   coverage: SemanticRuntimeAnswerCoverage = SemanticRuntimeAnswerCoverage.Complete,
   evidence: {
+    readonly editBlocker?: SemanticTemplateRenameResult['editBlocker'];
     readonly candidateRows?: readonly SemanticTemplateReferenceRow[];
     readonly templateReferenceCount?: number;
     readonly typeScriptReferenceCount?: number;
@@ -2745,6 +2749,7 @@ function templateRenameUnavailable(
       displayText: summary,
       status,
       reason,
+      ...(evidence.editBlocker == null ? {} : { editBlocker: evidence.editBlocker }),
       selectedMemberName,
       placeholder: selectedMemberName,
       targetSource,

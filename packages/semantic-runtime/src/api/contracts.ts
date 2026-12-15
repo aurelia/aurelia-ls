@@ -5382,6 +5382,8 @@ export interface SemanticTemplateRenameResult {
   readonly displayText: string;
   readonly status: SemanticTemplateRenameStatus | `${SemanticTemplateRenameStatus}`;
   readonly reason: SemanticTemplateRenameUnavailableReason | `${SemanticTemplateRenameUnavailableReason}` | null;
+  /** Only when the resource's authored declaration itself is outside this project's edit scope. */
+  readonly editBlocker?: 'resource-declaration-not-editable';
   readonly selectedMemberName: string | null;
   readonly placeholder: string | null;
   readonly targetSource: SemanticSourceReference | null;

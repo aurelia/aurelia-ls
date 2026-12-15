@@ -9,6 +9,8 @@ import {
   isRouterRedesignProfile,
   SemanticRuntimeAnswerCoverage,
   SemanticRuntimeAnswerResult,
+  type SemanticRuntimeAnswer,
+  type SemanticTemplateRenameResult,
 } from "@aurelia-ls/semantic-runtime";
 import {
   CodeActionKind,
@@ -333,11 +335,7 @@ export function handlePrepareRename(
           (uri) => operation.documents.lookupReadableDocument(uri),
           { documentUris: ctx.documentUris, originDocument: doc },
         );
-        throw renameCandidateResponseError(
-          response.value.displayText || response.summary,
-          response.value.reason,
-          candidateMapping,
-        );
+        throw renameCandidateResponseError(response, candidateMapping);
       }
       return null;
     }
@@ -368,11 +366,7 @@ export async function handleRename(
       (uri) => operation.documents.lookupReadableDocument(uri),
       { documentUris: ctx.documentUris, originDocument: doc },
     );
-    throw renameCandidateResponseError(
-      response.value.displayText || response.summary,
-      response.value.reason,
-      candidateMapping,
-    );
+    throw renameCandidateResponseError(response, candidateMapping);
   }
   const mapping = mapSemanticRuntimeTemplateRenameEdit(response, (uri) => operation.documents.lookupDocumentSnapshot(uri), {
     documentUris: ctx.documentUris,
@@ -388,12 +382,15 @@ export async function handleRename(
 }
 
 function renameCandidateResponseError(
-  message: string,
-  reason: string | null,
+  response: SemanticRuntimeAnswer<SemanticTemplateRenameResult>,
   mapping: ReturnType<typeof mapSemanticRuntimeTemplateRenameCandidates>,
 ): ResponseError<RenameCandidateRefusalData> {
+  const { reason, selectedMemberName, activeSource, editBlocker, displayText } = response.value;
+  const message = displayText || response.summary;
   const data: RenameCandidateRefusalData = {
     reason,
+    ...(response.selection === "exact" && activeSource && selectedMemberName ? { selectedMemberName } : {}),
+    ...(editBlocker ? { editBlocker } : {}),
     candidates: mapping.value,
     mappingFailures: mapping.failures,
   };

@@ -121,7 +121,7 @@ async function prepareScript(
   ctx: ClientContext, document: TextDocument, position: Position, token?: CancellationToken,
 ): Promise<RenamePreparation | undefined> {
   const result = await ctx.lsp.renameFromTs(document.uri.toString(), position, undefined, token, document.version);
-  if (result.status === "blocked" || result.status === "refused") throw new Error(renameFailureMessage(result));
+  if (result.status === "blocked" || result.status === "refused") throw scriptRenameFailure(result);
   assertNoUnresolvedCandidates(result);
   if (result.status === "not-applicable") return undefined;
   if (result.status !== "available") throw new Error("Aurelia rename returned an edit during preparation.");
@@ -132,7 +132,7 @@ async function scriptEdit(
   ctx: ClientContext, uri: string, version: number, position: Position, newName: string, token: CancellationToken,
 ): Promise<ProtocolWorkspaceEdit | null> {
   const result = await ctx.lsp.renameFromTs(uri, position, newName, token, version);
-  if (result.status === "blocked" || result.status === "refused") throw new Error(renameFailureMessage(result));
+  if (result.status === "blocked" || result.status === "refused") throw scriptRenameFailure(result);
   assertNoUnresolvedCandidates(result);
   if (result.status === "not-applicable") return null;
   if (result.status !== "success") throw new Error("Aurelia rename returned a prepare result for an edit request.");
@@ -154,16 +154,15 @@ function assertSessionCurrent(
   }
 }
 
-function renameFailureMessage(response: Extract<RenameFromTsResponse, { status: "blocked" | "refused" }>): string {
+function scriptRenameFailure(response: Extract<RenameFromTsResponse, { status: "blocked" | "refused" }>): Error {
   const base = response.message || `Aurelia cross-domain rename ${response.status}: ${response.reason}`;
   const candidates = response.candidates ?? [];
-  if (candidates.length === 0) {
-    return base;
-  }
   const locations = candidates.map((candidate) =>
     `${candidate.uri}:${candidate.range.start.line + 1}:${candidate.range.start.character + 1} (${candidate.reason})`
   ).join(", ");
-  return `${base} Unresolved authored locations: ${locations}`;
+  // Carry the same semantic identity as the template provider's RequestFailed.data.
+  const message = locations ? `${base} Unresolved authored locations: ${locations}` : base;
+  return Object.assign(new Error(message), { data: response });
 }
 
 function assertNoUnresolvedCandidates(

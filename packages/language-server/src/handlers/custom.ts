@@ -1022,37 +1022,19 @@ export async function handleRenameFromTs(
         candidates,
       };
     }
-    if (answer.value.status === "invalid-name") {
-      return {
-        status: "refused",
-        reason,
-        message,
-        templateReferenceCount,
-        typeScriptReferenceCount,
-        candidateCount,
-        candidates,
-      };
-    }
-    if (reason === "unresolved-candidates" || reason === "name-conflict" || reason === "shared-template-targets") {
-      return {
-        status: "refused",
-        reason,
-        message,
-        templateReferenceCount,
-        typeScriptReferenceCount,
-        candidateCount,
-        candidates,
-      };
-    }
-    return renameFromTsBlocked(
+    const { selectedMemberName, activeSource } = answer.value;
+    const refused = answer.value.status === "invalid-name" || reason === "unresolved-candidates"
+      || reason === "name-conflict" || reason === "shared-template-targets";
+    return {
+      status: refused ? "refused" : "blocked",
       reason,
       message,
-      undefined,
+      ...(answer.selection === "exact" && activeSource && selectedMemberName ? { selectedMemberName } : {}),
       templateReferenceCount,
       typeScriptReferenceCount,
       candidateCount,
       candidates,
-    );
+    };
   }
 
   if (params.newName == null) {

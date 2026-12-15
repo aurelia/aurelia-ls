@@ -640,6 +640,7 @@ describe("handleRenameFromTs", () => {
     expect(result).toEqual({
       status: "refused",
       reason: "unresolved-candidates",
+      selectedMemberName: "title",
       message: "Rename was refused because one same-name location is unresolved.",
       templateReferenceCount: 1,
       typeScriptReferenceCount: 0,

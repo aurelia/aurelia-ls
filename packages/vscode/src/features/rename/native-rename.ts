@@ -1,16 +1,61 @@
 import type { CancellationToken, Position, ProviderResult, Range, TextDocument, WorkspaceEdit } from "vscode";
 import type { VscodeApi } from "../../vscode-api.js";
-import type { ProtocolWorkspaceEdit } from "@aurelia-ls/language-server/protocol";
+import type { ProtocolWorkspaceEdit, RenameCandidateRefusalData } from "@aurelia-ls/language-server/protocol";
 
 type Location = Range | { range: Range; placeholder: string; selectionKey?: string };
+interface Refusal {
+  readonly detail: string;
+  readonly subject?: string;
+  readonly cause?: string;
+}
 interface Claim {
   readonly version: number;
   readonly current: () => boolean;
-  readonly refusal?: string;
+  readonly refusal?: Refusal;
   readonly selectionKey?: string;
 }
 
 const changed = "The source or Aurelia workspace changed. Retry the rename.";
+
+function refusalFor(error: unknown): Refusal {
+  const detail = error instanceof Error ? error.message : String(error);
+  if (!(error instanceof Error) || !("data" in error) || !error.data || typeof error.data !== "object") {
+    return { detail };
+  }
+  // Only use labels supplied by a semantic rename refusal. Other requests
+  // (including stale checks and edit validation) may also throw errors with data.
+  const data = error.data as Partial<RenameCandidateRefusalData> & { status?: unknown };
+  const template = Array.isArray(data.candidates) && Array.isArray(data.mappingFailures);
+  if (!template && data.status !== "blocked" && data.status !== "refused") return { detail };
+  const subject = data.selectedMemberName;
+  if (typeof subject !== "string" || !subject) return { detail };
+  switch (data.reason) {
+    case "source-not-editable":
+      // Other branches include an unverified token or an affected *use* outside the project.
+      if (template && data.editBlocker === "resource-declaration-not-editable") {
+        return { detail, subject, cause: "declaration outside edit scope" };
+      }
+      break;
+    case "name-conflict": return { detail, subject, cause: "name conflict" };
+    case "invalid-new-name": return { detail, subject, cause: "invalid new name" };
+    case "unresolved-candidates": return { detail, subject, cause: "unresolved references" };
+    case "incomplete-template-coverage": return { detail, subject, cause: "incomplete template analysis" };
+  }
+  return { detail, subject };
+}
+
+function warning(refusal: Refusal, file: string, newName?: string, remembered = false): string {
+  const { subject, cause, detail } = refusal;
+  const to = newName == null ? "" : ` to “${newName}”`;
+  if (!subject) {
+    return `Aurelia rename blocked${to} in ${file}: ${remembered ? "Earlier check: " : ""}${detail}`;
+  }
+  // A submitted veto is about this attempt. We did not reanalyze the declaration.
+  const headline = remembered
+    ? `No rename${to}: “${subject}” blocked at first check.`
+    : `Cannot rename “${subject}”${to}${cause ? `: ${cause}` : ""}.`;
+  return `${headline} Aurelia · ${file}: ${detail}`;
+}
 
 export function renamePositionKey(position: Position): string {
   return `${position.line}:${position.character}`;
@@ -38,10 +83,9 @@ export function nativeRenameBoundary(vscode: VscodeApi) {
   // Another editor or command can prepare a different location while F2 still owns its
   // input. Only a completed prepare at the same position can supersede an abandoned one.
   const claims = new WeakMap<TextDocument, Map<string, Claim>>();
-  const warn = (document: TextDocument, message: string, newName?: string) => {
+  const warn = (document: TextDocument, refusal: Refusal, newName?: string, remembered = false) => {
     const file = document.uri.path.split("/").at(-1) || document.uri.toString();
-    const to = newName == null ? "" : ` to “${newName}”`;
-    void vscode.window.showWarningMessage(`Aurelia rename blocked${to} in ${file}: ${message}`);
+    void vscode.window.showWarningMessage(warning(refusal, file, newName, remembered));
   };
 
   return {
@@ -73,7 +117,7 @@ export function nativeRenameBoundary(vscode: VscodeApi) {
         return location;
       } catch (error) {
         if (token?.isCancellationRequested) return undefined;
-        const refusal = error instanceof Error ? error.message : String(error);
+        const refusal = refusalFor(error);
         remember({ version, current, refusal });
         warn(document, refusal);
         // Rejecting prepare lets the built-in provider skip Aurelia altogether. The local word
@@ -92,7 +136,10 @@ export function nativeRenameBoundary(vscode: VscodeApi) {
       const version = document.version;
       try {
         if (token?.isCancellationRequested) return undefined;
-        if (claim?.refusal != null) throw new Error(claim.refusal);
+        if (claim?.refusal != null) {
+          warn(document, claim.refusal, newName, true);
+          return new vscode.WorkspaceEdit();
+        }
         if (claim && (claim.version !== version || !claim.current())) throw new Error(changed);
         const edit = await work(claim?.selectionKey);
         if (token?.isCancellationRequested) return undefined;
@@ -102,7 +149,7 @@ export function nativeRenameBoundary(vscode: VscodeApi) {
         return edit ?? undefined;
       } catch (error) {
         if (token?.isCancellationRequested) return undefined;
-        warn(document, error instanceof Error ? error.message : String(error), newName);
+        warn(document, refusalFor(error), newName);
         return new vscode.WorkspaceEdit();
       } finally {
         if (claim && locations?.get(key) === claim && !token?.isCancellationRequested) locations.delete(key);

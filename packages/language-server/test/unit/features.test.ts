@@ -884,6 +884,7 @@ describe("handleRename", () => {
       message: "Rename for 'title' has one unresolved target.",
       data: {
         reason: "unresolved-candidates",
+        selectedMemberName: "title",
         candidates: [{
           uri: templateUri,
           range: {
@@ -1159,6 +1160,38 @@ describe("handlePrepareRename", () => {
     textDocument: { uri: templateUri },
     position: { line: 0, character: 14 },
   };
+
+  test.each(["resource-declaration-not-editable", undefined])(
+    "keeps the active subject and only the supplied edit blocker (%s) through prepare and submit", async editBlocker => {
+      const ctx = createMockRenameContext({
+        status: "not-available", reason: "source-not-editable", editBlocker,
+        selectedMemberName: "title", displayText: "Cannot edit this source.",
+        activeSource: {
+          kind: "source-span-address", path: templateUri, label: "title",
+          start: renameStart, end: renameStart + "title".length,
+        },
+      });
+      const expected = {
+        reason: "source-not-editable", selectedMemberName: "title",
+        ...(editBlocker ? { editBlocker } : {}), candidates: [], mappingFailures: [],
+      };
+      await expect(handlePrepareRename(ctx as never, params, createContextTestOperation(ctx)))
+        .rejects.toHaveProperty("data", expected);
+      await expect(handleRename(ctx as never, { ...params, newName: "heading" }, createContextTestOperation(ctx)))
+        .rejects.toHaveProperty("data", expected);
+    },
+  );
+
+  test("does not attribute a refusal to a member without an active source", async () => {
+    const ctx = createMockRenameContext({
+      status: "not-available", reason: "incomplete-template-coverage", activeSource: null,
+      selectedMemberName: "title", displayText: "Cannot prove the target.",
+    });
+    await expect(handlePrepareRename(ctx as never, params, createContextTestOperation(ctx)))
+      .rejects.toHaveProperty("data", {
+        reason: "incomplete-template-coverage", candidates: [], mappingFailures: [],
+      });
+  });
 
   test("maps semantic-runtime rename preflight to range and placeholder", async () => {
     const ctx = createMockRenameContext({
