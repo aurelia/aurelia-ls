@@ -118,7 +118,7 @@ async function read(browser, root) {
     await page.waitForFunction(() => window.ready === true);
     assert.deepEqual(errors, []);
     return {
-      owner: await page.locator('board-app > release-card').allTextContents(),
+      owner: await page.locator('board-app > release-card, board-app > other-card').allTextContents(),
       peer: await page.locator('board-peer release-card').allTextContents(),
       compilations: await page.evaluate(() => window.cardCompilations),
     };
@@ -222,4 +222,28 @@ test('a declaration, partial inventory or register override cannot authorize a w
   await writeFile(app.entry, app.original);
   const receipt = await deliver(app, 'strict');
   assert.ok(receipt.artifacts.some(a => a.definitionName === 'release-card'));
+});
+
+test('a conditional package mutation cannot authorize fixed hydration instructions', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const app = await stage(t);
+  await writeFile(app.entry, app.original + "\nif (window.document) ReleaseCard.$au.name = 'other-card';\n");
+  for (const shape of ['namespace', 'member', 'named', 'convention', 'global']) {
+    await app.author(shape);
+    await writeFile(app.file('board-app.html'),
+      (shape === 'convention' ? imported : '') + '<release-card></release-card><other-card></other-card>');
+    await deliver(app, 'jit');
+    assert.deepEqual((await read(browser, app.root)).owner, ['', 'Package card'], shape);
+    const refusal = shape === 'global' ? /resource key for 'ReleaseCard'.*registration-key-open/u
+      : shape === 'convention' ? /dependency '@release\/card-kit' without one whole resource module/u
+      : /conditional write leaves this dependency.*registration keys open.*hook-open/u;
+    await assert.rejects(deliver(app, 'strict'), refusal, shape);
+  }
+
+  // An unrelated conditional write is not evidence that the resource key can change.
+  await writeFile(app.entry, app.original + "\nif (window.document) ReleaseCard.other = 'unrelated';\n");
+  await app.author('global');
+  await deliver(app, 'strict');
+  assert.deepEqual((await read(browser, app.root)).owner, ['Package card']);
 });

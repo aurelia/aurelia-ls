@@ -11,6 +11,7 @@ import type {
 import type { BrowserEffectiveTemplateEmission } from './browser-effective-template-materializer.js';
 import { LocalTemplateDefinitionMaterializer } from './local-template-definition-materializer.js';
 import { TemplateCompilerReadView, TemplateCompilerWorldAuthority } from './compiler-read-view.js';
+import { TemplateCompilerHookOpenReasonKind } from './compiler-hook-world.js';
 import {
   type TemplateCompilerDomServices,
   type TemplateCompilerInvocationBootstrapClosure,
@@ -208,6 +209,12 @@ export function executeTemplateCompilerRootSiteRun(
     const state = hook.state === TemplateCompilerHookBootstrapState.Abrupt
       ? TemplateCompilerRootSiteRunState.HookAbrupt
       : TemplateCompilerRootSiteRunState.HookOpen;
+    // Keep the stage and typed reason. A registration seam already explains
+    // why the component world cannot establish its compiler-hook membership.
+    const dependency = hook.state === TemplateCompilerHookBootstrapState.Open
+      ? request.compilation.compilerWorld.compilerHooks.openReasons.find(reason =>
+          reason.reasonKind === TemplateCompilerHookOpenReasonKind.RegistryDependency)
+      : null;
     return unavailable(
       state,
       graphExact,
@@ -221,7 +228,8 @@ export function executeTemplateCompilerRootSiteRun(
       null,
       null,
       null,
-      [new TemplateCompilerRootSiteRunReason(state, `Compiler hook bootstrap ended as '${hook.state}'.`)],
+      [new TemplateCompilerRootSiteRunReason(state,
+        dependency?.summary ?? `Compiler hook bootstrap ended as '${hook.state}'.`)],
     );
   }
 

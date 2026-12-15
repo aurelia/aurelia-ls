@@ -5,6 +5,7 @@ import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import { evaluationModuleHostPathKey, ResolvedEvaluationModuleSourceScope } from '../evaluation/package-origin.js';
 import { EvaluationValueKind } from '../evaluation/values.js';
+import { registrationKeyPressure } from '../registration/evaluated-registration-value.js';
 import {
   semanticSourceReferenceMatchesFilePath,
   type SemanticSourceReference,
@@ -245,7 +246,7 @@ export function materializeSemanticAppTemplateCompilerHandoffs(
   // Every resource in a handoff belongs to one committed app world. Revalidate that world before
   // returning the detached batch, including the registration requirements projected below.
   const emission = app.emission;
-  const conflict = compilerPackageConflict(app, emission);
+  const refusal = compilerInputRefusal(app, emission);
   const store = app.runtime.workspace.store;
   const requestedPaths = [...new Set(request.templateSourcePaths ?? [])];
   const candidates = request.includeAuthoringResources === true
@@ -273,14 +274,14 @@ export function materializeSemanticAppTemplateCompilerHandoffs(
     summary: 'Materialize detached browser-effective compiled template handoffs.',
   });
   try {
-    const preparations = resources.map((resource, ordinal) => conflict == null
+    const preparations = resources.map((resource, ordinal) => refusal == null
       ? prepareResource(app, emission, resource, ordinal, run, store)
       : unavailablePreparation(unavailableMaterialization(resource, unavailable(
-          TemplateCompilerCompiledHandoffState.Ineligible,
+          refusal.state,
           sourceReference(store, resource.compilation.unit.templateSource.sourceAddressHandle),
           TemplateCompilerCompiledHandoffStage.Input,
-          'compiler-target-unsupported',
-          conflict,
+          refusal.kind,
+          refusal.summary,
         ))));
     const requestorFamiliesByDefinitionProduct = uniquePreparedFamiliesByDefinitionProduct(preparations);
     const materialized = preparations.map((preparation) => preparation.state === 'exact'
@@ -298,11 +299,11 @@ export function materializeSemanticAppTemplateCompilerHandoffs(
       });
     }
     // With no resource to carry the refusal, compiler replacement still needs the negative evidence.
-    if (resources.length === 0 && conflict != null) {
+    if (resources.length === 0 && refusal != null) {
       cohortReasons.push({
         reasonKind: RuntimeRegistrationRequirementReasonKind.CompilerHandoffUnavailable,
-        summary: conflict,
-        stableKeys: ['compiler-target-unsupported'],
+        summary: refusal.summary,
+        stableKeys: [refusal.kind],
       });
     }
     const requirements = projectSemanticAppRuntimeRegistrationRequirements(
@@ -331,6 +332,38 @@ export function materializeSemanticAppTemplateCompilerHandoffs(
   } finally {
     run.abort();
   }
+}
+
+function* reachedRegistrations(emission: AureliaAppWorldProjectEmission) {
+  for (const source of emission.preTemplate.configuration.sources) {
+    for (const step of source.observations.flatMap(observation => observation.steps)) {
+      if (step.executionOrdinal == null) continue;
+      for (const admission of step.registrationAdmissions) {
+        const value = admission.registeredValue?.evaluatedValue;
+        if (value != null) yield { source: source.admission.path, value };
+      }
+    }
+  }
+}
+
+function compilerInputRefusal(app: SemanticApp, emission: AureliaAppWorldProjectEmission) {
+  const conflict = compilerPackageConflict(app, emission);
+  if (conflict != null) return {
+    state: TemplateCompilerCompiledHandoffState.Ineligible,
+    kind: 'compiler-target-unsupported',
+    summary: conflict,
+  } as const;
+  // An unknown global key can also turn a plain element into a resource in
+  // another component. Do not rely on a positive lookup to detect this case.
+  for (const { source, value } of reachedRegistrations(emission)) {
+    if (value.kind !== EvaluationValueKind.Class || !registrationKeyPressure(value).length) continue;
+    return {
+      state: TemplateCompilerCompiledHandoffState.Open,
+      kind: 'registration-key-open',
+      summary: `The resource key for '${value.declaration.name?.text ?? '(anonymous)'}' registered by '${source}' may change at runtime. Use a static registration or JIT.`,
+    } as const;
+  }
+  return null;
 }
 
 // A build ABI is deliberately narrower than any editing profile. The two qualified
@@ -436,16 +469,9 @@ function compilerResourceInputs(
       imports.set(JSON.stringify([importer, specifier, sourcePath]), { importer, specifier, sourcePath });
     }
   };
-  for (const source of emission.preTemplate.configuration.sources) {
-    for (const step of source.observations.flatMap(observation => observation.steps)) {
-      if (step.executionOrdinal == null) continue;
-      for (const admission of step.registrationAdmissions) {
-        const value = admission.registeredValue?.evaluatedValue;
-        if (value?.kind === EvaluationValueKind.ModuleNamespace) {
-          requireImport(path.resolve(emission.project.rootDir, source.admission.path),
-            path.resolve(emission.project.rootDir, value.moduleKey));
-        }
-      }
+  for (const { source, value } of reachedRegistrations(emission)) {
+    if (value.kind === EvaluationValueKind.ModuleNamespace) {
+      requireImport(path.resolve(emission.project.rootDir, source), path.resolve(emission.project.rootDir, value.moduleKey));
     }
   }
   for (const attachment of emission.resources.readDefinitionSourceAttachments()) {
