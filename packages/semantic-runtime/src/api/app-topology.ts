@@ -2,7 +2,6 @@ import ts from 'typescript';
 import type { AppRoot } from '../configuration/app-root.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import type { ConfigurationKernelEmission } from '../configuration/configuration-kernel-emitter.js';
-import type { ConfigurationStep } from '../configuration/configuration-sequence.js';
 import { ConfigurationProductDetails } from '../configuration/product-details.js';
 import { BindingContextKind, type BindingScope } from '../configuration/scope.js';
 import type { ProjectBootFrame, SourceFileAdmission } from '../boot/frames.js';
@@ -56,7 +55,7 @@ import {
   normalizeTypeSystemSourceFileName,
   typeSystemSourcePathIndex,
 } from '../type-system/source-path-index.js';
-import type { TemplateCompilerWorldEmission } from '../template/compiler-world-materializer.js';
+import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
 import {
   resolvedRouteableComponentName,
   type RouteConfigModel,
@@ -406,8 +405,9 @@ export function readSemanticTemplateDocumentOwnership(
     const source = describeAddress(store, handle);
     return source?.path == null ? null : source.anchor ?? source;
   };
+  const firstCompilation = firstByHandles(emission.templates.resources, row => row.compilation.definition);
   for (const definition of uniqueCustomElementDefinitions(emission)) {
-    const compilation = templateCompilationsForDefinition(emission, definition)[0] ?? null;
+    const compilation = firstCompilation(definition);
     const template = fileSource(compilation?.compilation.definition.template?.addressHandle
       ?? definition.template?.addressHandle ?? null);
     if (template?.path == null) continue;
@@ -469,27 +469,27 @@ export function readSemanticApplicationTopology(
   options: SemanticApplicationTopologyOptions = {},
 ): SemanticApplicationTopologyResult {
   const configuration = emission.configuration.readConfiguration();
-  const appRootCounts = appRootCountByDefinitionProduct(emission);
+  const roots = indexApplicationRoots(emission, configuration);
   const componentDefinitions = uniqueCustomElementDefinitions(emission);
   const dataFlows = readBindingDataFlowRows(emission, store, true);
   const componentRoles = applicationComponentRoleRowsByDefinition(
-    store, emission, componentRoleDefinitionIndex(store, componentDefinitions), appRootCounts, dataFlows,
+    store, emission, componentRoleDefinitionIndex(store, componentDefinitions), roots.byDefinition, dataFlows,
   );
   const styles = applicationStyleRows(store, emission, componentDefinitions, handles);
   const stylesByDefinition = applicationStyleRowsByDefinition(styles);
   const includeTypeSurfaces = options.includeTypeSurfaces === true;
-  const appRoots = configuration.appRoots.map((appRoot) =>
-    applicationRootRow(store, emission, configuration, appRoot, componentRoles, stylesByDefinition, handles, includeTypeSurfaces)
+  const templates = indexApplicationTemplates(store, emission, componentDefinitions);
+  const component = (definition: CustomElementDefinition) => applicationComponentReference(
+    store, emission, definition, templates, componentRoles, stylesByDefinition, handles, includeTypeSurfaces,
   );
-  const components = applicationComponentRows(
-    store,
-    emission,
-    componentDefinitions,
-    appRootCounts,
-    componentRoles,
-    stylesByDefinition,
-    handles,
-    includeTypeSurfaces,
+  const appRoots = applicationRootRows(store, roots, templates, component, handles);
+  const components = componentDefinitions.map((definition): SemanticApplicationComponentRow => ({
+    ...component(definition),
+    appRootCount: definition.productHandle == null ? 0 : roots.byDefinition.get(definition.productHandle)?.count ?? 0,
+    visibleCompilerWorlds: templates.visible.get(definition.productHandle) ?? 0,
+    templateCompilations: templates.count(definition),
+  })).sort((left, right) =>
+    `${left.elementName}:${left.className ?? ''}`.localeCompare(`${right.elementName}:${right.className ?? ''}`)
   );
   const serviceTopology = readApplicationServiceTopology(emission.project, emission.typeSystem);
   const sources = sourceAdmissionsByPath(emission.project.sourceFiles);
@@ -579,89 +579,78 @@ export function readSemanticApplicationTopologySummary(
   };
 }
 
-function applicationRootRow(
+function applicationRootRows(
   store: KernelStore,
-  emission: AureliaAppWorldProjectEmission,
-  configuration: ConfigurationKernelEmission,
-  appRoot: AppRoot,
-  componentRoles: ComponentRoleRowsByDefinition,
-  stylesByDefinition: ReadonlyMap<string, readonly SemanticApplicationStyleAsset[]>,
+  roots: ReturnType<typeof indexApplicationRoots>,
+  templates: ReturnType<typeof indexApplicationTemplates>,
+  component: (definition: CustomElementDefinition) => SemanticApplicationComponentReference,
   handles: boolean,
-  includeTypeSurfaces: boolean,
-): SemanticApplicationRootRow {
-  const candidateDefinition = emission.resourceIndex.lookupByTargetReference(appRoot.component);
-  const definition = candidateDefinition instanceof CustomElementDefinition ? candidateDefinition : null;
-  const compilerWorld = compilerWorldForAppRoot(emission.appWorld.compilerWorlds, appRoot);
-  const steps = configurationStepsForAppRoot(configuration, appRoot);
-  const registrationAdmissions = uniqueProductHandles(steps.flatMap((step) => step.registrationAdmissionProductHandles)).size;
-  const compiledTemplates = definition == null
-    ? 0
-    : templateCompilationsForDefinition(emission, definition)
-      .filter(resource => resource.compilation.compilerWorld.world.appRoot?.identityHandle === appRoot.identityHandle)
-      .reduce(
-        (count, resource) => count + resource.compilation.compiledTemplate.compiledTemplates.length,
-        0,
-      );
-  return {
-    source: describeAddress(store, appRoot.sourceAddressHandle),
-    host: describeAddress(store, appRoot.hostAddressHandle),
-    component: definition == null
-      ? null
-      : applicationComponentReference(store, emission, definition, componentRoles, stylesByDefinition, handles, includeTypeSurfaces),
-    compilerWorld: compilerWorld == null ? null : compilerWorldLabel(store, compilerWorld),
-    configurationSequences: configuration.sequences.filter((sequence) =>
-      sequence.appRoot?.productHandle === appRoot.productHandle
-    ).length,
-    configurationSteps: steps.length,
-    registrationAdmissions,
-    compiledTemplates,
-    ...(handles ? {
-      handles: {
-        productHandle: appRoot.productHandle,
-        identityHandle: appRoot.identityHandle,
-        sourceAddressHandle: appRoot.sourceAddressHandle,
-        hostAddressHandle: appRoot.hostAddressHandle,
-        compilerWorldProductHandle: compilerWorld?.world.productHandle ?? null,
-      },
-    } : {}),
-  };
-}
-
-function applicationComponentRows(
-  store: KernelStore,
-  emission: AureliaAppWorldProjectEmission,
-  definitions: readonly CustomElementDefinition[],
-  appRootCounts: ReadonlyMap<ProductHandle, number>,
-  componentRoles: ComponentRoleRowsByDefinition,
-  stylesByDefinition: ReadonlyMap<string, readonly SemanticApplicationStyleAsset[]>,
-  handles: boolean,
-  includeTypeSurfaces: boolean,
-): readonly SemanticApplicationComponentRow[] {
-  const rows = definitions.map((definition) => {
-    const reference = applicationComponentReference(store, emission, definition, componentRoles, stylesByDefinition, handles, includeTypeSurfaces);
+): readonly SemanticApplicationRootRow[] {
+  return roots.entries.map(({ appRoot, definition }) => {
+    const compilerWorld = roots.firstWorld(appRoot);
+    const configuration = roots.byProduct.get(appRoot.productHandle);
     return {
-      ...reference,
-      appRootCount: definition.productHandle == null ? 0 : appRootCounts.get(definition.productHandle) ?? 0,
-      visibleCompilerWorlds: visibleCompilerWorldsForDefinition(emission, definition).length,
-      templateCompilations: templateCompilationsForDefinition(emission, definition).length,
+      source: describeAddress(store, appRoot.sourceAddressHandle),
+      host: describeAddress(store, appRoot.hostAddressHandle),
+      component: definition == null ? null : component(definition),
+      compilerWorld: compilerWorld == null ? null : compilerWorldLabel(store, compilerWorld),
+      configurationSequences: configuration?.sequences ?? 0,
+      configurationSteps: configuration?.steps ?? 0,
+      registrationAdmissions: configuration?.admissions.size ?? 0,
+      compiledTemplates: definition == null ? 0 : templates.compiledAtRoot(appRoot, definition),
+      ...(handles ? {
+        handles: {
+          productHandle: appRoot.productHandle,
+          identityHandle: appRoot.identityHandle,
+          sourceAddressHandle: appRoot.sourceAddressHandle,
+          hostAddressHandle: appRoot.hostAddressHandle,
+          compilerWorldProductHandle: compilerWorld?.world.productHandle ?? null,
+        },
+      } : {}),
     };
   });
-  return rows.sort((left, right) =>
-    `${left.elementName}:${left.className ?? ''}`.localeCompare(`${right.elementName}:${right.className ?? ''}`)
-  );
 }
 
-function appRootCountByDefinitionProduct(
-  emission: AureliaAppWorldProjectEmission,
-): ReadonlyMap<ProductHandle, number> {
-  const counts = new Map<ProductHandle, number>();
-  for (const appRoot of emission.configuration.readConfiguration().appRoots) {
-    const definition = emission.resourceIndex.lookupByTargetReference(appRoot.component);
-    if (definition instanceof CustomElementDefinition && definition.productHandle != null) {
-      counts.set(definition.productHandle, (counts.get(definition.productHandle) ?? 0) + 1);
+type RootOccurrences = { first: AppRoot; count: number };
+type RootConfiguration = { sequences: number; steps: number; admissions: Set<ProductHandle> };
+
+/** Product owns configuration and definition roles; compiler world selection also admits identity. */
+function indexApplicationRoots(emission: AureliaAppWorldProjectEmission, configuration: ConfigurationKernelEmission) {
+  const byDefinition = new Map<ProductHandle, RootOccurrences>();
+  const entries = configuration.appRoots.map(appRoot => {
+    const candidate = emission.resourceIndex.lookupByTargetReference(appRoot.component);
+    const definition = candidate instanceof CustomElementDefinition ? candidate : null;
+    if (definition?.productHandle != null) {
+      const owners = byDefinition.get(definition.productHandle);
+      if (owners == null) byDefinition.set(definition.productHandle, { first: appRoot, count: 1 });
+      else owners.count++;
     }
+    return { appRoot, definition };
+  });
+
+  const byProduct = new Map<ProductHandle, RootConfiguration>();
+  const rootBySequence = new Map<ProductHandle, RootConfiguration>();
+  for (const sequence of configuration.sequences) {
+    const product = sequence.appRoot?.productHandle;
+    if (product == null) continue;
+    const counts = byProduct.get(product) ?? { sequences: 0, steps: 0, admissions: new Set<ProductHandle>() };
+    counts.sequences++;
+    byProduct.set(product, counts);
+    rootBySequence.set(sequence.productHandle, counts);
   }
-  return counts;
+  for (const step of configuration.steps) {
+    const sequence = step.sequence?.productHandle;
+    const counts = sequence == null ? null : rootBySequence.get(sequence);
+    if (counts == null) continue;
+    counts.steps++;
+    for (const handle of step.registrationAdmissionProductHandles) counts.admissions.add(handle);
+  }
+  return {
+    entries,
+    byDefinition,
+    byProduct,
+    firstWorld: firstByHandles(emission.appWorld.compilerWorlds, world => world.world.appRoot),
+  };
 }
 
 function uniqueCustomElementDefinitions(
@@ -704,11 +693,11 @@ function applicationComponentRoleRowsByDefinition(
   store: KernelStore,
   emission: AureliaAppWorldProjectEmission,
   index: ComponentRoleDefinitionIndex,
-  appRootCounts: ReadonlyMap<ProductHandle, number>,
+  rootsByDefinition: ReadonlyMap<ProductHandle, RootOccurrences>,
   dataFlows: readonly SemanticBindingDataFlowRow[],
 ): ComponentRoleRowsByDefinition {
   const roles = new Map<string, Map<string, ComponentRoleAccumulator>>();
-  addAppRootRoleRows(roles, index, appRootCounts, store, emission);
+  addAppRootRoleRows(roles, index, rootsByDefinition, store);
   addRouteRoleRows(roles, index, store, emission);
   addControllerRoleRows(roles, index, readRuntimeControllerRows(emission, store, false));
   addBindingDataFlowRoleRows(
@@ -755,25 +744,19 @@ function componentRoleDefinitionIndex(
 function addAppRootRoleRows(
   roles: Map<string, Map<string, ComponentRoleAccumulator>>,
   index: ComponentRoleDefinitionIndex,
-  appRootCounts: ReadonlyMap<ProductHandle, number>,
+  rootsByDefinition: ReadonlyMap<ProductHandle, RootOccurrences>,
   store: KernelStore,
-  emission: AureliaAppWorldProjectEmission,
 ): void {
   for (const definition of index.definitions) {
-    if (definition.productHandle == null || (appRootCounts.get(definition.productHandle) ?? 0) === 0) {
-      continue;
-    }
-    const appRoot = emission.configuration.readConfiguration().appRoots.find((candidate) => {
-      const candidateDefinition = emission.resourceIndex.lookupByTargetReference(candidate.component);
-      return candidateDefinition instanceof CustomElementDefinition
-        && candidateDefinition.productHandle === definition.productHandle;
-    }) ?? null;
+    if (definition.productHandle == null) continue;
+    const appRoot = rootsByDefinition.get(definition.productHandle)?.first;
+    if (appRoot == null) continue;
     addComponentRole(
       roles,
       componentDefinitionRoleKey(definition),
       SemanticApplicationComponentRoleKind.AppRoot,
       SemanticApplicationComponentRoleEvidenceKind.AppRootConfiguration,
-      describeAddress(store, appRoot?.sourceAddressHandle ?? definition.sourceAddressHandle),
+      describeAddress(store, appRoot.sourceAddressHandle ?? definition.sourceAddressHandle),
     );
   }
 }
@@ -1189,12 +1172,13 @@ function applicationComponentReference(
   store: KernelStore,
   emission: AureliaAppWorldProjectEmission,
   definition: CustomElementDefinition,
+  templates: ReturnType<typeof indexApplicationTemplates>,
   componentRoles: ComponentRoleRowsByDefinition,
   stylesByDefinition: ReadonlyMap<string, readonly SemanticApplicationStyleAsset[]>,
   handles: boolean,
   includeTypeSurfaces: boolean,
 ): SemanticApplicationComponentReference {
-  const template = applicationTemplateAsset(store, emission, definition, handles);
+  const template = applicationTemplateAsset(store, templates, definition, handles);
   return {
     className: definition.target.localName,
     elementName: definition.name,
@@ -1260,20 +1244,16 @@ function applicationComponentReference(
 
 function applicationTemplateAsset(
   store: KernelStore,
-  emission: AureliaAppWorldProjectEmission,
+  templates: ReturnType<typeof indexApplicationTemplates>,
   definition: CustomElementDefinition,
   handles: boolean,
 ): SemanticApplicationTemplateAsset | null {
-  const compilation = templateCompilationsForDefinition(emission, definition)[0] ?? null;
+  const compilation = templates.first(definition);
   const sourceAddressHandle = definition.template?.addressHandle ?? null;
   if (compilation == null && sourceAddressHandle == null) {
     return null;
   }
-  const compilationOpenSeams = compilation == null
-    ? null
-    : compilation.compilation.compiledTemplate.openSeams.length
-      + compilation.runtimeAnalysis.readOpenSeams().length;
-  const counts = compilation == null ? null : templateBindingCounts(new ResourceLocalBindings(store, compilation));
+  const counts = compilation == null ? null : templates.countsFor(compilation);
   return {
     sourceKind: compilation?.compilation.unit.templateSource.sourceKind ?? definition.template?.kind ?? 'unknown',
     source: describeAddress(store, compilation?.compilation.definition.template?.addressHandle ?? sourceAddressHandle),
@@ -1288,7 +1268,7 @@ function applicationTemplateAsset(
     runtimeBindingValueChannels: counts?.runtimeBindingValueChannels ?? null,
     runtimeBindingDataFlows: counts?.runtimeBindingDataFlows ?? null,
     runtimeBindingObservedDependencies: counts?.runtimeBindingObservedDependencies ?? null,
-    openSeams: compilationOpenSeams,
+    openSeams: counts?.openSeams ?? null,
     ...(handles ? {
       handles: {
         sourceAddressHandle: compilation?.compilation.definition.template?.addressHandle ?? sourceAddressHandle,
@@ -2074,53 +2054,101 @@ function sourceSpanReference(
   };
 }
 
-function compilerWorldForAppRoot(
-  compilerWorlds: readonly TemplateCompilerWorldEmission[],
-  appRoot: AppRoot,
-): TemplateCompilerWorldEmission | null {
-  return compilerWorlds.find((compilerWorld) =>
-    compilerWorld.world.appRoot?.productHandle === appRoot.productHandle
-    || compilerWorld.world.appRoot?.identityHandle === appRoot.identityHandle
-  ) ?? null;
+type TopologyHandles = Pick<CustomElementDefinition, 'productHandle' | 'identityHandle'>;
+
+/**
+ * The two keys are alternatives, not a product lookup with identity fallback.
+ * The reverse scan keeps the first ordinal per key, including null keys.
+ */
+function firstByHandles<T>(
+  rows: readonly T[],
+  handles: (row: T) => TopologyHandles | null,
+): (key: TopologyHandles) => T | null {
+  const product = new Map<ProductHandle | null, number>();
+  const identity = new Map<IdentityHandle | null, number>();
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const key = handles(rows[i]!);
+    if (key == null) continue;
+    product.set(key.productHandle, i);
+    identity.set(key.identityHandle, i);
+  }
+  return key => {
+    const index = Math.min(product.get(key.productHandle) ?? rows.length, identity.get(key.identityHandle) ?? rows.length);
+    return index === rows.length ? null : rows[index]!;
+  };
 }
 
-function configurationStepsForAppRoot(
-  configuration: ConfigurationKernelEmission,
-  appRoot: AppRoot,
-): readonly ConfigurationStep[] {
-  const sequenceProductHandles = new Set<ProductHandle>();
-  for (const sequence of configuration.sequences) {
-    if (sequence.appRoot?.productHandle === appRoot.productHandle) {
-      sequenceProductHandles.add(sequence.productHandle);
+/** Only full topology needs compilation totals, visibility or binding products. */
+function indexApplicationTemplates(
+  store: KernelStore,
+  emission: AureliaAppWorldProjectEmission,
+  definitions: readonly CustomElementDefinition[],
+) {
+  const resources = emission.templates.resources;
+  const first = firstByHandles(resources, row => row.compilation.definition);
+  const products = new Map<ProductHandle | null, number>();
+  const identities = new Map<IdentityHandle | null, number>();
+  const pairs = new Map<ProductHandle | null, Map<IdentityHandle | null, number>>();
+  const byRoot = new Map<IdentityHandle, TemplateResourceRuntimeAnalysisEmission[]>();
+  for (const resource of resources) {
+    const { definition, compilerWorld } = resource.compilation;
+    const { productHandle, identityHandle } = definition;
+    products.set(productHandle, (products.get(productHandle) ?? 0) + 1);
+    identities.set(identityHandle, (identities.get(identityHandle) ?? 0) + 1);
+    const matches = pairs.get(productHandle) ?? new Map<IdentityHandle | null, number>();
+    matches.set(identityHandle, (matches.get(identityHandle) ?? 0) + 1);
+    pairs.set(productHandle, matches);
+    const root = compilerWorld.world.appRoot?.identityHandle;
+    if (root != null) {
+      const owned = byRoot.get(root) ?? [];
+      owned.push(resource);
+      byRoot.set(root, owned);
     }
   }
-  return configuration.steps.filter((step) =>
-    step.sequence?.productHandle != null && sequenceProductHandles.has(step.sequence.productHandle)
-  );
-}
 
-function visibleCompilerWorldsForDefinition(
-  emission: AureliaAppWorldProjectEmission,
-  definition: CustomElementDefinition,
-): readonly TemplateCompilerWorldEmission[] {
-  return emission.appWorld.compilerWorlds.filter((compilerWorld) =>
-    compilerWorld.resourceScope.resources.some((resource) =>
-      resource.definitionProductHandle === definition.productHandle
-      || resource.resourceProductHandle === definition.productHandle
-    )
-  );
-}
+  const visible = new Map<ProductHandle | null, number>();
+  for (const definition of definitions) visible.set(definition.productHandle, 0);
+  for (const world of emission.appWorld.compilerWorlds) {
+    const seen = new Set<ProductHandle | null>();
+    for (const row of world.resourceScope.resources) {
+      if (visible.has(row.definitionProductHandle)) seen.add(row.definitionProductHandle);
+      if (visible.has(row.resourceProductHandle)) seen.add(row.resourceProductHandle);
+      if (seen.size === visible.size) break;
+    }
+    for (const product of seen) visible.set(product, (visible.get(product) ?? 0) + 1);
+  }
 
-function templateCompilationsForDefinition(
-  emission: AureliaAppWorldProjectEmission,
-  definition: CustomElementDefinition,
-): typeof emission.templates.resources {
-  return emission.templates.resources.filter((resource) =>
-    resource.compilation.definition.productHandle === definition.productHandle
-    || resource.compilation.definition.identityHandle === definition.identityHandle
-  );
-}
-
-function uniqueProductHandles(handles: readonly ProductHandle[]): ReadonlySet<ProductHandle> {
-  return new Set(handles);
+  // Multiple roots can project the same first compilation. Share only scalar counts
+  // within this answer, not the public objects or a retained compiler generation.
+  const counts = new Map<TemplateResourceRuntimeAnalysisEmission, ReturnType<typeof templateBindingCounts> & { openSeams: number }>();
+  return {
+    first,
+    visible,
+    countsFor(resource: TemplateResourceRuntimeAnalysisEmission) {
+      let row = counts.get(resource);
+      if (row == null) {
+        row = {
+          ...templateBindingCounts(new ResourceLocalBindings(store, resource)),
+          openSeams: resource.compilation.compiledTemplate.openSeams.length + resource.runtimeAnalysis.readOpenSeams().length,
+        };
+        counts.set(resource, row);
+      }
+      return row;
+    },
+    count({ productHandle, identityHandle }: TopologyHandles) {
+      // One emitted row can match both sides of the union. Do not count it twice.
+      return (products.get(productHandle) ?? 0) + (identities.get(identityHandle) ?? 0)
+        - (pairs.get(productHandle)?.get(identityHandle) ?? 0);
+    },
+    compiledAtRoot(root: AppRoot, definition: CustomElementDefinition) {
+      let count = 0;
+      for (const { compilation } of byRoot.get(root.identityHandle) ?? []) {
+        if (compilation.definition.productHandle === definition.productHandle
+          || compilation.definition.identityHandle === definition.identityHandle) {
+          count += compilation.compiledTemplate.compiledTemplates.length;
+        }
+      }
+      return count;
+    },
+  };
 }
