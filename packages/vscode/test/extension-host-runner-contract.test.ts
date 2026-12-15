@@ -1187,6 +1187,35 @@ describe("Extension Host support runner", () => {
     }
   });
 
+  test("authenticates page-drain registrations independently of declaration endpoints", async () => {
+    const runner = await import(pathToFileURL(runnerPath).href);
+    const writers = runner.resourceDiscoveryGeneratedInputWriters;
+    const validate = (rewrite: (text: string) => string) => runner.validateResourceDiscoveryPlanInputs({
+      lane: { versionLane: "current-stable", version: "stable", resolvedVersion: "0.0.0", transport: "worker" },
+      generators: {
+        ...writers,
+        "page-drain": (context: { write(name: string, text: string): void }) => writers["page-drain"]({
+          ...context,
+          write(name: string, text: string) {
+            const changed = rewrite(text);
+            expect(changed).not.toBe(text);
+            context.write(name, changed);
+          },
+        }),
+      },
+    });
+    const last = "PageDrainResource500,";
+    // Keep the classes, both source ranges and a syntactically valid register call.
+    // A comment mentioning the omitted argument must not satisfy the check.
+    expect(() => validate(text => text.replace(last, `/* ${last} */`)))
+      .toThrow(/pageDrain\.registrations.*PageDrainResource500/u);
+    expect(() => validate(text => text.replace(last, "PageDrainResource499,")))
+      .toThrow(/pageDrain\.registrations.*PageDrainResource499/u);
+    expect(() => validate(text => text.replaceAll("page-drain-500", "page-drain-499")))
+      .toThrow(/pageDrain\.last\.publicName/u);
+    expect(validate(text => text.replace(last, `/* final */ ${last}`)).materializedLane).toBe("current-stable");
+  });
+
   test("rejects symbolic disposable ancestors without touching their external targets", async () => {
     const runner = await import(pathToFileURL(runnerPath).href);
     const componentIndexes = [0, 1, 2, 3, 4];

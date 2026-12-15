@@ -15,6 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import {
   dirname,
@@ -1804,7 +1805,38 @@ function authenticateMaterializedWitnessSources(
       const row = witnesses.pageDrain[field];
       requireNameRange(row, `pageDrain.${field}`);
     }
+    requirePageDrainRegistrations(
+      readText(witnesses.pageDrain.first.relativePath, "pageDrain").text,
+      witnesses.pageDrain.generatedResourceCount,
+    );
   }
+}
+
+// Inventory can include unregistered declarations. Check the actual arguments of
+// this fixture's one bootstrap call, independently of the generator and its hashes.
+function requirePageDrainRegistrations(text, expectedCount) {
+  const ts = createRequire(import.meta.url)("typescript");
+  const source = ts.createSourceFile("main.ts", text, ts.ScriptTarget.Latest);
+  const pending = new Set(source.statements.filter(ts.isClassDeclaration).map(node => node.name?.text));
+  pending.delete("PageDrainApp");
+  requireEqual(pending.size, expectedCount, "pageDrain.resourceClasses");
+  const calls = [];
+  function visit(node) {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
+      && node.expression.name.text === "register"
+      && ts.isIdentifier(node.expression.expression) && node.expression.expression.text === "Aurelia") {
+      calls.push(node);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  requireEqual(calls.length, 1, "pageDrain.registerCalls");
+  for (const arg of calls[0].arguments) {
+    if (!ts.isIdentifier(arg) || !pending.delete(arg.text)) {
+      throw new Error(`pageDrain.registrations: duplicate or unexpected argument ${arg.getText(source)}.`);
+    }
+  }
+  if (pending.size) throw new Error(`pageDrain.registrations: missing ${[...pending].join(", ")}.`);
 }
 
 function requireRangeWithinText(text, range, label) {

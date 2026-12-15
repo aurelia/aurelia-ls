@@ -1082,6 +1082,15 @@ describe("SemanticRuntimeLspSession", () => {
     expect(inventoryPageQueries[1]?.page?.cursor).toEqual(expect.any(String));
     expect(duplicateInventoryIdentityFacts(preflight.inventory.value.rows))
       .toEqual([]);
+    // A duplicated name can preserve the total, distinct declaration identities,
+    // and both endpoint spans. Check the entire numbered family after draining.
+    const pageDrainNames = preflight.inventory.value.rows
+      .filter(row => row.sources.publicName?.path === "host-corpus/page-drain/src/main.ts"
+        && row.name !== "page-drain-app")
+      .map(row => row.name)
+      .sort();
+    expect(pageDrainNames).toEqual(Array.from({ length: 501 }, (_, index) =>
+      `page-drain-${String(index).padStart(3, "0")}`));
     expect(metadataStateWitnessFacts(preflight.inventory.value.rows))
       .toEqual(HEADER_ONLY_WITNESS_FACTS);
     expect(inventoryWitnessFacts(preflight.inventory.value.rows))
@@ -3367,6 +3376,20 @@ describe("drainSemanticRuntimePages", () => {
       rowsForValue: (value) => value.rows,
       mergeValue: (_terminalValue, rows) => ({ rows }),
     })).rejects.toThrow(message);
+  });
+
+  test("rejects exhaustion after a short final page even when both totals agree", async () => {
+    const answers = [
+      rowPageAnswer([1], null, "page-2", false, [], standardOpenAxes, 3),
+      rowPageAnswer([2], "page-2", null, true, [], standardOpenAxes, 3),
+    ];
+    await expect(drainSemanticRuntimePages({
+      label: "test row",
+      assertActive: () => {},
+      readPage: () => Promise.resolve(answers.shift()!),
+      rowsForValue: (value) => value.rows,
+      mergeValue: (_terminalValue, rows) => ({ rows }),
+    })).rejects.toThrow("exhausted test row paging after 2 of 3 row(s)");
   });
 
   test("rejects total-row drift between pages", async () => {
