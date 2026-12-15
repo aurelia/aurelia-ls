@@ -162,6 +162,9 @@ subject:
 - Put the cursor in a non-plain, top-level authored HTML attribute name and open Quick Fix to choose
   **Explain how Aurelia uses this attribute**. Attribute values and secondary inline multi-binding parts do not offer the
   action, and the extension does not claim that a missing compiler effect means an attribute was ignored.
+  When available, a short excerpt shows the authored value separately from the effects. For example,
+  `value.bind="titleText"` shows `titleText`, not its runtime value. **Show attribute** rechecks the explanation
+  and selects the attribute name in the template. It does not edit the file or reopen the dialog.
 - With an Aurelia-owned HTML template active, open a supported **Aurelia Resources** row's context menu and choose
   **Explain Availability in Active Template**. If more than one current compiler scope is possible, choose the exact scope
   first.

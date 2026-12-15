@@ -8,11 +8,11 @@ import { createVscodeApi, stubExtensionContext } from "../../helpers/vscode-stub
 const sourceUri = "file:///repo/src/my-app.html";
 const nameRange = {
   start: { line: 4, character: 10 },
-  end: { line: 4, character: 27 },
+  end: { line: 4, character: 20 },
 };
 const attributeRange = {
   start: { line: 4, character: 10 },
-  end: { line: 4, character: 45 },
+  end: { line: 4, character: 36 },
 };
 const seed = {
   uri: sourceUri,
@@ -53,8 +53,8 @@ function explanation(
       source: available(sourceUri, attributeRange),
       nameSource: available(sourceUri),
       valueSource: available(sourceUri, {
-        start: { line: 4, character: 29 },
-        end: { line: 4, character: 44 },
+        start: { line: 4, character: 22 },
+        end: { line: 4, character: 35 },
       }),
       templateSource: available(sourceUri, {
         start: { line: 0, character: 0 },
@@ -145,9 +145,11 @@ function createHarness(options: {
   readonly responses?: readonly unknown[];
   readonly selectModalButton?: boolean;
   readonly activeEditor?: "target" | "other" | "none";
+  readonly text?: string;
 } = {}) {
+  const text = options.text ?? '\n\n\n\n      <li repeat.for="item of items"></li>';
   const { vscode: stubVscode, recorded } = createVscodeApi({
-    openDocuments: [{ uri: sourceUri, languageId: "html", text: "<li repeat.for=\"item of items\"></li>" }],
+    openDocuments: [{ uri: sourceUri, languageId: "html", text }],
   });
   const targetDocument = stubVscode.workspace.textDocuments[0] as unknown as {
     uri: ReturnType<typeof stubVscode.Uri.parse>;
@@ -156,6 +158,20 @@ function createHarness(options: {
   };
   targetDocument.version = seed.documentVersion;
   targetDocument.isClosed = false;
+  const lines = text.split("\n");
+  function offset(position: typeof nameRange.start) {
+    return lines.slice(0, position.line).reduce((sum, line) => sum + line.length + 1, 0) + position.character;
+  }
+  Object.assign(targetDocument, {
+    getText: (range?: typeof nameRange) => range ? text.slice(offset(range.start), offset(range.end)) : text,
+    validateRange: (range: typeof nameRange) => {
+      const clamp = (p: typeof nameRange.start) => {
+        const line = Math.min(p.line, lines.length - 1);
+        return { line, character: Math.min(p.character, lines[line]!.length) };
+      };
+      return { start: clamp(range.start), end: clamp(range.end) };
+    },
+  });
   const targetEditor = {
     document: targetDocument,
     selection: { active: { line: 40, character: 0 } },
@@ -209,6 +225,214 @@ async function runCommand(harness: ReturnType<typeof createHarness>, value: unkn
   return harness.recorded.commandHandlers.get(AureliaCommand.ExplainAttributeInterpretation)?.(value);
 }
 
+// Exercise the registered command, including the two value records (syntax and
+// lowering) that can refer to the same authored value on an ordinary input.
+function bindingCase(name = "value.bind", value = "titleText") {
+  const text = `<main>\n  <input ${name}="${value}">\n</main>`;
+  const span = (start: number, end: number) => ({
+    start: { line: 1, character: start }, end: { line: 1, character: end },
+  });
+  const range = span(9, 9 + name.length);
+  const start = range.end.character + 2;
+  const valueSource = available(sourceUri, span(start, start + value.length));
+  const nameSource = available(sourceUri, range);
+  const source = available(sourceUri, span(9, start + value.length + 1));
+  const show = {
+    kind: "requery", label: "Refresh this explanation against the current compiler products.",
+    source: nameSource, relatedQueryKind: "attribute-interpretation-explanation",
+    targetQuery: { kind: "attribute-interpretation-explanation" },
+  };
+  const item = {
+    ...explanation(),
+    subject: { ...explanation().subject, rawName: name, nameSource, valueSource, source, subjectKey: name },
+    conclusion: {
+      kind: "instruction-backed", title: `Aurelia gives ${name} one runtime effect.`,
+      explanation: "Aurelia binds the value to value.",
+      action: "Inspect the typed effect rows for the exact targets and authored value sources.",
+    },
+    evidence: {
+      ...explanation().evidence,
+      valueSites: [
+        { rawValue: value, source: valueSource, parseState: null },
+        { rawValue: value, source: valueSource, parseState: "complete" },
+      ],
+      effects: [{ kind: "bind-property", summary: "Aurelia binds the value to value.", source }],
+    },
+    uncertainty: { state: "closed", reasons: [], explanation: "No uncertainty." },
+    nextSteps: [{ ...sourceStep(), source: { state: "unavailable" } }, show],
+  };
+  return {
+    text, seed: { ...seed, position: range.start, range }, item, show,
+    response: explainedResponse([], { result: { status: "explained", explanation: item } }),
+  };
+}
+
+function modalDetail(harness: ReturnType<typeof createHarness>) {
+  return (harness.modalCalls[0]![1] as { detail: string }).detail;
+}
+
+describe("invoked attribute details", () => {
+  test("shows the current authored span once, then rechecks and selects the exact attribute name", async () => {
+    const example = bindingCase();
+    const harness = createHarness({
+      text: example.text, responses: [example.response, bindingCase().response], selectModalButton: true,
+    });
+    await runCommand(harness, example.seed);
+    expect(harness.modalCalls[0]?.[0]).toBe("Aurelia gives value.bind one runtime effect.");
+    expect(modalDetail(harness)).toContain("Authored value: titleText");
+    expect(modalDetail(harness).match(/titleText/gu)).toHaveLength(1);
+    expect(modalDetail(harness)).toContain("Property binding");
+    expect(modalDetail(harness)).not.toContain("typed effect rows");
+    expect(harness.modalCalls[0]?.slice(2)).toEqual([expect.objectContaining({ title: "Show attribute" })]);
+    expect(example.show.label).toContain("Refresh");
+    expect(harness.getAttributeInterpretationExplanation).toHaveBeenCalledTimes(2);
+    expect(harness.recorded.shownDocuments[0]?.doc).toBe(harness.targetDocument);
+    expect(harness.recorded.openedDocuments).toEqual([]);
+    expect(harness.recorded.shownDocuments[0]?.opts).toMatchObject({ selection: example.seed.range });
+  });
+
+  test("retains the public spelling and the owner's different property; cancellation does not navigate", async () => {
+    const example = bindingCase("display-label.bind", "aliasLabel");
+    example.item.evidence.syntax = { target: "display-label" };
+    example.item.evidence.effects[0]!.summary = "Aurelia binds the value to labelText.";
+    example.item.conclusion.explanation = example.item.evidence.effects[0]!.summary;
+    const harness = createHarness({ text: example.text, responses: [example.response] });
+    await runCommand(harness, example.seed);
+    expect(harness.modalCalls[0]?.[0]).toContain("display-label.bind");
+    expect(modalDetail(harness)).toContain("Authored value: aliasLabel");
+    expect(modalDetail(harness)).toContain("labelText");
+    expect(harness.recorded.shownDocuments).toEqual([]);
+    expect(harness.getAttributeInterpretationExplanation).toHaveBeenCalledTimes(1);
+  });
+
+  test("keeps every effect even at a shared source, without pairing or repeating nested values", async () => {
+    const value = "display-label.bind: aliasLabel; tone.bind: accentTone";
+    const example = bindingCase("display-hint", value);
+    const { evidence, conclusion, subject } = example.item;
+    const source = subject.source;
+    conclusion.title = "Aurelia gives display-hint 3 runtime effects.";
+    evidence.effects = [
+      { kind: "bind-property", summary: "Aurelia binds the value to labelText.", source },
+      { kind: "bind-property", summary: "Aurelia binds the value to tone.", source },
+      { kind: "hydrate-attribute", summary: "Aurelia hydrates the display-hint custom attribute.", source },
+    ];
+    conclusion.explanation = evidence.effects.map(effect => effect.summary).join(" ");
+    evidence.valueSites = ["accentTone", "aliasLabel"].map(rawValue => {
+      const start = example.text.split("\n")[1]!.indexOf(rawValue);
+      return { rawValue, parseState: "complete", source: available(sourceUri, {
+        start: { line: 1, character: start }, end: { line: 1, character: start + rawValue.length },
+      }) };
+    });
+    const harness = createHarness({ text: example.text, responses: [example.response] });
+    await runCommand(harness, example.seed);
+    const detail = modalDetail(harness);
+    expect(detail).toContain(`Authored value: ${value}`);
+    expect(detail.match(/aliasLabel|accentTone/gu)).toHaveLength(2);
+    for (const effect of evidence.effects) expect(detail).toContain(effect.summary);
+    expect(detail).not.toContain("typed effect rows");
+  });
+
+  test.each(["invalid", "open", "captured", "plain-attribute"])("does not promote effects over %s", async kind => {
+    const example = bindingCase();
+    example.item.conclusion = {
+      kind, title: "Owner conclusion", explanation: "Specific reason.", action: "Inspect the retained rows.",
+    };
+    example.item.uncertainty = { state: "truncated", reasons: [], explanation: "Some sources were omitted." };
+    example.item.evidence.blockers = [{ kind: "open-seam", summary: "Missing registration evidence." }];
+    const harness = createHarness({ text: example.text, responses: [example.response] });
+    await runCommand(harness, example.seed);
+    expect(modalDetail(harness)).toContain("Specific reason.");
+    expect(modalDetail(harness)).toContain("Some sources were omitted.");
+    expect(modalDetail(harness)).toContain("Missing registration evidence.");
+    expect(modalDetail(harness)).not.toMatch(/Property binding|retained rows/u);
+  });
+
+  test.each(["unmapped", "other document", "outside attribute", "clamped"])(
+    "never borrows a value from a value site or adjacent text when the authored span is %s",
+    async reason => {
+      const example = bindingCase();
+      const { subject } = example.item;
+      if (reason === "unmapped") Object.assign(subject.valueSource, { state: "unavailable" });
+      if (reason === "other document") subject.valueSource.location.uri = "file:///repo/other.html";
+      if (reason === "outside attribute") subject.valueSource.location.range = subject.nameSource.location.range;
+      if (reason === "clamped") {
+        subject.valueSource.location.range.end.character = 100;
+        subject.source.location.range.end.character = 101;
+      }
+      const harness = createHarness({ text: example.text, responses: [example.response] });
+      await runCommand(harness, example.seed);
+      expect(modalDetail(harness)).not.toMatch(/titleText|Authored value:/u);
+      expect(modalDetail(harness)).toContain("Property binding");
+    },
+  );
+
+  test("bounds a long Unicode excerpt and uses the editor text, not the value-site payload", async () => {
+    const example = bindingCase("value.bind", "🧭".repeat(200) + "tail");
+    for (const site of example.item.evidence.valueSites) site.rawValue = "stale";
+    const harness = createHarness({ text: example.text, responses: [example.response] });
+    await runCommand(harness, example.seed);
+    expect(modalDetail(harness)).toMatch(/Authored value: 🧭+…/u);
+    expect(modalDetail(harness)).not.toMatch(/tail|stale/u);
+  });
+
+  test("does not turn a query, an unrelated requery or a displaced name into a navigation button", async () => {
+    const example = bindingCase();
+    const { show, item } = example;
+    item.nextSteps = [
+      { ...show, kind: "inspect-query", label: "Query this scope" },
+      { ...show, relatedQueryKind: "template-cursor-info" },
+      { ...show, source: item.subject.valueSource },
+    ];
+    const harness = createHarness({ text: example.text, responses: [example.response] });
+    await runCommand(harness, example.seed);
+    expect(harness.modalCalls[0]).toHaveLength(2);
+  });
+
+  test("stops if an edit arrives during the second read and uses the new value on a fresh invocation", async () => {
+    const initial = bindingCase();
+    const harness = createHarness({ text: initial.text, selectModalButton: true });
+    harness.getAttributeInterpretationExplanation
+      .mockResolvedValueOnce(initial.response)
+      .mockImplementationOnce(async () => {
+        harness.targetDocument.version++;
+        return initial.response;
+      });
+    await runCommand(harness, initial.seed);
+    expect(harness.getAttributeInterpretationExplanation).toHaveBeenCalledTimes(2);
+    expect(harness.recorded.shownDocuments).toEqual([]);
+    expect(harness.informationCalls.at(-1)?.[0]).toMatch(/attribute changed/u);
+
+    const edited = bindingCase("value.bind", "aliasLabel");
+    const fresh = createHarness({ text: edited.text, responses: [edited.response] });
+    fresh.targetDocument.version++;
+    edited.response.documentVersion = fresh.targetDocument.version;
+    await runCommand(fresh, { ...edited.seed, documentVersion: fresh.targetDocument.version });
+    expect(modalDetail(fresh)).toContain("Authored value: aliasLabel");
+    expect(modalDetail(fresh)).not.toContain("titleText");
+  });
+
+  test.each(["changed name", "moved step", "wrong URI", "ambiguous", "version", "removed"])(
+    "refuses Show attribute when revalidation finds %s",
+    async reason => {
+      const initial = bindingCase();
+      const fresh = bindingCase();
+      if (reason === "changed name") fresh.item.subject.rawName = "other.bind";
+      if (reason === "moved step") fresh.show.source = fresh.item.subject.valueSource;
+      if (reason === "wrong URI") fresh.show.source = available("file:///repo/other.html", fresh.seed.range);
+      if (reason === "ambiguous") fresh.item.nextSteps.push(fresh.show);
+      if (reason === "version") fresh.response.documentVersion++;
+      if (reason === "removed") fresh.item.nextSteps = [];
+      const harness = createHarness({
+        text: initial.text, responses: [initial.response, fresh.response], selectModalButton: true,
+      });
+      await runCommand(harness, initial.seed);
+      expect(harness.modalCalls[0]?.[2]).toMatchObject({ title: "Show attribute" });
+      expect(harness.recorded.shownDocuments).toEqual([]);
+      expect(harness.informationCalls.at(-1)?.[0]).toMatch(/attribute changed/u);
+    },
+  );
+});
+
 describe("AttributeInterpretationExplanationFeature", () => {
   test("registers only the hidden command and presents the exact saved attribute-name locus", async () => {
     const harness = createHarness({ activeEditor: "other" });
@@ -223,9 +447,9 @@ describe("AttributeInterpretationExplanationFeature", () => {
       {
         modal: true,
         detail: [
+          "Authored value: item of items",
           "Aurelia interprets repeat.for as a template-controller instruction.",
           "One compiler boundary remains open.",
-          "Review the authored attribute and its declaration sources.",
         ].join("\n\n"),
       },
     ]]);
@@ -316,6 +540,8 @@ describe("AttributeInterpretationExplanationFeature", () => {
     ["absent", refusedResponse("subjectAbsent")],
     ["ambiguous", refusedResponse("subjectAmbiguous", "ambiguous")],
     ["unanswered", explainedResponse([], { answer: { ...answer(), result: "invalid" } })],
+    ["unsupported", explainedResponse([], { answer: { ...answer(), result: "unsupported" } })],
+    ["inapplicable", explainedResponse([], { answer: answer("exact", "not-applicable") })],
   ])("refuses an %s subject instead of guessing", async (_kind, response) => {
     const harness = createHarness({ responses: [response] });
     await runCommand(harness);

@@ -407,6 +407,21 @@ describe("resource availability explanation", () => {
     expect(mismatched.modalCalls).toEqual([]);
   });
 
+  test("keeps the resource action and omits the resource requery without an authored source", async () => {
+    const response = explainedResponse("scope:one", [
+      sourceStep(),
+      {
+        kind: "requery", label: "Refresh this explanation against the current template and resource scope.",
+        relatedQueryKind: "resource-availability-explanation", source: { state: "absent" },
+      },
+    ]);
+    const harness = createHarness({ responses: [response] });
+    await explainResourceAvailability(harness.ctx, harness.provider, harness.liveTarget);
+    expect(harness.modalCalls[0]?.[1]).toMatchObject({ detail: expect.stringContaining("Use product-card in this template.") });
+    expect(harness.modalCalls[0]?.slice(2)).toEqual([expect.objectContaining({ title: "Open registration" })]);
+    expect(harness.recorded.shownDocuments).toEqual([]);
+  });
+
   test("requeries a source action and requires the same subject plus one unique fresh step", async () => {
     const initial = explainedResponse("scope:one", [sourceStep(5)]);
     const fresh = explainedResponse("scope:one", [sourceStep(12)]);

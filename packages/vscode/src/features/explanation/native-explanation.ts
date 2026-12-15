@@ -85,6 +85,7 @@ export function explanationDocumentIsCurrent(
 export async function presentNativeExplanation<TStep extends NativeExplanationNextStep>(
   vscode: VscodeApi,
   explanation: NativeExplanation & { readonly nextSteps: readonly TStep[] },
+  buttonTitle: (step: TStep) => string = (step) => step.label,
 ): Promise<ExplanationButton | null> {
   const detail = [
     explanation.conclusion.explanation,
@@ -101,7 +102,7 @@ export async function presentNativeExplanation<TStep extends NativeExplanationNe
   const buttons = [...groups]
     .filter(([, steps]) => steps.length === 1)
     .slice(0, 3)
-    .map(([stepKey, [step]]) => ({ title: step!.label, stepKey }));
+    .map(([stepKey, [step]]) => ({ title: buttonTitle(step!), stepKey }));
   const observationId = nextExtensionHostObservationId("native-explanation");
   const presentation = vscode.window.showInformationMessage<ExplanationButton>(
     explanation.conclusion.title,
@@ -147,10 +148,14 @@ export async function openExplanationSource(
   vscode: VscodeApi,
   source: NativeExplanationSourceTarget,
   unavailableMessage: string,
+  verifiedDocument?: TextDocument,
 ): Promise<boolean> {
   if (source.state !== "available") return false;
   try {
-    const document = await vscode.workspace.openTextDocument(vscode.Uri.parse(source.location.uri, true));
+    // For a return to the verified subject, don't reopen by URI between
+    // checking its version and selecting its exact range.
+    if (verifiedDocument && !sameDocumentUri(vscode, verifiedDocument.uri, source.location.uri)) return false;
+    const document = verifiedDocument ?? await vscode.workspace.openTextDocument(vscode.Uri.parse(source.location.uri, true));
     const { range } = source.location;
     await vscode.window.showTextDocument(document, {
       preview: true,

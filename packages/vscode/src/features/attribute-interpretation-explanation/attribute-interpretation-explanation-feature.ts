@@ -3,6 +3,7 @@ import type {
   AttributeInterpretationExplanationParams,
   AttributeInterpretationExplanationResponse,
 } from "@aurelia-ls/language-server/protocol";
+import type { TextDocument } from "vscode";
 import type { ClientFeature } from "../../core/feature.js";
 import { sameDocumentUri } from "../../core/uri-identity.js";
 import { AureliaCommand } from "../../product-contract.js";
@@ -21,10 +22,7 @@ import {
   protocolRangesEqual,
   sourceBackedExplanationSteps,
 } from "../explanation/native-explanation.js";
-
-type CurrentExplanation = {
-  readonly explanation: AttributeInterpretationExplanation;
-};
+import { attributeDetail, readAuthoredRange } from "./attribute-detail.js";
 
 const INVALID_ACTION_MESSAGE =
   "This Aurelia attribute explanation is no longer valid. Request code actions again.";
@@ -64,13 +62,20 @@ export const AttributeInterpretationExplanationFeature: ClientFeature = {
           await ctx.vscode.window.showInformationMessage(STALE_ACTION_MESSAGE);
           return false;
         }
-        const current = currentExplanation(ctx.vscode, seed, response);
+        const current = currentExplanation(ctx.vscode, document, seed, response);
         if (current == null) {
           await ctx.vscode.window.showInformationMessage(explanationRefusalMessage(response));
           return false;
         }
 
-        const selected = await presentNativeExplanation(ctx.vscode, current.explanation);
+        const selected = await presentNativeExplanation(ctx.vscode, {
+          ...current,
+          conclusion: {
+            title: current.conclusion.title,
+            explanation: attributeDetail(ctx.vscode, document, current),
+            action: "",
+          },
+        }, step => step.kind === "requery" ? "Show attribute" : step.label);
         if (selected == null) return true;
         if (!explanationDocumentIsCurrent(ctx.vscode, document, seed, invocationVersion)) {
           await ctx.vscode.window.showInformationMessage(STALE_ACTION_MESSAGE);
@@ -82,24 +87,23 @@ export const AttributeInterpretationExplanationFeature: ClientFeature = {
           await ctx.vscode.window.showInformationMessage(STALE_ACTION_MESSAGE);
           return false;
         }
-        const fresh = currentExplanation(ctx.vscode, seed, freshResponse);
-        if (
-          fresh == null
-          || fresh.explanation.subject.subjectKey !== current.explanation.subject.subjectKey
-        ) {
+        const fresh = currentExplanation(ctx.vscode, document, seed, freshResponse);
+        if (fresh == null || fresh.subject.subjectKey !== current.subject.subjectKey) {
           await ctx.vscode.window.showInformationMessage(STALE_ACTION_MESSAGE);
           return false;
         }
-        const matchingSteps = sourceBackedExplanationSteps(fresh.explanation)
+        const matchingSteps = sourceBackedExplanationSteps(fresh)
           .filter((step) => explanationStepKey(step) === selected.stepKey);
         if (matchingSteps.length !== 1) {
           await ctx.vscode.window.showInformationMessage(STALE_ACTION_MESSAGE);
           return false;
         }
+        const step = matchingSteps[0]!;
         return openExplanationSource(
           ctx.vscode,
-          matchingSteps[0]!.source,
+          step.source,
           "The exact source for this attribute explanation could not be opened.",
+          step.kind === "requery" ? document : undefined,
         );
       }, { notify: false }).then(async (outcome) => {
         if (!outcome.ok) await ctx.vscode.window.showInformationMessage(REQUEST_FAILED_MESSAGE);
@@ -131,14 +135,16 @@ function attributeInterpretationExplanationSeed(
 
 function currentExplanation(
   vscode: VscodeApi,
+  document: TextDocument,
   seed: AttributeInterpretationExplanationParams,
   response: AttributeInterpretationExplanationResponse | null,
-): CurrentExplanation | null {
+): AttributeInterpretationExplanation | null {
   if (
     response == null
     || response.documentVersion !== seed.documentVersion
     || response.answer?.result !== "answered"
     || response.answer.selection !== "exact"
+    || response.answer.coverage === "not-applicable"
     || response.result.status !== "explained"
   ) {
     return null;
@@ -153,10 +159,20 @@ function currentExplanation(
     || !sameDocumentUri(vscode, subject.nameSource.location.uri, seed.uri)
     || !protocolRangesEqual(subject.nameSource.location.range, seed.range)
     || compareProtocolPositions(seed.position, subject.nameSource.location.range.start) !== 0
+    || readAuthoredRange(vscode, document, seed.range) !== subject.rawName
   ) {
     return null;
   }
-  return { explanation };
+  // A requery is actionable here only when its destination is the exact
+  // authored name. Check this on both reads, keeping the original step key.
+  const nextSteps = explanation.nextSteps.filter(step =>
+    step.kind === "inspect-source"
+    || (step.kind === "requery" && step.relatedQueryKind === "attribute-interpretation-explanation"
+      && step.source.state === "available"
+      && sameDocumentUri(vscode, step.source.location.uri, seed.uri)
+      && protocolRangesEqual(step.source.location.range, seed.range))
+  );
+  return { ...explanation, nextSteps };
 }
 
 function explanationRefusalMessage(response: AttributeInterpretationExplanationResponse | null): string {

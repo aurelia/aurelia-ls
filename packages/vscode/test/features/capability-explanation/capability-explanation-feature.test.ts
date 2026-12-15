@@ -284,7 +284,7 @@ describe("CapabilityExplanationFeature", () => {
     await runCommand(harness);
 
     expect(harness.getFrameworkCapabilityExplanation).toHaveBeenCalledTimes(2);
-    expect(harness.modalCalls[0]?.[2]).toEqual(expect.objectContaining({ title: "Open app registration" }));
+    expect(harness.modalCalls[0]?.slice(2)).toEqual([expect.objectContaining({ title: "Open app registration" })]);
     expect(harness.recorded.shownDocuments).toHaveLength(1);
     expect(harness.recorded.shownDocuments[0]?.doc.uri.toString()).toBe("file:///repo/src/main.ts");
     expect(harness.recorded.shownDocuments[0]?.opts).toEqual(expect.objectContaining({

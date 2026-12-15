@@ -310,6 +310,7 @@ describe("BindingUncertaintyExplanationFeature", () => {
     await runCommand(harness);
 
     expect(harness.getBindingUncertaintyExplanation).toHaveBeenCalledTimes(2);
+    expect(harness.modalCalls[0]?.slice(2)).toEqual([expect.objectContaining({ title: "Open source declaration" })]);
     expect(harness.recorded.shownDocuments).toHaveLength(1);
     expect(harness.recorded.shownDocuments[0]?.doc.uri.toString()).toBe("file:///repo/src/my-app.ts");
     expect(harness.recorded.shownDocuments[0]?.opts).toEqual(expect.objectContaining({
