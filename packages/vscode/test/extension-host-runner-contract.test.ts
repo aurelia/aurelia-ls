@@ -18,6 +18,16 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, test } from "vitest";
 
+// A successful mock launch must reach the post-launch checks. Otherwise a
+// missing completion receipt can mask the failure the test intends to plant.
+function completeMockLaunch({ extensionTestsEnv: env }: { extensionTestsEnv: Record<string, string> }) {
+  writeFileSync(env.AURELIA_LS_EXTENSION_HOST_COMPLETION, JSON.stringify({
+    shard: env.AURELIA_LS_EXTENSION_HOST_SHARD,
+    grep: env.AURELIA_LS_EXTENSION_HOST_GREP,
+    registered: 1, selected: 1, passed: 1,
+  }), { flag: "wx" });
+}
+
 interface PackageManifest {
   readonly engines?: Readonly<Record<string, string>>;
   readonly scripts?: Readonly<Record<string, string>>;
@@ -836,11 +846,7 @@ describe("Extension Host support runner", () => {
             expect(options.extensionTestsEnv.AURELIA_LS_INSTALLED_PRODUCT_PATH)
               .toBe(productRoot);
             expect(options.launchArgs).not.toContain("--disable-extensions");
-            writeFileSync(options.extensionTestsEnv.AURELIA_LS_EXTENSION_HOST_COMPLETION, JSON.stringify({
-              shard: options.extensionTestsEnv.AURELIA_LS_EXTENSION_HOST_SHARD,
-              grep: options.extensionTestsEnv.AURELIA_LS_EXTENSION_HOST_GREP,
-              registered: 1, selected: 1, passed: 1,
-            }));
+            completeMockLaunch(options);
           },
         },
         gitState: () => ({ head: repositoryHead, status: "", submodules: "exact" }),
@@ -1075,8 +1081,9 @@ describe("Extension Host support runner", () => {
             reporter.report({ stage: "resolvedVersion", version: "1.123.4" });
             return "mock-vscode";
           },
-          runTests: async () => {
+          runTests: async (options: { extensionTestsEnv: Record<string, string> }) => {
             writeFileSync(join(root, "dist", "server", "main.cjs"), "module.exports = 'mutated';\n");
+            completeMockLaunch(options);
           },
         },
         staticContractHasher: () => contract.extensionHostStaticContractSha256(root),
@@ -3200,11 +3207,12 @@ function readExecutionProbe(): ExecutionProbe {
               argument.startsWith("--user-data-dir=")),
           });
           await new Promise((resolve) => setImmediate(resolve));
-          writeFileSync(options.extensionTestsEnv.AURELIA_LS_EXTENSION_HOST_COMPLETION, JSON.stringify({
-            shard: options.extensionTestsEnv.AURELIA_LS_EXTENSION_HOST_SHARD,
-            grep: options.extensionTestsEnv.AURELIA_LS_EXTENSION_HOST_GREP,
+          // This probe runs in its own Node process, outside the Vitest harness.
+          const env = options.extensionTestsEnv;
+          writeFileSync(env.AURELIA_LS_EXTENSION_HOST_COMPLETION, JSON.stringify({
+            shard: env.AURELIA_LS_EXTENSION_HOST_SHARD, grep: env.AURELIA_LS_EXTENSION_HOST_GREP,
             registered: 1, selected: 1, passed: 1,
-          }));
+          }), { flag: "wx" });
           activeLaunches -= 1;
         },
       },
