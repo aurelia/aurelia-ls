@@ -250,6 +250,7 @@ describe("BindingUncertaintyExplanationFeature", () => {
     ["absent", refusedResponse("subjectAbsent")],
     ["ambiguous", refusedResponse("subjectAmbiguous", "ambiguous")],
     ["unanswered", explainedResponse([], { answer: { ...answer(), result: "invalid" } })],
+    ["inapplicable", explainedResponse([], { answer: answer("exact", "not-applicable") })],
   ])("refuses an %s subject instead of guessing", async (_kind, response) => {
     const harness = createHarness({ responses: [response] });
 
@@ -316,6 +317,18 @@ describe("BindingUncertaintyExplanationFeature", () => {
     expect(harness.recorded.shownDocuments[0]?.opts).toEqual(expect.objectContaining({
       selection: expect.objectContaining({ start: expect.objectContaining({ line: 21 }) }),
     }));
+  });
+
+  test("does not navigate on a fresh exact response with inapplicable coverage", async () => {
+    const initial = explainedResponse([sourceStep()]);
+    const fresh = explainedResponse([sourceStep()], { answer: answer("exact", "not-applicable") });
+    const harness = createHarness({ responses: [initial, fresh], selectModalButton: true });
+
+    await runCommand(harness);
+
+    expect(harness.getBindingUncertaintyExplanation).toHaveBeenCalledTimes(2);
+    expect(harness.recorded.shownDocuments).toEqual([]);
+    expect(harness.informationCalls.at(-1)?.[0]).toMatch(/binding changed/u);
   });
 
   test("refuses source navigation when the fresh subject key changes", async () => {

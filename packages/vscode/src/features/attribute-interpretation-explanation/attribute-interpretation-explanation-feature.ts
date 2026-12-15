@@ -10,17 +10,12 @@ import { AureliaCommand } from "../../product-contract.js";
 import type { VscodeApi } from "../../vscode-api.js";
 import {
   compareProtocolPositions,
-  explanationDocument,
-  explanationDocumentIsCurrent,
-  explanationStepKey,
-  isNonNegativeInteger,
-  isProtocolPositionLike,
-  isProtocolRangeLike,
-  openExplanationSource,
+  exactExplanation,
+  explanationActionOrigin,
+  isExplanationActionSeed,
   presentNativeExplanation,
-  protocolPositionWithinRange,
+  presentVerifiedExplanation,
   protocolRangesEqual,
-  sourceBackedExplanationSteps,
 } from "../explanation/native-explanation.js";
 import { attributeDetail, readAuthoredRange } from "./attribute-detail.js";
 
@@ -41,70 +36,27 @@ export const AttributeInterpretationExplanationFeature: ClientFeature = {
   activate: (ctx, own) => {
     own(ctx.vscode.commands.registerCommand(AureliaCommand.ExplainAttributeInterpretation, (value: unknown) =>
       ctx.errors.capture("command.explainAttributeInterpretation", async () => {
-        const seed = attributeInterpretationExplanationSeed(value);
-        if (seed == null) {
-          await ctx.vscode.window.showInformationMessage(INVALID_ACTION_MESSAGE);
-          return false;
-        }
-        const document = await explanationDocument(ctx.vscode, seed.uri);
-        if (document == null) {
-          await ctx.vscode.window.showInformationMessage(INVALID_ACTION_MESSAGE);
-          return false;
-        }
-        const invocationVersion = document.version;
-        if (invocationVersion !== seed.documentVersion) {
-          await ctx.vscode.window.showInformationMessage(STALE_ACTION_MESSAGE);
-          return false;
-        }
-
-        const response = await ctx.lsp.getAttributeInterpretationExplanation(seed);
-        if (!explanationDocumentIsCurrent(ctx.vscode, document, seed, invocationVersion)) {
-          await ctx.vscode.window.showInformationMessage(STALE_ACTION_MESSAGE);
-          return false;
-        }
-        const current = currentExplanation(ctx.vscode, document, seed, response);
-        if (current == null) {
-          await ctx.vscode.window.showInformationMessage(explanationRefusalMessage(response));
-          return false;
-        }
-
-        const selected = await presentNativeExplanation(ctx.vscode, {
-          ...current,
-          conclusion: {
-            title: current.conclusion.title,
-            explanation: attributeDetail(ctx.vscode, document, current),
-            action: "",
-          },
-        }, step => step.kind === "requery" ? "Show attribute" : step.label);
-        if (selected == null) return true;
-        if (!explanationDocumentIsCurrent(ctx.vscode, document, seed, invocationVersion)) {
-          await ctx.vscode.window.showInformationMessage(STALE_ACTION_MESSAGE);
-          return false;
-        }
-
-        const freshResponse = await ctx.lsp.getAttributeInterpretationExplanation(seed);
-        if (!explanationDocumentIsCurrent(ctx.vscode, document, seed, invocationVersion)) {
-          await ctx.vscode.window.showInformationMessage(STALE_ACTION_MESSAGE);
-          return false;
-        }
-        const fresh = currentExplanation(ctx.vscode, document, seed, freshResponse);
-        if (fresh == null || fresh.subject.subjectKey !== current.subject.subjectKey) {
-          await ctx.vscode.window.showInformationMessage(STALE_ACTION_MESSAGE);
-          return false;
-        }
-        const matchingSteps = sourceBackedExplanationSteps(fresh)
-          .filter((step) => explanationStepKey(step) === selected.stepKey);
-        if (matchingSteps.length !== 1) {
-          await ctx.vscode.window.showInformationMessage(STALE_ACTION_MESSAGE);
-          return false;
-        }
-        const step = matchingSteps[0]!;
-        return openExplanationSource(
-          ctx.vscode,
-          step.source,
-          "The exact source for this attribute explanation could not be opened.",
-          step.kind === "requery" ? document : undefined,
+        const origin = await explanationActionOrigin(
+          ctx.vscode, attributeInterpretationExplanationSeed(value), INVALID_ACTION_MESSAGE,
         );
+        if (!origin) return false;
+        const { document, seed } = origin;
+        return presentVerifiedExplanation(ctx.vscode, document, seed, {
+          request: () => ctx.lsp.getAttributeInterpretationExplanation(seed),
+          select: response => currentExplanation(ctx.vscode, document, seed, response),
+          subjectKey: explanation => explanation.subject.subjectKey,
+          refusal: explanationRefusalMessage,
+          staleMessage: STALE_ACTION_MESSAGE,
+          unavailableMessage: "The exact source for this attribute explanation could not be opened.",
+          present: explanation => presentNativeExplanation(ctx.vscode, {
+            ...explanation,
+            conclusion: {
+              title: explanation.conclusion.title,
+              explanation: attributeDetail(ctx.vscode, document, explanation),
+              action: "",
+            },
+          }, step => step.kind === "requery" ? "Show attribute" : step.label),
+        });
       }, { notify: false }).then(async (outcome) => {
         if (!outcome.ok) await ctx.vscode.window.showInformationMessage(REQUEST_FAILED_MESSAGE);
         return outcome;
@@ -112,25 +64,10 @@ export const AttributeInterpretationExplanationFeature: ClientFeature = {
   },
 };
 
-function attributeInterpretationExplanationSeed(
-  value: unknown,
-): AttributeInterpretationExplanationParams | null {
-  if (value == null || typeof value !== "object" || Array.isArray(value)) return null;
-  const candidate = value as Record<string, unknown>;
-  if (
-    typeof candidate["uri"] !== "string"
-    || candidate["uri"].length === 0
-    || typeof candidate["projectKey"] !== "string"
-    || candidate["projectKey"].length === 0
-    || !isNonNegativeInteger(candidate["documentVersion"])
-    || !isProtocolPositionLike(candidate["position"])
-    || !isProtocolRangeLike(candidate["range"])
-    || !protocolPositionWithinRange(candidate["position"], candidate["range"])
-    || compareProtocolPositions(candidate["position"], candidate["range"].start) !== 0
-  ) {
-    return null;
-  }
-  return candidate as unknown as AttributeInterpretationExplanationParams;
+function attributeInterpretationExplanationSeed(value: unknown): AttributeInterpretationExplanationParams | null {
+  return isExplanationActionSeed(value) && compareProtocolPositions(value.position, value.range.start) === 0
+    ? value
+    : null;
 }
 
 function currentExplanation(
@@ -139,17 +76,8 @@ function currentExplanation(
   seed: AttributeInterpretationExplanationParams,
   response: AttributeInterpretationExplanationResponse | null,
 ): AttributeInterpretationExplanation | null {
-  if (
-    response == null
-    || response.documentVersion !== seed.documentVersion
-    || response.answer?.result !== "answered"
-    || response.answer.selection !== "exact"
-    || response.answer.coverage === "not-applicable"
-    || response.result.status !== "explained"
-  ) {
-    return null;
-  }
-  const explanation = response.result.explanation;
+  const explanation = exactExplanation(seed, response);
+  if (!explanation) return null;
   const subject = explanation.subject;
   if (
     subject.projectKey !== seed.projectKey

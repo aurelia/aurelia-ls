@@ -245,6 +245,7 @@ describe("CapabilityExplanationFeature", () => {
     ["absent", refusedResponse("subjectAbsent")],
     ["ambiguous", refusedResponse("subjectAmbiguous", "ambiguous")],
     ["invalid", explainedResponse([], { answer: { ...answer(), result: "invalid" } })],
+    ["inapplicable", explainedResponse([], { answer: answer("exact", "not-applicable") })],
   ])("refuses a %s answer instead of guessing", async (_kind, response) => {
     const harness = createHarness({ responses: [response] });
 

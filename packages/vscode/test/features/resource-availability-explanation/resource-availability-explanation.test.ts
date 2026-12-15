@@ -422,6 +422,28 @@ describe("resource availability explanation", () => {
     expect(harness.recorded.shownDocuments).toEqual([]);
   });
 
+  test("does not reveal a destination if the template changes while loading that destination", async () => {
+    const harness = createHarness({
+      responses: [explainedResponse("scope:one", [sourceStep(5)]), explainedResponse("scope:one", [sourceStep(12)])],
+      selectModalButton: true,
+    });
+    const { workspace } = harness.stubVscode;
+    const open = workspace.openTextDocument;
+    workspace.openTextDocument = async target => {
+      const source = await open(target);
+      harness.document.version++;
+      return source;
+    };
+
+    const result = await explainResourceAvailability(harness.ctx, harness.provider, harness.liveTarget);
+
+    expect(harness.getResourceAvailabilityExplanation).toHaveBeenCalledTimes(2);
+    expect(harness.document.version).toBe(8);
+    expect(harness.recorded.shownDocuments).toEqual([]);
+    expect(harness.informationCalls.at(-1)?.[0]).toMatch(/active template changed/u);
+    expect(result).toBe(false);
+  });
+
   test("requeries a source action and requires the same subject plus one unique fresh step", async () => {
     const initial = explainedResponse("scope:one", [sourceStep(5)]);
     const fresh = explainedResponse("scope:one", [sourceStep(12)]);

@@ -1,3 +1,4 @@
+import type { RuntimeAnswerTransport } from "@aurelia-ls/language-server/protocol";
 import type { MessageItem, TextDocument } from "vscode";
 import { sameDocumentUri } from "../../core/uri-identity.js";
 import {
@@ -16,7 +17,7 @@ export interface ProtocolRangeLike {
   readonly end: ProtocolPositionLike;
 }
 
-export interface ExplanationSeedLike {
+interface ExplanationSeedLike {
   readonly uri: string;
   readonly documentVersion: number;
 }
@@ -57,7 +58,37 @@ export interface ExplanationButton extends MessageItem {
   readonly stepKey: string;
 }
 
-export async function explanationDocument(
+interface ActionSeed extends ExplanationSeedLike {
+  readonly projectKey: string;
+  readonly position: ProtocolPositionLike;
+  readonly range: ProtocolRangeLike;
+}
+
+/** Just the shared action shape. Each command checks its own cursor and subject. */
+export function isExplanationActionSeed(value: unknown): value is ActionSeed {
+  if (value == null || typeof value !== "object" || Array.isArray(value)) return false;
+  const seed = value as Record<string, unknown>;
+  return typeof seed["uri"] === "string" && seed["uri"].length > 0
+    && typeof seed["projectKey"] === "string" && seed["projectKey"].length > 0
+    && isNonNegativeInteger(seed["documentVersion"])
+    && isProtocolPositionLike(seed["position"])
+    && isProtocolRangeLike(seed["range"]);
+}
+
+export async function explanationActionOrigin<Seed extends ActionSeed>(
+  vscode: VscodeApi,
+  seed: Seed | null,
+  invalidMessage: string,
+) {
+  if (seed != null) {
+    const document = await explanationDocument(vscode, seed.uri);
+    if (document) return { document, seed };
+  }
+  await vscode.window.showInformationMessage(invalidMessage);
+  return null;
+}
+
+async function explanationDocument(
   vscode: VscodeApi,
   uri: string,
 ): Promise<TextDocument | null> {
@@ -132,7 +163,7 @@ export async function presentNativeExplanation<TStep extends NativeExplanationNe
   return selected ?? null;
 }
 
-export function sourceBackedExplanationSteps<TStep extends NativeExplanationNextStep>(
+function sourceBackedExplanationSteps<TStep extends NativeExplanationNextStep>(
   explanation: { readonly nextSteps: readonly TStep[] },
 ): TStep[] {
   return explanation.nextSteps.filter((step) =>
@@ -140,24 +171,88 @@ export function sourceBackedExplanationSteps<TStep extends NativeExplanationNext
   );
 }
 
-export function explanationStepKey(step: NativeExplanationNextStep): string {
+function explanationStepKey(step: NativeExplanationNextStep): string {
   return JSON.stringify([step.kind, step.label, step.relatedQueryKind]);
 }
 
-export async function openExplanationSource(
+/** A partial answer can explain its uncertainty; an inapplicable one cannot. */
+export function hasExplanationCoverage(coverage: RuntimeAnswerTransport["coverage"]): boolean {
+  return coverage === "complete" || coverage === "open" || coverage === "truncated";
+}
+
+type ExplanationReply<T> = {
+  readonly documentVersion: number | null;
+  readonly answer: Pick<RuntimeAnswerTransport, "result" | "selection" | "coverage"> | null;
+  readonly result: { readonly status: "explained"; readonly explanation: T } | { readonly status: "refused" };
+};
+
+export function exactExplanation<T>(seed: ExplanationSeedLike, response: ExplanationReply<T> | null): T | null {
+  return response?.documentVersion === seed.documentVersion
+    && response.answer?.result === "answered"
+    && response.answer.selection === "exact"
+    && hasExplanationCoverage(response.answer.coverage)
+    && response.result.status === "explained"
+    ? response.result.explanation
+    : null;
+}
+
+/**
+ * The button identifies a step, not a destination. Read again and follow
+ * only the one current step for the same subject. Per-feature admission,
+ * subject identity and interpretation of the evidence stay with the caller.
+ */
+export async function presentVerifiedExplanation<Reply, Explanation extends NativeExplanation>(
   vscode: VscodeApi,
-  source: NativeExplanationSourceTarget,
-  unavailableMessage: string,
-  verifiedDocument?: TextDocument,
+  document: TextDocument,
+  seed: ExplanationSeedLike,
+  feature: {
+    /** Resource selection may already have read the requested scope. */
+    initial?: { readonly response: Reply; readonly invocationVersion: number };
+    request: () => Promise<Reply>;
+    select: (response: Reply) => Explanation | null;
+    subjectKey: (explanation: Explanation) => string;
+    refusal: (response: Reply) => string;
+    staleMessage: string;
+    unavailableMessage: string;
+    present?: (explanation: Explanation) => Promise<ExplanationButton | null>;
+  },
 ): Promise<boolean> {
-  if (source.state !== "available") return false;
+  const invocationVersion = feature.initial?.invocationVersion ?? document.version;
+  const current = () => explanationDocumentIsCurrent(vscode, document, seed, invocationVersion);
+  const refuse = async (message = feature.staleMessage) => {
+    await vscode.window.showInformationMessage(message);
+    return false;
+  };
+  if (!feature.initial && !current()) return refuse();
+  const first = feature.initial ? feature.initial.response : await feature.request();
+  if (!current()) return refuse();
+  const initial = feature.select(first);
+  if (!initial) return refuse(feature.refusal(first));
+  const key = feature.subjectKey(initial);
+  const selected = feature.present
+    ? await feature.present(initial)
+    : await presentNativeExplanation(vscode, initial);
+  if (!selected) return true;
+  if (!current()) return refuse();
+
+  const response = await feature.request();
+  if (!current()) return refuse();
+  const fresh = feature.select(response);
+  if (!fresh || feature.subjectKey(fresh) !== key) return refuse();
+  const matches = sourceBackedExplanationSteps(fresh)
+    .filter(step => explanationStepKey(step) === selected.stepKey);
+  if (matches.length !== 1) return refuse();
+  const step = matches[0]!;
+  if (step.source.state !== "available") return refuse();
+  const { uri, range } = step.source.location;
   try {
-    // For a return to the verified subject, don't reopen by URI between
-    // checking its version and selecting its exact range.
-    if (verifiedDocument && !sameDocumentUri(vscode, verifiedDocument.uri, source.location.uri)) return false;
-    const document = verifiedDocument ?? await vscode.workspace.openTextDocument(vscode.Uri.parse(source.location.uri, true));
-    const { range } = source.location;
-    await vscode.window.showTextDocument(document, {
+    // An actionable requery returns to the verified origin, not a different
+    // document later opened under the same URI.
+    const target = step.kind === "requery" && sameDocumentUri(vscode, document.uri, uri)
+      ? document
+      : await vscode.workspace.openTextDocument(vscode.Uri.parse(uri, true));
+    if (!current()) return refuse();
+    await vscode.window.showTextDocument(target, {
       preview: true,
       selection: new vscode.Range(
         new vscode.Position(range.start.line, range.start.character),
@@ -166,12 +261,11 @@ export async function openExplanationSource(
     });
     return true;
   } catch {
-    await vscode.window.showInformationMessage(unavailableMessage);
-    return false;
+    return refuse(feature.unavailableMessage);
   }
 }
 
-export function isProtocolPositionLike(value: unknown): value is ProtocolPositionLike {
+function isProtocolPositionLike(value: unknown): value is ProtocolPositionLike {
   if (value == null || typeof value !== "object" || Array.isArray(value)) return false;
   const position = value as Record<string, unknown>;
   return isNonNegativeInteger(position["line"]) && isNonNegativeInteger(position["character"]);
@@ -210,6 +304,6 @@ export function compareProtocolPositions(
   return left.line === right.line ? left.character - right.character : left.line - right.line;
 }
 
-export function isNonNegativeInteger(value: unknown): value is number {
+function isNonNegativeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }

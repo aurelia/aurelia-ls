@@ -8,22 +8,13 @@ import { sameDocumentUri } from "../../core/uri-identity.js";
 import { AureliaCommand } from "../../product-contract.js";
 import type { VscodeApi } from "../../vscode-api.js";
 import {
-  explanationDocument,
-  explanationDocumentIsCurrent,
-  explanationStepKey,
-  isNonNegativeInteger,
-  isProtocolPositionLike,
-  isProtocolRangeLike,
-  openExplanationSource,
-  presentNativeExplanation,
+  exactExplanation,
+  explanationActionOrigin,
+  isExplanationActionSeed,
+  presentVerifiedExplanation,
   protocolPositionWithinRange,
   protocolRangesEqual,
-  sourceBackedExplanationSteps,
 } from "../explanation/native-explanation.js";
-
-type CurrentExplanation = {
-  readonly explanation: BindingUncertaintyExplanation;
-};
 
 const INVALID_ACTION_MESSAGE =
   "This Aurelia binding explanation is no longer valid. Request code actions again.";
@@ -42,64 +33,19 @@ export const BindingUncertaintyExplanationFeature: ClientFeature = {
   activate: (ctx, own) => {
     own(ctx.vscode.commands.registerCommand(AureliaCommand.ExplainBindingUncertainty, (value: unknown) =>
       ctx.errors.capture("command.explainBindingUncertainty", async () => {
-        const seed = bindingUncertaintyExplanationSeed(value);
-        if (seed == null) {
-          await ctx.vscode.window.showInformationMessage(INVALID_ACTION_MESSAGE);
-          return false;
-        }
-        const document = await explanationDocument(ctx.vscode, seed.uri);
-        if (document == null) {
-          await ctx.vscode.window.showInformationMessage(INVALID_ACTION_MESSAGE);
-          return false;
-        }
-        const invocationVersion = document.version;
-        if (invocationVersion !== seed.documentVersion) {
-          await ctx.vscode.window.showInformationMessage(STALE_ACTION_MESSAGE);
-          return false;
-        }
-
-        const response = await ctx.lsp.getBindingUncertaintyExplanation(seed);
-        if (!explanationDocumentIsCurrent(ctx.vscode, document, seed, invocationVersion)) {
-          await ctx.vscode.window.showInformationMessage(STALE_ACTION_MESSAGE);
-          return false;
-        }
-        const current = currentExplanation(ctx.vscode, seed, response);
-        if (current == null) {
-          await ctx.vscode.window.showInformationMessage(explanationRefusalMessage(response));
-          return false;
-        }
-
-        const selected = await presentNativeExplanation(ctx.vscode, current.explanation);
-        if (selected == null) return true;
-        if (!explanationDocumentIsCurrent(ctx.vscode, document, seed, invocationVersion)) {
-          await ctx.vscode.window.showInformationMessage(STALE_ACTION_MESSAGE);
-          return false;
-        }
-
-        const freshResponse = await ctx.lsp.getBindingUncertaintyExplanation(seed);
-        if (!explanationDocumentIsCurrent(ctx.vscode, document, seed, invocationVersion)) {
-          await ctx.vscode.window.showInformationMessage(STALE_ACTION_MESSAGE);
-          return false;
-        }
-        const fresh = currentExplanation(ctx.vscode, seed, freshResponse);
-        if (
-          fresh == null
-          || fresh.explanation.subject.subjectKey !== current.explanation.subject.subjectKey
-        ) {
-          await ctx.vscode.window.showInformationMessage(STALE_ACTION_MESSAGE);
-          return false;
-        }
-        const matchingSteps = sourceBackedExplanationSteps(fresh.explanation)
-          .filter((step) => explanationStepKey(step) === selected.stepKey);
-        if (matchingSteps.length !== 1) {
-          await ctx.vscode.window.showInformationMessage(STALE_ACTION_MESSAGE);
-          return false;
-        }
-        return openExplanationSource(
-          ctx.vscode,
-          matchingSteps[0]!.source,
-          "The exact source for this binding explanation could not be opened.",
+        const origin = await explanationActionOrigin(
+          ctx.vscode, bindingUncertaintyExplanationSeed(value), INVALID_ACTION_MESSAGE,
         );
+        if (!origin) return false;
+        const { document, seed } = origin;
+        return presentVerifiedExplanation(ctx.vscode, document, seed, {
+          request: () => ctx.lsp.getBindingUncertaintyExplanation(seed),
+          select: response => currentExplanation(ctx.vscode, seed, response),
+          subjectKey: explanation => explanation.subject.subjectKey,
+          refusal: explanationRefusalMessage,
+          staleMessage: STALE_ACTION_MESSAGE,
+          unavailableMessage: "The exact source for this binding explanation could not be opened.",
+        });
       }, { notify: false }).then(async (outcome) => {
         if (!outcome.ok) await ctx.vscode.window.showInformationMessage(REQUEST_FAILED_MESSAGE);
         return outcome;
@@ -108,38 +54,18 @@ export const BindingUncertaintyExplanationFeature: ClientFeature = {
 };
 
 function bindingUncertaintyExplanationSeed(value: unknown): BindingUncertaintyExplanationParams | null {
-  if (value == null || typeof value !== "object" || Array.isArray(value)) return null;
-  const candidate = value as Record<string, unknown>;
-  if (
-    typeof candidate["uri"] !== "string"
-    || candidate["uri"].length === 0
-    || typeof candidate["projectKey"] !== "string"
-    || candidate["projectKey"].length === 0
-    || !isNonNegativeInteger(candidate["documentVersion"])
-    || !isProtocolPositionLike(candidate["position"])
-    || !isProtocolRangeLike(candidate["range"])
-    || !protocolPositionWithinRange(candidate["position"], candidate["range"])
-  ) {
-    return null;
-  }
-  return candidate as unknown as BindingUncertaintyExplanationParams;
+  return isExplanationActionSeed(value) && protocolPositionWithinRange(value.position, value.range)
+    ? value
+    : null;
 }
 
 function currentExplanation(
   vscode: VscodeApi,
   seed: BindingUncertaintyExplanationParams,
   response: BindingUncertaintyExplanationResponse | null,
-): CurrentExplanation | null {
-  if (
-    response == null
-    || response.documentVersion !== seed.documentVersion
-    || response.answer?.result !== "answered"
-    || response.answer.selection !== "exact"
-    || response.result.status !== "explained"
-  ) {
-    return null;
-  }
-  const explanation = response.result.explanation;
+): BindingUncertaintyExplanation | null {
+  const explanation = exactExplanation(seed, response);
+  if (!explanation) return null;
   const subject = explanation.subject;
   if (
     subject.projectKey !== seed.projectKey
@@ -151,7 +77,7 @@ function currentExplanation(
   ) {
     return null;
   }
-  return { explanation };
+  return explanation;
 }
 
 function explanationRefusalMessage(response: BindingUncertaintyExplanationResponse | null): string {

@@ -9,22 +9,13 @@ import { AureliaCommand } from "../../product-contract.js";
 import type { VscodeApi } from "../../vscode-api.js";
 import {
   compareProtocolPositions,
-  explanationDocument,
-  explanationDocumentIsCurrent,
-  explanationStepKey,
-  isNonNegativeInteger,
-  isProtocolPositionLike,
-  isProtocolRangeLike,
-  openExplanationSource,
-  presentNativeExplanation,
+  exactExplanation,
+  explanationActionOrigin,
+  isExplanationActionSeed,
+  presentVerifiedExplanation,
   protocolPositionWithinRange,
   protocolRangesOverlap,
-  sourceBackedExplanationSteps,
 } from "../explanation/native-explanation.js";
-
-type CurrentExplanation = {
-  readonly explanation: FrameworkCapabilityExplanation;
-};
 
 const INVALID_ACTION_MESSAGE =
   "This Aurelia explanation action is no longer valid. Request code actions again.";
@@ -43,64 +34,19 @@ export const CapabilityExplanationFeature: ClientFeature = {
   activate: (ctx, own) => {
     own(ctx.vscode.commands.registerCommand(AureliaCommand.ExplainFrameworkCapability, (value: unknown) =>
       ctx.errors.capture("command.explainFrameworkCapability", async () => {
-        const seed = frameworkCapabilityExplanationSeed(value);
-        if (seed == null) {
-          await ctx.vscode.window.showInformationMessage(INVALID_ACTION_MESSAGE);
-          return false;
-        }
-        const document = await explanationDocument(ctx.vscode, seed.uri);
-        if (document == null) {
-          await ctx.vscode.window.showInformationMessage(INVALID_ACTION_MESSAGE);
-          return false;
-        }
-        const invocationVersion = document.version;
-        if (invocationVersion !== seed.documentVersion) {
-          await ctx.vscode.window.showInformationMessage(STALE_ACTION_MESSAGE);
-          return false;
-        }
-
-        const response = await ctx.lsp.getFrameworkCapabilityExplanation(seed);
-        if (!explanationDocumentIsCurrent(ctx.vscode, document, seed, invocationVersion)) {
-          await ctx.vscode.window.showInformationMessage(STALE_ACTION_MESSAGE);
-          return false;
-        }
-        const current = currentExplanation(ctx.vscode, seed, response);
-        if (current == null) {
-          await ctx.vscode.window.showInformationMessage(explanationRefusalMessage(response));
-          return false;
-        }
-
-        const selected = await presentNativeExplanation(ctx.vscode, current.explanation);
-        if (selected == null) return true;
-        if (!explanationDocumentIsCurrent(ctx.vscode, document, seed, invocationVersion)) {
-          await ctx.vscode.window.showInformationMessage(STALE_ACTION_MESSAGE);
-          return false;
-        }
-
-        const freshResponse = await ctx.lsp.getFrameworkCapabilityExplanation(seed);
-        if (!explanationDocumentIsCurrent(ctx.vscode, document, seed, invocationVersion)) {
-          await ctx.vscode.window.showInformationMessage(STALE_ACTION_MESSAGE);
-          return false;
-        }
-        const fresh = currentExplanation(ctx.vscode, seed, freshResponse);
-        if (
-          fresh == null
-          || explanationSubjectKey(fresh.explanation) !== explanationSubjectKey(current.explanation)
-        ) {
-          await ctx.vscode.window.showInformationMessage(STALE_ACTION_MESSAGE);
-          return false;
-        }
-        const matchingSteps = sourceBackedExplanationSteps(fresh.explanation)
-          .filter((step) => explanationStepKey(step) === selected.stepKey);
-        if (matchingSteps.length !== 1) {
-          await ctx.vscode.window.showInformationMessage(STALE_ACTION_MESSAGE);
-          return false;
-        }
-        return openExplanationSource(
-          ctx.vscode,
-          matchingSteps[0]!.source,
-          "The exact source for this explanation could not be opened.",
+        const origin = await explanationActionOrigin(
+          ctx.vscode, frameworkCapabilityExplanationSeed(value), INVALID_ACTION_MESSAGE,
         );
+        if (!origin) return false;
+        const { document, seed } = origin;
+        return presentVerifiedExplanation(ctx.vscode, document, seed, {
+          request: () => ctx.lsp.getFrameworkCapabilityExplanation(seed),
+          select: response => currentExplanation(ctx.vscode, seed, response),
+          subjectKey: explanationSubjectKey,
+          refusal: explanationRefusalMessage,
+          staleMessage: STALE_ACTION_MESSAGE,
+          unavailableMessage: "The exact source for this explanation could not be opened.",
+        });
       }, { notify: false }).then(async (outcome) => {
         if (!outcome.ok) await ctx.vscode.window.showInformationMessage(REQUEST_FAILED_MESSAGE);
         return outcome;
@@ -109,40 +55,20 @@ export const CapabilityExplanationFeature: ClientFeature = {
 };
 
 function frameworkCapabilityExplanationSeed(value: unknown): FrameworkCapabilityExplanationParams | null {
-  if (value == null || typeof value !== "object" || Array.isArray(value)) return null;
-  const candidate = value as Record<string, unknown>;
-  if (
-    typeof candidate["uri"] !== "string"
-    || candidate["uri"].length === 0
-    || typeof candidate["projectKey"] !== "string"
-    || candidate["projectKey"].length === 0
-    || typeof candidate["frameworkCapability"] !== "string"
-    || candidate["frameworkCapability"].length === 0
-    || !isNonNegativeInteger(candidate["documentVersion"])
-    || !isProtocolPositionLike(candidate["position"])
-    || !isProtocolRangeLike(candidate["range"])
-    || compareProtocolPositions(candidate["position"], candidate["range"].start) !== 0
-  ) {
-    return null;
-  }
-  return candidate as unknown as FrameworkCapabilityExplanationParams;
+  if (!isExplanationActionSeed(value) || compareProtocolPositions(value.position, value.range.start) !== 0
+    || !("frameworkCapability" in value) || typeof value.frameworkCapability !== "string"
+    || value.frameworkCapability.length === 0) return null;
+  // The server owns the capability vocabulary and distinguishes an unknown capability.
+  return value as FrameworkCapabilityExplanationParams;
 }
 
 function currentExplanation(
   vscode: VscodeApi,
   seed: FrameworkCapabilityExplanationParams,
   response: FrameworkCapabilityExplanationResponse | null,
-): CurrentExplanation | null {
-  if (
-    response == null
-    || response.documentVersion !== seed.documentVersion
-    || response.answer?.result !== "answered"
-    || response.answer.selection !== "exact"
-    || response.result.status !== "explained"
-  ) {
-    return null;
-  }
-  const explanation = response.result.explanation;
+): FrameworkCapabilityExplanation | null {
+  const explanation = exactExplanation(seed, response);
+  if (!explanation) return null;
   const subject = explanation.subject;
   if (
     subject.projectKey !== seed.projectKey
@@ -154,7 +80,7 @@ function currentExplanation(
   ) {
     return null;
   }
-  return { explanation };
+  return explanation;
 }
 
 function explanationRefusalMessage(response: FrameworkCapabilityExplanationResponse | null): string {

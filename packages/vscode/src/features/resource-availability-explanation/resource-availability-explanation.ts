@@ -3,7 +3,7 @@ import type {
   ResourceAvailabilityExplanationContender,
   ResourceAvailabilityExplanationParams,
 } from "@aurelia-ls/language-server/protocol";
-import type { QuickPickItem, TextDocument } from "vscode";
+import type { QuickPickItem } from "vscode";
 import type { ClientContext } from "../../core/context.js";
 import { isTemplateLanguageId } from "../../template-language.js";
 import { sameDocumentUri } from "../../core/uri-identity.js";
@@ -13,11 +13,10 @@ import type {
 } from "../../types.js";
 import {
   explanationDocumentIsCurrent,
-  explanationStepKey,
-  openExplanationSource,
-  presentNativeExplanation,
+  exactExplanation,
+  presentVerifiedExplanation,
   protocolPositionWithinRange,
-  sourceBackedExplanationSteps,
+  hasExplanationCoverage,
 } from "../explanation/native-explanation.js";
 import { templateScopeQuickPickPresentations } from "../resource-discovery/presentation.js";
 
@@ -28,10 +27,6 @@ export interface ResourceAvailabilityExplanationSubjectProvider {
 interface FrozenAvailabilitySeed {
   readonly workspaceKey: string;
   readonly params: ResourceAvailabilityExplanationParams;
-}
-
-interface CurrentAvailabilityExplanation {
-  readonly explanation: ResourceAvailabilityExplanation;
 }
 
 interface ScopeQuickPickItem extends QuickPickItem {
@@ -88,7 +83,7 @@ export async function explainResourceAvailability(
   };
 
   let response = await requestExplanation(ctx, seed);
-  if (!seedDocumentIsCurrent(ctx, document, seed, invocationVersion)) {
+  if (!explanationDocumentIsCurrent(ctx.vscode, document, seed.params, invocationVersion)) {
     await ctx.vscode.window.showInformationMessage(STALE_TEMPLATE_MESSAGE);
     return false;
   }
@@ -105,7 +100,7 @@ export async function explainResourceAvailability(
       `${response.workspace.name} · ${seed.params.projectKey}`,
     );
     if (selected == null) return true;
-    if (!seedDocumentIsCurrent(ctx, document, seed, invocationVersion)) {
+    if (!explanationDocumentIsCurrent(ctx.vscode, document, seed.params, invocationVersion)) {
       await ctx.vscode.window.showInformationMessage(STALE_TEMPLATE_MESSAGE);
       return false;
     }
@@ -117,48 +112,17 @@ export async function explainResourceAvailability(
       },
     };
     response = await requestExplanation(ctx, seed);
-    if (!seedDocumentIsCurrent(ctx, document, seed, invocationVersion)) {
-      await ctx.vscode.window.showInformationMessage(STALE_TEMPLATE_MESSAGE);
-      return false;
-    }
   }
 
-  const current = currentExplanation(ctx, seed, response);
-  if (current == null) {
-    await ctx.vscode.window.showInformationMessage(explanationRefusalMessage(response));
-    return false;
-  }
-  const selected = await presentNativeExplanation(ctx.vscode, current.explanation);
-  if (selected == null) return true;
-  if (!seedDocumentIsCurrent(ctx, document, seed, invocationVersion)) {
-    await ctx.vscode.window.showInformationMessage(STALE_TEMPLATE_MESSAGE);
-    return false;
-  }
-
-  const freshResponse = await requestExplanation(ctx, seed);
-  if (!seedDocumentIsCurrent(ctx, document, seed, invocationVersion)) {
-    await ctx.vscode.window.showInformationMessage(STALE_TEMPLATE_MESSAGE);
-    return false;
-  }
-  const fresh = currentExplanation(ctx, seed, freshResponse);
-  if (
-    fresh == null
-    || fresh.explanation.subject.subjectKey !== current.explanation.subject.subjectKey
-  ) {
-    await ctx.vscode.window.showInformationMessage(STALE_TEMPLATE_MESSAGE);
-    return false;
-  }
-  const matchingSteps = sourceBackedExplanationSteps(fresh.explanation)
-    .filter((step) => explanationStepKey(step) === selected.stepKey);
-  if (matchingSteps.length !== 1) {
-    await ctx.vscode.window.showInformationMessage(STALE_TEMPLATE_MESSAGE);
-    return false;
-  }
-  return openExplanationSource(
-    ctx.vscode,
-    matchingSteps[0]!.source,
-    "The exact source for this resource availability explanation could not be opened.",
-  );
+  return presentVerifiedExplanation(ctx.vscode, document, seed.params, {
+    initial: { response, invocationVersion },
+    request: () => requestExplanation(ctx, seed),
+    select: reply => currentExplanation(ctx, seed, reply),
+    subjectKey: value => value.subject.subjectKey,
+    refusal: explanationRefusalMessage,
+    staleMessage: STALE_TEMPLATE_MESSAGE,
+    unavailableMessage: "The exact source for this resource availability explanation could not be opened.",
+  });
 }
 
 function requestExplanation(
@@ -172,19 +136,10 @@ function currentExplanation(
   ctx: ClientContext,
   seed: FrozenAvailabilitySeed,
   response: ResourceAvailabilityExplanationSnapshot | null,
-): CurrentAvailabilityExplanation | null {
-  if (
-    response == null
-    || response.workspace.key !== seed.workspaceKey
-    || response.documentVersion !== seed.params.documentVersion
-    || response.answer?.result !== "answered"
-    || response.answer.selection !== "exact"
-    || !supportedCoverage(response.answer.coverage)
-    || response.result.status !== "explained"
-  ) {
-    return null;
-  }
-  const explanation = response.result.explanation;
+): ResourceAvailabilityExplanation | null {
+  if (response?.workspace.key !== seed.workspaceKey) return null;
+  const explanation = exactExplanation(seed.params, response);
+  if (!explanation) return null;
   const subject = explanation.subject;
   const templateSource = subject.template.source;
   if (
@@ -203,7 +158,7 @@ function currentExplanation(
   ) {
     return null;
   }
-  return { explanation };
+  return explanation;
 }
 
 function isAmbiguousResponse(
@@ -223,7 +178,7 @@ function currentScopeContenders(
     || response.documentVersion !== seed.params.documentVersion
     || response.answer?.result !== "answered"
     || response.answer.selection !== "ambiguous"
-    || !supportedCoverage(response.answer.coverage)
+    || !hasExplanationCoverage(response.answer.coverage)
     || response.result.status !== "refused"
     || response.result.refusal.kind !== "subjectAmbiguous"
     || response.result.contenders.length < 2
@@ -273,19 +228,6 @@ async function selectTemplateScope(
     matchOnDescription: true,
     matchOnDetail: true,
   }) ?? null;
-}
-
-function seedDocumentIsCurrent(
-  ctx: ClientContext,
-  document: TextDocument,
-  seed: FrozenAvailabilitySeed,
-  invocationVersion: number,
-): boolean {
-  return explanationDocumentIsCurrent(ctx.vscode, document, seed.params, invocationVersion);
-}
-
-function supportedCoverage(coverage: string): boolean {
-  return coverage === "complete" || coverage === "open" || coverage === "truncated";
 }
 
 function explanationRefusalMessage(
