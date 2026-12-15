@@ -711,7 +711,7 @@ function effectSummary(instruction: TemplateInstruction, rawName: string): strin
     case TemplateInstructionKind.HydrateTemplateController:
       return `Aurelia lets ${instruction.controllerName} control a nested view.`;
     case TemplateInstructionKind.PropertyBinding:
-      return `Aurelia binds the value to ${instruction.targetProperty}.`;
+      return `Property binding targets “${instruction.targetProperty}”.`;
     case TemplateInstructionKind.Interpolation:
       return `Aurelia interpolates the value${instruction.target == null ? '' : ` into ${instruction.target}`}.`;
     case TemplateInstructionKind.ListenerBinding:

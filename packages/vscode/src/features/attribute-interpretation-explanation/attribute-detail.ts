@@ -65,9 +65,7 @@ export function attributeDetail(
   // Only an instruction-backed conclusion licenses presenting these as
   // effects. An authored target is not necessarily the property name.
   if (conclusion.kind === "instruction-backed" && evidence.effects.length > 0) {
-    paragraphs.push(evidence.effects.map(effect => effect.kind === "bind-property"
-      ? `Property binding: ${effect.summary}`
-      : effect.summary).join("\n"));
+    paragraphs.push(evidence.effects.map(effect => effect.summary).join("\n"));
   } else {
     paragraphs.push(conclusion.explanation);
   }

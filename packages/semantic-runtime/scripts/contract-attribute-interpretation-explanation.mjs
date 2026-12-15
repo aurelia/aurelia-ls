@@ -150,8 +150,40 @@ check(
   && propertyBinding.value.explanation?.evidence.syntax.command === 'to-view'
   && propertyBinding.value.explanation?.evidence.effects.some((effect) =>
     effect.kind === 'bind-property' && effect.instructionKind === 'property-binding'
+    && effect.summary === 'Property binding targets “value”.'
   ) === true,
   'Expected value.to-view syntax to retain its parsed target/command and property-binding effect.',
+);
+
+const defaultBinding = await explain(runtime, exactPath, tokenOffset(exactText, 'value.bind="selectedNullable"', 'value.bind'));
+checkExact(defaultBinding, 'instruction-backed', 'complete', 'default property binding');
+check(
+  defaultBinding.value.explanation?.conclusion.explanation === 'Property binding targets “value”.',
+  'Expected the property target rather than a description of the authored expression.',
+);
+
+const aliasedTemplate = { fixture: 'aliased-bindable-surfaces', filePath: 'src/app.html' };
+const alias = await explainFixture({
+  ...aliasedTemplate, carrier: 'display-label.bind="aliasLabel"', token: 'display-label.bind',
+});
+checkExact(alias, 'instruction-backed', 'complete', 'public bindable alias');
+check(
+  alias.value.explanation?.subject.rawName === 'display-label.bind'
+  && alias.value.explanation.evidence.syntax.target === 'display-label'
+  && alias.value.explanation.conclusion.explanation === 'Property binding targets “labelText”.',
+  'Expected the lowered property name, not the public alias or expression, in the effect summary.',
+);
+const multi = await explainFixture({
+  ...aliasedTemplate, carrier: 'display-hint="display-label.bind: aliasLabel; tone.bind: accentTone"', token: 'display-hint',
+});
+checkExact(multi, 'instruction-backed', 'complete', 'inline multi-binding');
+const effects = multi.value.explanation?.evidence.effects ?? [];
+check(
+  effects.length === 3
+  && effects.some(effect => effect.kind === 'bind-property' && effect.summary === 'Property binding targets “labelText”.')
+  && effects.some(effect => effect.kind === 'bind-property' && effect.summary === 'Property binding targets “tone”.')
+  && effects.some(effect => effect.kind === 'hydrate-attribute' && effect.summary === 'Aurelia hydrates the display-hint custom attribute.'),
+  'Expected both property targets and the independent custom attribute effect.',
 );
 
 const plain = await explain(
@@ -287,7 +319,7 @@ const hostileSpecifications = [
     token: 'value.shared',
     conclusion: 'open',
     coverage: 'open',
-    classification: 'binding-command',
+    classification: 'open',
     effectKinds: [],
     definitionName: 'effective-definitions-app',
     label: 'opaque custom binding command',
@@ -358,6 +390,13 @@ check(
 );
 const opaqueCommand = hostileAnswers[5];
 check(
+  opaqueCommand?.value.explanation?.evidence.classification?.bindingCommandName === 'shared'
+  && opaqueCommand.value.explanation.evidence.classification.openReason?.includes('ignoreAttr')
+  && opaqueCommand.value.explanation.uncertainty.reasons.includes('attribute-classification-open')
+  && opaqueCommand.value.explanation.evidence.effects.length === 0,
+  'Expected the known shared command with unresolved ignoreAttr to stay open without invented effects.',
+);
+check(
   opaqueCommand?.value.explanation?.uncertainty.state === 'open'
   && opaqueCommand.value.explanation.uncertainty.reasons.includes('binding-command-lowering-open')
   && opaqueCommand.value.explanation.evidence.lowerings.some((lowering) =>
@@ -410,6 +449,9 @@ check(
 for (const result of [
   instructionBacked,
   propertyBinding,
+  defaultBinding,
+  alias,
+  multi,
   plain,
   valueCursor,
   ambiguous,

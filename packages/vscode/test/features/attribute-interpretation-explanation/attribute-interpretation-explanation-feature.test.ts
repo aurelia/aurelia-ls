@@ -247,7 +247,7 @@ function bindingCase(name = "value.bind", value = "titleText") {
     subject: { ...explanation().subject, rawName: name, nameSource, valueSource, source, subjectKey: name },
     conclusion: {
       kind: "instruction-backed", title: `Aurelia gives ${name} one runtime effect.`,
-      explanation: "Aurelia binds the value to value.",
+      explanation: "Property binding targets “value”.",
       action: "Inspect the typed effect rows for the exact targets and authored value sources.",
     },
     evidence: {
@@ -256,7 +256,7 @@ function bindingCase(name = "value.bind", value = "titleText") {
         { rawValue: value, source: valueSource, parseState: null },
         { rawValue: value, source: valueSource, parseState: "complete" },
       ],
-      effects: [{ kind: "bind-property", summary: "Aurelia binds the value to value.", source }],
+      effects: [{ kind: "bind-property", summary: "Property binding targets “value”.", source }],
     },
     uncertainty: { state: "closed", reasons: [], explanation: "No uncertainty." },
     nextSteps: [{ ...sourceStep(), source: { state: "unavailable" } }, show],
@@ -279,10 +279,7 @@ describe("invoked attribute details", () => {
     });
     await runCommand(harness, example.seed);
     expect(harness.modalCalls[0]?.[0]).toBe("Aurelia gives value.bind one runtime effect.");
-    expect(modalDetail(harness)).toContain("Authored value: titleText");
-    expect(modalDetail(harness).match(/titleText/gu)).toHaveLength(1);
-    expect(modalDetail(harness)).toContain("Property binding");
-    expect(modalDetail(harness)).not.toContain("typed effect rows");
+    expect(modalDetail(harness)).toBe("Authored value: titleText\n\nProperty binding targets “value”.");
     expect(harness.modalCalls[0]?.slice(2)).toEqual([expect.objectContaining({ title: "Show attribute" })]);
     expect(example.show.label).toContain("Refresh");
     expect(harness.getAttributeInterpretationExplanation).toHaveBeenCalledTimes(2);
@@ -294,13 +291,12 @@ describe("invoked attribute details", () => {
   test("retains the public spelling and the owner's different property; cancellation does not navigate", async () => {
     const example = bindingCase("display-label.bind", "aliasLabel");
     example.item.evidence.syntax = { target: "display-label" };
-    example.item.evidence.effects[0]!.summary = "Aurelia binds the value to labelText.";
+    example.item.evidence.effects[0]!.summary = "Property binding targets “labelText”.";
     example.item.conclusion.explanation = example.item.evidence.effects[0]!.summary;
     const harness = createHarness({ text: example.text, responses: [example.response] });
     await runCommand(harness, example.seed);
     expect(harness.modalCalls[0]?.[0]).toContain("display-label.bind");
-    expect(modalDetail(harness)).toContain("Authored value: aliasLabel");
-    expect(modalDetail(harness)).toContain("labelText");
+    expect(modalDetail(harness)).toBe("Authored value: aliasLabel\n\nProperty binding targets “labelText”.");
     expect(harness.recorded.shownDocuments).toEqual([]);
     expect(harness.getAttributeInterpretationExplanation).toHaveBeenCalledTimes(1);
   });
@@ -312,8 +308,8 @@ describe("invoked attribute details", () => {
     const source = subject.source;
     conclusion.title = "Aurelia gives display-hint 3 runtime effects.";
     evidence.effects = [
-      { kind: "bind-property", summary: "Aurelia binds the value to labelText.", source },
-      { kind: "bind-property", summary: "Aurelia binds the value to tone.", source },
+      { kind: "bind-property", summary: "Property binding targets “labelText”.", source },
+      { kind: "bind-property", summary: "Property binding targets “tone”.", source },
       { kind: "hydrate-attribute", summary: "Aurelia hydrates the display-hint custom attribute.", source },
     ];
     conclusion.explanation = evidence.effects.map(effect => effect.summary).join(" ");
@@ -326,10 +322,22 @@ describe("invoked attribute details", () => {
     const harness = createHarness({ text: example.text, responses: [example.response] });
     await runCommand(harness, example.seed);
     const detail = modalDetail(harness);
-    expect(detail).toContain(`Authored value: ${value}`);
-    expect(detail.match(/aliasLabel|accentTone/gu)).toHaveLength(2);
-    for (const effect of evidence.effects) expect(detail).toContain(effect.summary);
-    expect(detail).not.toContain("typed effect rows");
+    expect(detail).toBe([
+      `Authored value: ${value}`, "",
+      "Property binding targets “labelText”.",
+      "Property binding targets “tone”.",
+      "Aurelia hydrates the display-hint custom attribute.",
+    ].join("\n"));
+  });
+
+  test("does not reconstruct a missing effect from the authored target or value", async () => {
+    const example = bindingCase();
+    example.item.evidence.effects = [];
+    example.item.evidence.syntax = { target: "value" };
+    example.item.conclusion.explanation = "Only the owner summary is available.";
+    const harness = createHarness({ text: example.text, responses: [example.response] });
+    await runCommand(harness, example.seed);
+    expect(modalDetail(harness)).toBe("Authored value: titleText\n\nOnly the owner summary is available.");
   });
 
   test.each(["invalid", "open", "captured", "plain-attribute"])("does not promote effects over %s", async kind => {
