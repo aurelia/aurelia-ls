@@ -405,8 +405,35 @@ describe("aggregate lane detection", () => {
     const runnerPid = Number(pidMatch?.[1]);
     const childPid = Number(pidMatch?.[2]);
     spawnedProcessRoots.push(runnerPid, childPid);
-    expect(await waitUntilProcessDead(runnerPid)).toBe(true);
-    expect(await waitUntilProcessDead(childPid)).toBe(true);
+    expect(await waitUntilProcessDead(runnerPid), output).toBe(true);
+    expect(await waitUntilProcessDead(childPid), output).toBe(true);
+  });
+
+  test.runIf(process.platform === "win32")("never retries an exited runner PID while a descendant holds stdout", async () => {
+    const root = await mkdtemp(join(tmpdir(), "aurelia-lane-inherited-"));
+    temporaryRoots.push(root);
+    const runnerPath = join(root, "runner.mjs");
+    await writeFile(runnerPath, [
+      'import { spawn } from "node:child_process";',
+      // Outside the Windows job: exiting just the parent must not close the pipe.
+      'spawn(process.execPath, ["-e", "console.log(\'descendant started\'); setTimeout(() => {}, 2500)"],',
+      '  { cwd: "..", stdio: ["ignore", "inherit", "ignore"], detached: true, windowsHide: true });',
+      'setTimeout(() => {}, 5000);',
+    ].join("\n"));
+    const requests: boolean[] = [];
+    const result = executeLaneDetectionPlan(executionPlan(1, { runnerPath, repoRoot: root }), {
+      logger: quietLogger,
+      pairTimeoutMs: 1_000,
+      cleanupWaitMs: 2_000,
+      terminationGraceMs: 250,
+      forceKillWaitMs: 250,
+      requestProcessTreeTermination: async (pid: number, force: boolean) => {
+        requests.push(force);
+        if (!force) process.kill(pid); // Only our live runner, never a recycled PID.
+      },
+    });
+    await expect(result).rejects.toThrow(/descendant started.*refusing to reuse its PID/su);
+    expect(requests).toEqual([false]);
   });
 
   test("does not force-kill a real runner that exits during graceful cleanup", async () => {

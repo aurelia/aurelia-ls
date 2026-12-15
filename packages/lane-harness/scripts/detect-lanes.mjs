@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { lstat, readFile, readdir, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -319,6 +320,7 @@ async function executeLanePairWithWatchdog(executePair, run, context) {
       index: context.index,
       total: context.total,
       signal: abortController.signal,
+      cleanupWaitMs: context.cleanupWaitMs,
       terminationGraceMs: context.terminationGraceMs,
       forceKillWaitMs: context.forceKillWaitMs,
       terminationRequester: context.terminationRequester,
@@ -403,6 +405,7 @@ async function executeLanePair(plan, run, context) {
       if (aborting || settled) return;
       aborting = true;
       void terminateChildProcessTree(child, closed, {
+        cleanupWaitMs: context.cleanupWaitMs,
         terminationGraceMs: context.terminationGraceMs,
         forceKillWaitMs: context.forceKillWaitMs,
         terminationRequester: context.terminationRequester,
@@ -426,7 +429,10 @@ async function terminateChildProcessTree(child, closed, options) {
     options.append("Runner process did not expose a valid PID for cleanup.\n");
     return;
   }
-  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = () => child.exitCode !== null || child.signalCode !== null;
+  if (exited()) return;
+  const deadline = performance.now() + options.cleanupWaitMs;
+  const remaining = () => Math.max(0, Math.ceil(deadline - performance.now()));
   options.append(`Terminating lane runner process tree rooted at PID ${pid}.\n`);
   await options.terminationRequester(pid, false, options.terminationGraceMs, options.append);
   const gracefulExit = await resolveWithin(
@@ -436,10 +442,23 @@ async function terminateChildProcessTree(child, closed, options) {
   );
   if (gracefulExit) return;
 
-  await options.terminationRequester(pid, true, options.forceKillWaitMs, options.append);
+  // An inherited stream can keep "close" pending after "exit". A Windows PID
+  // no longer identifies our tree then; a POSIX process group can survive its leader.
+  if (process.platform === "win32" && exited()) {
+    options.append("Lane runner already exited; refusing to reuse its PID for forced cleanup.\n");
+    return;
+  }
+  // Windows launches a helper rather than sending a signal. Bound its startup,
+  // termination and pipe close by the same outer cleanup deadline.
+  const commandMs = process.platform === "win32" ? remaining() : options.forceKillWaitMs;
+  if (commandMs === 0) {
+    options.append("Cleanup deadline expired before forced process-tree termination.\n");
+    return;
+  }
+  await options.terminationRequester(pid, true, commandMs, options.append);
   const exit = await resolveWithin(
     closed.then(() => true),
-    options.forceKillWaitMs,
+    process.platform === "win32" ? Math.min(options.forceKillWaitMs, remaining()) : options.forceKillWaitMs,
     false,
   );
   if (!exit) {
@@ -449,8 +468,25 @@ async function terminateChildProcessTree(child, closed, options) {
 
 async function requestProcessTreeTermination(pid, force, waitMs, append) {
   if (process.platform === "win32") {
+    // As in the host tail collector, prefer a parent-checked .NET tree kill
+    // over a second taskkill on hosts with a standard PowerShell 7 install.
+    const programs = process.env.ProgramW6432 ?? process.env.ProgramFiles;
+    const pwsh = programs && isAbsolute(programs) ? join(programs, "PowerShell", "7", "pwsh.exe") : null;
+    if (force && pwsh && existsSync(pwsh)) {
+      const script = [
+        "$ErrorActionPreference = 'Stop'",
+        `$child = [System.Diagnostics.Process]::GetProcessById(${pid})`,
+        "try {",
+        `  if ($child.Parent.Id -ne ${process.pid}) { throw 'Not a child of the lane detector.' }`,
+        "  $child.Kill($true)",
+        "} finally { $child.Dispose() }",
+      ].join("\n");
+      await runBoundedTerminationCommand(pwsh, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script], waitMs, append);
+      return;
+    }
     const args = ["/PID", String(pid), "/T", ...(force ? ["/F"] : [])];
-    await runBoundedTerminationCommand("taskkill.exe", args, waitMs, append);
+    const taskkill = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
+    await runBoundedTerminationCommand(taskkill, args, waitMs, append);
     return;
   }
   try {
@@ -482,7 +518,12 @@ async function runBoundedTerminationCommand(command, args, waitMs, append) {
       append(`Process-tree termination command failed: ${error.message}\n`);
       settle();
     });
-    helper.once("close", settle);
+    helper.once("close", (code, signal) => {
+      if (!settled && code !== 0) {
+        append(`Process-tree termination command failed (${signal ?? code}).\n`);
+      }
+      settle();
+    });
     timeoutId = setTimeout(() => {
       append(`Process-tree termination command exceeded ${waitMs}ms.\n`);
       helper.kill();
