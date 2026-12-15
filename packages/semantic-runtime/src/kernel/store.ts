@@ -329,6 +329,14 @@ export interface KernelMaterializationReadView extends KernelStoreReadView {
   readMaterializationsByOwner(ownerHandle: MaterializationOwnerHandle): readonly MaterializationRecord[];
 }
 
+function addRecordToMap<T extends KernelStoreRecord>(map: Map<T['handle'], T>, record: T): void {
+  map.set(record.handle, record);
+}
+
+function deleteRecordFromMap<T extends KernelStoreRecord>(map: Map<T['handle'], T>, record: T): void {
+  map.delete(record.handle);
+}
+
 function addToSet<TKey, TValue>(
   map: Map<TKey, Set<TValue>>,
   key: TKey,
@@ -523,7 +531,7 @@ export class KernelStore {
     this.recordLifetimeOrdinalByHandle.set(record.handle, lifetimeOrdinal);
     this.recordMutationOrdinalByHandle.set(record.handle, this.allocateMutationOrdinal());
     this.handleCharacterCount += record.handle.length;
-    this.indexRecord(record);
+    this.updateIndexes(record, 'add');
     this.observeActiveBornAnswerLocalHandle(this.answerLocalRecordOwnership, record.handle);
     return record;
   }
@@ -2125,7 +2133,7 @@ export class KernelStore {
     this.recordMutationOrdinalByHandle.delete(handle);
     this.allocateMutationOrdinal();
     this.handleCharacterCount -= record.handle.length;
-    this.removeRecordFromIndexes(record);
+    this.updateIndexes(record, 'remove');
     forgetAnswerLocalHandle(this.answerLocalRecordOwnership, handle);
   }
 
@@ -2907,159 +2915,58 @@ export class KernelStore {
     }
   }
 
-  private indexRecord(record: KernelStoreRecord): void {
-    switch (record.kind) {
-      case 'source-file-address':
-      case 'source-span-address':
-      case 'template-address':
-      case 'template-node-address':
-      case 'generated-address':
-      case 'external-address':
-        this.addresses.set(record.handle, record);
-        if (record.kind === 'source-file-address') {
-          for (const suffix of sourcePathSuffixes(record.path)) {
-            addToSet(this.sourceFileAddressesByPath, suffix, record.handle);
-          }
-        }
-        return;
-      case 'typescript-declaration-identity':
-      case 'aurelia-resource-identity':
-      case 'aurelia-attribute-pattern-identity':
-      case 'di-key-identity':
-      case 'container-identity':
-      case 'di-product-identity':
-      case 'registration-identity':
-      case 'resource-product-identity':
-      case 'evaluation-identity':
-      case 'observation-identity':
-      case 'configuration-identity':
-      case 'framework-identity':
-      case 'router-identity':
-      case 'route-recognizer-identity':
-      case 'i18n-identity':
-      case 'state-identity':
-      case 'validation-identity':
-      case 'fetch-client-identity':
-      case 'dialog-identity':
-      case 'compiler-identity':
-      case 'runtime-expression-identity':
-      case 'template-identity':
-      case 'template-node-identity':
-      case 'binding-identity':
-      case 'instruction-identity':
-      case 'type-system-identity':
-        this.identities.set(record.handle, record);
-        return;
-      case 'evidence-record':
-        this.evidence.set(record.handle, record);
-        if (record.addressHandle != null) {
-          addToSet(this.evidenceByAddress, record.addressHandle, record.handle);
-        }
-        if (record.identityHandle != null) {
-          addToSet(this.evidenceByIdentity, record.identityHandle, record.handle);
-        }
-        return;
-      case 'provenance-record':
-        this.provenance.set(record.handle, record);
-        for (const evidenceHandle of record.evidenceHandles) {
-          addToSet(this.provenanceByEvidence, evidenceHandle, record.handle);
-        }
-        return;
-      case 'semantic-claim':
-        this.claims.set(record.handle, record);
-        addToSet(this.claimsBySubject, record.subjectHandle, record.handle);
-        addToSet(this.claimsByObject, record.objectHandle, record.handle);
-        addToSet(this.claimsByPredicate, record.predicateKey, record.handle);
-        return;
-      case 'open-seam':
-        this.openSeams.set(record.handle, record);
-        return;
-      case 'materialized-product':
-        this.products.set(record.handle, record);
-        addToSet(this.productsByKind, record.productKindKey, record.handle);
-        return;
-      case 'materialization-record':
-        this.materializations.set(record.handle, record);
-        addToSet(this.materializationHandlesByOwner, record.ownerHandle, record.handle);
-        return;
-    }
-  }
-
-  private removeRecordFromIndexes(record: KernelStoreRecord): void {
-    switch (record.kind) {
-      case 'source-file-address':
-        this.addresses.delete(record.handle);
+  // Keep the reverse links next to the primary entry for both transitions.
+  private updateIndexes(record: KernelStoreRecord, action: 'add' | 'remove'): void {
+    const index = action === 'add' ? addRecordToMap : deleteRecordFromMap;
+    const link = action === 'add' ? addToSet : removeFromSet;
+    if (isSemanticAddressRecord(record)) {
+      index(this.addresses, record);
+      if (record.kind === 'source-file-address') {
         for (const suffix of sourcePathSuffixes(record.path)) {
-          removeFromSet(this.sourceFileAddressesByPath, suffix, record.handle);
+          link(this.sourceFileAddressesByPath, suffix, record.handle);
         }
-        return;
-      case 'source-span-address':
-      case 'template-address':
-      case 'template-node-address':
-      case 'generated-address':
-      case 'external-address':
-        this.addresses.delete(record.handle);
-        return;
-      case 'typescript-declaration-identity':
-      case 'aurelia-resource-identity':
-      case 'aurelia-attribute-pattern-identity':
-      case 'di-key-identity':
-      case 'container-identity':
-      case 'di-product-identity':
-      case 'registration-identity':
-      case 'resource-product-identity':
-      case 'evaluation-identity':
-      case 'observation-identity':
-      case 'configuration-identity':
-      case 'framework-identity':
-      case 'router-identity':
-      case 'route-recognizer-identity':
-      case 'i18n-identity':
-      case 'state-identity':
-      case 'validation-identity':
-      case 'fetch-client-identity':
-      case 'dialog-identity':
-      case 'compiler-identity':
-      case 'runtime-expression-identity':
-      case 'template-identity':
-      case 'template-node-identity':
-      case 'binding-identity':
-      case 'instruction-identity':
-      case 'type-system-identity':
-        this.identities.delete(record.handle);
-        return;
+      }
+      return;
+    }
+    if (isSemanticIdentityRecord(record)) {
+      index(this.identities, record);
+      return;
+    }
+    switch (record.kind) {
       case 'evidence-record':
-        this.evidence.delete(record.handle);
+        index(this.evidence, record);
         if (record.addressHandle != null) {
-          removeFromSet(this.evidenceByAddress, record.addressHandle, record.handle);
+          link(this.evidenceByAddress, record.addressHandle, record.handle);
         }
         if (record.identityHandle != null) {
-          removeFromSet(this.evidenceByIdentity, record.identityHandle, record.handle);
+          link(this.evidenceByIdentity, record.identityHandle, record.handle);
         }
         return;
       case 'provenance-record':
-        this.provenance.delete(record.handle);
+        index(this.provenance, record);
         for (const evidenceHandle of record.evidenceHandles) {
-          removeFromSet(this.provenanceByEvidence, evidenceHandle, record.handle);
+          link(this.provenanceByEvidence, evidenceHandle, record.handle);
         }
         return;
       case 'semantic-claim':
-        this.claims.delete(record.handle);
-        removeFromSet(this.claimsBySubject, record.subjectHandle, record.handle);
-        removeFromSet(this.claimsByObject, record.objectHandle, record.handle);
-        removeFromSet(this.claimsByPredicate, record.predicateKey, record.handle);
+        index(this.claims, record);
+        link(this.claimsBySubject, record.subjectHandle, record.handle);
+        link(this.claimsByObject, record.objectHandle, record.handle);
+        link(this.claimsByPredicate, record.predicateKey, record.handle);
         return;
       case 'open-seam':
-        this.openSeams.delete(record.handle);
+        index(this.openSeams, record);
         return;
       case 'materialized-product':
-        this.products.delete(record.handle);
-        removeFromSet(this.productsByKind, record.productKindKey, record.handle);
+        index(this.products, record);
+        link(this.productsByKind, record.productKindKey, record.handle);
         return;
       case 'materialization-record':
-        this.materializations.delete(record.handle);
-        removeFromSet(this.materializationHandlesByOwner, record.ownerHandle, record.handle);
+        index(this.materializations, record);
+        link(this.materializationHandlesByOwner, record.ownerHandle, record.handle);
         return;
+      default:
+        return record satisfies never;
     }
   }
 

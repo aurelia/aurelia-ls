@@ -144,54 +144,52 @@ export function isSourceAnchorRecord(record: KernelStoreRecord | null): record i
   return record != null && (isSemanticAddressRecord(record) || isSemanticIdentityRecord(record));
 }
 
-/** Narrow a kernel record to an address record without relying on handle spelling. */
+// Classify by record kind, never by handle spelling. Each family must cover
+// the entire union, including kinds introduced by future materializers.
+const addressKinds = {
+  'source-file-address': true,
+  'source-span-address': true,
+  'template-address': true,
+  'template-node-address': true,
+  'generated-address': true,
+  'external-address': true,
+} satisfies Record<SemanticAddress['kind'], true>;
+
 export function isSemanticAddressRecord(record: KernelStoreRecord): record is SemanticAddress {
-  switch (record.kind) {
-    case 'source-file-address':
-    case 'source-span-address':
-    case 'template-address':
-    case 'template-node-address':
-    case 'generated-address':
-    case 'external-address':
-      return true;
-    default:
-      return false;
-  }
+  return Object.hasOwn(addressKinds, record.kind);
 }
 
-/** Narrow a kernel record to an identity record without relying on handle spelling. */
+const identityKinds = {
+  'typescript-declaration-identity': true,
+  'aurelia-resource-identity': true,
+  'aurelia-attribute-pattern-identity': true,
+  'di-key-identity': true,
+  'container-identity': true,
+  'di-product-identity': true,
+  'registration-identity': true,
+  'resource-product-identity': true,
+  'evaluation-identity': true,
+  'observation-identity': true,
+  'configuration-identity': true,
+  'framework-identity': true,
+  'router-identity': true,
+  'route-recognizer-identity': true,
+  'i18n-identity': true,
+  'state-identity': true,
+  'validation-identity': true,
+  'fetch-client-identity': true,
+  'dialog-identity': true,
+  'compiler-identity': true,
+  'runtime-expression-identity': true,
+  'template-identity': true,
+  'template-node-identity': true,
+  'binding-identity': true,
+  'instruction-identity': true,
+  'type-system-identity': true,
+} satisfies Record<SemanticIdentity['kind'], true>;
+
 export function isSemanticIdentityRecord(record: KernelStoreRecord): record is SemanticIdentity {
-  switch (record.kind) {
-    case 'typescript-declaration-identity':
-    case 'aurelia-resource-identity':
-    case 'aurelia-attribute-pattern-identity':
-    case 'di-key-identity':
-    case 'container-identity':
-    case 'di-product-identity':
-    case 'registration-identity':
-    case 'resource-product-identity':
-    case 'evaluation-identity':
-    case 'observation-identity':
-    case 'configuration-identity':
-    case 'framework-identity':
-    case 'router-identity':
-    case 'route-recognizer-identity':
-    case 'i18n-identity':
-    case 'state-identity':
-    case 'validation-identity':
-    case 'fetch-client-identity':
-    case 'dialog-identity':
-    case 'compiler-identity':
-    case 'runtime-expression-identity':
-    case 'template-identity':
-    case 'template-node-identity':
-    case 'binding-identity':
-    case 'instruction-identity':
-    case 'type-system-identity':
-      return true;
-    default:
-      return false;
-  }
+  return Object.hasOwn(identityKinds, record.kind);
 }
 
 /** Candidate-only path-tail relation for staged address enumeration; never authorizes source identity. */
