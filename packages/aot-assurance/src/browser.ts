@@ -3,6 +3,8 @@
 import { chromium, type Browser, type Page } from 'playwright';
 
 import type {
+  AotAdapterRequest,
+  AotBuildEvidence,
   ApplicationObservation,
   AssuranceLane,
   AssuranceScenario,
@@ -16,18 +18,154 @@ import type {
   StateBackedFormObservation,
 } from './contract.js';
 import { runProjectsAndMilestonesLane } from './projects-and-milestones-browser.js';
-import { runBuiltInControllersLane } from './built-in-controllers-scenario.js';
-import { runBrowserRecoveryLane } from './browser-recovery-scenario.js';
-import { runExplicitShadowLane } from './explicit-shadow-scenario.js';
-import { runCompilerHooksLane } from './compiler-hooks-scenario.js';
-import { runCompatibleHooksLane } from './compatible-hooks-scenario.js';
-import { runContentAttributesLane } from './content-attributes-scenario.js';
-import { runContentMovesLane } from './content-moves-scenario.js';
-import { runOrdinaryHooksLane } from './ordinary-hooks-scenario.js';
-import { runStateStoreListLane } from './state-store-list-scenario.js';
-import { runLocalizedFormLane } from './localized-form-scenario.js';
-import { runCeCompositionLane } from './ce-composition-scenario.js';
-import { runComponentLifetimeLane } from './component-lifetime-scenario.js';
+import * as g0 from './g0-expectations.js';
+import * as helloWorld from './hello-world-expectations.js';
+import * as localTemplates from './local-templates-expectations.js';
+import * as controllers from './built-in-controllers-scenario.js';
+import * as recovery from './browser-recovery-scenario.js';
+import * as shadow from './explicit-shadow-scenario.js';
+import * as compilerHooks from './compiler-hooks-scenario.js';
+import * as ordinaryHooks from './ordinary-hooks-scenario.js';
+import * as compatibleHooks from './compatible-hooks-scenario.js';
+import * as attributes from './content-attributes-scenario.js';
+import * as moves from './content-moves-scenario.js';
+import * as storefront from './routed-storefront-expectations.js';
+import * as stateForm from './state-backed-form-expectations.js';
+import * as stateList from './state-store-list-scenario.js';
+import * as localizedForm from './localized-form-scenario.js';
+import * as composition from './ce-composition-scenario.js';
+import * as milestones from './projects-and-milestones-expectations.js';
+import * as lifetime from './component-lifetime-scenario.js';
+
+interface ScenarioPlan {
+  /** Package-relative override for fixtures outside fixtures/<scenario>. */
+  readonly fixture?: string;
+  readonly compilationMode?: AotAdapterRequest['compilationMode'];
+  readonly runtimeParserProbe?: boolean;
+  readonly run: typeof runG0Lane;
+  /** G0 uses only the common build evidence plus its runtime parser probe. */
+  readonly assertBuild: ((evidence: AotBuildEvidence) => void) | null;
+  readonly assertLane: (transcript: LaneTranscript) => void;
+}
+
+const pressure = '../semantic-runtime/fixtures/pressure/';
+
+// Every advertised name must select a whole scenario. In particular, two
+// fixtures can share a browser journey without sharing the build oracle.
+const scenarios: Record<AssuranceScenario, ScenarioPlan> = {
+  'g0': {
+    runtimeParserProbe: true,
+    run: runG0Lane,
+    assertBuild: null,
+    assertLane: g0.assertG0Expectations,
+  },
+  'hello-world': {
+    fixture: '../../fixtures/hello-world',
+    run: runHelloWorldLane,
+    assertBuild: helloWorld.assertHelloWorldBuildEvidence,
+    assertLane: helloWorld.assertHelloWorldExpectations,
+  },
+  'local-templates': {
+    run: runLocalTemplatesLane,
+    assertBuild: localTemplates.assertLocalTemplatesBuildEvidence,
+    assertLane: localTemplates.assertLocalTemplatesExpectations,
+  },
+  'built-in-controllers': {
+    fixture: pressure + 'template-controller-built-ins',
+    run: controllers.runBuiltInControllersLane,
+    assertBuild: controllers.assertBuiltInControllersBuildEvidence,
+    assertLane: controllers.assertBuiltInControllersExpectations,
+  },
+  'browser-recovery': {
+    run: recovery.runBrowserRecoveryLane,
+    assertBuild: recovery.assertBrowserRecoveryBuildEvidence,
+    assertLane: recovery.assertBrowserRecoveryExpectations,
+  },
+  'explicit-shadow': {
+    run: shadow.runExplicitShadowLane,
+    assertBuild: shadow.assertExplicitShadowBuildEvidence,
+    assertLane: shadow.assertExplicitShadowExpectations,
+  },
+  'compiler-hooks': {
+    compilationMode: 'compatible',
+    run: compilerHooks.runCompilerHooksLane,
+    assertBuild: compilerHooks.assertCompilerHooksBuildEvidence,
+    assertLane: compilerHooks.assertCompilerHooksExpectations,
+  },
+  'strict-compiler-hooks': {
+    run: compilerHooks.runCompilerHooksLane,
+    assertBuild: compilerHooks.assertStrictCompilerHooksBuildEvidence,
+    assertLane: compilerHooks.assertCompilerHooksExpectations,
+  },
+  'ordinary-hooks': {
+    run: ordinaryHooks.runOrdinaryHooksLane,
+    assertBuild: ordinaryHooks.assertOrdinaryHooksBuildEvidence,
+    assertLane: ordinaryHooks.assertOrdinaryHooksExpectations,
+  },
+  'compatible-hooks': {
+    compilationMode: 'compatible',
+    run: compatibleHooks.runCompatibleHooksLane,
+    assertBuild: compatibleHooks.assertCompatibleHooksBuildEvidence,
+    assertLane: compatibleHooks.assertCompatibleHooksExpectations,
+  },
+  'content-attributes': {
+    run: attributes.runContentAttributesLane,
+    assertBuild: attributes.assertContentAttributesBuildEvidence,
+    assertLane: attributes.assertContentAttributesExpectations,
+  },
+  'content-moves': {
+    run: moves.runContentMovesLane,
+    assertBuild: moves.assertContentMovesBuildEvidence,
+    assertLane: moves.assertContentMovesExpectations,
+  },
+  'routed-storefront': {
+    fixture: pressure + 'app-pattern-routed-catalog-storefront',
+    run: runRoutedStorefrontLane,
+    assertBuild: storefront.assertRoutedStorefrontBuildEvidence,
+    assertLane: storefront.assertRoutedStorefrontExpectations,
+  },
+  'state-backed-form': {
+    fixture: pressure + 'app-pattern-state-backed-form',
+    run: runStateBackedFormLane,
+    assertBuild: stateForm.assertStateBackedFormBuildEvidence,
+    assertLane: stateForm.assertStateBackedFormExpectations,
+  },
+  'state-store-list': {
+    fixture: pressure + 'app-pattern-state-store-list',
+    run: stateList.runStateStoreListLane,
+    assertBuild: stateList.assertStateStoreListBuildEvidence,
+    assertLane: stateList.assertStateStoreListExpectations,
+  },
+  'localized-form': {
+    fixture: pressure + 'app-pattern-localized-state-backed-form',
+    run: localizedForm.runLocalizedFormLane,
+    assertBuild: localizedForm.assertLocalizedFormBuildEvidence,
+    assertLane: localizedForm.assertLocalizedFormExpectations,
+  },
+  'ce-composition': {
+    run: composition.runCeCompositionLane,
+    assertBuild: composition.assertCeCompositionBuildEvidence,
+    assertLane: composition.assertCeCompositionExpectations,
+  },
+  'projects-and-milestones': {
+    fixture: '../../fixtures/projects-and-milestones',
+    run: runProjectsAndMilestonesLane,
+    assertBuild: milestones.assertProjectsAndMilestonesBuildEvidence,
+    assertLane: milestones.assertProjectsAndMilestonesExpectations,
+  },
+  'component-lifetime': {
+    run: lifetime.runComponentLifetimeLane,
+    assertBuild: lifetime.assertComponentLifetimeBuildEvidence,
+    assertLane: lifetime.assertComponentLifetimeExpectations,
+  },
+};
+
+export function scenarioPlan(name: AssuranceScenario): ScenarioPlan {
+  if (typeof name !== 'string' || !Object.hasOwn(scenarios, name)) {
+    throw new Error(`Unknown assurance scenario ${typeof name === 'string' ? name : '(not a string)'}`);
+  }
+  return { ...scenarios[name] };
+}
 
 export interface BrowserBatchResult {
   readonly browser: Browser;
@@ -41,14 +179,15 @@ export async function runBrowserBatch(
   scenario: AssuranceScenario,
   launch: { readonly executablePath?: string; readonly args?: readonly string[] } = {},
 ): Promise<BrowserBatchResult> {
+  const { run } = scenarioPlan(scenario);
   const browser = await chromium.launch({
     headless: true,
     ...(launch.executablePath == null ? {} : { executablePath: launch.executablePath }),
     ...(launch.args == null ? {} : { args: [...launch.args] }),
   });
   try {
-    const jit = await runLane(browser, 'jit', jitUrl, scenario);
-    const aot = await runLane(browser, 'aot', aotUrl, scenario);
+    const jit = await run(browser, 'jit', jitUrl);
+    const aot = await run(browser, 'aot', aotUrl);
     return { browser, jit, aot };
   } catch (error) {
     await browser.close();
@@ -56,29 +195,7 @@ export async function runBrowserBatch(
   }
 }
 
-async function runLane(
-  browser: Browser,
-  lane: AssuranceLane,
-  url: string,
-  scenario: AssuranceScenario,
-): Promise<LaneTranscript> {
-  if (scenario === 'hello-world') return runHelloWorldLane(browser, lane, url);
-  if (scenario === 'local-templates') return runLocalTemplatesLane(browser, lane, url);
-  if (scenario === 'built-in-controllers') return runBuiltInControllersLane(browser, lane, url);
-  if (scenario === 'browser-recovery') return runBrowserRecoveryLane(browser, lane, url);
-  if (scenario === 'explicit-shadow') return runExplicitShadowLane(browser, lane, url);
-  if (scenario === 'compiler-hooks' || scenario === 'strict-compiler-hooks') return runCompilerHooksLane(browser, lane, url);
-  if (scenario === 'ordinary-hooks') return runOrdinaryHooksLane(browser, lane, url);
-  if (scenario === 'compatible-hooks') return runCompatibleHooksLane(browser, lane, url);
-  if (scenario === 'content-attributes') return runContentAttributesLane(browser, lane, url);
-  if (scenario === 'content-moves') return runContentMovesLane(browser, lane, url);
-  if (scenario === 'routed-storefront') return runRoutedStorefrontLane(browser, lane, url);
-  if (scenario === 'state-backed-form') return runStateBackedFormLane(browser, lane, url);
-  if (scenario === 'state-store-list') return runStateStoreListLane(browser, lane, url);
-  if (scenario === 'localized-form') return runLocalizedFormLane(browser, lane, url);
-  if (scenario === 'ce-composition') return runCeCompositionLane(browser, lane, url);
-  if (scenario === 'component-lifetime') return runComponentLifetimeLane(browser, lane, url);
-  if (scenario === 'projects-and-milestones') return runProjectsAndMilestonesLane(browser, lane, url);
+async function runG0Lane(browser: Browser, lane: AssuranceLane, url: string): Promise<LaneTranscript> {
   const context = await browser.newContext();
   const page = await context.newPage();
   const consoleMessages: string[] = [];
