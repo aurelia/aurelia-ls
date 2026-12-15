@@ -33,7 +33,6 @@ import {
   computationRecordReadKey,
   type ComputationGenerationAuthority,
   type ComputationRun,
-  type ComputationChildCarry,
   type ComputationLocus,
   type ComputationRead,
   type ComputationReadValidation,
@@ -46,6 +45,7 @@ import { FrameworkIdentity, ObservationIdentity } from "../src/kernel/identity.j
 import type {
   AddressHandle,
   HotDetailHandle,
+  KernelRecordHandle,
   ProductHandle,
 } from "../src/kernel/handles.js";
 import { defineHotDetailSlot, readHotDetailEntry } from "../src/kernel/hot-details.js";
@@ -70,6 +70,7 @@ import {
   StagedKernelPublicationContext,
   publishHotDetail,
   publishProductDetail,
+  type KernelComparablePublicationDecision,
   type KernelDetailComparator,
 } from "../src/kernel/publication.js";
 import { KernelPublicationSurface } from "../src/kernel/publication-surface.js";
@@ -236,6 +237,27 @@ class MutableRevisionAuthority {
   }
 }
 
+// A one-run validator can exercise the publication barrier, but has no
+// authority to recapture its input. Use MutableRevisionAuthority for reuse.
+function validationRead(
+  readKey: string,
+  result: "current" | "changed",
+  onValidate?: () => void,
+): ComputationRead {
+  return {
+    readKey,
+    domain: "test-input",
+    observedRevision: "1",
+    validate() {
+      onValidate?.();
+      return result === "current"
+        ? { isCurrent: true, currentRevision: "1", changedFacets: [] }
+        : { isCurrent: false, currentRevision: "2", changedFacets: ["revision"] };
+    },
+    tryRebaseCurrent: () => null,
+  };
+}
+
 class MutableGenerationAuthority {
   private readonly currentness = new GenerationCurrentnessClock();
   readonly currentnessWitness: GenerationCurrentnessWitness = this.currentness.capture("test-generation");
@@ -340,8 +362,8 @@ describe("computation lifecycle", () => {
     const product = new MaterializedProduct(
       productHandle,
       KernelVocabulary.Template.Source.key,
-      sourceHandle,
       null,
+      sourceHandle,
       provenanceHandle,
     );
     const productSlot = defineTestProductDetailSlot<{ readonly owner: string }>(
@@ -401,6 +423,8 @@ describe("computation lifecycle", () => {
     expect(store.read(sourceHandle)).toBe(source);
     expect(store.read(provenanceHandle)).toBe(provenance);
     expect(store.read(productHandle)).toBe(product);
+    expect(store.readProduct(productHandle)?.addressHandle).toBe(sourceHandle);
+    expect(store.readProduct(productHandle)?.identityHandle).toBeNull();
     expect(store.productDetails.read(productSlot, productHandle)).toBe(productDetail);
     expect(store.hotDetails.read(hotSlot, hotHandle)).toBe(hotDetail);
   });
@@ -1191,14 +1215,13 @@ describe("computation lifecycle", () => {
     expect(initialFamily).toBeDefined();
     if (initialFamily == null) throw new Error("Expected initial carried-family state.");
     const replacement = lifecycle.begin(locus("child-carry"));
-    let carried: ComputationChildCarry | null = null;
-    replacement.withChildPartition(() => {
+    const carried = replacement.withChildPartition(() => {
       replacement.withChild(pre, () => {
         replacement.publish(publication("child-carry:pre:replacement", [
           new SourceFileAddress(preHandle, "test", "src/pre.html", SourceLanguage.Html),
         ]));
       });
-      carried = replacement.tryCarryChild(family, (read, context) => {
+      const carry = replacement.tryCarryChild(family, (read, context) => {
         expect(context.readProductDetail(productSlot, productHandle)).toBe(productDetail);
         return revisions.observe(read.readKey, read.domain);
       });
@@ -1207,6 +1230,7 @@ describe("computation lifecycle", () => {
         expect(replacement.readProductDetail(productSlot, productHandle)).toBe(productDetail);
         expect(replacement.readHotDetail(hotSlot, hotHandle)).toBe(hotDetail);
       });
+      return carry;
     });
 
     expect(carried?.previousState).toBe(initialFamily);
@@ -2113,7 +2137,7 @@ describe("computation lifecycle", () => {
     const provenanceHandle = store.handles.provenance("carry-preview:product");
     const productHandle = store.handles.product("carry-preview:product");
     const familyHandle = store.handles.address("carry-preview:family");
-    let comparison = KernelPublicationDecisionKind.Retain;
+    let comparison: KernelComparablePublicationDecision = KernelPublicationDecisionKind.Retain;
     const slot = defineTestProductDetailSlot<{ readonly value: number }>(
       KernelVocabulary.Template.Source.key,
       "test.child-carry-preview",
@@ -3460,6 +3484,7 @@ describe("computation lifecycle", () => {
         domain: "synthetic-collision",
         observedRevision: "synthetic",
         validate: () => ({ isCurrent: true, currentRevision: "synthetic", changedFacets: [] }),
+        tryRebaseCurrent: () => null,
       });
       run.publish(new KernelPublicationPlan(
         new KernelStoreBatch([], "borrowed-domain-conflict:candidate"),
@@ -3612,19 +3637,13 @@ describe("computation lifecycle", () => {
         new SourceFileAddress(handle, "test", "src/original.html", SourceLanguage.Html),
       ]));
     });
-    run.observe({
-      readKey: "test:sealed-validation",
-      domain: "test-input",
-      observedRevision: "1",
-      validate: () => {
-        run.withChild(childLocus("late-writer"), () => {
-          run.publish(publication("sealed-validation:late", [
-            new SourceFileAddress(handle, "test", "src/late.html", SourceLanguage.Html),
-          ]));
-        });
-        return { isCurrent: true, currentRevision: "1", changedFacets: [] };
-      },
-    });
+    run.observe(validationRead("test:sealed-validation", "current", () => {
+      run.withChild(childLocus("late-writer"), () => {
+        run.publish(publication("sealed-validation:late", [
+          new SourceFileAddress(handle, "test", "src/late.html", SourceLanguage.Html),
+        ]));
+      });
+    }));
 
     expect(() => run.commit()).toThrow(/no longer preparing/);
     expect(store.read(handle)).toBeNull();
@@ -3640,17 +3659,11 @@ describe("computation lifecycle", () => {
     const lifetime = store.markLifetime();
     const observation = store.markObservation();
     const run = lifecycle.begin(locus("input-validation-reentrancy"));
-    run.observe({
-      readKey: "test:input-validation-reentrancy",
-      domain: "test-input",
-      observedRevision: "1",
-      validate: () => {
-        store.commit(new KernelStoreBatch([
-          new SourceFileAddress(intruderHandle, "test", "src/intruder.html", SourceLanguage.Html),
-        ], "input-validation:intruder"));
-        return { isCurrent: true, currentRevision: "1", changedFacets: [] };
-      },
-    });
+    run.observe(validationRead("test:input-validation-reentrancy", "current", () => {
+      store.commit(new KernelStoreBatch([
+        new SourceFileAddress(intruderHandle, "test", "src/intruder.html", SourceLanguage.Html),
+      ], "input-validation:intruder"));
+    }));
     run.publish(publication("input-validation:output", [
       new SourceFileAddress(outputHandle, "test", "src/output.html", SourceLanguage.Html),
     ]));
@@ -3671,15 +3684,9 @@ describe("computation lifecycle", () => {
     const spanHandle = store.handles.address("sealed-records:span");
     const span = new SourceSpanAddress(spanHandle, firstFileHandle, 0, 4);
     const run = lifecycle.begin(locus("sealed-records"));
-    run.observe({
-      readKey: "test:sealed-records",
-      domain: "test-input",
-      observedRevision: "1",
-      validate: () => {
-        Object.defineProperty(span, "fileHandle", { value: secondFileHandle });
-        return { isCurrent: true, currentRevision: "1", changedFacets: [] };
-      },
-    });
+    run.observe(validationRead("test:sealed-records", "current", () => {
+      Object.defineProperty(span, "fileHandle", { value: secondFileHandle });
+    }));
     run.publish(publication("sealed-records", [
       new SourceFileAddress(firstFileHandle, "test", "src/first.html", SourceLanguage.Html),
       new SourceFileAddress(secondFileHandle, "test", "src/second.html", SourceLanguage.Html),
@@ -3699,15 +3706,9 @@ describe("computation lifecycle", () => {
     const nodeHandle = store.handles.address("sealed-record-collections:node");
     const nodePath = [0];
     const run = lifecycle.begin(locus("sealed-record-collections"));
-    run.observe({
-      readKey: "test:sealed-record-collections",
-      domain: "test-input",
-      observedRevision: "1",
-      validate: () => {
-        nodePath.push(1);
-        return { isCurrent: true, currentRevision: "1", changedFacets: [] };
-      },
-    });
+    run.observe(validationRead("test:sealed-record-collections", "current", () => {
+      nodePath.push(1);
+    }));
     run.publish(publication("sealed-record-collections", [
       new TemplateAddress(templateHandle, "sealed-record-collections"),
       new TemplateNodeAddress(nodeHandle, templateHandle, nodePath),
@@ -3902,12 +3903,7 @@ describe("computation lifecycle", () => {
     const productDescriptor = Object.getOwnPropertyDescriptor(productDetail, "productHandle");
     const hotDescriptor = Object.getOwnPropertyDescriptor(hotDetail, "handle");
     const run = lifecycle.begin(locus("rejected-staged-detail-bindings"));
-    run.observe({
-      readKey: "test:rejected-staged-detail-bindings",
-      domain: "test-input",
-      observedRevision: "1",
-      validate: () => ({ isCurrent: false, currentRevision: "2", changedFacets: ["revision"] }),
-    });
+    run.observe(validationRead("test:rejected-staged-detail-bindings", "changed"));
     run.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
@@ -3960,12 +3956,7 @@ describe("computation lifecycle", () => {
     const originalEnvelope = readProductDetailEnvelope(detail);
 
     const replacement = lifecycle.begin(locus("rejected-product-detail-binding"));
-    replacement.observe({
-      readKey: "test:rejected-product-detail-binding",
-      domain: "test-input",
-      observedRevision: "1",
-      validate: () => ({ isCurrent: false, currentRevision: "2", changedFacets: ["revision"] }),
-    });
+    replacement.observe(validationRead("test:rejected-product-detail-binding", "changed"));
     replacement.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
@@ -4086,12 +4077,7 @@ describe("computation lifecycle", () => {
     const originalEntry = readHotDetailEntry(detail);
 
     const replacement = lifecycle.begin(locus("rejected-hot-detail-binding"));
-    replacement.observe({
-      readKey: "test:rejected-hot-detail-binding",
-      domain: "test-input",
-      observedRevision: "1",
-      validate: () => ({ isCurrent: false, currentRevision: "2", changedFacets: ["revision"] }),
-    });
+    replacement.observe(validationRead("test:rejected-hot-detail-binding", "changed"));
     replacement.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
@@ -5774,15 +5760,9 @@ describe("computation lifecycle", () => {
     expect(() => run.guardCurrent(guardKey, new MutableGenerationAuthority())).toThrow(
       /more than one authority/,
     );
-    run.observe({
-      readKey: "input:revokes-currentness",
-      domain: "test-input",
-      observedRevision: "1",
-      validate: () => {
-        authority.invalidate();
-        return { isCurrent: true, currentRevision: "1", changedFacets: [] };
-      },
-    });
+    run.observe(validationRead("input:revokes-currentness", "current", () => {
+      authority.invalidate();
+    }));
     run.publish(publication("currentness-final-validation", [
       new SourceFileAddress(outputHandle, "test", "src/candidate.html", SourceLanguage.Html),
     ]));
@@ -5801,15 +5781,9 @@ describe("computation lifecycle", () => {
     const outputHandle = store.handles.address("validator-supersession:output");
     const newerRuns: ComputationRun[] = [];
     const run = lifecycle.begin(locus("validator-supersession"));
-    run.observe({
-      readKey: "test:validator-supersession",
-      domain: "test-input",
-      observedRevision: "1",
-      validate: () => {
-        newerRuns.push(lifecycle.begin(locus("validator-supersession")));
-        return { isCurrent: true, currentRevision: "1", changedFacets: [] };
-      },
-    });
+    run.observe(validationRead("test:validator-supersession", "current", () => {
+      newerRuns.push(lifecycle.begin(locus("validator-supersession")));
+    }));
     run.publish(publication("validator-supersession", [
       new SourceFileAddress(outputHandle, "test", "src/superseded.html", SourceLanguage.Html),
     ]));
@@ -5849,6 +5823,7 @@ describe("computation lifecycle", () => {
         metadataReadable = false;
         return { isCurrent: true, currentRevision: "1", changedFacets: [] };
       },
+      tryRebaseCurrent: () => null,
     };
     const mutableLocus = {
       kind: "test",
@@ -7030,15 +7005,9 @@ describe("computation lifecycle", () => {
     ], "hot-detail-reference-mutation:targets"));
     const detail = { addressHandle: firstAddressHandle };
     const run = lifecycle.begin(locus("hot-detail-reference-mutation"));
-    run.observe({
-      readKey: "test:hot-detail-reference-mutation",
-      domain: "test-input",
-      observedRevision: "1",
-      validate: () => {
-        detail.addressHandle = secondAddressHandle;
-        return { isCurrent: true, currentRevision: "1", changedFacets: [] };
-      },
-    });
+    run.observe(validationRead("test:hot-detail-reference-mutation", "current", () => {
+      detail.addressHandle = secondAddressHandle;
+    }));
     run.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
@@ -7090,17 +7059,11 @@ describe("computation lifecycle", () => {
     expect(initial.commit().state).toBe(ComputationCommitState.Committed);
 
     const candidateDetail = { productHandle };
-    let validatedEnvelope: MaterializedProduct | null = null;
+    const validatedHandles: (ProductHandle | undefined)[] = [];
     const replacement = lifecycle.begin(locus("retained-detail-final-validation"));
-    replacement.observe({
-      readKey: "test:retained-detail-final-validation",
-      domain: "test-input",
-      observedRevision: "1",
-      validate: () => {
-        validatedEnvelope = readProductDetailEnvelope(candidateDetail);
-        return { isCurrent: true, currentRevision: "1", changedFacets: [] };
-      },
-    });
+    replacement.observe(validationRead("test:retained-detail-final-validation", "current", () => {
+      validatedHandles.push(readProductDetailEnvelope(candidateDetail)?.handle);
+    }));
     replacement.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
@@ -7116,7 +7079,7 @@ describe("computation lifecycle", () => {
 
     const result = replacement.commit();
     expect(result.state).toBe(ComputationCommitState.Committed);
-    expect(validatedEnvelope?.handle).toBe(productHandle);
+    expect(validatedHandles).toEqual([productHandle]);
     expect(store.productDetails.read(slot, productHandle)).toBe(incumbentDetail);
     expect(readProductDetailEnvelope(candidateDetail)?.handle).toBe(productHandle);
   });
@@ -7132,17 +7095,11 @@ describe("computation lifecycle", () => {
       "Candidate detail whose provisional final-validation binding must roll back.",
     );
     const detail = { productHandle };
-    let validatedEnvelope: MaterializedProduct | null = null;
+    const validatedHandles: (ProductHandle | undefined)[] = [];
     const run = lifecycle.begin(locus("detail-validation-rollback"));
-    run.observe({
-      readKey: "test:detail-validation-rollback",
-      domain: "test-input",
-      observedRevision: "1",
-      validate: () => {
-        validatedEnvelope = readProductDetailEnvelope(detail);
-        return { isCurrent: false, currentRevision: "2", changedFacets: ["revision"] };
-      },
-    });
+    run.observe(validationRead("test:detail-validation-rollback", "changed", () => {
+      validatedHandles.push(readProductDetailEnvelope(detail)?.handle);
+    }));
     run.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
@@ -7158,7 +7115,7 @@ describe("computation lifecycle", () => {
     ));
 
     expect(run.commit().state).toBe(ComputationCommitState.RejectedInputsChanged);
-    expect(validatedEnvelope?.handle).toBe(productHandle);
+    expect(validatedHandles).toEqual([productHandle]);
     expect(readProductDetailEnvelope(detail)).toBeNull();
     expect(Object.getOwnPropertyDescriptor(detail, "productHandle")).toEqual(expect.objectContaining({
       value: productHandle,
@@ -7178,19 +7135,13 @@ describe("computation lifecycle", () => {
     );
     const detail = { productHandle };
     const run = lifecycle.begin(locus("normalized-handle-validation"));
-    run.observe({
-      readKey: "test:normalized-handle-validation",
-      domain: "test-input",
-      observedRevision: "1",
-      validate: () => {
-        Object.defineProperty(detail, "productHandle", {
-          configurable: true,
-          enumerable: true,
-          value: "corrupted",
-        });
-        return { isCurrent: true, currentRevision: "1", changedFacets: [] };
-      },
-    });
+    run.observe(validationRead("test:normalized-handle-validation", "current", () => {
+      Object.defineProperty(detail, "productHandle", {
+        configurable: true,
+        enumerable: true,
+        value: "corrupted",
+      });
+    }));
     run.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
@@ -7226,22 +7177,16 @@ describe("computation lifecycle", () => {
     let entryWasFrozen = false;
     let slotWasFrozen = false;
     const run = lifecycle.begin(locus("hot-detail-metadata-seal"));
-    run.observe({
-      readKey: "test:hot-detail-metadata-seal",
-      domain: "test-input",
-      observedRevision: "1",
-      validate: () => {
-        const entry = readHotDetailEntry(detail);
-        if (entry == null) {
-          throw new Error("Final validation could not read the provisional hot-detail owner.");
-        }
-        entryWasFrozen = Object.isFrozen(entry);
-        slotWasFrozen = Object.isFrozen(slot);
-        expect(Reflect.set(entry as object, "handle", "corrupted")).toBe(false);
-        expect(Reflect.set(slot as object, "detailKind", "corrupted")).toBe(false);
-        return { isCurrent: true, currentRevision: "1", changedFacets: [] };
-      },
-    });
+    run.observe(validationRead("test:hot-detail-metadata-seal", "current", () => {
+      const entry = readHotDetailEntry(detail);
+      if (entry == null) {
+        throw new Error("Final validation could not read the provisional hot-detail owner.");
+      }
+      entryWasFrozen = Object.isFrozen(entry);
+      slotWasFrozen = Object.isFrozen(slot);
+      expect(Reflect.set(entry as object, "handle", "corrupted")).toBe(false);
+      expect(Reflect.set(slot as object, "detailKind", "corrupted")).toBe(false);
+    }));
     run.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
@@ -7335,15 +7280,9 @@ describe("computation lifecycle", () => {
       },
     });
     const run = lifecycle.begin(locus("final-descriptor-supersession"));
-    run.observe({
-      readKey: "test:final-descriptor-supersession",
-      domain: "test-input",
-      observedRevision: "1",
-      validate: () => {
-        armed = true;
-        return { isCurrent: true, currentRevision: "1", changedFacets: [] };
-      },
-    });
+    run.observe(validationRead("test:final-descriptor-supersession", "current", () => {
+      armed = true;
+    }));
     run.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
@@ -7380,12 +7319,12 @@ describe("computation lifecycle", () => {
       KernelVocabulary.Template.Source.key,
       "test.final-projector-supersession",
       "Structural projector that supersedes its publication after owner currentness validation.",
-      () => {
+      (detail) => {
         if (armed && !triggered) {
           triggered = true;
           newerRuns.push(lifecycle.begin(locus("final-projector-supersession")));
         }
-        return noKernelDetailReferences();
+        return noKernelDetailReferences(detail);
       },
     );
     const product = () => new MaterializedProduct(
@@ -7412,15 +7351,9 @@ describe("computation lifecycle", () => {
 
     const detail = { productHandle };
     const run = lifecycle.begin(locus("final-projector-supersession"));
-    run.observe({
-      readKey: "test:final-projector-supersession",
-      domain: "test-input",
-      observedRevision: "1",
-      validate: () => {
-        armed = true;
-        return { isCurrent: true, currentRevision: "1", changedFacets: [] };
-      },
-    });
+    run.observe(validationRead("test:final-projector-supersession", "current", () => {
+      armed = true;
+    }));
     run.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
@@ -7457,25 +7390,19 @@ describe("computation lifecycle", () => {
       KernelVocabulary.Template.Source.key,
       "test.final-hot-projector-currentness",
       "Hot-detail projector that revokes input currentness after callbackful validation.",
-      () => {
+      (detail) => {
         if (armed && !triggered) {
           triggered = true;
           authority.invalidate();
         }
-        return noKernelDetailReferences();
+        return noKernelDetailReferences(detail);
       },
     );
     const detail = { handle: hotHandle };
     run.guardCurrent(guardKey, authority);
-    run.observe({
-      readKey: "test:final-hot-projector-currentness",
-      domain: "test-input",
-      observedRevision: "1",
-      validate: () => {
-        armed = true;
-        return { isCurrent: true, currentRevision: "1", changedFacets: [] };
-      },
-    });
+    run.observe(validationRead("test:final-hot-projector-currentness", "current", () => {
+      armed = true;
+    }));
     run.publish(new KernelPublicationPlan(
       new KernelStoreBatch([
         new ProvenanceRecord(provenanceHandle),
