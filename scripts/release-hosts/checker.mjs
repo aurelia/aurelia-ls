@@ -13,12 +13,14 @@ const { values, positionals: [file, hash, version, output] } = parseArgs({
   allowPositionals: true, options: {
     layout: { type: 'string', default: 'local' },
     offline: { type: 'boolean' }, reference: { type: 'string' },
+    'check-guidance': { type: 'boolean' },
   },
 });
 const { layout, offline } = values;
 assert.ok(['local', 'sidecar', 'dual', 'negative'].includes(layout));
-const seven = version === '7.0.2';
+const seven = ['7.0.2', '7.1.1-rc'].includes(version);
 assert.ok(seven ? layout !== 'local' : /^([56])\.\d+\.\d+$/.test(version) && ['local', 'sidecar'].includes(layout));
+assert.ok(!values['check-guidance'] || layout !== 'negative', 'A refused install cannot return checker guidance');
 assert.ok(output && !existsSync(output), 'Provide a fresh receipt path');
 const artifact = archive(file, hash);
 const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'aurelia host-')));
@@ -79,7 +81,7 @@ void Aurelia.app({ host: document.body, component: App }).start();
 
 async function supported() {
   const clientDeps = layout === 'dual'
-    ? { typescript: 'npm:@typescript/typescript6@6.0.2', '@typescript/native': 'npm:typescript@7.0.2' }
+    ? { typescript: 'npm:@typescript/typescript6@6.0.2', '@typescript/native': 'npm:typescript@' + version }
     : { typescript: version };
   make(app, { ...clientDeps, aurelia: '2.0.0-rc.2', ...(tools === app ? dependency : {}) });
   mkdirSync(path.join(app, 'src'));
@@ -96,10 +98,29 @@ async function supported() {
   if (values.reference) receipt.corpus = verifyCorpus(installed.pkg, read(values.reference));
   const connection = await connectMcp(installed, tools);
   const query = async (queryKind, sourceFilePath) => {
-    const result = await connection.answer('aurelia_app_query', {
+    const reply = await connection.call('aurelia_app_query', {
       workspaceRoot: app, queryKind, sourceFilePath, page: { size: 50 },
     });
+    assert.ok(!reply.isError, reply.content[0]?.text);
+    assert.ok(reply.structuredContent?.value);
+    const result = reply.structuredContent.value;
     assert.equal(result.result, 'answered', result.summary);
+    if (values['check-guidance']) {
+      const { typeScript: env, displayText } = result.value;
+      const line = displayText.split('\n').find(row => row.startsWith('TypeScript:'));
+      assert.ok(line?.includes('analyzer=' + env.analyzer.version), displayText);
+      assert.ok(line.includes('workspace=' + (env.workspace?.version ?? 'not-found')), displayText);
+      assert.ok(line.includes('relation=' + env.versionRelation), displayText);
+      assert.ok(reply.content.some(item => item.type === 'text' && item.text.includes(line)), queryKind);
+      assert.doesNotMatch(displayText, /align the MCP install|prefer a project-local MCP install|same priority as tsc/);
+      if (env.versionRelation === 'different-version') {
+        assert.match(line, /workspace manifest/);
+        assert.match(line, /app's build/);
+      } else {
+        assert.doesNotMatch(line, /before editing/);
+      }
+      (receipt.guidance ??= {})[queryKind] = line;
+    }
     return result.value;
   };
   async function diagnostics(phase, html, expected) {
@@ -154,6 +175,7 @@ async function supported() {
     assert.equal(env.workspace.version, layout === 'dual' ? '6.0.2' : version);
     assert.equal(env.versionRelation, layout === 'local' ? 'same-package'
       : installed.analyzer === env.workspace.version ? 'same-version-different-package' : 'different-version');
+    if (values['check-guidance']) await query('typescript-diagnostic-summary', 'src/app.ts');
     await diagnostics('installed-typo', typo, ['greting']);
     await diagnostics('repaired', valid, []);
     if (layout !== 'local') {

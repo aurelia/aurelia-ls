@@ -32,6 +32,12 @@ node scripts/release-hosts/checker.mjs "$tarball" "$sha256" 7.0.2 "$out/separate
 node scripts/release-hosts/checker.mjs "$tarball" "$sha256" 7.0.2 "$out/alias.json" --layout dual --reference "$out/docs.json"
 ```
 
+Repeat the three TS7 checks for `7.1.1-rc` with fresh receipt names. Use
+`--check-guidance` on successful candidate installs to assert that the
+MCP text and structured answers both identify the analyzer and workspace
+relationship, without directing users to an incompatible peer. Omit this
+flag for historical packages and negative controls.
+
 For a guest OS, copy just `checker.mjs`, `corpus.mjs`, `install.mjs`, the
 reference and the tarball. Use the guest's own Node, npm and temporary
 directory. A useful x64 Windows/Linux sample of the advertised range:

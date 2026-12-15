@@ -10,7 +10,7 @@ import { offset } from './review.mjs';
 
 const [installation, receipt] = process.argv.slice(2);
 const { app, layout, checks, verified, version, host } = read(receipt);
-assert.ok(verified && version === '7.0.2' && ['dual', 'sidecar'].includes(layout));
+assert.ok(verified && ['7.0.2', '7.1.1-rc'].includes(version) && ['dual', 'sidecar'].includes(layout));
 assert.equal(host.platform, process.platform);
 assert.deepEqual(checks.unicode, { native: 0, analyzer: [2322] });
 const ts = path.join(app, 'src/app.ts');
