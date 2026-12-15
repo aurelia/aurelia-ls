@@ -753,9 +753,10 @@ describe("ResourceExplorerProvider", () => {
     expect(recorded.infoMessages[0]).toContain(labels[0]);
     expect(recorded.infoMessages[0]).not.toContain("Run Review");
     const tree = await roots(provider);
-    expect(tree[0].description).toContain("1 finding hidden by aurelia.project.json");
+    expect(tree[0].description).toMatch(/^1 hidden finding · /u);
+    expect(tree[0].tooltip).toContain("1 finding hidden by aurelia.project.json");
     expect(tree[0].accessibilityLabel).toContain("1 finding hidden by aurelia.project.json");
-    expect(tree[1].description).not.toContain("hidden");
+    expect([tree[1].description, tree[1].tooltip, tree[1].accessibilityLabel].join(" ")).not.toContain("hidden");
     expect(tree.every(node => node.description.includes("incomplete"))).toBe(true);
     expect(recorded.contextValues.get("aurelia.resourceExplorerHasAnalysisReview")).toBe(true);
 
@@ -769,7 +770,7 @@ describe("ResourceExplorerProvider", () => {
     await provider.refresh();
     expect(provider.analysisLimitationsForReview()).toEqual([]);
     expect(recorded.contextValues.get("aurelia.resourceExplorerHasAnalysisReview")).toBe(false);
-    expect((await roots(provider)).every(node => node.description.includes("1 finding hidden"))).toBe(true);
+    expect((await roots(provider)).every(node => node.description.startsWith("1 hidden finding"))).toBe(true);
     hidden.clear();
     await provider.refresh();
     expect(provider.analysisLimitationsForReview()).toEqual(entries);
@@ -804,6 +805,47 @@ describe("ResourceExplorerProvider", () => {
       expect(provider.analysisLimitationsForReview()).toEqual([]);
       expect(recorded.contextValues.get("aurelia.resourceExplorerHasAnalysisReview")).toBe(false);
     }
+  });
+
+  test("leads with the hidden count and exposes one full policy explanation only while current", async () => {
+    const policy = { ...limitationRow({ configurationSource: true }).effectivePolicy, disposition: "off" as const };
+    const shop = { projectKey: "shop", rows: [], policy };
+    const admin = { projectKey: "admin", rows: [] };
+    const hidden = { ...shop, candidateCount: 12, suppressedCandidateCount: 12 };
+    const snapshots = [
+      limitationsResponse([shop, admin]),
+      limitationsResponse([hidden, admin]),
+      limitationsResponse([{ ...hidden, coverage: "open" }, admin]),
+      limitationsResponse([{ ...hidden, policy: undefined }, admin]),
+    ];
+    const { provider } = createHarness(
+      async () => response([readyProject([], "shop", "open"), readyProject([], "admin")]),
+      async () => snapshots.shift(),
+    );
+    const refresh = async () => {
+      await provider.refresh();
+      return provider.getTreeItem((await roots(provider))[0] as never);
+    };
+    const off = await refresh();
+    expect([off.description, off.tooltip, off.accessibilityInformation?.label].join(" ")).not.toContain("hidden");
+
+    const current = await refresh();
+    expect(current.description).toBe("12 hidden findings · 0 known resources · incomplete · analysis limited");
+    expect(current.tooltip).toContain("Root: shop");
+    for (const text of [current.tooltip, current.accessibilityInformation?.label]) {
+      expect(text).toContain("12 findings hidden by aurelia.project.json");
+      expect(String(text).match(/hidden/gu)).toHaveLength(1);
+    }
+
+    const stale = await refresh();
+    expect(stale.description).toContain("analysis may be limited · previous review");
+    expect([stale.description, stale.tooltip, stale.accessibilityInformation?.label].join(" "))
+      .not.toMatch(/hidden|aurelia\.project\.json/u);
+
+    const untraced = await refresh();
+    expect(untraced.description).toMatch(/^12 hidden findings · /u);
+    expect(untraced.tooltip).toContain("12 findings hidden by policy");
+    expect(untraced.accessibilityInformation?.label).toContain("12 findings hidden by policy");
   });
 
   test("marks retained multi-project limitations as a previous uncertain review", async () => {

@@ -264,27 +264,32 @@ function projectRootNode(
     : result == null
       ? statefulDescription("no Aurelia project", states)
       : projectCountDescription(resourceCount, projectResultIncomplete(result), states);
-  const description = analysisLimitation?.kind === "current-limited"
-    ? [hiddenFindings(analysisLimitation), baseDescription, "analysis limited"].filter(Boolean).join(" · ")
+  const status = analysisLimitation?.kind === "current-limited"
+    ? `${baseDescription} · analysis limited`
     : analysisLimitation?.kind === "stale-limited"
       ? `${baseDescription} · analysis may be limited · previous review`
       : baseDescription;
+  const hidden = analysisLimitation && hiddenFindings(analysisLimitation);
+  const description = hidden ? `${hidden.short} · ${status}` : status;
   const issueKind = projectIssueKind(unit, staleWorkspaceKeys);
   const iconColorId = projectStatusColorId(unit, staleWorkspaceKeys);
   const accessibilityLabel = [
     `Aurelia project ${label}`,
-    description,
+    hidden?.detail,
+    status,
     `root ${rootContext}`,
-  ].join(". ") + ".";
+  ].filter(Boolean).join(". ") + ".";
   return {
     nodeKind: "project",
     id: projectPrefix(unit),
     label,
     description,
     accessibilityLabel,
-    tooltip: failed
-      ? `Aurelia project ${label}\nResources could not be loaded. Retry or open Aurelia Output for details.`
-      : `Aurelia project ${label}\nRoot: ${rootContext}`,
+    tooltip: [
+      `Aurelia project ${label}`,
+      failed ? "Resources could not be loaded. Retry or open Aurelia Output for details." : `Root: ${rootContext}`,
+      hidden ? `${hidden.detail}.` : null,
+    ].filter(Boolean).join("\n"),
     iconId: RESOURCE_EXPLORER_ROLE_ICONS.project,
     ...(iconColorId == null ? {} : { iconColorId }),
     collapsible: true,
@@ -1781,7 +1786,7 @@ function hasCurrentAnalysisLimitationRows(publications: readonly AnalysisLimitat
 }
 
 /** Suppression is counted for the whole joined project, not for individual rules or source files. */
-function hiddenFindings(publication: AnalysisLimitationPublication): string | null {
+function hiddenFindings(publication: AnalysisLimitationPublication): { short: string; detail: string } | null {
   const { kind, result } = publication;
   if (kind !== "current-limited" || result == null || result.suppressedCandidateCount === 0) return null;
   const count = result.suppressedCandidateCount;
@@ -1790,7 +1795,8 @@ function hiddenFindings(publication: AnalysisLimitationPublication): string | nu
     && off.every((policy) => policy.authority === "project-configuration")
     ? "aurelia.project.json"
     : "policy";
-  return `${count} finding${count === 1 ? "" : "s"} hidden by ${origin}`;
+  const noun = count === 1 ? "finding" : "findings";
+  return { short: `${count} hidden ${noun}`, detail: `${count} ${noun} hidden by ${origin}` };
 }
 
 function withSingleProjectAnalysisMessage(
@@ -1810,7 +1816,7 @@ function withSingleProjectAnalysisMessage(
   const analysisMessage = limitation?.kind === "current-limited"
     ? [
         resourceMessage == null ? `Analysis is limited in ${baseProjectLabel(unit)}` : "Analysis is limited",
-        hiddenFindings(limitation),
+        hiddenFindings(limitation)?.detail,
         limitation.result?.rows.length ? "Review Analysis Limitations for details" : null,
       ].filter(Boolean).join(". ") + "."
     : limitation?.kind === "stale-limited"
