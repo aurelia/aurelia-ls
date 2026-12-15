@@ -457,9 +457,9 @@ function evaluatedResourceRecognitionContexts(
       template => conventionTransforms.evidenceHandlesForSource(source.admission, template),
       conventionTransforms.exportedClassesOnly(source.admission),
       conventionTransforms.rulesForSource(source.admission),
-      packages && ((template, specifier) => conventionTransforms.evidenceHandlesForSource(source.admission, template).length
-        ? packages.resolve(template, specifier)
-        : []),
+      packages && ((template, specifier, aliased) => conventionTransforms.evidenceHandlesForSource(source.admission, template).length
+        ? packages.resolve(template, specifier, aliased)
+        : null),
     );
     index.add(context);
     contexts.set(source.moduleKey, context);

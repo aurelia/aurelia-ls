@@ -12,7 +12,12 @@ import { packageNameForBareModuleSpecifier } from '../project-analysis/package-t
 import { evaluatedRegistryRegisterFunction } from '../registration/evaluated-registration-value.js';
 import type { HtmlModuleDependency } from './resource-reference.js';
 
-type ExportTargets = HtmlModuleDependency['exportTargets'];
+export interface HtmlPackageExports {
+  readonly targets: HtmlModuleDependency['exportTargets'];
+  readonly closedSourcePath?: string;
+}
+
+const noExports: HtmlPackageExports = { targets: [] };
 
 /** The convention preprocessor emits an ES namespace import from the HTML
  * module. Locate that exact runtime source through the app resolver without
@@ -21,7 +26,7 @@ type ExportTargets = HtmlModuleDependency['exportTargets'];
 export class HtmlPackageImports {
   private readonly options = aureliaProjectEvaluationOptions();
   private host: FileSystemEvaluationModuleSourceHost | undefined;
-  private readonly exports = new Map<string, ExportTargets>();
+  private readonly exports = new Map<string, HtmlPackageExports>();
   readonly sources = new Map<string, StaticProjectEvaluationSourceResult>();
 
   constructor(
@@ -29,11 +34,11 @@ export class HtmlPackageImports {
     private readonly project: ProjectBootFrame,
   ) {}
 
-  resolve(template: SourceFileAdmission, specifier: string): ExportTargets {
+  resolve(template: SourceFileAdmission, specifier: string, aliased: boolean): HtmlPackageExports {
     // Neither relative assets, loaders, nor aliases supplied by an unknown
     // bundler can establish a package namespace.
     const name = packageNameForBareModuleSpecifier(specifier);
-    if (!name || /[?#:\\!]|\.[^/]+$/u.test(specifier)) return [];
+    if (!name || /[?#:\\!]|\.[^/]+$/u.test(specifier)) return noExports;
     const project = this.project;
     const host = this.host ??= new FileSystemEvaluationModuleSourceHost(
       project.rootDir, project.inputGeneration.host, project.compilerOptions.options,
@@ -41,36 +46,39 @@ export class HtmlPackageImports {
       fileName => project.compilerOptions.optionsForFile(fileName),
     );
     const key = host.resolveRuntimePackageSource(template.path, specifier);
-    if (key == null) return [];
+    if (key == null) return noExports;
     const origin = host.readPackageOrigin(key);
     if (origin?.sourceScope !== ResolvedEvaluationModuleSourceScope.ExternalDependency
-      || origin.packageInstance.name !== name) return [];
-    const existing = this.exports.get(key);
+      || origin.packageInstance.name !== name) return noExports;
+    const cacheKey = aliased ? `aliased:${key}` : key;
+    const existing = this.exports.get(cacheKey);
     if (existing) return existing;
-    const targets = this.readExports(host, key);
-    this.exports.set(key, targets);
+    const targets = this.readExports(host, key, aliased);
+    this.exports.set(cacheKey, targets);
     return targets;
   }
 
-  private readExports(host: FileSystemEvaluationModuleSourceHost, key: string): ExportTargets {
+  private readExports(host: FileSystemEvaluationModuleSourceHost, key: string, aliased: boolean): HtmlPackageExports {
     const origin = host.readPackageOrigin(key)!;
     const { graph, unresolvedModules } = buildEvaluationModuleGraph(key, host);
     const record = graph.readModule(key);
-    // A module-level register() takes precedence over recursive registration.
-    // Keep barrels, non-local exports and open dependencies out of this proof.
+    // Unaliased imports offer the namespace to the container. In contrast
+    // aliasedResourcesRegistry enumerates *items*, bypassing module.register.
     if (!record || unresolvedModules.length || record.exports.some(entry =>
-      entry.exportName === 'register' || (entry.exportKind !== EvaluationExportKind.Local
-        && entry.exportKind !== EvaluationExportKind.Default))) return [];
+      (!aliased && entry.exportName === 'register') || (entry.exportKind !== EvaluationExportKind.Local
+        && entry.exportKind !== EvaluationExportKind.Default))) return noExports;
     const evaluator = new StaticModuleGraphEvaluator(
       graph, this.options.policy, this.options.runtimeHost, this.options.externalValueResolver,
     );
     const evaluated = evaluator.evaluateModule(key);
-    if (evaluated?.completion.kind !== EvaluationCompletionKind.Normal) return [];
+    if (evaluated?.completion.kind !== EvaluationCompletionKind.Normal) return noExports;
     const targets = record.exports.map(entry => entry.exportName).sort().flatMap(name => {
       const value = evaluator.readExportValue(key, name);
       if (value?.kind !== EvaluationValueKind.Class || value.declaration.getSourceFile() !== record.sourceFile
-        || !value.declaration.name || evaluatedRegistryRegisterFunction(value)) return [];
-      return [{ moduleKey: key, localName: value.declaration.name.text }];
+        || !value.declaration.name) return [];
+      const metadataOnly = evaluatedRegistryRegisterFunction(value) != null;
+      if (metadataOnly && !aliased) return [];
+      return [{ moduleKey: key, localName: value.declaration.name.text, metadataOnly }];
     });
     if (targets.length) {
       this.sources.set(key, new StaticProjectEvaluationSourceResult(
@@ -78,6 +86,10 @@ export class HtmlPackageImports {
         key, record.sourceFile, evaluated, [], [], origin,
       ));
     }
-    return targets;
+    // A partial inventory is still useful to the editor, but cannot prove
+    // that the whole namespace is safe to carry into a compiled definition.
+    return !aliased && targets.length > 0 && targets.length === record.exports.length
+      ? { targets, closedSourcePath: key }
+      : { targets };
   }
 }

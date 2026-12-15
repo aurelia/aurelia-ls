@@ -9,6 +9,7 @@ import {
   type EvaluationClassValue,
   type EvaluationFunctionValue,
   type EvaluationInstanceValue,
+  type EvaluationModuleNamespaceValue,
   type EvaluationObjectValue,
   type EvaluationValue,
 } from '../evaluation/values.js';
@@ -29,6 +30,7 @@ export type EvaluatedRegistryValue =
   | EvaluationObjectValue
   | EvaluationClassValue
   | EvaluationFunctionValue
+  | EvaluationModuleNamespaceValue
   | EvaluationInstanceValue;
 
 export interface EvaluatedRegistrationValueContext {
@@ -66,6 +68,7 @@ export function evaluatedRegistryRegisterFunction(
     value?.kind !== EvaluationValueKind.Object
     && value?.kind !== EvaluationValueKind.Class
     && value?.kind !== EvaluationValueKind.Function
+    && value?.kind !== EvaluationValueKind.ModuleNamespace
     && value?.kind !== EvaluationValueKind.Instance
   ) {
     return null;
@@ -165,6 +168,8 @@ export function evaluatedRegistryValueSourceNode(value: EvaluatedRegistryValue):
       return property.parent;
     }
   }
+  // The import binding is not the author of an exported register function.
+  if (value.kind === EvaluationValueKind.ModuleNamespace) return declaration;
   return value.kind === EvaluationValueKind.Instance
     ? value.classValue.declaration
     : value.node ?? null;
@@ -235,6 +240,8 @@ function evaluatedValueModuleKey(value: EvaluatedRegistryValue): string | null {
       return value.environment.moduleKey;
     case EvaluationValueKind.Instance:
       return value.classValue.environment.moduleKey;
+    case EvaluationValueKind.ModuleNamespace:
+      return evaluatedRegistryRegisterFunction(value)?.environment.moduleKey ?? value.moduleKey;
     case EvaluationValueKind.Object:
       return null;
   }

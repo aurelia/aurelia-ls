@@ -108,8 +108,15 @@ export class HtmlModuleDependency {
   constructor(
     readonly specifier: string,
     /** Value exports in ECMAScript namespace iteration order. Local names refer to original declarations. */
-    readonly exportTargets: readonly { readonly moduleKey: string; readonly localName: string }[],
+    readonly exportTargets: readonly {
+      readonly moduleKey: string;
+      readonly localName: string;
+      /** An item's own register takes precedence unless the alias shim sees metadata. */
+      readonly metadataOnly?: boolean;
+    }[],
     readonly aliases: ReadonlyMap<string, string>,
+    /** Complete external namespace offered to the runtime, not a path to import in its place. */
+    readonly closedSourcePath: string | null = null,
   ) {}
 }
 

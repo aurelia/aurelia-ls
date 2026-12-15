@@ -189,6 +189,24 @@ function projectEvaluatedRegistrationValueInner(
     )];
   }
 
+  if (value.kind === EvaluationValueKind.ModuleNamespace) {
+    // A module may intercept the entire registration before enumeration.
+    // In particular, known exports do not license recursion through an open
+    // register slot or a missing star export that could provide one.
+    const entry = value.exportEntries.get('register');
+    if (entry == null ? value.mayHaveUnknownExports
+      : entry.openSeams.length > 0
+        || entry.value.kind === EvaluationValueKind.Unknown
+        || entry.value.kind === EvaluationValueKind.BoundaryValue
+        || entry.value.kind === EvaluationValueKind.BoundaryObject
+        || entry.value.kind === EvaluationValueKind.Class) {
+      return [openRecursiveCarrierRegistration(
+        context, carrier, value, openSeams, carrierKind, admissionKind,
+        'The module namespace register export does not permit proven recursive registration.',
+      )];
+    }
+  }
+
   activeCarriers.add(value);
   try {
     const enumerable = readEvaluationEnumerableOwnEntries(value);

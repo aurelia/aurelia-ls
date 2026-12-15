@@ -812,8 +812,9 @@ function dependencySemanticValue(
     dependency.moduleKey,
     ...(dependency.htmlModule == null ? [] : [[
       dependency.htmlModule.specifier,
-      dependency.htmlModule.exportTargets.map(target => [target.moduleKey, target.localName]),
+      dependency.htmlModule.exportTargets.map(target => [target.moduleKey, target.localName, target.metadataOnly ?? false]),
       [...dependency.htmlModule.aliases],
+      dependency.htmlModule.closedSourcePath,
     ]]),
     dependency.localName,
     dependency.dependencyKind,

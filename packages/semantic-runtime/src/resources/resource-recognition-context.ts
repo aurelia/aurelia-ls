@@ -1,12 +1,15 @@
-import type ts from 'typescript';
+import ts from 'typescript';
 import { normalizeModuleKey } from '../evaluation/module-graph.js';
-import { StaticEvaluationExpressionReader } from '../evaluation/expression-reader.js';
+import { EvaluationRead, StaticEvaluationExpressionReader } from '../evaluation/expression-reader.js';
+import { closedStaticValueMemberValue, readStaticValueProperty } from '../evaluation/property-access.js';
+import { hasStaticModifier, readPropertyName } from '../evaluation/ts-syntax.js';
+import { EvaluationValueKind, type EvaluationValue } from '../evaluation/values.js';
 import type { AddressHandle, EvidenceHandle } from '../kernel/handles.js';
 import type { StaticModuleEvaluationResult } from '../evaluation/module-evaluation-result.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import type { SourceFileAdmission } from '../boot/frames.js';
 import type { SemanticFrameworkRule } from '../framework/versions.js';
-import type { HtmlModuleDependency } from './resource-reference.js';
+import type { HtmlPackageExports } from './html-package-imports.js';
 
 /** Source-local recognition contexts for graph-linked modules inside one project pass. */
 export class ResourceRecognitionContextIndex {
@@ -69,12 +72,12 @@ export class ResourceRecognitionContext {
     providerExportedClassesOnly = false,
     /** Only rules reached through the selected conventions transform for this source. */
     conventionRules: readonly SemanticFrameworkRule[] = [],
-    readonly templatePackageExports?: (template: SourceFileAdmission, specifier: string) => HtmlModuleDependency['exportTargets'],
+    readonly templatePackageExports?: (template: SourceFileAdmission, specifier: string, aliased: boolean) => HtmlPackageExports | null,
   ) {
     this.conventionExport = conventionRules.find(rule => rule.id === 'conventions-export')?.state ?? 'unknown';
     this.conventionStaticAu = conventionRules.find(rule => rule.id === 'conventions-static-au')?.state ?? 'unknown';
     this.exportedClassesOnly = providerExportedClassesOnly || this.conventionExport === 'enabled';
-    this.expressionReader = new StaticEvaluationExpressionReader(
+    this.expressionReader = new ResourceExpressionReader(
       evaluation.environment,
       moduleKey,
       evaluation.policy,
@@ -96,5 +99,24 @@ export class ResourceRecognitionContext {
   /** Use the owner module environment for a syntax node, falling back to this context for value reads only. */
   readNodeContext(node: ts.Node | null | undefined): ResourceRecognitionContext {
     return this.contextIndex?.readNodeContext(node) ?? this;
+  }
+}
+
+/** Replaying a static $au initializer reconstructs the object before later
+ * module writes. Use the evaluated class slot for the exact owning declaration
+ * so header recognition and field convergence observe the same metadata. */
+class ResourceExpressionReader extends StaticEvaluationExpressionReader {
+  override evaluateExpression(expression: ts.Expression): EvaluationRead<EvaluationValue> {
+    const member = expression.parent;
+    if (member != null && ts.isPropertyDeclaration(member) && member.initializer === expression
+      && hasStaticModifier(member) && readPropertyName(member.name) === '$au'
+      && ts.isClassDeclaration(member.parent) && member.parent.name) {
+      const owner = this.environment.readValue(member.parent.name.text);
+      if (owner?.kind === EvaluationValueKind.Class && owner.declaration === member.parent) {
+        const read = readStaticValueProperty(owner, '$au', expression);
+        return new EvaluationRead(closedStaticValueMemberValue(read), expression, read.openSeams);
+      }
+    }
+    return super.evaluateExpression(expression);
   }
 }

@@ -5,6 +5,7 @@ import type {
 import { CustomAttributeDefinition } from '../resources/custom-attribute-definition.js';
 import { CustomElementDefinition } from '../resources/custom-element-definition.js';
 import {
+  hasModuleResourceMetadata,
   taxonomyResourceKindForDefinition,
   type FullResourceDefinition,
 } from '../resources/resource-definition.js';
@@ -394,10 +395,17 @@ export function directDependencyRegistrations(
   for (const dependency of resourceDependencyReferences(definition)) {
     const aliases = dependency.htmlModule?.aliases;
     const entries = resourceDefinitions.lookupAllByDependencyReference(dependency);
-    for (const [index, target] of entries.entries()) {
+    let mainAlias = aliases?.get('__MAIN__');
+    for (const target of entries) {
       if (target.productHandle == null) continue;
-      const namedAlias = 'name' in target ? aliases?.get(target.name) : undefined;
-      const registrationName = (index === 0 ? aliases?.get('__MAIN__') : undefined) ?? namedAlias ?? null;
+      // aliasedResourcesRegistry consumes the main alias at the first
+      // resource *metadata* entry. Bare static $au classes instead reach
+      // container.register(value), retaining their own keys and aliases.
+      let registrationName: string | null = null;
+      if (aliases?.size && 'name' in target && hasModuleResourceMetadata(target)) {
+        registrationName = mainAlias ?? aliases.get(target.name) ?? null;
+        mainAlias = undefined;
+      }
       const prior = seen.get(target.productHandle) ?? new Set<string | null>();
       if (prior.has(registrationName)) continue;
       prior.add(registrationName);

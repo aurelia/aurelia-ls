@@ -59,6 +59,7 @@ import {
 import { projectEvaluatedRegistrationValue } from '../registration/evaluated-registration-projector.js';
 import {
   evaluatedConstructableValueSource,
+  evaluatedRegistryRegisterFunction,
   evaluatedValueLocalName,
   hasEvaluationRegisterFunction,
   isDeclarationValueNode,
@@ -184,20 +185,38 @@ class GlobalConfigurationSequenceGroup {
 
 /** Recognizes Aurelia app/configuration flow over one evaluated source module. */
 export class ConfigurationRecognizer {
+  private readonly namespaceRegistries = new WeakMap<ConfigurationRecognitionContext['sourceIndex'], ReadonlySet<ts.Node>>();
+
   recognize(context: ConfigurationRecognitionContext): readonly ConfigurationSequenceObservation[] {
     const bindings = readImportedBindings(context.sourceFile);
-    return readConfigurationSequences(context, bindings);
+    let registries = this.namespaceRegistries.get(context.sourceIndex);
+    if (registries == null) {
+      // Start from evaluated module objects, not a local declaration named
+      // register. The actual function can be re-exported under that name.
+      const declarations = new Set<ts.Node>();
+      for (const source of context.sourceIndex.evaluation.sources) {
+        for (const { value } of source.evaluation?.environment.readBindings() ?? []) {
+          if (value?.kind !== EvaluationValueKind.ModuleNamespace) continue;
+          const registry = evaluatedRegistryRegisterFunction(value);
+          if (registry != null) declarations.add(registry.declaration);
+        }
+      }
+      registries = declarations;
+      this.namespaceRegistries.set(context.sourceIndex, registries);
+    }
+    return readConfigurationSequences(context, bindings, registries);
   }
 }
 
 function readConfigurationSequences(
   context: ConfigurationRecognitionContext,
   bindings: ImportedBindings,
+  namespaceRegistries: ReadonlySet<ts.Node>,
 ): readonly ConfigurationSequenceObservation[] {
   const registrySequences: ConfigurationSequenceObservation[] = [];
 
   const visit = (node: ts.Node): void => {
-    const registryFunction = readRegistryFunctionSource(node, bindings);
+    const registryFunction = readRegistryFunctionSource(node, bindings, namespaceRegistries);
     if (registryFunction != null) {
       const registrySteps = readRegistryFunctionSteps(context, bindings, registryFunction.functionLike);
       registrySequences.push(new ConfigurationSequenceObservation(
@@ -369,7 +388,11 @@ function readRegistryFunctionSteps(
   if (body == null) {
     return [];
   }
-  const steps = readRegistryBodySteps(context, bindings, body, new Set());
+  const receiver = functionLike.parameters[0]?.name;
+  const registryBindings = receiver != null && ts.isIdentifier(receiver)
+    ? { ...bindings, containerIdentifiers: new Set([...bindings.containerIdentifiers, receiver.text]) }
+    : bindings;
+  const steps = readRegistryBodySteps(context, registryBindings, body, new Set());
   return [...new Map(steps.map((step) => [step.sourceNode, step])).values()]
     .sort((left, right) => compareNodes(context.sourceFile, left.sourceNode, right.sourceNode));
 }
@@ -1973,11 +1996,16 @@ class RegistryFunctionSource {
 function readRegistryFunctionSource(
   node: ts.Node,
   bindings: ImportedBindings,
+  namespaceRegistries: ReadonlySet<ts.Node>,
 ): RegistryFunctionSource | null {
+  const namespace = namespaceRegistries.has(node);
+  if (namespace && ts.isFunctionDeclaration(node)) {
+    return new RegistryFunctionSource(node, node, 'register');
+  }
   if (!ts.isMethodDeclaration(node) && !ts.isArrowFunction(node) && !ts.isFunctionExpression(node)) {
     return null;
   }
-  if (!isContainerParameter(node.parameters[0], bindings)) {
+  if (!namespace && !isContainerParameter(node.parameters[0], bindings)) {
     return null;
   }
   if (ts.isMethodDeclaration(node)) {
@@ -1996,7 +2024,9 @@ function readRegistryFunctionSource(
   if (ts.isPropertyDeclaration(property) && readPropertyName(property.name) === 'register' && ts.isClassLike(property.parent)) {
     return new RegistryFunctionSource(node, property.parent, registryOwnerLocalName(property.parent));
   }
-  return null;
+  // An exported plugin.register can share a body with its containing
+  // registry. Keep that owner ahead of the namespace-only fallback.
+  return namespace ? new RegistryFunctionSource(node, node, 'register') : null;
 }
 
 function isContainerParameter(

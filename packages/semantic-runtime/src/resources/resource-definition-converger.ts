@@ -1,6 +1,10 @@
 import path from 'node:path';
 import ts from 'typescript';
 import { resolveValueAlias } from '../evaluation/import-bindings.js';
+import { aureliaTemplateCompilerHookTargetForRegistryValue } from '../configuration/aurelia-evaluation-runtime.js';
+import { hasEvaluationRegisterFunction } from '../registration/evaluated-registration-value.js';
+import { RegistrationValueKind } from '../registration/registration-reference.js';
+import { componentNamespaceRegistrations } from './namespace-registration.js';
 import type { SourceFileAdmission } from '../boot/frames.js';
 import type { AuthoredSourceTextCache } from '../kernel/authored-source-text.js';
 import {
@@ -2483,6 +2487,53 @@ function readResourceDependencies(
     ...convergenceOpenForReadPressure('Resource dependencies evaluation remained open.', read),
   ];
   for (const element of value.elements) {
+    if (element.value.kind === EvaluationValueKind.ModuleNamespace && element.expression != null) {
+      const admissions = componentNamespaceRegistrations(
+        context, element.expression, element.value, element.openSeams,
+      );
+      // The module itself remains a compilation input, even when register()
+      // contributes nothing or only a subset. This operand grants no lookup.
+      dependencies.push(new ResourceDependencyReference(
+        null, ts.isIdentifier(element.expression) ? element.expression.text : null, element.value.moduleKey, null,
+        ResourceDependencyReferenceKind.Registry,
+      ));
+      if (!admissions) {
+        appendConvergenceOpen(
+          open,
+          'Module namespace registration effects remain opaque.',
+          element.expression,
+          [OpenSeamReasonKind.ResourceDefinitionDependencyEntryOpen],
+        );
+        continue;
+      }
+      for (const admission of admissions) {
+        const registered = admission.registeredValue;
+        const target = registered?.evaluatedValue;
+        if (registered?.valueKind === RegistrationValueKind.PlainClass
+          && (target?.kind === EvaluationValueKind.Class || target?.kind === EvaluationValueKind.Function)
+          && admission.openSeams.length === 0) {
+          // Use the original declaration, not its exported name, the namespace
+          // binding, or a declaration file standing beside the runtime source.
+          const reference = dependencyReferenceForFunction(target);
+          if (reference.localName != null) {
+            dependencies.push(reference);
+            continue;
+          }
+        }
+        const hook = aureliaTemplateCompilerHookTargetForRegistryValue(target ?? null);
+        if (hook != null && admission.openSeams.length === 0) {
+          dependencies.push(compilerHookRegistryReference(dependencyReferenceForFunction(hook)));
+          continue;
+        }
+        appendConvergenceOpen(
+          open,
+          admission.openSeams[0]?.summary ?? 'A module dependency has registration effects that remain opaque.',
+          element.expression,
+          [OpenSeamReasonKind.ResourceDefinitionDependencyEntryOpen],
+        );
+      }
+      continue;
+    }
     const compilerHookRegistry = readTemplateCompilerHookRegistryDependency(
       context,
       element.expression,
@@ -2505,7 +2556,7 @@ function readResourceDependencies(
       dependencies.push(styleRegistryTarget);
       continue;
     }
-    const opaqueRegistry = readOpaqueRegistryDependencyReference(context, element.expression);
+    const opaqueRegistry = readOpaqueRegistryDependencyReference(context, element.expression, element.value);
     if (opaqueRegistry != null) {
       dependencies.push(opaqueRegistry);
       appendConvergenceOpen(
@@ -2602,6 +2653,10 @@ function readHtmlTemplateDependencies(
   return new ResourceDependenciesRead(
     imports.map((htmlImport) => {
       const moduleKey = resolveTemplateImportModuleKey(context, template.path, htmlImport.specifier);
+      const aliases = mergedAliases.get(htmlImport.specifier) ?? htmlImport.aliases;
+      const external = moduleKey == null
+        ? context.templatePackageExports?.(template, htmlImport.specifier, aliases.size > 0)
+        : null;
       return new ResourceDependencyReference(
         null,
         moduleKey == null ? null : conventionalResourceNameForFilePath(moduleKey),
@@ -2612,10 +2667,9 @@ function readHtmlTemplateDependencies(
         null,
         new HtmlModuleDependency(
           htmlImport.specifier,
-          moduleKey == null
-            ? context.templatePackageExports?.(template, htmlImport.specifier) ?? []
-            : htmlModuleExportTargets(context, moduleKey),
-          mergedAliases.get(htmlImport.specifier) ?? htmlImport.aliases,
+          moduleKey == null ? external?.targets ?? [] : htmlModuleExportTargets(context, moduleKey),
+          aliases,
+          external?.closedSourcePath ?? null,
         ),
       );
     }),
@@ -2886,8 +2940,13 @@ function compilerHookRegistryReference(
 function readOpaqueRegistryDependencyReference(
   context: ResourceRecognitionContext,
   expression: ts.Expression | null,
+  value: EvaluationValue,
 ): ResourceDependencyReference | null {
-  if (expression == null || !hasAureliaRegistryShape(context.typeSystem, expression)) return null;
+  if (expression == null) return null;
+  const closedClass = value.kind === EvaluationValueKind.Class
+    && !value.mayHaveUnknownProperties && value.shapeOpenSeams.length === 0;
+  if (!hasEvaluationRegisterFunction(value) && (closedClass
+    || !hasAureliaRegistryShape(context.typeSystem, expression))) return null;
   const target = readCheckerDependencyReference(context, expression)
     ?? dependencyReferenceForSourceExpression(context, expression);
   return new ResourceDependencyReference(
@@ -2934,6 +2993,7 @@ function readCheckerDependencyReference(
   const moduleKey = declaration == null
     ? null
     : context.typeSystem.readModuleKeyForSourceFile(declaration.getSourceFile());
+  if (moduleKey == null && declaration?.getSourceFile().isDeclarationFile) return null;
   if (
     moduleKey == null
     && !isCheckerConstructableOrCallable(type)

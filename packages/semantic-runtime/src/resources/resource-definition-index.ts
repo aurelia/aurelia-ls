@@ -18,7 +18,7 @@ import {
   ResourceDependencyReferenceKind,
   type ResourceDependencyReference,
 } from './resource-reference.js';
-import type { FullResourceDefinition } from './resource-definition.js';
+import { hasModuleResourceMetadata, type FullResourceDefinition } from './resource-definition.js';
 import {
   ResourceCarrierKind,
   ResourceDefinitionKind,
@@ -392,17 +392,20 @@ export class ResourceDefinitionIndex {
       return [];
     }
     if (reference.htmlModule != null) {
-      return reference.htmlModule.exportTargets.flatMap(target => this.lookupAllByModuleLocal(target.moduleKey, target.localName));
+      return reference.htmlModule.exportTargets.flatMap(target => {
+        const definitions = this.lookupAllByModuleLocal(target.moduleKey, target.localName);
+        return target.metadataOnly ? definitions.filter(hasModuleResourceMetadata) : definitions;
+      });
     }
     const byIdentity = this.lookupByTargetIdentity(reference.identityHandle);
     if (byIdentity != null) {
       return [byIdentity];
     }
     if (reference.moduleKey != null && reference.localName != null) {
+      // An identified non-resource export is not a request for a namesake
+      // class (or resource key) elsewhere in the program.
       const byModuleLocal = this.lookupByModuleLocal(reference.moduleKey, reference.localName);
-      if (byModuleLocal != null) {
-        return [byModuleLocal];
-      }
+      return byModuleLocal == null ? [] : [byModuleLocal];
     }
     if (reference.moduleKey != null && reference.localName == null) {
       const moduleDefinitions = this.byModule.get(normalizeModuleKey(reference.moduleKey)) ?? [];

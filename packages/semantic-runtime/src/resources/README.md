@@ -29,6 +29,20 @@ registry is not proof of those registrations. This does not make the package an 
 Reading only the default HTML export for an explicit `template` field consumes the markup string, not the
 preprocessor's separate `dependencies` export. In that case the component must supply its own registrations.
 
+For `import * as kit` in a script, `dependencies: [kit]` offers an **evaluated module object** to
+`Container.register`. It does not import every declaration as a resource. Reuse registration dispatch, including
+the precedence of a callable `register` export over recursive enumeration. The component projection spends
+closed, reached calls against an isolated evaluator graph. Uncertain registry effects, a class local to the
+registry or a mutation of a class's registration keys cannot borrow the declaration's original lookup. Retain the
+module operand even when it supplies no keys so a compiler can verify the actual input. An explicit member like
+`kit.ReleaseCard` offers the class instead: the module's `register` does not apply, but the class's own one does.
+
+HTML import aliases follow a different path. The convention preprocessor wraps the namespace in
+`aliasedResourcesRegistry`, whose `ModuleLoader` inspects metadata **per exported value**. A static `$au` class
+without resource metadata retains its own keys and does not consume the main alias; the next metadata-bearing
+resource still can. Only complete direct package namespaces carry an external source witness for compilation;
+it corroborates the authored specifier, not an instruction to rewrite that specifier to a filesystem path.
+
 In a mounted app the template dependency belongs to the importing component, even when it is the root:
 `AppRoot` creates a child container and the controller registers definition dependencies there. Don't place
 that template import in the shared parent lookup used by sibling components. Unmounted authoring-only templates

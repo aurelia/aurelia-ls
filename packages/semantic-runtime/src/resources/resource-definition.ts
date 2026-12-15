@@ -10,7 +10,7 @@ import type { BindingBehaviorDefinition } from './binding-behavior-definition.js
 import type { BindingCommandDefinition } from './binding-command-definition.js';
 import type { CustomAttributeDefinition } from './custom-attribute-definition.js';
 import type { CustomElementDefinition } from './custom-element-definition.js';
-import { ResourceDefinitionKind } from './resource-kind.js';
+import { NamedResourceDefinitionContributionKind, ResourceDefinitionKind } from './resource-kind.js';
 import type { ValueConverterDefinition } from './value-converter-definition.js';
 
 export class CustomElementDefinitionHeader {
@@ -137,6 +137,15 @@ export type FullResourceDefinition =
 export type TemplateCompilableResourceDefinition =
   | CustomElementDefinition
   | CustomAttributeDefinition;
+
+/** ModuleLoader reads resource metadata before the container's static $au fallback. */
+export function hasModuleResourceMetadata(definition: FullResourceDefinition): boolean {
+  if (definition.type === ResourceDefinitionKind.AttributePattern) return false;
+  const kind = definition.contributions[0]?.contributionKind;
+  return kind === NamedResourceDefinitionContributionKind.Annotation
+    || kind === NamedResourceDefinitionContributionKind.DefinitionObject
+    || kind === NamedResourceDefinitionContributionKind.Convention;
+}
 
 /** Exact authored public-name token for a named resource definition, without declaration fallback. */
 export function resourceDefinitionNameSourceAddressHandle(
