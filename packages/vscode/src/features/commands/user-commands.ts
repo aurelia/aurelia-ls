@@ -157,12 +157,11 @@ function activeEditor(vscode: VscodeApi): TextEditor | null {
   return vscode.window.activeTextEditor ?? null;
 }
 
-function activeEditorMatches(
-  vscode: VscodeApi,
+function editorMatches(
+  current: TextEditor | undefined,
   uri: string,
   position: { readonly line: number; readonly character: number },
 ): boolean {
-  const current = vscode.window.activeTextEditor;
   return current != null
     && current.document.uri.toString() === uri
     && current.selection.active.line === position.line
@@ -197,8 +196,16 @@ export const UserCommandsFeature: ClientFeature = {
     own(vscode.commands.registerCommand(AureliaCommand.ReviewRouterMigration, () =>
       run("reviewRouterMigration", reviewRouterMigration)));
 
+    // Accept hides the picker before its fresh proof arrives. A later choice or
+    // editor switch retires that intent, even if the user subsequently returns.
+    let availabilityEpoch = 0;
+    const retireAvailability = () => { availabilityEpoch++; };
+    own(vscode.window.onDidChangeActiveTextEditor(retireAvailability));
+    own({ dispose: retireAvailability });
+
     own(vscode.commands.registerCommand(AureliaCommand.OpenResource, (request: ResourceNavigationRequest) =>
       run("openResource", async () => {
+        retireAvailability();
         while (true) {
           try {
             return await openResourceNavigation(vscode, lsp, ctx.logger, request);
@@ -216,6 +223,7 @@ export const UserCommandsFeature: ClientFeature = {
 
     own(vscode.commands.registerCommand(AureliaCommand.GoToResource, () =>
       run("goToResource", async () => {
+        retireAvailability();
         while (true) {
           let outcome;
           try {
@@ -259,6 +267,7 @@ export const UserCommandsFeature: ClientFeature = {
 
     own(vscode.commands.registerCommand(AureliaCommand.GoToAvailableResource, () =>
       run("goToAvailableResource", async () => {
+        const invocation = ++availabilityEpoch;
         const observationId = nextResourceDiscoveryHostObservationId("go-to-available-resource");
         const editor = activeEditor(vscode);
         if (editor == null) {
@@ -268,6 +277,13 @@ export const UserCommandsFeature: ClientFeature = {
         const uri = editor.document.uri.toString();
         const activePosition = editor.selection.active;
         const position = { line: activePosition.line, character: activePosition.character };
+        // A scope edit at the original cursor is legitimate: re-prove it instead
+        // of requiring the original document version or retaining old rows.
+        const stillPending = () => invocation === availabilityEpoch
+          && !editor.document.isClosed && editorMatches(editor, uri, position);
+        // Rechecking a refusal doesn't take focus. Actually opening a picker or
+        // target also requires the same active editor, even in a split view.
+        const canOpen = () => stillPending() && activeEditor(vscode) === editor;
         observePreparedGoToAvailableResource(observationId, "command-start", () => ({
           character: position.character,
           documentName: editor.document.uri.path.split("/").at(-1) ?? "",
@@ -277,14 +293,16 @@ export const UserCommandsFeature: ClientFeature = {
         const history: AvailabilityRequestSelection[] = [];
         let selection: AvailabilityRequestSelection = {};
         let modelOrdinal = 0;
+        let interrupted: string | undefined;
 
-        availabilityFlow: while (true) {
+        availabilityFlow: while (canOpen()) {
           const currentSelection = selection;
+          const restartTitle = interrupted == null ? undefined : `Results changed · “${interrupted}” not opened`;
           let outcome;
           try {
             outcome = await showResourceQuickPick(
               vscode,
-              "Go to Resource Available to Active Template",
+              restartTitle ?? "Go to Resource Available to Active Template",
               async (token) => {
                 observeGoToAvailableResource(observationId, "initial-request-start");
                 try {
@@ -308,7 +326,9 @@ export const UserCommandsFeature: ClientFeature = {
                       selectableAvailabilityItemCount(model.items),
                     ),
                   );
-                  return model;
+                  return restartTitle && model.items.length > 0
+                    ? { ...model, title: `${restartTitle} — ${model.title}` }
+                    : model;
                 } catch (error) {
                   observeGoToAvailableResource(observationId, "initial-request-failed", { status: "failed" });
                   throw error;
@@ -323,6 +343,7 @@ export const UserCommandsFeature: ClientFeature = {
               ++modelOrdinal,
             );
           } catch (error) {
+            if (!canOpen()) return;
             const recovery = await recoverResourceDiscoveryFailure(
               vscode,
               ctx.logger,
@@ -337,6 +358,8 @@ export const UserCommandsFeature: ClientFeature = {
             observeGoToAvailableResource(observationId, "cancelled", { stage: "selection" });
             return;
           }
+          if (!stillPending()) return;
+          interrupted = undefined;
           if (outcome.status === "back") {
             observeGoToAvailableResource(observationId, "availability-selection", { selectionKind: "back" });
             selection = history.pop() ?? {};
@@ -380,7 +403,7 @@ export const UserCommandsFeature: ClientFeature = {
             readonly currentFingerprint: string | null;
             readonly resourcePresence: "present" | "absent" | "unconfirmed";
           } | null = null;
-          while (true) {
+          while (stillPending()) {
             observeGoToAvailableResource(observationId, "fresh-request-start");
             let current: CurrentAvailabilityResolution;
             let freshResponse: TemplateResourceAvailabilitySnapshot | null = null;
@@ -391,8 +414,10 @@ export const UserCommandsFeature: ClientFeature = {
                 selectedResource.availabilitySelection.projectKey,
                 selectedResource.availabilitySelection.templateResourceScopeIdentityKey,
               );
+              if (!stillPending()) return;
               current = currentAvailabilityResolution(freshResponse, selectedResource);
             } catch (error) {
+              if (!canOpen()) return;
               observeGoToAvailableResource(observationId, "fresh-request-failed", { status: "failed" });
               const recovery = await recoverResourceDiscoveryFailure(
                 vscode,
@@ -418,7 +443,7 @@ export const UserCommandsFeature: ClientFeature = {
               observationId,
               "revalidation",
               () => ({
-                editorUnchanged: activeEditorMatches(vscode, uri, position),
+                editorUnchanged: editorMatches(vscode.window.activeTextEditor, uri, position),
                 fingerprint: freshResponse?.fingerprint ?? null,
                 outcome: current.kind,
                 rowCount: current.rowCount,
@@ -428,6 +453,7 @@ export const UserCommandsFeature: ClientFeature = {
               case "restart":
                 history.length = 0;
                 selection = {};
+                interrupted = selectedResource.label;
                 continue availabilityFlow;
               case "unsupported": {
                 const message = "Resource discovery is not supported for the current template.";
@@ -470,7 +496,7 @@ export const UserCommandsFeature: ClientFeature = {
                     currentFingerprint: currentFingerprint
                       ?? navigationSnapshotEvidence?.currentFingerprint
                       ?? null,
-                    editorUnchanged: activeEditorMatches(vscode, uri, position),
+                    editorUnchanged: editorMatches(vscode.window.activeTextEditor, uri, position),
                     message,
                     resourcePresence: authenticatedSnapshotEvidence?.resourcePresence ?? "unconfirmed",
                   };
@@ -485,14 +511,16 @@ export const UserCommandsFeature: ClientFeature = {
               case "available":
                 break;
             }
+            if (!canOpen()) return;
             observeGoToAvailableResource(observationId, "navigation-start");
             try {
-              const opened = await openResourceNavigation(vscode, lsp, ctx.logger, current.navigation);
+              const opened = await openResourceNavigation(vscode, lsp, ctx.logger, current.navigation, canOpen);
               observeGoToAvailableResource(observationId, "navigation-complete", {
                 status: opened ? "opened" : "not-opened",
               });
               return;
             } catch (error) {
+              if (!canOpen()) return;
               if (isResourceNavigationSnapshotChangedError(error)) {
                 navigationSnapshotEvidence = prepareGoToAvailableResourceObservation(
                   observationId,

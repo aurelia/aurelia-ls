@@ -44,12 +44,13 @@ export async function openResourceNavigation(
   lsp: LspFacade,
   logger: ClientLogger,
   request: ResourceNavigationRequest,
+  intentCurrent: () => boolean = () => true,
 ): Promise<boolean> {
   activeResourceNavigations.get(lsp)?.cancel();
   const cancellation = new vscode.CancellationTokenSource();
   activeResourceNavigations.set(lsp, cancellation);
   try {
-    return await openCurrentResourceNavigation(vscode, lsp, logger, request, cancellation.token);
+    return await openCurrentResourceNavigation(vscode, lsp, logger, request, cancellation.token, intentCurrent);
   } finally {
     if (activeResourceNavigations.get(lsp) === cancellation) {
       activeResourceNavigations.delete(lsp);
@@ -64,6 +65,7 @@ async function openCurrentResourceNavigation(
   logger: ClientLogger,
   request: ResourceNavigationRequest,
   token: CancellationToken,
+  intentCurrent: () => boolean,
 ): Promise<boolean> {
   const observationId = nextResourceDiscoveryHostObservationId("resource-navigation");
   const editorBefore = prepareNavigationObservation(observationId, () => activeEditorFact(vscode));
@@ -116,7 +118,7 @@ async function openCurrentResourceNavigation(
     refuse("inventory-request-failed", () => null);
     throw error;
   }
-  if (token.isCancellationRequested) {
+  if (token.isCancellationRequested || !intentCurrent()) {
     refuse("cancelled", () => null);
     return false;
   }
@@ -231,7 +233,7 @@ async function openCurrentResourceNavigation(
   const location = navigation.location;
   try {
     const document = await vscode.workspace.openTextDocument(vscode.Uri.parse(location.uri));
-    if (token.isCancellationRequested) {
+    if (token.isCancellationRequested || !intentCurrent()) {
       refuse("cancelled", () => workspace.response.fingerprint);
       return false;
     }
