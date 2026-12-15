@@ -1,9 +1,10 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 
 import { ConfigurationOpenSeamScope } from '../src/configuration/configuration-kernel-emitter.js';
 import type { DiContainerChainFacts } from '../src/di/container-chain.js';
 import {
   registrationHidingOpenSeamsForContainer,
+  registrationHidingOpenSeamsForContainers,
   registrationOpenPressureFacts,
 } from '../src/di/registration-open-pressure.js';
 import {
@@ -54,6 +55,45 @@ describe('registration open pressure', () => {
     expect(selectForContainer(world, scopes, first)).toEqual([seam]);
     expect(selectForContainer(world, scopes, second)).toEqual([seam]);
     expect(selectForContainer(world, scopes, sibling)).toEqual([]);
+  });
+
+  test('reads pressure once across consulting chains without admitting unknown or unrelated loci', () => {
+    const first = identity('first');
+    const second = identity('second');
+    const parent = identity('parent');
+    const sibling = identity('sibling');
+    const shared = registrationSeam('shared');
+    const local = registrationSeam('second-only');
+    const unrelated = registrationSeam('unrelated');
+    const unknown = registrationSeam('unknown');
+    const readScopes = vi.fn(() => [
+      new DiRegistrationOpenSeamScope(shared, null, parent),
+      new DiRegistrationOpenSeamScope(unrelated, null, sibling),
+      new DiRegistrationOpenSeamScope(unknown, null),
+    ]);
+    const world = {
+      get registrationOpenSeamScopes(): readonly DiRegistrationOpenSeamScope[] { return readScopes(); },
+    } as DiWorldConstructionEmission;
+    const scopes = [
+      new ConfigurationOpenSeamScope(local, [second, sibling]),
+      new ConfigurationOpenSeamScope(shared, [first]),
+    ];
+    const chainFacts = {
+      containerChainIdentityHandles: (handle: IdentityHandle): readonly IdentityHandle[] => [handle, parent],
+    } as DiContainerChainFacts;
+    const select = (handles: IdentityHandle[]) =>
+      registrationHidingOpenSeamsForContainers(world, scopes, chainFacts, handles, () => true);
+
+    expect(select([])).toEqual([]);
+    expect(select([first, second])).toEqual([shared, local]);
+    expect(readScopes).toHaveBeenCalledTimes(1);
+    expect(select([first])).toEqual([shared]);
+    expect(select([second])).toEqual([shared, local]);
+    expect(registrationHidingOpenSeamsForContainers(world, scopes, chainFacts, [first, second], () => false))
+      .toEqual([]);
+    // Only the explicit unscoped query sees a seam whose receiving container is unknown.
+    expect(registrationHidingOpenSeamsForContainer(world, scopes, chainFacts, null, () => true))
+      .toEqual([shared, unrelated, unknown, local]);
   });
 });
 

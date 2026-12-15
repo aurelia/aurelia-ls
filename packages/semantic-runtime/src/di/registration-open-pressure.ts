@@ -93,6 +93,32 @@ export function registrationHidingOpenSeamsForContainer(
   const chain = containerIdentityHandle == null
     ? null
     : new Set(chainFacts.containerChainIdentityHandles(containerIdentityHandle));
+  return registrationHidingOpenSeamsOnChains(world, configurationOpenSeamScopes, chain, operationCanHide);
+}
+
+/** Union of per-container results in pressure-fact order. An empty set consults nothing, not every container. */
+export function registrationHidingOpenSeamsForContainers(
+  world: DiWorldConstructionEmission,
+  configurationOpenSeamScopes: readonly ConfigurationOpenSeamScope[],
+  chainFacts: DiContainerChainFacts,
+  containerIdentityHandles: Iterable<IdentityHandle>,
+  operationCanHide: RegistrationOpenOperationPredicate,
+): readonly OpenSeam[] {
+  const chains = new Set<IdentityHandle>();
+  for (const handle of containerIdentityHandles) {
+    for (const ancestor of chainFacts.containerChainIdentityHandles(handle)) chains.add(ancestor);
+  }
+  return chains.size === 0
+    ? []
+    : registrationHidingOpenSeamsOnChains(world, configurationOpenSeamScopes, chains, operationCanHide);
+}
+
+function registrationHidingOpenSeamsOnChains(
+  world: DiWorldConstructionEmission,
+  configurationOpenSeamScopes: readonly ConfigurationOpenSeamScope[],
+  chain: ReadonlySet<IdentityHandle> | null,
+  operationCanHide: RegistrationOpenOperationPredicate,
+): readonly OpenSeam[] {
   const seams = new Map<OpenSeam['handle'], OpenSeam>();
   for (const fact of registrationOpenPressureFacts(world, configurationOpenSeamScopes)) {
     const containerMatches = chain == null

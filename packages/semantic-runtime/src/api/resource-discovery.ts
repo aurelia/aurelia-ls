@@ -1,12 +1,11 @@
 import { createHash } from 'node:crypto';
-import { ManagedSemanticWorkspaceOperationScope } from './managed-operation-scope.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import {
   semanticSourceReferenceHostPath,
 } from '../boot/source-ownership.js';
 import { ResolvedEvaluationModuleSourceScope } from '../evaluation/package-origin.js';
 import {
-  registrationHidingOpenSeamsForContainer,
+  registrationHidingOpenSeamsForContainers,
   registrationOpenSeamCanHideResource,
 } from '../di/registration-open-pressure.js';
 import type { AddressHandle, IdentityHandle, ProductHandle } from '../kernel/handles.js';
@@ -72,6 +71,7 @@ import {
   answer,
   pageProjectedRows,
 } from './answer-helpers.js';
+import { ManagedSemanticWorkspaceOperationScope } from './managed-operation-scope.js';
 import {
   readResourceDefinitionCoreProjection,
   readResourceDefinitionSourceProjection,
@@ -364,7 +364,7 @@ export function readSemanticTemplateResourceAvailability(
     ? SemanticRuntimeAnswerCoverage.Truncated
     : rows.some((row) => row.state === SemanticTemplateResourceAvailabilityState.Open)
       || selectedContainerIdentityHandle == null
-      || resourceHidingRegistrationOpenSeamsForContainer(emission, selectedContainerIdentityHandle).length > 0
+      || resourceHidingRegistrationOpenSeamsForContainers(emission, [selectedContainerIdentityHandle]).length > 0
       || completeness.unnamedDefinitions > 0
       || completeness.unresolvedModules > 0
       ? SemanticRuntimeAnswerCoverage.Open
@@ -771,7 +771,6 @@ export class ResourceInventoryBuilder {
 
   private openVisibilityCount(): number {
     const openResourceCandidates = this.candidates.filter((candidate) => candidate.hasOpenVisibility).length;
-    const registrationBlockers = new Set<string>();
     const containerIdentityHandles = new Set<IdentityHandle>();
     for (const appRoot of this.emission.appWorld.configuration.appRoots) {
       if (appRoot.container.identityHandle != null) {
@@ -781,15 +780,8 @@ export class ResourceInventoryBuilder {
     for (const compilerWorld of this.emission.templates.compilerWorlds) {
       containerIdentityHandles.add(compilerWorld.container.identityHandle);
     }
-    for (const containerIdentityHandle of containerIdentityHandles) {
-      for (const seam of resourceHidingRegistrationOpenSeamsForContainer(
-        this.emission,
-        containerIdentityHandle,
-      )) {
-        registrationBlockers.add(seam.handle);
-      }
-    }
-    return openResourceCandidates + registrationBlockers.size;
+    const blockers = resourceHidingRegistrationOpenSeamsForContainers(this.emission, containerIdentityHandles);
+    return openResourceCandidates + blockers.length;
   }
 
   private rowForCandidate(candidate: ResourceInventoryCandidate): SemanticResourceInventoryRow {
@@ -1236,16 +1228,16 @@ export class ResourceInventoryBuilder {
   }
 }
 
-function resourceHidingRegistrationOpenSeamsForContainer(
+function resourceHidingRegistrationOpenSeamsForContainers(
   emission: AureliaAppWorldProjectEmission,
-  containerIdentityHandle: IdentityHandle,
+  containerIdentityHandles: Iterable<IdentityHandle>,
 ) {
-  return registrationHidingOpenSeamsForContainer(
+  return registrationHidingOpenSeamsForContainers(
     emission.appWorld.diWorld,
     emission.appWorld.configuration.openSeamScopes,
     emission.containerChainFacts,
-    containerIdentityHandle,
-    (operation) => registrationOpenSeamCanHideResource(operation),
+    containerIdentityHandles,
+    registrationOpenSeamCanHideResource,
   );
 }
 
