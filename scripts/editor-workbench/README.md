@@ -87,7 +87,7 @@ support for Aurelia templates.
 | Journey | What to look for |
 |---|---|
 | `related` | With Find active, Alt+R toggles regex. With Find closed, it opens the related script and returns to the template. |
-| `explain` | Wait for an independent template diagnostic, visit `package.json` symbols, return to HTML and invoke Ctrl+. on `value.bind`. Check the scoped dialog shows the authored value once, dismiss it, then use **Show attribute** and check selection of the name. Type, undo and save without changing source. Reference comparisons keep the earlier title and dismissal control. |
+| `explain`, `explain-source` | On `value.bind`, check the invoked dialog shows the authored value once and the target property. Exercise dismissal and **Show attribute** in separate windows. Verify selection of the name after navigation, then type, undo and save without changing source. Reference comparisons keep the earlier title and dismissal control. |
 | `available` | Remove a resource registration with the picker open. The old selection must not navigate. Open an unaffected attribute, restore the registration and navigate to the component. |
 | `review-interrupt` | Type over a route id during a multi-page review. No obsolete picker may take the keystrokes. The new review must use unsaved input, and Undo must restore all 60 changed links. |
 | `typing` | Type successive incomplete and incorrect member names, repair, undo, redo, save a mistake, close, reopen and repair again. Keep the unrelated Problem and exact UTF-16 locations; verify hover and F12 on the corrected file with its original BOM and CRLF. |

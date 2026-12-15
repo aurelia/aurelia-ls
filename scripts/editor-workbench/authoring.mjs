@@ -58,7 +58,7 @@ function discovery(page) {
 }
 
 // The extension-host API can see this action, but not its actual modal.
-async function explain({ page, snap, read, reference }) {
+async function explain({ page, snap, read, reference }, navigate = false) {
   const before = read(view);
   // Establish that the active template has a working provider, then cancel
   // its picker. The next keystroke must belong to this editor, not discovery.
@@ -88,31 +88,27 @@ async function explain({ page, snap, read, reference }) {
   await picker.waitFor({ state: "hidden" });
   const item = page.getByText("Explain how Aurelia uses this attribute", { exact: true }).first();
   const dialog = page.locator(".monaco-dialog-box:visible").first();
-  const open = async first => {
-    await page.keyboard.press("Control+.");
-    await item.waitFor();
-    if (first) await snap("action");
-    // The minimum host guards a newly opened Quick Fix menu against stray
-    // pointer events. Accept its focused action with the keyboard.
-    await page.keyboard.press("Enter");
-    await dialog.waitFor();
+  await page.keyboard.press("Control+.");
+  await item.waitFor();
+  await snap("action");
+  // The minimum host guards a newly opened Quick Fix menu against stray
+  // pointer events. Accept its focused action with the keyboard.
+  await page.keyboard.press("Enter");
+  await dialog.waitFor();
+  assert.match(await dialog.innerText(), /Aurelia gives value\.bind one runtime effect/u);
+  if (!reference) {
     const body = (await dialog.innerText()).replace(/\s+/gu, " ");
-    assert.match(body, /Aurelia gives value\.bind one runtime effect/u);
-    if (reference) return;
     assert.match(body, /Authored value: titleText/u);
     assert.equal(body.match(/titleText/gu)?.length, 1);
-    assert.match(body, /Property binding/u);
-    assert.doesNotMatch(body, /typed effect rows|Refresh this explanation|compiler products|aliasLabel/iu);
+    assert.match(body, /Property binding targets “value”\./u);
+    assert.equal(body.match(/Property binding/gu)?.length, 1);
+    assert.doesNotMatch(body, /binds the value to|typed effect rows|Refresh this explanation|compiler products|aliasLabel/iu);
     await dialog.getByRole("button", { name: "Show attribute", exact: true }).waitFor();
-  };
-  await open(true);
+  }
   await snap("effect");
-  await page.keyboard.press("Escape");
+  await page.keyboard.press(navigate ? "Enter" : "Escape");
   await dialog.waitFor({ state: "hidden" });
-  if (!reference) {
-    await open(false);
-    await page.keyboard.press("Enter");
-    await dialog.waitFor({ state: "hidden" });
+  if (navigate) {
     await inFile(page, view);
     await page.locator(".part.statusbar:visible").getByText(/Ln 2, Col 20 \(10 selected\)/u).first().waitFor();
     await snap("attribute");
@@ -128,7 +124,7 @@ async function explain({ page, snap, read, reference }) {
   assert.equal(read(view), before);
 }
 
-async function available({ page, snap, read, write }) {
+async function available({ page, snap, read, write, reference }) {
   const before = read(view);
   const original = read(owner);
   const changed = original.replace("[ProductCard, DisplayHint]", "[DisplayHint]");
@@ -149,9 +145,17 @@ async function available({ page, snap, read, write }) {
   // A change to the whole scope can restart discovery, while loss of the
   // selected resource alone can dismiss it with a refusal.
   const notice = page.locator(".notifications-toasts").getByText(/no longer available/iu).first();
-  await until("stale resource withdrawn", async () =>
-    await notice.isVisible() || (await picker.isVisible() && (await picker.innerText()).includes("display-hint")
-      && !(await picker.innerText()).includes("product-card")));
+  const rows = picker.locator(".monaco-list-row");
+  await until("stale resource withdrawn", async () => {
+    if (await notice.isVisible()) return true;
+    if (!await picker.isVisible()) return false;
+    // The title can still name the withdrawn choice. Only rows can be taken.
+    const choices = await rows.allInnerTexts();
+    return choices.some(row => row.includes("display-hint")) && !choices.some(row => row.includes("product-card"));
+  });
+  if (!reference && await picker.isVisible()) {
+    assert.match(await picker.innerText(), /Results changed · “product-card” not opened/u);
+  }
   await snap("withdrawn");
   assert.ok((await page.title()).startsWith(view));
   if (!await picker.isVisible()) await discover();
@@ -176,15 +180,15 @@ async function available({ page, snap, read, write }) {
   assert.equal(read(owner), original);
 }
 
+function explanationSetup({ read, write }) {
+  write(view, read(view).replace("<main>", '<main>\n  <input value.bind="titleText">')
+    .replace("</main>", '  <p>${explanationSentinel}</p>\n</main>'));
+  return { file: view, anchor: "value.bind", offset: 3 };
+}
+
 export const authoring = {
   related: { setup, check: related },
-  explain: {
-    setup({ read, write }) {
-      write(view, read(view).replace("<main>", '<main>\n  <input value.bind="titleText">')
-        .replace("</main>", '  <p>${explanationSentinel}</p>\n</main>'));
-      return { file: view, anchor: "value.bind", offset: 3 };
-    },
-    check: explain,
-  },
+  explain: { setup: explanationSetup, check: explain },
+  "explain-source": { setup: explanationSetup, check: context => explain(context, true) },
   available: { setup, check: available },
 };
