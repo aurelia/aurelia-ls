@@ -1,4 +1,4 @@
-import { frameworkInputKey, selectAppFramework, type AppFrameworkContexts } from '../framework/app-framework.js';
+import { frameworkInputKey, selectAppFramework, withRouterRegistrations, type AppFrameworkContexts } from '../framework/app-framework.js';
 import { FrameworkPackageGraph } from '../framework/installed-packages.js';
 import { conventionRules } from '../framework/release-rules.js';
 import type { SemanticFrameworkProfile, SemanticFrameworkSelection } from '../framework/versions.js';
@@ -780,7 +780,7 @@ class AureliaAppWorldProjectConstructionFrame {
       serviceRoots,
       serviceRootEnrichment,
       templatePlan,
-      framework.project,
+      withRouterRegistrations(framework, routerOptions.readRouterOptions()),
       frameworkInputKey(framework),
     );
   }

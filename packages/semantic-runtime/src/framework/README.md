@@ -3,6 +3,27 @@
 This area owns semantic-runtime facts that are framework-shaped but not tied to one plugin domain. It is the home for
 cross-domain framework capability and source-service API truth.
 
+## Installed packages and active rules
+
+The [editing profiles](../../../../docs/framework-versions.md) use the version at the importing package, not the
+highest version in the workspace. `FrameworkPackageGraph` retains the direct import's resolution mode, physical
+manifest and candidate JavaScript entry. A single file can both import and require the same package. Follow the
+occurrence that supplied `StandardConfiguration`, then resolve the compiler from the selected implementation.
+Only identical downstream probes in the same capture can share a result. The detached compiler handoff still
+checks the selected compiler packages against its separate build contract.
+
+Convention rules come from the Vite factory admitted for both build and serve and its own conventions dependency;
+they apply only to files the transform reaches. An unused plugin import cannot complete or override that pair.
+Installed router rules stay open until DI identifies the registration. The project report uses the router's
+per-root registration checks and requires a common release across registered roots and their runtimes. Independent
+apps can have separate coherent installations. A decorator-only import is not another registration.
+
+Multiple physical manifests for one package are worth checking, not proof that the app loads two copies.
+Conversely a bundler can emit the same bytes from one manifest as distinct modules with different DI keys.
+Only the delivery graph can address that question. Neither equal versions nor equal paths establish runtime identity.
+
+## Service roots and capability demand
+
 `framework.service-root` answers "why can this source receiver or expression be treated as an Aurelia framework service
 or container root?" It carries a categorical basis, stable source identity, canonical DI-key identity, proof source,
 owner handles, provenance, and post-DI-world claims such as root-to-DI-key, root-to-owning-root, and

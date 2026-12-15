@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { expect, test } from 'vitest';
 import { targetsNativeTextContent } from '../src/template/template-compiler-text-instruction-staging.js';
 import { frameworkRules, selectFramework } from '../src/framework/release-rules.js';
@@ -15,6 +16,23 @@ function edge(name: string, version: string): SemanticFrameworkPackage {
 }
 const compiler = '@aurelia/template-compiler';
 const html = '@aurelia/runtime-html';
+
+test('equal versions do not prove one installation; aliases and conditional entries need not mean two', () => {
+  const esm = {
+    ...edge(compiler, '2.0.0-rc.2'),
+    manifest: path.resolve('a/package.json'), runtimeFile: path.resolve('a/index.mjs'),
+  };
+  const cjs = { ...esm, specifier: 'compiler-alias', mode: 'require' as const, runtimeFile: path.resolve('a/index.cjs') };
+  const other = { ...esm, manifest: path.resolve('b/package.json'), runtimeFile: path.resolve('b/index.mjs') };
+  const single = selectFramework('installed', [esm, cjs, { ...other, kind: 'type', version: '2.0.0-rc.1' }]);
+  expect(single.summary).not.toContain('multiple physical');
+  expect(single.summary).not.toContain('Mixed');
+  expect(single.summary).toContain('runtime module identity');
+  const multiple = selectFramework('installed', [esm, cjs, other]);
+  expect(multiple.summary).toContain('multiple physical copies of ' + compiler);
+  expect(multiple.rules).toEqual(single.rules);
+  expect(frameworkRuleEnabled(multiple.rules, 'let-underscores', false)).toBe(true);
+});
 
 test('installed rules spend the package that implements each operation, not a highest or first version', () => {
   const skew = [edge(compiler, '2.0.0-rc.1'), edge(html, '2.0.0-rc.2')];

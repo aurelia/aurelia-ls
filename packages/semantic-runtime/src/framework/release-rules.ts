@@ -1,3 +1,4 @@
+import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import {
   frameworkRevision,
   isRouterRedesignProfile,
@@ -139,7 +140,7 @@ function selectRule(
   published: ReadonlyMap<string, Release>,
   base: SemanticFrameworkProfile,
 ): SemanticFrameworkRule {
-  const [owners, description] = rules[id];
+  const [owners] = rules[id];
   const role = owners === router ? 'router' : owners === conventions ? 'tooling'
     : owners === translation ? 'other' : 'compiler';
   const effective = isRouterRedesignProfile(profile) && role !== 'router'
@@ -149,6 +150,10 @@ function selectRule(
   if (effective !== 'installed') {
     enabled = releases[effective][id];
     basis = semanticFrameworkProfileLabel(effective) + ' (explicit)';
+  } else if (owners === router) {
+    // The compiler worlds precede DI. Neither a router decorator nor an
+    // arbitrary combination of package edges establishes a registration.
+    basis = 'no verified RouterConfiguration registration';
   } else {
     const rows = packages.filter(row => row.role === role && row.kind !== 'type');
     const matched = owners.flatMap(name => rows.filter(row => row.name === name || row.specifier === name));
@@ -157,21 +162,27 @@ function selectRule(
     const complete = owners.every(name => matched.some(row => row.name === name))
       && (role !== 'tooling' || matched.every(row => row.runtimeFile != null))
       && matched.every(row => row.status === 'resolved' || row.status === 'unsupported');
-    const routerSkew = owners === router && matched.some(row => row.name === html
-      && packages.some(app => app.role === 'compiler' && app.kind !== 'type' && app.name === html
-        && app.manifest !== row.manifest));
-    if (complete && !routerSkew && versions.size === 1 && version != null) {
+    if (complete && versions.size === 1 && version != null) {
       enabled = published.get(version)?.[id];
     }
-    basis = routerSkew ? 'router and app resolve different runtime-html instances; verify startup before reviewing links'
-      : !complete ? 'missing or unresolved package evidence'
+    basis = !complete ? 'missing or unresolved package evidence'
       : versions.size !== 1 ? 'mixed installed versions'
       : enabled == null ? 'unverified installed version' : 'installed ' + version;
   }
+  return describeRule(id, enabled, effective, basis);
+}
+
+function describeRule(
+  id: RuleId,
+  enabled: boolean | undefined,
+  effective: SemanticFrameworkProfile,
+  basis: string,
+): SemanticFrameworkRule {
+  const [owners, description] = rules[id];
   const state = enabled == null ? 'unknown' : enabled ? 'enabled' : 'disabled';
   return Object.freeze({
     id, state, basis: effective === 'installed' ? 'installed' : 'explicit',
-    explanation: description + ' ' + owners.join(' + ') + ': ' + basis + '.',
+    explanation: description + ' ' + owners.join(' + ') + ': ' + basis + (basis.endsWith('.') ? '' : '.'),
   });
 }
 
@@ -185,17 +196,52 @@ export function selectFramework(
   base?: SemanticFrameworkProfile,
   tooling?: readonly SemanticFrameworkRule[],
 ): SemanticFrameworkSelection {
-  const rules = Object.freeze(frameworkRules(profile, packages, publishedRules, base, tooling));
-  const unknown = rules.filter(row => row.state === 'unknown').length;
+  return summarize(profile, packages, frameworkRules(profile, packages, publishedRules, base, tooling));
+}
+
+/** Finalize only the installed router cells after DI, never the active compiler's rules. */
+export function withRegisteredRouter(
+  selection: SemanticFrameworkSelection,
+  version: string | null,
+  problem: string | null,
+): SemanticFrameworkSelection {
+  const release = problem == null && version != null ? publishedRules.get(version) : undefined;
+  const basis = problem ?? (release == null ? 'unverified router version at registration' : 'registered router ' + version);
+  const registered = new Map<string, SemanticFrameworkRule>();
+  for (const id of ruleIds) {
+    if (rules[id][0] === router) registered.set(id, describeRule(id, release?.[id], 'installed', basis));
+  }
+  return summarize(selection.profile, selection.packages, selection.rules.map(row => registered.get(row.id) ?? row));
+}
+
+function summarize(
+  profile: SemanticFrameworkProfile,
+  packages: readonly SemanticFrameworkPackage[],
+  selected: readonly SemanticFrameworkRule[],
+): SemanticFrameworkSelection {
+  const unknown = selected.filter(row => row.state === 'unknown').length;
   const label = semanticFrameworkProfileLabel(profile);
-  const versions = new Set(packages.flatMap(row => row.version == null ? [] : [row.version]));
+  const versions = new Set<string>();
+  const manifests = new Map<string, string>();
+  let duplicate: string | null = null;
+  for (const row of packages) {
+    if (row.kind === 'type' || row.status === 'mismatch') continue;
+    if (row.version != null) versions.add(row.version);
+    if (duplicate != null || row.manifest == null || row.name == null) continue;
+    const previous = manifests.get(row.name);
+    if (previous == null) manifests.set(row.name, row.manifest);
+    else if (previous !== row.manifest && canonicalTypeSystemPath(previous) !== canonicalTypeSystemPath(row.manifest)) {
+      duplicate = row.name;
+    }
+  }
   const installed = versions.size > 1 ? 'Mixed installed versions' : versions.size === 0
     ? 'No established installed version' : 'Installed ' + [...versions][0];
   return Object.freeze({
-    profile, label, revision: frameworkRevision(profile), packages, rules,
+    profile, label, revision: frameworkRevision(profile), packages, rules: Object.freeze(selected),
     observations: Object.freeze([]),
-    summary: label + '. ' + installed + '; ' + unknown + ' of ' + rules.length + ' rules unresolved.'
+    summary: label + '. ' + installed + '; ' + unknown + ' of ' + selected.length + ' rules unresolved.'
+      + (duplicate == null ? '' : ' Found multiple physical copies of ' + duplicate + '. Check which modules the build loads.')
       + (profile === 'installed' ? '' : ' Explicit interpretation; installation unchanged.')
-      + ' Resolution does not prove registration.',
+      + ' Resolution alone does not prove registration or runtime module identity.',
   });
 }

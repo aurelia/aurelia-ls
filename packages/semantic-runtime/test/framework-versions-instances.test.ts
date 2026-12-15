@@ -5,6 +5,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 
 import { semanticRuntimeAnalysisReceiptFor } from '../src/api/analysis-receipt.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
+import { materializeSemanticAppTemplateCompilerHandoffs } from '../src/template/browser-template.js';
 import { LetBindingInstruction } from '../src/template/instruction-ir.js';
 import { TypeSystemProject } from '../src/type-system/project.js';
 
@@ -14,6 +15,8 @@ const rc1 = '2.0.0-rc.1';
 const rc2 = '2.0.0-rc.2';
 const vite = '@aurelia/vite-plugin';
 const conventions = '@aurelia/plugin-conventions';
+const router = '@aurelia/router';
+const recognizer = '@aurelia/route-recognizer';
 const runtimeTypes = [
   'export declare class Aurelia { register(...values: unknown[]): this; app(input: object): this; start(): void; }',
   'export declare const StandardConfiguration: unknown;',
@@ -68,7 +71,7 @@ test('the admitted import selects its own compiler even if the same file also re
     put('src/main.ts', [
       first, second,
       "@customElement({ name: 'example', template: '<let order_id.bind=\"value\"></let>' })",
-      "class App { value = 'ok'; }",
+      "export class App { value = 'ok'; }",
       'new Aurelia().register(StandardConfiguration).app({ component: App, host: document.body }).start();',
     ].join('\n'));
   }
@@ -79,20 +82,30 @@ test('the admitted import selects its own compiler even if the same file also re
 
   const reads = vi.spyOn(TypeSystemProject.prototype, 'readImplementationPackageEdge');
   const runtime = await createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root' });
-  async function check(version: string) {
+  async function check(version: string, commonJs = false) {
     reads.mockClear();
-    const app = await runtime.openApp({ analysisDepth: 'binding-observation' });
+    const app = await runtime.openApp({
+      analysisDepth: 'binding-observation', telemetry: { inquiryProfile: 'aot' }, includeCompilerOccurrencePrecedents: true,
+    });
     const selection = app.emission.preTemplate.framework;
     const inputs = selection.packages.filter(row => row.name === html && row.importer === path.join(root, 'src/main.ts'));
-    expect(inputs.map(row => [row.mode, row.role])).toEqual(expect.arrayContaining([
+    expect(inputs.map(row => [row.mode, row.role]).sort()).toEqual(commonJs ? [['require', 'compiler']] : [
       ['import', 'compiler'], ['require', 'other'],
-    ]));
+    ]);
     expect(selection.packages.filter(row => row.name === compiler && row.role === 'compiler')).toMatchObject([
-      { importer: path.join(root, esm, 'index.mjs'), version },
+      { importer: commonJs ? path.join(root, cjs, 'index.cjs') : path.join(root, esm, 'index.mjs'), version },
     ]);
     const targets = app.emission.templates.resources.flatMap(resource =>
       resource.compilation.compiledTemplate.instructions.filter(i => i instanceof LetBindingInstruction).map(i => i.target));
     expect(targets).toEqual([version === rc1 ? 'orderId' : 'order_id']);
+    const handoff = materializeSemanticAppTemplateCompilerHandoffs({ app }).resources[0]!;
+    if (version === rc1) {
+      expect(handoff.reasons).toMatchObject([{
+        reasonKind: 'compiler-target-unsupported', summary: expect.stringContaining(compiler + '@' + rc1),
+      }]);
+    } else {
+      expect(handoff.reasons).toEqual([]);
+    }
     return semanticRuntimeAnalysisReceiptFor(app.summary())!;
   }
   try {
@@ -110,6 +123,72 @@ test('the admitted import selects its own compiler even if the same file also re
     await check(rc1);
     source(secondary, primary);
     await check(rc1);
+    // NodeNext now selects the require condition for the admitted import itself.
+    put('package.json', { name: 'review', type: 'commonjs' });
+    await check(rc2, true);
+    put('package.json', { name: 'review', type: 'module' });
+    await check(rc1);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
+test('router compatibility follows each registration, not a product of every importer and every root', async () => {
+  const { root, put, install } = fixture();
+  function branch(base: string, name: string) {
+    install(base, html, rc2, runtimeTypes);
+    install(base, router, rc2, 'export declare const RouterConfiguration: unknown; export declare function route(): void;');
+    install(base, recognizer, rc2);
+    put(base + '/main.ts', [
+      "import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';",
+      "import { RouterConfiguration as Config } from '@aurelia/router';",
+      "@customElement({ name: '" + name.toLowerCase() + "-app', template: '<au-viewport></au-viewport>' })",
+      'class ' + name + ' {}',
+      'new Aurelia().register(StandardConfiguration, Config).app({ component: ' + name + ', host: document.body });',
+    ].join('\n'));
+  }
+  branch('src/a', 'Alpha');
+  branch('src/b', 'Beta');
+  const runtime = await createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root' });
+  async function check() {
+    const app = await runtime.openApp({ applicationEntrypointPolicy: 'aggregate-independent-graphs' });
+    const { framework, routerOptions } = app.emission;
+    return {
+      selection: framework.rules.find(row => row.id === 'router.link'),
+      summary: framework.summary,
+      problems: routerOptions.readRouterOptions().map(row => row.registrationProblem),
+      receipt: semanticRuntimeAnalysisReceiptFor(app.summary())!,
+    };
+  }
+  try {
+    const independent = await check();
+    expect(independent.problems).toEqual([null, null]);
+    expect(independent.selection?.state).toBe('disabled');
+    expect(independent.summary).toContain('multiple physical');
+    // Same version and same files, but now Beta's router sees a different
+    // runtime-html from the one providing its compiler and services.
+    const nested = 'src/b/node_modules/' + router;
+    install(nested, html, rc2, runtimeTypes);
+    expect(independent.receipt.isCurrent()).toBe(false);
+    const split = await check();
+    expect(split.problems.filter(Boolean)).toHaveLength(1);
+    expect(split.selection).toMatchObject({
+      state: 'unknown', explanation: expect.stringContaining('runtime-html'),
+    });
+    rmSync(path.join(root, nested, 'node_modules'), { recursive: true, force: true });
+    expect(split.receipt.isCurrent()).toBe(false);
+    expect((await check()).selection).toEqual(independent.selection);
+    // A decorator-only import has no corresponding registration.
+    put('src/b/main.ts', "import { route } from '@aurelia/router'; export const decorate = route;");
+    const dormant = await check();
+    expect(dormant.problems).toEqual([null]);
+    expect(dormant.selection?.state).toBe('disabled');
+    install('src/b', html, rc1, runtimeTypes);
+    expect((await check()).selection).toEqual(dormant.selection);
+    // Sharing a physical runtime is not enough to qualify a mixed release.
+    install('src/a', html, rc1, runtimeTypes);
+    const mixed = await check();
+    expect(mixed.selection).toMatchObject({
+      state: 'unknown', explanation: expect.stringContaining('mixed'),
+    });
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 60_000);
 

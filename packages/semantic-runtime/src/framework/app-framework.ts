@@ -7,8 +7,9 @@ import type { AppRoot } from '../configuration/app-root.js';
 import type { ConfigurationKernelEmission } from '../configuration/configuration-kernel-emitter.js';
 import { sourceFileAddressForAddress } from '../kernel/source-address.js';
 import type { KernelStoreReadView } from '../kernel/store.js';
+import type { RouterOptionsModel } from '../router/model.js';
 import type { FrameworkPackageGraph } from './installed-packages.js';
-import { frameworkRules, selectFramework } from './release-rules.js';
+import { frameworkRules, selectFramework, withRegisteredRouter } from './release-rules.js';
 import {
   frameworkRuleEnabled,
   type SemanticFrameworkPackage,
@@ -50,6 +51,28 @@ export function selectAppFramework(
   const packages = roots.size === 0 ? graph.packages : Object.freeze(graph.packages.map(row =>
     row.role === 'compiler' && !selected.has(row) ? Object.freeze({ ...row, role: 'other' as const }) : row));
   return { project: selectFramework(profile, packages, active, tooling), roots, packagesByRoot };
+}
+
+/** Use the router owner's per-registration identity and recognizer checks.
+ * The project can report one installed release only if those registrations
+ * and their respective app runtimes agree on the version. */
+export function withRouterRegistrations(
+  contexts: AppFrameworkContexts,
+  registrations: readonly RouterOptionsModel[],
+): SemanticFrameworkSelection {
+  const { project, packagesByRoot } = contexts;
+  if (project.profile !== 'installed' || registrations.length === 0) return project;
+  const registered = new Set(registrations.map(row => row.appRoot.productHandle));
+  const versions = new Set(registrations.map(row => row.installedRouterVersion));
+  for (const [root, packages] of packagesByRoot) {
+    if (!registered.has(root.productHandle)) continue;
+    for (const row of packages) {
+      if (row.role === 'compiler' && row.name === '@aurelia/runtime-html' && row.kind !== 'type') versions.add(row.version);
+    }
+  }
+  const issue = registrations.find(row => row.registrationProblem != null)?.registrationProblem;
+  return withRegisteredRouter(project, registrations[0]!.installedRouterVersion,
+    issue ?? (versions.size > 1 ? 'mixed installed versions at router registrations' : null));
 }
 
 /** The existing post-RC wire is a paired implementation. A partial rollover cannot grant it. */
