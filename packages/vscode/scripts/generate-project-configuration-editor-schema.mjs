@@ -1,6 +1,5 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { isCliEntry } from "../../../scripts/is-cli-entry.mjs";
 
 const strictSchemaUrl = new URL(
   "../../semantic-runtime/schema/aurelia.project.schema.json",
@@ -214,6 +213,6 @@ function run(command) {
   throw new Error(`Unknown argument '${command}'. Expected --stdout, --write, or --check.`);
 }
 
-if (process.argv[1] != null && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isCliEntry(import.meta)) {
   run(process.argv[2]);
 }

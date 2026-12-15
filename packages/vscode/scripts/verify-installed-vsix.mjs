@@ -18,6 +18,7 @@ import process from "node:process";
 import { Writable } from "node:stream";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { isCliEntry } from "../../../scripts/is-cli-entry.mjs";
 import {
   artifactPaths,
   artifactSchemaVersion,
@@ -1657,7 +1658,7 @@ async function main() {
   process.stdout.write(`${JSON.stringify(evidence, null, 2)}\n`);
 }
 
-if (path.resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
+if (isCliEntry(import.meta)) {
   await main().catch((error) => {
     process.stderr.write(`${error instanceof Error ? error.stack ?? error.message : String(error)}\n`);
     process.exitCode = 1;

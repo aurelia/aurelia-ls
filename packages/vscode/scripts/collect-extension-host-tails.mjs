@@ -21,6 +21,7 @@ import path from "node:path";
 import process from "node:process";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { isCliEntry } from "../../../scripts/is-cli-entry.mjs";
 import { minimumVSCodeVersion } from "./extension-host-version-contract.mjs";
 import {
   invocationSchemaVersion as electronInvocationSchemaVersion,
@@ -2812,8 +2813,7 @@ async function main() {
   assertAuthoritativeLatencyAccepted(summary);
 }
 
-const invokedPath = process.argv[1] ? path.resolve(process.argv[1]) : undefined;
-if (invokedPath === fileURLToPath(import.meta.url)) {
+if (isCliEntry(import.meta)) {
   await main().catch((error) => {
     process.stderr.write(`${error instanceof Error ? error.stack ?? error.message : String(error)}\n`);
     process.exitCode = 1;

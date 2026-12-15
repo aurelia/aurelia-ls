@@ -19,6 +19,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { TextDecoder } from "node:util";
 import { inflateRawSync } from "node:zlib";
+import { isCliEntry } from "../../../scripts/is-cli-entry.mjs";
 
 export const artifactSchemaVersion = "aurelia-ls/vscode-vsix-artifact/v1";
 export const archiveLimits = Object.freeze({
@@ -998,6 +999,6 @@ async function main() {
   throw new Error("Usage: node scripts/vsix-artifact.mjs <pack|verify>");
 }
 
-if (path.resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
+if (isCliEntry(import.meta)) {
   await main();
 }

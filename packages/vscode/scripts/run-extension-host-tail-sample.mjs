@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
+import { isCliEntry } from "../../../scripts/is-cli-entry.mjs";
 
 export const invocationSchemaVersion = "aurelia-ls/extension-host-tail-electron-invocation/v1";
 export const resultSchemaVersion = "aurelia-ls/extension-host-tail-electron-result/v1";
@@ -74,7 +74,7 @@ async function main() {
   await runInvocation(process.argv[2]);
 }
 
-if (process.argv[1] != null && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isCliEntry(import.meta)) {
   await main().catch((error) => {
     process.stderr.write(`${error instanceof Error ? error.stack ?? error.message : String(error)}\n`);
     process.exitCode = 1;

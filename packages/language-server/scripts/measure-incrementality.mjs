@@ -11,6 +11,7 @@ import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { writeHeapSnapshot } from "node:v8";
 import { TextDocument } from "vscode-languageserver-textdocument";
+import { isCliEntry } from "../../../scripts/is-cli-entry.mjs";
 import {
   NodeSemanticRuntimeProjectInputHost,
   readSemanticRuntimeMemorySample,
@@ -1519,7 +1520,7 @@ function relativePath(root, filePath) {
   return path.relative(root, filePath).replace(/\\/g, "/");
 }
 
-if (process.argv[1] != null && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isCliEntry(import.meta)) {
   main().catch((error) => {
     console.error(error instanceof Error ? error.stack ?? error.message : String(error));
     process.exitCode = 1;

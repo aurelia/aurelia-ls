@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
+import { isCliEntry } from '../../../scripts/is-cli-entry.mjs';
 import { countCallsPlugin } from './repeat-read-counts.mjs';
 import { repeatJourney } from './repeat-read-journey.mjs';
 
@@ -186,6 +187,6 @@ async function main(installedRoot, selection) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isCliEntry(import.meta)) {
   await main(process.argv[2], process.argv.slice(3));
 }
