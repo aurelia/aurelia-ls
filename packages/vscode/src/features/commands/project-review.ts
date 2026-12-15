@@ -126,11 +126,12 @@ export function projectReviewSession(
       });
     };
     const unsaved = document.isDirty || [...buffers.keys()].some(open => open.isDirty);
-    const navigate = async (source: ReviewLocation) => {
+    const navigate = async (source: ReviewLocation, watch?: ReturnType<typeof watchProject>) => {
       const uri = vscode.Uri.parse(source.uri, true);
       if (!ready() || !inProject(uri, source.workspaceDependency) || !destinations.has(source)) return false;
       const inputs = vscode.workspace.textDocuments.filter(open => sameSession(open.uri))
         .map(open => ({ open, version: open.version }));
+      const beforeOpen = watch?.revision;
       const target = await vscode.workspace.openTextDocument(uri);
       if (!sameDocumentUri(vscode, target.uri, uri)) return false;
       if (!matches(target, source)) {
@@ -152,6 +153,7 @@ export function projectReviewSession(
           || (disk.replace(/\r\n?/gu, "\n") !== visible && disk.replace(/\r\n?|\n/gu, "\r\n") !== visible)) return false;
       }
       if (!ready(target) || !inProject(target.uri, source.workspaceDependency)
+        || (watch && !watch.currentAfterOpen(beforeOpen!, target))
         || inputs.some(({ open, version }) => open.isClosed || open.version !== version)) return false;
       const { range } = source;
       await vscode.window.showTextDocument(target, {

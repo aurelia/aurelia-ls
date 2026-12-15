@@ -42,13 +42,13 @@ export function projectInputScope(
       dispose();
       onRetire?.();
     };
-    type State = { version: number; diskOnly: boolean };
+    type State = { version: number; diskOnly: boolean; openedAt?: number };
     const observed = new WeakMap<TextDocument, State>();
     const initial = targets && new Map<TextDocument, State>();
     const diskOnly = (open: TextDocument) => diskOnlyJson(open)
       && !targets?.has(documentUriIdentityKey(vscode, open.uri));
     const observe = (open: TextDocument) => {
-      const state = { version: open.version, diskOnly: diskOnly(open) };
+      const state: State = { version: open.version, diskOnly: diskOnly(open) };
       observed.set(open, state);
       return state;
     };
@@ -67,8 +67,8 @@ export function projectInputScope(
       vscode.workspace.onDidOpenTextDocument(open => {
         if (open === document && !hasSynchronizedLanguage(open)) retire();
         if (!input(open.uri)) return;
-        const { diskOnly } = observe(open);
-        if (!diskOnly) revision++;
+        const state = observe(open);
+        if (!state.diskOnly) state.openedAt = ++revision;
       }),
       vscode.workspace.onDidChangeTextDocument(({ document: open }) => {
         const previous = observed.get(open);
@@ -105,7 +105,11 @@ export function projectInputScope(
       }
       return true;
     };
-    return { get revision() { return revision; }, dispose, editInputsCurrent };
+    // Navigation itself can open the selected target. Allow that one exact
+    // event, never a watcher, change, different open or close/reopen sequence.
+    const currentAfterOpen = (since: number, target: TextDocument) => revision === since
+      || (revision === since + 1 && observed.get(target)?.openedAt === revision);
+    return { get revision() { return revision; }, dispose, editInputsCurrent, currentAfterOpen };
   };
 
   return { sameSession, watch };

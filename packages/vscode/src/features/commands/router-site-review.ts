@@ -24,16 +24,23 @@ export async function inspectRouterSite(
   tools: {
     memory: RouterReviewMemory; compare: PreviewDiff; guide: ReturnType<typeof createRouterGuide>;
     checks: ReturnType<RouterChecks["forReview"]>;
+    inputs: ReturnType<typeof session.watchProject>;
   },
 ): Promise<"back" | "cancelled" | "recheck" | "applied-recheck" | "applied" | "opened"> {
   const { vscode, lsp } = ctx;
   const { token } = cancellation;
   const owner = ctx.languageClient.sessionForUri(session.params.uri);
   if (!owner || !ready()) throw new ReviewChanged();
-  const read = () => session.read(() => readRouterPlacements(lsp, {
+  const read = async <T>(request: () => Promise<T>) => {
+    const stamp = tools.inputs.revision;
+    const response = await session.read(request);
+    if (!ready() || tools.inputs.revision !== stamp) throw new ReviewChanged();
+    return response;
+  };
+  const placements = () => read(() => readRouterPlacements(lsp, {
     ...session.params, target: index.target, reviewKey: index.reviewKey, siteId: site.siteId,
   }, token));
-  const evidence = await read();
+  const evidence = await placements();
   if (evidence.status !== "review" || !ready() || evidence.rows.length !== site.counts.rows) throw new ReviewChanged();
   const { first, rows } = evidence;
   const entry = rows.find(row => row.id === site.rowId);
@@ -46,7 +53,7 @@ export async function inspectRouterSite(
   if (!guard?.ready()) throw new ReviewChanged();
   const current = () => ready() && guard.ready();
   const fresh = async () => {
-    if (!current() || !isDeepStrictEqual(evidence, await read()) || !current()) throw new ReviewChanged();
+    if (!current() || !isDeepStrictEqual(evidence, await placements()) || !current()) throw new ReviewChanged();
     return true;
   };
   const items = siteItems(vscode, index, site, rows);
@@ -66,7 +73,9 @@ export async function inspectRouterSite(
     if (item.action === "change" && index.target === corrected) {
       // The selected row is the matching placement for the compact consent.
       // It never narrows the planner's full-site scope.
-      const result = await reviewRouterChange(ctx, session, cancellation, tools.compare, first, entry, corrected, current,
+      const selectedAt = tools.inputs.revision;
+      const changeCurrent = () => current() && tools.inputs.revision === selectedAt;
+      const result = await reviewRouterChange(ctx, session, cancellation, tools.compare, first, entry, corrected, changeCurrent,
         (change, after) => tools.memory.applied(owner, index, change, after));
       if (result !== "back") return result;
     } else if (item.action === "guide") {
@@ -96,7 +105,7 @@ export async function inspectRouterSite(
       }, token))?.source;
       if (selected) {
         if (item.action === "related") await fresh();
-        if (!await guard.navigate(selected)) throw new ReviewChanged();
+        if (!await guard.navigate(selected, tools.inputs)) throw new ReviewChanged();
         return "opened";
       }
     }

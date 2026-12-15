@@ -645,6 +645,51 @@ test.each(["disk evidence", "stale cursor", "off-page script", "different editor
   },
 );
 
+test.each(["first detail", "during replay", "opening", "intentional open", "before replay"])(
+  "does not navigate on an old placement reply after a closed dependency changes: %s", async phase => {
+    const h = harness();
+    const changed = () => h.watcher.fireChange(h.vscode.Uri.parse("file:///repo/app/off-page.ts"));
+    h.getRouterMigration.mockImplementation(async () => {
+      if (phase === (h.getRouterMigration.mock.calls.length === 1 ? "first detail" : "during replay")) changed();
+      return review;
+    });
+    h.pick.mockImplementationOnce(pickAction("site")).mockImplementationOnce(items => {
+      if (phase === "before replay") changed();
+      return pickAction("open")(items);
+    });
+    h.open.mockImplementationOnce(async uri => {
+      const doc = h.buffer(uri.toString(), 1);
+      h.recorded.fireDocumentOpened(doc);
+      if (phase === "opening") changed();
+      return doc;
+    });
+    await h.run();
+    // A prior notification can still be re-proved; opening the selected file is expected.
+    const allowed = phase === "intentional open" || phase === "before replay";
+    expect(h.recorded.shownDocuments).toHaveLength(allowed ? 1 : 0);
+    if (!allowed) expect(h.message.mock.calls.at(-1)?.[0]).toContain("changed");
+    if (phase === "first detail") expect(h.pick).toHaveBeenCalledOnce();
+  },
+);
+
+test("a watched route change during a change request cannot display an obsolete refusal", async () => {
+  const h = harness();
+  h.pick.mockImplementationOnce(pickAction("site")).mockImplementationOnce(pickAction("change"));
+  h.getRouterMigrationEdit.mockImplementationOnce(async params => {
+    h.watcher.fireChange(h.vscode.Uri.parse("file:///repo/app/off-page.ts"));
+    return {
+      ...params, targetRevision: review.targetRevision, projectKey: review.projectKey, projectRootUri: review.projectRootUri,
+      status: "refused", reason: "Obsolete placement decision.", placements: [],
+      preserves: [], tradeoffs: [], manualChecks: [],
+    };
+  });
+  await h.run();
+  expect(h.getRouterMigrationEdit).toHaveBeenCalledOnce();
+  expect(h.message.mock.calls[0]?.[0]).toContain("changed");
+  expect(JSON.stringify(h.message.mock.calls)).not.toContain("Obsolete placement decision.");
+  expect(h.open).not.toHaveBeenCalled();
+});
+
 test.each(["missing mount", "different site", "mismatched source", "missing selection", "wrong key"])(
   "rejects a detached or incomplete placement group before offering actions: %s", async outcome => {
     const h = harness();

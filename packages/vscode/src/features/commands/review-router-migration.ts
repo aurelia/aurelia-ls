@@ -171,7 +171,7 @@ async function reviewProject(
       if (item.action === "recheck") return session.sameOrigin() ? "recheck" : notice(changed);
       if (!ready()) throw new ReviewChanged();
       if (item.action === "site" && item.site) {
-        const outcome = await inspectRouterSite(ctx, session, cancellation, first, item.site, ready, { ...tools, checks });
+        const outcome = await inspectRouterSite(ctx, session, cancellation, first, item.site, ready, { ...tools, checks, inputs });
         if (outcome === "cancelled") return false;
         if (outcome === "opened" || outcome === "applied") return true;
         if (outcome === "applied-recheck") scope.applied = true;
