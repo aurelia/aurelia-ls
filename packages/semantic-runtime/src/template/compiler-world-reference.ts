@@ -123,6 +123,8 @@ export function sameTemplateVisibleResource(
   left: TemplateVisibleResource,
   right: TemplateVisibleResource | null,
 ): boolean {
+  // Distinct lookup keys can retain the same winner; don't re-walk all its aliases for every conflict.
+  if (left === right) return true;
   return right != null
     && left.resourceKind === right.resourceKind
     && left.name === right.name
@@ -135,7 +137,7 @@ export function sameTemplateVisibleResource(
     && left.sourceAddressHandle === right.sourceAddressHandle;
 }
 
-/** Scope-local membership. A handle narrows the search; only the full ordered witness decides equality. */
+/** Scope-local membership. The bucket narrows the search; only the full ordered witness decides equality. */
 export class TemplateVisibleResourceSet {
   private readonly buckets = new Map<string, TemplateVisibleResource[]>();
 
@@ -146,23 +148,27 @@ export class TemplateVisibleResourceSet {
   }
 
   has(resource: TemplateVisibleResource): boolean {
-    return this.buckets.get(this.key(resource))?.some((entry) =>
-      entry === resource || sameTemplateVisibleResource(entry, resource)
-    ) ?? false;
+    return this.contains(this.buckets.get(this.key(resource)), resource);
   }
 
   addIfAbsent(resource: TemplateVisibleResource): boolean {
-    if (this.has(resource)) return false;
     const key = this.key(resource);
     const bucket = this.buckets.get(key);
+    if (this.contains(bucket, resource)) return false;
     if (bucket == null) this.buckets.set(key, [resource]);
     else bucket.push(resource);
     return true;
   }
 
+  private contains(bucket: readonly TemplateVisibleResource[] | undefined, resource: TemplateVisibleResource): boolean {
+    return bucket?.some((entry) => sameTemplateVisibleResource(entry, resource)) ?? false;
+  }
+
   private key(resource: TemplateVisibleResource): string {
-    return resource.resourceProductHandle ?? resource.definitionProductHandle
-      ?? resource.resourceIdentityHandle ?? resource.sourceAddressHandle ?? resource.name;
+    // HTML imports can give one product many names. Conversely, many products or registrations
+    // can expose a single spelling. Delimiter collisions are harmless: the bucket isn't identity.
+    const handle = resource.resourceProductHandle ?? resource.definitionProductHandle ?? resource.resourceIdentityHandle;
+    return `${resource.name}\u0000${handle ?? ''}\u0000${resource.sourceAddressHandle ?? ''}`;
   }
 }
 

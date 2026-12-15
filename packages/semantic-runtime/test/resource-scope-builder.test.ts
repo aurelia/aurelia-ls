@@ -48,6 +48,16 @@ describe('template resource-scope merging', () => {
     ]);
   });
 
+  test('keeps every module import name as a lookup but presents its product at the first registration', () => {
+    const first = visibleResource('first-import', 'product:card');
+    const second = visibleResource('second-import', 'product:card');
+    const result = mergeVisibleResourceScopeResolution([first, second], []);
+
+    expect(result.resources).toEqual([first]);
+    expect(result.lookups.map((lookup) => lookup.winner)).toEqual([first, second]);
+    expect(result.exclusions).toEqual([]);
+  });
+
   test('keeps context-only owner membership separate from exact lookup winners', () => {
     const rootOwner = visibleResource('root-owner', 'product:root-owner');
     const globalCollision = visibleResource('shared-card', 'product:global-collision');
