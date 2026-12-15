@@ -139,6 +139,28 @@ test.each([
   }));
 });
 
+test('routed choice-set display needs a source after its reference becomes object-valued', () => {
+  const { request, relationship, fields } = collectionRequest('router-backed-task-relationship-overview-browser');
+  // The implicit identity lookup was the only source of reviewer labels.
+  const reviewers = relationship('reviewers');
+  reviewers.localValueKind = 'object';
+  reviewers.localFieldName = 'reviewers';
+  const invalid = appBuilderSourceLoweringSourcePlan(request);
+  expect(invalid.sourcePlan).toBeNull();
+  expect(invalid.issues).toContainEqual(expect.objectContaining({
+    issueKind: 'router-backed-list-detail-invalid-supplied-payload',
+    inputFacetId: 'domain-fields',
+    fieldNames: ['reviewerIds'],
+  }));
+  fields.find((field: { name: string }) => field.name === 'reviewerIds').options = [
+    { value: 'ada', title: 'Ada' },
+    { value: 'grace', title: 'Grace' },
+  ];
+  const valid = appBuilderSourceLoweringSourcePlan(request);
+  expect(valid.issues).toEqual([]);
+  expect(valid.sourcePlan).not.toBeNull();
+});
+
 test('architecture option next steps execute through the same query dispatcher', () => {
   const steps = appBuilderArchitectureOptions({ scaleHints: ['compact'] }).rows[0]!.queryPlan!;
   expect(steps).toHaveLength(4);

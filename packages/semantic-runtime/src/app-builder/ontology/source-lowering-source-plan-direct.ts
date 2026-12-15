@@ -63,6 +63,7 @@ import {
   AppBuilderDomainFieldValueKind,
   AppBuilderDomainRelationshipKind,
   AppBuilderDomainRelationshipLocalValueKind,
+  appBuilderDomainFieldUsesFiniteOptions,
   APP_BUILDER_ANY_FIELD_SCHEMA_EXPECTATION,
   APP_BUILDER_TEXT_FIELD_SCHEMA_EXPECTATION,
   type AppBuilderDomainActionDescriptor,
@@ -722,6 +723,21 @@ export function lowerRouterBackedListDetailSourcePlan(
     ...detailDisplayFields.issues,
     ...detailRelatedCollections.issues,
   ];
+  // Routed entities emit display accessors even without a create form. An
+  // object-valued reference does not supply labels for a separate scalar field.
+  if (issues.length === 0 && domain.value != null) {
+    const unresolved = unresolvedRoutedChoiceFields(domain.value.fields, valueSets, referenceRelationships);
+    if (unresolved.length > 0) {
+      const fieldNames = unresolved.map((field) => field.name);
+      issues.push({
+        issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailInvalidSuppliedPayload,
+        targetRef: targetRef ?? undefined,
+        inputFacetId: AppBuilderInputFacetId.DomainFields,
+        fieldNames,
+        summary: `Router-backed list/detail cannot emit choice labels without options, a value set, or an identity-valued reference: ${fieldNames.join(', ')}.`,
+      });
+    }
+  }
   const routeAreaSourceRequest = issues.length > 0
     || rootDir == null
     || appName.value == null
@@ -882,7 +898,7 @@ function routerBackedListDetailCreateFormControlUseInventoryRows(
     .filter((field): field is AppBuilderDomainFieldSourceModel => field != null)
     .map((field) => ({
       field,
-      relationship: routerBackedListDetailCreateFormReferenceRelationship(field, referenceRelationships),
+      relationship: routedIdentityReferenceForField(field, referenceRelationships),
     }));
   const selectedObjectRelationships = createForm.fieldNames
     .map((fieldName) => routerBackedListDetailCreateFormObjectRelationship(fieldName, referenceRelationships))
@@ -1079,7 +1095,19 @@ function routerBackedListDetailCreateFormRelationshipControlId(
     : AppBuilderControlId.SingleSelect;
 }
 
-function routerBackedListDetailCreateFormReferenceRelationship(
+function unresolvedRoutedChoiceFields(
+  fields: readonly AppBuilderDomainFieldDescriptor[],
+  valueSets: readonly AppBuilderDomainValueSetDescriptor[],
+  referenceRelationships: readonly AppBuilderRoutedCollectionDetailReferenceRelationshipSource[],
+): readonly AppBuilderDomainFieldDescriptor[] {
+  return fields.filter((field) =>
+    appBuilderDomainFieldUsesFiniteOptions(field)
+    && appBuilderDomainFieldResolvedOptions(field, valueSets).length === 0
+    && routedIdentityReferenceForField(field, referenceRelationships) == null
+  );
+}
+
+function routedIdentityReferenceForField(
   field: AppBuilderDomainFieldDescriptor | AppBuilderDomainFieldSourceModel,
   referenceRelationships: readonly AppBuilderRoutedCollectionDetailReferenceRelationshipSource[],
 ): AppBuilderRoutedCollectionDetailReferenceRelationshipSource | null {
@@ -1150,7 +1178,7 @@ function routerBackedListDetailCreateFormTargetRefs(
     .map((fieldName) => fields.find((field) => field.memberName === fieldName))
     .filter((field): field is AppBuilderDomainFieldSourceModel => field != null)
     .map((field) => {
-      const relationship = routerBackedListDetailCreateFormReferenceRelationship(field, referenceRelationships);
+      const relationship = routedIdentityReferenceForField(field, referenceRelationships);
       const controlId = routerBackedListDetailCreateFormControlId(field, relationship);
       return appBuilderOntologyRowRef(
         AppBuilderOntologyRowKind.ControlPattern,
@@ -3421,12 +3449,7 @@ function selectRouterBackedListDetailCreateForm(
     });
   }
 
-  const unsupportedFields = selectedFields.filter((field) =>
-    (field.valueKind === AppBuilderDomainFieldValueKind.Choice
-      || field.valueKind === AppBuilderDomainFieldValueKind.ChoiceSet)
-    && appBuilderDomainFieldResolvedOptions(field, valueSets).length === 0
-    && routerBackedListDetailCreateFormReferenceRelationship(field, referenceRelationships) == null
-  );
+  const unsupportedFields = unresolvedRoutedChoiceFields(selectedFields, valueSets, referenceRelationships);
   if (unsupportedFields.length > 0) {
     issues.push({
       issueKind: AppBuilderSourceLoweringSourcePlanIssueKind.RouterBackedListDetailUnsupportedCreateField,
