@@ -323,12 +323,13 @@ function alternatives(resolver: NavigationResolver, group: readonly MigrationRev
         : changesHref ? 'Changes the rendered href. It does not repair previously shared URLs.'
         : 'Review only. Verify activation and historical URLs separately.' });
   }
-  const mounts = candidates.length > 0 && accepted.length === 0 && group.length > 1
-    ? [...new Set(group.map(item => item.row.placement ?? item.row.owner ?? 'unknown'))].join(', ') : null;
+  // Placement reasons are searchable. Do not copy every sibling's name into
+  // every result; keep the counterexample in the manual checks and full review.
+  const disagreement = candidates.length > 0 && accepted.length === 0 && group.length > 1;
   return group.map(({ row }) => {
     if (row.status !== 'changed') return row;
-    if (mounts != null) {
-      return { ...row, reason: row.reason + ' No shared alternative is proved across ' + mounts + '.',
+    if (disagreement) {
+      return { ...row, reason: row.reason + ` No shared alternative is proved across all ${group.length} placements.`,
         manualChecks: [...row.manualChecks, conflict ?? 'Review each mount before changing this shared source.'] };
     }
     return { ...row, alternatives: accepted };

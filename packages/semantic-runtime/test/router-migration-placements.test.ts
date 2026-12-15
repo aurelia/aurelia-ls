@@ -169,6 +169,9 @@ test('a replacement cannot discard context, active binding or a non-href output 
 test('plan every placement even from a changed-only page; expose a failed mount without an edit', () => {
   for (const site of ['load="reports"', "this.local.load('reports')"]) {
     const { sales, staff } = mounts(site);
+    expect(sales.reason).toContain('No shared alternative is proved across all 2 placements.');
+    expect(sales.reason).not.toContain('staff');
+    expect(sales.manualChecks.join(' ')).toMatch(/staff.*CompanyArchive.*StaffReports/);
     const filtered = runtime.routerMigration({ ...request, siteId: sales.siteId, status: 'changed', page: { size: 1 } });
     expect(filtered.value.rows).toEqual([sales]);
     const refusal = runtime.routerMigrationEdit({ ...request, siteId: sales.siteId, revision: filtered.value.revision }).value;
