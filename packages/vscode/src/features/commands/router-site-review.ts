@@ -81,6 +81,12 @@ export async function inspectRouterSite(
         [...(item.outcomes ? [outcomes] : []), back], fresh);
       if (choice && choice !== "recheck" && choice.title === outcomes.title && item.outcomes) {
         await fresh();
+        if (item.comparison) {
+          const details = { title: "Full Outcomes" };
+          const next = await showRouterDetails(vscode, item.label, item.comparison, [details, back], fresh);
+          await fresh();
+          if (!next || next === "recheck" || next.title !== details.title) continue;
+        }
         await showRouterDetails(vscode, item.label, item.outcomes, [back], fresh);
       }
     } else if (item.action === "related" || item.action === "open") {

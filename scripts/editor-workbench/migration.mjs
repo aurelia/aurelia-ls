@@ -82,8 +82,8 @@ async function migration(context, stale) {
     await dialog.waitFor();
     const text = await dialog.innerText();
     assert.match(text, /Destination: Report[\s\S]+Destination: Archive/u);
-    assert.match(text, /Open original link: Report/u);
-    assert.match(text, /Open original address: Archive/u);
+    assert.match(text, /Open active href "\/reports": Report → Report/u);
+    assert.match(text, /Open active written address "\/archive": Archive → Archive/u);
     await snap("urls");
     await dialog.getByText("Back", { exact: true }).click();
   }
@@ -99,6 +99,8 @@ async function migration(context, stale) {
   const confirm = dialog.getByText("Apply Change", { exact: true });
   await confirm.waitFor();
   await snap("confirmation");
+  assert.match(await dialog.innerText(), /Copied link "\/reports" → Report/u);
+  assert.match(await dialog.innerText(), /Written address "\/archive" → Archive/u);
   assert.deepEqual(current(read), disk);
   assert.equal(await page.locator(".tab.dirty").count(), stale ? 0 : 1);
   if (stale) {

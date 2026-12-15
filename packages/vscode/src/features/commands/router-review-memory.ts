@@ -1,12 +1,13 @@
 import {
   aureliaWorkspaceEditContentRevision as digest,
-  type ReviewLocation, type RouterMigrationDestination, type RouterMigrationProposal,
+  type ReviewLocation, type RouterMigrationProposal,
   type RouterMigrationSite, type RouterMigrationSiteReview,
 } from "@aurelia-ls/language-server/protocol";
 import type { AureliaLanguageClientSession } from "../../client-core.js";
 import { documentUriIdentityKey } from "../../core/uri-identity.js";
 import type { VscodeApi } from "../../vscode-api.js";
 import { workspaceFolderContainsUri } from "../../workspace-activation.js";
+import { activeUrls, brief, entryDestination, urlSample } from "./router-url-entries.js";
 
 type Owner = Pick<AureliaLanguageClientSession, "client" | "incarnation">;
 type Review = Pick<RouterMigrationSiteReview, "projectRootUri" | "projectKey" | "target" | "targetRevision" | "activeProfile">;
@@ -66,18 +67,6 @@ function complete(site: RouterMigrationSite) {
   ].includes(field));
 }
 
-function brief(value: string, limit: number): string {
-  const line = value.replace(/[\r\n\u2028-\u202e\u2066-\u2069]/gu, " ");
-  const chars = Array.from(line);
-  return chars.length <= limit ? line : chars.slice(0, limit - 1).join("") + "…";
-}
-
-function fate(destination?: RouterMigrationDestination | null): string {
-  if (destination == null) return "unresolved";
-  const parameters = Object.entries(destination.parameters).map(([key, value]) => ` ${key}=${value}`).join("");
-  return brief(destination.component + parameters, 100);
-}
-
 /** A corrected site can lose all evidence of the original href. Retain the
  * author's test cases, not a clickable URL or a claim about today's result. */
 function* reminders(api: Api, review: Review, change: RouterMigrationProposal) {
@@ -86,13 +75,11 @@ function* reminders(api: Api, review: Review, change: RouterMigrationProposal) {
   const label = `${brief(file, 80)}:${start.line + 1}:${start.character + 1}`;
   for (const { owner, placement, before, editedAfter, editedLegacy } of change.placements) {
     const where = brief(placement ?? owner ?? "App", 80);
-    for (const [role, url, key] of [
-      ["copied link", before?.href, "previousHref"],
-      ["written address", before?.address, "previousAddress"],
-    ] as const) {
+    for (const { role, url, field } of activeUrls(before)) {
       if (url == null) continue;
-      const sample = url.length > 256 || /[\u2028-\u202e\u2066-\u2069]/u.test(url) ? "(URL omitted)" : JSON.stringify(url);
-      yield `At edit · old ${role} ${sample} · #2595: ${fate(editedAfter?.[key])} · Legacy: ${fate(editedLegacy?.[key])} · ${where} · ${label} · retest`;
+      const proposed = entryDestination(editedAfter?.[field]);
+      const legacy = entryDestination(editedLegacy?.[field]);
+      yield `At edit · old ${role.toLowerCase()} ${urlSample(url)} · #2595: ${proposed} · Legacy: ${legacy} · ${where} · ${label} · retest`;
     }
   }
 }

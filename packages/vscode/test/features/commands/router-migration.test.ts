@@ -333,6 +333,31 @@ test("shows full project counts and placement evidence, then revalidates the sit
   expect(h.recorded.shownDocuments[0]?.opts).toMatchObject({ selection: range });
 });
 
+test("compares active URLs by role across routers only when the evidence fits and is complete", () => {
+  const { vscode } = createVscodeApi();
+  Object.assign(vscode.workspace, { asRelativePath: (uri: Uri) => uri.fsPath });
+  const archive = { ...destination, parameters: {} };
+  const report = { ...archive, component: "Report", id: "report-list" };
+  const active = { ...before, destination: archive, reload: archive, copied: archive };
+  const after = { ...active, destination: report, address: "/reports", reload: report, copied: report,
+    previousHref: report, previousAddress: archive };
+  const legacy = { ...after, previousHref: archive, previousAddress: { ...archive, component: "Further" } };
+  const row = { ...entry, omissions: [], before: active, after, legacy };
+  const render = (overrides: Partial<RouterMigrationEntry> = {}) =>
+    placementItem(vscode as unknown as VscodeApi, { ...row, ...overrides }, "a46dfd2565");
+  const summary = render().comparison!;
+  expect(summary).toContain("Active 2.0.0-rc.2 → #2595 a46dfd2565");
+  expect(summary).toContain('Copied link "/reports": Report → Archive');
+  expect(summary).toContain('Written address "/archive": Archive → Further');
+  expect(render().outcomes).toContain('#2595 at a46dfd2565 · Open active written address "/archive": Archive');
+  expect(render().outcomes).toContain('With LegacyUrlSyntax · Open active written address "/archive": Further');
+  expect(render({ omissions: ["legacy"] }).comparison).toBeUndefined();
+  expect(render({ status: "unknown" }).comparison).toBeUndefined();
+  expect(render({ before: { ...active, href: "/reports".repeat(12) } }).comparison).toBeUndefined();
+  expect(render({ legacy: { ...legacy, previousHref: null } }).comparison).toBeUndefined();
+  expect(render({ after: { ...after, disposition: "unknown" } }).comparison).toBeUndefined();
+});
+
 test("keeps historical href and written URL distinct, including unresolved destinations and equal names", () => {
   const { vscode } = createVscodeApi();
   Object.assign(vscode.workspace, { asRelativePath: (uri: Uri) => uri.fsPath });

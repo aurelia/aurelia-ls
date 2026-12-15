@@ -4,6 +4,8 @@ import type {
 } from "@aurelia-ls/language-server/protocol";
 import type { QuickPickItem } from "vscode";
 import type { VscodeApi } from "../../vscode-api.js";
+import { detailPages } from "./router-details.js";
+import { activeUrls, entryDestination, urlSample } from "./router-url-entries.js";
 
 type Counts = RouterMigrationReview["totals"];
 export type MigrationFilter = Pick<RouterMigrationParams, "status" | "kind" | "currentFile" | "owner">;
@@ -12,6 +14,7 @@ export interface MigrationItem extends QuickPickItem {
     | "site" | "separator" | "placement" | "related" | "open" | "change" | "back";
   readonly explanation?: string;
   readonly outcomes?: string;
+  readonly comparison?: string;
   readonly site?: RouterMigrationSite;
   readonly entry?: RouterMigrationEntry;
 }
@@ -85,27 +88,19 @@ function describeDestination(destination: RouterMigrationDestination): string {
   ].filter(Boolean).join(" · ");
 }
 
-/** Text and navigation must name the same entry. Inventory URLs come from
- * the active profile on today's source; the edit comparison instead uses
- * the literal original URLs in its proof. Neither is browser history. */
-function previousEntries(value: RouterMigrationOutcome, original?: RouterMigrationOutcome | null) {
-  if (original === undefined) {
-    return [["original link", null, value.previousHref], ["original address", null, value.previousAddress]] as const;
-  }
+/** Text and navigation must name the same entry. "saved" is a fallback
+ * for one entry, never evidence for a second one. */
+function previousEntries(value: RouterMigrationOutcome, original: RouterMigrationOutcome | null) {
+  const urls = activeUrls(original);
   if ("previousHref" in value || "previousAddress" in value) {
-    return [
-      ["active href", original?.href, value.previousHref],
-      ["active written address", original?.address, value.previousAddress],
-    ] as const;
+    return urls.map(({ field, label, url }) => [label, url, value[field]] as const);
   }
-  // saved is a compatibility fallback, not a third destination.
   if (!value.saved) return [];
-  return original?.href != null
-    ? [["active href", original.href, value.saved]] as const
-    : [["active written address", original?.address, value.saved]] as const;
+  const { label, url } = urls[original?.href != null ? 0 : 1];
+  return [[label, url, value.saved]] as const;
 }
 
-export function behavior(label: string, value: RouterMigrationOutcome | null, original?: RouterMigrationOutcome | null): string | null {
+export function behavior(label: string, value: RouterMigrationOutcome | null, original: RouterMigrationOutcome | null): string | null {
   if (!value) return null;
   return [
     `${label}: ${value.summary}`,
@@ -116,9 +111,36 @@ export function behavior(label: string, value: RouterMigrationOutcome | null, or
     value.reload && `Reload: ${describeDestination(value.reload)}`,
     ...previousEntries(value, original).map(([role, url, to]) => {
       if (url == null && !to) return null;
-      return `Open ${role}${url == null ? "" : " " + JSON.stringify(url)}: ${to ? describeDestination(to) : "unresolved"}`;
+      return `${label} · Open ${role}${url == null ? "" : " " + JSON.stringify(url)}: ${to ? describeDestination(to) : "unresolved"}`;
     }),
   ].filter(Boolean).join("\n");
+}
+
+/** Keep the three entry rules together when both original URLs are known.
+ * Uncertain, abbreviated and long cases go straight to the full evidence. */
+function entryComparison(row: RouterMigrationEntry, pin: string): string | undefined {
+  const { before, after, legacy } = row;
+  if (row.omissions.length || row.status !== "changed" || !row.activeProfile
+    || !before?.destination || before.href == null || before.address == null
+    || !after?.destination || !legacy?.destination
+    || [before, after, legacy].some(side => side.disposition !== "planned")) return;
+  const entries = [];
+  for (const { field, role, url } of activeUrls(before)) {
+    if (url == null || !after[field] || !legacy[field]) return;
+    entries.push(`${role} ${urlSample(url)}: ${entryDestination(after[field])} → ${entryDestination(legacy[field])}`);
+  }
+  const text = [
+    `Current source · Active ${row.activeProfile} → #2595 ${pin}`,
+    `Destination: ${entryDestination(before.destination)} → ${entryDestination(after.destination)}`,
+    `Rendered href: ${before.href} → ${after.href ?? "—"}`,
+    `Written address: ${before.address} → ${after.address ?? "—"}`,
+    `Open copy: ${entryDestination(before.copied)} → ${entryDestination(after.copied)}`,
+    `Reload: ${entryDestination(before.reload)} → ${entryDestination(after.reload)}`,
+    "",
+    "Open active URLs: #2595 → with LegacyUrlSyntax",
+    ...entries,
+  ].join("\n");
+  return detailPages(text).length === 1 ? text : undefined;
 }
 
 export function placementItem(vscode: VscodeApi, row: RouterMigrationEntry, pin: string): MigrationItem {
@@ -144,6 +166,7 @@ export function placementItem(vscode: VscodeApi, row: RouterMigrationEntry, pin:
     label: singleLine([group, placement || owner || "Project context"].join(" · ")),
     description: placement && owner && !placement.startsWith(owner + " ") ? owner : "",
     detail: singleLine([delta, reason].filter(Boolean).join(" · ")),
+    comparison: entryComparison(row, pin),
     outcomes: sides.some(([, value]) => value != null)
       ? [
         "Active uses the current source, not a snapshot from before your edits.",

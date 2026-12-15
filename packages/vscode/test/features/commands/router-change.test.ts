@@ -10,7 +10,7 @@ import type { FilePreview } from "../../../out/features/commands/edit-preview.js
 import { reviewRouterChange } from "../../../out/features/commands/preview-router-change.js";
 import { verifyRouterEditorText } from "../../../out/features/commands/router-change-inputs.js";
 import { projectReviewSession } from "../../../out/features/commands/project-review.js";
-import type { ChangeItem } from "../../../out/features/commands/router-change-items.js";
+import { consentDetail, type ChangeItem } from "../../../out/features/commands/router-change-items.js";
 import { createVscodeApi } from "../../helpers/vscode-stub.js";
 
 const target = "redesign-2595-a46dfd2565";
@@ -45,7 +45,8 @@ function behavior(component: string, href: string): RouterMigrationEditOutcome {
 function proposal(): RouterMigrationProposal {
   const change = {
     rowId: entry.id, owner: "App", placement: "North", placementSource: null,
-    before: behavior("Archive", "/reports"), after: behavior("Report", "/reports"), legacy: null,
+    before: { ...behavior("Archive", "/reports"), address: "/archive" },
+    after: behavior("Report", "/reports"), legacy: null,
     editedBefore: behavior("Archive", "/reports"), editedAfter: behavior("Archive", "/archive"), editedLegacy: null,
   };
   return {
@@ -148,15 +149,40 @@ test("previews one exact occurrence, replays all mounts and submits only the con
   expect(items.filter(item => item.action === "separator").map(item => item.label).join()).toMatch(/North.*South/u);
   const effect = items.find(item => item.label === "On #2595")!;
   expect(effect.detail).toContain("Report → Archive · href /reports → /archive");
-  expect(effect.explanation).toContain("Open original link: Report");
-  expect(effect.explanation).toContain("Open original address: SavedArchive");
+  expect(effect.explanation).toContain('Open active href "/reports": Report');
+  expect(effect.explanation).toContain('Open active written address "/archive": SavedArchive');
   expect(h.compare.mock.calls[0]?.[0]).toMatchObject({ before, after });
   expect(h.compare.mock.calls[0]?.[1]).toBe(1);
   expect(items.find(item => item.label === "Effect and trade-offs")?.explanation).toMatch(/Activation.*Changed href.*Verify inbound/su);
   expect(h.confirm.mock.calls[0]?.[1]?.detail).toMatch(/2 placements.*Report → Archive.*href.*saved URLs.*Undo/su);
+  expect(h.confirm.mock.calls[0]?.[1]?.detail).toContain('Copied link "/reports" → Report');
+  expect(h.confirm.mock.calls[0]?.[1]?.detail).toContain('Written address "/archive" → SavedArchive');
   expect(h.apply).toHaveBeenCalledExactlyOnceWith(h.converted);
   expect(h.watch.size).toBe(0);
   expect(h.show.mock.calls[0]?.[1]?.selection).toMatchObject({ start, end: { line: 1, character: start.character + newText.length } });
+});
+
+test("consent names this placement's active URLs with their post-edit entry results, not generated text", () => {
+  const plan = proposal();
+  const chosen = plan.placements[1]!;
+  const outcome = behavior("Archive", "/changed");
+  const editedAfter = { ...outcome, previousHref: null, previousAddress: {
+    ...outcome.destination!, component: "Item", parameters: { id: "42@main" },
+  } };
+  const before = { ...outcome, href: "/items/42", address: "/items/42@main" };
+  const detail = (active: RouterMigrationEditOutcome) => consentDetail({
+    ...plan, placements: [plan.placements[0]!, { ...chosen, before: active, editedAfter }],
+  }, chosen.rowId);
+  const text = detail(before);
+  expect(text).toContain('Copied link "/items/42" → unresolved');
+  expect(text).toContain('Written address "/items/42@main" → Item id=42@main');
+  expect(text).not.toContain("SavedArchive");
+  expect(detail({ ...before, href: null })).not.toContain("Copied link");
+  expect(detail({ ...before, disposition: "generated", href: null })).not.toContain("Written address");
+  const unsafe = detail({ ...before, href: "/\u202edirection", address: "/long".repeat(90) });
+  expect(unsafe).not.toContain("direction");
+  expect(unsafe).not.toContain("/long");
+  expect(unsafe.match(/URL omitted/gu)).toHaveLength(2);
 });
 
 test("shows a precise refusal with all mounts and never offers a diff or an apply button", async () => {

@@ -4,6 +4,7 @@ import type {
 } from "@aurelia-ls/language-server/protocol";
 import type { VscodeApi } from "../../vscode-api.js";
 import { behavior, location } from "./router-migration-items.js";
+import { activeUrls, brief, entryDestination, urlSample } from "./router-url-entries.js";
 
 export type RouterChange = Extract<RouterMigrationEditResponse, { status: "proposed" | "refused" }>;
 
@@ -63,14 +64,16 @@ export function scopeLabel(change: RouterChange) {
   return `One site · ${count} placement${count === 1 ? "" : "s"} · #2595 at ${change.targetRevision.slice(0, 10)}`;
 }
 
-function comparisonSummary(before: RouterMigrationEditOutcome, after: RouterMigrationEditOutcome): string {
+function comparisonSummary(
+  before: RouterMigrationEditOutcome, after: RouterMigrationEditOutcome, active: RouterMigrationEditOutcome | null,
+): string {
   const pair = (label: string, a?: string | null, b?: string | null) =>
     a == null && b == null ? null : `${label}: ${a ?? "—"} → ${b ?? "—"}`;
   return [
     `Original source · Destination: ${before.destination?.component ?? before.disposition}`,
     `After edit · Destination: ${after.destination?.component ?? after.disposition}`,
-    pair("Open original link", before.previousHref?.component, after.previousHref?.component),
-    pair("Open original address", before.previousAddress?.component, after.previousAddress?.component),
+    ...activeUrls(active).map(({ field, label, url }) => url == null ? null
+      : pair(`Open ${label} ${urlSample(url)}`, entryDestination(before[field]), entryDestination(after[field]))),
     pair("Rendered href", before.href, after.href),
     pair("Written address", before.address, after.address),
     pair("Copy", before.copied?.component, after.copied?.component),
@@ -82,10 +85,12 @@ export function consentDetail(change: RouterMigrationProposal, rowId: string): s
   const selected = change.placements.find(row => row.rowId === rowId)!;
   const effect = transition(selected.after, selected.editedAfter);
   const placement = change.placements.length > 1 ? " at this placement" : "";
-  const compact = Array.from(effect).length > 160 ? Array.from(effect).slice(0, 159).join("") + "…" : effect;
+  const entries = activeUrls(selected.before).flatMap(({ field, role, url }) =>
+    url == null ? [] : [`${role} ${urlSample(url, 48)} → ${brief(entryDestination(selected.editedAfter?.[field]), 48)}`]);
   return [
     scopeLabel(change) + "\n" + replacement(change),
-    `On #2595${placement}: ${compact}`,
+    `On #2595${placement}: ${brief(effect, 160)}`,
+    ...(entries.length ? [`Open earlier URLs on #2595 after this change:\n${entries.join("\n")}`] : []),
     "Source only. Check saved URLs separately. To restore, open the changed site and Undo once in that editor.",
   ].join("\n\n");
 }
@@ -116,9 +121,9 @@ export function routerChangeItems(vscode: VscodeApi, change: RouterChange): Chan
       items.push({
         action: "details", label, detail: transition(before, after),
         explanation: [
-          before && after ? placement + "\n" + comparisonSummary(before, after) : placement,
-          behavior("Original source", before) ?? "Original outcome not established.",
-          behavior(title, after) ?? (change.status === "proposed" ? "Edited outcome not established." : null),
+          before && after ? placement + "\n" + comparisonSummary(before, after, row.before) : placement,
+          behavior("Original source", before, row.before) ?? "Original outcome not established.",
+          behavior(title, after, row.before) ?? (change.status === "proposed" ? "Edited outcome not established." : null),
         ].filter(Boolean).join("\n\n"),
       });
     };
