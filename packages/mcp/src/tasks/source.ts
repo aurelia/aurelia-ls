@@ -133,7 +133,7 @@ export async function explainTask(context: Context, projectKey: string, input: P
   if (answer.result !== Result.Answered) return finish('aurelia_explain', input, projectKey, answer, {}, []);
   const { displayText, activeSource, selectedDefinition, selectedBindable, selectedRouteTarget,
     selectedMember, missingInputs, sharedOwnerContexts, siteKind, uncertainty, diagnostics } = answer.value;
-  const details = displayText.split('\n').filter(line => !line.startsWith('Next:'));
+  const details = displayText.split('\n');
   if (activeSource) details.push('Source: ' + sourceLocation(activeSource));
   if (selectedDefinition?.targetSource) details.push('Resource: ' + sourceLocation(selectedDefinition.targetSource));
   if (selectedBindable) {

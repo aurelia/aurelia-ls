@@ -1131,6 +1131,12 @@ function semanticTemplateDiagnosticsDisplayText(
   return lines.join('\n');
 }
 
+/** A short alias can select a declaration with line breaks in its name.
+ * Keep the exact name in the structured row and its label on a single line. */
+function templateDisplayName(name: string): string {
+  return name.replace(/[\r\n\u2028\u2029]/gu, char => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'));
+}
+
 function semanticTemplateCompletionDisplayText(
   value: Omit<SemanticTemplateCompletionResult, 'displayText'>,
 ): string {
@@ -1145,10 +1151,9 @@ function semanticTemplateCompletionDisplayText(
   }
   if (value.candidates.length > 0) {
     lines.push(`Candidates: ${value.candidates.slice(0, TEMPLATE_DISPLAY_LIST_LIMIT).map((candidate) =>
-      `${candidate.name} (${candidate.candidateKind}/${candidate.sourceKind}${templateCompletionMemberFactDisplay(candidate)})`
+      `${templateDisplayName(candidate.name)} (${candidate.candidateKind}/${candidate.sourceKind}${templateCompletionMemberFactDisplay(candidate)})`
     ).join('; ')}${value.candidates.length > TEMPLATE_DISPLAY_LIST_LIMIT ? `; +${value.candidates.length - TEMPLATE_DISPLAY_LIST_LIMIT} more` : ''}.`);
   }
-  lines.push('Next: use aurelia_template_cursor_info at the same cursor when selected member, bindable, owner type, or cursor diagnostics are needed.');
   return lines.join('\n');
 }
 
@@ -1162,7 +1167,8 @@ function semanticTemplateCursorInfoDisplayText(
     lines.push(`Value site: ${value.valueSite.siteKind}${value.valueSite.bindingCommandName == null ? '' : ` via ${value.valueSite.bindingCommandName}`}; value=${trimTemplateDisplay(value.valueSite.rawValue)}.`);
   }
   if (value.selectedDefinition != null) {
-    lines.push(`Selected resource: ${value.selectedDefinition.resourceKind} ${value.selectedDefinition.name ?? value.selectedDefinition.targetName ?? 'unnamed'}.`);
+    const name = value.selectedDefinition.name ?? value.selectedDefinition.targetName ?? 'unnamed';
+    lines.push(`Selected resource: ${value.selectedDefinition.resourceKind} ${templateDisplayName(name)}.`);
   }
   if (value.selectedBindable != null) {
     lines.push(`Selected bindable: ${value.selectedBindable.attribute} (${selectedBindableModeDisplay(value.selectedBindable)}).`);
@@ -1195,7 +1201,6 @@ function semanticTemplateCursorInfoDisplayText(
   } else {
     lines.push(`Diagnostics: ${value.diagnostics.length}; severities=${formatCountMap(countValues(value.diagnostics, (row) => row.severity))}; kinds=${formatList(uniqueValues(value.diagnostics, (row) => row.diagnosticKind, TEMPLATE_DISPLAY_LIST_LIMIT))}.`);
   }
-  lines.push('Next: use aurelia_template_completions for candidate names, aurelia_template_diagnostics for file-level pressure, or binding summary queries for runtime value flow.');
   return lines.join('\n');
 }
 

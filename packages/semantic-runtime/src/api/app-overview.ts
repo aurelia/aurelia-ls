@@ -143,7 +143,6 @@ function semanticAppOverviewDisplayText(value: Omit<SemanticAppOverviewResult, '
   if (value.analysisLimitations.value.suppressedCandidateCount > 0) {
     lines.push(`Policy: ${value.analysisLimitations.value.suppressedCandidateCount} analysis limitation candidate(s) suppressed; underlying seam evidence remains available to explicit audit queries.`);
   }
-  lines.push('Next: use analysis-limitations or diagnostic queries for normal pressure, aurelia_app_query_batch for binding summaries, aurelia_router_overview for routed apps, and open-seam queries only for explicit semantic audit.');
   return lines.join('\n');
 }
 

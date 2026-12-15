@@ -3528,7 +3528,6 @@ function semanticRuntimeSummaryDisplayText(input: SemanticRuntimeSummaryDisplayI
   } else {
     lines.push(`Project rows: returned ${input.returnedProjectCount}${input.hasMoreProjectRows ? ' with more rows available' : ''}.`);
   }
-  lines.push('Next: open the default app with aurelia_app_overview, or pass projectKey for a selected app candidate.');
   return lines.join('\n');
 }
 
@@ -3622,7 +3621,7 @@ function semanticRuntimeAnalysisCacheOverviewDisplayText(
     ).join('; ')}.`);
   }
   if (value.cachedApps.length === 0) {
-    lines.push('Cached apps: none; pass appRetention=retain-app on an app tool when multiple MCP calls should share one app epoch.');
+    lines.push('Cached apps: none; pass appRetention=retain-app when multiple queries should share one app epoch.');
   } else {
     lines.push(`Cached apps: ${value.cachedApps.slice(0, RUNTIME_DISPLAY_SAMPLE_LIMIT).map((app) =>
       `${app.projectKey} depth=${app.analysisDepth} retainedClaims=${app.queryClaims.retainedRecords} appTime=${app.profile.totalMilliseconds.toFixed(1)}ms`
@@ -3635,7 +3634,7 @@ function semanticRuntimeAnalysisCacheOverviewDisplayText(
     lines.push('Breakdowns: omitted; pass includeKernelBreakdowns when the question is what retained records are made of.');
   }
   if (value.typeSystemDependencyCache.entries > 0) {
-    lines.push('Next: clear app epochs with aurelia_clear_analysis_cache; set typeSystemDependencyCacheClearPolicy only after the dependency-cache bucket above explains the CPU-vs-memory trade-off.');
+    lines.push('Next: set typeSystemDependencyCacheClearPolicy only after the dependency-cache bucket above explains the CPU-vs-memory trade-off.');
   } else {
     lines.push('Next: inspect retained sessions after appRetention=retain-app, or use dispose-app for one-off compact calls.');
   }

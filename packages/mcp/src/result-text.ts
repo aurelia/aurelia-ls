@@ -490,6 +490,8 @@ function rowFieldMaxLength(key: string): number {
 }
 
 function isPathLikeRowField(key: string, rendered: string): boolean {
+  // A slash in prose (e.g. "topology/configuration") is not a path.
+  if (key === 'message' || key === 'summary' || key === 'sampleSummary') return false;
   return key === 'source'
     || key === 'target'
     || key === 'path'

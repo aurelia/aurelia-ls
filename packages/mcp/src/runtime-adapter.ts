@@ -1,6 +1,5 @@
 import process from 'node:process';
 import {
-  readSemanticAppQueryCatalog,
   semanticAppQueryCatalogRow,
   SemanticAppQueryKind,
   type ManagedSemanticWorkspaceOperationContext,
@@ -23,6 +22,7 @@ import {
   type SemanticRuntimeSessionRegistryOverview,
 } from './session-registry.js';
 import { pageFrameworkReport, type AureliaMcpFrameworkReview } from './framework-review.js';
+import { expertBatch, expertCatalog, expertQuery, expertWorkspace } from './query-guidance.js';
 import {
   projectRouterMigration,
   routerMigrationRequest,
@@ -92,10 +92,10 @@ export class AureliaMcpSemanticRuntimeAdapter {
     input: AureliaMcpWorkspaceOverviewInput,
     project: AureliaMcpResponseProjector<SemanticRuntimeAnswer<unknown>, TResult>,
   ): Promise<TResult> {
-    return this.answerWorkspace(aureliaMcpToolNames.workspaceOverview, input, (context) => context.runtime.summary({
+    return this.answerWorkspace(aureliaMcpToolNames.workspaceOverview, input, context => expertWorkspace(context.runtime.summary({
       projectPage: input.projectPage ?? undefined,
       pagePolicy: MCP_PAGE_POLICY,
-    }), project);
+    })), project);
   }
 
   async projectConfigurations<TResult>(
@@ -197,7 +197,7 @@ export class AureliaMcpSemanticRuntimeAdapter {
       toolResponse(
         aureliaMcpToolNames.appQueryCatalog,
         null,
-        readSemanticAppQueryCatalog({
+        expertCatalog({
           group: input.group,
           queryKind: input.queryKind,
         }),
@@ -261,7 +261,7 @@ export class AureliaMcpSemanticRuntimeAdapter {
           continuationFilteredQueries(input.queries, input.continuationIntents),
           input.sourceFilePath,
         ),
-      }),
+      }).then(expertBatch),
       project,
     );
   }
@@ -399,7 +399,7 @@ export class AureliaMcpSemanticRuntimeAdapter {
         inquiryProfile: 'mcp-orientation',
         appRetention: input.appRetention ?? pagingRetention([queryWithSelectors]),
         pagePolicy: MCP_PAGE_POLICY,
-      });
+      }).then(answer => expertQuery(queryWithSelectors.kind, answer));
     }, project);
   }
 

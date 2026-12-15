@@ -190,7 +190,6 @@ function appQueryCatalogDisplayText(
   if (rows.some((row) => row.supportsContinuationIntentFilter)) {
     lines.push('Continuations: pass continuationIntents to narrow returned next moves without changing query materialization.');
   }
-  lines.push('Next: use aurelia_app_query_batch when several related app query rows are needed from one opened app world.');
   return lines.join('\n');
 }
 

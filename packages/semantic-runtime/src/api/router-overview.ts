@@ -121,6 +121,5 @@ function semanticRouterOverviewDisplayText(
   lines.push(rowPageSize === 0
     ? 'Rows: omitted by default; pass rowPageSize when a few route/navigation samples are useful.'
     : `Rows: requested up to ${rowPageSize} sample row(s) per router family.`);
-  lines.push('Next: page routes, typed-navigation-instructions, route-trees, or router-issues with aurelia_app_query when one family needs exact source spans.');
   return lines.join('\n');
 }

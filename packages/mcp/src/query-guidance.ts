@@ -1,0 +1,53 @@
+import {
+  readSemanticAppQueryCatalog,
+  SemanticAppQueryKind as Query,
+  SemanticRuntimeAnswerResult as Result,
+  SemanticRuntimeAnswerSelection as Selection,
+  type SemanticAppQuery,
+  type SemanticAppQueryCatalogRequest,
+  type SemanticRuntimeAnswer,
+  type SemanticRuntimeAppQueryBatchResult,
+  type SemanticRuntimeSummary,
+} from '@aurelia-ls/semantic-runtime';
+import { aureliaMcpToolNames as tools } from './tool-contracts.js';
+
+// Only the expert surface offers these tools. Project its advice without
+// modifying a retained semantic answer or reading decisions back from prose.
+function withHint<T>(answer: SemanticRuntimeAnswer<T>, hint: string): SemanticRuntimeAnswer<T> {
+  const { value } = answer;
+  if (answer.result !== Result.Answered || value == null || typeof value !== 'object'
+    || !('displayText' in value) || typeof value.displayText !== 'string') return answer;
+  return { ...answer, value: { ...value, displayText: value.displayText + '\nNext: ' + hint } };
+}
+
+export function expertWorkspace(answer: SemanticRuntimeAnswer<SemanticRuntimeSummary>) {
+  return answer.value.defaultAppProjectKey == null ? answer
+    : withHint(answer, `open the default app with ${tools.appOverview}, or pass projectKey for a selected app candidate.`);
+}
+
+export function expertCatalog(request?: SemanticAppQueryCatalogRequest) {
+  return withHint(readSemanticAppQueryCatalog(request),
+    `use ${tools.appQueryBatch} when several related app query rows are needed from one opened app world.`);
+}
+
+export function expertQuery(kind: SemanticAppQuery['kind'], answer: SemanticRuntimeAnswer<unknown>) {
+  switch (kind) {
+    case Query.AppOverview:
+      return withHint(answer, `use analysis-limitations or diagnostic queries for normal pressure, ${tools.appQueryBatch} for binding summaries, ${tools.routerOverview} for routed apps, and open-seam queries only for explicit semantic audit.`);
+    case Query.RouterOverview:
+      return withHint(answer, `page routes, typed-navigation-instructions, route-trees, or router-issues with ${tools.appQuery} when one family needs exact source spans.`);
+    case Query.TemplateCompletions:
+      return answer.selection !== Selection.Exact ? answer : withHint(answer,
+        `use ${tools.templateCursorInfo} at the same cursor when selected member, bindable, owner type, or cursor diagnostics are needed.`);
+    case Query.TemplateCursorInfo:
+      return answer.selection !== Selection.Exact ? answer : withHint(answer,
+        `use ${tools.templateCompletions} for candidate names, ${tools.templateDiagnostics} for file-level pressure, or binding summary queries for runtime value flow.`);
+    default:
+      return answer;
+  }
+}
+
+export function expertBatch(answer: SemanticRuntimeAnswer<SemanticRuntimeAppQueryBatchResult>) {
+  const rows = answer.value.rows.map(row => ({ ...row, answer: expertQuery(row.queryKind, row.answer) }));
+  return { ...answer, value: { ...answer.value, rows } };
+}
