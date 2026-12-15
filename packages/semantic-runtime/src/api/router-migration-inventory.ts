@@ -123,15 +123,13 @@ export function migrationSourceCoverage(
   return { discoveryLimit, unreviewed: unreviewed.sort(lexical) };
 }
 
-interface PlacementBody {
-  readonly fields: Omit<SemanticRouterMigrationEntry, 'id' | 'siteId' | 'source'>;
+interface PlacementBody extends Omit<SemanticRouterMigrationEntry, 'id' | 'siteId' | 'source'> {
   readonly evidence?: RouterMigrationSiteEvidence;
   readonly ownerDigest?: string;
 }
 
 interface Placement extends Pick<SemanticRouterMigrationEntry, 'id' | 'siteId'> {
   readonly span: MigrationSpan;
-  readonly ordinal: number;
   readonly body: PlacementBody;
 }
 
@@ -175,7 +173,7 @@ function count(rows: readonly (SemanticRouterMigrationEntry | Placement)[]): Sem
   const kinds = { template: 0, imperative: 0, guard: 0 };
   for (const row of rows) {
     const { siteId } = row;
-    const { status, kind } = 'body' in row ? row.body.fields : row;
+    const { status, kind } = 'body' in row ? row.body : row;
     const key = status === 'not-ours' ? 'notOurs' : status;
     sites.add(siteId);
     statuses[key]++;
@@ -231,7 +229,7 @@ export class RouterMigrationInventory {
   private readonly storage: number;
   private readonly files: readonly string[];
   private readonly rows: readonly Placement[];
-  private readonly byId = new Map<string, Placement>();
+  private readonly byId = new Map<string, number>();
   private readonly bySite = new Map<string, Placement[]>();
   private readonly byFile = new Map<string, SourcePlacements>();
   private lastSelection?: { key: string; selected: readonly Placement[]; counts: SemanticRouterMigrationCounts };
@@ -276,11 +274,11 @@ export class RouterMigrationInventory {
       const { source, ...fields } = boundEvidence(row);
       const id = digest(`${this.revision}:row:${ordinal}`);
       const siteId = digest(`${this.revision}:site:${site}`);
-      const placement = records.record({ span: records.span(source), id, siteId, ordinal }, {
-        fields, evidence: evidence?.get(row),
+      const placement = records.record({ span: records.span(source), id, siteId }, {
+        ...fields, evidence: evidence?.get(row),
         ...(row.owner != null && row.owner.length > ownerLimit ? { ownerDigest: digest(JSON.stringify(row.owner)) } : {}),
       });
-      this.byId.set(id, placement);
+      this.byId.set(id, ordinal);
       const members = this.bySite.get(siteId) ?? [];
       members.push(placement);
       this.bySite.set(siteId, members);
@@ -294,7 +292,7 @@ export class RouterMigrationInventory {
     // Three secondary indexes and one filtered selection reference these same locations.
     this.storage = records.bytes + 4 * Uint32Array.BYTES_PER_ELEMENT * this.rows.length;
     this.totals = count(this.rows);
-    const abbreviated = this.rows.some(row => row.body.fields.omissions.length > 0);
+    const abbreviated = this.rows.some(row => row.body.omissions.length > 0);
     this.truncated = abbreviated || discoveryLimit != null;
     const unreviewedCount = `${unreviewed.length} unreviewed HTML template candidate(s)`;
     const examples = unreviewed.slice(0, 3).map(file => JSON.stringify(file)).filter(file => file.length <= 128);
@@ -322,11 +320,12 @@ export class RouterMigrationInventory {
   }
 
   private expand({ span, id, siteId, body }: Placement): SemanticRouterMigrationEntry {
-    return { source: migrationSource(this.files, span), ...body.fields, id, siteId };
+    const { evidence: _evidence, ownerDigest: _digest, ...fields } = body;
+    return { source: migrationSource(this.files, span), ...fields, id, siteId };
   }
 
   private describe(site: readonly Placement[], signal?: AbortSignal) {
-    return describeMigrationSite(site.map(row => this.expand(row)), id => this.byId.get(id)!.body.evidence, signal);
+    return describeMigrationSite(site.map(row => this.expand(row)), id => this.rows[this.byId.get(id)!]!.body.evidence, signal);
   }
 
   private replay(matches: ReadonlySet<string> | null, siteId: string, signal?: AbortSignal) {
@@ -346,18 +345,19 @@ export class RouterMigrationInventory {
     if (this.lastSelection?.key === key) return { ...this.lastSelection, selectionProblem: null };
 
     // Membership is independent of intersection: two valid but unrelated ids select zero rows.
-    const one = rowId == null ? undefined : this.byId.get(rowId);
+    const ordinal = rowId == null ? undefined : this.byId.get(rowId);
     const members = siteId == null ? undefined : this.bySite.get(siteId);
-    const selectionProblem = rowId != null && !one ? 'row-not-found' : siteId != null && !members ? 'site-not-found' : null;
+    const selectionProblem = rowId != null && ordinal == null ? 'row-not-found' : siteId != null && !members ? 'site-not-found' : null;
     if (selectionProblem) return { selected: [], counts: count([]), selectionProblem } as const;
 
     const offset = source?.offset;
-    const byId = one ? [one] : members;
+    const byId = ordinal == null ? members : [this.rows[ordinal]!];
     const candidates = byId ?? (file == null ? this.rows : authored?.candidates(offset) ?? []);
     const ownerKey = owner != null && owner.length > ownerLimit ? digest(JSON.stringify(owner)) : null;
     const selected = candidates.filter(row => {
       signal?.throwIfAborted();
-      const { fields, ownerDigest } = row.body;
+      const fields = row.body;
+      const { ownerDigest } = fields;
       const [pathId, start, end] = row.span;
       return (siteId == null || row.siteId === siteId)
         && (status == null || fields.status === status) && (kind == null || fields.kind === kind)
@@ -419,7 +419,8 @@ export class RouterMigrationInventory {
     // placement need not be the first authored one, so keep the original tie order.
     const matches = selected === this.rows ? null : new Set(selected.map(row => row.id));
     const sites = matches == null ? [...this.bySite.values()]
-      : [...new Set(selected.map(row => this.bySite.get(row.siteId)!))].sort((a, b) => a[0]!.ordinal - b[0]!.ordinal);
+      : [...new Set(selected.map(row => this.bySite.get(row.siteId)!))]
+        .sort((a, b) => this.byId.get(a[0]!.id)! - this.byId.get(b[0]!.id)!);
     const groups = sites.map(site => this.describe(site, signal)).sort((a, b) => a.order - b.order);
     function* project() {
       for (const group of groups) {

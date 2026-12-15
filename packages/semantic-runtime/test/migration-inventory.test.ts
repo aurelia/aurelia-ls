@@ -110,6 +110,7 @@ test('wire evidence and site history stay distinct even when placements otherwis
   const inventory = new RouterMigrationInventory('alpha', root, 'installed', request.target, 'first', items,
     undefined, undefined, new Map(items.map(item => [item, { differences: [], history: ['Check ' + item.source.start] }])));
   const entries = ask(inventory).value.rows;
+  expect(entries[0]).not.toHaveProperty('evidence');
   expect(entries[0]!.after).not.toHaveProperty('previousHref');
   expect(entries[2]!.after).toHaveProperty('previousHref', null);
   const bySite = sites(inventory).value.rows;
@@ -177,6 +178,7 @@ test('bounded fields name omissions and never pass abbreviated values off as exa
   expect(full.coverage).toBe('truncated');
   const first = full.value.rows[0]!;
   expect(first).toMatchObject({ after: null, installedVersion: null, alternatives: [] });
+  expect(first).not.toHaveProperty('ownerDigest');
   expect(first.omissions).toEqual(expect.arrayContaining(['owner', 'reason', 'text', 'manualChecks', 'after', 'alternatives', 'installedVersion']));
   expect(first.text.endsWith('…')).toBe(true);
   expect(ask(inventory, { owner: first.owner! }).value.rows).toEqual([]);
@@ -208,9 +210,12 @@ const sites = (inventory: RouterMigrationInventory, options: Partial<SemanticRou
   return inventory.sitePage(query, 'sites:' + migrationSelectorKey(query, 'workspace'));
 };
 
-function pressure(length: number, distinct: number, width: number) {
+function pressure(length: number, distinct: number, width: number, distinctFiles = false) {
   return build(Array.from({ length }, (_, i) => ({
-    source: at(i * 20), kind: 'template', operation: 'load', text: 'reports', status: 'unknown',
+    source: distinctFiles
+      ? { filePath: path.join(path.parse(file).root, 'dashboard', 'views', 'app' + String(i).padStart(4, '0') + '.html'), start: 3, end: 17 }
+      : at(i * 20),
+    kind: 'template', operation: 'load', text: 'reports', status: 'unknown',
     owner: 'App', ownerSource: null, registration: null, installedVersion: null, activeProfile: null,
     after: null, legacy: null, reason: 'control', alternatives: [], manualChecks: ['verify'],
     before: { summary: 'x'.repeat(width) + i % distinct, address: null, destination: null, href: null,
@@ -222,6 +227,7 @@ test('small pages stay bounded when a retained review nearly fills the placement
   const limit = 4 * 1024 * 1024;
   const flat = pressure(880, 880, 4096);
   expect(flat.bytes).toBeLessThanOrEqual(limit);
+  expect(pressure(888, 888, 4096, true).bytes).toBeLessThanOrEqual(limit);
   expect(ask(flat, { page: { size: 50 } }).value.rows[49]!.before?.summary).toBe('x'.repeat(4096) + '49');
 
   const project = vi.spyOn(projections, 'projectMigrationSite');
