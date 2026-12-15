@@ -13,11 +13,15 @@ import {
   LSPErrorCodes,
   ResponseError,
   type CancellationToken,
+  type Position,
+  type Range,
 } from "vscode-languageserver/node";
 import {
   canonicalTypeSystemPath,
   frameworkRegistrationCapabilityFromString,
   SemanticRuntimeAnswerSelection,
+  SemanticRuntimeAnswerResult,
+  type SemanticRuntimeAnswer,
   semanticTemplateDocumentOwnershipOwnsSource,
   type SemanticProjectCandidateSummary,
   type SemanticRuntimeSummary,
@@ -29,15 +33,9 @@ import type {
   AppProjectSelectionKind,
   AureliaSupportSnapshotParams,
   AureliaSupportSnapshotResponse,
-  AttributeInterpretationExplanationAnswerTransport,
-  AttributeInterpretationExplanationContender,
   AttributeInterpretationExplanationParams,
-  AttributeInterpretationExplanationRefusalKind,
   AttributeInterpretationExplanationResponse,
-  BindingUncertaintyExplanationAnswerTransport,
-  BindingUncertaintyExplanationContender,
   BindingUncertaintyExplanationParams,
-  BindingUncertaintyExplanationRefusalKind,
   BindingUncertaintyExplanationResponse,
   BuildProfileParams,
   FrameworkReportParams,
@@ -46,9 +44,6 @@ import type {
   RouterMigrationEditParams,
   DocumentUriParams,
   FrameworkCapabilityExplanationParams,
-  FrameworkCapabilityExplanationAnswerTransport,
-  FrameworkCapabilityExplanationContender,
-  FrameworkCapabilityExplanationRefusalKind,
   FrameworkCapabilityExplanationResponse,
   RelatedFilesResponse,
   RelatedFileSourcesResponse,
@@ -57,10 +52,7 @@ import type {
   RenameFromTsResponse,
   ResourceInventoryParams,
   ResourceInventoryResponse,
-  ResourceAvailabilityExplanationAnswerTransport,
-  ResourceAvailabilityExplanationContender,
   ResourceAvailabilityExplanationParams,
-  ResourceAvailabilityExplanationRefusalKind,
   ResourceAvailabilityExplanationResponse,
   SourceOwnershipParams,
   SourceOwnershipResponse,
@@ -84,7 +76,12 @@ import {
   frameworkCapabilityExplanationRefusal,
   resourceAvailabilityExplanationRefusal,
 } from "../protocol.js";
-import { explanationContainsPosition, mapExplanationAnswer } from "../mapping/explanation.js";
+import {
+  comparePositions,
+  explanationContainsPosition,
+  mapExplanationAnswer,
+  type ExplanationMappingContext,
+} from "../mapping/explanation.js";
 import {
   mapAttributeInterpretationExplanation,
   mapAttributeInterpretationExplanationContender,
@@ -179,122 +176,142 @@ function supportSnapshotCancelled(token: CancellationToken | undefined): boolean
   return token?.isCancellationRequested === true;
 }
 
+type ExplanationSeed =
+  | AttributeInterpretationExplanationParams
+  | BindingUncertaintyExplanationParams
+  | FrameworkCapabilityExplanationParams
+  | ResourceAvailabilityExplanationParams;
+
+type ExplanationQueryResult<Explanation, Contender> = {
+  readonly projectKey: string;
+  readonly explanation: Explanation | null;
+  readonly contenders: readonly Contender[];
+};
+
+type CommonExplanationRefusal =
+  | "documentUnavailable"
+  | "documentVersionMismatch"
+  | "semanticAnswerUnavailable"
+  | "subjectAbsent"
+  | "subjectAmbiguous"
+  | "subjectMismatch";
+
+function refusedExplanation<Refusal, Contender = never>(
+  fingerprint: string,
+  documentVersion: number | null,
+  refusal: Refusal,
+  answer: ReturnType<typeof mapExplanationAnswer> | null = null,
+  contenders: readonly Contender[] = [],
+) {
+  return {
+    fingerprint,
+    documentVersion,
+    answer,
+    result: { status: "refused", refusal, contenders },
+  } as const;
+}
+
+function unauthoredExplanation<Refusal>(
+  params: ExplanationSeed,
+  refusal: (kind: "sourceNotAuthored") => Refusal,
+) {
+  return (operation: SemanticRuntimeLspOperation) => refusedExplanation(
+    operation.generation.fingerprint,
+    operation.documents.ensureProgramDocument(params.uri)?.version ?? null,
+    refusal("sourceNotAuthored"),
+  );
+}
+
+/**
+ * Document admission has already run. Re-prove the command's version before
+ * querying, retain even a non-answer's envelope, and never choose a contender.
+ * Only the individual feature knows which mapped subject the seed names.
+ */
+async function resolveExplanation<Raw, RawContender, Explanation, Contender, Refusal>(
+  ctx: ServerContext,
+  operation: SemanticRuntimeLspOperation,
+  params: ExplanationSeed,
+  feature: {
+    query: (uri: string) =>
+      | Promise<SemanticRuntimeAnswer<ExplanationQueryResult<Raw, RawContender>>>
+      | { refusal: Refusal };
+    refusal: (kind: CommonExplanationRefusal) => Refusal;
+    mapExplanation: (row: Raw, context: ExplanationMappingContext) => Explanation;
+    mapContender: (row: RawContender, context: ExplanationMappingContext) => Contender;
+    checkSubject: (explanation: Explanation, uri: string, value: { readonly projectKey: string }) => Refusal | null;
+  },
+) {
+  const fingerprint = operation.generation.fingerprint;
+  const document = operation.documents.ensureProgramDocument(params.uri);
+  if (document == null) {
+    return refusedExplanation(fingerprint, null, feature.refusal("documentUnavailable"));
+  }
+  if (document.version !== params.documentVersion) {
+    return refusedExplanation(fingerprint, document.version, feature.refusal("documentVersionMismatch"));
+  }
+
+  const query = feature.query(document.uri);
+  if ("refusal" in query) return refusedExplanation(fingerprint, document.version, query.refusal);
+  const raw = await query;
+  const mapping: ExplanationMappingContext = {
+    documentUris: ctx.documentUris,
+    lookupDocument: uri => operation.documents.lookupReadableDocument(uri),
+  };
+  const answer = mapExplanationAnswer(raw, mapping);
+  if (raw.result !== SemanticRuntimeAnswerResult.Answered) {
+    return refusedExplanation(fingerprint, document.version, feature.refusal("semanticAnswerUnavailable"), answer);
+  }
+
+  const contenders = raw.value.contenders.map(row => feature.mapContender(row, mapping));
+  const refuse = (refusal: Refusal) => refusedExplanation(fingerprint, document.version, refusal, answer, contenders);
+  if (raw.selection === SemanticRuntimeAnswerSelection.Absent) return refuse(feature.refusal("subjectAbsent"));
+  if (raw.selection === SemanticRuntimeAnswerSelection.Ambiguous) return refuse(feature.refusal("subjectAmbiguous"));
+  if (raw.selection !== SemanticRuntimeAnswerSelection.Exact || raw.value.explanation == null) {
+    return refuse(feature.refusal("subjectMismatch"));
+  }
+  const explanation = feature.mapExplanation(raw.value.explanation, mapping);
+  const mismatch = feature.checkSubject(explanation, document.uri, raw.value);
+  if (mismatch != null) return refuse(mismatch);
+  return {
+    fingerprint,
+    documentVersion: document.version,
+    answer,
+    result: { status: "explained", explanation, contenders },
+  } as const;
+}
+
 export async function handleAttributeInterpretationExplanation(
   ctx: ServerContext,
   params: AttributeInterpretationExplanationParams,
   operation: SemanticRuntimeLspOperation,
 ): Promise<AttributeInterpretationExplanationResponse> {
-  if (!attributeInterpretationExplanationParamsAreValid(params)) {
+  if (!validExplanationSeed(params) || !cursorAtRangeStart(params)) {
     throw new Error(
       "Attribute interpretation explanation requires an exact document URI, version, attribute-name range, project key, and range-start cursor.",
     );
   }
-  const fingerprint = operation.generation.fingerprint;
-  const document = operation.documents.ensureProgramDocument(params.uri);
-  if (document == null) {
-    return refusedAttributeInterpretationExplanation(
-      fingerprint,
-      null,
-      null,
-      "documentUnavailable",
-    );
-  }
-  if (document.version !== params.documentVersion) {
-    return refusedAttributeInterpretationExplanation(
-      fingerprint,
-      document.version,
-      null,
-      "documentVersionMismatch",
-    );
-  }
-
-  const answer = await operation.attributeInterpretationExplanation(
-    params.projectKey,
-    document.uri,
-    params.position,
-  );
-  const mappingContext = {
-    documentUris: ctx.documentUris,
-    lookupDocument: (uri: string) => operation.documents.lookupReadableDocument(uri),
-  };
-  const answerTransport = mapExplanationAnswer(answer, mappingContext);
-  if (`${answer.result}` !== "answered") {
-    return refusedAttributeInterpretationExplanation(
-      fingerprint,
-      document.version,
-      answerTransport,
-      "semanticAnswerUnavailable",
-    );
-  }
-  const contenders = answer.value.contenders.map((contender) =>
-    mapAttributeInterpretationExplanationContender(contender, mappingContext)
-  );
-  if (`${answer.selection}` === "absent") {
-    return refusedAttributeInterpretationExplanation(
-      fingerprint,
-      document.version,
-      answerTransport,
-      "subjectAbsent",
-      contenders,
-    );
-  }
-  if (`${answer.selection}` === "ambiguous") {
-    return refusedAttributeInterpretationExplanation(
-      fingerprint,
-      document.version,
-      answerTransport,
-      "subjectAmbiguous",
-      contenders,
-    );
-  }
-  if (`${answer.selection}` !== "exact" || answer.value.explanation == null) {
-    return refusedAttributeInterpretationExplanation(
-      fingerprint,
-      document.version,
-      answerTransport,
-      "subjectMismatch",
-      contenders,
-    );
-  }
-
-  const explanation = mapAttributeInterpretationExplanation(
-    answer.value.explanation,
-    mappingContext,
-  );
-  if (explanation.subject.nameSource.state !== "available") {
-    return refusedAttributeInterpretationExplanation(
-      fingerprint,
-      document.version,
-      answerTransport,
-      "subjectSourceUnavailable",
-      contenders,
-    );
-  }
-  if (
-    answer.value.projectKey !== params.projectKey
-    || explanation.subject.projectKey !== params.projectKey
-    || !ctx.documentUris.sameDocument(
-      explanation.subject.nameSource.location.uri,
-      document.uri,
-    )
-    || !protocolRangesEqual(explanation.subject.nameSource.location.range, params.range)
-    || params.position.line !== params.range.start.line
-    || params.position.character !== params.range.start.character
-  ) {
-    return refusedAttributeInterpretationExplanation(
-      fingerprint,
-      document.version,
-      answerTransport,
-      "subjectMismatch",
-      contenders,
-    );
-  }
-  return {
-    fingerprint,
-    documentVersion: document.version,
-    answer: answerTransport,
-    result: { status: "explained", explanation, contenders },
-  };
+  return resolveExplanation(ctx, operation, params, {
+    query: uri => operation.attributeInterpretationExplanation(params.projectKey, uri, params.position),
+    refusal: attributeInterpretationExplanationRefusal,
+    mapExplanation: mapAttributeInterpretationExplanation,
+    mapContender: mapAttributeInterpretationExplanationContender,
+    checkSubject({ subject }, uri, { projectKey }) {
+      if (subject.nameSource.state !== "available") {
+        return attributeInterpretationExplanationRefusal("subjectSourceUnavailable");
+      }
+      const { location } = subject.nameSource;
+      if (
+        projectKey !== params.projectKey
+        || subject.projectKey !== params.projectKey
+        || !ctx.documentUris.sameDocument(location.uri, uri)
+        || !protocolRangesEqual(location.range, params.range)
+        || comparePositions(params.position, params.range.start) !== 0
+      ) {
+        return attributeInterpretationExplanationRefusal("subjectMismatch");
+      }
+      return null;
+    },
+  });
 }
 
 export async function handleResourceAvailabilityExplanation(
@@ -302,121 +319,49 @@ export async function handleResourceAvailabilityExplanation(
   params: ResourceAvailabilityExplanationParams,
   operation: SemanticRuntimeLspOperation,
 ): Promise<ResourceAvailabilityExplanationResponse> {
-  if (!resourceAvailabilityExplanationParamsAreValid(params)) {
+  if (
+    !validExplanationSeed(params)
+    || !nonemptyString(params.resourceIdentityKey)
+    || (params.templateResourceScopeIdentityKey !== undefined && !nonemptyString(params.templateResourceScopeIdentityKey))
+  ) {
     throw new Error(
       "Resource availability explanation requires an exact document URI, version, project, resource identity, optional scope identity, and template cursor.",
     );
   }
-  const fingerprint = operation.generation.fingerprint;
-  const document = operation.documents.ensureProgramDocument(params.uri);
-  if (document == null) {
-    return refusedResourceAvailabilityExplanation(
-      fingerprint,
-      null,
-      null,
-      "documentUnavailable",
-    );
-  }
-  if (document.version !== params.documentVersion) {
-    return refusedResourceAvailabilityExplanation(
-      fingerprint,
-      document.version,
-      null,
-      "documentVersionMismatch",
-    );
-  }
-
-  const answer = await operation.resourceAvailabilityExplanation(
-    params.projectKey,
-    document.uri,
-    params.position,
-    params.resourceIdentityKey,
-    params.templateResourceScopeIdentityKey ?? null,
-  );
-  const mappingContext = {
-    documentUris: ctx.documentUris,
-    lookupDocument: (uri: string) => operation.documents.lookupReadableDocument(uri),
-  };
-  const answerTransport = mapExplanationAnswer(answer, mappingContext);
-  if (`${answer.result}` !== "answered") {
-    return refusedResourceAvailabilityExplanation(
-      fingerprint,
-      document.version,
-      answerTransport,
-      "semanticAnswerUnavailable",
-    );
-  }
-  const contenders = answer.value.contenders.map((contender) =>
-    mapResourceAvailabilityExplanationContender(contender, mappingContext)
-  );
-  if (`${answer.selection}` === "absent") {
-    return refusedResourceAvailabilityExplanation(
-      fingerprint,
-      document.version,
-      answerTransport,
-      "subjectAbsent",
-      contenders,
-    );
-  }
-  if (`${answer.selection}` === "ambiguous") {
-    return refusedResourceAvailabilityExplanation(
-      fingerprint,
-      document.version,
-      answerTransport,
-      "subjectAmbiguous",
-      contenders,
-    );
-  }
-  if (`${answer.selection}` !== "exact" || answer.value.explanation == null) {
-    return refusedResourceAvailabilityExplanation(
-      fingerprint,
-      document.version,
-      answerTransport,
-      "subjectMismatch",
-      contenders,
-    );
-  }
-
-  const explanation = mapResourceAvailabilityExplanation(answer.value.explanation, mappingContext);
-  const templateSourceTarget = explanation.subject.template.source;
-  if (templateSourceTarget.state !== "available") {
-    return refusedResourceAvailabilityExplanation(
-      fingerprint,
-      document.version,
-      answerTransport,
-      "templateSourceUnavailable",
-      contenders,
-    );
-  }
-  const subject = explanation.subject;
-  const templateSource = templateSourceTarget.location;
-  if (
-    answer.value.projectKey !== params.projectKey
-    || subject.projectKey !== params.projectKey
-    || subject.resource.projectKey !== params.projectKey
-    || subject.resourceIdentityKey !== params.resourceIdentityKey
-    || subject.resource.identityKey !== params.resourceIdentityKey
-    || (
-      params.templateResourceScopeIdentityKey != null
-      && subject.template.scopeIdentityKey !== params.templateResourceScopeIdentityKey
-    )
-    || !ctx.documentUris.sameDocument(templateSource.uri, document.uri)
-    || !explanationContainsPosition(templateSource.range, params.position)
-  ) {
-    return refusedResourceAvailabilityExplanation(
-      fingerprint,
-      document.version,
-      answerTransport,
-      "subjectMismatch",
-      contenders,
-    );
-  }
-  return {
-    fingerprint,
-    documentVersion: document.version,
-    answer: answerTransport,
-    result: { status: "explained", explanation, contenders },
-  };
+  return resolveExplanation(ctx, operation, params, {
+    query: uri => operation.resourceAvailabilityExplanation(
+      params.projectKey,
+      uri,
+      params.position,
+      params.resourceIdentityKey,
+      params.templateResourceScopeIdentityKey ?? null,
+    ),
+    refusal: resourceAvailabilityExplanationRefusal,
+    mapExplanation: mapResourceAvailabilityExplanation,
+    mapContender: mapResourceAvailabilityExplanationContender,
+    checkSubject({ subject }, uri, { projectKey }) {
+      if (subject.template.source.state !== "available") {
+        return resourceAvailabilityExplanationRefusal("templateSourceUnavailable");
+      }
+      const { location } = subject.template.source;
+      if (
+        projectKey !== params.projectKey
+        || subject.projectKey !== params.projectKey
+        || subject.resource.projectKey !== params.projectKey
+        || subject.resourceIdentityKey !== params.resourceIdentityKey
+        || subject.resource.identityKey !== params.resourceIdentityKey
+        || (
+          params.templateResourceScopeIdentityKey != null
+          && subject.template.scopeIdentityKey !== params.templateResourceScopeIdentityKey
+        )
+        || !ctx.documentUris.sameDocument(location.uri, uri)
+        || !explanationContainsPosition(location.range, params.position)
+      ) {
+        return resourceAvailabilityExplanationRefusal("subjectMismatch");
+      }
+      return null;
+    },
+  });
 }
 
 export async function handleBindingUncertaintyExplanation(
@@ -424,110 +369,37 @@ export async function handleBindingUncertaintyExplanation(
   params: BindingUncertaintyExplanationParams,
   operation: SemanticRuntimeLspOperation,
 ): Promise<BindingUncertaintyExplanationResponse> {
-  if (!bindingUncertaintyExplanationParamsAreValid(params)) {
+  if (
+    !validExplanationSeed(params)
+    || !protocolRangeIsValid(params.range)
+    || !explanationContainsPosition(params.range, params.position)
+  ) {
     throw new Error(
       "Binding uncertainty explanation requires an exact document URI, version, binding range, project key, and contained cursor.",
     );
   }
-  const fingerprint = operation.generation.fingerprint;
-  const document = operation.documents.ensureProgramDocument(params.uri);
-  if (document == null) {
-    return refusedBindingUncertaintyExplanation(
-      fingerprint,
-      null,
-      null,
-      "documentUnavailable",
-    );
-  }
-  if (document.version !== params.documentVersion) {
-    return refusedBindingUncertaintyExplanation(
-      fingerprint,
-      document.version,
-      null,
-      "documentVersionMismatch",
-    );
-  }
-
-  const answer = await operation.bindingUncertaintyExplanation(
-    params.projectKey,
-    document.uri,
-    params.position,
-  );
-  const mappingContext = {
-    documentUris: ctx.documentUris,
-    lookupDocument: (uri: string) => operation.documents.lookupReadableDocument(uri),
-  };
-  const answerTransport = mapExplanationAnswer(answer, mappingContext);
-  if (`${answer.result}` !== "answered") {
-    return refusedBindingUncertaintyExplanation(
-      fingerprint,
-      document.version,
-      answerTransport,
-      "semanticAnswerUnavailable",
-    );
-  }
-  const contenders = answer.value.contenders.map((contender) =>
-    mapBindingUncertaintyExplanationContender(contender, mappingContext)
-  );
-  if (`${answer.selection}` === "absent") {
-    return refusedBindingUncertaintyExplanation(
-      fingerprint,
-      document.version,
-      answerTransport,
-      "subjectAbsent",
-      contenders,
-    );
-  }
-  if (`${answer.selection}` === "ambiguous") {
-    return refusedBindingUncertaintyExplanation(
-      fingerprint,
-      document.version,
-      answerTransport,
-      "subjectAmbiguous",
-      contenders,
-    );
-  }
-  if (`${answer.selection}` !== "exact" || answer.value.explanation == null) {
-    return refusedBindingUncertaintyExplanation(
-      fingerprint,
-      document.version,
-      answerTransport,
-      "subjectMismatch",
-      contenders,
-    );
-  }
-
-  const explanation = mapBindingUncertaintyExplanation(answer.value.explanation, mappingContext);
-  if (explanation.subject.source.state !== "available") {
-    return refusedBindingUncertaintyExplanation(
-      fingerprint,
-      document.version,
-      answerTransport,
-      "subjectSourceUnavailable",
-      contenders,
-    );
-  }
-  if (
-    answer.value.projectKey !== params.projectKey
-    || explanation.subject.projectKey !== params.projectKey
-    || !ctx.documentUris.sameDocument(explanation.subject.source.location.uri, document.uri)
-    || !protocolRangesEqual(explanation.subject.source.location.range, params.range)
-    || !explanationContainsPosition(params.range, params.position)
-  ) {
-    return refusedBindingUncertaintyExplanation(
-      fingerprint,
-      document.version,
-      answerTransport,
-      "subjectMismatch",
-      contenders,
-    );
-  }
-  return {
-    fingerprint,
-    documentVersion: document.version,
-    answer: answerTransport,
-    result: { status: "explained", explanation, contenders },
-  };
+  return resolveExplanation(ctx, operation, params, {
+    query: uri => operation.bindingUncertaintyExplanation(params.projectKey, uri, params.position),
+    refusal: bindingUncertaintyExplanationRefusal,
+    mapExplanation: mapBindingUncertaintyExplanation,
+    mapContender: mapBindingUncertaintyExplanationContender,
+    checkSubject({ subject }, uri, { projectKey }) {
+      if (subject.source.state !== "available") {
+        return bindingUncertaintyExplanationRefusal("subjectSourceUnavailable");
+      }
+      const { location } = subject.source;
+      if (
+        projectKey !== params.projectKey
+        || subject.projectKey !== params.projectKey
+        || !ctx.documentUris.sameDocument(location.uri, uri)
+        || !protocolRangesEqual(location.range, params.range)
+        || !explanationContainsPosition(params.range, params.position)
+      ) {
+        return bindingUncertaintyExplanationRefusal("subjectMismatch");
+      }
+      return null;
+    },
+  });
 }
 
 export async function handleFrameworkCapabilityExplanation(
@@ -535,120 +407,37 @@ export async function handleFrameworkCapabilityExplanation(
   params: FrameworkCapabilityExplanationParams,
   operation: SemanticRuntimeLspOperation,
 ): Promise<FrameworkCapabilityExplanationResponse> {
-  if (!frameworkCapabilityExplanationParamsAreValid(params)) {
+  if (!validExplanationSeed(params) || !nonemptyString(params.frameworkCapability) || !cursorAtRangeStart(params)) {
     throw new Error(
       "Framework capability explanation requires an exact document URI, version, diagnostic range, project key, and capability.",
     );
   }
-  const fingerprint = operation.generation.fingerprint;
-  const document = operation.documents.ensureProgramDocument(params.uri);
-  if (document == null) {
-    return refusedFrameworkCapabilityExplanation(
-      fingerprint,
-      null,
-      null,
-      "documentUnavailable",
-    );
-  }
-  if (document.version !== params.documentVersion) {
-    return refusedFrameworkCapabilityExplanation(
-      fingerprint,
-      document.version,
-      null,
-      "documentVersionMismatch",
-    );
-  }
-
-  const frameworkCapability = frameworkRegistrationCapabilityFromString(params.frameworkCapability);
-  if (frameworkCapability == null) {
-    return refusedFrameworkCapabilityExplanation(
-      fingerprint,
-      document.version,
-      null,
-      "invalidFrameworkCapability",
-    );
-  }
-
-  const answer = await operation.frameworkCapabilityExplanation(
-    params.projectKey,
-    document.uri,
-    params.position,
-    frameworkCapability,
-  );
-  const mappingContext = {
-    documentUris: ctx.documentUris,
-    lookupDocument: (uri: string) => operation.documents.lookupReadableDocument(uri),
-  };
-  const answerTransport = mapExplanationAnswer(answer, mappingContext);
-  if (`${answer.result}` !== "answered") {
-    return refusedFrameworkCapabilityExplanation(
-      fingerprint,
-      document.version,
-      answerTransport,
-      "semanticAnswerUnavailable",
-    );
-  }
-  const contenders = answer.value.contenders.map((contender) =>
-    mapFrameworkCapabilityExplanationContender(contender, mappingContext)
-  );
-  if (`${answer.selection}` === "absent") {
-    return refusedFrameworkCapabilityExplanation(
-      fingerprint,
-      document.version,
-      answerTransport,
-      "subjectAbsent",
-      contenders,
-    );
-  }
-  if (`${answer.selection}` === "ambiguous") {
-    return refusedFrameworkCapabilityExplanation(
-      fingerprint,
-      document.version,
-      answerTransport,
-      "subjectAmbiguous",
-      contenders,
-    );
-  }
-  if (`${answer.selection}` !== "exact" || answer.value.explanation == null) {
-    return refusedFrameworkCapabilityExplanation(
-      fingerprint,
-      document.version,
-      answerTransport,
-      "subjectMismatch",
-      contenders,
-    );
-  }
-
-  const explanation = mapFrameworkCapabilityExplanation(answer.value.explanation, mappingContext);
-  if (explanation.subject.source.state !== "available") {
-    return refusedFrameworkCapabilityExplanation(
-      fingerprint,
-      document.version,
-      answerTransport,
-      "subjectSourceUnavailable",
-      contenders,
-    );
-  }
-  if (
-    explanation.subject.projectKey !== params.projectKey
-    || explanation.subject.requiredCapability !== params.frameworkCapability
-    || !ctx.documentUris.sameDocument(explanation.subject.source.location.uri, document.uri)
-    || !protocolRangesEqual(explanation.subject.source.location.range, params.range)
-  ) {
-    return refusedFrameworkCapabilityExplanation(
-      fingerprint,
-      document.version,
-      answerTransport,
-      "subjectMismatch",
-      contenders,
-    );
-  }
-  return {
-    fingerprint,
-    documentVersion: document.version,
-    answer: answerTransport,
-    result: { status: "explained", explanation, contenders },
-  };
+  return resolveExplanation(ctx, operation, params, {
+    query(uri) {
+      const capability = frameworkRegistrationCapabilityFromString(params.frameworkCapability);
+      return capability == null
+        ? { refusal: frameworkCapabilityExplanationRefusal("invalidFrameworkCapability") }
+        : operation.frameworkCapabilityExplanation(params.projectKey, uri, params.position, capability);
+    },
+    refusal: frameworkCapabilityExplanationRefusal,
+    mapExplanation: mapFrameworkCapabilityExplanation,
+    mapContender: mapFrameworkCapabilityExplanationContender,
+    checkSubject({ subject }, uri) {
+      if (subject.source.state !== "available") {
+        return frameworkCapabilityExplanationRefusal("subjectSourceUnavailable");
+      }
+      const { location } = subject.source;
+      if (
+        subject.projectKey !== params.projectKey
+        || subject.requiredCapability !== params.frameworkCapability
+        || !ctx.documentUris.sameDocument(location.uri, uri)
+        || !protocolRangesEqual(location.range, params.range)
+      ) {
+        return frameworkCapabilityExplanationRefusal("subjectMismatch");
+      }
+      return null;
+    },
+  });
 }
 
 export async function handleAnalysisLimitations(
@@ -1218,47 +1007,29 @@ export function registerCustomHandlers(ctx: ServerContext): void {
   ctx.connection.onRequest(
     AureliaProtocolRequest.AttributeInterpretationExplanation,
     (params: AttributeInterpretationExplanationParams, token: CancellationToken) =>
-      documentRequest(ctx, "attributeInterpretationExplanation", token, params.uri,
-        (operation): AttributeInterpretationExplanationResponse => {
-          const document = operation.documents.ensureProgramDocument(params.uri);
-          return refusedAttributeInterpretationExplanation(
-            operation.generation.fingerprint,
-            document?.version ?? null,
-            null,
-            "sourceNotAuthored",
-          );
-        },
-        (guard) => handleAttributeInterpretationExplanation(ctx, params, guard)),
+      documentRequest<AttributeInterpretationExplanationResponse>(
+        ctx, "attributeInterpretationExplanation", token, params.uri,
+        unauthoredExplanation(params, attributeInterpretationExplanationRefusal),
+        guard => handleAttributeInterpretationExplanation(ctx, params, guard),
+      ),
   );
   ctx.connection.onRequest(
     AureliaProtocolRequest.BindingUncertaintyExplanation,
     (params: BindingUncertaintyExplanationParams, token: CancellationToken) =>
-      documentRequest(ctx, "bindingUncertaintyExplanation", token, params.uri,
-        (operation): BindingUncertaintyExplanationResponse => {
-          const document = operation.documents.ensureProgramDocument(params.uri);
-          return refusedBindingUncertaintyExplanation(
-            operation.generation.fingerprint,
-            document?.version ?? null,
-            null,
-            "sourceNotAuthored",
-          );
-        },
-        (guard) => handleBindingUncertaintyExplanation(ctx, params, guard)),
+      documentRequest<BindingUncertaintyExplanationResponse>(
+        ctx, "bindingUncertaintyExplanation", token, params.uri,
+        unauthoredExplanation(params, bindingUncertaintyExplanationRefusal),
+        guard => handleBindingUncertaintyExplanation(ctx, params, guard),
+      ),
   );
   ctx.connection.onRequest(
     AureliaProtocolRequest.FrameworkCapabilityExplanation,
     (params: FrameworkCapabilityExplanationParams, token: CancellationToken) =>
-      documentRequest(ctx, "frameworkCapabilityExplanation", token, params.uri,
-        (operation): FrameworkCapabilityExplanationResponse => {
-          const document = operation.documents.ensureProgramDocument(params.uri);
-          return refusedFrameworkCapabilityExplanation(
-            operation.generation.fingerprint,
-            document?.version ?? null,
-            null,
-            "sourceNotAuthored",
-          );
-        },
-        (guard) => handleFrameworkCapabilityExplanation(ctx, params, guard)),
+      documentRequest<FrameworkCapabilityExplanationResponse>(
+        ctx, "frameworkCapabilityExplanation", token, params.uri,
+        unauthoredExplanation(params, frameworkCapabilityExplanationRefusal),
+        guard => handleFrameworkCapabilityExplanation(ctx, params, guard),
+      ),
   );
   ctx.connection.onRequest(AureliaProtocolRequest.ResourceInventory, (params: ResourceInventoryParams, token: CancellationToken) =>
     request(ctx, "resourceInventory", token, undefined,
@@ -1266,17 +1037,11 @@ export function registerCustomHandlers(ctx: ServerContext): void {
   ctx.connection.onRequest(
     AureliaProtocolRequest.ResourceAvailabilityExplanation,
     (params: ResourceAvailabilityExplanationParams, token: CancellationToken) =>
-      documentRequest(ctx, "resourceAvailabilityExplanation", token, params.uri,
-        (operation): ResourceAvailabilityExplanationResponse => {
-          const document = operation.documents.ensureProgramDocument(params.uri);
-          return refusedResourceAvailabilityExplanation(
-            operation.generation.fingerprint,
-            document?.version ?? null,
-            null,
-            "sourceNotAuthored",
-          );
-        },
-        (guard) => handleResourceAvailabilityExplanation(ctx, params, guard)),
+      documentRequest<ResourceAvailabilityExplanationResponse>(
+        ctx, "resourceAvailabilityExplanation", token, params.uri,
+        unauthoredExplanation(params, resourceAvailabilityExplanationRefusal),
+        guard => handleResourceAvailabilityExplanation(ctx, params, guard),
+      ),
   );
   ctx.connection.onRequest(
     AureliaProtocolRequest.TemplateResourceAvailability,
@@ -1323,154 +1088,24 @@ export function registerCustomHandlers(ctx: ServerContext): void {
       { requireExactProjectOwner: true }));
 }
 
-function refusedAttributeInterpretationExplanation(
-  fingerprint: string,
-  documentVersion: number | null,
-  answer: AttributeInterpretationExplanationAnswerTransport | null,
-  kind: AttributeInterpretationExplanationRefusalKind,
-  contenders: readonly AttributeInterpretationExplanationContender[] = [],
-): AttributeInterpretationExplanationResponse {
-  return {
-    fingerprint,
-    documentVersion,
-    answer,
-    result: {
-      status: "refused",
-      refusal: attributeInterpretationExplanationRefusal(kind),
-      contenders,
-    },
-  };
+function nonemptyString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
 }
 
-function refusedBindingUncertaintyExplanation(
-  fingerprint: string,
-  documentVersion: number | null,
-  answer: BindingUncertaintyExplanationAnswerTransport | null,
-  kind: BindingUncertaintyExplanationRefusalKind,
-  contenders: readonly BindingUncertaintyExplanationContender[] = [],
-): BindingUncertaintyExplanationResponse {
-  return {
-    fingerprint,
-    documentVersion,
-    answer,
-    result: {
-      status: "refused",
-      refusal: bindingUncertaintyExplanationRefusal(kind),
-      contenders,
-    },
-  };
-}
-
-function refusedFrameworkCapabilityExplanation(
-  fingerprint: string,
-  documentVersion: number | null,
-  answer: FrameworkCapabilityExplanationAnswerTransport | null,
-  kind: FrameworkCapabilityExplanationRefusalKind,
-  contenders: readonly FrameworkCapabilityExplanationContender[] = [],
-): FrameworkCapabilityExplanationResponse {
-  return {
-    fingerprint,
-    documentVersion,
-    answer,
-    result: {
-      status: "refused",
-      refusal: frameworkCapabilityExplanationRefusal(kind),
-      contenders,
-    },
-  };
-}
-
-function refusedResourceAvailabilityExplanation(
-  fingerprint: string,
-  documentVersion: number | null,
-  answer: ResourceAvailabilityExplanationAnswerTransport | null,
-  kind: ResourceAvailabilityExplanationRefusalKind,
-  contenders: readonly ResourceAvailabilityExplanationContender[] = [],
-): ResourceAvailabilityExplanationResponse {
-  return {
-    fingerprint,
-    documentVersion,
-    answer,
-    result: {
-      status: "refused",
-      refusal: resourceAvailabilityExplanationRefusal(kind),
-      contenders,
-    },
-  };
-}
-
-function bindingUncertaintyExplanationParamsAreValid(
-  params: BindingUncertaintyExplanationParams | null | undefined,
-): params is BindingUncertaintyExplanationParams {
+function validExplanationSeed(params: ExplanationSeed | null | undefined): boolean {
   return params != null
-    && typeof params.uri === "string"
-    && params.uri.length > 0
+    && nonemptyString(params.uri)
     && Number.isSafeInteger(params.documentVersion)
     && params.documentVersion >= 0
-    && typeof params.projectKey === "string"
-    && params.projectKey.length > 0
-    && protocolPositionIsValid(params.position)
-    && protocolRangeIsValid(params.range)
-    && explanationContainsPosition(params.range, params.position);
-}
-
-function attributeInterpretationExplanationParamsAreValid(
-  params: AttributeInterpretationExplanationParams | null | undefined,
-): params is AttributeInterpretationExplanationParams {
-  return params != null
-    && typeof params.uri === "string"
-    && params.uri.length > 0
-    && Number.isSafeInteger(params.documentVersion)
-    && params.documentVersion >= 0
-    && typeof params.projectKey === "string"
-    && params.projectKey.length > 0
-    && protocolPositionIsValid(params.position)
-    && protocolRangeIsValid(params.range)
-    && params.position.line === params.range.start.line
-    && params.position.character === params.range.start.character;
-}
-
-function frameworkCapabilityExplanationParamsAreValid(
-  params: FrameworkCapabilityExplanationParams | null | undefined,
-): params is FrameworkCapabilityExplanationParams {
-  return params != null
-    && typeof params.uri === "string"
-    && params.uri.length > 0
-    && Number.isSafeInteger(params.documentVersion)
-    && params.documentVersion >= 0
-    && typeof params.projectKey === "string"
-    && params.projectKey.length > 0
-    && typeof params.frameworkCapability === "string"
-    && params.frameworkCapability.length > 0
-    && protocolPositionIsValid(params.position)
-    && protocolRangeIsValid(params.range)
-    && params.position.line === params.range.start.line
-    && params.position.character === params.range.start.character;
-}
-
-function resourceAvailabilityExplanationParamsAreValid(
-  params: ResourceAvailabilityExplanationParams | null | undefined,
-): params is ResourceAvailabilityExplanationParams {
-  return params != null
-    && typeof params.uri === "string"
-    && params.uri.length > 0
-    && Number.isSafeInteger(params.documentVersion)
-    && params.documentVersion >= 0
-    && typeof params.projectKey === "string"
-    && params.projectKey.length > 0
-    && typeof params.resourceIdentityKey === "string"
-    && params.resourceIdentityKey.length > 0
-    && (
-      params.templateResourceScopeIdentityKey === undefined
-      || (
-        typeof params.templateResourceScopeIdentityKey === "string"
-        && params.templateResourceScopeIdentityKey.length > 0
-      )
-    )
+    && nonemptyString(params.projectKey)
     && protocolPositionIsValid(params.position);
 }
 
-function protocolPositionIsValid(position: unknown): position is { readonly line: number; readonly character: number } {
+function cursorAtRangeStart({ range, position }: { range: Range; position: Position }): boolean {
+  return protocolRangeIsValid(range) && comparePositions(position, range.start) === 0;
+}
+
+function protocolPositionIsValid(position: unknown): position is Position {
   if (position == null || typeof position !== "object" || Array.isArray(position)) return false;
   const candidate = position as Record<string, unknown>;
   return Number.isSafeInteger(candidate["line"])
@@ -1479,28 +1114,16 @@ function protocolPositionIsValid(position: unknown): position is { readonly line
     && (candidate["character"] as number) >= 0;
 }
 
-function protocolRangeIsValid(range: unknown): range is {
-  readonly start: { readonly line: number; readonly character: number };
-  readonly end: { readonly line: number; readonly character: number };
-} {
+function protocolRangeIsValid(range: unknown): range is Range {
   if (range == null || typeof range !== "object" || Array.isArray(range)) return false;
   const candidate = range as Record<string, unknown>;
-  if (!protocolPositionIsValid(candidate["start"]) || !protocolPositionIsValid(candidate["end"])) return false;
-  return candidate["end"].line > candidate["start"].line
-    || (
-      candidate["end"].line === candidate["start"].line
-      && candidate["end"].character >= candidate["start"].character
-    );
+  return protocolPositionIsValid(candidate["start"])
+    && protocolPositionIsValid(candidate["end"])
+    && comparePositions(candidate["end"], candidate["start"]) >= 0;
 }
 
-function protocolRangesEqual(
-  left: { readonly start: { readonly line: number; readonly character: number }; readonly end: { readonly line: number; readonly character: number } },
-  right: { readonly start: { readonly line: number; readonly character: number }; readonly end: { readonly line: number; readonly character: number } },
-): boolean {
-  return left.start.line === right.start.line
-    && left.start.character === right.start.character
-    && left.end.line === right.end.line
-    && left.end.character === right.end.character;
+function protocolRangesEqual(left: Range, right: Range): boolean {
+  return comparePositions(left.start, right.start) === 0 && comparePositions(left.end, right.end) === 0;
 }
 
 function documentRequest<T>(
