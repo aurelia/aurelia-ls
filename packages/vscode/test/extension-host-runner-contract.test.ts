@@ -79,8 +79,8 @@ interface ExecutionProbe {
     readonly ledger: string | null;
     readonly report: string | null;
     readonly resourceDiscoveryEnvironmentNames: readonly string[];
-    readonly renameUiPort: string | null;
-    readonly renameUiLaunchArguments: readonly string[];
+    readonly editorUiPort: string | null;
+    readonly editorUiLaunchArguments: readonly string[];
     readonly testWorkspace: string;
     readonly userDataArgument: string;
   }[];
@@ -937,6 +937,17 @@ describe("Extension Host support runner", () => {
     );
   });
 
+  test("does not start an editor UI driver for the IPC control", () => {
+    const { launches } = readExecutionProbe("--ipc");
+    expect(launches).toHaveLength(1);
+    expect(launches[0]).toMatchObject({
+      shard: "product-support",
+      expectedTransport: "ipc",
+      editorUiPort: null,
+      editorUiLaunchArguments: [],
+    });
+  });
+
   test("resolves once and serially launches three isolated authenticated processes", () => {
     const probe = readExecutionProbe();
 
@@ -979,18 +990,21 @@ describe("Extension Host support runner", () => {
       ["rename-reliability", null],
       ["product-support", null],
     ]);
-    expect(probe.launches.map((launch) => [launch.shard, launch.renameUiPort])).toEqual([
+    expect(probe.launches.map((launch) => [launch.shard, launch.editorUiPort])).toEqual([
       ["worker-lifecycle", null],
       ["rename-reliability", "9411"],
-      ["product-support", null],
+      ["product-support", "9411"],
     ]);
-    expect(probe.launches.map((launch) => [launch.shard, launch.renameUiLaunchArguments])).toEqual([
+    expect(probe.launches.map((launch) => [launch.shard, launch.editorUiLaunchArguments])).toEqual([
       ["worker-lifecycle", []],
       ["rename-reliability", [
         "--remote-debugging-address=127.0.0.1",
         "--remote-debugging-port=9411",
       ]],
-      ["product-support", []],
+      ["product-support", [
+        "--remote-debugging-address=127.0.0.1",
+        "--remote-debugging-port=9411",
+      ]],
     ]);
     expect(probe.launches[2]).toMatchObject({
       descriptor: "/mock/product-support/routed/semantic-workspace.json",
@@ -3149,7 +3163,7 @@ function runNode(...args: string[]) {
   });
 }
 
-function readExecutionProbe(): ExecutionProbe {
+function readExecutionProbe(transport: "--worker" | "--ipc" = "--worker"): ExecutionProbe {
   const runnerUrl = new URL("../scripts/run-extension-host-tests.mjs", import.meta.url).href;
   const probeSource = `
     import { writeFileSync } from "node:fs";
@@ -3161,7 +3175,7 @@ function readExecutionProbe(): ExecutionProbe {
     let downloadCount = 0;
     let activeLaunches = 0;
     let maxConcurrentLaunches = 0;
-    const plan = runner.parseRunnerArguments(["--worker", "--current-stable"]);
+    const plan = runner.parseRunnerArguments([${JSON.stringify(transport)}, "--current-stable"]);
     await runner.runExtensionHostTests(plan, {
       electron: {
         ProgressReportStage: { ResolvedVersion: "resolvedVersion" },
@@ -3199,8 +3213,8 @@ function readExecutionProbe(): ExecutionProbe {
             resourceDiscoveryEnvironmentNames: Object.keys(options.extensionTestsEnv)
               .filter((name) => name.startsWith("AURELIA_LS_RESOURCE_DISCOVERY_HOST_"))
               .sort(),
-            renameUiPort: options.extensionTestsEnv.AURELIA_LS_RENAME_UI_CDP_PORT ?? null,
-            renameUiLaunchArguments: options.launchArgs.filter((argument) =>
+            editorUiPort: options.extensionTestsEnv.AURELIA_LS_EDITOR_UI_CDP_PORT ?? null,
+            editorUiLaunchArguments: options.launchArgs.filter((argument) =>
               argument.startsWith("--remote-debugging-")),
             testWorkspace: options.launchArgs[0],
             userDataArgument: options.launchArgs.find((argument) =>
@@ -3217,7 +3231,7 @@ function readExecutionProbe(): ExecutionProbe {
         },
       },
       staticContractSha256: "a".repeat(64),
-      allocateRenameUiPort: async () => 9411,
+      allocateEditorUiPort: async () => 9411,
       authenticateReport: ({ workspace }) => {
         authenticatedShards.push(workspace.shard);
       },

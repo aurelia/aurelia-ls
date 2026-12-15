@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("path");
 const { isDeepStrictEqual } = require("node:util");
 const vscode = require("vscode");
+const { connectEditorUi } = require("./editor-ui.cjs");
 const { diagnosticRows, expectedRows, observeWorker, passiveSettlement } = require("./passive-diagnostics.cjs");
 
 const aureliaWorkspace = process.env.AURELIA_LS_EXTENSION_HOST_WORKSPACE;
@@ -324,13 +325,20 @@ async function passiveDiskChanges(root, config, admitted, target, peer) {
       windowFocused: vscode.window.state.focused, restored: document.getText() === target.html,
       dirty: document.isDirty, rows: rows(document),
     });
-    // Only after proving the passive endpoints and the v2 report, target
-    // the existing editor group. In a background window even its textarea
-    // can intercept Undo as a DOM edit. Focus non-input workbench chrome
-    // so the command falls back to the active editor's model instead.
+    // Do not touch the renderer until the passive endpoints and the v2
+    // ranges are proven. An active model is not a keyboard target: the
+    // generic Undo command can go to a different workbench input.
     events.push({ phase: "before-undo", ...sample() });
+    const page = await connectEditorUi();
     await vscode.commands.executeCommand("workbench.action.focusActiveEditorGroup");
-    await vscode.commands.executeCommand("workbench.action.focusStatusBar");
+    await page.bringToFront();
+    const targetEditor = page.locator(
+      '.part.editor .editor-group-container.active .monaco-editor[data-uri="' + uri + '"]:visible',
+    );
+    const carrier = targetEditor.locator(".native-edit-context, textarea.inputarea");
+    await carrier.focus();
+    assert(await carrier.evaluate(element => element === element.ownerDocument.activeElement),
+      "Expected keyboard focus on the target editor before Undo");
     const listener = vscode.workspace.onDidChangeTextDocument(event => {
       if (!event.contentChanges.length) return;
       const isUndo = event.reason === vscode.TextDocumentChangeReason.Undo;
@@ -341,7 +349,7 @@ async function passiveDiskChanges(root, config, admitted, target, peer) {
       assert.strictEqual(vscode.window.activeTextEditor?.document, document);
       assert.strictEqual(document.version, undoFrom);
       assert.strictEqual(document.getText(), changed);
-      await vscode.commands.executeCommand("undo");
+      await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
       events.push({ phase: "undo-return", ...sample() });
       await settle("undo", undo, full, undefined, undoFrom);
       assert.strictEqual(document.getText(), target.html);

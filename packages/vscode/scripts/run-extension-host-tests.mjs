@@ -249,7 +249,7 @@ export async function runExtensionHostTests(plan, dependencies = {}) {
     ?? (dependencies.staticContractSha256 == null
       ? () => extensionHostStaticContractSha256(extensionDevelopmentPath)
       : () => dependencies.staticContractSha256);
-  const allocateRenameUiPort = dependencies.allocateRenameUiPort ?? allocateLoopbackPort;
+  const allocateEditorUiPort = dependencies.allocateEditorUiPort ?? allocateLoopbackPort;
   const staticContractSha256 = plan.shards.includes("product-support")
     ? staticContractHasher()
     : null;
@@ -302,15 +302,15 @@ export async function runExtensionHostTests(plan, dependencies = {}) {
       `[aurelia-extension-host] launching shard=${shard} `
         + `requestedVersion=${plan.versionLane} transport=${plan.transport}`,
     );
-    const renameUiPort = shard === "rename-reliability"
-      ? await allocateRenameUiPort()
+    const editorUiPort = needsEditorUi(plan, shard)
+      ? await allocateEditorUiPort()
       : null;
     const extensionTestsEnv = extensionHostEnvironment(
       plan,
       shard,
       workspace,
       resolvedVersion,
-      renameUiPort,
+      editorUiPort,
     );
     const fullShard = await selection.launch(runTests, {
       vscodeExecutablePath,
@@ -324,11 +324,11 @@ export async function runExtensionHostTests(plan, dependencies = {}) {
         "--disable-workspace-trust",
         "--skip-welcome",
         "--skip-release-notes",
-        ...(renameUiPort == null
+        ...(editorUiPort == null
           ? []
           : [
               "--remote-debugging-address=127.0.0.1",
-              `--remote-debugging-port=${renameUiPort}`,
+              `--remote-debugging-port=${editorUiPort}`,
             ]),
       ],
       extensionTestsEnv,
@@ -436,10 +436,10 @@ export async function runInstalledVsixExtensionHostTests(plan, dependencies = {}
       versionLane: plan.versionLane,
       resolvedVersion,
     });
-    const renameUiPort = shard === "rename-reliability"
-      ? await (dependencies.allocateRenameUiPort ?? allocateLoopbackPort)()
+    const editorUiPort = needsEditorUi(plan, shard)
+      ? await (dependencies.allocateEditorUiPort ?? allocateLoopbackPort)()
       : null;
-    const env = extensionHostEnvironment(plan, shard, workspace, resolvedVersion, renameUiPort, {
+    const env = extensionHostEnvironment(plan, shard, workspace, resolvedVersion, editorUiPort, {
       product,
       identity: receipt.identity,
       extensionsDirectory,
@@ -455,7 +455,7 @@ export async function runInstalledVsixExtensionHostTests(plan, dependencies = {}
         "--disable-workspace-trust",
         "--skip-welcome",
         "--skip-release-notes",
-        ...(renameUiPort == null ? [] : ["--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${renameUiPort}`]),
+        ...(editorUiPort == null ? [] : ["--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${editorUiPort}`]),
       ],
       extensionTestsEnv: env,
     });
@@ -495,7 +495,7 @@ export async function runInstalledVsixExtensionHostTests(plan, dependencies = {}
   });
 }
 
-function extensionHostEnvironment(plan, shard, workspace, resolvedVersion, renameUiPort, installed = null) {
+function extensionHostEnvironment(plan, shard, workspace, resolvedVersion, editorUiPort, installed = null) {
   return {
     AURELIA_LS_EXTENSION_HOST_WORKSPACE: workspace.aureliaWorkspace,
     AURELIA_LS_EXTENSION_HOST_SECONDARY_WORKSPACE: workspace.secondaryAureliaWorkspace,
@@ -538,10 +538,15 @@ function extensionHostEnvironment(plan, shard, workspace, resolvedVersion, renam
       AURELIA_LS_INSTALLED_PRODUCT_MAIN: installed.identity.main,
       AURELIA_LS_INSTALLED_PRODUCT_ENGINE: installed.identity.vscodeEngine,
     }),
-    ...(renameUiPort == null
+    ...(editorUiPort == null
       ? {}
-      : { AURELIA_LS_RENAME_UI_CDP_PORT: String(renameUiPort) }),
+      : { AURELIA_LS_EDITOR_UI_CDP_PORT: String(editorUiPort) }),
   };
+}
+
+// Only isolated Worker journeys that send literal editor keys need the UI driver.
+function needsEditorUi(plan, shard) {
+  return plan.transport === "worker" && (shard === "rename-reliability" || shard === "product-support");
 }
 
 /** Reserve and release one loopback port immediately before Electron launch. */

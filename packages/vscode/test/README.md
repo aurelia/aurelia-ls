@@ -54,7 +54,11 @@ Guidelines:
   lazy code-action resolution, undo/redo grouping, dirty state, diagnostics
   after rollback, native-provider pass-through, live resource/definition projection,
   quiet configuration defaults, command/view activation, and workspace-root
-  retirement. Set `AURELIA_LS_EXTENSION_HOST_GREP` to a Mocha grep pattern when
+  retirement. The rename and product/support Worker shards use a private loopback
+  workbench connection for literal F2 and Undo. The latter observes the external
+  changes and the shortened edit before connecting to the renderer. It requires
+  a single Undo on the intended document and the corresponding diagnostic ranges.
+  Set `AURELIA_LS_EXTENSION_HOST_GREP` to a Mocha grep pattern when
   iterating on one host journey, or pass
   `--shard=worker-lifecycle|rename-reliability|product-support` directly to the
   package runner after building and bundling. Every shard must finish and report

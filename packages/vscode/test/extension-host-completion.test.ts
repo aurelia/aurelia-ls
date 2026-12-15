@@ -56,7 +56,7 @@ async function exercise(
         },
       },
       staticContractSha256: "a".repeat(64),
-      allocateRenameUiPort: () => 9191,
+      allocateEditorUiPort: () => 9191,
       authenticateReport: () => { reports++; },
       prepareWorkspace: () => ({ resourceDiscoveryReport: join(root, "report.json") }),
     });

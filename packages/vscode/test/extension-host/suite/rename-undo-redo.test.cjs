@@ -2,7 +2,7 @@ const assert = require("assert");
 const { createHash } = require("crypto");
 const fs = require("fs");
 const path = require("path");
-const { chromium } = require("playwright");
+const { connectEditorUi, waitFor } = require("./editor-ui.cjs");
 const vscode = require("vscode");
 const { observeF2Attempt, observeFocusedRename } = require("./f2-attempt.cjs");
 
@@ -84,7 +84,7 @@ suite("extension-host IDE reliability", () => {
       }
     });
     await activateAureliaExtension();
-    renameUiPage = await connectRenameUiPage();
+    renameUiPage = await connectEditorUi();
   });
 
   suiteTeardown(() => {
@@ -1003,28 +1003,6 @@ function positionForNeedle(document, needle, token = needle) {
   return document.positionAt(tokenStart + Math.max(0, Math.floor(token.length / 2)));
 }
 
-async function connectRenameUiPage() {
-  const port = Number(process.env.AURELIA_LS_RENAME_UI_CDP_PORT);
-  assert(Number.isSafeInteger(port) && port > 0 && port <= 65_535,
-    `AURELIA_LS_RENAME_UI_CDP_PORT must be a TCP port, received ${process.env.AURELIA_LS_RENAME_UI_CDP_PORT}`);
-  let browser;
-  await waitFor(async () => {
-    try {
-      browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
-      return true;
-    } catch {
-      return false;
-    }
-  }, `rename UI driver should connect to VS Code CDP port ${port}`, 30_000);
-  const pages = browser.contexts().flatMap((context) => context.pages());
-  for (const page of pages) {
-    if (await page.locator(".monaco-workbench").count() > 0) {
-      return page;
-    }
-  }
-  throw new Error(`rename UI driver found no VS Code workbench page on CDP port ${port}`);
-}
-
 async function runStateF2Journey(page, targetMode, attempt) {
   const affected = ["src/my-app.html", "src/my-app.ts"];
   if (targetMode === "open") {
@@ -1364,23 +1342,4 @@ function reasonName(reason) {
     : reason === vscode.TextDocumentChangeReason.Redo
       ? "Redo"
       : String(reason);
-}
-
-async function waitFor(predicate, message, timeoutMs = 20000) {
-  const start = Date.now();
-  let lastError;
-  while (Date.now() - start < timeoutMs) {
-    try {
-      if (await predicate()) {
-        return;
-      }
-    } catch (error) {
-      lastError = error;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  if (lastError) {
-    throw lastError;
-  }
-  throw new Error(message);
 }
