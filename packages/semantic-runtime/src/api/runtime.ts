@@ -5222,6 +5222,7 @@ export class SemanticApp {
       request,
       () => this.appTopologySummary(),
       () => semanticTypeScriptEnvironmentSummary(this.emission.typeSystem),
+      this.project.sourceDiscovery?.truncated === true,
     );
   }
 
@@ -5700,7 +5701,7 @@ export class SemanticApp {
 
   private appDiagnosticScope(query: SemanticAppQuery) {
     const coverage = this.templateQueries.templateDiagnosticCoverage(query.sourceFile);
-    const notice = diagnosticCoverageNotice(coverage);
+    const notice = diagnosticCoverageNotice(coverage, this.project.sourceDiscovery?.truncated === true);
     // Available-products explicitly asks only for the current tier. Ordinary diagnostics
     // also promise binding observations, even if a caller forced a shallower app.
     const omitted = query.diagnosticProjection === 'available-products' ? null : this.observationDepthNotice();

@@ -97,6 +97,8 @@ export class TemplateCompilationCohortProjectPlan {
     readonly authoringCompilerWorld: TemplateCompilerWorldEmission | null,
     /** Eligible definitions omitted by this request's authoring scope or limit, not a count of usages. */
     readonly omittedAuthoringDefinitions: number,
+    /** One template source per in-scope owner skipped by the compilation budget, including shared sources. */
+    readonly budgetOmittedTemplateSources: readonly (AddressHandle | null)[] = [],
   ) {
     const ownerHandles = new Set<IdentityHandle | ProductHandle>();
     for (const owner of ownerPlans) {

@@ -490,6 +490,15 @@ generated template-controller/projection definition; `generatedCompiledTemplates
 family. Handle detail exposes the root handle and the ordered full family so zero-row static definitions remain
 addressable. Use `authoringTemplateLimit` only as an explicit pressure budget or fallback when no source file is known.
 
+Diagnostic coverage follows the graph that answered the query. A compilation budget that skips an eligible
+owner in the selected authoring scope makes diagnostics `truncated` for its template source and for the
+unfiltered graph. Two components can use the same template; checking one does not cover the other.
+A script selecting an external template is not that template's diagnostic location. An unrelated template,
+an owner outside the selected authoring scope, or opting out of standalone compilation is not budget pressure.
+A wider retained graph may already cover every owner even when the new request specifies a limit.
+Page counts and `presentation.complete` describe the observed rows, not coverage of omitted owners.
+Recheck without the compilation limit to cover those owners; increasing the diagnostic page size does not help.
+
 `AttributeInterpretationExplanation` is the projection-only compiler companion for one exact top-level authored HTML
 attribute name. The cursor must fall inside the exact name span; attribute values, expression tokens, and secondary
 inline multi-binding names do not select this V1 query. Equally specific app-runtime or authoring compiler contexts

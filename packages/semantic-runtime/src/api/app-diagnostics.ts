@@ -31,12 +31,19 @@ import {
 } from './source-reference.js';
 
 /** Explain incomplete diagnostic projections even on pages with no returned rows. */
-export function diagnosticCoverageNotice(coverage: SemanticRuntimeAnswerCoverage): string | null {
+export function diagnosticCoverageNotice(
+  coverage: SemanticRuntimeAnswerCoverage,
+  sourceDiscoveryTruncated: boolean | undefined,
+): string | null {
   if (coverage === SemanticRuntimeAnswerCoverage.Open) {
     return 'Diagnostic coverage: open. Unresolved registrations may hide template diagnostics.';
   }
   if (coverage === SemanticRuntimeAnswerCoverage.Truncated) {
-    return 'Diagnostic coverage: truncated. Source discovery stopped before checking the entire project.';
+    // Standalone overview readers can supply a child without the issuing project's discovery facts.
+    if (sourceDiscoveryTruncated == null) return 'Diagnostic coverage: truncated. See the diagnostic summary for the cause.';
+    return sourceDiscoveryTruncated
+      ? 'Diagnostic coverage: truncated. Source discovery stopped before checking the entire project.'
+      : 'Diagnostic coverage: truncated. The authoring template limit left at least one selected owner unchecked. Recheck without authoringTemplateLimit.';
   }
   return null;
 }

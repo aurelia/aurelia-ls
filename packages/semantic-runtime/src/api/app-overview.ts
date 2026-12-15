@@ -31,6 +31,7 @@ export function readSemanticAppOverview(
   request: SemanticAppOverviewRequest = {},
   readTopologySummary?: () => SemanticRuntimeAnswer<SemanticAppOverviewCollectionSummary>,
   readTypeScriptEnvironment?: () => SemanticRuntimeTypeSystemTypeScriptEnvironmentSummary,
+  sourceDiscoveryTruncated?: boolean,
 ): SemanticRuntimeAnswer<SemanticAppOverviewResult> {
   const diagnosticPageSize = request.diagnosticPageSize ?? 5;
   const analysisLimitationPageSize = request.analysisLimitationPageSize ?? 5;
@@ -65,7 +66,7 @@ export function readSemanticAppOverview(
       diagnostics,
       analysisLimitations,
       openSeams,
-    }),
+    }, diagnosticCoverageNotice(diagnostics.coverage, sourceDiscoveryTruncated)),
     buildProfile,
     typeScript,
     summary,
@@ -109,7 +110,7 @@ function summarizeCollectionValue(value: object): SemanticAppOverviewCollectionS
   return { counts, scalars };
 }
 
-function semanticAppOverviewDisplayText(value: Omit<SemanticAppOverviewResult, 'displayText'>): string {
+function semanticAppOverviewDisplayText(value: Omit<SemanticAppOverviewResult, 'displayText'>, notice: string | null): string {
   const app = value.summary.value;
   const topologyCounts = value.topology.value.counts;
   const diagnosticRows = value.diagnostics.value.totalDiagnosticRows;
@@ -127,7 +128,6 @@ function semanticAppOverviewDisplayText(value: Omit<SemanticAppOverviewResult, '
     lines.push(`Routing: ${app.routeConfigs} route config model(s), ${app.routeContexts} potential context(s), ${app.typedNavigationInstructions} typed navigation instruction(s), ${app.componentAgents} planned component agent(s).`);
   }
   lines.push(`Diagnostics: available products at ${app.analysisDepth} only. Use app-diagnostics for binding observation and TypeScript diagnostics.`);
-  const notice = diagnosticCoverageNotice(value.diagnostics.coverage);
   if (notice != null) lines.push(notice);
   if (diagnosticRows === 0 && configuredLimitations === 0) {
     if (notice == null) lines.push(value.buildProfile.diagnostics.length === 0

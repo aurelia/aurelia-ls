@@ -1069,26 +1069,35 @@ export function readSemanticTemplateDiagnostics(
   const paged = pageRows(rows, page);
   const scopedToSourceFile = sourceFile != null;
   const coverage = readSemanticTemplateDiagnosticCoverage(store, emission, sourceFile);
+  const notice = diagnosticCoverageNotice(coverage, emission.project.sourceDiscovery?.truncated === true);
   return publicAnswer(
     SemanticRuntimeAnswerResult.Answered,
     !scopedToSourceFile
       ? `Returned ${paged.rows.length} of ${rows.length} template diagnostic row(s) from the opened app basis.`
       : `Returned ${paged.rows.length} of ${rows.length} template diagnostic row(s) for the requested source file.`,
     {
-      displayText: semanticTemplateDiagnosticsDisplayText(paged.rows, rows.length, scopedToSourceFile, coverage),
+      displayText: semanticTemplateDiagnosticsDisplayText(paged.rows, rows.length, scopedToSourceFile, notice),
       rows: paged.rows,
     },
     { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, coverage, page: paged.page },
   );
 }
 
-/** Exact diagnostic completeness for the selected template set's consulting registration chains. */
+/** Qualify the issuing graph, not the requested cap: a wider retained graph may already cover every owner. */
 export function readSemanticTemplateDiagnosticCoverage(
   store: KernelStore,
   emission: AureliaAppWorldProjectEmission,
   sourceFile: SemanticRuntimeSourceFileInput | null | undefined,
 ): SemanticRuntimeAnswerCoverage {
   if (emission.project.sourceDiscovery?.truncated === true) {
+    return SemanticRuntimeAnswerCoverage.Truncated;
+  }
+  const omitted = emission.templates.cohortPlan.budgetOmittedTemplateSources;
+  if (omitted.some(handle => {
+    if (sourceFile == null) return true;
+    const span = authoredTemplateSourceSpan(store, handle);
+    return span != null && sourceSpanFileMatches(store, span, sourceFile.filePath);
+  })) {
     return SemanticRuntimeAnswerCoverage.Truncated;
   }
   return templateDiagnosticSelectionsForSource(store, emission, sourceFile).some((selection) =>
@@ -1102,12 +1111,11 @@ function semanticTemplateDiagnosticsDisplayText(
   rows: readonly SemanticTemplateDiagnosticRow[],
   totalRows: number,
   scopedToSourceFile: boolean,
-  coverage: SemanticRuntimeAnswerCoverage,
+  notice: string | null,
 ): string {
   const lines = [
     `Template diagnostics: returned ${rows.length} of ${totalRows} row(s) ${scopedToSourceFile ? 'for the requested source file' : 'from the opened app basis'}.`,
   ];
-  const notice = diagnosticCoverageNotice(coverage);
   if (notice != null) lines.push(notice);
   if (totalRows === 0 && notice == null) {
     lines.push('Pressure: no template diagnostics in this locus.');
@@ -5038,7 +5046,10 @@ function templateSourceSpan(
   store: KernelStore,
   resource: TemplateResourceRuntimeAnalysisEmission,
 ): SourceSpanAddress | null {
-  const handle = resource.compilation.unit.templateSource.sourceAddressHandle;
+  return authoredTemplateSourceSpan(store, resource.compilation.unit.templateSource.sourceAddressHandle);
+}
+
+function authoredTemplateSourceSpan(store: KernelStore, handle: AddressHandle | null): SourceSpanAddress | null {
   const address = handle == null ? null : store.readAddress(handle);
   if (address?.kind === 'source-span-address') {
     return address;

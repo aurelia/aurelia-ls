@@ -1,5 +1,5 @@
 import type { AureliaAppWorldEmission } from '../configuration/app-world-composer.js';
-import type { IdentityHandle, ProductHandle } from '../kernel/handles.js';
+import type { AddressHandle, IdentityHandle, ProductHandle } from '../kernel/handles.js';
 import {
   sourceFileAddressForAddress,
 } from '../kernel/source-address.js';
@@ -105,12 +105,11 @@ export class TemplateCompilationCohortPlanner {
     }
 
     const appOwnerHandles = new Set(owners.keys());
-    const { selected: authoringDefinitions, omitted } = selectAuthoringTemplateDefinitions(
+    const { selected: authoringDefinitions, omitted, budgetOmittedTemplateSources } = selectAuthoringTemplateDefinitions(
       this.publication,
       request.resourceDefinitions?.entries.map((entry) => entry.definition) ?? [],
       appOwnerHandles,
-      request.authoringTemplateSourceFiles,
-      request.includeAuthoringTemplates ? request.authoringTemplateLimit : 0,
+      request,
     );
     const authoringCompilerWorld = authoringDefinitions.length === 0
       ? null
@@ -148,6 +147,7 @@ export class TemplateCompilationCohortPlanner {
       [...owners.values()],
       authoringCompilerWorld,
       omitted,
+      budgetOmittedTemplateSources,
     );
   }
 
@@ -377,10 +377,10 @@ function selectAuthoringTemplateDefinitions(
   publication: KernelPublicationContext,
   definitions: readonly FullResourceDefinition[],
   appOwnerHandles: ReadonlySet<IdentityHandle | ProductHandle>,
-  authoringTemplateSourceFiles: readonly string[],
-  authoringTemplateLimit: number | null,
-): { selected: readonly CustomElementDefinition[]; omitted: number } {
+  { includeAuthoringTemplates, authoringTemplateSourceFiles, authoringTemplateLimit }: TemplateCompilationCohortPlanningRequest,
+) {
   const selected: CustomElementDefinition[] = [];
+  const budgetOmittedTemplateSources: (AddressHandle | null)[] = [];
   let omitted = 0;
   for (const definition of definitions) {
     if (
@@ -390,15 +390,22 @@ function selectAuthoringTemplateDefinitions(
     ) {
       continue;
     }
-    if ((authoringTemplateLimit != null && selected.length >= authoringTemplateLimit)
+    if (!includeAuthoringTemplates
       || (authoringTemplateSourceFiles.length > 0
         && !definitionBelongsToAuthoringSourceFile(publication, definition, authoringTemplateSourceFiles))) {
       omitted++;
       continue;
     }
+    if (authoringTemplateLimit != null && selected.length >= authoringTemplateLimit) {
+      // The script declaring an external template can select this owner, but its diagnostics
+      // belong to the template source used by constructCompilationUnit, not that selector.
+      budgetOmittedTemplateSources.push(definition.template?.addressHandle ?? definition.sourceAddressHandle);
+      omitted++;
+      continue;
+    }
     selected.push(definition);
   }
-  return { selected, omitted };
+  return { selected, omitted, budgetOmittedTemplateSources };
 }
 
 function definitionBelongsToAuthoringSourceFile(
