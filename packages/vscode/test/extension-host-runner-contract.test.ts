@@ -446,6 +446,28 @@ describe("Extension Host support runner", () => {
       .toThrow(/end\.end/u);
   });
 
+  test("authenticates the interrupted resource and current template together on restart", async () => {
+    const runner = await import(pathToFileURL(runnerPath).href);
+    const check = (title: unknown) =>
+      runner.validateRaceRestartTitle(title, "duplicate-card", "long-suffix-app", "restart.title");
+    const reason = "Results changed · “duplicate-card” not opened";
+    const current = "Resources available to long-suffix-app — host-alpha · src/main.ts · line 7, column 14";
+    const title = `${reason} — ${current}`;
+    expect(() => check(title)).not.toThrow();
+    for (const invalid of [
+      undefined,
+      current,
+      reason,
+      title.replace("duplicate-card", "other-card"),
+      title.replace("long-suffix-app", "other-app"),
+      title.replace("not opened", "opened"),
+      `${reason} — Resources available to long-suffix-app — `,
+      `${title} — incomplete`,
+    ]) {
+      expect(() => check(invalid)).toThrow(/restart\.title/u);
+    }
+  });
+
   test("authenticates canonical same-world restart fingerprint progression", async () => {
     const runner = await import(pathToFileURL(runnerPath).href);
     const sessionIdentity = "8dd64564-76fb-4950-b783-eb1715e5a0d2";

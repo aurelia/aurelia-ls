@@ -5469,6 +5469,18 @@ export function validateRaceRestartFingerprintSequence(
   return sequence;
 }
 
+export function validateRaceRestartTitle(title, interruptedName, templateName, label) {
+  const prefix = `Results changed · “${interruptedName}” not opened — Resources available to ${templateName} — `;
+  if (
+    typeof title !== "string"
+    || !title.startsWith(prefix)
+    || !title.slice(prefix.length).trim()
+    || title.endsWith(" — incomplete")
+  ) {
+    throw new Error(`${label} does not authenticate the interrupted choice and complete current template model.`);
+  }
+}
+
 function validateRaceRestartFact(value, context, label, expected) {
   const fact = exactObject(value, [
     "projectKey",
@@ -5686,14 +5698,16 @@ function validateRaceRestartFact(value, context, label, expected) {
     "Search resources available to this exact template scope",
     `${label}.currentModel.placeholder`,
   );
-  const expectedTitlePrefix = `Resources available to ${expected.currentResponse.selectedTemplate.definitionName} — `;
-  if (
-    typeof currentModel.event.title !== "string"
-    || !currentModel.event.title.startsWith(expectedTitlePrefix)
-    || currentModel.event.title.endsWith(" — incomplete")
-  ) {
-    throw new Error(`${label}.currentModel.title does not authenticate the complete current template model.`);
-  }
+  // Both races interrupt a different declaration of the same public name.
+  // Check against the fixture, not just two product strings agreeing.
+  const interruptedName = context.fixture.witnesses.longSuffixDuplicates.name;
+  requireEqual(selected.event.resourceName, interruptedName, `${label}.selected.resourceName`);
+  validateRaceRestartTitle(
+    currentModel.event.title,
+    interruptedName,
+    expected.currentResponse.selectedTemplate.definitionName,
+    `${label}.currentModel.title`,
+  );
   validateCurrentAvailabilityModelItems(currentModel, currentResponse, expected.currentResponse, context, label);
   const modelCancelled = resolveLedgerReference(
     fact.modelCancelled,
