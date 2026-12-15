@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { createHash } from "node:crypto";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import {
   cpSync,
   existsSync,
@@ -35,7 +35,7 @@ export const outerElectronProcessPolicy = Object.freeze({
   timeoutMilliseconds: 60_000,
   cleanupGraceMilliseconds: 10_000,
   strategy: "isolated Node helper with exact-PID process-tree termination",
-  windowsCleanup: "taskkill /PID <exact child pid> /T /F",
+  windowsCleanup: "PowerShell 7 Process.Kill(true) on the owned child; taskkill /PID <exact child pid> /T /F if unavailable",
   posixCleanup: "SIGKILL to detached child process group",
 });
 export const bundleAuthenticationPolicy = Object.freeze({
@@ -677,7 +677,6 @@ export async function runBoundedChildProcess(options) {
   }
   const platform = options.platform ?? process.platform;
   const spawnProcess = options.spawnProcess ?? spawn;
-  const killTree = options.killTree ?? terminateProcessTree;
   const started = performance.now();
   const stdoutChunks = [];
   const stderrChunks = [];
@@ -717,52 +716,52 @@ export async function runBoundedChildProcess(options) {
     first = await Promise.race([processOutcome, timeoutOutcome, interruptOutcome]);
     final = first;
     if (first.kind === "timeout" || first.kind === "interrupted") {
-      const cleanupStarted = performance.now();
-      let killTreeTimeoutHandle;
+      // One budget for both the termination command and all inherited stdio.
+      const controller = new AbortController();
+      let cleanupGraceHandle;
+      const cleanupGraceOutcome = new Promise((resolve) => {
+        cleanupGraceHandle = setTimeout(() => {
+          resolve({ kind: "cleanup-grace-expired" });
+          controller.abort();
+        }, cleanupGraceMilliseconds);
+      });
+      const termination = options.killTree == null
+        ? processTreeTermination(child.pid, platform, controller.signal)
+        : {
+          strategy: "process-tree-termination",
+          run: () => options.killTree(child.pid, platform, cleanupGraceMilliseconds),
+        };
       const killTreeOutcome = Promise.resolve()
-        .then(() => killTree(child.pid, platform, cleanupGraceMilliseconds))
+        .then(() => {
+          // A descendant can keep stdout open after the root's exit. On Windows the PID
+          // then no longer identifies our tree. A POSIX process group can outlive its leader.
+          if (platform === "win32" && (child.exitCode != null || child.signalCode != null)) {
+            throw new Error("The Windows child already exited; refusing to target a potentially reused PID.");
+          }
+          return termination.run();
+        })
         .then(
           (value) => ({ kind: "tree-termination-completed", value }),
           (error) => ({ kind: "tree-termination-failed", error }),
         );
-      const killTreeTimeout = new Promise((resolve) => {
-        killTreeTimeoutHandle = setTimeout(
-          () => resolve({ kind: "tree-termination-timeout" }),
-          cleanupGraceMilliseconds,
-        );
-        killTreeTimeoutHandle.unref?.();
-      });
-      const killTreeResult = await Promise.race([killTreeOutcome, killTreeTimeout]);
-      clearTimeout(killTreeTimeoutHandle);
+      const killTreeResult = await Promise.race([killTreeOutcome, cleanupGraceOutcome]);
       if (killTreeResult.kind === "tree-termination-completed") {
         cleanup = killTreeResult.value;
       } else if (killTreeResult.kind === "tree-termination-failed") {
         cleanup = {
           status: "failed",
-          strategy: "process-tree-termination",
+          strategy: termination.strategy,
           pid: child.pid ?? null,
           issue: errorEvidence(killTreeResult.error).message,
         };
       } else {
         cleanup = {
           status: "failed",
-          strategy: "process-tree-termination",
+          strategy: termination.strategy,
           pid: child.pid ?? null,
           issue: `Process-tree termination did not settle within ${cleanupGraceMilliseconds}ms.`,
         };
       }
-      const remainingCleanupGrace = Math.max(
-        0,
-        cleanupGraceMilliseconds - (performance.now() - cleanupStarted),
-      );
-      let cleanupGraceHandle;
-      const cleanupGraceOutcome = new Promise((resolve) => {
-        cleanupGraceHandle = setTimeout(
-          () => resolve({ kind: "cleanup-grace-expired" }),
-          remainingCleanupGrace,
-        );
-        cleanupGraceHandle.unref?.();
-      });
       const cleanupWait = await Promise.race([
         processOutcome,
         cleanupGraceOutcome,
@@ -775,7 +774,7 @@ export async function runBoundedChildProcess(options) {
           status: "failed",
           issue: [
             cleanup?.issue,
-            `Child process did not close within ${cleanupGraceMilliseconds}ms after tree termination.`,
+            `Child process did not close within the ${cleanupGraceMilliseconds}ms cleanup budget.`,
           ].filter((value) => value != null && value !== "").join(" "),
         };
       }
@@ -801,33 +800,56 @@ export async function runBoundedChildProcess(options) {
   };
 }
 
-async function terminateProcessTree(pid, platform, timeoutMilliseconds = 10_000) {
-  if (!Number.isSafeInteger(pid) || pid <= 0) {
-    return { status: "failed", strategy: "none", issue: "Child process had no valid PID." };
+function processTreeTermination(pid, platform, signal) {
+  if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) {
+    return { strategy: "none", run() { throw new Error("Child process had no valid PID."); } };
   }
-  try {
-    if (platform === "win32") {
-      const { execFile } = await import("node:child_process");
-      await new Promise((resolve, reject) => {
-        execFile(
-          "taskkill.exe",
-          ["/PID", String(pid), "/T", "/F"],
-          { windowsHide: true, timeout: timeoutMilliseconds, killSignal: "SIGKILL" },
-          (error) => error == null ? resolve() : reject(error),
-        );
-      });
-      return { status: "passed", strategy: "windows-taskkill-tree", pid };
-    }
-    process.kill(-pid, "SIGKILL");
-    return { status: "passed", strategy: "posix-process-group-sigkill", pid };
-  } catch (error) {
+  if (platform !== "win32") {
+    const strategy = "posix-process-group-sigkill";
     return {
-      status: "failed",
-      strategy: platform === "win32" ? "windows-taskkill-tree" : "posix-process-group-sigkill",
-      pid,
-      issue: error instanceof Error ? error.message : String(error),
+      strategy,
+      run() {
+        process.kill(-pid, "SIGKILL");
+        return { status: "passed", strategy, pid };
+      },
     };
   }
+
+  // taskkill /T can outlast the cleanup grace with a descendant still reachable.
+  // Prefer .NET's tree operation on hosts with a standard PowerShell 7 installation.
+  // Choose once: never retry a failed or partial termination against the same numeric PID.
+  const programs = process.env.ProgramW6432 ?? process.env.ProgramFiles;
+  const pwsh = programs && path.win32.isAbsolute(programs)
+    ? path.join(programs, "PowerShell", "7", "pwsh.exe")
+    : null;
+  const useDotNet = pwsh != null && existsSync(pwsh);
+  const strategy = useDotNet ? "windows-dotnet-tree" : "windows-taskkill-tree";
+  const executable = useDotNet ? pwsh : path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
+  // Only the two validated numeric PIDs enter the script. Recheck ownership after
+  // PowerShell starts: the original child may have exited in the meantime.
+  const args = useDotNet
+    ? ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", [
+      "$ErrorActionPreference = 'Stop'",
+      `$child = [System.Diagnostics.Process]::GetProcessById(${pid})`,
+      "try {",
+      `  if ($child.Parent.Id -ne ${process.pid}) { throw 'Not a child of the collector.' }`,
+      "  $child.Kill($true)",
+      "} finally { $child.Dispose() }",
+    ].join("\n")]
+    : ["/PID", String(pid), "/T", "/F"];
+  return {
+    strategy,
+    run() {
+      return new Promise((resolve, reject) => {
+        execFile(
+          executable,
+          args,
+          { windowsHide: true, signal, killSignal: "SIGKILL" },
+          (error) => error == null ? resolve({ status: "passed", strategy, pid }) : reject(error),
+        );
+      });
+    },
+  };
 }
 
 function readElectronHelperResult(resultPath) {

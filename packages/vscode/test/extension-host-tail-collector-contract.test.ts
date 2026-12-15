@@ -295,28 +295,62 @@ describe("Extension Host tail collector", () => {
     expect(existsSync(path.join(outputRoot, "s01", "sample.process.json"))).toBe(true);
   });
 
-  test("bounds a child and removes its descendant process tree on timeout", async () => {
-    const collector = await loadCollector();
+  async function withLiveDescendant(check: (fixture: {
+    readonly child: ReturnType<typeof spawn>;
+    readonly parent: string;
+    readonly detached: boolean;
+    readonly ping: () => Promise<number>;
+  }) => Promise<void>): Promise<void> {
+    const stop = randomUUID();
     const endpoint = process.platform === "win32"
       ? `\\\\.\\pipe\\aurelia-tree-${randomUUID()}`
       : path.join(temporaryRoot("au-tree-"), "descendant.sock");
     const descendant = [
-      'const server = require("node:net").createServer(connection => connection.end())',
-      `server.listen(${JSON.stringify(endpoint)}, () => process.stdout.write("ready"))`,
+      'const server = require("node:net").createServer(connection => {',
+      `connection.once("data", data => { connection.end(String(process.pid)); if (data.toString() === ${JSON.stringify(stop)}) server.close() })`,
+      '})',
+      `server.listen(${JSON.stringify(endpoint)}, () => process.stdout.write(String(process.pid)))`,
       'setTimeout(() => server.close(), 20_000).unref()',
     ].join(";");
     const parent = [
       `const { spawn } = require("node:child_process")`,
       // A Windows job would otherwise kill its child automatically when the parent alone exits.
       `spawn(process.execPath, ["-e", ${JSON.stringify(descendant)}], { stdio: ["ignore", "inherit", "ignore"], detached: process.platform === "win32", windowsHide: true })`,
+      // taskkill can terminate descendants first. Don't let their exit cause a normal
+      // parent exit between enumeration and the attempt to terminate that parent.
+      "setTimeout(() => {}, 20_000)",
     ].join(";");
     const detached = process.platform !== "win32";
     const child = spawn(process.execPath, ["-e", parent], {
       stdio: ["ignore", "pipe", "pipe"], detached, windowsHide: true,
     });
+    async function ping(request = "ping"): Promise<number> {
+      const probe = createConnection(endpoint);
+      try {
+        await once(probe, "connect");
+        probe.write(request);
+        const [response] = await once(probe, "data");
+        return Number(response);
+      } finally {
+        probe.destroy();
+      }
+    }
     try {
       const [ready] = await once(child.stdout, "data", { signal: AbortSignal.timeout(10_000) });
-      expect(String(ready)).toBe("ready");
+      const descendantPid = Number(ready);
+      expect(descendantPid).toBeGreaterThan(0);
+      expect(await ping()).toBe(descendantPid);
+      await check({ child, parent, detached, ping });
+    } finally {
+      // A failed assertion must not leave the detached child waiting for its self-expiry.
+      await ping(stop).catch(() => undefined);
+      if (child.exitCode == null && child.signalCode == null) child.kill();
+    }
+  }
+
+  test("bounds a child and removes its descendant process tree on timeout", async () => {
+    const collector = await loadCollector();
+    await withLiveDescendant(async ({ child, parent, detached, ping }) => {
       const result = await collector.runBoundedChildProcess({
         command: process.execPath,
         args: ["-e", parent],
@@ -333,15 +367,56 @@ describe("Extension Host tail collector", () => {
         timeoutMilliseconds: 75,
         cleanup: { status: "passed", pid: child.pid },
       });
-      const probe = createConnection(endpoint);
-      try {
-        await expect(once(probe, "connect")).rejects.toMatchObject({ code: expect.stringMatching(/^(ENOENT|ECONNREFUSED)$/u) });
-      } finally {
-        probe.destroy();
+      if (process.platform === "win32") {
+        const root = process.env.ProgramW6432 ?? process.env.ProgramFiles;
+        const hasPowerShell = root != null && existsSync(path.join(root, "PowerShell", "7", "pwsh.exe"));
+        expect(result.cleanup.strategy).toBe(hasPowerShell ? "windows-dotnet-tree" : "windows-taskkill-tree");
       }
-    } finally {
+      await expect(ping()).rejects.toMatchObject({ code: expect.stringMatching(/^(ENOENT|ECONNREFUSED)$/u) });
+    });
+  }, 25_000);
+
+  test("does not mistake the tree command returning for the child closing", async () => {
+    const collector = await loadCollector();
+    await withLiveDescendant(async ({ child, ping }) => {
+      const result = await collector.runBoundedChildProcess({
+        command: process.execPath,
+        timeoutMilliseconds: 75,
+        cleanupGraceMilliseconds: 75,
+        spawnProcess: () => child,
+        killTree: () => ({ status: "passed", pid: child.pid }),
+      });
+      expect(result).toMatchObject({
+        timedOut: true,
+        cleanup: { status: "failed", issue: expect.stringContaining("Child process did not close") },
+      });
+      expect(await ping()).toBeGreaterThan(0);
+    });
+  }, 25_000);
+
+  test.runIf(process.platform === "win32")("never reuses an exited parent PID while a descendant retains stdout", async () => {
+    const collector = await loadCollector();
+    await withLiveDescendant(async ({ child, ping }) => {
+      const exited = once(child, "exit");
       child.kill();
-    }
+      await exited;
+      // The descendant is detached. Seeing 'exit' on its parent is not proof of tree cleanup.
+      expect(await ping()).toBeGreaterThan(0);
+      let attempted = false;
+      const result = await collector.runBoundedChildProcess({
+        command: process.execPath,
+        timeoutMilliseconds: 75,
+        cleanupGraceMilliseconds: 75,
+        spawnProcess: () => child,
+        killTree: () => { attempted = true; },
+      });
+      expect(attempted).toBe(false);
+      expect(result).toMatchObject({
+        timedOut: true,
+        cleanup: { status: "failed", issue: expect.stringContaining("already exited") },
+      });
+      expect(await ping()).toBeGreaterThan(0);
+    });
   }, 25_000);
 
   test("keeps the cleanup boundary bounded when process-tree termination never settles", async () => {

@@ -105,6 +105,13 @@ Guidelines:
   the copied workspace before Electron launches. Process/cohort v5 evidence
   records the link strategy, exact target, and both resolved modules; the
   dedicated suite emits sample v4 and `--plan` emits plan v3.
+  An interrupted or timed-out launch has one ten-second cleanup budget for
+  terminating the helper tree and closing its inherited streams. On Windows
+  the collector uses `Process.Kill(true)` through a standard PowerShell 7
+  installation when present, checking that the helper still belongs to the
+  collector. Otherwise it uses the system `taskkill /PID … /T /F`. It never
+  retries a failed command against a potentially reused PID. POSIX uses the
+  detached process group. Cleanup does not turn a timed-out launch into a pass.
   Any invalid preregistered sample aborts
   the cohort without retry, replacement, or exclusion. Use `--plan` for a
   zero-launch plan or `--smoke` for one explicitly discarded sample per
