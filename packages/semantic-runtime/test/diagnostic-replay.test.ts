@@ -81,6 +81,41 @@ test('a source cutoff remains visible through overview, batch, and size-zero dia
   } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
 }, 60_000);
 
+test('focused TypeScript pages distinguish returned samples from total diagnostics even on a setup probe', async () => {
+  const workspaceRoot = fixture('typescript-project-diagnostics');
+  const overlay = new MutableProjectSourceOverlay();
+  const sourceFile = { filePath: 'src/typescript-related-information.ts' };
+  overlay.write(path.resolve(workspaceRoot, sourceFile.filePath), [
+    'export const first: string = 42;',
+    'export const second: string = 43;',
+    'export const third = missingName;',
+  ].join('\n'));
+  const runtime = await createSemanticRuntime({
+    workspaceRoot,
+    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(overlay)),
+  });
+  try {
+    for (const kind of ['typescript-diagnostics', 'typescript-diagnostic-summary'] as const) {
+      const query = { ...request, kind, sourceFile };
+      const empty = await runtime.answerAppQuery({ ...query, page: { size: 0 } });
+      expect(empty.value).toMatchObject({
+        rows: [], displayText: expect.stringContaining('Severity (all diagnostic rows): error=3'),
+      });
+      expect(empty.value).toMatchObject({ displayText: expect.not.stringMatching(/Codes:|Samples:|Clusters:/u) });
+      const first = await runtime.answerAppQuery({ ...query, page: { size: 1 } });
+      expect(first.value).toMatchObject({ displayText: expect.stringContaining('Severity (all diagnostic rows): error=3') });
+      if (kind === 'typescript-diagnostic-summary') {
+        expect(empty.value).toMatchObject({ totalDiagnosticRows: 3, displayText: expect.stringContaining('covering 0 of 3') });
+        expect(first.value).toMatchObject({
+          rows: [{ count: 2, code: 2322 }], displayText: expect.stringContaining('covering 2 of 3'),
+        });
+      } else {
+        expect(first.value).toMatchObject({ displayText: expect.stringContaining('returned 1 of 3') });
+      }
+    }
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
 test('repair continuations retain the exact diagnostic file rather than paging unrelated files', async () => {
   const workspaceRoot = fixture('typescript-project-diagnostics');
   const overlay = new MutableProjectSourceOverlay();

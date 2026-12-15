@@ -97,9 +97,9 @@ async function supported() {
   const installed = receipt.installed = inspect(tools, artifact);
   if (values.reference) receipt.corpus = verifyCorpus(installed.pkg, read(values.reference));
   const connection = await connectMcp(installed, tools);
-  const query = async (queryKind, sourceFilePath) => {
+  const query = async (queryKind, sourceFilePath, size = 50) => {
     const reply = await connection.call('aurelia_app_query', {
-      workspaceRoot: app, queryKind, sourceFilePath, page: { size: 50 },
+      workspaceRoot: app, queryKind, sourceFilePath, page: { size },
     });
     assert.ok(!reply.isError, reply.content[0]?.text);
     assert.ok(reply.structuredContent?.value);
@@ -221,6 +221,17 @@ async function supported() {
         record(phase, { native: native.status, analyzer: api.rows.map(row => row.code) });
         assert.equal(native.status, 0, native.stdout + native.stderr);
         assert.deepEqual(api.rows.map(row => row.code), phase === 'ascii' ? [] : [2322]);
+        if (values['check-guidance'] && phase === 'unicode') {
+          // The published setup instructions ask for this page to identify
+          // the checker. A zero-sized page must not hide a nonzero error total.
+          const setup = await query('typescript-diagnostic-summary', 'src/app.ts', 0);
+          assert.equal(setup.totalDiagnosticRows, 1);
+          assert.deepEqual(setup.rows, []);
+          assert.match(setup.displayText, /covering 0 of 1/);
+          assert.match(setup.displayText, /Severity \(all diagnostic rows\): error=1/);
+          assert.doesNotMatch(setup.displayText, /Clusters:/);
+          record('setup-summary', setup.displayText);
+        }
         await diagnostics(phase + '-view', html, phase === 'ascii' ? [] : ['nativeOnly']);
       }
     }

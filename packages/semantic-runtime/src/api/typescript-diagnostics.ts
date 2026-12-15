@@ -48,7 +48,7 @@ export function readSemanticTypeScriptDiagnostics(
     SemanticRuntimeAnswerResult.Answered,
     `Returned ${paged.rows.length} of ${rows.length} TypeScript diagnostic row(s).`,
     {
-      displayText: semanticTypeScriptDiagnosticsDisplayText(paged.rows, rows.length, typeScript),
+      displayText: semanticTypeScriptDiagnosticsDisplayText(paged.rows, rows, typeScript),
       typeScript,
       rows: paged.rows,
     },
@@ -68,10 +68,10 @@ export function readSemanticTypeScriptDiagnosticSummary(
   const typeScript = semanticTypeScriptEnvironmentSummary(typeSystem);
   return answer(
     SemanticRuntimeAnswerResult.Answered,
-    `Returned ${paged.rows.length} of ${rows.length} TypeScript diagnostic cluster(s) covering ${diagnosticRows.length} diagnostic row(s).`,
+    `Returned ${paged.rows.length} of ${rows.length} TypeScript diagnostic cluster(s); ${diagnosticRows.length} diagnostic row(s) in total.`,
     {
       totalDiagnosticRows: diagnosticRows.length,
-      displayText: semanticTypeScriptDiagnosticSummaryDisplayText(paged.rows, diagnosticRows.length, typeScript),
+      displayText: semanticTypeScriptDiagnosticSummaryDisplayText(paged.rows, diagnosticRows, typeScript),
       typeScript,
       rows: paged.rows,
     },
@@ -274,17 +274,15 @@ function typeScriptDiagnosticMatchesSource(
 
 function semanticTypeScriptDiagnosticsDisplayText(
   rows: readonly SemanticTypeScriptDiagnosticRow[],
-  totalRows: number,
+  allRows: readonly SemanticTypeScriptDiagnosticRow[],
   typeScript: SemanticTypeScriptDiagnosticsResult['typeScript'],
 ): string {
   const lines = [
-    `TypeScript diagnostics: returned ${rows.length} of ${totalRows} row(s).`,
+    `TypeScript diagnostics: returned ${rows.length} of ${allRows.length} row(s).`,
     semanticTypeScriptEnvironmentDisplayText(typeScript),
+    typeScriptDiagnosticTotalsText(allRows),
   ];
-  if (totalRows === 0) {
-    lines.push('Pressure: no ordinary TypeScript diagnostics in this locus.');
-  } else {
-    lines.push(`Severity: ${typeScriptDiagnosticCountDisplay(rows, (row) => row.severity)}.`);
+  if (rows.length > 0) {
     lines.push(`Codes: ${rows.slice(0, TYPESCRIPT_DIAGNOSTIC_DISPLAY_LIMIT).map((row) => row.diagnosticKind).join(', ')}${rows.length > TYPESCRIPT_DIAGNOSTIC_DISPLAY_LIMIT ? ', ...' : ''}.`);
     lines.push(`Samples: ${rows.slice(0, TYPESCRIPT_DIAGNOSTIC_DISPLAY_LIMIT).map((row) =>
       `${row.diagnosticKind}: ${trimTypeScriptDiagnosticMessage(row.message)}`
@@ -296,17 +294,16 @@ function semanticTypeScriptDiagnosticsDisplayText(
 
 function semanticTypeScriptDiagnosticSummaryDisplayText(
   rows: readonly SemanticTypeScriptDiagnosticSummaryRow[],
-  totalDiagnosticRows: number,
+  allRows: readonly SemanticTypeScriptDiagnosticRow[],
   typeScript: SemanticTypeScriptDiagnosticSummaryResult['typeScript'],
 ): string {
+  const covered = rows.reduce((count, row) => count + row.count, 0);
   const lines = [
-    `TypeScript diagnostic clusters: returned ${rows.length} cluster(s) covering ${totalDiagnosticRows} diagnostic row(s).`,
+    `TypeScript diagnostic clusters: ${rows.length} on this page, covering ${covered} of ${allRows.length} diagnostic row(s).`,
     semanticTypeScriptEnvironmentDisplayText(typeScript),
+    typeScriptDiagnosticTotalsText(allRows),
   ];
-  if (totalDiagnosticRows === 0) {
-    lines.push('Pressure: no ordinary TypeScript diagnostics in this locus.');
-  } else {
-    lines.push(`Severity: ${typeScriptDiagnosticCountDisplay(rows, (row) => row.severity)}.`);
+  if (rows.length > 0) {
     lines.push(`Clusters: ${rows.slice(0, TYPESCRIPT_DIAGNOSTIC_DISPLAY_LIMIT).map((row) =>
       `${row.diagnosticKind} ${row.severity} x${row.count} (${row.phase})`
     ).join(' | ')}.`);
@@ -315,19 +312,17 @@ function semanticTypeScriptDiagnosticSummaryDisplayText(
   return lines.join('\n');
 }
 
-function typeScriptDiagnosticCountDisplay<TRow>(
-  rows: readonly TRow[],
-  read: (row: TRow) => string,
-): string {
+function typeScriptDiagnosticTotalsText(rows: readonly SemanticTypeScriptDiagnosticRow[]): string {
+  if (rows.length === 0) return 'Pressure: no ordinary TypeScript diagnostics in this locus.';
   const counts = new Map<string, number>();
-  for (const row of rows) {
-    const key = read(row);
-    counts.set(key, (counts.get(key) ?? 0) + 1);
+  for (const { severity } of rows) {
+    counts.set(severity, (counts.get(severity) ?? 0) + 1);
   }
-  return [...counts.entries()]
+  const totals = [...counts.entries()]
     .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
     .map(([key, count]) => `${key}=${count}`)
     .join(', ');
+  return `Severity (all diagnostic rows): ${totals}.`;
 }
 
 function typeScriptDiagnosticSourceRoleCounts(
