@@ -38,8 +38,8 @@ cache management changes only in-memory analysis state.
 The latest hosted tarball is MCP 0.3.4. Its
 [package README](packages/mcp/README.md) links the versioned protocol reference.
 
-To keep MCP diagnostics aligned with the project's TypeScript, install the
-hosted release inside the Aurelia app:
+For TypeScript 7 apps, use [separate tools with a TypeScript 6 checker](packages/mcp/README.md#if-the-app-uses-typescript-7).
+For TypeScript `>=5.9 <7`, install the hosted release inside the Aurelia app:
 
 ```bash
 npm i -D https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.3.4/aurelia-ls-mcp-0.3.4.tgz

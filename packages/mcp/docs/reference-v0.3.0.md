@@ -13,9 +13,10 @@ For the change from 0.2.0, see the
 - TypeScript >=5.9 <7
 - An absolute `workspaceRoot` for workspace-scoped MCP calls
 
-Install the release inside the Aurelia app when TypeScript diagnostics should
-agree with its local `tsc`. The `typescript-diagnostic-summary` answer reports
-the package relationship:
+Install inside the app for a supported TypeScript peer. For TypeScript 7,
+use [separate tools](../README.md#if-the-app-uses-typescript-7).
+The `typescript-diagnostic-summary` answer reports the package relationship,
+not the compiler invoked by the build or the provider used by an editor:
 
 | Relation | Meaning |
 |---|---|

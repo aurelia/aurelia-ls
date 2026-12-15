@@ -21,13 +21,13 @@ from 0.2.0.
 
 ## Install The Published Release
 
-Use Node `>=22.13 <25` and an app-local TypeScript `>=5.9 <7`.
-The MCP server uses the TypeScript 5.9/6 checker API. If the app declares
-`typescript@7`, normal npm installation reports a peer dependency conflict
-(`ERESOLVE`) before the server starts.
+Use Node `>=22.13 <25` and TypeScript `>=5.9 <7` for the MCP server.
+If the app declares `typescript@7`, normal project-local npm installation
+reports a peer conflict (`ERESOLVE`). Use the [separate tools setup](#if-the-app-uses-typescript-7)
+instead of overriding that check.
 
-For diagnostics that should agree with project-local `tsc`, install the
-tarball as a dev dependency in the Aurelia app:
+For an app with a supported TypeScript version, install the tarball as a
+dev dependency in the Aurelia app:
 
 ```powershell
 npm i -D https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.3.4/aurelia-ls-mcp-0.3.4.tgz
@@ -57,30 +57,43 @@ For a quick trial:
 npx -y https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.3.4/aurelia-ls-mcp-0.3.4.tgz
 ```
 
-Direct URL `npx` runs in a temporary package-manager context. A project-local
-install lets the analyzer use the workspace's TypeScript package. Then call
-`aurelia_app_query` with `queryKind=typescript-diagnostic-summary` and prefer
-`relation=same-package`.
+Direct URL `npx` runs in a temporary package-manager context. To check a
+project-local install, call `aurelia_app_query` with
+`queryKind=typescript-diagnostic-summary`. Expect `relation=same-package`
+when the server and app share a supported TypeScript install. This compares
+packages, not the command that actually builds the app.
 
 ### If the app uses TypeScript 7
 
-Installing the server in a separate tools directory with TypeScript 6 can
-let it run alongside a TypeScript 7 project. **That does not give the server
-a TypeScript 7 checker.** A successful install, or even a correct rename,
-doesn't establish that the diagnostics agree.
+Keep the app's compiler. In an empty directory **outside** the app and its
+workspace, install the server with a TypeScript 6 checker:
+
+```sh
+npm init -y
+npm i -D typescript@6.0.3 https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.3.4/aurelia-ls-mcp-0.3.4.tgz
+node -p "require.resolve('@aurelia-ls/mcp/au-mcp.js')"
+```
+
+In the provider config, replace the path to `au-mcp.js` with the printed
+absolute path. Keep passing the **app's** absolute `workspaceRoot` on calls.
+With a regular TypeScript 7 install in the app, expect `analyzer=6.0.3`,
+`workspace=7.x` and `relation=different-version`. This is intentional.
+**The server is not using a TypeScript 7 checker.**
 
 For example, the [checker rehearsal](../../scripts/release-hosts/checker.mjs)
 uses a conditional type that takes the first character of a string. With
-an emoji first, the 7.0.2 compiler and the 6.0.3 checker select different
-members. A template can then report a missing member even though the app
+an emoji first, both 7.0.2 and 7.1.1-rc select a different member from the
+6.0.3 checker. A template can then report a missing member even though the app
 typechecks. Replacing the emoji with an ASCII character removes the
 disagreement in this example.
 
-Check the compiler actually used by the app and the analyzer and workspace
-versions in the diagnostic answer. A package alias can make the manifest
-version differ from the loaded API. For a TypeScript 7 build, verify findings
-with that build rather than changing working code to satisfy a different
-checker. The supported MCP peer range remains `>=5.9 <7`.
+Verify a version-sensitive finding with the app's actual build before
+editing. In a [side-by-side alias setup](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/),
+`typescript` can name a TypeScript 6 wrapper while `tsc` runs TypeScript 7.
+The wrapper's version can even differ from the API it loads. The published
+0.3.4 server can report the wrapper version as the analyzer version.
+Neither `same-package` nor a successful rename proves checker agreement.
+The TypeScript provider selected by your editor is another independent choice.
 
 ## Tool Surface
 
@@ -151,6 +164,7 @@ after removing private details.
 3. For checker issues, call `aurelia_app_query` with the same workspace and project, a workspace-relative
    TypeScript `sourceFilePath`, `queryKind: "typescript-diagnostic-summary"`, and `page: {"size":0}`.
    Include the analyzer version, workspace TypeScript version if available, and `versionRelation`.
+   Record the compiler version from the app's build separately, and the active editor provider if relevant.
 
 Share the reviewed summary. Raw replies and provider logs can contain absolute paths, project names, or
 authored text. Aurelia does not upload this support information.

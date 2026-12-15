@@ -1,8 +1,8 @@
 # MCP Provider Setup
 
-Install the MCP release tarball inside the Aurelia app before configuring any MCP
-client. The server requires Node `>=22.13 <25` and the TypeScript peer
-`>=5.9 <7`.
+The server requires Node `>=22.13 <25` and the TypeScript peer `>=5.9 <7`.
+For a TypeScript 7 app, use the [separate tools setup](../../README.md#if-the-app-uses-typescript-7).
+For a supported peer, install the release tarball inside the Aurelia app:
 
 ```bash
 npm i -D https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.3.4/aurelia-ls-mcp-0.3.4.tgz
@@ -30,10 +30,13 @@ After configuring the server, add the compact project-rule guidance from
 rule file for your MCP client. It teaches when to use Patterns, bundled docs,
 and `support.followUp` semantic-runtime verification.
 
+## Verify the checker
+
 After setup, restart the MCP client and run `aurelia_app_overview` or
 `aurelia_app_query` with `queryKind=typescript-diagnostic-summary`. A good
-project-local install reports a TypeScript relation of `same-package`.
+project-local install reports a TypeScript relation of `same-package`. A separate
+TypeScript 6 server alongside TypeScript 7 reports `different-version` by design.
 
 Global or user-profile installs are convenient, but they can resolve a different
-TypeScript package than the Aurelia app. Use project-local install for
-diagnostics that should agree with project-local `tsc`.
+TypeScript package than the Aurelia app. Verify version-sensitive findings with
+the app's actual build compiler.

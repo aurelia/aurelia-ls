@@ -1,6 +1,8 @@
 # Claude Code MCP Setup
 
-Install the MCP release tarball inside the Aurelia app:
+For TypeScript 7, use the [separate tools setup](../../README.md#if-the-app-uses-typescript-7)
+and substitute its absolute server path below. The checker will be TypeScript 6.
+For TypeScript `>=5.9 <7`, install the release tarball inside the app:
 
 ```bash
 npm i -D https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.3.4/aurelia-ls-mcp-0.3.4.tgz
@@ -35,7 +37,7 @@ claude mcp add --transport stdio au-mcp -- node --max-old-space-size=8192 ./node
 
 Use `/mcp` inside Claude Code, or `claude mcp list`, to check that the server is
 connected. Then verify with `aurelia_app_overview` or
-`typescript-diagnostic-summary`; prefer TypeScript `relation=same-package`.
+`typescript-diagnostic-summary` and [check the reported versions](README.md#verify-the-checker).
 
 If startup is slow on a large workspace, start Claude Code with a larger MCP
 startup timeout:

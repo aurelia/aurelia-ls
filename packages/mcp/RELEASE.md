@@ -122,8 +122,9 @@ Do not add npm publish steps to this flow yet.
 
 ## Recommended Project-Local Install
 
-For diagnostic-authoritative use, install the tarball as a dev
-dependency in the Aurelia app being analyzed:
+For an app with TypeScript `>=5.9 <7`, install the tarball as a dev
+dependency in the Aurelia app being analyzed. For TypeScript 7, use
+[separate tools](README.md#if-the-app-uses-typescript-7) instead.
 
 ```powershell
 npm i -D https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.3.4/aurelia-ls-mcp-0.3.4.tgz
@@ -162,7 +163,7 @@ and router-direct exclusion.
 When asking an AI to set this up, the useful instruction is:
 
 ```text
-Install the Aurelia MCP release tarball as a dev dependency in this project, then configure the MCP server for my MCP client using the provider guide in packages/mcp/docs/providers. After setup, call aurelia_app_query with queryKind=typescript-diagnostic-summary and confirm the TypeScript relation is same-package.
+Check the app's TypeScript version before installing Aurelia MCP. Use the project-local setup for a supported peer or the separate tools setup for TypeScript 7. Configure my client using packages/mcp/docs/providers. Call aurelia_app_query with queryKind=typescript-diagnostic-summary and report the analyzer and workspace versions separately from the app's build compiler.
 ```
 
 Run the local-install smoke before treating this path as release-ready:
@@ -189,8 +190,9 @@ Use the release asset URL directly in an MCP client config:
 Direct URL `npx` is convenient for smoke testing, but it installs the server in
 a temporary package-manager context. TypeScript diagnostics may therefore
 reflect that temporary install context unless the MCP-reported TypeScript
-environment says `relation=same-package`. Prefer the project-local install path
-for serious diagnostics, app repair, or release acceptance.
+environment says `relation=same-package`. Use a project-local install for
+supported peers. Check version-sensitive findings against the actual build
+even when the versions match, particularly with aliases.
 
 Do not recommend global installs for ordinary users. A global install
 can be useful for maintainers, but it is easy to mistake global TypeScript

@@ -1,6 +1,8 @@
 # Claude Desktop MCP Setup
 
-Install the MCP release tarball inside the Aurelia app:
+For TypeScript 7, use the [separate tools setup](../../README.md#if-the-app-uses-typescript-7)
+and substitute its absolute server path below. The checker will be TypeScript 6.
+For TypeScript `>=5.9 <7`, install the release tarball inside the app:
 
 ```bash
 npm i -D https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.3.4/aurelia-ls-mcp-0.3.4.tgz
@@ -33,7 +35,7 @@ directory:
 ```
 
 Fully quit and restart Claude Desktop after editing the config. Then ask Claude
-to use `aurelia_app_overview` on the Aurelia app and confirm that the TypeScript
-relation is `same-package`.
+to use `aurelia_app_overview` on the Aurelia app and
+[check the reported versions](README.md#verify-the-checker).
 
 Reference: [MCP local server setup for Claude Desktop](https://modelcontextprotocol.io/docs/develop/connect-local-servers).

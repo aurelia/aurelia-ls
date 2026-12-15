@@ -1,6 +1,8 @@
 # Codex MCP Setup
 
-Install the MCP release tarball inside the Aurelia app:
+For TypeScript 7, use the [separate tools setup](../../README.md#if-the-app-uses-typescript-7)
+and substitute its absolute server path below. The checker will be TypeScript 6.
+For TypeScript `>=5.9 <7`, install the release tarball inside the app:
 
 ```bash
 npm i -D https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.3.4/aurelia-ls-mcp-0.3.4.tgz
@@ -24,8 +26,8 @@ Restart Codex after changing MCP config. In Codex CLI, `/mcp` shows configured
 servers and their connection state.
 
 Verify with `aurelia_app_overview` or `aurelia_app_query` using
-`queryKind=typescript-diagnostic-summary`. A good project-local install reports
-TypeScript `relation=same-package`.
+`queryKind=typescript-diagnostic-summary` and
+[check the reported versions](README.md#verify-the-checker).
 
 Some Codex tool-search surfaces can lag behind the directly registered MCP
 tools. If a search-style lookup does not show the Aurelia tools after setup,

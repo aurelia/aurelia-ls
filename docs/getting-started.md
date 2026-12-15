@@ -113,8 +113,8 @@ writes; cache management changes only in-memory analysis state.
 The latest hosted release is 0.3.4. See the
 [MCP package README](../packages/mcp/README.md) for the versioned protocol reference.
 
-To align MCP diagnostics with the project's TypeScript, install the hosted MCP
-release tarball inside the project being analyzed:
+For TypeScript 7 apps, use [separate tools with a TypeScript 6 checker](../packages/mcp/README.md#if-the-app-uses-typescript-7).
+For TypeScript `>=5.9 <7`, install the hosted release inside the Aurelia app:
 
 ```bash
 npm i -D https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.3.4/aurelia-ls-mcp-0.3.4.tgz
@@ -135,8 +135,9 @@ default published server.
 
 After restarting the client, call `aurelia_app_query` with
 `queryKind=typescript-diagnostic-summary`. Project-local installation should
-report `relation=same-package`. The response tells you when the analyzer uses a
-different TypeScript package or cannot find the workspace installation.
+report `relation=same-package`. A separate TypeScript 6 checker alongside
+TypeScript 7 reports `different-version` by design. Verify version-sensitive
+findings with the compiler that actually builds your app.
 
 ## Building From Source
 

@@ -1,6 +1,8 @@
 # VS Code MCP Setup
 
-Install the MCP release tarball inside the Aurelia app:
+For TypeScript 7, use the [separate tools setup](../../README.md#if-the-app-uses-typescript-7)
+and substitute its absolute server path below. The checker will be TypeScript 6.
+For TypeScript `>=5.9 <7`, install the release tarball inside the app:
 
 ```bash
 npm i -D https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.3.4/aurelia-ls-mcp-0.3.4.tgz
@@ -30,7 +32,7 @@ starts the server.
 
 Use the command palette entries `MCP: List Servers` and `MCP: Show Output` to
 check the server state and logs. Then verify with `aurelia_app_overview` or
-`typescript-diagnostic-summary`; prefer TypeScript `relation=same-package`.
+`typescript-diagnostic-summary` and [check the reported versions](README.md#verify-the-checker).
 
 References:
 
