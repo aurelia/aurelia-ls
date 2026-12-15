@@ -4,6 +4,7 @@ import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-
 import type { ConfigurationKernelEmission } from '../configuration/configuration-kernel-emitter.js';
 import type { ConfigurationStep } from '../configuration/configuration-sequence.js';
 import { ConfigurationProductDetails } from '../configuration/product-details.js';
+import { BindingContextKind, type BindingScope } from '../configuration/scope.js';
 import type { ProjectBootFrame, SourceFileAdmission } from '../boot/frames.js';
 import { semanticSourceReferenceHostPath } from '../boot/source-ownership.js';
 import type { AddressHandle, IdentityHandle, ProductHandle } from '../kernel/handles.js';
@@ -37,6 +38,12 @@ import {
   RuntimeBindingTargetKind,
   RuntimeBindingTargetOperationKind,
 } from '../template/runtime-binding.js';
+import type { AccessScopeExpression, CallScopeExpression, ExpressionAstNode } from '../expression/ast.js';
+import { runtimeAssignmentTargetAstForExpression } from '../expression/runtime-assignment.js';
+import { literalPropertyKeyForExpression } from '../type-system/expression-access-target.js';
+import { TypeSystemHotDetails } from '../type-system/product-details.js';
+import { bindingExpressionAstForProductChain } from '../template/expression-parse-product.js';
+import { RuntimeExpressionAccessRole } from '../runtime-expression/runtime-expression-access-use.js';
 import { unwrapExpressionAstNodeParens } from '../expression/parse-result-inspection.js';
 import { RuntimeExpressionHotDetails, RuntimeExpressionProductDetails } from '../runtime-expression/product-details.js';
 import { RuntimeControllerCreationKind } from '../template/runtime-controller.js';
@@ -1560,18 +1567,30 @@ function collectServiceInteractionBindings(
   for (const flow of dataFlows) {
     const componentClassName = classByElement.get(flow.definitionName);
     const sourceName = flow.sourceName;
-    if (componentClassName == null || sourceName == null) continue;
+    const handles = flow.handles;
+    if (componentClassName == null || sourceName == null || handles?.bindingScopeProductHandle == null) continue;
+    const scope = store.readProductDetail(ConfigurationProductDetails.BindingScope, handles.bindingScopeProductHandle);
+    if (scope == null) continue;
+    const seen = new Map<ServiceSite, Set<string>>();
 
     const record = (
-      root: string,
+      root: AccessScopeExpression | CallScopeExpression,
       site: ServiceSite,
       operation: ApplicationServiceInteractionOperationKind,
       member: string,
+      assignsRoot: boolean,
     ): void => {
       const interaction = 'operationKind' in site;
       const role = interaction ? site.targetRole : site.keyDeclarationRole;
       const target = interaction ? site.targetClassName : site.keyDeclarationName;
       if (role == null || target == null) return;
+      // The same declared member can occur twice in one expression or both halves
+      // of a two-way binding. Keep different injection sites and operations separate.
+      const key = operation + ':' + member;
+      const previous = seen.get(site);
+      if (previous?.has(key) || !scopeMemberOwnsSite(store, emission, scope, root, site, assignsRoot)) return;
+      if (previous == null) seen.set(site, new Set([key]));
+      else previous.add(key);
       count++;
       if (detail == null) return;
       detail.rows.push({
@@ -1579,7 +1598,7 @@ function collectServiceInteractionBindings(
         componentClassName,
         bindingSourceKind: flow.sourceKind,
         bindingSourceName: sourceName,
-        bindingSourceRootName: root,
+        bindingSourceRootName: root.name.name,
         bindingDirection: flow.direction,
         bindingTargetProperty: flow.targetProperty,
         interactionOperationKind: operation,
@@ -1592,26 +1611,40 @@ function collectServiceInteractionBindings(
       });
     };
 
-    const direct = singleSourceRootName(flow.sourceRootName);
-    if (direct != null) {
-      const key = semanticApplicationComponentMemberKey(componentClassName, direct);
-      let members: readonly string[] | undefined;
-      for (const site of injected.get(key) ?? []) {
-        if (!dataFlowRootSlotMatchesSourcePath(store, emission, flow, direct, site.sourcePath)) continue;
-        members ??= serviceInteractionBindingMemberNames(store, flow, direct);
-        for (const operation of serviceInteractionOperationKindsForDataFlow(flow)) {
-          for (const member of members) {
-            record(direct, site, operation, member);
-          }
+    const listener = flow.valueChannelKind === RuntimeBindingValueChannelKind.EventHandlerInvocation;
+    const handler = listener ? listenerCallee(store, flow) : null;
+    for (const handle of handles.accessUseProductHandles) {
+      const use = store.readProductDetail(RuntimeExpressionProductDetails.AccessUse, handle);
+      if (use?.occurrenceHandle == null || use.lexicalLocal || use.scopeProductHandle !== scope.productHandle) continue;
+      const node = store.readHotDetail(RuntimeExpressionHotDetails.TemplateAccessOccurrence, use.occurrenceHandle)?.expression;
+      if (node == null || (listener && node !== handler)) continue;
+      const write = use.role === RuntimeExpressionAccessRole.WriteTarget;
+      if (node.$kind === 'AccessScope' || node.$kind === 'CallScope') {
+        const key = semanticApplicationComponentMemberKey(componentClassName, node.name.name);
+        for (const site of byMember.get(key) ?? []) {
+          record(node, site, site.operationKind, site.memberName, write);
         }
+        continue;
       }
-    }
-    const member = bindingComponentMemberNameForDataFlow(flow);
-    if (member != null) {
-      const key = semanticApplicationComponentMemberKey(componentClassName, member);
-      for (const site of byMember.get(key) ?? []) {
-        record(member, site, site.operationKind, site.memberName);
+      if (node.$kind !== 'AccessMember' && node.$kind !== 'CallMember' && node.$kind !== 'AccessKeyed') continue;
+      // A write to state.profile.name targets the profile branch. Walk the receiver
+      // spine only: a separate read used to compute a key is not a write target.
+      let access = node;
+      let root = unwrapExpressionAstNodeParens(access.object);
+      while (write && (root.$kind === 'AccessMember' || root.$kind === 'AccessKeyed')) {
+        access = root;
+        root = unwrapExpressionAstNodeParens(access.object);
       }
+      if (root.$kind !== 'AccessScope') continue;
+      const key = semanticApplicationComponentMemberKey(componentClassName, root.name.name);
+      const sites = injected.get(key);
+      if (sites == null) continue;
+      const member = directServiceMember(access);
+      if (member == null) continue;
+      const operation = serviceAccessOperation(flow, write);
+      if (operation == null) continue;
+      // Writing a member of an injected object still reads the injection itself.
+      for (const site of sites) record(root, site, operation, member, false);
     }
   }
   detail?.rows.sort((left, right) =>
@@ -1682,120 +1715,61 @@ function serviceInjectionSitesByComponentMember(
   return injectionsByMember;
 }
 
-function dataFlowRootSlotMatchesSourcePath(
+/**
+ * Class/name matches only nominate a site. Require the actual slot's owning declaration:
+ * an inline local, a different component or a static namesake may even be in the same file.
+ */
+function scopeMemberOwnsSite(
   store: KernelStore,
   emission: AureliaAppWorldProjectEmission,
-  dataFlow: SemanticBindingDataFlowRow,
-  sourceRootName: string,
-  sourcePath: string,
+  scope: BindingScope,
+  root: AccessScopeExpression | CallScopeExpression,
+  site: ServiceSite,
+  assignsRoot: boolean,
 ): boolean {
-  const scopeProductHandle = dataFlow.handles?.bindingScopeProductHandle ?? null;
-  if (scopeProductHandle == null) {
-    return false;
-  }
-  const scope = store.productDetails.read(ConfigurationProductDetails.BindingScope, scopeProductHandle);
-  const slot = scope?.locate(sourceRootName).slot ?? null;
-  const slotSourcePath = projectSourcePathForAddress(store, emission, slot?.sourceAddressHandle ?? null);
-  const sourceResolution = emission.project.sourceOwnership.resolveProjectPath(sourcePath);
-  return slotSourcePath != null
-    && sourceResolution.kind === 'resolved'
-    && slotSourcePath === sourceResolution.source.projectPath;
+  const { context, slot } = scope.locate(root.name.name, root.ancestor);
+  if (context?.contextKind !== BindingContextKind.ViewModel || slot?.targetTypeMemberHandle == null) return false;
+  const member = store.readHotDetail(TypeSystemHotDetails.TypeMember, slot.targetTypeMemberHandle);
+  const source = emission.typeSystem.readProgramSourceFileByProjectPath(site.sourcePath);
+  return source != null && member?.carrier?.declarations.some(declaration =>
+    declaration.getSourceFile() === source && declaration.getStart(source) <= site.start && site.end <= declaration.end
+    && !(assignsRoot ? ts.isGetAccessorDeclaration(declaration) : ts.isSetAccessorDeclaration(declaration))
+  ) === true;
 }
 
-function bindingComponentMemberNameForDataFlow(dataFlow: SemanticBindingDataFlowRow): string | null {
-  switch (dataFlow.sourceKind) {
-    case RuntimeBindingDataFlowSourceKind.ScopeName:
-      return dataFlow.sourceName;
-    case RuntimeBindingDataFlowSourceKind.Member:
-    case RuntimeBindingDataFlowSourceKind.Keyed:
-    case RuntimeBindingDataFlowSourceKind.Other:
-      return singleSourceRootName(dataFlow.sourceRootName);
-    default:
-      return null;
-  }
+function directServiceMember(
+  node: Extract<ExpressionAstNode, { $kind: 'AccessMember' | 'CallMember' | 'AccessKeyed' }>,
+): string | null {
+  if (node.$kind !== 'AccessKeyed') return node.name.name;
+  let key = node.key;
+  while (key.$kind === 'Paren') key = key.expression;
+  return literalPropertyKeyForExpression(key);
 }
 
-function serviceInteractionOperationKindsForDataFlow(
+/** An event's argument reads are not additional handlers. */
+function listenerCallee(store: KernelStore, flow: SemanticBindingDataFlowRow): ExpressionAstNode | null {
+  const expression = bindingExpressionAstForProductChain(
+    store, flow.handles?.expressionProductHandle ?? null, flow.expressionChainIndex ?? 0,
+  );
+  if (expression == null) return null;
+  const target = runtimeAssignmentTargetAstForExpression(expression);
+  return target.$kind === 'CallFunction' ? unwrapExpressionAstNodeParens(target.func) : target;
+}
+
+function serviceAccessOperation(
   dataFlow: SemanticBindingDataFlowRow,
-): readonly ApplicationServiceInteractionOperationKind[] {
-  if (dataFlow.valueChannelKind === RuntimeBindingValueChannelKind.EventHandlerInvocation) {
-    return ['call'];
-  }
-  switch (dataFlow.direction) {
-    case RuntimeBindingDataFlowDirection.SourceRead:
-    case RuntimeBindingDataFlowDirection.SourceToTarget:
-      return ['read'];
-    case RuntimeBindingDataFlowDirection.TargetToSource:
-      return dataFlowIsWritable(dataFlow) ? ['write'] : [];
-    case RuntimeBindingDataFlowDirection.TwoWay:
-      return dataFlowIsWritable(dataFlow) ? ['read', 'write'] : ['read'];
-    default:
-      return [];
-  }
+  write: boolean,
+): ApplicationServiceInteractionOperationKind | null {
+  if (dataFlow.valueChannelKind === RuntimeBindingValueChannelKind.EventHandlerInvocation) return 'call';
+  if (dataFlow.direction === RuntimeBindingDataFlowDirection.Open) return null;
+  if (!write) return dataFlow.direction === RuntimeBindingDataFlowDirection.TargetToSource ? null : 'read';
+  return (dataFlow.direction === RuntimeBindingDataFlowDirection.TargetToSource
+    || dataFlow.direction === RuntimeBindingDataFlowDirection.TwoWay) && dataFlowIsWritable(dataFlow) ? 'write' : null;
 }
 
 function dataFlowIsWritable(dataFlow: SemanticBindingDataFlowRow): boolean {
   return dataFlow.sourceAssignmentKind === RuntimeBindingDataFlowSourceAssignmentKind.RuntimeAssignable
     || dataFlow.sourceAssignmentKind === RuntimeBindingDataFlowSourceAssignmentKind.RuntimeAssignableWithTypeScriptStrictness;
-}
-
-function serviceInteractionBindingMemberName(sourceName: string, sourceRootName: string): string {
-  const memberName = sourceName === sourceRootName || !sourceName.startsWith(`${sourceRootName}.`)
-    ? sourceName
-    : sourceName.slice(sourceRootName.length + 1);
-  return stripTrailingCallDisplay(memberName);
-}
-
-function serviceInteractionBindingMemberNames(
-  store: KernelStore,
-  flow: SemanticBindingDataFlowRow,
-  rootName: string,
-): readonly string[] {
-  if (flow.sourceName == null) return [];
-  // A listener describes the invoked handler, not all of its argument reads.
-  if (flow.valueChannelKind === RuntimeBindingValueChannelKind.EventHandlerInvocation) {
-    return [serviceInteractionBindingMemberName(flow.sourceName, rootName)];
-  }
-
-  // Follow the flow's own accesses. Result observations can carry the display of a
-  // whole binary expression but have no authored member token. Nested paths contribute
-  // their direct root member once, even when a two-way binding spends it twice.
-  const names = new Set<string>();
-  for (const handle of flow.handles?.accessUseProductHandles ?? []) {
-    const use = store.readProductDetail(RuntimeExpressionProductDetails.AccessUse, handle);
-    if (use?.occurrenceHandle == null || use.lexicalLocal
-      || use.scopeProductHandle !== flow.handles?.bindingScopeProductHandle) continue;
-    const node = store.readHotDetail(RuntimeExpressionHotDetails.TemplateAccessOccurrence, use.occurrenceHandle)?.expression;
-    if (node?.$kind !== 'AccessMember' && node?.$kind !== 'CallMember') continue;
-    const receiver = unwrapExpressionAstNodeParens(node.object);
-    if (receiver.$kind === 'AccessScope' && receiver.name.name === rootName) names.add(node.name.name);
-  }
-  return names.size > 0 ? [...names] : [serviceInteractionBindingMemberName(flow.sourceName, rootName)];
-}
-
-function stripTrailingCallDisplay(sourceName: string): string {
-  if (!sourceName.endsWith(')')) {
-    return sourceName;
-  }
-  let depth = 0;
-  for (let index = sourceName.length - 1; index >= 0; index -= 1) {
-    const char = sourceName[index];
-    if (char === ')') {
-      depth += 1;
-    } else if (char === '(') {
-      depth -= 1;
-      if (depth === 0) {
-        return sourceName.slice(0, index);
-      }
-    }
-  }
-  return sourceName;
-}
-
-function singleSourceRootName(sourceRootName: string | null): string | null {
-  return sourceRootName == null || sourceRootName.includes(',')
-    ? null
-    : sourceRootName;
 }
 
 export function semanticApplicationComponentMemberKey(className: string, memberName: string): string {

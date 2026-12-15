@@ -170,3 +170,117 @@ test('binding results, nested values and callback locals do not become extra ser
     )).toBe(true);
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 60_000);
+
+async function serviceView(html: string, inline = false) {
+  const workspaceRoot = path.resolve(import.meta.dirname, '../fixtures/pressure/listener-method-reference');
+  const component = path.join(workspaceRoot, 'src/listener-method-reference-app');
+  const script = `import { resolve } from '@aurelia/kernel';
+    import { customElement } from '@aurelia/runtime-html';
+    import { ListenerState } from './state/listener-state';
+    ${inline ? '' : "import template from './listener-method-reference-app.html';"}
+    @customElement({ name: 'listener-method-reference-app', template: ${inline ? JSON.stringify(html) : 'template'} })
+    export class ListenerMethodReferenceApp {
+      static readonly state = resolve(ListenerState);
+      readonly state = resolve(ListenerState);
+      key: string = 'submittedCount';
+      get total() { return this.state.submittedCount; }
+    }`;
+  const overlay = new Map([[component + '.ts', script], [component + '.html', inline ? '' : html]]);
+  const runtime = await createSemanticRuntime({
+    workspaceRoot,
+    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost({
+      readFile: file => overlay.get(path.resolve(file)),
+      fileExists: file => overlay.has(path.resolve(file)) || undefined,
+    })),
+  });
+  try {
+    const app = await runtime.openApp({ analysisDepth: 'binding-observation' });
+    const rows = app.appTopology().value.serviceInteractionBindings;
+    expect(app.overview().value.topology.value.counts.serviceInteractionBindings).toBe(rows.length);
+    return { rows, text: inline ? script : html };
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}
+
+test.each([false, true])('service and getter links follow the resolved slot and explicit parent (inline=%s)', async inline => {
+  const { rows, text } = await serviceView([
+    '<span>${total}</span>',
+    '<span repeat.for="total of [42]">${total} ${$parent.total}</span>',
+    '<span repeat.for="state of []">${state.lastEventType} ${$parent.state.lastEventType}</span>',
+  ].join(''), inline);
+  expect(rows.map(row => [text.slice(row.bindingSource!.start!, row.bindingSource!.end!), row.interactionMemberName]))
+    .toEqual([
+      ['$parent.state.lastEventType', 'lastEventType'],
+      ['total', 'submittedCount'],
+      ['$parent.total', 'submittedCount'],
+    ]);
+}, 60_000);
+
+test('literal keys identify members, while unknown keys cannot name a read, write or handler', async () => {
+  const render = (expression: string) => '<span>${' + expression + '}</span>';
+  const html = [
+    render("state['submittedCount'] + state['lastEventType']"),
+    render("state.submittedCount + state['lastEventType']"),
+    render("state.submittedCount + state[key]"),
+    render("state['submittedCount'] + state['submittedCount']"),
+    render("state[('lastEventType')].length"),
+    render("state?.['lastEventType']"),
+    render('state[key]'),
+    '<input value.two-way="state[\'lastEventType\']">',
+    '<input value.two-way="state[key]">',
+    '<input value.two-way="state[state.lastEventType]">',
+    '<button click.trigger="state[\'submitWithEvent\'](state.submittedCount)">x</button>',
+    '<button click.trigger="state[key](state.submittedCount)">x</button>',
+    '<button click.trigger="state.submitWithEvent(state.submittedCount)">x</button>',
+  ];
+  const { rows } = await serviceView(html.join('\n'));
+  const byLine = html.map(() => [] as string[]);
+  for (const row of rows) {
+    const line = html.join('\n').slice(0, row.bindingSource!.start!).split('\n').length - 1;
+    byLine[line]!.push(row.interactionOperationKind + ':' + row.interactionMemberName);
+  }
+  expect(byLine).toEqual([
+    ['read:lastEventType', 'read:submittedCount'],
+    ['read:lastEventType', 'read:submittedCount'],
+    ['read:submittedCount'],
+    ['read:submittedCount'],
+    ['read:lastEventType'],
+    ['read:lastEventType'],
+    [],
+    ['read:lastEventType', 'write:lastEventType'],
+    [],
+    ['read:lastEventType'],
+    ['call:submitWithEvent'],
+    [],
+    ['call:submitWithEvent'],
+  ]);
+}, 60_000);
+
+test('only an assignment to an accessor reaches its setter, including alongside a second interpolation', async () => {
+  const workspaceRoot = path.resolve(import.meta.dirname, '../fixtures/pressure/mixed-form-surfaces');
+  const runtime = await createSemanticRuntime({ workspaceRoot });
+  try {
+    const app = await runtime.openApp({ analysisDepth: 'binding-observation' });
+    const rows = app.appTopology().value.serviceInteractionBindings.filter(row => row.bindingSourceRootName === 'selectedTicketId');
+    const reads = rows.filter(row => row.interactionOperationKind === 'read');
+    expect(reads.some(row => row.bindingSourceName.includes('shellTone'))).toBe(true);
+    expect(reads.some(row => row.bindingTargetProperty === 'ticketId')).toBe(true);
+    expect(rows.filter(row => row.interactionOperationKind === 'write')).toMatchObject([
+      { bindingTargetProperty: 'value', interactionMemberName: 'selectedTicketId' },
+    ]);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
+test('an indexed write to a nested service value keeps the root member, not the index', async () => {
+  const workspaceRoot = path.resolve(import.meta.dirname, '../fixtures/pressure/keyed-form-source-bindings');
+  const runtime = await createSemanticRuntime({ workspaceRoot });
+  try {
+    const app = await runtime.openApp({ analysisDepth: 'binding-observation' });
+    const links = app.appTopology().value.serviceInteractionBindings;
+    for (const [source, member] of [['state.flags[0]', 'flags'], ['state.selectedByTagId[tag.id]', 'selectedByTagId']]) {
+      expect(links.filter(row => row.bindingSourceName === source)).toMatchObject([
+        { interactionOperationKind: 'read', interactionMemberName: member },
+        { interactionOperationKind: 'write', interactionMemberName: member },
+      ]);
+    }
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
