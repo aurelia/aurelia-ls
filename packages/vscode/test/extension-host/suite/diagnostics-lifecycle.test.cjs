@@ -227,6 +227,12 @@ async function passiveDiskChanges(root, config, admitted, target, peer) {
   const sibling = expectedRows(peer.html, "greeting", "peerSentinel");
   const rows = document => diagnosticRows(document, aureliaDiagnostics(document.uri));
   const closed = new Set([config, target.model, peer.model].map(file => vscode.Uri.file(file).toString()));
+  // Establish the foreground window before it has two editor groups. Switching
+  // groups in a background workbench can leave the peer and target both
+  // claiming Monaco text focus, even with the right activeTextEditor.
+  const page = await connectEditorUi();
+  await page.bringToFront();
+  await page.waitForFunction(() => document.hasFocus());
   const peerDocument = await showDocument(peer.uri);
   await expectAureliaProblem(peer.uri, "peerSentinel", "the independent peer");
   assert.deepStrictEqual(rows(peerDocument), sibling);
@@ -312,7 +318,6 @@ async function passiveDiskChanges(root, config, admitted, target, peer) {
     // puts the old range back in the right place, so verify before Undo.
     // Enter and undo one character in the same foreground editor. Focusing
     // a background model only at Undo left the shortcut's recipient unclear.
-    const page = await connectEditorUi();
     const range = new vscode.Selection(document.positionAt(full[0].start), document.positionAt(full[0].end));
     editor.selection = range;
     await vscode.commands.executeCommand("workbench.action.focusActiveEditorGroup");

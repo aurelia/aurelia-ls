@@ -55,10 +55,11 @@ Guidelines:
   after rollback, native-provider pass-through, live resource/definition projection,
   quiet configuration defaults, command/view activation, and workspace-root
   retirement. The rename and product/support Worker shards use a private loopback
-  workbench connection for literal F2 and Undo. The latter observes the external
-  changes before connecting to the renderer. It types one character over the
-  selected name, checks both diagnostic ranges and requires one Undo shortcut
-  and one real Undo event on the same template, followed by restored diagnostics.
+  workbench connection for literal F2 and Undo. The latter establishes window
+  focus before opening the two editor groups, then observes external changes
+  without refocusing or issuing requests. Only after those checks does it type
+  over the selected name, check both diagnostic ranges and require one Undo
+  shortcut and one real Undo edit on the same template, followed by restored diagnostics.
   Set `AURELIA_LS_EXTENSION_HOST_GREP` to a Mocha grep pattern when
   iterating on one host journey, or pass
   `--shard=worker-lifecycle|rename-reliability|product-support` directly to the
