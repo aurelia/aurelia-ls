@@ -576,63 +576,63 @@ const contractSuites = [
 ];
 
 const args = parseArgs(process.argv.slice(2));
-
-if (args.list) {
-  printList();
-  process.exit(0);
-}
-
 const selected = selectedContracts(args);
 if (selected.length === 0) {
   console.error('No contract scripts matched the requested filters.');
   printUsage();
-  process.exit(1);
+  process.exitCode = 1;
+} else if (args.list) {
+  printList(selected);
+} else {
+  await runContracts(args, selected);
 }
 
-console.log('semantic-runtime semantic contract suite');
-console.log(`routes: ${args.routes.size === 0 ? 'all' : [...args.routes].join(',')}`);
-console.log(`domains: ${args.domains.size === 0 ? 'all' : [...args.domains].join(',')}`);
-console.log(`tiers: ${args.tiers.size === 0 ? 'all' : [...args.tiers].join(',')}`);
-console.log(`scripts: ${selected.length}`);
-for (const entry of selected) {
-  console.log(`- ${entry.routeId}/${entry.tier}: ${entry.script} :: ${entry.summary}`);
-}
+async function runContracts(args, selected) {
+  console.log('semantic-runtime semantic contract suite');
+  console.log(`routes: ${args.routes.size === 0 ? 'all' : [...args.routes].join(',')}`);
+  console.log(`domains: ${args.domains.size === 0 ? 'all' : [...args.domains].join(',')}`);
+  console.log(`tiers: ${args.tiers.size === 0 ? 'all' : [...args.tiers].join(',')}`);
+  console.log(`scripts: ${selected.length}`);
+  for (const entry of selected) {
+    console.log(`- ${entry.routeId}/${entry.tier}: ${entry.script} :: ${entry.summary}`);
+  }
 
-if (!args.skipBuild) {
-  await runCommand(process.execPath, [require.resolve('typescript/bin/tsc'), '-p', 'tsconfig.json'], {
-    verbose: args.verbose,
-  });
-}
+  if (!args.skipBuild) {
+    await runCommand(process.execPath, [require.resolve('typescript/bin/tsc'), '-p', 'tsconfig.json'], {
+      verbose: args.verbose,
+    });
+  }
 
-const failures = [];
-const started = performance.now();
-for (const entry of selected) {
-  const entryStarted = performance.now();
-  const result = await runCommand(process.execPath, [path.join(packageRoot, 'scripts', entry.script)], {
-    allowFailure: true,
-    verbose: args.verbose,
-  });
-  const milliseconds = performance.now() - entryStarted;
-  if (result.exitCode === 0) {
-    console.log(`contract ok: ${entry.script} (${milliseconds.toFixed(1)}ms)`);
-  } else {
-    failures.push(`${entry.script} exited with ${result.exitCode}`);
-    console.error(`contract failed: ${entry.script} (${milliseconds.toFixed(1)}ms)`);
-    if (result.output.trim().length > 0) {
-      console.error(result.output.trim());
+  const failures = [];
+  const started = performance.now();
+  for (const entry of selected) {
+    const entryStarted = performance.now();
+    const result = await runCommand(process.execPath, [path.join(packageRoot, 'scripts', entry.script)], {
+      allowFailure: true,
+      verbose: args.verbose,
+    });
+    const milliseconds = performance.now() - entryStarted;
+    if (result.exitCode === 0) {
+      console.log(`contract ok: ${entry.script} (${milliseconds.toFixed(1)}ms)`);
+    } else {
+      failures.push(`${entry.script} exited with ${result.exitCode}`);
+      console.error(`contract failed: ${entry.script} (${milliseconds.toFixed(1)}ms)`);
+      if (result.output.trim().length > 0) {
+        console.error(result.output.trim());
+      }
     }
   }
-}
 
-const summary = {
-  ok: failures.length === 0,
-  scripts: selected.length,
-  failures,
-  elapsedMilliseconds: Math.round(performance.now() - started),
-};
-console.log(JSON.stringify(summary, null, 2));
-if (failures.length > 0) {
-  process.exitCode = 1;
+  const summary = {
+    ok: failures.length === 0,
+    scripts: selected.length,
+    failures,
+    elapsedMilliseconds: Math.round(performance.now() - started),
+  };
+  console.log(JSON.stringify(summary, null, 2));
+  if (failures.length > 0) {
+    process.exitCode = 1;
+  }
 }
 
 function contract(routeId, tier, domains, script, summary, options = {}) {
@@ -671,14 +671,14 @@ function parseArgs(rawArgs) {
     }
     if (arg === '--route' || arg === '--domain' || arg === '--tier') {
       const value = rawArgs[index + 1];
-      if (value == null) {
+      if (value == null || value.startsWith('--')) {
         throw new Error(`${arg} requires a value.`);
       }
       addFilter(parsed, arg.slice(2), value);
       index += 1;
       continue;
     }
-    const equalMatch = arg.match(/^--(route|domain|tier)=(.+)$/);
+    const equalMatch = arg.match(/^--(route|domain|tier)=(.*)$/);
     if (equalMatch != null) {
       addFilter(parsed, equalMatch[1], equalMatch[2]);
       continue;
@@ -689,10 +689,10 @@ function parseArgs(rawArgs) {
 }
 
 function addFilter(parsed, kind, rawValue) {
-  const values = rawValue
-    .split(/[;,]/)
-    .map((value) => value.trim())
-    .filter((value) => value.length > 0);
+  const values = rawValue.split(/[;,]/).map((value) => value.trim());
+  if (values.includes('')) {
+    throw new Error(`--${kind} requires a nonempty value for each filter.`);
+  }
   const target = kind === 'route'
     ? parsed.routes
     : kind === 'domain'
@@ -704,39 +704,28 @@ function addFilter(parsed, kind, rawValue) {
 }
 
 function selectedContracts(filters) {
-  return contractSuites.filter((entry) => {
-    if (filters.routes.size > 0 && !contractRouteMatches(entry, filters.routes)) {
-      return false;
-    }
-    if (filters.domains.size > 0 && !entry.domains.some((domain) => filters.domains.has(domain))) {
-      return false;
-    }
-    if (filters.tiers.size > 0 && !filters.tiers.has(entry.tier)) {
-      return false;
-    }
-    return true;
-  });
+  const route = contractFilter('route', filters.routes, (entry, value) =>
+    [entry.routeId, ...entry.routeAliases].some((id) => id === value || id.startsWith(`${value}.`)));
+  const domain = contractFilter('domain', filters.domains, (entry, value) => entry.domains.includes(value));
+  const tier = contractFilter('tier', filters.tiers, (entry, value) => entry.tier === value);
+  return contractSuites.filter((entry) => route(entry) && domain(entry) && tier(entry));
 }
 
-function routeMatches(routeId, routeFilters) {
-  for (const routeFilter of routeFilters) {
-    if (routeId === routeFilter || routeId.startsWith(`${routeFilter}.`)) {
-      return true;
+// Validate each alternative against the whole registry. A different filter may
+// legitimately narrow the union, but must not hide a misspelled selector.
+function contractFilter(kind, values, matches) {
+  for (const value of values) {
+    if (!contractSuites.some((entry) => matches(entry, value))) {
+      throw new Error(`Unknown contract --${kind} value '${value}'. Use --list to see available filters.`);
     }
   }
-  return false;
+  const alternatives = [...values];
+  return (entry) => alternatives.length === 0 || alternatives.some((value) => matches(entry, value));
 }
 
-function contractRouteMatches(entry, routeFilters) {
-  if (routeMatches(entry.routeId, routeFilters)) {
-    return true;
-  }
-  return entry.routeAliases.some((routeAlias) => routeMatches(routeAlias, routeFilters));
-}
-
-function printList() {
+function printList(selected) {
   console.log('semantic-runtime semantic contract suite');
-  for (const entry of contractSuites) {
+  for (const entry of selected) {
     const routeLabel = entry.routeAliases.length === 0
       ? entry.routeId
       : `${entry.routeId} aliases=${entry.routeAliases.join(',')}`;
