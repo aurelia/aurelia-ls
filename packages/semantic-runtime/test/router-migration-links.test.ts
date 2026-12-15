@@ -56,6 +56,54 @@ test('a guard can veto committing an address without removing a separately reada
   expect(current[0]!.manualChecks.join(' ')).toContain('Open /reports');
 }, 60_000);
 
+test('a guarded proposal click does not decide which old URLs are still readable', async () => {
+  const app = routerReviewApp('installed');
+  try {
+    app.save('app.ts', `import { resolve } from '@aurelia/kernel';
+import { IRouter } from '@aurelia/router';
+` + declarations.replace('class Report {}', 'class Report { canLoad() { return false; } }')
+      .replace('class App {}', "class App { router = resolve(IRouter); go() { return this.router.load('reports'); } }"));
+    const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
+    try {
+      const projectKey = runtime.workspace.projects[0]!.projectKey;
+      for (const target of ['redesign-2595', LATEST_ROUTER_MIGRATION_TARGET] as const) {
+        const input = { projectKey, target, inquiryProfile: 'lsp-cursor' } as const;
+        const { rows, revision } = runtime.routerMigration(input).value;
+        const bare = rows.find(row => row.text === 'load="reports"')!;
+        const archive = { component: 'Archive' };
+        const blocked = { disposition: 'conditional', destination: { component: 'Report' }, address: null, reload: null };
+        expect(bare).toMatchObject({
+          status: 'unknown', alternatives: [],
+          before: { href: '/reports', address: '/archive', destination: archive, reload: archive },
+          after: { ...blocked, href: '/reports', copied: null, saved: null, previousHref: null, previousAddress: archive },
+          legacy: { ...blocked, href: '/reports', copied: archive, saved: archive, previousHref: archive, previousAddress: archive },
+        });
+        expect(bare.after?.summary).toContain('Prior written URL /archive → Archive');
+        const site = runtime.routerMigrationSites({ ...input, siteId: bare.siteId }).value.rows[0]!;
+        expect(site.manualChecks.join('\n')).toMatch(/old href \/reports:.*#2595 → unresolved.*LegacyUrlSyntax → Archive/);
+        expect(site.manualChecks.join('\n')).toMatch(/old written URL \/archive:.*#2595 → Archive.*LegacyUrlSyntax → Archive/);
+        expect(runtime.routerMigrationEdit({ ...input, siteId: bare.siteId, revision }).value)
+          .toMatchObject({ status: 'refused', edit: null });
+
+        // A call has no rendered link: its sole prior sample is /archive.
+        const call = rows.find(row => row.kind === 'imperative')!;
+        expect(call).toMatchObject({
+          status: 'unknown', before: { href: null, address: '/archive' },
+          after: { ...blocked, saved: archive }, legacy: { ...blocked, saved: archive },
+        });
+        expect(call.after).not.toHaveProperty('previousHref');
+        // With the explicit id the current click and reload still succeed,
+        // even though opening the old href on the proposal hits the guard.
+        const explicit = rows.find(row => row.text === 'load="route: reports"')!;
+        expect(explicit.after).toMatchObject({
+          destination: archive, address: '/archive', copied: archive, reload: archive,
+          previousHref: null, previousAddress: archive,
+        });
+      }
+    } finally { runtime.retireWorkspaceIncarnation(); }
+  } finally { app.dispose(); }
+}, 90_000);
+
 test('disabled href belongs to the browser on both pins, but only the later revision stops writing router URLs', async () => {
   const { current, original } = await review(
     declarations.replace(',RouterConfiguration)', ",RouterConfiguration.customize({basePath:'/app/',useHref:false,useUrlFragmentHash:true}))"),
@@ -115,8 +163,8 @@ test('history suppression preserves authored quoting and the target, not a ficti
   );
   expect(current[0]).toMatchObject({
     status: 'unknown', text: "load = 'reports'", alternatives: [],
-    before: { destination: { component: 'Archive' }, href: '/reports', address: null, reload: null },
-    after: { destination: { component: 'Report' }, href: '/reports', address: null, reload: null },
+    before: { destination: { component: 'Archive' }, href: '/reports', address: null, reload: null, copied: { component: 'Archive' } },
+    after: { destination: { component: 'Report' }, href: '/reports', address: null, reload: null, copied: { component: 'Report' } },
   });
 }, 60_000);
 

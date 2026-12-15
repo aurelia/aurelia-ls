@@ -184,9 +184,7 @@ function assess(resolver: NavigationResolver, input: MigrationInput): MigrationR
   const before = evaluate(resolver, input, 'active');
   const after = evaluate(resolver, input, 'proposal');
   const legacy = evaluate(resolver, input, 'legacy');
-  // A guard may prevent any URL write without removing the anchor's
-  // rendered href. The may-be-copied URL is still an independent input.
-  const previous = before.enter || before.outcome.disposition === 'conditional' ? before.outcome : null;
+  const previous = before.enter ? before.outcome : null;
   const saved = previous?.href ?? previous?.address;
   const proposed = previous ? withHistory(after, previous) : after.outcome;
   const compatible = previous ? withHistory(legacy, previous) : legacy.outcome;
@@ -231,7 +229,7 @@ function siteEvidence(review: MigrationReview): RouterMigrationSiteEvidence {
   const history: string[] = [];
   if (!before || !after || !legacy) return { differences, history };
   const old = before.outcome;
-  if (old.disposition !== 'planned') return { differences, history };
+  if (!before.enter) return { differences, history };
   // Each is a fresh lookup at the root. The prior rendered href can differ
   // from the prior address after a successful navigation, even at one site.
   const describe = (value: Destination | null | undefined) => {

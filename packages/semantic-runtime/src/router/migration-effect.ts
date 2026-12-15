@@ -439,6 +439,7 @@ export function writtenAddress(pick: Match, reading: Reading, suffix = '') {
 
 function navigation(
   resolver: NavigationResolver, input: MigrationInput, scope: Placement, reading: Reading,
+  enter: NonNullable<Effect['enter']>,
 ): Effect {
   const preview = reading !== 'active';
   const legacy = reading === 'legacy';
@@ -453,14 +454,13 @@ function navigation(
     const summary = output == null ? reason : `Custom output: ${output}. ${reason}`;
     return { ...effect(pick, 'custom-attribute', summary), uncertain: reason };
   }
-  const enter = entries(resolver, scope, preview, legacy);
   const copied = enter(href)?.destination ?? null;
   if (pick.kind !== 'match') {
     const disposition = link && plan.rendered == null ? 'no-href' : pick.kind === 'no-path' ? 'no-match'
       : pick.kind === 'invalid' && !preview ? 'throws' : 'rejected';
     const effectText = disposition === 'no-href' ? 'No generated href; click not inferred.'
       : disposition === 'no-match' ? 'Unmatched path (AUR3401).' : disposition === 'throws' ? 'Throws synchronously.' : 'Navigation rejected.';
-    return { ...effect(pick, disposition, effectText + ' ' + pick.reason, { href, copied }), enter };
+    return effect(pick, disposition, effectText + ' ' + pick.reason, { href, copied });
   }
   const multiple = (placement: Placement | null): boolean => placement != null
     && (placement.viewports.length > 1 || multiple(placement.parent));
@@ -478,8 +478,13 @@ function navigation(
       ? 'A named ancestor viewport can add a qualifier to a parent segment of the written URL. Check the entire address, not just the link.'
       : pick.scope.prefix == null ? 'A parent alias or parameter determines the written address and reload.' : null;
   if (limitation != null) {
-    return { ...effect(pick, 'conditional', `Planned target: ${label(pick.destination)}. ${limitation}`, { href: legacy && input.value.kind !== 'string' ? null : href }),
-      uncertain: limitation };
+    const rendered = legacy && input.value.kind !== 'string' ? null : href;
+    return {
+      ...effect(pick, 'conditional', `Planned target: ${label(pick.destination)}. ${limitation}`, {
+        href: rendered, copied: rendered == null ? null : copied,
+      }),
+      uncertain: limitation,
+    };
   }
   const written = writtenAddress(pick, reading, plan.suffix);
   const reload = enter(written)?.destination ?? null;
@@ -491,7 +496,7 @@ function navigation(
     reload == null ? '' : `Reload → ${label(reload)}.`,
     copied == null ? '' : `Copy → ${label(copied)}.`,
   ].filter(Boolean).join(' ');
-  return { ...effect(pick, 'planned', summary, { href, address: written, reload, copied }), enter };
+  return effect(pick, 'planned', summary, { href, address: written, reload, copied });
 }
 
 export function evaluate(
@@ -544,12 +549,16 @@ export function evaluate(
       : 'The original router can intercept even with this markup. Compare download or new-window handling on the proposal.');
   }
   if (input.native === 'browser') return unknown('The external marker leaves the click to the browser. Check any attribute written by load.');
+  // Entry belongs to the routing context, not to the result of dispatch.
+  // A guard can veto this click while a previously issued URL (or a copy
+  // under LegacyUrlSyntax) independently selects a different, unguarded page.
+  const enter = generator(input) ? undefined : entries(resolver, scope, preview, reading === 'legacy');
   try {
-    return generator(input) ? generate(resolver, input, scope, reading)
-      : navigation(resolver, input, scope, reading);
+    return enter ? { ...navigation(resolver, input, scope, reading, enter), enter }
+      : generate(resolver, input, scope, reading);
   } catch (error) {
     if (error instanceof URIError || error instanceof RouteExpressionParseFailure) {
-      return unknown('Malformed or unsupported route expression. Compare the original input at runtime.');
+      return { ...unknown('Malformed or unsupported route expression. Compare the original input at runtime.'), enter };
     }
     throw error;
   }
