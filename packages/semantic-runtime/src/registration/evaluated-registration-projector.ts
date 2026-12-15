@@ -1,7 +1,8 @@
 import ts from 'typescript';
 
 import { readEvaluationEnumerableOwnEntries } from '../evaluation/enumerable-own-properties.js';
-import type { EvaluationOpenSeam } from '../evaluation/seams.js';
+import { EvaluationOpenSeamKind, type EvaluationOpenSeam } from '../evaluation/seams.js';
+import { unretainedEvaluationOpenSeams } from '../evaluation/value-pressure.js';
 import {
   EvaluationObjectPropertyState,
   EvaluationValueKind,
@@ -10,10 +11,10 @@ import {
   type EvaluationValue,
 } from '../evaluation/values.js';
 import { readReferenceName } from '../evaluation/ts-syntax.js';
+import { OpenSeamReasonKind } from '../kernel/open-seam.js';
 import { KernelVocabulary } from '../kernel/vocabulary.js';
 import {
   AureliaInterfaceDefaultRegistrationState,
-  aureliaAppTaskEvaluationForValue,
   aureliaFrameworkRegistrationKindForEvaluationValue,
   aureliaRegistryBodyForEvaluationValue,
   type AureliaInterfaceDefaultRegistrationEffect,
@@ -47,7 +48,7 @@ import {
   RegistrationValueObservation,
 } from './registration-observation.js';
 import {
-  FrameworkRegistrationKind,
+  type FrameworkRegistrationKind,
   RegistrationValueKind,
 } from './registration-reference.js';
 
@@ -99,6 +100,21 @@ function projectEvaluatedRegistrationValueInner(
   sourceFactoryProjection: SourceRegistrationFactoryProjection | null,
   activeCarriers: Set<EvaluationValue>,
 ): readonly RegistrationAdmissionObservation[] | null {
+  if (openSeams.length > 0) {
+    // A possible replacement qualifies the offered value, unlike a write
+    // retained by one of its members. An explicit open admission prevents
+    // source/type fallback from turning the old candidate back into a fact.
+    const writes = openSeams.filter(seam => seam.seamKind === EvaluationOpenSeamKind.DynamicBranch
+      && seam.reasonKinds.includes(OpenSeamReasonKind.StaticEvaluationDynamicMutation));
+    const replacements = value == null ? writes : unretainedEvaluationOpenSeams(value, writes);
+    if (replacements.length > 0) {
+      return [new RegistrationAdmissionObservation(
+        carrierKind, admissionKind, RegistrationStrategy.Unknown, RegistrationKeyRole.Unknown,
+        carrier, null, null, [], registrationRecognitionOpens(carrier, replacements),
+      )];
+    }
+  }
+
   const classification = classifyEvaluatedRegistrationValue(value);
   if (classification == null) {
     return null;
@@ -106,27 +122,20 @@ function projectEvaluatedRegistrationValueInner(
 
   switch (classification.kind) {
     case EvaluatedRegistrationClassificationKind.Interface:
-      switch (classification.evaluation.defaultRegistrationState) {
-        case AureliaInterfaceDefaultRegistrationState.None:
-          return [];
-        case AureliaInterfaceDefaultRegistrationState.Open:
-          return [openInterfaceDefaultRegistration(
-            context,
-            carrier,
-            classification.value,
-            carrierKind,
-            admissionKind,
-          )];
-        case AureliaInterfaceDefaultRegistrationState.Closed:
-          return [interfaceDefaultRegistration(
-            context,
-            carrier,
-            classification.value,
-            classification.evaluation.defaultRegistration!,
-            carrierKind,
-            admissionKind,
-          )];
+      if (classification.evaluation.defaultRegistrationState === AureliaInterfaceDefaultRegistrationState.None) {
+        return [];
       }
+      if (classification.evaluation.defaultRegistrationState === AureliaInterfaceDefaultRegistrationState.Closed) {
+        return [interfaceDefaultRegistration(
+          context,
+          carrier,
+          classification.value,
+          classification.evaluation.defaultRegistration!,
+          carrierKind,
+          admissionKind,
+        )];
+      }
+      return [openInterfaceDefaultRegistration(context, carrier, classification.value, carrierKind, admissionKind)];
     case EvaluatedRegistrationClassificationKind.FrameworkGroup:
       return [frameworkRegistrationGroup(
         context,
