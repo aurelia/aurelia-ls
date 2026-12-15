@@ -40,7 +40,11 @@ or zero call count on a **unique raw V8 function name**. A missing function isn'
   The [provider](../scripts/owner-coverage/provider.mjs) selects the observed script *before* Vitest
   remaps it. Including both paths as a glob can merge synthetic zeros for the unused twin.
   Check `worker.script`, the executed test titles and the remapped counts. Vite can wrap or rename
-  methods: a raw witness is not a generated-to-source position. No subprocess coverage is inferred.
+  methods: a raw witness is not a generated-to-source position. Native worker loads such as
+  `createRequire` lack a Vite wrapper offset and are rejected before remapping; executing the
+  same JS path doesn't mean its offsets describe transformed code. Query and fragment variants
+  also count as separate instances: the operation cannot assign their calls to a single owner.
+  No subprocess coverage is inferred.
 - **Stdio sample:** only `--stdio` collects the [diagnostic lifecycle](../packages/language-server/test/integration/diagnostic-pull-lifecycle.test.ts)
   server. It checks shutdown/exit on success so the child can flush its own profile. Ordinary teardown
   still hard-kills the server. Expect six handler calls, three native-configuration checks and zero

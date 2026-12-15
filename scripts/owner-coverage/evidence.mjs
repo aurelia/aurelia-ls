@@ -9,6 +9,13 @@ const requireV8 = createRequire(createRequire(import.meta.url).resolve('@vitest/
 const { createFileCoverage } = requireV8('istanbul-lib-coverage');
 const count = n => Number.isSafeInteger(n) && n >= 0;
 
+// Vitest supplies the prefix length from moduleExecutionInfo for code evaluated
+// through Vite. External modules and missing entries get zero. Their V8 ranges
+// describe native bytes, not the transformed text the Vitest reporter maps.
+export function hasViteWrapper({ startOffset, scriptLength }) {
+  return count(startOffset) && count(scriptLength) && startOffset > 0 && startOffset < scriptLength;
+}
+
 // A test filter, a script in the V8 session and a source after remapping are
 // independent facts. None of the three proves one of the others.
 export function checkTests(root, selection, report) {
@@ -109,9 +116,11 @@ export function checkExecution(root, selection, owner, launch, worker, execution
   }
 
   assert.equal(execution.scripts.length, 1, 'Owner unmeasured: missing or ambiguous V8 scripts');
-  const [{ url, functions }] = execution.scripts;
+  const [observed] = execution.scripts;
+  const { url, functions } = observed;
   const script = [owner.source, owner.emitted].find(f => pathToFileURL(path.resolve(root, f)).href === url);
   assert(script, 'Wrong coverage script URL');
+  assert(hasViteWrapper(observed), 'Owner unmeasured: no valid Vite wrapper offset; native worker loads are unsupported');
   assert(functions.every(f => typeof f.name === 'string' && count(f.count))
     && functions.some(f => f.count > 0), 'No valid executed V8 function');
   const source = path.resolve(root, owner.source);

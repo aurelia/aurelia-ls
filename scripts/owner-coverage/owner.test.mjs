@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -14,8 +15,8 @@ const suite = 'packages/example/test/unit/item.test.ts';
 const config = 'packages/example/tsconfig.json';
 const sha = value => createHash('sha256').update(value).digest('hex');
 
-function workspace(t, extra = {}) {
-  const root = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'coverage input ')));
+function workspace(t, extra = {}, parent = tmpdir(), text = 'export function read() { return 7; }\n') {
+  const root = realpathSync.native(mkdtempSync(path.join(parent, 'coverage input ')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const file = name => path.join(root, name);
   const write = (name, value) => {
@@ -30,7 +31,6 @@ function workspace(t, extra = {}) {
   };
   write(config, JSON.stringify(project));
   write('packages/example/package.json', '{"type":"module"}');
-  const text = 'export function read() { return 7; }\n';
   write(source, text);
   write(suite, '// selected\n');
   // Independent ESM fixture emit. The preflight must infer the format from the
@@ -46,6 +46,62 @@ function workspace(t, extra = {}) {
   write(map, mapping);
   return { root, file, write, text, js, mapping, project };
 }
+
+test('only a single Vite evaluation can support owner claims, not native loads or extra instances', t => {
+  const repo = path.resolve(import.meta.dirname, '../..');
+  const parent = path.join(repo, '.temp');
+  mkdirSync(parent, { recursive: true });
+  const { root, file, write } = workspace(t, {}, parent, [
+    'export class Reporter {',
+    '  guard(fn: () => number) { return fn(); }',
+    '  capture() { return 0; }',
+    '}',
+  ].join('\n'));
+  // Only test inputs and the collector live here. Resolve the real Vitest from the checkout.
+  for (const entry of ['scripts/is-cli-entry.mjs', 'scripts/owner-coverage', 'vitest.config.ts']) {
+    cpSync(path.join(repo, entry), file(entry), { recursive: true });
+  }
+  const direct = 'import { Reporter } from "../../out/model/item.js";';
+  for (const [mode, load, alias] of [
+    ['vite', direct],
+    ['native', 'import {createRequire} from "node:module"; const {Reporter} = createRequire(import.meta.url)("../../out/model/item.js");'],
+    ['query', direct, '?another'],
+    ['fragment', direct, '#another'],
+  ]) {
+    write(suite, [
+      'import {test, expect} from "vitest";',
+      load,
+      'test("guard", () => expect(new Reporter().guard(() => 42)).toBe(42));',
+      ...(alias ? [
+        `import { Reporter as Other } from "../../out/model/item.js${alias}";`,
+        'test("not untouched", () => { expect(Other).not.toBe(Reporter); expect(new Other().capture()).toBe(0) });',
+      ] : []),
+    ].join('\n'));
+    const result = spawnSync(process.execPath, ['scripts/owner-coverage/run.mjs', '--owner', source,
+      '--test', suite, '--hit', 'guard', '--miss', 'capture', '--out', mode],
+    { cwd: root, encoding: 'utf8', windowsHide: true });
+    assert.ifError(result.error);
+    const read = name => JSON.parse(readFileSync(file(mode + '/' + name), 'utf8'));
+    assert.equal(read('tests.json').numPassedTests, alias ? 2 : 1, result.stderr);
+    const scripts = read('execution.json').scripts;
+    const calls = name => scripts.reduce((sum, script) => sum + script.functions.find(fn => fn.name === name).count, 0);
+    assert.equal(calls('guard'), 1);
+    assert.equal(calls('capture'), alias ? 1 : 0, 'All active instances must be accounted for');
+    const { coverageMap } = read('tests.json');
+    if (mode === 'vite') {
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(read('receipt.json').worker.script, emitted);
+      const { statementMap, s } = coverageMap[file(source)];
+      const lines = Object.keys(s).filter(id => s[id]).map(id => statementMap[id].start.line);
+      assert(lines.includes(2) && !lines.includes(3), 'Only guard ran; capture was not called');
+    } else {
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, alias ? /ambiguous V8 scripts/ : /Vite wrapper/);
+      assert.deepEqual(coverageMap, {});
+      assert(!existsSync(file(mode + '/receipt.json')));
+    }
+  }
+});
 
 test('binds one physical package source, emitted JS and map to the exact test file', t => {
   const { root, text, js, mapping } = workspace(t);

@@ -62,7 +62,7 @@ function sample() {
   };
   const counts = { lines: tally(1, 1), functions: tally(1, 2), statements: tally(1, 2), branches: tally(0, 0) };
   const summary = { total: structuredClone(counts), [file.path]: counts };
-  const script = { url: pathToFileURL(file.path).href,
+  const script = { url: pathToFileURL(file.path).href, startOffset: 27, scriptLength: 300,
     functions: [{ name: 'called', count: 1 }, { name: 'untouched', count: 0 }] };
   const execution = { tests: [suite], pid: 3, scripts: [script] };
   const check = () => checkExecution(root, selection, owner, { status: 0, signal: null, pid: 3 },
@@ -92,6 +92,10 @@ test('rejects forged counters and remap entries before sealing', () => {
     [s => s.execution.pid++, /identity/],
     [s => s.execution.tests.push('second'), /suite/],
     [s => s.script.url += '?copy', /script URL/],
+    [s => delete s.script.startOffset, /Vite wrapper/],
+    [s => s.script.startOffset = 0, /Vite wrapper/],
+    [s => s.script.startOffset = 1.5, /Vite wrapper/],
+    [s => s.script.startOffset = s.script.scriptLength, /Vite wrapper/],
     [s => s.script.functions[0].count++, /calls disagree/],
     [s => s.summary.other = {}, /summary owner/],
     [s => delete s.file.s[0], /Counter inventory/],
