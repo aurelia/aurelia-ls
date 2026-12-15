@@ -3,6 +3,7 @@ import type {
   SourceFileAddress,
 } from './address.js';
 import type { SemanticClaim } from './claim.js';
+import { isSemanticAddressRecord, isSemanticIdentityRecord, isSourceAnchorRecord } from './source-address.js';
 import type { SemanticIdentity } from './identity.js';
 import type {
   MaterializationOwnerHandle,
@@ -102,13 +103,7 @@ type KernelPublicationComparisonAuthority =
   | SealedKernelPublicationCandidate
   | KernelPublicationDecisionPreviewCandidate;
 
-interface KernelStoreCommitIndex {
-  readonly addresses: ReadonlyMap<AddressHandle, SemanticAddress>;
-  readonly identities: ReadonlyMap<IdentityHandle, SemanticIdentity>;
-  readonly products: ReadonlyMap<ProductHandle, MaterializedProduct>;
-  readonly claims: ReadonlyMap<ClaimHandle, SemanticClaim>;
-  readonly openSeams: ReadonlyMap<OpenSeamHandle, OpenSeam>;
-}
+type ReadKernelRecord = KernelStoreReadView['read'];
 
 interface PreparedProductDetailPublication {
   readonly ownedHandles: readonly ProductHandle[];
@@ -537,19 +532,18 @@ export class KernelStore {
   commit(batch: KernelStoreBatch): void {
     this.assertStoreMutationAllowed('commit a record batch');
     const batchLabel = batch.label ?? '(unnamed batch)';
-    const batchHandles = new Set<KernelRecordHandle>();
-    const pending = this.buildCommitIndex(batch.records);
+    const pending = new Map<KernelRecordHandle, KernelStoreRecord>();
     for (const record of batch.records) {
       const handle = record.handle;
-      if (batchHandles.has(handle)) {
+      if (pending.has(handle)) {
         throw new Error(`Duplicate kernel record handle within ${batchLabel}: ${record.handle}`);
       }
-      batchHandles.add(handle);
       if (this.records.has(handle)) {
         throw new Error(`Duplicate kernel record handle in store while committing ${batchLabel}: ${record.handle}`);
       }
+      pending.set(handle, record);
     }
-    this.validateBatch(batch, pending, batchLabel);
+    this.validateBatch(batch, handle => pending.get(handle) ?? this.read(handle), batchLabel);
 
     const lifetimeOrdinal = this.allocateLifetimeOrdinal();
     for (const record of batch.records) {
@@ -929,15 +923,17 @@ export class KernelStore {
     const hotDetailsByHandle = decisionCandidate?.hotDetailsByHandle
       ?? normalizedHotDetailPublications(next.hotDetails, label);
     this.validatePublicationRecordOwnership(recordsByHandle, previousRecordHandles, label);
-    const pending = this.buildCommitIndex(next.batch.records);
-    this.validateBatch(next.batch, pending, label, previousRecordHandles);
+    // Validation and comparison must see the same post-state: incoming
+    // records win, withdrawn handles disappear, other owners stay visible.
+    const readNext: ReadKernelRecord = handle => recordsByHandle.get(handle)
+      ?? (previousRecordHandles.has(handle) ? null : this.read(handle));
+    this.validateBatch(next.batch, readNext, label);
     const recordDecisions = this.recordPublicationDecisions(
       previousRecordHandles,
       recordsByHandle,
       decisionCandidate,
     );
-    const comparisonContext = this.publicationComparisonContext((handle) => recordsByHandle.get(handle)
-      ?? (previousRecordHandles.has(handle) ? null : this.records.get(handle) ?? null));
+    const comparisonContext = this.publicationComparisonContext(readNext);
     const productDetailPlan = this.prepareProductDetailPublication(
       previousProductDetailHandles,
       productDetailsByHandle,
@@ -1580,7 +1576,7 @@ export class KernelStore {
   }
 
   private publicationComparisonContext(
-    readNextRecord: (handle: KernelRecordHandle) => KernelStoreRecord | null,
+    readNextRecord: ReadKernelRecord,
   ): KernelPublicationComparisonContext {
     return {
       compareRecordHandles: (previousHandle, nextHandle) => {
@@ -2803,94 +2799,20 @@ export class KernelStore {
     return readSet(this.claimsByPredicate, key);
   }
 
-  private buildCommitIndex(records: readonly KernelStoreRecord[]): KernelStoreCommitIndex {
-    const addresses = new Map<AddressHandle, SemanticAddress>();
-    const identities = new Map<IdentityHandle, SemanticIdentity>();
-    const products = new Map<ProductHandle, MaterializedProduct>();
-    const claims = new Map<ClaimHandle, SemanticClaim>();
-    const openSeams = new Map<OpenSeamHandle, OpenSeam>();
-
-    for (const record of records) {
-      switch (record.kind) {
-        case 'source-file-address':
-        case 'source-span-address':
-        case 'template-address':
-        case 'template-node-address':
-        case 'generated-address':
-        case 'external-address':
-          addresses.set(record.handle, record);
-          break;
-        case 'typescript-declaration-identity':
-        case 'aurelia-resource-identity':
-        case 'aurelia-attribute-pattern-identity':
-        case 'di-key-identity':
-        case 'container-identity':
-        case 'di-product-identity':
-        case 'registration-identity':
-        case 'resource-product-identity':
-        case 'evaluation-identity':
-        case 'observation-identity':
-        case 'configuration-identity':
-        case 'framework-identity':
-        case 'router-identity':
-        case 'route-recognizer-identity':
-        case 'i18n-identity':
-        case 'state-identity':
-        case 'validation-identity':
-        case 'fetch-client-identity':
-        case 'dialog-identity':
-        case 'compiler-identity':
-        case 'runtime-expression-identity':
-        case 'template-identity':
-        case 'template-node-identity':
-        case 'binding-identity':
-        case 'instruction-identity':
-        case 'type-system-identity':
-          identities.set(record.handle, record);
-          break;
-        case 'materialized-product':
-          products.set(record.handle, record);
-          break;
-        case 'semantic-claim':
-          claims.set(record.handle, record);
-          break;
-        case 'open-seam':
-          openSeams.set(record.handle, record);
-          break;
-      }
-    }
-
-    return { addresses, identities, products, claims, openSeams };
-  }
-
-  private validateBatch(
-    batch: KernelStoreBatch,
-    pending: KernelStoreCommitIndex,
-    batchLabel: string,
-    replacedHandles: ReadonlySet<KernelRecordHandle> = new Set(),
-  ): void {
+  private validateBatch(batch: KernelStoreBatch, read: ReadKernelRecord, batchLabel: string): void {
+    // Preserve failure precedence independently of declaration order.
     for (const record of batch.records) {
-      if (record.kind === 'materialized-product') {
-        this.validateProduct(record, pending, batchLabel);
-      }
+      if (record.kind === 'materialized-product') this.validateProduct(record, batchLabel);
     }
     for (const record of batch.records) {
-      if (record.kind === 'semantic-claim') {
-        this.validateClaim(record, pending, batchLabel, replacedHandles);
-      }
+      if (record.kind === 'semantic-claim') this.validateClaim(record, read, batchLabel);
     }
     for (const record of batch.records) {
-      if (record.kind === 'materialization-record') {
-        this.validateMaterialization(record, pending, batchLabel, replacedHandles);
-      }
+      if (record.kind === 'materialization-record') this.validateMaterialization(record, read, batchLabel);
     }
   }
 
-  private validateProduct(
-    product: MaterializedProduct,
-    pending: KernelStoreCommitIndex,
-    batchLabel: string,
-  ): void {
+  private validateProduct(product: MaterializedProduct, batchLabel: string): void {
     const definition = readKernelVocabularyDefinition(product.productKindKey);
     if (definition?.slot !== KernelVocabularySlot.ProductKind) {
       throw new Error(
@@ -2899,12 +2821,7 @@ export class KernelStore {
     }
   }
 
-  private validateClaim(
-    claim: SemanticClaim,
-    pending: KernelStoreCommitIndex,
-    batchLabel: string,
-    replacedHandles: ReadonlySet<KernelRecordHandle>,
-  ): void {
+  private validateClaim(claim: SemanticClaim, read: ReadKernelRecord, batchLabel: string): void {
     const definition = readClaimPredicateDefinition(claim.predicateKey);
     const signature = definition?.claimSignature;
     if (signature == null) {
@@ -2913,43 +2830,34 @@ export class KernelStore {
       );
     }
 
-    this.validateClaimEndpoint(claim, 'subject', claim.subjectHandle, signature.subject, pending, batchLabel, replacedHandles);
-    this.validateClaimEndpoint(claim, 'object', claim.objectHandle, signature.object, pending, batchLabel, replacedHandles);
+    this.validateClaimEndpoint(claim, 'subject', read, signature.subject, batchLabel);
+    this.validateClaimEndpoint(claim, 'object', read, signature.object, batchLabel);
   }
 
   private validateClaimEndpoint(
     claim: SemanticClaim,
     side: 'subject' | 'object',
-    handle: AddressHandle | IdentityHandle | ProductHandle,
+    read: ReadKernelRecord,
     signature: { readonly endpointKinds: readonly KernelClaimEndpointKind[]; readonly productKinds: readonly ProductKindKey[]; },
-    pending: KernelStoreCommitIndex,
     batchLabel: string,
-    replacedHandles: ReadonlySet<KernelRecordHandle>,
   ): void {
-    const address = pending.addresses.get(handle as AddressHandle)
-      ?? (replacedHandles.has(handle) ? null : this.addresses.get(handle as AddressHandle) ?? null);
-    const identity = pending.identities.get(handle as IdentityHandle)
-      ?? (replacedHandles.has(handle) ? null : this.identities.get(handle as IdentityHandle) ?? null);
-    const product = pending.products.get(handle as ProductHandle)
-      ?? (replacedHandles.has(handle) ? null : this.products.get(handle as ProductHandle) ?? null);
-    const acceptedKinds = new Set(signature.endpointKinds);
-
-    if (address == null && identity == null && product == null) {
+    const handle = side === 'subject' ? claim.subjectHandle : claim.objectHandle;
+    const record = read(handle);
+    const kinds = signature.endpointKinds;
+    if (record?.kind === 'materialized-product') {
+      if (kinds.includes(KernelClaimEndpointKind.Product)) {
+        this.validateClaimProductEndpoint(claim, side, record, signature.productKinds, batchLabel);
+        return;
+      }
+    } else if (record && isSemanticAddressRecord(record)) {
+      if (kinds.includes(KernelClaimEndpointKind.Address)) return;
+    } else if (record && isSemanticIdentityRecord(record)) {
+      if (kinds.includes(KernelClaimEndpointKind.Identity)) return;
+    } else {
       throw new Error(
         `Unknown ${side} endpoint while committing ${batchLabel}: ${claim.handle} (${claim.predicateKey}) references ${handle}.`,
       );
     }
-    if (address != null && acceptedKinds.has(KernelClaimEndpointKind.Address)) {
-      return;
-    }
-    if (identity != null && acceptedKinds.has(KernelClaimEndpointKind.Identity)) {
-      return;
-    }
-    if (product != null && acceptedKinds.has(KernelClaimEndpointKind.Product)) {
-      this.validateClaimProductEndpoint(claim, side, product, signature.productKinds, batchLabel);
-      return;
-    }
-
     throw new Error(
       `Invalid ${side} endpoint kind while committing ${batchLabel}: ${claim.handle} (${claim.predicateKey}) references ${handle}.`,
     );
@@ -2973,86 +2881,30 @@ export class KernelStore {
 
   private validateMaterialization(
     materialization: MaterializationRecord,
-    pending: KernelStoreCommitIndex,
-    batchLabel: string,
-    replacedHandles: ReadonlySet<KernelRecordHandle>,
-  ): void {
-    this.validateMaterializationOwner(materialization, pending, batchLabel, replacedHandles);
-    this.validateDistinctMaterializationReferences(materialization, 'product', materialization.productHandles, batchLabel);
-    this.validateDistinctMaterializationReferences(materialization, 'claim', materialization.claimHandles, batchLabel);
-    this.validateDistinctMaterializationReferences(materialization, 'open seam', materialization.openSeamHandles, batchLabel);
-    for (const handle of materialization.productHandles) {
-      if (
-        pending.products.has(handle)
-        || (!replacedHandles.has(handle) && this.products.has(handle))
-      ) {
-        continue;
-      }
-      throw new Error(
-        `Unknown product while committing ${batchLabel}: ${materialization.handle} references ${handle}.`,
-      );
-    }
-    for (const handle of materialization.claimHandles) {
-      if (
-        pending.claims.has(handle)
-        || (!replacedHandles.has(handle) && this.claims.has(handle))
-      ) {
-        continue;
-      }
-      throw new Error(
-        `Unknown claim while committing ${batchLabel}: ${materialization.handle} references ${handle}.`,
-      );
-    }
-    for (const handle of materialization.openSeamHandles) {
-      if (
-        pending.openSeams.has(handle)
-        || (!replacedHandles.has(handle) && this.openSeams.has(handle))
-      ) {
-        continue;
-      }
-      throw new Error(
-        `Unknown open seam while committing ${batchLabel}: ${materialization.handle} references ${handle}.`,
-      );
-    }
-  }
-
-  private validateMaterializationOwner(
-    materialization: MaterializationRecord,
-    pending: KernelStoreCommitIndex,
-    batchLabel: string,
-    replacedHandles: ReadonlySet<KernelRecordHandle>,
-  ): void {
-    const handle = materialization.ownerHandle;
-    if (
-      pending.addresses.has(handle as AddressHandle)
-      || pending.identities.has(handle as IdentityHandle)
-      || (
-        !replacedHandles.has(handle)
-        && (
-          this.addresses.has(handle as AddressHandle)
-          || this.identities.has(handle as IdentityHandle)
-        )
-      )
-    ) {
-      return;
-    }
-    throw new Error(
-      `Unknown owner while committing ${batchLabel}: ${materialization.handle} references ${handle}.`,
-    );
-  }
-
-  private validateDistinctMaterializationReferences(
-    materialization: MaterializationRecord,
-    referenceKind: string,
-    handles: readonly string[],
+    read: ReadKernelRecord,
     batchLabel: string,
   ): void {
-    if (new Set(handles).size === handles.length) {
-      return;
+    const { handle, ownerHandle, productHandles, claimHandles, openSeamHandles } = materialization;
+    if (!isSourceAnchorRecord(read(ownerHandle))) {
+      throw new Error(`Unknown owner while committing ${batchLabel}: ${handle} references ${ownerHandle}.`);
     }
-    throw new Error(
-      `Duplicate ${referenceKind} reference while committing ${batchLabel}: ${materialization.handle}.`,
-    );
+    const references = [
+      ['product', productHandles, 'materialized-product'],
+      ['claim', claimHandles, 'semantic-claim'],
+      ['open seam', openSeamHandles, 'open-seam'],
+    ] as const;
+    for (const [label, handles] of references) {
+      if (handles.length > 1 && new Set<KernelRecordHandle>(handles).size !== handles.length) {
+        throw new Error(`Duplicate ${label} reference while committing ${batchLabel}: ${handle}.`);
+      }
+    }
+    for (const [label, handles, kind] of references) {
+      for (const reference of handles) {
+        if (read(reference)?.kind !== kind) {
+          throw new Error(`Unknown ${label} while committing ${batchLabel}: ${handle} references ${reference}.`);
+        }
+      }
+    }
   }
 
   private indexRecord(record: KernelStoreRecord): void {
