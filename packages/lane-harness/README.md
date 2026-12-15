@@ -42,6 +42,14 @@ Run (after a workspace build):
 pnpm --filter @aurelia-ls/lane-harness run lane -- --fixture app-pattern-routed-catalog-storefront --lane rename --update
 ```
 
+Use each single-lane selector (`--fixture`, `--lane`, optional `--probe`) once.
+Omit `--update` to compare rather than replace a snapshot. From the repository root,
+`node packages/lane-harness/scripts/detect-lanes.mjs --plan` checks the inventory and
+lists the ordered probe IDs per pair without starting a server. Omit `--plan` to run
+the whole detection plan. Each child must exit successfully and report exactly one
+matching fixture/lane and the IDs it actually compared, in order. A silent exit,
+partial selection or summary printed to stdout is not completion evidence.
+
 Supported lanes in detection mode:
 
 - `rename`

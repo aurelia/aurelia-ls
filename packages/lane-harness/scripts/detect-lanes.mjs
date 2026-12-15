@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { lstat, readFile, readdir, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { isLaneEntry, supportedLaneNames } from "./run-lane.mjs";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
@@ -104,8 +105,8 @@ export async function discoverLaneDetectionPlan(options = {}) {
       if (!Array.isArray(probes) || probes.length === 0) {
         throw new LaneDetectionError(`${sidecarName}.lanes.${lane} must be a nonempty array.`);
       }
-      const declaredProbeFiles = validateProbes(probes, sidecarName, lane);
-      for (const declaredProbeFile of declaredProbeFiles) {
+      const { files, probeIds } = validateProbes(probes, sidecarName, lane);
+      for (const declaredProbeFile of files) {
         const sourceFile = resolveProbeSourceFile(fixtureRoot, declaredProbeFile, sidecarName, lane);
         const sourceKey = `${normalizePathKey(fixtureRoot)}\u0000${normalizePathKey(sourceFile)}`;
         if (!authenticatedProbeFiles.has(sourceKey)) {
@@ -138,6 +139,7 @@ export async function discoverLaneDetectionPlan(options = {}) {
         fixtureRoot,
         probeFile,
         lane,
+        probeIds,
         probeCount: probes.length,
         snapshotPath: join(snapshotRoot, fixtureName, `${lane}${SNAPSHOT_SUFFIX}`),
       }));
@@ -196,6 +198,7 @@ export function laneDetectionPlanReceipt(plan) {
       fixture: run.fixtureName,
       lane: run.lane,
       probes: run.probeCount,
+      probeIds: run.probeIds,
       probeFile: toDisplayPath(plan.repoRoot, run.probeFile),
       snapshot: toDisplayPath(plan.repoRoot, run.snapshotPath),
     })),
@@ -213,6 +216,7 @@ export function laneDetectionChildArguments(plan, run) {
 }
 
 export async function executeLaneDetectionPlan(plan, dependencies = {}) {
+  if (plan.runs.length === 0) throw new LaneDetectionError("No lane pairs selected.");
   const executePair = dependencies.executePair ?? ((run, context) =>
     executeLanePair(plan, run, context));
   const logger = dependencies.logger ?? console;
@@ -237,6 +241,7 @@ export async function executeLaneDetectionPlan(plan, dependencies = {}) {
   const failures = [];
   let cursor = 0;
   let passed = 0;
+  let matchedProbes = 0;
   let stopScheduling = false;
 
   const worker = async () => {
@@ -258,6 +263,15 @@ export async function executeLaneDetectionPlan(plan, dependencies = {}) {
           forceKillWaitMs,
           terminationRequester,
         });
+        if (result?.exitCode === 0) {
+          const expected = { pairKey: run.pairKey, probeIds: run.probeIds };
+          if (!isDeepStrictEqual(result.receipt, expected)) {
+            throw new LaneDetectionError(
+              `Missing or mismatched lane receipt for ${run.pairKey}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(result.receipt)}.`,
+            );
+          }
+          matchedProbes += result.receipt.probeIds.length;
+        }
       } catch (error) {
         result = {
           exitCode: 1,
@@ -292,7 +306,10 @@ export async function executeLaneDetectionPlan(plan, dependencies = {}) {
       ]),
     ].join("\n"), failures);
   }
-  return Object.freeze({ passed, pairs: plan.runs.length, probes: plan.probes });
+  if (passed !== plan.runs.length || matchedProbes !== plan.probes) {
+    throw new LaneDetectionError(`Matched ${passed}/${plan.runs.length} pairs and ${matchedProbes}/${plan.probes} probes.`);
+  }
+  return Object.freeze({ passed, pairs: plan.runs.length, probes: matchedProbes });
 }
 
 async function executeLanePairWithWatchdog(executePair, run, context) {
@@ -346,10 +363,14 @@ async function executeLanePair(plan, run, context) {
     const child = spawn(process.execPath, [runnerPath, ...runnerArguments], {
       cwd: plan.repoRoot,
       env: process.env,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", "pipe", "pipe", "ipc"],
       windowsHide: true,
       detached: process.platform !== "win32",
     });
+    // Keep completion separate from truncated human-readable output. A second
+    // receipt is a protocol failure, even if it repeats the expected IDs.
+    let receipt;
+    child.on("message", (message) => { receipt = receipt === undefined ? message : null; });
     let output = "";
     let settled = false;
     let aborting = false;
@@ -376,7 +397,7 @@ async function executeLanePair(plan, run, context) {
     child.once("close", (exitCode, signal) => {
       if (signal != null) append(`Lane runner terminated by signal ${signal}.\n`);
       resolveClosed({ exitCode: exitCode ?? 1, signal });
-      if (!aborting) settle({ exitCode: exitCode ?? 1, output });
+      if (!aborting) settle({ exitCode: exitCode ?? 1, output, receipt });
     });
     const abort = () => {
       if (aborting || settled) return;
@@ -493,7 +514,7 @@ function validateProbes(probes, sidecarName, lane) {
     ids.add(id);
     files.push(file);
   }
-  return files;
+  return { files, probeIds: Object.freeze([...ids]) };
 }
 
 function resolveProbeSourceFile(fixtureRoot, declaredProbeFile, sidecarName, lane) {

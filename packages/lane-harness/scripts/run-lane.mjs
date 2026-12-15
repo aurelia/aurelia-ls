@@ -306,6 +306,7 @@ async function main() {
     await readFixtureText(relativeFile);
   }
 
+  const results = [];
   const client = new LspClient(SERVER_PATH);
   try {
     await initializeServer(client, fixtureRoot, fixtureName);
@@ -316,7 +317,6 @@ async function main() {
     // invalidate analysis. Each following request on this same connection is the readiness barrier:
     // the server observes the synchronized document and enforces managed-analysis currentness before replying.
 
-    const results = [];
     for (const probe of probes) {
       results.push(await runLaneProbe(client, fixtureRoot, options.lane, probe, readFixtureText, openFiles));
     }
@@ -356,6 +356,13 @@ async function main() {
   } finally {
     await client.shutdown();
   }
+
+  if (!options.update) {
+    process.send?.({
+      pairKey: `${fixtureName}/${options.lane}`,
+      probeIds: results.map((result) => result.probe.id),
+    });
+  }
 }
 
 function parseArgs(args) {
@@ -371,14 +378,13 @@ function parseArgs(args) {
     const arg = args[index];
     switch (arg) {
       case "--fixture":
-        options.fixture = requireValue(args, ++index, arg);
-        break;
       case "--lane":
-        options.lane = requireValue(args, ++index, arg);
+      case "--probe": {
+        const key = arg.slice(2);
+        if (options[key] != null) throw new HarnessError(`${arg} may only be provided once.`);
+        options[key] = requireValue(args, ++index, arg);
         break;
-      case "--probe":
-        options.probe = requireValue(args, ++index, arg);
-        break;
+      }
       case "--update":
       case "-u":
         options.update = true;
@@ -2752,7 +2758,9 @@ export function isLaneEntry(meta) {
   // while the ESM loader uses the physical path, even for the entry module.
   const entry = process.argv[1];
   return meta.main ?? (entry != null
-    && !process.execArgv.some((arg) => /^(?:--eval(?:=|$)|-e$|-pe$)/u.test(arg))
+    && !process.execArgv.some((arg, index, args) =>
+      arg === "-e" || arg === "-pe" || arg === "--eval" || arg.startsWith("--eval=")
+      || ((arg === "-p" || arg === "--print") && args[index + 1]?.startsWith("-") === false))
     && existsSync(entry)
     && realpathSync(entry) === realpathSync(fileURLToPath(meta.url)));
 }

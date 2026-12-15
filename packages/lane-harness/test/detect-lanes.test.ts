@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { copyFile, mkdtemp, mkdir, readFile, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, test } from "vitest";
 import {
   LaneDetectionError,
@@ -110,7 +110,7 @@ describe("aggregate lane detection", () => {
       probes: 4,
       probeSourceFiles: 2,
       runs: [
-        { fixture: "alpha", lane: "hover", probes: 2 },
+        { fixture: "alpha", lane: "hover", probes: 2, probeIds: ["hover-one", "hover-two"] },
         { fixture: "alpha", lane: "rename", probes: 1 },
         { fixture: "beta", lane: "diagnostics", probes: 1 },
       ],
@@ -284,18 +284,49 @@ describe("aggregate lane detection", () => {
     }
   });
 
+  test("requires one match for the exact pair and every selected probe from a real child", async () => {
+    const fixture = await createFixture({ alpha: { hover: [probe("one"), probe("two")] } });
+    const plan = await discoverLaneDetectionPlan(fixture);
+    const match = { pairKey: "alpha/hover", probeIds: ["one", "two"] };
+    const run = async (...receipts: unknown[]) => {
+      await writeFile(fixture.runnerPath, [
+        'console.log("Snapshot matched");',
+        ...receipts.map((receipt) => `process.send?.(${JSON.stringify(receipt)});`),
+      ].join("\n"));
+      return executeLaneDetectionPlan(plan, { logger: quietLogger });
+    };
+    await expect(run()).rejects.toThrow(/missing or mismatched.*alpha\/hover/iu);
+    await expect(run({ ...match, pairKey: "beta/hover" })).rejects.toThrow(/mismatched/iu);
+    await expect(run({ ...match, probeIds: ["two"] })).rejects.toThrow(/mismatched/iu);
+    await expect(run({ ...match, probeIds: ["one", "one"] })).rejects.toThrow(/mismatched/iu);
+    await expect(run({ ...match, probeIds: ["two", "one"] })).rejects.toThrow(/mismatched/iu);
+    await expect(run(match, match)).rejects.toThrow(/mismatched/iu);
+    await expect(run(match)).resolves.toEqual({ passed: 1, pairs: 1, probes: 2 });
+    await expect(executeLaneDetectionPlan({ ...plan, runs: [], probes: 0 }, { logger: quietLogger }))
+      .rejects.toThrow("No lane pairs selected");
+  });
+
+  test.each(["--probe", "--lane", "--fixture"])("does not silently replace a previous %s selector", (flag) => {
+    const runner = new URL("../scripts/run-lane.mjs", import.meta.url);
+    const result = spawnSync(process.execPath, [fileURLToPath(runner), flag, "missing", flag, "valid", "--help"], {
+      encoding: "utf8", windowsHide: true,
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`${flag} may only be provided once`);
+  });
+
   test("runs at concurrency two and stops scheduling after bounded failure output", async () => {
     let active = 0;
     let maximumActive = 0;
     const successfulPlan = executionPlan(6);
     const summary = await executeLaneDetectionPlan(successfulPlan, {
       logger: quietLogger,
-      executePair: async () => {
+      executePair: async (run: { pairKey: string }) => {
         active += 1;
         maximumActive = Math.max(maximumActive, active);
         await new Promise((resolve) => setTimeout(resolve, 5));
         active -= 1;
-        return { exitCode: 0, output: "matched" };
+        return { exitCode: 0, receipt: { pairKey: run.pairKey, probeIds: ["one"] } };
       },
     });
     expect(summary).toEqual({ passed: 6, pairs: 6, probes: 6 });
@@ -313,7 +344,7 @@ describe("aggregate lane detection", () => {
             return { exitCode: 9, output: "x".repeat(laneDetectionFailureOutputLimit * 3) };
           }
           await new Promise((resolve) => setTimeout(resolve, 10));
-          return { exitCode: 0, output: "matched" };
+          return { exitCode: 0, receipt: { pairKey: run.pairKey, probeIds: ["one"] } };
         },
       });
     } catch (error) {
@@ -465,6 +496,7 @@ function executionPlan(
       fixtureName: `fixture-${index}`,
       lane: "hover",
       probeCount: 1,
+      probeIds: ["one"],
       probeFile: options.probeFile ?? `fixture-${index}.probes.json`,
     })),
   };
