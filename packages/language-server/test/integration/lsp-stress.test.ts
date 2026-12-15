@@ -8,7 +8,6 @@ import {
   changeDocument,
   collectEdits,
   copyFixtureDirectory,
-  createDiagnosticsRecorder,
   fileUri,
   initialize,
   normalizedUriPath,
@@ -123,15 +122,14 @@ function addObservationPairingCanary(fixture: string): void {
 test("synced TypeScript documents feed source intelligence without claiming template-only lanes", async () => {
   const fixture = copyFixtureDirectory(helloWorldFixture);
   addObservationPairingCanary(fixture);
-  const { connection, child, dispose, getStderr } = startServer(fixture);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
   const documents = new Map<string, TrackedDocument>();
   const openUris = new Set<string>();
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
 
   try {
     await initialize(connection, child, getStderr, fixture);
     const productCardTs = openTrackedDocument(connection, fixture, "src/components/product-card.ts", "typescript", documents, openUris);
-    await diagnostics.wait(productCardTs.uri, 5000);
+    await pullDiagnostics(productCardTs.uri);
 
     const bindablePosition = positionAtNeedle(productCardTs, "@bindable item", "item");
 
@@ -184,7 +182,6 @@ test("synced TypeScript documents feed source intelligence without claiming temp
     }) as LspWorkspaceSymbol[];
     expect(workspaceSymbols.some((symbol) => symbol.name === "ProductCard")).toBe(true);
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
@@ -192,33 +189,35 @@ test("synced TypeScript documents feed source intelligence without claiming temp
   }
 });
 
-test("live script bindable edits refresh diagnostics for all affected open templates", async () => {
+test("pulls reflect live script bindable edits in both affected templates", async () => {
   const fixture = copyFixtureDirectory(helloWorldFixture);
   addHintPanelFixtureFiles(fixture);
-  const { connection, child, dispose, getStderr } = startServer(fixture);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
   const documents = new Map<string, TrackedDocument>();
   const openUris = new Set<string>();
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
 
   try {
     await initialize(connection, child, getStderr, fixture);
     const myApp = openTrackedDocument(connection, fixture, "src/my-app.html", "html", documents, openUris);
     const hintPanelHtml = openTrackedDocument(connection, fixture, "src/components/hint-panel.html", "html", documents, openUris);
     const displayHintTs = openTrackedDocument(connection, fixture, "src/attributes/display-hint.ts", "typescript", documents, openUris);
-    await waitForCleanDiagnostics(diagnostics, myApp.uri);
-    await waitForCleanDiagnostics(diagnostics, hintPanelHtml.uri);
+    expect(await pullDiagnostics(myApp.uri, 10_000)).toEqual([]);
+    expect(await pullDiagnostics(hintPanelHtml.uri, 10_000)).toEqual([]);
 
     const original = displayHintTs.text;
     changeTrackedDocument(connection, displayHintTs, original.replace(/\btone\b/g, "tone2"));
 
-    await waitForDiagnosticMessage(diagnostics, myApp.uri, "tone");
-    await waitForDiagnosticMessage(diagnostics, hintPanelHtml.uri, "tone");
+    expect(await pullDiagnostics(myApp.uri, 10_000)).toContainEqual(expect.objectContaining({
+      message: expect.stringContaining("tone"),
+    }));
+    expect(await pullDiagnostics(hintPanelHtml.uri, 10_000)).toContainEqual(expect.objectContaining({
+      message: expect.stringContaining("tone"),
+    }));
 
     changeTrackedDocument(connection, displayHintTs, original);
-    await waitForCleanDiagnostics(diagnostics, myApp.uri);
-    await waitForCleanDiagnostics(diagnostics, hintPanelHtml.uri);
+    expect(await pullDiagnostics(myApp.uri, 10_000)).toEqual([]);
+    expect(await pullDiagnostics(hintPanelHtml.uri, 10_000)).toEqual([]);
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
@@ -228,17 +227,16 @@ test("live script bindable edits refresh diagnostics for all affected open templ
 
 test("rename and references remain coherent after live TypeScript offset churn", async () => {
   const fixture = copyFixtureDirectory(helloWorldFixture);
-  const { connection, child, dispose, getStderr } = startServer(fixture);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
   const documents = new Map<string, TrackedDocument>();
   const openUris = new Set<string>();
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
 
   try {
     await initialize(connection, child, getStderr, fixture);
     const myApp = openTrackedDocument(connection, fixture, "src/my-app.html", "html", documents, openUris);
     const productCardHtml = openTrackedDocument(connection, fixture, "src/components/product-card.html", "html", documents, openUris);
     const productCardTs = openTrackedDocument(connection, fixture, "src/components/product-card.ts", "typescript", documents, openUris);
-    await waitForCleanDiagnostics(diagnostics, myApp.uri);
+    expect(await pullDiagnostics(myApp.uri, 10_000)).toEqual([]);
 
     changeTrackedDocument(
       connection,
@@ -288,7 +286,6 @@ test("rename and references remain coherent after live TypeScript offset churn",
       && textForRange(productCardTs.text, location.range) === "product-card"
     )).toBe(true);
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
@@ -298,17 +295,16 @@ test("rename and references remain coherent after live TypeScript offset churn",
 
 test("versioned rename edits reject stale open-buffer application", async () => {
   const fixture = copyFixtureDirectory(helloWorldFixture);
-  const { connection, child, dispose, getStderr } = startServer(fixture);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
   const documents = new Map<string, TrackedDocument>();
   const openUris = new Set<string>();
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
 
   try {
     await initialize(connection, child, getStderr, fixture);
     const myApp = openTrackedDocument(connection, fixture, "src/my-app.html", "html", documents, openUris);
     const productCardHtml = openTrackedDocument(connection, fixture, "src/components/product-card.html", "html", documents, openUris);
     const productCardTs = openTrackedDocument(connection, fixture, "src/components/product-card.ts", "typescript", documents, openUris);
-    await waitForCleanDiagnostics(diagnostics, myApp.uri);
+    expect(await pullDiagnostics(myApp.uri, 10_000)).toEqual([]);
 
     const rename = await renameAtAnchorNeedle(connection, myApp, "product-card", "item.bind", "item2");
     expectVersionedEdit(rename, myApp, productCardHtml, productCardTs);
@@ -321,7 +317,6 @@ test("versioned rename edits reject stale open-buffer application", async () => 
 
     expect(() => applyWorkspaceEditToTrackedDocuments(rename, documents)).toThrow(/expected document version/i);
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
@@ -331,10 +326,9 @@ test("versioned rename edits reject stale open-buffer application", async () => 
 
 test("secondary template lanes stay usable after a live TypeScript source refresh", async () => {
   const fixture = copyFixtureDirectory(helloWorldFixture);
-  const { connection, child, dispose, getStderr } = startServer(fixture);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
   const documents = new Map<string, TrackedDocument>();
   const openUris = new Set<string>();
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
 
   try {
     await initialize(connection, child, getStderr, fixture, {
@@ -344,7 +338,7 @@ test("secondary template lanes stay usable after a live TypeScript source refres
     });
     const myApp = openTrackedDocument(connection, fixture, "src/my-app.html", "html", documents, openUris);
     const productCardTs = openTrackedDocument(connection, fixture, "src/components/product-card.ts", "typescript", documents, openUris);
-    await waitForCleanDiagnostics(diagnostics, myApp.uri);
+    expect(await pullDiagnostics(myApp.uri, 10_000)).toEqual([]);
 
     changeTrackedDocument(
       connection,
@@ -412,7 +406,6 @@ test("secondary template lanes stay usable after a live TypeScript source refres
       .filter((token) => token.text === "product-card" && token.type === "aureliaElement");
     expect(productCardTokens).toHaveLength(2);
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
@@ -425,8 +418,7 @@ test("binding-mode hints follow the latest rapid unsaved edit without stale dupl
   const templatePath = path.join(fixture, "src/my-app.html");
   const templateUri = fileUri(fixture, "src/my-app.html");
   const baseline = fs.readFileSync(templatePath, "utf8");
-  const { connection, child, dispose, getStderr } = startServer(fixture);
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
 
   let currentText = baseline;
   let version = 1;
@@ -437,7 +429,7 @@ test("binding-mode hints follow the latest rapid unsaved edit without stale dupl
       },
     });
     openDocument(connection, templateUri, "html", currentText, version);
-    await waitForCleanDiagnostics(diagnostics, templateUri);
+    expect(await pullDiagnostics(templateUri, 10_000)).toEqual([]);
 
     const baselineValueBindEnd = currentText.indexOf("value.bind") + "value.bind".length;
     expect(baselineValueBindEnd).toBeGreaterThanOrEqual("value.bind".length);
@@ -451,7 +443,7 @@ test("binding-mode hints follow the latest rapid unsaved edit without stale dupl
       currentText = text;
       changeDocument(connection, templateUri, currentText, version);
     }
-    await waitForCleanDiagnostics(diagnostics, templateUri);
+    expect(await pullDiagnostics(templateUri, 10_000)).toEqual([]);
 
     const range = {
       start: { line: 0, character: 0 },
@@ -484,7 +476,6 @@ test("binding-mode hints follow the latest rapid unsaved edit without stale dupl
     expect(hints.some((hint) => offsetAt(currentText, hint.position) === firstEditValueBindEnd)).toBe(false);
     expect(fs.readFileSync(templatePath, "utf8")).toBe(baseline);
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
@@ -623,38 +614,4 @@ function expectVersionedEdit(edit: RenameResult, ...documents: readonly TrackedD
     );
     expect(change?.textDocument?.version, `expected a versioned edit for ${document.uri}`).toBe(document.version);
   }
-}
-
-async function waitForDiagnosticMessage(
-  diagnostics: ReturnType<typeof createDiagnosticsRecorder>,
-  uri: string,
-  expected: string,
-): Promise<void> {
-  for (let i = 0; i < 8; i += 1) {
-    const rows = await diagnostics.wait(uri, 10000);
-    const messages = diagnosticMessages(rows);
-    if (messages.some((message) => message.includes(expected))) {
-      return;
-    }
-  }
-  throw new Error(`Timed out waiting for diagnostic containing ${JSON.stringify(expected)} for ${uri}`);
-}
-
-async function waitForCleanDiagnostics(
-  diagnostics: ReturnType<typeof createDiagnosticsRecorder>,
-  uri: string,
-): Promise<void> {
-  for (let i = 0; i < 8; i += 1) {
-    const rows = await diagnostics.wait(uri, 10000);
-    if (rows.length === 0) {
-      return;
-    }
-  }
-  throw new Error(`Timed out waiting for clean diagnostics for ${uri}`);
-}
-
-function diagnosticMessages(diagnostics: readonly unknown[]): string[] {
-  return diagnostics
-    .map((diagnostic) => (diagnostic as { message?: unknown }).message)
-    .filter((message): message is string => typeof message === "string");
 }

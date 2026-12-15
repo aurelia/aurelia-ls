@@ -57,7 +57,7 @@ test("separates authored source admission from exact template-document ownership
     "src/support.mjs": "export const mjsMarker = true;\n",
     "src/support.cjs": "exports.cjsMarker = true;\n",
   });
-  const { connection, child, dispose, getStderr } = startServer(fixture);
+  const { connection, child, dispose, getStderr, pullDiagnosticReport } = startServer(fixture);
 
   try {
     await initialize(connection, child, getStderr, fixture);
@@ -87,10 +87,7 @@ test("separates authored source admission from exact template-document ownership
         await expect(connection.sendRequest("textDocument/hover", {
           textDocument: { uri }, position: { line: 0, character: 10 },
         })).resolves.toBeNull();
-        const diagnostics = await connection.sendRequest<{ kind: string; items: readonly unknown[] }>(
-          "textDocument/diagnostic",
-          { textDocument: { uri } },
-        );
+        const diagnostics = await pullDiagnosticReport(uri);
         expect(diagnostics).toMatchObject({ kind: "full", items: [] });
       }
     }

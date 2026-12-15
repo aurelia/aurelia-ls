@@ -3,11 +3,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { expect, test } from 'vitest';
+import type { Diagnostic } from 'vscode-languageserver/node';
 import {
   changeDocument,
   copyFixtureDirectory,
   createAureliaAppFixture,
-  createDiagnosticsRecorder,
   fileUri,
   initialize,
   openDocument,
@@ -19,19 +19,9 @@ import {
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 const helloWorldFixture = path.join(repoRoot, 'fixtures', 'hello-world');
 
-type LspDiagnosticLike = {
-  readonly code?: unknown;
-  readonly message?: unknown;
-  readonly range?: {
-    readonly start: { readonly line: number; readonly character: number };
-    readonly end: { readonly line: number; readonly character: number };
-  };
-};
-
 test('HTML recovery Problems remain Aurelia-owned and settle invalid-valid/A-B-A edits', async () => {
   const fixture = copyFixtureDirectory(helloWorldFixture);
-  const { connection, child, dispose, getStderr } = startServer(fixture);
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
 
   try {
     await initialize(connection, child, getStderr, fixture);
@@ -39,7 +29,7 @@ test('HTML recovery Problems remain Aurelia-owned and settle invalid-valid/A-B-A
     const nativeUri = fileUri(fixture, 'src/my-app.html');
     const nativeMalformed = '<template><div title.bind="native-open></div></template>';
     openDocument(connection, nativeUri, 'html', nativeMalformed, 1);
-    const nativeRows = await diagnostics.wait(nativeUri, 10_000) as LspDiagnosticLike[];
+    const nativeRows = await pullDiagnostics(nativeUri, 10_000);
     expect(onlyRecovery(nativeRows)).toMatchObject({
       code: 'html-syntax-recovery',
       message: 'Unterminated value for attribute title.bind.',
@@ -49,11 +39,11 @@ test('HTML recovery Problems remain Aurelia-owned and settle invalid-valid/A-B-A
     const suppressedUri = fileUri(fixture, 'src/components/product-card.html');
     const valid = '<template><div title="valid"></div></template>';
     openDocument(connection, suppressedUri, 'aurelia-html', valid, 1);
-    expect(await diagnostics.wait(suppressedUri, 10_000)).toEqual([]);
+    expect(await pullDiagnostics(suppressedUri, 10_000)).toEqual([]);
 
     const malformedA = '<template><div title.bind="alpha></div></template>';
     changeDocument(connection, suppressedUri, malformedA, 2);
-    const firstA = onlyRecovery(await diagnostics.wait(suppressedUri, 10_000));
+    const firstA = onlyRecovery(await pullDiagnostics(suppressedUri, 10_000));
     expect(firstA).toMatchObject({
       code: 'html-syntax-recovery',
       message: 'Unterminated value for attribute title.bind.',
@@ -61,11 +51,11 @@ test('HTML recovery Problems remain Aurelia-owned and settle invalid-valid/A-B-A
     });
 
     changeDocument(connection, suppressedUri, valid, 3);
-    expect(await diagnostics.wait(suppressedUri, 10_000)).toEqual([]);
+    expect(await pullDiagnostics(suppressedUri, 10_000)).toEqual([]);
 
     const malformedB = '<template><svg><foreignObject><!-- beta</foreignObject></svg></template>';
     changeDocument(connection, suppressedUri, malformedB, 4);
-    const rowB = onlyRecovery(await diagnostics.wait(suppressedUri, 10_000));
+    const rowB = onlyRecovery(await pullDiagnostics(suppressedUri, 10_000));
     expect(rowB).toMatchObject({
       code: 'html-syntax-recovery',
       message: 'Unterminated HTML comment.',
@@ -73,7 +63,7 @@ test('HTML recovery Problems remain Aurelia-owned and settle invalid-valid/A-B-A
     });
 
     changeDocument(connection, suppressedUri, malformedA, 5);
-    const secondA = onlyRecovery(await diagnostics.wait(suppressedUri, 10_000));
+    const secondA = onlyRecovery(await pullDiagnostics(suppressedUri, 10_000));
     expect(secondA).toMatchObject({
       code: 'html-syntax-recovery',
       message: firstA.message,
@@ -82,7 +72,7 @@ test('HTML recovery Problems remain Aurelia-owned and settle invalid-valid/A-B-A
 
     const malformedCdata = '<template><svg><![CDATA[open</svg></template>';
     changeDocument(connection, suppressedUri, malformedCdata, 6);
-    expect(onlyRecovery(await diagnostics.wait(suppressedUri, 10_000))).toMatchObject({
+    expect(onlyRecovery(await pullDiagnostics(suppressedUri, 10_000))).toMatchObject({
       code: 'html-syntax-recovery',
       message: 'Unterminated foreign-content CDATA section.',
       range: rangeFor(malformedCdata, '<![CDATA[open</svg></template>'),
@@ -90,9 +80,8 @@ test('HTML recovery Problems remain Aurelia-owned and settle invalid-valid/A-B-A
 
     const validCdata = '<template><svg><![CDATA[open]]></svg></template>';
     changeDocument(connection, suppressedUri, validCdata, 7);
-    expect(await diagnostics.wait(suppressedUri, 10_000)).toEqual([]);
+    expect(await pullDiagnostics(suppressedUri, 10_000)).toEqual([]);
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill('SIGKILL');
     await waitForExit(child);
@@ -108,13 +97,12 @@ test('inline TypeScript templates keep Aurelia recovery because no native HTML v
   ].join('\n');
   const fixture = createAureliaAppFixture({ 'src/app.ts': source });
   const uri = fileUri(fixture, 'src/app.ts');
-  const { connection, child, dispose, getStderr } = startServer(fixture);
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
 
   try {
     await initialize(connection, child, getStderr, fixture);
     openDocument(connection, uri, 'typescript', source, 1);
-    const rows = await diagnostics.wait(uri, 10_000);
+    const rows = await pullDiagnostics(uri, 10_000);
     const recovery = onlyRecovery(rows);
     expect(recovery).toMatchObject({
       code: 'html-syntax-recovery',
@@ -126,12 +114,11 @@ test('inline TypeScript templates keep Aurelia recovery because no native HTML v
       "`<template>\r\n\\q<div><\\x73pan></div></template>`",
     );
     changeDocument(connection, uri, multiline, 2);
-    expect(onlyRecovery(await diagnostics.wait(uri, 10_000))).toMatchObject({
+    expect(onlyRecovery(await pullDiagnostics(uri, 10_000))).toMatchObject({
       message: 'Missing closing tag </span>.',
       range: rangeFor(multiline, '\\x73pan'),
     });
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill('SIGKILL');
     await waitForExit(child);
@@ -160,15 +147,14 @@ test('HTML character references preserve diagnostic and hover ranges across temp
     'src/app.html': markup(plain),
   });
   const uri = fileUri(fixture, 'src/app.html');
-  const { connection, child, dispose, getStderr } = startServer(fixture);
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
   try {
     await initialize(connection, child, getStderr, fixture);
     for (const [index, expression] of [plain, encoded, malformed, plain].entries()) {
       const text = markup(expression);
       if (index === 0) openDocument(connection, uri, 'html', text, 1);
       else changeDocument(connection, uri, text, index + 1);
-      const rows = await diagnostics.wait(uri, 10_000) as LspDiagnosticLike[];
+      const rows = await pullDiagnostics(uri, 10_000);
       if (expression === malformed) {
         expect(rows.map(row => row.code)).toEqual(['AUR0155', 'AUR0155']);
       } else {
@@ -191,7 +177,6 @@ test('HTML character references preserve diagnostic and hover ranges across temp
       }
     }
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill('SIGKILL');
     await waitForExit(child);
@@ -219,8 +204,7 @@ test('related files and a dirty neighbor remain current across HTML import alias
     'src/barrel.ts': "export { default as template } from './view.html';",
     'src/neighbor.ts': neighborSource, 'src/neighbor.html': missingNeighbor,
   });
-  const { connection, child, getStderr, dispose } = startServer(fixture);
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
+  const { connection, child, pullDiagnostics, getStderr, dispose } = startServer(fixture);
   const appUri = fileUri(fixture, 'src/app.ts');
   const htmlUri = fileUri(fixture, 'src/view.html');
   const neighborUri = fileUri(fixture, 'src/neighbor.html');
@@ -244,12 +228,11 @@ test('related files and a dirty neighbor remain current across HTML import alias
         .toMatchObject([{ uri: htmlUri, role: 'component-template' }]);
       expect(await connection.sendRequest('aurelia/getRelatedFiles', { uri: htmlUri }))
         .toMatchObject([{ uri: appUri, role: 'component-source' }]);
-      const rows = await diagnostics.wait(neighborUri, 10_000) as LspDiagnosticLike[];
+      const rows = await pullDiagnostics(neighborUri, 10_000);
       const missing = rows.filter(row => row.code === 'missing-expression-member');
       expect(missing.map(row => row.range)).toEqual(phase.missing == null ? [] : [rangeFor(phase.neighbor, phase.missing)]);
     }
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill('SIGKILL');
     await waitForExit(child);
@@ -257,13 +240,13 @@ test('related files and a dirty neighbor remain current across HTML import alias
   }
 }, 60_000);
 
-function onlyRecovery(rows: readonly unknown[]): LspDiagnosticLike {
-  const recoveries = (rows as LspDiagnosticLike[]).filter(isHtmlRecoveryDiagnostic);
+function onlyRecovery(rows: readonly Diagnostic[]): Diagnostic {
+  const recoveries = rows.filter(isHtmlRecoveryDiagnostic);
   expect(recoveries).toHaveLength(1);
   return recoveries[0]!;
 }
 
-function isHtmlRecoveryDiagnostic(row: LspDiagnosticLike): boolean {
+function isHtmlRecoveryDiagnostic(row: Diagnostic): boolean {
   return row.code === 'html-syntax-recovery';
 }
 

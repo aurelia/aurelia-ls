@@ -12,7 +12,6 @@ import {
 } from "vscode-languageserver/node";
 import {
   changeDocument,
-  createDiagnosticsRecorder,
   fileUri,
   initialize,
   normalizedUriPath,
@@ -59,14 +58,13 @@ test("native hover and symbol responses preserve exact authored meaning", async 
       '  <section PROMISE.RESOLVE="Promise.resolve(message)"></section>\n</template>',
     );
   const resourcesText = fs.readFileSync(resourcesPath, "utf8");
-  const { connection, child, dispose, getStderr } = startServer(fixture);
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
 
   try {
     await initialize(connection, child, getStderr, fixture);
     openDocument(connection, htmlUri, "html", htmlText);
     openDocument(connection, resourcesUri, "typescript", resourcesText);
-    await diagnostics.wait(htmlUri, 20_000);
+    await pullDiagnostics(htmlUri, 20_000);
 
     const messageStart = htmlText.indexOf("message");
     expect(messageStart).toBeGreaterThanOrEqual(0);
@@ -184,7 +182,6 @@ test("native hover and symbol responses preserve exact authored meaning", async 
       expectWorkspaceSymbol(symbol, resourcesText, name, detail);
     }
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
@@ -202,13 +199,12 @@ test("native SVG foreignObject tags cannot inherit a colliding component declara
   const nativeMarkupStart = templateText.indexOf(nativeMarkup);
   expect(nativeMarkupStart).toBeGreaterThanOrEqual(0);
 
-  const { connection, child, dispose, getStderr } = startServer(scopeFixture);
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(scopeFixture);
   try {
     await initialize(connection, child, getStderr, scopeFixture);
     openDocument(connection, componentUri, "typescript", componentText);
     openDocument(connection, templateUri, "html", templateText);
-    await diagnostics.wait(templateUri, 20_000);
+    await pullDiagnostics(templateUri, 20_000);
 
     const hoverAtOffset = async (offset: number): Promise<Hover | null> =>
       await connection.sendRequest<Hover | null>("textDocument/hover", {
@@ -231,7 +227,6 @@ test("native SVG foreignObject tags cannot inherit a colliding component declara
     expect(fs.readFileSync(templatePath, "utf8")).toBe(templateText);
     expect(fs.readFileSync(componentPath, "utf8")).toBe(componentText);
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
@@ -253,13 +248,12 @@ test("issue-shaped css, SVG href, and host class carriers stay diagnostic-free a
     "",
   ].join("\n");
 
-  const { connection, child, dispose, getStderr } = startServer(scopeFixture);
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(scopeFixture);
   try {
     await initialize(connection, child, getStderr, scopeFixture);
     openDocument(connection, componentUri, "typescript", componentText);
     openDocument(connection, templateUri, "html", templateText);
-    expect(await diagnostics.wait(templateUri, 20_000)).toEqual([]);
+    expect(await pullDiagnostics(templateUri, 20_000)).toEqual([]);
 
     const hoverAt = async (token: string, occurrence = 0): Promise<Hover | null> => {
       let start = -1;
@@ -285,7 +279,6 @@ test("issue-shaped css, SVG href, and host class carriers stay diagnostic-free a
     expect(fs.readFileSync(templatePath, "utf8")).toBe(templateBaseline);
     expect(fs.readFileSync(componentPath, "utf8")).toBe(componentText);
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
@@ -315,14 +308,13 @@ test("nested member hovers keep receiver-local types while string literal unions
       "  readonly severity: 'info' | 'warn' = 'info';",
     ].join("\n"),
   );
-  const { connection, child, dispose, getStderr } = startServer(scopeFixture);
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(scopeFixture);
 
   try {
     await initialize(connection, child, getStderr, scopeFixture);
     openDocument(connection, componentUri, "typescript", componentText);
     openDocument(connection, htmlUri, "html", htmlText);
-    expect(await diagnostics.wait(htmlUri, 20_000)).toEqual([]);
+    expect(await pullDiagnostics(htmlUri, 20_000)).toEqual([]);
 
     const hoverAt = async (marker: string, token: string): Promise<Hover | null> => {
       const markerStart = htmlText.indexOf(marker);
@@ -354,7 +346,6 @@ test("nested member hovers keep receiver-local types while string literal unions
     expect(fs.readFileSync(htmlPath, "utf8")).toBe(htmlBaseline);
     expect(fs.readFileSync(componentPath, "utf8")).toBe(componentBaseline);
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
@@ -389,13 +380,12 @@ test("native hover preserves exact bare parent ancestry without confusing a $par
   expect(htmlText).not.toBe(htmlBaseline);
   expect(componentText).not.toBe(componentBaseline);
 
-  const { connection, child, dispose, getStderr } = startServer(scopeFixture);
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(scopeFixture);
   try {
     await initialize(connection, child, getStderr, scopeFixture);
     openDocument(connection, componentUri, "typescript", componentText);
     openDocument(connection, htmlUri, "html", htmlText);
-    await diagnostics.wait(htmlUri, 20_000);
+    await pullDiagnostics(htmlUri, 20_000);
 
     const hoverAt = async (marker: string, occurrence = 0): Promise<Hover | null> => {
       const markerStart = htmlText.indexOf(marker);
@@ -452,7 +442,6 @@ test("native hover preserves exact bare parent ancestry without confusing a $par
     expect(fs.readFileSync(htmlPath, "utf8")).toBe(htmlBaseline);
     expect(fs.readFileSync(componentPath, "utf8")).toBe(componentBaseline);
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
@@ -495,13 +484,12 @@ test("native hover follows unsaved member documentation and deprecation changes"
   expect(legacyComponentText).not.toBe(componentBaseline);
   expect(currentComponentText).not.toBe(legacyComponentText);
 
-  const { connection, child, dispose, getStderr } = startServer(scopeFixture);
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(scopeFixture);
   try {
     await initialize(connection, child, getStderr, scopeFixture);
     openDocument(connection, componentUri, "typescript", legacyComponentText);
     openDocument(connection, htmlUri, "html", htmlText);
-    await diagnostics.wait(htmlUri, 20_000);
+    await pullDiagnostics(htmlUri, 20_000);
 
     const tokenStart = htmlText.indexOf("legacyCatalogStatus");
     expect(tokenStart).toBeGreaterThanOrEqual(0);
@@ -526,7 +514,7 @@ test("native hover follows unsaved member documentation and deprecation changes"
       .toBe("legacyCatalogStatus");
 
     changeDocument(connection, componentUri, currentComponentText, 2);
-    await diagnostics.wait(htmlUri, 20_000);
+    await pullDiagnostics(htmlUri, 20_000);
     const currentMarkdown = [
       "```ts",
       "private readonly legacyCatalogStatus: number",
@@ -552,7 +540,6 @@ test("native hover follows unsaved member documentation and deprecation changes"
     expect(fs.readFileSync(htmlPath, "utf8")).toBe(htmlBaseline);
     expect(fs.readFileSync(componentPath, "utf8")).toBe(componentBaseline);
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
@@ -602,8 +589,7 @@ test("native hover follows unsaved top-level and inline effective binding modes"
     .replace('display-label.bind="item.name"', 'display-label.two-way="item.name"');
   expect(changedText).not.toBe(htmlBaseline);
 
-  const { connection, child, dispose, getStderr } = startServer(scopeFixture);
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(scopeFixture);
   let currentText = htmlBaseline;
   let htmlVersion = 1;
   try {
@@ -612,7 +598,7 @@ test("native hover follows unsaved top-level and inline effective binding modes"
     openDocument(connection, productUri, "typescript", productBaseline);
     openDocument(connection, displayHintUri, "typescript", displayHintBaseline);
     openDocument(connection, htmlUri, "html", currentText);
-    await diagnostics.wait(htmlUri, 20_000);
+    await pullDiagnostics(htmlUri, 20_000);
 
     const requestHover = async (marker: string, token = "display-label"): Promise<Hover | null> => {
       const markerStart = currentText.indexOf(marker);
@@ -664,7 +650,7 @@ test("native hover follows unsaved top-level and inline effective binding modes"
       : textForRange(currentText, canonicalAttributeHover.range)).toBe("display-hint");
 
     changeDocument(connection, productUri, twoWayProduct, 2);
-    await diagnostics.wait(htmlUri, 20_000);
+    await pullDiagnostics(htmlUri, 20_000);
     const topLevelBindableDefault = [
       "```ts",
       "(bindable) display-label: string",
@@ -688,7 +674,7 @@ test("native hover follows unsaved top-level and inline effective binding modes"
       'display-label.one-time="item.name"',
     );
     changeDocument(connection, htmlUri, currentText, ++htmlVersion);
-    await diagnostics.wait(htmlUri, 20_000);
+    await pullDiagnostics(htmlUri, 20_000);
     const topLevelExplicitOneTime = [
       "```ts",
       "(bindable) display-label: string",
@@ -709,11 +695,11 @@ test("native hover follows unsaved top-level and inline effective binding modes"
     changeDocument(connection, productUri, productBaseline, 3);
     currentText = htmlBaseline;
     changeDocument(connection, htmlUri, currentText, ++htmlVersion);
-    await diagnostics.wait(htmlUri, 20_000);
+    await pullDiagnostics(htmlUri, 20_000);
 
     currentText = changedText;
     changeDocument(connection, htmlUri, currentText, ++htmlVersion);
-    await diagnostics.wait(htmlUri, 20_000);
+    await pullDiagnostics(htmlUri, 20_000);
     const topLevelExplicit = [
       "```ts",
       "(bindable) display-label: string",
@@ -751,7 +737,7 @@ test("native hover follows unsaved top-level and inline effective binding modes"
     );
     currentText = inlinePlainText;
     changeDocument(connection, htmlUri, currentText, ++htmlVersion);
-    await diagnostics.wait(htmlUri, 20_000);
+    await pullDiagnostics(htmlUri, 20_000);
     const inlinePlain = [
       "```ts",
       "(bindable) display-label: string",
@@ -776,7 +762,7 @@ test("native hover follows unsaved top-level and inline effective binding modes"
     );
     currentText = inlineInterpolationText;
     changeDocument(connection, htmlUri, currentText, ++htmlVersion);
-    await diagnostics.wait(htmlUri, 20_000);
+    await pullDiagnostics(htmlUri, 20_000);
     const inlineInterpolation = [
       "```ts",
       "(bindable) display-label: string",
@@ -800,7 +786,7 @@ test("native hover follows unsaved top-level and inline effective binding modes"
     );
     currentText = valuelessText;
     changeDocument(connection, htmlUri, currentText, ++htmlVersion);
-    await diagnostics.wait(htmlUri, 20_000);
+    await pullDiagnostics(htmlUri, 20_000);
     const productCardStart = currentText.indexOf("<product-card");
     const selectedStart = currentText.indexOf("selected", productCardStart);
     expect(productCardStart).toBeGreaterThanOrEqual(0);
@@ -831,7 +817,7 @@ test("native hover follows unsaved top-level and inline effective binding modes"
     );
     currentText = resourceBindText;
     changeDocument(connection, htmlUri, currentText, ++htmlVersion);
-    await diagnostics.wait(htmlUri, 20_000);
+    await pullDiagnostics(htmlUri, 20_000);
     const resourceModeExpected = [
       "```text",
       "(custom attribute) display-hint",
@@ -855,7 +841,7 @@ test("native hover follows unsaved top-level and inline effective binding modes"
     changeDocument(connection, mainUri, shorthandMain, 2);
     currentText = shorthandText;
     changeDocument(connection, htmlUri, currentText, ++htmlVersion);
-    await diagnostics.wait(htmlUri, 20_000);
+    await pullDiagnostics(htmlUri, 20_000);
     const shorthandExpected = [
       "```ts",
       "(bindable) display-label: string",
@@ -885,7 +871,6 @@ test("native hover follows unsaved top-level and inline effective binding modes"
     expect(fs.readFileSync(productPath, "utf8")).toBe(productBaseline);
     expect(fs.readFileSync(displayHintPath, "utf8")).toBe(displayHintBaseline);
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
@@ -910,13 +895,12 @@ test("native hover keeps a dirty static custom-attribute alias as a resource car
   expect(htmlText).not.toBe(htmlBaseline);
   expect(attributeText).not.toBe(attributeBaseline);
 
-  const { connection, child, dispose, getStderr } = startServer(scopeFixture);
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(scopeFixture);
   try {
     await initialize(connection, child, getStderr, scopeFixture);
     openDocument(connection, attributeUri, "typescript", attributeText);
     openDocument(connection, htmlUri, "html", htmlText);
-    await diagnostics.wait(htmlUri, 20_000);
+    await pullDiagnostics(htmlUri, 20_000);
     const titleStart = htmlText.indexOf('title="Native and Aurelia"');
     expect(titleStart).toBeGreaterThanOrEqual(0);
     const hover = await connection.sendRequest<Hover | null>("textDocument/hover", {
@@ -935,7 +919,6 @@ test("native hover keeps a dirty static custom-attribute alias as a resource car
     expect(fs.readFileSync(htmlPath, "utf8")).toBe(htmlBaseline);
     expect(fs.readFileSync(attributePath, "utf8")).toBe(attributeBaseline);
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
@@ -981,14 +964,13 @@ test("native hover follows selected overloads and instantiated generics in dirty
   expect(htmlText).not.toBe(htmlBaseline);
   expect(numberText).not.toBe(htmlText);
 
-  const { connection, child, dispose, getStderr } = startServer(scopeFixture);
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(scopeFixture);
   let currentText = htmlText;
   try {
     await initialize(connection, child, getStderr, scopeFixture);
     openDocument(connection, componentUri, "typescript", componentText);
     openDocument(connection, htmlUri, "html", currentText);
-    await diagnostics.wait(htmlUri, 20_000);
+    await pullDiagnostics(htmlUri, 20_000);
 
     const requestHover = async (marker: string, token: string): Promise<Hover | null> => {
       const markerStart = currentText.indexOf(marker);
@@ -1025,7 +1007,7 @@ test("native hover follows selected overloads and instantiated generics in dirty
 
     currentText = numberText;
     changeDocument(connection, htmlUri, currentText, 2);
-    await diagnostics.wait(htmlUri, 20_000);
+    await pullDiagnostics(htmlUri, 20_000);
     const numberOverload = [
       "```ts",
       "formatSelection(value: number): number (+1 overload)",
@@ -1058,7 +1040,6 @@ test("native hover follows selected overloads and instantiated generics in dirty
     expect(fs.readFileSync(htmlPath, "utf8")).toBe(htmlBaseline);
     expect(fs.readFileSync(componentPath, "utf8")).toBe(componentBaseline);
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);

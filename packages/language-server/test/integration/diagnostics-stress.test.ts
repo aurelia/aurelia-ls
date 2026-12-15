@@ -5,9 +5,9 @@ import { fileURLToPath } from "node:url";
 import {
   changeDocument,
   copyFixtureDirectory,
-  createDiagnosticsRecorder,
   fileUri,
   initialize,
+  observeDiagnosticRefreshes,
   openDocument,
   pathFromFileUri,
   positionAt,
@@ -19,34 +19,23 @@ import {
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 const helloWorldFixture = path.join(repoRoot, "fixtures", "hello-world");
 
-type LspDiagnosticLike = {
-  readonly message?: unknown;
-  readonly range?: {
-    readonly start: { readonly line: number; readonly character: number };
-    readonly end: { readonly line: number; readonly character: number };
-  };
-};
-
 test("template diagnostics use current dirty-buffer spans after offset churn", async () => {
   const fixture = copyFixtureDirectory(helloWorldFixture);
-  const { connection, child, dispose, getStderr } = startServer(fixture);
-  const documents = new Map<string, TrackedDocument>();
-  const openUris = new Set<string>();
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
 
   try {
     await initialize(connection, child, getStderr, fixture);
-    const myApp = openTrackedDocument(connection, fixture, "src/my-app.html", "html", documents, openUris);
-    await waitForCleanDiagnostics(diagnostics, myApp.uri);
+    const myApp = openTrackedDocument(connection, fixture, "src/my-app.html", "html");
+    expect(await pullDiagnostics(myApp.uri, 10_000)).toEqual([]);
 
-    changeTrackedDocument(
+    changeOpenBufferDocument(
       connection,
       myApp,
       `<!-- inserted before diagnostics -->\n${myApp.text.replace("state.searchText", "state.missingSearchText")}`,
     );
 
-    const rows = await waitForDiagnosticsWithMessage(diagnostics, myApp.uri, "missingSearchText");
-    const matches = rows.filter((row) => diagnosticMessage(row).includes("missingSearchText"));
+    const rows = await pullDiagnostics(myApp.uri, 10_000);
+    const matches = rows.filter((row) => row.message.includes("missingSearchText"));
     expect(matches).toHaveLength(1);
     const [diagnostic] = matches;
     const start = myApp.text.indexOf("missingSearchText");
@@ -56,7 +45,6 @@ test("template diagnostics use current dirty-buffer spans after offset churn", a
       end: positionAt(myApp.text, start + "missingSearchText".length),
     });
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
@@ -64,12 +52,9 @@ test("template diagnostics use current dirty-buffer spans after offset churn", a
   }
 }, 30000);
 
-test("cold open-document bursts converge on diagnostics for the latest unsaved template", async () => {
+test("the first pull after a burst of opens and updates reflects the latest unsaved template", async () => {
   const fixture = copyFixtureDirectory(helloWorldFixture);
-  const { connection, child, dispose, getStderr } = startServer(fixture);
-  const documents = new Map<string, TrackedDocument>();
-  const openUris = new Set<string>();
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
   const serverLogs: string[] = [];
   const logSubscription = connection.onNotification(
     "window/logMessage",
@@ -82,7 +67,7 @@ test("cold open-document bursts converge on diagnostics for the latest unsaved t
 
   try {
     await initialize(connection, child, getStderr, fixture);
-    const myApp = openTrackedDocument(connection, fixture, "src/my-app.html", "html", documents, openUris);
+    const myApp = openTrackedDocument(connection, fixture, "src/my-app.html", "html");
     const searchOffset = myApp.text.indexOf("state.searchText") + "state.".length;
     expect(searchOffset).toBeGreaterThanOrEqual("state.".length);
     await connection.sendRequest("textDocument/hover", {
@@ -98,7 +83,7 @@ test("cold open-document bursts converge on diagnostics for the latest unsaved t
       ["src/components/stock-badge.ts", "typescript"],
       ["src/attributes/display-hint.ts", "typescript"],
     ] as const) {
-      openTrackedDocument(connection, fixture, relPath, languageId, documents, openUris);
+      openTrackedDocument(connection, fixture, relPath, languageId);
     }
 
     changeOpenBufferDocument(
@@ -108,7 +93,7 @@ test("cold open-document bursts converge on diagnostics for the latest unsaved t
     );
 
     try {
-      const rows = await diagnostics.wait(myApp.uri, 10000) as LspDiagnosticLike[];
+      const rows = await pullDiagnostics(myApp.uri, 10000);
       const start = myApp.text.indexOf("heading()");
       expect(start).toBeGreaterThanOrEqual(0);
       expect(rows).toHaveLength(1);
@@ -130,7 +115,6 @@ test("cold open-document bursts converge on diagnostics for the latest unsaved t
     }
   } finally {
     logSubscription.dispose();
-    diagnostics.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
@@ -138,12 +122,9 @@ test("cold open-document bursts converge on diagnostics for the latest unsaved t
   }
 }, 60000);
 
-test("cold dirty-template open bursts publish diagnostics for every opened document", async () => {
+test("first pulls after a burst of dirty opens return each document's own marker", async () => {
   const fixture = copyFixtureDirectory(helloWorldFixture);
-  const { connection, child, dispose, getStderr } = startServer(fixture);
-  const documents = new Map<string, TrackedDocument>();
-  const openUris = new Set<string>();
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
 
   try {
     await initialize(connection, child, getStderr, fixture);
@@ -173,25 +154,23 @@ test("cold dirty-template open bursts publish diagnostics for every opened docum
         relPath,
         "html",
         text,
-        documents,
-        openUris,
       );
     });
 
-    const published = await Promise.all(cases.map(({ marker }, index) =>
-      waitForDiagnosticsWithMessage(diagnostics, opened[index]!.uri, marker)));
+    const reports = await Promise.all(opened.map(doc => pullDiagnostics(doc.uri, 10_000)));
     for (let index = 0; index < cases.length; index += 1) {
       const marker = cases[index]!.marker;
       const document = opened[index]!;
-      const row = published[index]!.find((diagnostic) => diagnosticMessage(diagnostic).includes(marker));
+      const rows = reports[index]!;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].message).toContain(marker);
       const start = document.text.indexOf(marker);
-      expect(row?.range).toEqual({
+      expect(rows[0].range).toEqual({
         start: positionAt(document.text, start),
         end: positionAt(document.text, start + marker.length),
       });
     }
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
@@ -199,26 +178,36 @@ test("cold dirty-template open bursts publish diagnostics for every opened docum
   }
 }, 60000);
 
-test("rapid invalid-to-valid template edits do not leak stale diagnostics", async () => {
+test("first and post-refresh pulls are clear after an unsaved invalid-to-valid burst", async () => {
   const fixture = copyFixtureDirectory(helloWorldFixture);
-  const { connection, child, dispose, getStderr } = startServer(fixture);
-  const documents = new Map<string, TrackedDocument>();
-  const openUris = new Set<string>();
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
+  const refreshes = observeDiagnosticRefreshes();
 
   try {
-    await initialize(connection, child, getStderr, fixture);
-    const myApp = openTrackedDocument(connection, fixture, "src/my-app.html", "html", documents, openUris);
-    await waitForCleanDiagnostics(diagnostics, myApp.uri);
+    await initialize(connection, child, getStderr, fixture, { diagnostics: refreshes });
+    const myApp = openTrackedDocument(connection, fixture, "src/my-app.html", "html");
+    expect(await pullDiagnostics(myApp.uri, 10_000)).toEqual([]);
 
     const original = myApp.text;
-    changeTrackedDocument(connection, myApp, original.replace("state.searchText", "state.transientMissing"));
-    changeTrackedDocument(connection, myApp, original);
+    const broken = original.replace("state.searchText", "state.transientMissing");
+    // First show that this specific defect is detectable on this fixture.
+    const faultCursor = refreshes.events.length;
+    changeOpenBufferDocument(connection, myApp, broken);
+    await refreshes.waitForRefreshAfter(faultCursor);
+    await expectUnsavedMarker(pullDiagnostics, myApp, "transientMissing");
+    const repairCursor = refreshes.events.length;
+    changeOpenBufferDocument(connection, myApp, original);
+    await refreshes.waitForRefreshAfter(repairCursor);
+    expect(await pullDiagnostics(myApp.uri, 10_000)).toEqual([]);
 
-    await waitForCleanDiagnostics(diagnostics, myApp.uri);
-    await expectNoDiagnosticMessageForDuration(diagnostics, myApp.uri, "transientMissing", 900);
+    const burstCursor = refreshes.events.length;
+    changeOpenBufferDocument(connection, myApp, broken);
+    changeOpenBufferDocument(connection, myApp, original);
+    expect(await pullDiagnostics(myApp.uri, 10_000)).toEqual([]);
+    await refreshes.waitForRefreshAfter(burstCursor);
+    expect(await pullDiagnostics(myApp.uri, 10_000)).toEqual([]);
+    expect(fs.readFileSync(pathFromFileUri(myApp.uri), "utf8")).toBe(original);
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
@@ -226,30 +215,30 @@ test("rapid invalid-to-valid template edits do not leak stale diagnostics", asyn
   }
 }, 30000);
 
-test("diagnostics from one dirty template do not publish on another open template", async () => {
+test("a dirty template marker is absent from the sibling's own diagnostic pull", async () => {
   const fixture = copyFixtureDirectory(helloWorldFixture);
-  const { connection, child, dispose, getStderr } = startServer(fixture);
-  const documents = new Map<string, TrackedDocument>();
-  const openUris = new Set<string>();
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
 
   try {
     await initialize(connection, child, getStderr, fixture);
-    const myApp = openTrackedDocument(connection, fixture, "src/my-app.html", "html", documents, openUris);
-    const productCardHtml = openTrackedDocument(connection, fixture, "src/components/product-card.html", "html", documents, openUris);
-    await waitForCleanDiagnostics(diagnostics, myApp.uri);
-    await waitForCleanDiagnostics(diagnostics, productCardHtml.uri);
-
-    changeTrackedDocument(
+    const myApp = openTrackedDocument(connection, fixture, "src/my-app.html", "html");
+    const productCardHtml = openTrackedDocument(connection, fixture, "src/components/product-card.html", "html");
+    expect(await pullDiagnostics(myApp.uri, 10_000)).toEqual([]);
+    expect(await pullDiagnostics(productCardHtml.uri, 10_000)).toEqual([]);
+    changeOpenBufferDocument(
       connection,
       productCardHtml,
       productCardHtml.text.replace("item.description", "missingCardMember"),
     );
 
-    await waitForDiagnosticMessage(diagnostics, productCardHtml.uri, "missingCardMember");
-    await expectNoDiagnosticMessageForDuration(diagnostics, myApp.uri, "missingCardMember", 900);
+    await expectUnsavedMarker(pullDiagnostics, productCardHtml, "missingCardMember");
+    // A clean sibling is not enough: pulling an unowned template could also return [].
+    expect(await pullDiagnostics(myApp.uri, 10_000)).toEqual([]);
+    changeOpenBufferDocument(connection, myApp, myApp.text.replace("preview.name", "preview.siblingOnly"));
+    const siblingRows = await pullDiagnostics(myApp.uri, 10_000);
+    expect(siblingRows.map(row => row.message)).toEqual([expect.stringContaining("siblingOnly")]);
+    expect(siblingRows[0].message).not.toContain("missingCardMember");
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
@@ -259,28 +248,24 @@ test("diagnostics from one dirty template do not publish on another open templat
 
 test("closing a dirty diagnostic document returns diagnostics to the host-owned text", async () => {
   const fixture = copyFixtureDirectory(helloWorldFixture);
-  const { connection, child, dispose, getStderr } = startServer(fixture);
-  const documents = new Map<string, TrackedDocument>();
-  const openUris = new Set<string>();
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
 
   try {
     await initialize(connection, child, getStderr, fixture);
-    const productCardHtml = openTrackedDocument(connection, fixture, "src/components/product-card.html", "html", documents, openUris);
-    await waitForCleanDiagnostics(diagnostics, productCardHtml.uri);
+    const productCardHtml = openTrackedDocument(connection, fixture, "src/components/product-card.html", "html");
+    expect(await pullDiagnostics(productCardHtml.uri, 10_000)).toEqual([]);
 
     changeOpenBufferDocument(
       connection,
       productCardHtml,
       productCardHtml.text.replace("item.description", "missingCardMember"),
     );
-    await waitForDiagnosticMessage(diagnostics, productCardHtml.uri, "missingCardMember");
+    await expectUnsavedMarker(pullDiagnostics, productCardHtml, "missingCardMember");
 
-    closeTrackedDocument(connection, productCardHtml, openUris);
-    const cleared = await diagnostics.wait(productCardHtml.uri, 5000);
+    await connection.sendNotification("textDocument/didClose", { textDocument: { uri: productCardHtml.uri } });
+    const cleared = await pullDiagnostics(productCardHtml.uri);
     expect(cleared).toEqual([]);
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
@@ -288,24 +273,28 @@ test("closing a dirty diagnostic document returns diagnostics to the host-owned 
   }
 }, 30000);
 
+async function expectUnsavedMarker(
+  pull: ReturnType<typeof startServer>["pullDiagnostics"],
+  document: TrackedDocument,
+  marker: string,
+) {
+  const start = document.text.indexOf(marker);
+  expect(start).toBeGreaterThanOrEqual(0);
+  expect(fs.readFileSync(pathFromFileUri(document.uri), "utf8")).not.toContain(marker);
+  expect(await pull(document.uri, 10_000)).toContainEqual(expect.objectContaining({
+    message: expect.stringContaining(marker),
+    range: { start: positionAt(document.text, start), end: positionAt(document.text, start + marker.length) },
+  }));
+}
+
 function openTrackedDocument(
   connection: ReturnType<typeof startServer>["connection"],
   fixture: string,
   relPath: string,
   languageId: string,
-  documents: Map<string, TrackedDocument>,
-  openUris: Set<string>,
 ): TrackedDocument {
   const text = fs.readFileSync(path.join(fixture, relPath), "utf8");
-  return openTrackedDocumentWithText(
-    connection,
-    fixture,
-    relPath,
-    languageId,
-    text,
-    documents,
-    openUris,
-  );
+  return openTrackedDocumentWithText(connection, fixture, relPath, languageId, text);
 }
 
 function openTrackedDocumentWithText(
@@ -314,27 +303,11 @@ function openTrackedDocumentWithText(
   relPath: string,
   languageId: string,
   text: string,
-  documents: Map<string, TrackedDocument>,
-  openUris: Set<string>,
 ): TrackedDocument {
   const uri = fileUri(fixture, relPath);
   const document: TrackedDocument = { uri, languageId, text, version: 1 };
-  documents.set(uri, document);
-  openUris.add(uri);
   openDocument(connection, uri, languageId, text, document.version);
   return document;
-}
-
-function changeTrackedDocument(
-  connection: ReturnType<typeof startServer>["connection"],
-  document: TrackedDocument,
-  text: string,
-): void {
-  expect(text, `expected ${document.uri} to change`).not.toBe(document.text);
-  document.text = text;
-  document.version += 1;
-  fs.writeFileSync(pathFromFileUri(document.uri), document.text, "utf8");
-  changeDocument(connection, document.uri, document.text, document.version);
 }
 
 function changeOpenBufferDocument(
@@ -346,78 +319,4 @@ function changeOpenBufferDocument(
   document.text = text;
   document.version += 1;
   changeDocument(connection, document.uri, document.text, document.version);
-}
-
-function closeTrackedDocument(
-  connection: ReturnType<typeof startServer>["connection"],
-  document: TrackedDocument,
-  openUris: Set<string>,
-): void {
-  openUris.delete(document.uri);
-  connection.sendNotification("textDocument/didClose", {
-    textDocument: { uri: document.uri },
-  });
-}
-
-async function waitForDiagnosticMessage(
-  diagnostics: ReturnType<typeof createDiagnosticsRecorder>,
-  uri: string,
-  expected: string,
-): Promise<LspDiagnosticLike> {
-  const rows = await waitForDiagnosticsWithMessage(diagnostics, uri, expected);
-  return rows.find((diagnostic) => diagnosticMessage(diagnostic).includes(expected))!;
-}
-
-async function waitForDiagnosticsWithMessage(
-  diagnostics: ReturnType<typeof createDiagnosticsRecorder>,
-  uri: string,
-  expected: string,
-): Promise<LspDiagnosticLike[]> {
-  for (let i = 0; i < 8; i += 1) {
-    const rows = await diagnostics.wait(uri, 10000) as LspDiagnosticLike[];
-    const match = rows.find((diagnostic) => diagnosticMessage(diagnostic).includes(expected));
-    if (match != null) {
-      return rows;
-    }
-  }
-  throw new Error(`Timed out waiting for diagnostic containing ${JSON.stringify(expected)} for ${uri}`);
-}
-
-async function waitForCleanDiagnostics(
-  diagnostics: ReturnType<typeof createDiagnosticsRecorder>,
-  uri: string,
-): Promise<void> {
-  for (let i = 0; i < 8; i += 1) {
-    const rows = await diagnostics.wait(uri, 10000);
-    if (rows.length === 0) {
-      return;
-    }
-  }
-  throw new Error(`Timed out waiting for clean diagnostics for ${uri}`);
-}
-
-async function expectNoDiagnosticMessageForDuration(
-  diagnostics: ReturnType<typeof createDiagnosticsRecorder>,
-  uri: string,
-  forbidden: string,
-  durationMs: number,
-): Promise<void> {
-  const deadline = Date.now() + durationMs;
-  while (Date.now() < deadline) {
-    const timeout = Math.max(1, Math.min(200, deadline - Date.now()));
-    try {
-      const rows = await diagnostics.wait(uri, timeout) as LspDiagnosticLike[];
-      const messages = rows.map(diagnosticMessage).filter((message) => message.includes(forbidden));
-      expect(messages, `unexpected stale diagnostic for ${uri}`).toEqual([]);
-    } catch (error) {
-      if (error instanceof Error && error.message.includes("diagnostics timeout")) {
-        continue;
-      }
-      throw error;
-    }
-  }
-}
-
-function diagnosticMessage(diagnostic: LspDiagnosticLike): string {
-  return typeof diagnostic.message === "string" ? diagnostic.message : "";
 }

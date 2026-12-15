@@ -5,27 +5,12 @@ import {
   createAureliaAppFixture,
   fileUri,
   initialize,
+  observeDiagnosticRefreshes,
   openDocument,
+  positionAt,
   startServer,
   waitForExit,
 } from "./helpers/lsp-harness.js";
-
-interface FullDiagnosticReport {
-  readonly kind: "full";
-  readonly resultId?: string;
-  readonly items: readonly { readonly message?: unknown }[];
-}
-
-interface UnchangedDiagnosticReport {
-  readonly kind: "unchanged";
-  readonly resultId: string;
-}
-
-type DiagnosticReport = FullDiagnosticReport | UnchangedDiagnosticReport;
-
-type SettledEvent =
-  | { readonly kind: "analysisChanged"; readonly params: unknown }
-  | { readonly kind: "diagnosticRefresh" };
 
 test("real stdio diagnostics prove full, unchanged, edit invalidation, and unchanged reuse", async () => {
   const initialHtml = "<template>${existing}</template>";
@@ -42,15 +27,13 @@ test("real stdio diagnostics prove full, unchanged, edit invalidation, and uncha
     "src/app.html": initialHtml,
   });
   const uri = fileUri(fixture, "src/app.html");
-  const { connection, child, dispose, getStderr } = startServer(fixture);
-  const settledEvents: SettledEvent[] = [];
+  const { connection, child, dispose, getStderr, pullDiagnosticReport } = startServer(fixture);
+  const refreshes = observeDiagnosticRefreshes();
+  const requests = vi.spyOn(connection, "sendRequest");
 
   try {
     const initializeResult = await initialize(connection, child, getStderr, fixture, {
-      diagnostics: {
-        onAnalysisChanged: (params) => settledEvents.push({ kind: "analysisChanged", params }),
-        onRefresh: () => settledEvents.push({ kind: "diagnosticRefresh" }),
-      },
+      diagnostics: refreshes,
     }) as { readonly capabilities?: { readonly diagnosticProvider?: unknown } };
     expect(initializeResult.capabilities?.diagnosticProvider).toEqual({
       identifier: "aurelia",
@@ -60,73 +43,66 @@ test("real stdio diagnostics prove full, unchanged, edit invalidation, and uncha
 
     openDocument(connection, uri, "html", initialHtml, 1);
 
-    const first = await pullDiagnostics(connection, uri);
+    const first = await pullDiagnosticReport(uri);
     expect(first.kind).toBe("full");
     if (first.kind !== "full") throw new Error("Expected initial full diagnostics report.");
-    expect(first.resultId).toEqual(expect.any(String));
-    expect(first.resultId?.length).toBeGreaterThan(0);
-    const firstResultId = first.resultId!;
+    expect(first.items).toEqual([]);
+    const firstResultId = first.resultId;
 
-    const firstReuse = await pullDiagnostics(connection, uri, firstResultId);
-    expect(firstReuse).toEqual({ kind: "unchanged", resultId: firstResultId });
+    const firstReuse = await pullDiagnosticReport(uri, firstResultId);
+    expect(firstReuse).toEqual({ kind: "unchanged", resultId: firstResultId, retainedItems: [] });
 
-    const changeCursor = settledEvents.length;
+    const changeCursor = refreshes.events.length;
+    const beforeChange = requests.mock.calls.length;
     changeDocument(connection, uri, changedHtml, 2);
-    await expectSettledPair(settledEvents, changeCursor);
+    // No further diagnostic request until the server has asked for one.
+    const pair = await refreshes.waitForRefreshAfter(changeCursor);
+    expect(requests).toHaveBeenCalledTimes(beforeChange);
+    expect(pair.map(event => event.kind)).toEqual(["analysisChanged", "diagnosticRefresh"]);
+    expect(pair[0]).toMatchObject({
+      params: {
+        fingerprint: expect.any(String), changeKind: "source-text",
+        changedSourceUris: [expect.stringContaining("/src/app.html")],
+      },
+    });
+    expect(pair[0]).not.toHaveProperty("params.uri");
 
-    const changed = await pullDiagnostics(connection, uri, firstResultId);
+    const changed = await pullDiagnosticReport(uri, firstResultId);
     expect(changed.kind).toBe("full");
     if (changed.kind !== "full") throw new Error("Expected edit-invalidated full diagnostics report.");
-    expect(changed.resultId).toEqual(expect.any(String));
-    expect(changed.resultId?.length).toBeGreaterThan(0);
     expect(changed.resultId).not.toBe(firstResultId);
-    expect(changed.items.some((item) =>
-      typeof item.message === "string" && item.message.includes("missingAfterEdit")
-    )).toBe(true);
-    const changedResultId = changed.resultId!;
+    const start = changedHtml.indexOf("missingAfterEdit");
+    expect(changed.items).toEqual([expect.objectContaining({
+      code: "missing-expression-member",
+      message: expect.stringContaining("missingAfterEdit"),
+      range: { start: positionAt(changedHtml, start), end: positionAt(changedHtml, start + "missingAfterEdit".length) },
+    })]);
+    const changedResultId = changed.resultId;
 
-    const changedReuse = await pullDiagnostics(connection, uri, changedResultId);
-    expect(changedReuse).toEqual({ kind: "unchanged", resultId: changedResultId });
-    expect(settledEvents.map((event) => event.kind)).toEqual([
+    const changedReuse = await pullDiagnosticReport(uri, changedResultId);
+    expect(changedReuse).toEqual({ kind: "unchanged", resultId: changedResultId, retainedItems: changed.items });
+    expect(refreshes.events.map((event) => event.kind)).toEqual([
       "analysisChanged",
       "diagnosticRefresh",
     ]);
+
+    const repairCursor = refreshes.events.length;
+    const beforeRepair = requests.mock.calls.length;
+    changeDocument(connection, uri, initialHtml, 3);
+    const signals = await refreshes.waitForRefreshAfter(repairCursor);
+    expect(requests).toHaveBeenCalledTimes(beforeRepair);
+    expect(signals.map(event => event.kind)).toEqual(["analysisChanged", "diagnosticRefresh"]);
+    const repaired = await pullDiagnosticReport(uri, changedResultId);
+    expect(repaired).toMatchObject({ kind: "full", items: [] });
+    expect(repaired.resultId).not.toBe(changedResultId);
+    expect(await pullDiagnosticReport(uri, repaired.resultId)).toEqual({
+      kind: "unchanged", resultId: repaired.resultId, retainedItems: [],
+    });
   } finally {
+    requests.mockRestore();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
     fs.rmSync(fixture, { recursive: true, force: true });
   }
 }, 60000);
-
-async function pullDiagnostics(
-  connection: ReturnType<typeof startServer>["connection"],
-  uri: string,
-  previousResultId: string | null = null,
-): Promise<DiagnosticReport> {
-  return await connection.sendRequest("textDocument/diagnostic", {
-    textDocument: { uri },
-    identifier: "aurelia",
-    ...(previousResultId == null ? {} : { previousResultId }),
-  }) as DiagnosticReport;
-}
-
-async function expectSettledPair(events: SettledEvent[], cursor: number): Promise<void> {
-  await vi.waitFor(() => {
-    expect(events).toHaveLength(cursor + 2);
-  }, { timeout: 30000, interval: 20 });
-  const pair = events.slice(cursor);
-  expect(pair.map((event) => event.kind)).toEqual(["analysisChanged", "diagnosticRefresh"]);
-  const analysis = pair[0];
-  expect(analysis?.kind).toBe("analysisChanged");
-  if (analysis?.kind !== "analysisChanged") return;
-  expect(analysis.params).toMatchObject({
-    fingerprint: expect.any(String),
-    changeKind: "source-text",
-    changedSourceUris: [expect.any(String)],
-  });
-  expect((analysis.params as { readonly changedSourceUris?: readonly string[] }).changedSourceUris).toEqual([
-    expect.stringContaining("/src/app.html"),
-  ]);
-  expect(analysis.params).not.toHaveProperty("uri");
-}

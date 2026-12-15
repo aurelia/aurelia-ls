@@ -10,17 +10,15 @@ test("keeps both related files and template Problems when a nested module scope 
   const script = fileUri(fixture, "src/my-app.ts");
   const template = fileUri(fixture, "src/my-app.html");
   const marker = path.join(fixture, "src/package.json");
-  const { connection, child, dispose, getStderr } = startServer(fixture);
+  const { connection, child, dispose, getStderr, pullDiagnostics } = startServer(fixture);
   const checkTemplate = async () => {
     const ownership = await connection.sendRequest<SourceOwnershipResponse>(AureliaProtocolRequest.SourceOwnership, { uri: template });
     expect(ownership.templateOwned).toBe(true);
     const related = (uri: string) => connection.sendRequest<RelatedFilesResponse>(AureliaProtocolRequest.RelatedFiles, { uri });
     expect((await related(template)).map(row => row.uri)).toEqual([script]);
     expect((await related(script)).map(row => row.uri)).toEqual([template]);
-    const report = await connection.sendRequest<{ items: { code?: string | number }[] }>(
-      "textDocument/diagnostic", { identifier: "aurelia", textDocument: { uri: template } },
-    );
-    expect(report.items.map(row => row.code)).toEqual(["missing-expression-member"]);
+    const rows = await pullDiagnostics(template, 30_000);
+    expect(rows.map(row => row.code)).toEqual(["missing-expression-member"]);
   };
   try {
     await initialize(connection, child, getStderr, fixture);

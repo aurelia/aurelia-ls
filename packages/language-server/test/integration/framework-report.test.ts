@@ -2,7 +2,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
 import {
-  DefinitionRequest, ErrorCodes, HoverRequest, type CompletionList, type Diagnostic, type LocationLink,
+  DefinitionRequest, ErrorCodes, HoverRequest, type CompletionList, type LocationLink,
 } from "vscode-languageserver/node";
 import {
   AureliaProtocolRequest, aureliaWorkspaceEditContentRevision, type FrameworkReportParams,
@@ -10,7 +10,7 @@ import {
 } from "../../src/protocol.js";
 import {
   changeDocument, createFixture, decodeHover, fileUri, initialize, normalizedUriPath, openDocument,
-  positionAt, startServer, waitForDiagnostics, waitForExit,
+  positionAt, startServer, waitForExit,
 } from "./helpers/lsp-harness.js";
 
 const rc1 = "2.0.0-rc.1";
@@ -65,7 +65,7 @@ function fixture(name: string, version: string) {
 
 test("framework review follows the exact project, captured buffers and nested compiler without changing live answers", async () => {
   const root = createFixture(Object.fromEntries([...fixture("old", rc1), ...fixture("new", rc2)]));
-  const { connection, child, dispose, getStderr } = startServer(root);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(root);
   const old = fileUri(root, "old/src/app.ts");
   const script = fileUri(root, "new/src/app.ts");
   const template = fileUri(root, "new/src/app.html");
@@ -81,7 +81,7 @@ test("framework review follows the exact project, captured buffers and nested co
     return response;
   };
   const close = (uri: string) => connection.sendNotification("textDocument/didClose", { textDocument: { uri } });
-  const diagnostics = async () => (await waitForDiagnostics(connection, child, getStderr, template, 30_000) as Diagnostic[])
+  const diagnostics = async () => (await pullDiagnostics(template, 30_000))
     .map(({ code, range, message }) => ({ code, range, message }));
   const cursor = (local: string) => ({
     textDocument: { uri: template }, position: positionAt(html, html.indexOf(local + "}") + 2),

@@ -13,7 +13,6 @@ import {
   DefinitionRequest,
   LSPErrorCodes,
   type CompletionList,
-  type Diagnostic,
   type LocationLink,
 } from "vscode-languageserver/node";
 import { declarations, links as shell, routerReviewApp } from "../../../semantic-runtime/test/support/router-review-app.js";
@@ -27,7 +26,6 @@ import {
   openDocument,
   positionAt,
   startServer,
-  waitForDiagnostics,
   waitForExit,
 } from "./helpers/lsp-harness.js";
 
@@ -96,7 +94,7 @@ test("router preview follows an unsaved route declaration and undo without chang
   app.save("app.html", shell);
   const html = fileUri(app.root, "app.html");
   const script = fileUri(app.root, "app.ts");
-  const { connection, child, dispose, getStderr } = startServer(app.root);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(app.root);
   const cursor = (line: number, character = 10) => ({ textDocument: { uri: html }, position: { line, character } });
   const hover = async (line: number, character?: number) =>
     decodeHover(await connection.sendRequest(HoverRequest.type, cursor(line, character)));
@@ -137,7 +135,7 @@ test("router preview follows an unsaved route declaration and undo without chang
     expect(await hover(1, 17)).toMatch(/no href/i);
     await target(0, "path:'reports'");
     await target(1, "path:'reports'");
-    expect(await waitForDiagnostics(connection, child, getStderr, html, 20_000)).toEqual([]);
+    expect(await pullDiagnostics(html, 20_000)).toEqual([]);
 
     changeDocument(connection, script, declarations, 3);
     expect(await hover(0)).toBe(original);
@@ -179,7 +177,7 @@ test("the corrected proposal is hover-only until an active project profile chang
   const html = fileUri(app.root, "app.html");
   const script = fileUri(app.root, "app.ts");
   const settings = fileUri(app.root, "aurelia.project.json");
-  const { connection, child, dispose, getStderr } = startServer(app.root);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(app.root);
   const configuration = { "aurelia.routerComparison": "off" };
   const cursor = (line: number) => ({
     textDocument: { uri: html }, position: { line, character: line === 1 ? 17 : 10 },
@@ -209,7 +207,7 @@ test("the corrected proposal is hover-only until an active project profile chang
     expect(reports[0]?.textEdit).toEqual({ newText: "reports", range });
     return choices.map(item => item.label);
   };
-  const problems = async () => await waitForDiagnostics(connection, child, getStderr, html, 30_000);
+  const problems = async () => await pullDiagnostics(html, 30_000);
   try {
     await initialize(connection, child, getStderr, app.root, { configuration });
     openDocument(connection, html, "html", shell);
@@ -296,7 +294,7 @@ test("the corrected proposal is hover-only until an active project profile chang
 test("hover configuration races refuse the old position, and two repeated misses retain distinct ranges", async () => {
   const app = routerReviewApp();
   const html = fileUri(app.root, "app.html");
-  const { connection, child, dispose, getStderr } = startServer(app.root);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(app.root);
   try {
     await initialize(connection, child, getStderr, app.root, { configuration: {} });
     openDocument(connection, html, "html", shell);
@@ -315,7 +313,7 @@ test("hover configuration races refuse the old position, and two repeated misses
     await expect(connection.sendRequest(HoverRequest.type, cursor))
       .rejects.toMatchObject({ code: LSPErrorCodes.ContentModified });
     const misses = async () => {
-      const diagnostics = await waitForDiagnostics(connection, child, getStderr, html, 20_000) as Diagnostic[];
+      const diagnostics = await pullDiagnostics(html, 20_000);
       return diagnostics.filter(row => row.code === "AUR3401").map(row => row.range);
     };
     const ranges = [0, 1].map(line => ({

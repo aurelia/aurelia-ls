@@ -9,7 +9,6 @@ import type { MessageConnection } from "vscode-languageserver/node";
 
 import {
   changeDocument,
-  createDiagnosticsRecorder,
   decodeHover,
   fileUri,
   initialize,
@@ -52,11 +51,6 @@ test("route hover keeps authored string literals closed beside a dynamic context
     "  readonly catalogStatus = Promise.resolve('Featured items refreshes daily.');\n  alternateContext!: unknown;",
   );
   const server = startServer(fixture);
-  const diagnostics = createDiagnosticsRecorder(
-    server.connection,
-    server.child,
-    () => server.getStderr(),
-  );
 
   try {
     await initialize(
@@ -68,17 +62,16 @@ test("route hover keeps authored string literals closed beside a dynamic context
     );
     openDocument(server.connection, appUri, "typescript", appBaseline);
     openDocument(server.connection, htmlUri, "html", htmlBaseline);
-    await diagnostics.wait(htmlUri, 60_000);
+    await server.pullDiagnostics(htmlUri, 60_000);
     changeDocument(server.connection, appUri, appText, 2);
     changeDocument(server.connection, htmlUri, htmlText, 2);
-    await diagnostics.wait(htmlUri, 120_000);
+    await server.pullDiagnostics(htmlUri, 120_000);
 
     expect(await hoverAtRouteTarget(server.connection, htmlUri, htmlText, "route.bind: 'item-detail'"))
       .toBe("```text\n(route id) 'item-detail'\n```");
     expect(await hoverAtRouteTarget(server.connection, htmlUri, htmlText, "route: item-detail"))
       .toBe("Dynamic route target.");
   } finally {
-    diagnostics.dispose();
     server.dispose();
     server.child.kill("SIGKILL");
     await waitForExit(server.child);

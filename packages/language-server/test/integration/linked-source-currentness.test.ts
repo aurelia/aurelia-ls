@@ -54,14 +54,12 @@ async function checkLinkedInput(resolution: string) {
   link("south", "south");
   const logical = fileUri(locator, "index.d.ts");
   const physical = path.join(root, "state-north", "index.d.ts");
-  const { connection, child, dispose, getStderr } = startServer(root);
-  const pull = async (uri: string, previousResultId?: string) =>
-    connection.sendRequest<{ kind: "full" | "unchanged"; resultId: string; items?: { message: string }[] }>(
-      "textDocument/diagnostic", { textDocument: { uri }, previousResultId });
+  const { connection, child, dispose, getStderr, pullDiagnosticReport } = startServer(root);
   const check = async (uri: string, hasIssue: boolean, previous?: string) => {
-    const report = await pull(uri, previous);
+    const report = await pullDiagnosticReport(uri, previous);
     expect(report.kind).toBe("full");
-    expect(report.items!.some(item => item.message.includes("required"))).toBe(hasIssue);
+    if (report.kind !== "full") throw new Error(`Expected fresh diagnostics for ${uri}`);
+    expect(report.items.some(item => item.message.includes("required"))).toBe(hasIssue);
     return report.resultId;
   };
   const close = () => connection.sendNotification("textDocument/didClose", { textDocument: { uri: logical } });
@@ -85,7 +83,7 @@ async function checkLinkedInput(resolution: string) {
       start: positionAt(repaired, repaired.indexOf("required")),
       end: positionAt(repaired, repaired.indexOf("required") + "required".length),
     });
-    expect(await pull(north, clean)).toMatchObject({ kind: "unchanged" });
+    expect(await pullDiagnosticReport(north, clean)).toMatchObject({ kind: "unchanged", resultId: clean });
     await check(south, true);
     expect(readFileSync(physical, "utf8")).toBe(missing);
     await close();

@@ -8,7 +8,6 @@ import {
   collectEdits,
   copyFixtureDirectory,
   createAureliaAppFixture,
-  createDiagnosticsRecorder,
   fileUri,
   initialize,
   normalizedUriPath,
@@ -17,7 +16,6 @@ import {
   type RenameResult,
   startServer,
   type TrackedDocument,
-  waitForDiagnostics,
   waitForExit,
 } from "./helpers/lsp-harness.js";
 
@@ -68,7 +66,7 @@ test("rename from either language uses editor columns for a closed BOM-prefixed 
 
 test("template-origin bindable rename stays coherent across immediate open-buffer rename cycles", async () => {
   const fixture = copyFixtureDirectory(helloWorldFixture);
-  const { connection, child, dispose, getStderr } = startServer(fixture);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
   const documents = new Map<string, TrackedDocument>();
   const openUris = new Set<string>();
 
@@ -77,7 +75,7 @@ test("template-origin bindable rename stays coherent across immediate open-buffe
     const myApp = openTrackedDocument(connection, fixture, "src/my-app.html", "html", documents, openUris);
     openTrackedDocument(connection, fixture, "src/components/stock-badge.ts", "typescript", documents, openUris);
     openTrackedDocument(connection, fixture, "src/components/stock-badge.html", "html", documents, openUris);
-    await waitForDiagnostics(connection, child, () => getStderr(), myApp.uri, 5000);
+    await pullDiagnostics(myApp.uri);
 
     await prepareRenameAtNeedle(connection, myApp, "stock-badge item.bind");
 
@@ -104,14 +102,14 @@ test("template-origin bindable rename stays coherent across immediate open-buffe
 
 test("template-origin bindable rename rebuilds from disk for closed edited target files", async () => {
   const fixture = copyFixtureDirectory(helloWorldFixture);
-  const { connection, child, dispose, getStderr } = startServer(fixture);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
   const documents = new Map<string, TrackedDocument>();
   const openUris = new Set<string>();
 
   try {
     await initialize(connection, child, getStderr, fixture);
     const myApp = openTrackedDocument(connection, fixture, "src/my-app.html", "html", documents, openUris);
-    await waitForDiagnostics(connection, child, () => getStderr(), myApp.uri, 5000);
+    await pullDiagnostics(myApp.uri);
 
     await prepareRenameAtNeedle(connection, myApp, "stock-badge item.bind");
 
@@ -130,14 +128,14 @@ test("template-origin bindable rename rebuilds from disk for closed edited targe
 
 test("template-origin rename refuses atomically when a closed target mutates after planning", async () => {
   const fixture = copyFixtureDirectory(helloWorldFixture);
-  const { connection, child, dispose, getStderr } = startServer(fixture);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
   const documents = new Map<string, TrackedDocument>();
   const openUris = new Set<string>();
 
   try {
     await initialize(connection, child, getStderr, fixture);
     const myApp = openTrackedDocument(connection, fixture, "src/my-app.html", "html", documents, openUris);
-    await waitForDiagnostics(connection, child, () => getStderr(), myApp.uri, 5000);
+    await pullDiagnostics(myApp.uri);
     const originalTemplate = fs.readFileSync(fileURLToPath(myApp.uri), "utf8");
     const closedTargetPath = path.join(fixture, "src/components/stock-badge.ts");
     const originalTarget = fs.readFileSync(closedTargetPath, "utf8");
@@ -160,7 +158,7 @@ test("template-origin rename refuses atomically when a closed target mutates aft
 
 test("rename waits for source invalidation when a TypeScript offset shifts immediately before the request", async () => {
   const fixture = copyFixtureDirectory(helloWorldFixture);
-  const { connection, child, dispose, getStderr } = startServer(fixture);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
   const documents = new Map<string, TrackedDocument>();
   const openUris = new Set<string>();
 
@@ -168,7 +166,7 @@ test("rename waits for source invalidation when a TypeScript offset shifts immed
     await initialize(connection, child, getStderr, fixture);
     const myApp = openTrackedDocument(connection, fixture, "src/my-app.html", "html", documents, openUris);
     const badgeTs = openTrackedDocument(connection, fixture, "src/components/stock-badge.ts", "typescript", documents, openUris);
-    await waitForDiagnostics(connection, child, () => getStderr(), myApp.uri, 5000);
+    await pullDiagnostics(myApp.uri);
 
     await prepareRenameAtNeedle(connection, myApp, "stock-badge item.bind");
 
@@ -189,7 +187,7 @@ test("rename waits for source invalidation when a TypeScript offset shifts immed
 
 test("TypeScript-origin bindable rename propagation stays coherent across merged edit cycles", async () => {
   const fixture = copyFixtureDirectory(helloWorldFixture);
-  const { connection, child, dispose, getStderr } = startServer(fixture);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
   const documents = new Map<string, TrackedDocument>();
   const openUris = new Set<string>();
 
@@ -198,7 +196,7 @@ test("TypeScript-origin bindable rename propagation stays coherent across merged
     const myApp = openTrackedDocument(connection, fixture, "src/my-app.html", "html", documents, openUris);
     const productCardTs = openTrackedDocument(connection, fixture, "src/components/product-card.ts", "typescript", documents, openUris);
     openTrackedDocument(connection, fixture, "src/components/product-card.html", "html", documents, openUris);
-    await waitForDiagnostics(connection, child, () => getStderr(), myApp.uri, 5000);
+    await pullDiagnostics(myApp.uri);
 
     const first = await renameFromTsAtNeedle(connection, productCardTs, "@bindable item", "item2");
     expectRenameFromTsSuccess(first);
@@ -221,36 +219,33 @@ test("TypeScript-origin bindable rename propagation stays coherent across merged
   }
 });
 
-test("template diagnostics settle after cross-file bindable rename cycles", async () => {
+test("template pulls stay clear across cross-file bindable rename cycles", async () => {
   const fixture = copyFixtureDirectory(helloWorldFixture);
-  const { connection, child, dispose, getStderr } = startServer(fixture);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
   const documents = new Map<string, TrackedDocument>();
   const openUris = new Set<string>();
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
 
   try {
     await initialize(connection, child, getStderr, fixture);
     const myApp = openTrackedDocument(connection, fixture, "src/my-app.html", "html", documents, openUris);
     const stockBadgeHtml = openTrackedDocument(connection, fixture, "src/components/stock-badge.html", "html", documents, openUris);
     openTrackedDocument(connection, fixture, "src/components/stock-badge.ts", "typescript", documents, openUris);
-    await diagnostics.wait(myApp.uri, 5000);
-    await diagnostics.wait(stockBadgeHtml.uri, 5000);
+    const expectBothClear = async () => {
+      expect(await pullDiagnostics(myApp.uri)).toEqual([]);
+      expect(await pullDiagnostics(stockBadgeHtml.uri)).toEqual([]);
+    };
+    await expectBothClear();
 
     const first = await renameAtNeedle(connection, myApp, "stock-badge item.bind", "item2");
     notifyChangedOpenDocuments(connection, applyWorkspaceEditToTrackedDocuments(first, documents), openUris);
-    const afterRenameDiagnostics = await diagnostics.wait(myApp.uri, 5000);
-    const afterRenameChildDiagnostics = await diagnostics.wait(stockBadgeHtml.uri, 5000);
-    expectDiagnosticsNotToMention(afterRenameDiagnostics, "item2");
-    expectDiagnosticsNotToMention(afterRenameChildDiagnostics, "item2");
+    expect(myApp.text).toContain("stock-badge item2.bind");
+    await expectBothClear();
 
     const second = await renameAtNeedle(connection, myApp, "stock-badge item2.bind", "item");
     notifyChangedOpenDocuments(connection, applyWorkspaceEditToTrackedDocuments(second, documents), openUris);
-    const afterUndoShapeDiagnostics = await diagnostics.wait(myApp.uri, 5000);
-    const afterUndoShapeChildDiagnostics = await diagnostics.wait(stockBadgeHtml.uri, 5000);
-    expectDiagnosticsNotToMention(afterUndoShapeDiagnostics, "item2");
-    expectDiagnosticsNotToMention(afterUndoShapeChildDiagnostics, "item2");
+    expect(myApp.text).toContain("stock-badge item.bind");
+    await expectBothClear();
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
@@ -260,15 +255,14 @@ test("template diagnostics settle after cross-file bindable rename cycles", asyn
 
 test("closed TypeScript source changes invalidate open template diagnostics", async () => {
   const fixture = copyFixtureDirectory(helloWorldFixture);
-  const { connection, child, dispose, getStderr } = startServer(fixture);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
   const documents = new Map<string, TrackedDocument>();
   const openUris = new Set<string>();
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
 
   try {
     await initialize(connection, child, getStderr, fixture);
     const myApp = openTrackedDocument(connection, fixture, "src/my-app.html", "html", documents, openUris);
-    expectDiagnosticsNotToMention(await diagnostics.wait(myApp.uri, 5000), "bindable");
+    expect(await pullDiagnostics(myApp.uri)).toEqual([]);
 
     const displayHintPath = path.join(fixture, "src/attributes/display-hint.ts");
     const displayHintUri = fileUri(fixture, "src/attributes/display-hint.ts");
@@ -276,13 +270,14 @@ test("closed TypeScript source changes invalidate open template diagnostics", as
 
     fs.writeFileSync(displayHintPath, originalDisplayHint.replace(/\btone\b/g, "ton"), "utf8");
     notifyWatchedFileChanged(connection, displayHintUri);
-    await waitForDiagnosticMessage(diagnostics, myApp.uri, "property \"tone\" is not bindable");
+    expect(await pullDiagnostics(myApp.uri, 10_000)).toContainEqual(expect.objectContaining({
+      message: expect.stringContaining('property "tone" is not bindable'),
+    }));
 
     fs.writeFileSync(displayHintPath, originalDisplayHint, "utf8");
     notifyWatchedFileChanged(connection, displayHintUri);
-    await waitForCleanDiagnostics(diagnostics, myApp.uri);
+    expect(await pullDiagnostics(myApp.uri, 10_000)).toEqual([]);
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
@@ -400,41 +395,4 @@ function positionAtNeedle(document: TrackedDocument, needle: string): { line: nu
 
 function editPaths(edit: RenameResult): string[] {
   return [...new Set(collectEdits(edit).map((row) => normalizedUriPath(row.uri)))];
-}
-
-function expectDiagnosticsNotToMention(diagnostics: readonly unknown[], text: string): void {
-  const messages = diagnostics
-    .map((diagnostic) => (diagnostic as { message?: unknown }).message)
-    .filter((message): message is string => typeof message === "string");
-  expect(messages.filter((message) => message.includes(text))).toEqual([]);
-}
-
-async function waitForDiagnosticMessage(
-  diagnostics: ReturnType<typeof createDiagnosticsRecorder>,
-  uri: string,
-  expected: string,
-): Promise<void> {
-  for (let i = 0; i < 8; i += 1) {
-    const rows = await diagnostics.wait(uri, 10000);
-    const messages = rows
-      .map((diagnostic) => (diagnostic as { message?: unknown }).message)
-      .filter((message): message is string => typeof message === "string");
-    if (messages.some((message) => message.includes(expected))) {
-      return;
-    }
-  }
-  throw new Error(`Timed out waiting for diagnostic containing ${JSON.stringify(expected)} for ${uri}`);
-}
-
-async function waitForCleanDiagnostics(
-  diagnostics: ReturnType<typeof createDiagnosticsRecorder>,
-  uri: string,
-): Promise<void> {
-  for (let i = 0; i < 8; i += 1) {
-    const rows = await diagnostics.wait(uri, 10000);
-    if (rows.length === 0) {
-      return;
-    }
-  }
-  throw new Error(`Timed out waiting for clean diagnostics for ${uri}`);
 }

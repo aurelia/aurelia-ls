@@ -17,16 +17,13 @@ const typeScriptVersion = process.env.AURELIA_LS_RELEASE_TYPESCRIPT;
 test.runIf(typeScriptVersion)('keeps edits and definitions with the owning Vite or inline component across sibling projects', async () => {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'aurelia-release-workspace-'));
   const { conventionRoot, inlineRoot, libraryRoot } = stageReleaseWorkspace(workspace, { typeScriptVersion });
-  const { connection, child, getStderr, dispose } = startServer(workspace);
+  const { connection, child, getStderr, dispose, pullDiagnostics } = startServer(workspace);
   const html = document(conventionRoot, 'src/my-app.html', 'html');
   const viewModel = document(conventionRoot, 'src/my-app.ts', 'typescript');
   const inline = document(inlineRoot, 'src/app.ts', 'typescript');
   const initialHtml = html.text;
   const initialViewModel = viewModel.text;
   const documents = new Map([html, viewModel, inline].map(doc => [doc.uri, doc]));
-  const pull = (doc: TrackedDocument) => connection.sendRequest<{ items: { code: string; range: Range }[] }>(
-    'textDocument/diagnostic', { textDocument: { uri: doc.uri }, identifier: 'aurelia' },
-  );
   const replace = (doc: TrackedDocument, text: string) => {
     doc.text = text;
     changeDocument(connection, doc.uri, text, ++doc.version);
@@ -100,12 +97,12 @@ test.runIf(typeScriptVersion)('keeps edits and definitions with the owning Vite 
 
     const typo = initialHtml.replace('${message}', '${messag}');
     replace(html, typo);
-    expect((await pull(html)).items).toEqual([expect.objectContaining({
+    expect(await pullDiagnostics(html.uri, 30_000)).toEqual([expect.objectContaining({
       code: 'missing-expression-member', range: tokenRange(typo, 'messag'),
     })]);
-    expect((await pull(inline)).items).toEqual([]);
+    expect(await pullDiagnostics(inline.uri, 30_000)).toEqual([]);
     replace(html, initialHtml);
-    expect((await pull(html)).items).toEqual([]);
+    expect(await pullDiagnostics(html.uri, 30_000)).toEqual([]);
 
     const rename = await connection.sendRequest<RenameResult>('textDocument/rename', {
       textDocument: { uri: html.uri }, position: tokenRange(initialHtml, 'message').start, newName: 'greeting',
@@ -123,7 +120,7 @@ test.runIf(typeScriptVersion)('keeps edits and definitions with the owning Vite 
       replace(doc, original);
     }
     await expectDefinition(html, viewModel, 'message');
-    expect((await pull(html)).items).toEqual([]);
+    expect(await pullDiagnostics(html.uri, 30_000)).toEqual([]);
     expect(inline.text).toBe(fs.readFileSync(fileURLToPath(inline.uri), 'utf8'));
   } finally {
     dispose();

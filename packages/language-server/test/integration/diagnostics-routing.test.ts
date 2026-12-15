@@ -4,7 +4,6 @@ import path from "node:path";
 import {
   collectEdits,
   createAureliaAppFixture,
-  createDiagnosticsRecorder,
   decodeHover,
   fileUri,
   initialize,
@@ -15,7 +14,6 @@ import {
   waitForExit,
 } from "./helpers/lsp-harness.js";
 import type { Location, LocationLink, MessageConnection } from "vscode-languageserver/node";
-import type { LspDiagnostic } from "../helpers/test-factories.js";
 
 function createComponentFixture(classMembers: readonly string[], template: string): string {
   return createAureliaAppFixture({
@@ -86,22 +84,20 @@ test("maps template diagnostics to exact authored member spans", async () => {
   );
 
   const diagUri = fileUri(fixture, "src/app.html");
-  const { connection, child, dispose, getStderr } = startServer(fixture);
-  const diagnosticsRecorder = createDiagnosticsRecorder(connection, child, getStderr);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
 
   try {
     await initialize(connection, child, getStderr, fixture);
     await openDocument(connection, diagUri, "html", fs.readFileSync(path.join(fixture, "src/app.html"), "utf8"));
 
-    const diagnostics = (await diagnosticsRecorder.wait(diagUri, 5000)) as LspDiagnostic[];
+    const diagnostics = await pullDiagnostics(diagUri);
     const missingMember = diagnostics.find((diagnostic) => diagnostic.message.includes("missing"));
-    expect(missingMember, "should publish the missing-member diagnostic").toBeTruthy();
+    expect(missingMember, "should return the missing-member diagnostic").toBeTruthy();
     expect(missingMember?.range).toEqual({
       start: { line: 0, character: 12 },
       end: { line: 0, character: 19 },
     });
   } finally {
-    diagnosticsRecorder.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
@@ -117,14 +113,13 @@ test("routes definitions to the view-model via provenance", async () => {
 
   const defsUri = fileUri(fixture, "src/app.html");
   const vmUri = fileUri(fixture, "src/app.ts");
-  const { connection, child, dispose, getStderr } = startServer(fixture);
-  const diagnosticsRecorder = createDiagnosticsRecorder(connection, child, getStderr);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
 
   try {
     await initialize(connection, child, getStderr, fixture);
     const htmlText = fs.readFileSync(path.join(fixture, "src/app.html"), "utf8");
     await openDocument(connection, defsUri, "html", htmlText);
-    await diagnosticsRecorder.wait(defsUri, 5000);
+    await pullDiagnostics(defsUri);
 
     const definitions = await connection.sendRequest("textDocument/definition", {
       textDocument: { uri: defsUri },
@@ -143,7 +138,6 @@ test("routes definitions to the view-model via provenance", async () => {
         : vmDefinition.range;
     expect(targetRange?.start).toEqual({ line: 4, character: 2 });
   } finally {
-    diagnosticsRecorder.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
@@ -195,13 +189,12 @@ test("routes template navigation definitions to exact path and id declarations",
   const appUri = fileUri(fixture, "src/app.ts");
   const htmlText = fs.readFileSync(path.join(fixture, "src/app.html"), "utf8");
   const appText = fs.readFileSync(path.join(fixture, "src/app.ts"), "utf8");
-  const { connection, child, dispose, getStderr } = startServer(fixture);
-  const diagnosticsRecorder = createDiagnosticsRecorder(connection, child, getStderr);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
 
   try {
     await initialize(connection, child, getStderr, fixture);
     await openDocument(connection, htmlUri, "html", htmlText);
-    await diagnosticsRecorder.wait(htmlUri, 5000);
+    await pullDiagnostics(htmlUri);
 
     await expectDefinitionTarget({
       connection,
@@ -259,7 +252,6 @@ test("routes template navigation definitions to exact path and id declarations",
     });
     expect(relativePrefixDefinitions).toBeNull();
   } finally {
-    diagnosticsRecorder.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
@@ -275,14 +267,13 @@ test("hover/definition map through semantic-runtime provenance and rename succee
 
   const htmlUri = fileUri(fixture, "src/app.html");
   const tsUri = fileUri(fixture, "src/app.ts");
-  const { connection, child, dispose, getStderr } = startServer(fixture);
-  const diagnosticsRecorder = createDiagnosticsRecorder(connection, child, getStderr);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
 
   try {
     await initialize(connection, child, getStderr, fixture);
     const htmlText = fs.readFileSync(path.join(fixture, "src/app.html"), "utf8");
     await openDocument(connection, htmlUri, "html", htmlText);
-    await diagnosticsRecorder.wait(htmlUri, 5000);
+    await pullDiagnostics(htmlUri);
 
     const pos = positionAt(htmlText, htmlText.indexOf("message"));
 
@@ -314,7 +305,6 @@ test("hover/definition map through semantic-runtime provenance and rename succee
     const changedPaths = new Set(collectEdits(renameResult as never).map((edit) => normalizedUriPath(edit.uri)));
     expect(changedPaths).toEqual(new Set([normalizedUriPath(htmlUri), normalizedUriPath(tsUri)]));
   } finally {
-    diagnosticsRecorder.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
@@ -345,15 +335,13 @@ test("uses the referenced TypeScript project for inherited template members and 
     "src/base.ts": "export class Base { message = 'working'; }",
     "src/other.ts": "export class Base { replacement = true; }",
   });
-  const { connection, child, dispose, getStderr } = startServer(fixture);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
   const uri = fileUri(fixture, "src/app.html");
   const position = positionAt(htmlText, htmlText.indexOf("message"));
   const target = () => connection.sendRequest("textDocument/definition", { textDocument: { uri }, position });
   const missingNames = async () => {
-    const result = await connection.sendRequest<{ items: LspDiagnostic[] }>("textDocument/diagnostic", {
-      identifier: "aurelia", textDocument: { uri },
-    });
-    return result.items.filter(row => row.code === "missing-expression-member").map(row =>
+    const rows = await pullDiagnostics(uri, 30_000);
+    return rows.filter(row => row.code === "missing-expression-member").map(row =>
       htmlText.slice(row.range.start.character, row.range.end.character)).sort();
   };
   async function retarget(base: string) {
@@ -404,12 +392,10 @@ test("keeps sibling template checkers and overlay diagnostics with their configu
     "src/app.html": html,
     "src/other.html": html,
   });
-  const { connection, child, dispose, getStderr } = startServer(fixture);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
   const app = fileUri(fixture, "src/app.html"), other = fileUri(fixture, "src/other.html");
   async function check(uri: string, strict: boolean) {
-    const { items } = await connection.sendRequest<{ items: LspDiagnostic[] }>("textDocument/diagnostic", {
-      identifier: "aurelia", textDocument: { uri },
-    });
+    const items = await pullDiagnostics(uri, 30_000);
     expect(items.map(row => row.code)).toEqual(strict ? ["TS2345"] : []);
     const hover = await connection.sendRequest("textDocument/hover", {
       textDocument: { uri }, position: positionAt(html, html.indexOf("message")),

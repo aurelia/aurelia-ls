@@ -1,4 +1,4 @@
-import { expect, test, vi } from 'vitest';
+import { expect, test } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,22 +8,13 @@ import {
   changeDocument,
   fileUri,
   initialize,
+  observeDiagnosticRefreshes,
   openDocument,
   startServer,
   waitForExit,
 } from './helpers/lsp-harness.js';
 
-type DiagnosticReport = {
-  readonly kind: 'full';
-  readonly resultId: string;
-  readonly items: readonly {
-    readonly code?: unknown;
-    readonly range?: {
-      readonly start: { readonly line: number; readonly character: number };
-      readonly end: { readonly line: number; readonly character: number };
-    };
-  }[];
-};
+import type { FullDiagnosticPull } from './helpers/diagnostic-pulls.js';
 
 const packageRoot = path.resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 const unregisteredFixture = path.join(
@@ -48,6 +39,7 @@ test('one retained session settles closed-open-closed capability and resource Pr
   const closedMain = certaintyMainSource(false);
   const openMain = certaintyMainSource(true);
   const template = [
+    '<p>${unrelatedMissing}</p>',
     '<au-viewport default="home"></au-viewport>',
     '<unknown-plugin><template au-slot="item"></template></unknown-plugin>',
   ].join('');
@@ -66,34 +58,45 @@ test('one retained session settles closed-open-closed capability and resource Pr
   });
   const mainUri = fileUri(fixture, 'src/main.ts');
   const templateUri = fileUri(fixture, 'src/app.html');
-  const { connection, child, dispose, getStderr } = startServer(fixture);
-  let refreshCount = 0;
+  const { connection, child, dispose, getStderr, pullDiagnosticReport } = startServer(fixture);
+  const refreshes = observeDiagnosticRefreshes();
 
   try {
     await initialize(connection, child, getStderr, fixture, {
-      diagnostics: { onRefresh: () => { refreshCount += 1; } },
+      diagnostics: refreshes,
     });
     openDocument(connection, mainUri, 'typescript', closedMain, 1);
     openDocument(connection, templateUri, 'html', template, 1);
 
-    const closed = await pullDiagnostics(connection, templateUri);
+    // Losing the whole report (e.g. losing the owner) must not satisfy the absence check.
+    const expectSentinel = (report: FullDiagnosticPull) => {
+      expect(report.items).toContainEqual(expect.objectContaining({
+        code: 'missing-expression-member',
+        message: expect.stringContaining('unrelatedMissing'),
+        range: { start: { line: 0, character: 5 }, end: { line: 0, character: 21 } },
+      }));
+    };
+    const closed = await pullFull(pullDiagnosticReport, templateUri);
+    expectSentinel(closed);
     expect(closed.items.map(diagnosticCode)).toEqual(expect.arrayContaining([
       'framework-capability-not-registered',
       'AUR0706',
     ]));
 
-    let refreshCursor = refreshCount;
+    let refreshCursor = refreshes.events.length;
     changeDocument(connection, mainUri, openMain, 2);
-    await waitForRefresh(() => refreshCount, refreshCursor);
-    const open = await pullDiagnostics(connection, templateUri, closed.resultId);
+    await refreshes.waitForRefreshAfter(refreshCursor);
+    const open = await pullFull(pullDiagnosticReport, templateUri, closed.resultId);
+    expectSentinel(open);
     expect(open.resultId).not.toBe(closed.resultId);
     expect(open.items.map(diagnosticCode)).not.toContain('framework-capability-not-registered');
     expect(open.items.map(diagnosticCode)).not.toContain('AUR0706');
 
-    refreshCursor = refreshCount;
+    refreshCursor = refreshes.events.length;
     changeDocument(connection, mainUri, closedMain, 3);
-    await waitForRefresh(() => refreshCount, refreshCursor);
-    const restored = await pullDiagnostics(connection, templateUri, open.resultId);
+    await refreshes.waitForRefreshAfter(refreshCursor);
+    const restored = await pullFull(pullDiagnosticReport, templateUri, open.resultId);
+    expectSentinel(restored);
     expect(restored.resultId).not.toBe(open.resultId);
     expect(restored.items.map(diagnosticCode)).toEqual(expect.arrayContaining([
       'framework-capability-not-registered',
@@ -126,17 +129,17 @@ test('template diagnostics use the default, false, and true Aurelia strictness m
     'src/explicit-strict.html': template,
     'src/aurelia-assets.d.ts': "declare module '*.html' { const value: string; export default value; }",
   });
-  const { connection, child, dispose, getStderr } = startServer(fixture);
+  const { connection, child, dispose, getStderr, pullDiagnosticReport } = startServer(fixture);
 
   try {
     await initialize(connection, child, getStderr, fixture, {
       diagnostics: { onRefresh: () => undefined },
     });
-    const reports = new Map<string, DiagnosticReport>();
+    const reports = new Map<string, FullDiagnosticPull>();
     for (const relativePath of ['src/default-strict.html', 'src/explicit-loose.html', 'src/explicit-strict.html']) {
       const uri = fileUri(fixture, relativePath);
       openDocument(connection, uri, 'html', template, 1);
-      reports.set(relativePath, await pullDiagnostics(connection, uri));
+      reports.set(relativePath, await pullFull(pullDiagnosticReport, uri));
     }
 
     expect(reports.get('src/default-strict.html')?.items).toEqual([]);
@@ -229,7 +232,7 @@ async function diagnosticCodesForWorkspace(
   relativeTemplatePath: string,
   removeFixture: boolean,
 ): Promise<readonly (string | null)[]> {
-  const { connection, child, dispose, getStderr } = startServer(fixture);
+  const { connection, child, dispose, getStderr, pullDiagnosticReport } = startServer(fixture);
   try {
     await initialize(connection, child, getStderr, fixture, {
       diagnostics: { onRefresh: () => undefined },
@@ -248,7 +251,7 @@ async function diagnosticCodesForWorkspace(
     };
     expect(ownership.owners?.length).toBeGreaterThan(0);
     expect(ownership.templateOwned).toBe(true);
-    const report = await pullDiagnostics(connection, uri);
+    const report = await pullFull(pullDiagnosticReport, uri);
     return report.items.map(diagnosticCode);
   } finally {
     dispose();
@@ -258,38 +261,14 @@ async function diagnosticCodesForWorkspace(
   }
 }
 
-async function pullDiagnostics(
-  connection: ReturnType<typeof startServer>['connection'],
+async function pullFull(
+  pull: ReturnType<typeof startServer>['pullDiagnosticReport'],
   uri: string,
-  previousResultId: string | null = null,
-): Promise<DiagnosticReport> {
-  let lastError: unknown;
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    try {
-      return await connection.sendRequest('textDocument/diagnostic', {
-        textDocument: { uri },
-        identifier: 'aurelia',
-        ...(previousResultId == null ? {} : { previousResultId }),
-      }) as DiagnosticReport;
-    } catch (error) {
-      lastError = error;
-      if (!serverRequestedDiagnosticRetrigger(error)) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-  }
-  throw lastError;
-}
-
-function serverRequestedDiagnosticRetrigger(error: unknown): boolean {
-  if (error == null || typeof error !== 'object') return false;
-  const candidate = error as { readonly code?: unknown; readonly data?: { readonly retriggerRequest?: unknown } };
-  return candidate.code === -32802 && candidate.data?.retriggerRequest === true;
-}
-
-async function waitForRefresh(readCount: () => number, baseline: number): Promise<void> {
-  await vi.waitFor(() => {
-    expect(readCount()).toBeGreaterThan(baseline);
-  }, { timeout: 30_000, interval: 20 });
+  previousResultId?: string,
+): Promise<FullDiagnosticPull> {
+  const report = await pull(uri, previousResultId, { retrigger: true });
+  if (report.kind !== 'full') throw new Error(`Expected updated diagnostics for ${uri}`);
+  return report;
 }
 
 function diagnosticCode(diagnostic: { readonly code?: unknown }): string | null {

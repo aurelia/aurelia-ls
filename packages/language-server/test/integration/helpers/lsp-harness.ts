@@ -1,4 +1,4 @@
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -16,6 +16,7 @@ import {
   type AureliaWorkspaceEditTransaction,
 } from "../../../src/protocol.js";
 import { canonicalTypeSystemPath } from "@aurelia-ls/semantic-runtime";
+import { createDiagnosticPulls } from "./diagnostic-pulls.js";
 
 const serverEntry = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -45,12 +46,12 @@ export function startServer(cwd: string) {
     stderr.push(`[lsp:${params.type ?? "?"}] ${params.message ?? ""}\n`);
   });
   connection.listen();
+  const getStderr = () => stderr.join("");
   return {
     child,
     connection,
-    getStderr() {
-      return stderr.join("");
-    },
+    getStderr,
+    ...createDiagnosticPulls(connection, child, getStderr),
     dispose() {
       try {
         connection.dispose();
@@ -194,61 +195,24 @@ export function changeDocument(
   });
 }
 
-export function waitForDiagnostics(
-  connection: MessageConnection,
-  child: ChildProcess,
-  getStderr: () => string,
-  uri: string,
-  timeoutMs = 5000,
-): Promise<unknown[]> {
-  return pullDiagnostics(connection, child, getStderr, uri, timeoutMs);
-}
+type DiagnosticEvent =
+  | { readonly kind: "analysisChanged"; readonly params: unknown }
+  | { readonly kind: "diagnosticRefresh" };
 
-export function createDiagnosticsRecorder(
-  connection: MessageConnection,
-  child: ChildProcess,
-  getStderr: () => string,
-) {
+/** Pass to initialize as options.diagnostics. Observing server signals never issues a diagnostic pull. */
+export function observeDiagnosticRefreshes() {
+  const events: DiagnosticEvent[] = [];
   return {
-    wait(uri: string, timeoutMs = 5000): Promise<unknown[]> {
-      return pullDiagnostics(connection, child, getStderr, uri, timeoutMs);
+    events: events as readonly DiagnosticEvent[],
+    onAnalysisChanged: (params: unknown) => { events.push({ kind: "analysisChanged", params }); },
+    onRefresh: () => { events.push({ kind: "diagnosticRefresh" }); },
+    async waitForRefreshAfter(cursor: number) {
+      await vi.waitFor(() => {
+        expect(events.slice(cursor)).toContainEqual({ kind: "diagnosticRefresh" });
+      }, { timeout: 30_000, interval: 20 });
+      return events.slice(cursor);
     },
-    dispose(): void {},
   };
-}
-
-function pullDiagnostics(
-  connection: MessageConnection,
-  child: ChildProcess,
-  getStderr: () => string,
-  uri: string,
-  timeoutMs: number,
-): Promise<unknown[]> {
-  return new Promise<unknown[]>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      child.off("exit", onExit);
-      reject(new Error(`diagnostics timeout for ${uri}`));
-    }, timeoutMs);
-    const onExit = (code: number | null, signal: string | null) => {
-      clearTimeout(timer);
-      reject(new Error(`server exited (code=${code ?? "null"} signal=${signal ?? "null"}): ${getStderr()}`));
-    };
-    child.once("exit", onExit);
-    void connection.sendRequest("textDocument/diagnostic", {
-      textDocument: { uri },
-    }).then((report: unknown) => {
-      clearTimeout(timer);
-      child.off("exit", onExit);
-      const items = report != null && typeof report === "object" && !Array.isArray(report)
-        ? (report as { items?: unknown }).items
-        : undefined;
-      resolve(Array.isArray(items) ? items : []);
-    }, (error: unknown) => {
-      clearTimeout(timer);
-      child.off("exit", onExit);
-      reject(error);
-    });
-  });
 }
 
 export function positionAt(text: string, offset: number) {

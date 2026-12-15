@@ -14,7 +14,6 @@ import {
   openDocument,
   positionAt,
   startServer,
-  waitForDiagnostics,
   waitForExit,
 } from "./helpers/lsp-harness.js";
 
@@ -62,13 +61,13 @@ describe("Completions", () => {
     });
 
     const htmlUri = fileUri(fixture, "src/app.html");
-    const { connection, child, dispose, getStderr } = startServer(fixture);
+    const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
 
     try {
       await initialize(connection, child, getStderr, fixture);
       const htmlText = fs.readFileSync(path.join(fixture, "src/app.html"), "utf8");
       await openDocument(connection, htmlUri, "html", htmlText);
-      await waitForDiagnostics(connection, child, () => getStderr(), htmlUri, 5000);
+      await pullDiagnostics(htmlUri);
 
       const completions = await connection.sendRequest("textDocument/completion", {
         textDocument: { uri: htmlUri },
@@ -128,13 +127,13 @@ describe("Completions", () => {
     });
 
     const htmlUri = fileUri(fixture, "src/app.html");
-    const { connection, child, dispose, getStderr } = startServer(fixture);
+    const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
 
     try {
       await initialize(connection, child, getStderr, fixture);
       const htmlText = fs.readFileSync(path.join(fixture, "src/app.html"), "utf8");
       await openDocument(connection, htmlUri, "html", htmlText);
-      await waitForDiagnostics(connection, child, () => getStderr(), htmlUri, 5000);
+      await pullDiagnostics(htmlUri);
       const document = TextDocument.create(htmlUri, "html", 1, htmlText);
       const completionAt = async (offset: number): Promise<CompletionListResponse> =>
         expectCompletionList(await connection.sendRequest("textDocument/completion", {
@@ -222,13 +221,13 @@ describe("Completions", () => {
       "src/app.html": "<p>${task.}</p>",
     });
     const htmlUri = fileUri(fixture, "src/app.html");
-    const { connection, child, dispose, getStderr } = startServer(fixture);
+    const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
 
     try {
       await initialize(connection, child, getStderr, fixture);
       const htmlText = fs.readFileSync(path.join(fixture, "src/app.html"), "utf8");
       await openDocument(connection, htmlUri, "html", htmlText);
-      await waitForDiagnostics(connection, child, () => getStderr(), htmlUri, 5000);
+      await pullDiagnostics(htmlUri);
       const completionList = expectCompletionList(await connection.sendRequest(
         "textDocument/completion",
         {
@@ -283,13 +282,13 @@ describe("Completions", () => {
     });
 
     const htmlUri = fileUri(fixture, "src/app.html");
-    const { connection, child, dispose, getStderr } = startServer(fixture);
+    const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
 
     try {
       await initialize(connection, child, getStderr, fixture);
       const htmlText = fs.readFileSync(path.join(fixture, "src/app.html"), "utf8");
       await openDocument(connection, htmlUri, "html", htmlText);
-      await waitForDiagnostics(connection, child, () => getStderr(), htmlUri, 5000);
+      await pullDiagnostics(htmlUri);
       const completionAt = async (marker: string): Promise<CompletionListResponse> =>
         expectCompletionList(await connection.sendRequest("textDocument/completion", {
           textDocument: { uri: htmlUri },
@@ -393,8 +392,8 @@ describe("Completions", () => {
       const shadowText = fs.readFileSync(path.join(fixture, "src/shadow-host.html"), "utf8");
       openDocument(server.connection, appUri, "html", appText);
       openDocument(server.connection, shadowUri, "html", shadowText);
-      await waitForDiagnostics(server.connection, server.child, () => server.getStderr(), appUri, 5000);
-      await waitForDiagnostics(server.connection, server.child, () => server.getStderr(), shadowUri, 5000);
+      await server.pullDiagnostics(appUri);
+      await server.pullDiagnostics(shadowUri);
 
       const completionAt = async (
         uri: string,
@@ -475,7 +474,7 @@ describe("Completions", () => {
 
     const htmlUri = fileUri(fixture, "src/app.html");
     const tsUri = fileUri(fixture, "src/app.ts");
-    const { connection, child, dispose, getStderr } = startServer(fixture);
+    const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
 
     try {
       await initialize(connection, child, getStderr, fixture);
@@ -490,7 +489,7 @@ describe("Completions", () => {
       ].join("\n");
       await openDocument(connection, tsUri, "typescript", tsText);
       await openDocument(connection, htmlUri, "html", htmlText);
-      await waitForDiagnostics(connection, child, () => getStderr(), htmlUri, 5000);
+      await pullDiagnostics(htmlUri);
 
       const completions = await connection.sendRequest("textDocument/completion", {
         textDocument: { uri: htmlUri },
@@ -520,13 +519,13 @@ describe("Completions", () => {
     });
 
     const htmlUri = fileUri(fixture, "src/app.html");
-    const { connection, child, dispose, getStderr } = startServer(fixture);
+    const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
 
     try {
       await initialize(connection, child, getStderr, fixture);
       const htmlText = fs.readFileSync(path.join(fixture, "src/app.html"), "utf8");
       await openDocument(connection, htmlUri, "html", htmlText);
-      await waitForDiagnostics(connection, child, () => getStderr(), htmlUri, 5000);
+      await pullDiagnostics(htmlUri);
 
       const completions = await connection.sendRequest("textDocument/completion", {
         textDocument: { uri: htmlUri },
@@ -559,13 +558,13 @@ describe("Completions", () => {
     });
 
     const htmlUri = fileUri(fixture, "component.html");
-    const { connection, child, dispose, getStderr } = startServer(fixture);
+    const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
 
     try {
       await initialize(connection, child, getStderr, fixture);
       const htmlText = fs.readFileSync(path.join(fixture, "component.html"), "utf8");
       await openDocument(connection, htmlUri, "html", htmlText);
-      await waitForDiagnostics(connection, child, () => getStderr(), htmlUri, 5000);
+      await pullDiagnostics(htmlUri);
 
       const completions = await connection.sendRequest("textDocument/completion", {
         textDocument: { uri: htmlUri },

@@ -1,11 +1,11 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
-import { DiagnosticSeverity, type Diagnostic } from "vscode-languageserver/node";
+import { DiagnosticSeverity } from "vscode-languageserver/node";
 import { AureliaProtocolRequest, type BuildProfileResponse } from "../../src/protocol.js";
 import {
   changeDocument, createFixture, fileUri, initialize, normalizedUriPath,
-  openDocument, startServer, waitForDiagnostics, waitForExit,
+  openDocument, startServer, waitForExit,
 } from "./helpers/lsp-harness.js";
 
 const aot = [
@@ -24,7 +24,7 @@ test("build profile and Problems follow the selected project, open config, undo,
     [`${name}/src/main.ts`, main],
     [`${name}/${config}`, name === "one" ? "\uFEFF" + aot : jit],
   ])));
-  const { connection, child, dispose, getStderr } = startServer(root);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(root);
   const script = fileUri(root, "one/src/main.ts");
   const sibling = fileUri(root, "two/src/main.ts");
   const settings = fileUri(root, "one/" + config);
@@ -35,7 +35,7 @@ test("build profile and Problems follow the selected project, open config, undo,
     if (result.status !== "review") throw new Error(`Build review failed: ${JSON.stringify(result)}`);
     return result;
   };
-  const problems = async () => (await waitForDiagnostics(connection, child, getStderr, settings, 30_000) as Diagnostic[])
+  const problems = async () => (await pullDiagnostics(settings, 30_000))
     .filter(row => row.source === "aurelia" && String(row.code).startsWith("AOT_"));
   try {
     await initialize(connection, child, getStderr, root, {
@@ -65,11 +65,11 @@ test("build profile and Problems follow the selected project, open config, undo,
     expect(conflict.evidenceKey).not.toBe(initial.evidenceKey);
     const projected = conflict.profiles[0]!.diagnostics.find(row => row.code === "AOT_PROVIDER_CONFLICT")!;
     expect(projected.source?.documentVersion).toBe(2);
-    const published = (await problems()).filter(row => row.code === projected.code);
-    expect(published).toContainEqual(expect.objectContaining({
+    const pulled = (await problems()).filter(row => row.code === projected.code);
+    expect(pulled).toContainEqual(expect.objectContaining({
       severity: DiagnosticSeverity.Error, range: projected.source!.range, message: expect.stringContaining(projected.message),
     }));
-    expect(new Set(published.map(row => JSON.stringify(row.range))).size).toBe(published.length);
+    expect(new Set(pulled.map(row => JSON.stringify(row.range))).size).toBe(pulled.length);
     expect((await selected(sibling)).evidenceKey).toBe(other.evidenceKey);
 
     const incompatible = aot.replace("'strict'", "'hybrid', runtimeTemplates: ['src/panel.html'], runtimeConfiguration: 'require-replaceable'");

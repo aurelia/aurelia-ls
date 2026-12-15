@@ -1,4 +1,4 @@
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import type { MessageConnection } from "vscode-languageserver/node";
@@ -6,6 +6,7 @@ import {
   createAureliaAppFixture,
   fileUri,
   initialize,
+  observeDiagnosticRefreshes,
   startServer,
   waitForExit,
 } from "./helpers/lsp-harness.js";
@@ -14,52 +15,39 @@ const CREATED = 1;
 const CHANGED = 2;
 const DELETED = 3;
 
-interface FullDiagnosticReport {
-  readonly kind: "full";
-  readonly resultId: string;
-  readonly items: readonly { readonly message?: unknown }[];
-}
-
-interface UnchangedDiagnosticReport {
-  readonly kind: "unchanged";
-  readonly resultId: string;
-}
-
-type DiagnosticReport = FullDiagnosticReport | UnchangedDiagnosticReport;
-
 test("diagnostics retire old file and folder URIs and settle after delete/recreate churn", async () => {
   const fixture = createLifecycleFixture();
-  const { connection, child, dispose, getStderr } = startServer(fixture);
-  let refreshCount = 0;
+  const { connection, child, dispose, getStderr, pullDiagnosticReport } = startServer(fixture);
+  const refreshes = observeDiagnosticRefreshes();
 
   try {
     await initialize(connection, child, getStderr, fixture, {
-      diagnostics: { onRefresh: () => { refreshCount += 1; } },
+      diagnostics: refreshes,
     });
 
     const initialRelativePath = "src/components/lifecycle-card.html";
     const initialUri = fileUri(fixture, initialRelativePath);
-    const initial = await expectDiagnostic(connection, initialUri, "missingLifecycle");
+    const initial = await expectDiagnostic(pullDiagnosticReport, initialUri, "missingLifecycle");
 
     const fileRenamedRelativePath = "src/components/renamed-card.html";
-    let refreshCursor = refreshCount;
+    let refreshCursor = refreshes.events.length;
     renameTemplateFile(fixture, initialRelativePath, fileRenamedRelativePath);
     notifyWatchedFiles(connection, [
       { uri: initialUri, type: DELETED },
       { uri: fileUri(fixture, fileRenamedRelativePath), type: CREATED },
       { uri: fileUri(fixture, "src/components/lifecycle-card.ts"), type: CHANGED },
     ]);
-    await waitForRefresh(() => refreshCount, refreshCursor);
+    await refreshes.waitForRefreshAfter(refreshCursor);
 
-    await expectExplicitClear(connection, initialUri, initial.resultId);
+    await expectExplicitClear(pullDiagnosticReport, initialUri, initial.resultId);
     let currentUri = fileUri(fixture, fileRenamedRelativePath);
-    let current = await expectDiagnostic(connection, currentUri, "missingLifecycle");
+    let current = await expectDiagnostic(pullDiagnosticReport, currentUri, "missingLifecycle");
 
     // Exercise two opposite structural transitions inside one debounce window. The
     // intermediate URI was previously published, but only the final authored URI may
     // retain Problems after the coalesced generation settles.
     renameTemplateFile(fixture, fileRenamedRelativePath, initialRelativePath);
-    refreshCursor = refreshCount;
+    refreshCursor = refreshes.events.length;
     notifyWatchedFiles(connection, [
       { uri: currentUri, type: DELETED },
       { uri: initialUri, type: CREATED },
@@ -71,15 +59,15 @@ test("diagnostics retire old file and folder URIs and settle after delete/recrea
       { uri: currentUri, type: CREATED },
       { uri: fileUri(fixture, "src/components/lifecycle-card.ts"), type: CHANGED },
     ]);
-    await waitForRefresh(() => refreshCount, refreshCursor);
+    await refreshes.waitForRefreshAfter(refreshCursor);
 
-    await expectExplicitClear(connection, initialUri, null);
-    current = await expectDiagnostic(connection, currentUri, "missingLifecycle", current.resultId);
+    await expectExplicitClear(pullDiagnosticReport, initialUri);
+    current = await expectDiagnostic(pullDiagnosticReport, currentUri, "missingLifecycle", current.resultId);
 
     const oldFolderRelativePath = "src/components";
     const newFolderRelativePath = "src/renamed-components";
     const oldFolderUri = currentUri;
-    refreshCursor = refreshCount;
+    refreshCursor = refreshes.events.length;
     renameComponentFolder(fixture, oldFolderRelativePath, newFolderRelativePath);
     currentUri = fileUri(fixture, `${newFolderRelativePath}/renamed-card.html`);
     notifyWatchedFiles(connection, [
@@ -89,26 +77,26 @@ test("diagnostics retire old file and folder URIs and settle after delete/recrea
       { uri: fileUri(fixture, `${newFolderRelativePath}/lifecycle-card.ts`), type: CREATED },
       { uri: fileUri(fixture, "src/app.ts"), type: CHANGED },
     ]);
-    await waitForRefresh(() => refreshCount, refreshCursor);
+    await refreshes.waitForRefreshAfter(refreshCursor);
 
-    await expectExplicitClear(connection, oldFolderUri, current.resultId);
-    current = await expectDiagnostic(connection, currentUri, "missingLifecycle");
+    await expectExplicitClear(pullDiagnosticReport, oldFolderUri, current.resultId);
+    current = await expectDiagnostic(pullDiagnosticReport, currentUri, "missingLifecycle");
 
     const currentPath = path.join(fixture, newFolderRelativePath, "renamed-card.html");
     const retainedText = fs.readFileSync(currentPath, "utf8");
-    refreshCursor = refreshCount;
+    refreshCursor = refreshes.events.length;
     fs.unlinkSync(currentPath);
     notifyWatchedFiles(connection, [{ uri: currentUri, type: DELETED }]);
-    await waitForRefresh(() => refreshCount, refreshCursor);
+    await refreshes.waitForRefreshAfter(refreshCursor);
 
-    await expectExplicitClear(connection, currentUri, current.resultId);
+    await expectExplicitClear(pullDiagnosticReport, currentUri, current.resultId);
 
     fs.writeFileSync(currentPath, retainedText, "utf8");
-    refreshCursor = refreshCount;
+    refreshCursor = refreshes.events.length;
     notifyWatchedFiles(connection, [{ uri: currentUri, type: CREATED }]);
-    await waitForRefresh(() => refreshCount, refreshCursor);
+    await refreshes.waitForRefreshAfter(refreshCursor);
 
-    await expectDiagnostic(connection, currentUri, "missingLifecycle");
+    await expectDiagnostic(pullDiagnosticReport, currentUri, "missingLifecycle");
   } finally {
     dispose();
     child.kill("SIGKILL");
@@ -119,36 +107,36 @@ test("diagnostics retire old file and folder URIs and settle after delete/recrea
 
 test("diagnostics clear and reappear when authored-source configuration membership changes", async () => {
   const fixture = createLifecycleFixture();
-  const { connection, child, dispose, getStderr } = startServer(fixture);
+  const { connection, child, dispose, getStderr, pullDiagnosticReport } = startServer(fixture);
   const configPath = path.join(fixture, "aurelia.project.json");
   const configUri = fileUri(fixture, "aurelia.project.json");
   const templateUri = fileUri(fixture, "src/components/lifecycle-card.html");
-  let refreshCount = 0;
+  const refreshes = observeDiagnosticRefreshes();
 
   try {
     await initialize(connection, child, getStderr, fixture, {
-      diagnostics: { onRefresh: () => { refreshCount += 1; } },
+      diagnostics: refreshes,
     });
-    const admitted = await expectDiagnostic(connection, templateUri, "missingLifecycle");
+    const admitted = await expectDiagnostic(pullDiagnosticReport, templateUri, "missingLifecycle");
 
-    let refreshCursor = refreshCount;
+    let refreshCursor = refreshes.events.length;
     fs.writeFileSync(configPath, JSON.stringify({
       version: 1,
       authoredSources: { excludedRoots: ["src/components"] },
     }), "utf8");
     notifyWatchedFiles(connection, [{ uri: configUri, type: CHANGED }]);
-    await waitForRefresh(() => refreshCount, refreshCursor);
+    await refreshes.waitForRefreshAfter(refreshCursor);
 
-    const excluded = await expectExplicitClear(connection, templateUri, admitted.resultId);
+    const excluded = await expectExplicitClear(pullDiagnosticReport, templateUri, admitted.resultId);
     expect(excluded.resultId).not.toBe(admitted.resultId);
 
-    refreshCursor = refreshCount;
+    refreshCursor = refreshes.events.length;
     fs.writeFileSync(configPath, JSON.stringify({ version: 1 }), "utf8");
     notifyWatchedFiles(connection, [{ uri: configUri, type: CHANGED }]);
-    await waitForRefresh(() => refreshCount, refreshCursor);
+    await refreshes.waitForRefreshAfter(refreshCursor);
 
     const readmitted = await expectDiagnostic(
-      connection,
+      pullDiagnosticReport,
       templateUri,
       "missingLifecycle",
       excluded.resultId,
@@ -164,7 +152,7 @@ test("diagnostics clear and reappear when authored-source configuration membersh
 
 test("closing either presentation URI restores the remaining buffer or disk diagnostics", async () => {
   const fixture = createLifecycleFixture();
-  const { connection, child, dispose, getStderr } = startServer(fixture);
+  const { connection, child, dispose, getStderr, pullDiagnosticReport } = startServer(fixture);
   const uri = fileUri(fixture, "src/components/lifecycle-card.html");
   const alias = uri.replace("lifecycle-card.html", "%6Cifecycle-card.html");
   const disk = "<template>${missingLifecycle}</template>";
@@ -176,14 +164,14 @@ test("closing either presentation URI restores the remaining buffer or disk diag
     await initialize(connection, child, getStderr, fixture);
     for (const closeOriginalFirst of [false, true]) {
       await open(uri, disk.replace("missingLifecycle", "existing"));
-      await expectExplicitClear(connection, uri, null);
+      await expectExplicitClear(pullDiagnosticReport, uri);
       await open(alias, disk);
-      await expectDiagnostic(connection, uri, "missingLifecycle");
+      await expectDiagnostic(pullDiagnosticReport, uri, "missingLifecycle");
       await close(closeOriginalFirst ? uri : alias);
-      if (closeOriginalFirst) await expectDiagnostic(connection, alias, "missingLifecycle");
-      else await expectExplicitClear(connection, uri, null);
+      if (closeOriginalFirst) await expectDiagnostic(pullDiagnosticReport, alias, "missingLifecycle");
+      else await expectExplicitClear(pullDiagnosticReport, uri);
       await close(closeOriginalFirst ? alias : uri);
-      await expectDiagnostic(connection, uri, "missingLifecycle");
+      await expectDiagnostic(pullDiagnosticReport, uri, "missingLifecycle");
     }
   } finally {
     dispose();
@@ -249,70 +237,26 @@ function notifyWatchedFiles(
 }
 
 async function expectDiagnostic(
-  connection: MessageConnection,
+  pull: ReturnType<typeof startServer>["pullDiagnosticReport"],
   uri: string,
   marker: string,
-  previousResultId: string | null = null,
-): Promise<FullDiagnosticReport> {
-  const report = await pullSettledDiagnostics(connection, uri, previousResultId);
+  previousResultId?: string,
+) {
+  const report = await pull(uri, previousResultId, { retrigger: true });
   expect(report.kind).toBe("full");
   if (report.kind !== "full") throw new Error(`Expected a full diagnostic report for ${uri}.`);
-  expect(report.items.some((item) => diagnosticMessage(item).includes(marker))).toBe(true);
+  expect(report.items.some((item) => item.message.includes(marker))).toBe(true);
   return report;
 }
 
 async function expectExplicitClear(
-  connection: MessageConnection,
+  pull: ReturnType<typeof startServer>["pullDiagnosticReport"],
   uri: string,
-  previousResultId: string | null,
-): Promise<FullDiagnosticReport> {
-  const report = await pullSettledDiagnostics(connection, uri, previousResultId);
+  previousResultId?: string,
+) {
+  const report = await pull(uri, previousResultId, { retrigger: true });
   expect(report.kind).toBe("full");
   if (report.kind !== "full") throw new Error(`Expected an explicit full clear for ${uri}.`);
   expect(report.items).toEqual([]);
   return report;
-}
-
-async function pullSettledDiagnostics(
-  connection: MessageConnection,
-  uri: string,
-  previousResultId: string | null,
-): Promise<DiagnosticReport> {
-  let lastError: unknown;
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    try {
-      return await connection.sendRequest("textDocument/diagnostic", {
-        textDocument: { uri },
-        identifier: "aurelia",
-        ...(previousResultId == null ? {} : { previousResultId }),
-      }) as DiagnosticReport;
-    } catch (error) {
-      lastError = error;
-      if (!serverRequestedDiagnosticRetrigger(error)) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-  }
-  throw lastError;
-}
-
-function serverRequestedDiagnosticRetrigger(error: unknown): boolean {
-  if (error == null || typeof error !== "object") return false;
-  const candidate = error as { readonly code?: unknown; readonly data?: { readonly retriggerRequest?: unknown } };
-  return candidate.code === -32802 && candidate.data?.retriggerRequest === true;
-}
-
-async function waitForRefresh(readCount: () => number, baseline: number): Promise<void> {
-  await vi.waitFor(() => {
-    expect(readCount()).toBeGreaterThan(baseline);
-  }, { timeout: 30_000, interval: 20 });
-}
-
-function diagnosticMessage(diagnostic: { readonly message?: unknown }): string {
-  const message = diagnostic.message;
-  if (typeof message === "string") return message;
-  if (message != null && typeof message === "object" && "value" in message) {
-    const value = (message as { readonly value?: unknown }).value;
-    return typeof value === "string" ? value : "";
-  }
-  return "";
 }

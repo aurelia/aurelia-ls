@@ -10,7 +10,7 @@ import {
 } from "../../src/protocol.js";
 import {
   changeDocument, createFixture, decodeHover, fileUri, initialize, normalizedUriPath,
-  openDocument, positionAt, startServer, waitForDiagnostics, waitForExit,
+  openDocument, positionAt, startServer, waitForExit,
 } from "./helpers/lsp-harness.js";
 
 const rc = "2.0.0-rc.2";
@@ -168,7 +168,7 @@ test("discovers trusted sibling anchors and binds a multi-page site index to the
 
 test("proposes only a selected router site and rechecks untouched inputs before authorizing that exact edit", async () => {
   const root = createFixture(Object.fromEntries([...fixture("one", script), ...fixture("two", alternate)]));
-  const { connection, child, dispose, getStderr } = startServer(root);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(root);
   const settings = fileUri(root, "one/aurelia.project.json");
   const template = fileUri(root, "one/src/app.html");
   const sibling = fileUri(root, "two/src/app.html");
@@ -288,7 +288,7 @@ test("proposes only a selected router site and rechecks untouched inputs before 
     const fresh = await load(template, 3);
     if (fresh.status !== "review") throw new Error(fresh.status);
     expect(fresh.rows.filter(row => row.text === live.oldText)).toHaveLength(1);
-    expect(await waitForDiagnostics(connection, child, getStderr, template, 30_000)).toEqual([]);
+    expect(await pullDiagnostics(template, 30_000)).toEqual([]);
     expect(existsSync(path.join(root, "executed.txt"))).toBe(false);
   } finally {
     dispose();
@@ -300,7 +300,7 @@ test("proposes only a selected router site and rechecks untouched inputs before 
 
 test("router migration pages follow the selected app, closed JS and TS sites, dirty buffers and dependency-only replacements", async () => {
   const root = createFixture(Object.fromEntries([...fixture("one", script), ...fixture("two", alternate)]));
-  const { connection, child, dispose, getStderr } = startServer(root);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(root);
   const template = fileUri(root, "one/src/app.html");
   const other = fileUri(root, "two/src/app.html");
   const app = fileUri(root, "one/src/app.ts");
@@ -320,7 +320,7 @@ test("router migration pages follow the selected app, closed JS and TS sites, di
   const ordinary = async () => ({
     hover: decodeHover(await connection.sendRequest(HoverRequest.type, cursor)),
     definition: await connection.sendRequest(DefinitionRequest.type, cursor),
-    problems: await waitForDiagnostics(connection, child, getStderr, template, 30_000),
+    problems: await pullDiagnostics(template, 30_000),
   });
   const stale = { status: "stale" };
   try {

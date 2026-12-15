@@ -6,7 +6,6 @@ import {
   applyWorkspaceEditToTrackedDocuments,
   changeDocument,
   copyFixtureDirectory,
-  createDiagnosticsRecorder,
   fileUri,
   initialize,
   normalizedUriPath,
@@ -29,15 +28,14 @@ type ProtocolCodeAction = {
 
 test("code-action resolve re-plans shifted targets and refuses an obsolete prepared action", async () => {
   const fixture = copyFixtureDirectory(helloWorldFixture);
-  const { connection, child, dispose, getStderr } = startServer(fixture);
-  const diagnostics = createDiagnosticsRecorder(connection, child, getStderr);
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
   const documents = new Map<string, TrackedDocument>();
 
   try {
     await initialize(connection, child, getStderr, fixture);
     const template = openTrackedDocument(connection, fixture, "src/my-app.html", "html", documents);
     const viewModel = openTrackedDocument(connection, fixture, "src/my-app.ts", "typescript", documents);
-    await diagnostics.wait(template.uri, 5000);
+    await pullDiagnostics(template.uri);
 
     template.text = template.text.replace("${heading}", "${titel}");
     template.version += 1;
@@ -77,7 +75,6 @@ test("code-action resolve re-plans shifted targets and refuses an obsolete prepa
     const obsolete = await connection.sendRequest("codeAction/resolve", actions[0]) as ProtocolCodeAction;
     expect(obsolete.edit).toBeUndefined();
   } finally {
-    diagnostics.dispose();
     dispose();
     child.kill("SIGKILL");
     await waitForExit(child);
