@@ -1164,8 +1164,15 @@ function diagnosticTemplateScope(
   const hash = createHash('sha256').update(JSON.stringify([
     canonicalTypeSystemPath(project.rootDir), request, requestedFile,
   ]));
+  const unrepresentedExamples: string[] = [];
   for (const path of candidates.sort()) {
-    if (files.has(path)) representedCandidates++;
+    if (files.has(path)) {
+      representedCandidates++;
+    } else if (unrepresentedExamples.length < 3) {
+      // Canonical comparison keys can be case-folded. Report the boot owner's spelling.
+      const admission = project.sourceOwnership.resolveWorkspacePath(path);
+      if (admission.kind === 'resolved') unrepresentedExamples.push(admission.source.workspacePath);
+    }
     hash.update(JSON.stringify(['candidate', path]));
   }
   for (const path of [...files.keys()].sort()) {
@@ -1180,7 +1187,8 @@ function diagnosticTemplateScope(
     representation: files.size > 0
       ? partial ? 'partial' : 'represented'
       : candidates.length > 0 ? 'unrepresented' : 'unknown',
-    candidateFiles: candidates.length, representedCandidates, representedFiles: files.size, sharedFiles,
+    candidateFiles: candidates.length, representedCandidates, unrepresentedExamples,
+    representedFiles: files.size, sharedFiles,
     appResources, authoringResources: selections.length - appResources, unattributedResources,
     discoveryTruncated: project.sourceDiscovery?.truncated === true,
   };

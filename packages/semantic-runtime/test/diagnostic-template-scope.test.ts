@@ -1,4 +1,4 @@
-import { renameSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';
 import { semanticRuntimeAnalysisReceiptFor } from '../src/api/analysis-receipt.js';
@@ -35,10 +35,11 @@ test('reports template representation independently of diagnostic count, file ex
       });
     }
     expect(compiled.value.templateScope).toMatchObject({
-      representation: 'represented', representedFiles: 1, representedCandidates: 1, appResources: 1,
+      representation: 'represented', representedFiles: 1, representedCandidates: 1, appResources: 1, unrepresentedExamples: [],
     });
     expect(orphan.value.templateScope).toMatchObject({
       representation: 'unrepresented', representedFiles: 0, representedCandidates: 0, appResources: 0,
+      unrepresentedExamples: ['orphan.html'],
     });
     expect(orphan.value.displayText).toContain('Template checking is not established');
     expect(app.ask({ ...file(path.join(root, 'orphan.html')), kind: 'template-diagnostics' }))
@@ -56,11 +57,45 @@ test('reports template representation independently of diagnostic count, file ex
     const scope = app.appDiagnostics({ kind: 'app-diagnostics' }).value.templateScope;
     expect(scope).toMatchObject({
       request: 'project', representation: 'partial', representedCandidates: 1, candidateFiles: 2,
+      unrepresentedExamples: ['orphan.html'],
     });
     expect(app.appDiagnosticSummary({ kind: 'app-diagnostic-summary', page: { size: 0 } })).toMatchObject({
       value: { rows: [], templateScope: scope, displayText: expect.stringContaining('Templates: partial') },
     });
     expect(app.ask({ kind: 'app-diagnostics', page: { size: 1 } })).toMatchObject({ value: { templateScope: scope } });
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 60_000);
+
+test('names bounded unrepresented admissions in their exact workspace spelling, independently of paging', async () => {
+  const { root, save, dispose } = routerReviewApp();
+  const folder = 'Wing-13';
+  const rootDir = path.join(root, folder);
+  mkdirSync(rootDir);
+  for (const name of ['tsconfig.json', 'typings.d.ts']) {
+    save(`${folder}/${name}`, readFileSync(path.join(root, name), 'utf8'));
+  }
+  save(`${folder}/app.ts`, owner);
+  save(`${folder}/app.html`, '<p>Ready</p>');
+  for (const name of ['zMore', 'cThird', 'bSecond', 'aFirst View']) {
+    save(`${folder}/${name}.html`, '<p>${notChecked}</p>');
+  }
+  const runtime = await createSemanticRuntime({ workspaceRoot: root, projects: [{ rootDir, projectKey: 'wing' }] });
+  try {
+    const app = await runtime.openApp({ ...options, projectKey: 'wing' });
+    const expected = ['Wing-13/aFirst View.html', 'Wing-13/bSecond.html', 'Wing-13/cThird.html'];
+    const check = app.appDiagnostics({ kind: 'app-diagnostics', page: { size: 0 } });
+    expect(check.value.templateScope).toMatchObject({
+      candidateFiles: 5, representedCandidates: 1, unrepresentedExamples: expected,
+    });
+    expect(check.value.displayText).toContain('Unmatched candidates to inspect (not diagnostics), 3 of 4');
+    for (const example of expected) {
+      expect(check.value.displayText).toContain(JSON.stringify(example));
+      expect(app.appDiagnostics(file(example))).toMatchObject({
+        page: { totalRows: 0 }, value: { templateScope: { unrepresentedExamples: [example] } },
+      });
+    }
+    expect(app.appDiagnosticSummary({ kind: 'app-diagnostic-summary' }).value.templateScope)
+      .toEqual(check.value.templateScope);
   } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
 }, 60_000);
 
@@ -133,7 +168,10 @@ test('a same-size change of represented file invalidates comparison, a text shif
     const after = second.value as SemanticAppDiagnosticsResult;
     expect(after.rows.map(row => row.source?.path)).toContain('next.html');
     expect(after.templateScope.fileSetRevision).not.toBe(before.templateScope.fileSetRevision);
-    expect(after.templateScope).toEqual({ ...before.templateScope, fileSetRevision: after.templateScope.fileSetRevision });
+    expect(before.templateScope.unrepresentedExamples).toEqual(['next.html']);
+    expect(after.templateScope).toEqual({
+      ...before.templateScope, fileSetRevision: after.templateScope.fileSetRevision, unrepresentedExamples: ['app.html'],
+    });
     overlay.write(path.join(root, 'next.html'), '\n\n' + markup);
     expect(semanticRuntimeAnalysisReceiptFor(second)?.isCurrent()).toBe(false);
     const shifted = await check();
@@ -164,7 +202,10 @@ test('distinguishes candidate sets with identical resources and bounds the recei
     renameSync(path.join(root, 'z-first.html'), path.join(root, 'z-second.html'));
     const second = ((await inspect(session)).value as SemanticAppDiagnosticsResult).templateScope;
     expect(second.fileSetRevision).not.toBe(first.fileSetRevision);
-    expect(second).toEqual({ ...first, fileSetRevision: second.fileSetRevision });
+    expect(first.unrepresentedExamples).toEqual(['z-first.html']);
+    expect(second).toEqual({
+      ...first, fileSetRevision: second.fileSetRevision, unrepresentedExamples: ['z-second.html'],
+    });
     expect(await inspect(limited)).toMatchObject({
       coverage: 'truncated', diagnosticOmissions: ['source-discovery'],
       value: { templateScope: {

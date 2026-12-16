@@ -104,7 +104,12 @@ export function diagnosticTemplateScopeText(scope: SemanticDiagnosticTemplateSco
   const matched = representedFiles === 0
     ? 'no file matched a compiled resource'
     : `${representedFiles} file(s) matched compiled resources`;
-  return `Templates: ${scope.representation}; ${matched} (${resources}); ${representedCandidates}/${candidateFiles} template candidates represented.${shared}${unmapped}`;
+  const summary = `Templates: ${scope.representation}; ${matched} (${resources}); ${representedCandidates}/${candidateFiles} template candidates represented.${shared}${unmapped}`;
+  const missing = candidateFiles - representedCandidates;
+  if (!missing) return summary;
+  const paths = scope.unrepresentedExamples.map(path => JSON.stringify(path)).filter(path => path.length <= 160);
+  const examples = paths.length ? `${paths.length} of ${missing}: ${paths.join(', ')}` : `${missing}; see unrepresentedExamples`;
+  return `${summary}\nUnmatched candidates to inspect (not diagnostics), ${examples}.`;
 }
 
 const completeDiagnostics = {

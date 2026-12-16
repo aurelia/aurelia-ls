@@ -3302,6 +3302,9 @@ export interface SemanticDiagnosticTemplateScope {
   /** Distinct admissions with the template role, not a count of intended Aurelia templates. */
   readonly candidateFiles: number;
   readonly representedCandidates: number;
+  /** Up to three unrepresented admissions, workspace-relative inside the workspace
+   * and absolute outside. These are inspection leads, not diagnostic locations. */
+  readonly unrepresentedExamples: readonly string[];
   /** Distinct exact file matches, including inline and linked sources outside the candidate set. */
   readonly representedFiles: number;
   /** Represented files with at least one source range shared across compiler owner contexts. */
