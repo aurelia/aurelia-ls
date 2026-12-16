@@ -58,7 +58,12 @@ async function exercise(
       staticContractSha256: "a".repeat(64),
       allocateEditorUiPort: () => 9191,
       authenticateReport: () => { reports++; },
-      prepareWorkspace: () => ({ resourceDiscoveryReport: join(root, "report.json") }),
+      prepareWorkspace: (shard: string) => ({
+        testWorkspace: join(root, shard, "app.code-workspace"),
+        userDataDirectory: join(root, shard, "user-data"),
+        extensionsDirectory: join(root, shard, "extensions"),
+        resourceDiscoveryReport: join(root, "report.json"),
+      }),
     });
     return { launches, reports, ...result };
   } finally {
