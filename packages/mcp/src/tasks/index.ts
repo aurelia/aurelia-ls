@@ -109,7 +109,7 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
     operation('aurelia_migration', 'Assess migration to a framework target',
       'Compare saved code with a release or development profile without switching. Start with compareTo from aurelia_framework. Router-only proposals include links, calls, guards and URL history. No writes.',
       { ...project, compareTo: z.enum(['installed', ...SEMANTIC_FRAMEWORK_TARGETS])
-          .describe('Exact target, not a package range. Latest router-only proposal: ' + LATEST_ROUTER_MIGRATION_TARGET + '.'),
+          .describe('Exact target, not a package range. Newer supported router snapshot (router only): ' + LATEST_ROUTER_MIGRATION_TARGET + '.'),
         area: z.enum(SEMANTIC_MIGRATION_AREAS).optional().describe('Omit for all assessed areas. Router proposals cover routing only.'),
         view: z.enum(['rules', 'navigation']).optional()
           .describe('Rules by default. Router proposals default to navigation sites; use rules there for route configuration changes.'),

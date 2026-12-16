@@ -38,6 +38,7 @@ const guide = [
   'Call `aurelia_find_guidance` with a query for offline docs or `view="patterns"` to browse examples. '
     + 'Pass a returned `patternId` alone or a `documentPath` and optional `sectionAnchor` to `aurelia_read_guidance`.',
   'Inspect active rules with `aurelia_framework`. A comparison in `aurelia_migration` does not switch them. '
+    + 'Both router-only targets describe snapshots from before #2595 merged, not the merged code. '
     + 'If an override seems missing, check the exact `aurelia.project.json` with `aurelia_check` for configuration issues and the effective profile.',
   'For Vite, call `aurelia_framework` with `view="build"` or `view="serve"` and no page. This reads configuration, not actual output.',
   'The low-level query catalog is on the separate `--expert` menu. This is a server launch option, not a tool argument.',
@@ -91,7 +92,7 @@ export function registerAureliaTaskOrientation(server: McpServer): void {
       ? `Requested compareTo: ${JSON.stringify(compareTo)}. If it is not listed, show the available targets and ask.`
       : 'Show the available targets and ask which to compare before proceeding.',
     'Once a listed target is confirmed, use aurelia_migration with the selected projectKey, the same workspaceRoot, hints and exclusions, and that exact compareTo.',
-    'For a router-only target, separate navigation placements from view="rules". Compare the old copied link and written address independently.',
+    'For a router-only target, identify the pre-merge #2595 snapshot. Separate navigation placements from view="rules". Compare the old copied link and written address independently.',
     'Report changes with source locations, unchanged controls and unresolved evidence separately. Missing observations do not prove compatibility.',
   ]));
 }
