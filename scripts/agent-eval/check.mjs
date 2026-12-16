@@ -2,7 +2,7 @@
 // require an LS build. Each mutation is a test of a refusal, not a trial score.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -14,7 +14,7 @@ import { getTask, tasks } from './tasks.mjs';
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   kit: { type: 'string' }, variant: { type: 'string' },
 } });
-const kit = path.resolve(values.kit ?? process.env.AURELIA_EVAL_KIT ?? '');
+const kit = realpathSync(values.kit ?? process.env.AURELIA_EVAL_KIT ?? '');
 const browser = await chromium.launch();
 const counts = { staged: 0, accepted: 0, rejected: 0, deferred: 0 };
 const cli = (...args) => JSON.parse(execFileSync(process.execPath, [
@@ -23,7 +23,7 @@ const cli = (...args) => JSON.parse(execFileSync(process.execPath, [
 
 async function exercise(task) {
   const { id, variant } = task;
-  const root = mkdtempSync(path.join(tmpdir(), 'parcel-check-'));
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'parcel-check-')));
   const write = (name, text) => writeFileSync(path.join(root, name), text);
   const baseline = materialize(task);
   const decisions = Object.fromEntries(Object.keys(task.rubric ?? {}).map(key => [key, true]));

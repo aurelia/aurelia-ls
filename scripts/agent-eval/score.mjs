@@ -7,9 +7,10 @@ import { measureEffect } from './second/effect.mjs';
 
 const plain = text => text.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n');
 
-// Inspect paths without following participant links. The runner separately
-// owns the assigned documentation, instruction and repository metadata.
-function capture(root, roots, kit) {
+// Inspect paths without following participant links. Use lstat for file kind
+// in both trees: Windows Dirents can label deduplicated files as symlinks.
+// The runner owns the documentation, instruction and repository metadata.
+export function capture(root, roots, kit) {
   const files = Object.create(null);
   const problems = [];
   const derived = new Set(['.git', 'docs', 'AGENTS.md']);
@@ -18,13 +19,13 @@ function capture(root, roots, kit) {
     derived.add(prefix + 'node_modules');
   }
   function walk(dir, base = '') {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const file = base + entry.name;
+    for (const name of readdirSync(dir)) {
+      const file = base + name;
       if (derived.has(file)) continue;
-      const full = path.join(dir, entry.name);
-      if (entry.isSymbolicLink()) problems.push(file);
-      else if (entry.isDirectory()) walk(full, file + '/');
-      else if (entry.isFile() && lstatSync(full).size <= 512 * 1024) files[file] = readFileSync(full, 'utf8');
+      const full = path.join(dir, name);
+      const entry = lstatSync(full);
+      if (entry.isDirectory()) walk(full, file + '/');
+      else if (entry.isFile() && entry.size <= 512 * 1024) files[file] = readFileSync(full, 'utf8');
       else problems.push(file);
     }
   }
@@ -38,23 +39,27 @@ function capture(root, roots, kit) {
       const folder = path.join(installed, rel);
       const reference = path.join(trusted, rel);
       const keep = name => rel || !['.vite', '.vite-temp', '.cache'].includes(name);
-      if (realpathSync(folder) !== folder || readdirSync(folder).filter(keep).join('\0') !== readdirSync(reference).filter(keep).join('\0')) {
+      if (realpathSync(folder) !== folder || realpathSync(reference) !== reference) {
         dependencies.push(prefix + 'node_modules/' + rel);
         return;
       }
-      for (const child of readdirSync(reference, { withFileTypes: true })) {
-        if (!keep(child.name)) continue;
-        const key = path.join(rel, child.name);
+      const names = readdirSync(reference).filter(keep);
+      if (readdirSync(folder).filter(keep).join('\0') !== names.join('\0')) {
+        dependencies.push(prefix + 'node_modules/' + rel);
+        return;
+      }
+      for (const name of names) {
+        const key = path.join(rel, name);
+        const file = path.join(folder, name);
+        const expected = path.join(reference, name);
+        const child = lstatSync(expected);
         if (child.isDirectory()) inspect(key);
         else if (child.isSymbolicLink()) {
           // npm's Unix .bin entries should remain identical relative links.
-          const target = readlinkSync(path.join(folder, child.name));
-          if (path.isAbsolute(target) || target !== readlinkSync(path.join(reference, child.name))) dependencies.push(key);
-        } else {
-          const file = path.join(folder, child.name);
-          if (!lstatSync(file).isFile() || !readFileSync(file).equals(readFileSync(path.join(reference, child.name)))) {
-            dependencies.push(prefix + 'node_modules/' + key);
-          }
+          const target = readlinkSync(file);
+          if (path.isAbsolute(target) || target !== readlinkSync(expected)) dependencies.push(key);
+        } else if (!child.isFile() || !lstatSync(file).isFile() || !readFileSync(file).equals(readFileSync(expected))) {
+          dependencies.push(prefix + 'node_modules/' + key);
         }
       }
     }
