@@ -1,12 +1,14 @@
 import {
   ComputationCommitState,
   ComputationReadValidationScope,
+  computationReadCurrentnessError,
   type ComputationCommitResult,
   type ComputationGenerationAuthority,
   type ComputationGenerationReference,
   type ComputationId,
   type ComputationLifecycleRegistry,
   type ComputationLocus,
+  type ComputationRead,
   type ComputationRun,
 } from '../kernel/computation-lifecycle.js';
 import type { ProductHandle } from '../kernel/handles.js';
@@ -74,6 +76,7 @@ export class AureliaAppWorldProjectGeneration implements GenerationAuthority, Co
   constructor(
     readonly computationAuthority: ComputationGenerationAuthority,
     private readonly currentEmission: AureliaAppWorldProjectEmission,
+    private readonly directInputs: readonly ComputationRead[],
   ) {
     this.key = computationAuthority.key;
     this.projectKey = currentEmission.project.projectKey;
@@ -102,6 +105,7 @@ export class AureliaAppWorldProjectGeneration implements GenerationAuthority, Co
       && validationScope.validate(this.currentEmission.preTemplate.evaluationGeneration).isCurrent
       && validationScope.validate(this.currentEmission.preTemplate.conventionToolingEvaluationGeneration).isCurrent
       && validationScope.validate(this.currentEmission.preTemplate.typeSystemGeneration).isCurrent
+      && this.directInputs.every(read => validationScope.validate(read).isCurrent)
       // Dependency validation may reenter project input or computation publication. Close the callback window by
       // resampling the combined app-generation witness after every validation has returned.
       && this.currentnessWitness.isCurrent();
@@ -119,6 +123,10 @@ export class AureliaAppWorldProjectGeneration implements GenerationAuthority, Co
     this.currentEmission.preTemplate.evaluationGeneration.requireCurrent(validationScope);
     this.currentEmission.preTemplate.conventionToolingEvaluationGeneration.requireCurrent(validationScope);
     this.currentEmission.preTemplate.typeSystemGeneration.requireCurrent(validationScope);
+    for (const read of this.directInputs) {
+      const current = validationScope.validate(read);
+      if (!current.isCurrent) throw computationReadCurrentnessError(read, current);
+    }
     requireGenerationCurrentness(this.currentnessWitness);
   }
 
@@ -191,6 +199,10 @@ export class AureliaAppWorldProjectAuthority {
     const generation = new AureliaAppWorldProjectGeneration(
       generationAuthority,
       candidate.forCommittedGeneration(generationAuthority),
+      // Convention-paired HTML and other app-owned reads need not appear in
+      // the evaluator or checker. Use this commit's sealed set, never all reads
+      // that other consumers happen to register on the same input generation.
+      state.reads.filter(read => read.domain === 'project-input'),
     );
     this.generation = generation;
     return generation;
