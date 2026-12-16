@@ -127,3 +127,11 @@ test('the exec trace does not establish exposure even when help or a tool call c
     }
   }
 });
+
+test('a command event with no exit code does not establish an analyzer invocation', () => {
+  const operation = { ...shell('node C:/kit/au-query.js --tasks check', ''), status: 'failed' };
+  const denied = { ...operation, exitCode: null };
+  assert.throws(() => review([denied], { operation: 1 }), /Invalid audit/u);
+  assert.throws(() => review([denied], submitted), /Invalid audit/u);
+  assert.equal(review([{ ...operation, exitCode: 1 }], { operation: 1 }).operation, 1);
+});

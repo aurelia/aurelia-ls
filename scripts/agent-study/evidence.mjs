@@ -79,7 +79,7 @@ function cliMode(command, assigned, json) {
 
 function analyzerCall(row) {
   return row.type === 'mcp_tool_call' && row.witness?.channel === 'mcp'
-    || row.type === 'command_execution' && row.witness?.cliMode === 'task';
+    || row.type === 'command_execution' && row.witness?.cliMode === 'task' && Number.isInteger(row.exitCode);
 }
 
 export function evidence(item, arm) {

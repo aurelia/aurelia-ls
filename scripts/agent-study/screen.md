@@ -155,7 +155,9 @@ A CLI mention is a candidate, not an invocation. Inspect `cliMode` in
 every arm. Only an explicit Node invocation of the assigned entry with
 leading `--tasks` and an operation is eligible for task credit. The
 classifier recognizes simple commands, direct PowerShell wrappers and
-a single file-read pipe into JSONL with actual result records. It is not
+a single file-read pipe into JSONL with actual result records. Without
+a process exit code, the attempt may have stopped before launch and
+cannot establish CLI use. Keep the failed job. The classifier is not
 a shell interpreter. Verify the subcommand and response manually. Menu
 or help, a switch to the expert path, a different install and ambiguous
 commands are not evidence from either of the assigned channels. Record
