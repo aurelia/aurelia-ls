@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,7 +9,7 @@ import * as aureliaPluginModule from '@aurelia/vite-plugin';
 import { build, type Plugin, type PluginOption } from 'vite';
 import { frameworkEsmAliases } from './framework-esm.js';
 import { createG0RuntimeProbePlugin } from './g0-runtime-probe.js';
-import { outputFiles, verifyBuildOutput } from './delivery.js';
+import { fixtureSourceTree, outputFiles, verifyBuildOutput } from './delivery.js';
 
 import type {
   AotAssuranceAdapter,
@@ -49,6 +50,7 @@ export class ProductionBuildBatch {
 
   private constructor(
     root: string,
+    public readonly sourceTree: string,
     jitReceipt: LaneBuildReceipt,
     aotReceipt: LaneBuildReceipt,
     aotEvidence: AotBuildEvidence,
@@ -64,6 +66,7 @@ export class ProductionBuildBatch {
   }
 
   public static async create(options: BuildBatchOptions): Promise<ProductionBuildBatch> {
+    const sourceTree = await fixtureSourceTree(options.fixtureRoot);
     const root = await mkdtemp(resolve(tmpdir(), 'aurelia-aot-assurance-'));
     const jitOutDir = resolve(root, 'jit');
     const aotOutDir = resolve(root, 'aot');
@@ -87,13 +90,16 @@ export class ProductionBuildBatch {
           transformStandardDecorators: true,
         }), ...(options.runtimeParserProbe === true ? [createG0RuntimeProbePlugin('jit', options.fixtureRoot)] : [])],
       );
+      assert.equal(await fixtureSourceTree(options.fixtureRoot), sourceTree, 'Fixture changed during the JIT build');
       const aotReceipt = await buildLane('aot', options.fixtureRoot, aotOutDir, [
         adapter.plugins,
         ...(options.runtimeParserProbe === true ? [createG0RuntimeProbePlugin('aot', options.fixtureRoot)] : []),
       ]);
       const aotEvidence = await adapter.readEvidence(aotReceipt.moduleGraph);
+      assert.equal(await fixtureSourceTree(options.fixtureRoot), sourceTree, 'Fixture changed during the AOT build');
       return new ProductionBuildBatch(
         root,
+        sourceTree,
         jitReceipt,
         aotReceipt,
         aotEvidence,

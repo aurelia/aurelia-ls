@@ -1,10 +1,11 @@
+import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, dirname, resolve } from 'node:path';
 
 import type { AssuranceReceipt, AssuranceScenario, EmissionFalsifier } from './contract.js';
 import { runBrowserBatch, scenarioPlan, type BrowserBatchResult } from './browser.js';
 import { ProductionBuildBatch } from './build.js';
-import { assertWrittenBuild } from './delivery.js';
+import { assertWrittenBuild, fixtureSourceTree } from './delivery.js';
 import {
   assertAotBuildEvidence,
   assertProbePolicy,
@@ -46,16 +47,20 @@ export async function runAssurance(options: RunAssuranceOptions): Promise<Assura
 
     assertScenarioBuildEvidence(scenario, builds.aotEvidence);
     assertScenarioBrowserEvidence(scenario, browserBatch);
+    assert.equal(browserBatch.jit.delivery?.build, written.jit.sha256, 'Missing JIT delivery evidence');
+    assert.equal(browserBatch.aot.delivery?.build, written.aot.sha256, 'Missing AOT delivery evidence');
     await assertWrittenBuild(builds.jitOutDir, written.jit);
     await assertWrittenBuild(builds.aotOutDir, written.aot);
+    assert.equal(await fixtureSourceTree(fixtureRoot), builds.sourceTree, 'Fixture changed during browser verification');
 
-    const receipt: AssuranceReceipt = {
+    const receipt = {
       scenario,
       fixture: basename(fixtureRoot),
+      sourceTree: builds.sourceTree,
       builds: [builds.jitReceipt, builds.aotReceipt],
       transcripts: [browserBatch.jit, browserBatch.aot],
       aot: builds.aotEvidence,
-    };
+    } as const;
     if (options.receiptPath !== undefined) {
       const receiptPath = resolve(options.receiptPath);
       await mkdir(dirname(receiptPath), { recursive: true });

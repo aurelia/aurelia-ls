@@ -26,7 +26,7 @@ export {
 export { runBrowserBatch, type BrowserBatchResult } from './browser.js';
 export { StaticBuildServer } from './server.js';
 export {
-  assertWrittenBuild, verifyBuildOutput, verifyPageDelivery,
+  assertWrittenBuild, fixtureSourceTree, verifyBuildOutput, verifyPageDelivery,
   type PageDelivery, type WrittenBuild,
 } from './delivery.js';
 export { assertAotBuildEvidence } from './evidence.js';
