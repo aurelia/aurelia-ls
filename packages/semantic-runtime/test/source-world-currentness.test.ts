@@ -405,6 +405,43 @@ describe('semantic source-world currentness', () => {
     expect(files(changedTS.sourceWorld)).toEqual(expect.arrayContaining(['ts-output/emit.js', 'types-output/emit.d.ts']));
   });
 
+  test('preserves explicit files in declared outputs below a pruned ancestor without scanning it', async () => {
+    const rootDir = await createWorkspace();
+    const named = 'dist/site/owned.ts';
+    const shared = 'dist/site/types/also-owned.ts';
+    const neighbor = 'dist/site-old/other.ts';
+    const excluded = 'dist/site/archive/ignored.ts';
+    for (const file of [named, shared, neighbor, excluded, 'dist/site/bundle.js', 'dist/site/index.html']) {
+      await writeWorkspaceFile(rootDir, file, '');
+    }
+    await writeWorkspaceFile(rootDir, 'tsconfig.json', JSON.stringify({
+      files: [named, shared, shared, neighbor, excluded],
+      compilerOptions: { outDir: 'dist/site/types' },
+    }));
+    await writeWorkspaceFile(rootDir, 'aurelia.project.json', JSON.stringify({
+      version: 2, authoredSources: { excludedRoots: ['dist/site/archive'] },
+    }));
+    const config = await writeWorkspaceFile(rootDir, 'vite.config.ts', "export default { build: { outDir: 'dist/site' } };");
+    const files = (world: ReturnType<typeof resolveSemanticSourceWorld>) =>
+      world.projects[0]!.sourceFiles.map(file => file.path).filter(file => file.startsWith('dist/'));
+    const initial = resolveSemanticSourceWorld({ rootDir, projects: [{ rootDir }] });
+    expect(files(initial)).toEqual([named, shared]);
+    expect(initial.receipt.reads.map(read => read.descriptor)).not.toContainEqual({
+      kind: SemanticRuntimeProjectInputReadKind.DirectoryEntries, directoryName: path.join(rootDir, 'dist'),
+    });
+    expect(files(resolveSemanticSourceWorld({
+      rootDir, projects: [{ rootDir, excludedSourceRoots: ['dist/site/types'] }],
+    }))).toEqual([named]);
+    expect(files(resolveSemanticSourceWorld({
+      rootDir, projects: [{ rootDir, sourceDiscoveryOptions: { excludedDirectories: new Set(['dist']) } }],
+    }))).toEqual([]);
+
+    await writeFile(config, "export default { build: { outDir: 'dist/site-old' } };");
+    const changed = initial.resolveCurrent();
+    expect(changed.kind).toBe(SemanticSourceWorldCurrentnessKind.FreshBootRequired);
+    expect(files(changed.sourceWorld)).toEqual([shared, neighbor]);
+  });
+
   test('retains equivalent source membership when only compiler strictness changes', async () => {
     const workspaceRoot = await createWorkspace();
     await writeWorkspaceFile(workspaceRoot, 'src/main.ts', 'export const main = true;\n');

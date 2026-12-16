@@ -31,12 +31,13 @@ const DEFAULT_SOURCE_EXTENSIONS = new Set([
   '.json',
 ]);
 
-const DEFAULT_EXCLUDED_DIRECTORIES = new Set([
+const DEFAULT_OUTPUT_DIRECTORIES = new Set([
   'coverage',
   'dist',
-  'node_modules',
   'out',
 ]);
+
+const DEFAULT_EXCLUDED_DIRECTORIES = new Set([...DEFAULT_OUTPUT_DIRECTORIES, 'node_modules']);
 
 export interface SourceDiscoveryOptions {
   /** File extensions to admit during boot source discovery. */
@@ -52,7 +53,7 @@ interface SourceDiscoveryFrame {
   readonly rootDir: string;
   readonly boundary: AuthoredSourceBoundary;
   readonly extensions: ReadonlySet<string>;
-  readonly excludedDirectories: ReadonlySet<string>;
+  readonly excludedDirectories: ReadonlySet<string> | undefined;
   readonly outputRoots: ReadonlySet<string>;
   readonly explicitFileNames: ReadonlySet<string>;
   readonly maxFiles: number | null;
@@ -81,7 +82,7 @@ export function discoverSourceFiles(
     rootDir,
     boundary,
     extensions: options.extensions ?? DEFAULT_SOURCE_EXTENSIONS,
-    excludedDirectories: options.excludedDirectories ?? DEFAULT_EXCLUDED_DIRECTORIES,
+    excludedDirectories: options.excludedDirectories,
     outputRoots,
     explicitFileNames: new Set(configured.flatMap(project => project.explicitFileNames)),
     maxFiles: options.maxFiles ?? null,
@@ -130,20 +131,32 @@ function visitChildSourceDirectory(
   entryName: string,
 ): void {
   const child = join(directory, entryName);
-  const childKey = frame.outputRoots.size ? canonicalTypeSystemPath(child) : null;
-  if (childKey != null && frame.outputRoots.has(childKey)) {
-    for (const fileName of frame.explicitFileNames) {
-      if (sourceDiscoveryShouldStop(frame)) return;
-      if (frame.boundary.contains(fileName)
-        && isTypeSystemPathAtOrUnder(canonicalTypeSystemPath(fileName), childKey)
-        && frame.host.fileExists(fileName)) {
-        admitSourceFileEntry(frame, fileName);
-      }
+  if (frame.outputRoots.size) {
+    const childKey = canonicalTypeSystemPath(child);
+    if (frame.outputRoots.has(childKey)) {
+      return admitExplicitOutputFiles(frame, [childKey]);
     }
-    return;
+    // The default prune can precede a declared output (e.g. dist/client).
+    // Probe only named files in that output, never its siblings or the whole tree.
+    if (frame.excludedDirectories == null && DEFAULT_OUTPUT_DIRECTORIES.has(entryName)) {
+      const nested = [...frame.outputRoots].filter(root => isTypeSystemPathAtOrUnder(root, childKey));
+      if (nested.length) admitExplicitOutputFiles(frame, nested);
+      return;
+    }
   }
-  if (!entryName.startsWith('.') && !frame.excludedDirectories.has(entryName)) {
+  const excluded = frame.excludedDirectories ?? DEFAULT_EXCLUDED_DIRECTORIES;
+  if (!entryName.startsWith('.') && !excluded.has(entryName)) {
     visitSourceDiscoveryDirectory(frame, child);
+  }
+}
+
+function admitExplicitOutputFiles(frame: SourceDiscoveryFrame, roots: readonly string[]): void {
+  // Walk the names once: compiler and Vite outputs can overlap.
+  for (const fileName of frame.explicitFileNames) {
+    const key = canonicalTypeSystemPath(fileName);
+    if (!roots.some(root => isTypeSystemPathAtOrUnder(key, root)) || !frame.boundary.contains(fileName)) continue;
+    if (sourceDiscoveryShouldStop(frame)) return;
+    if (frame.host.fileExists(fileName)) admitSourceFileEntry(frame, fileName);
   }
 }
 
