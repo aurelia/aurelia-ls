@@ -42,9 +42,15 @@ export type SemanticRuntimeSessionRegistryProjector<TValue, TResult> = (
   selectedDescriptor: SemanticWorkspaceDescriptor | null,
 ) => TResult | PromiseLike<TResult>;
 
+// Keep a working root, a sibling and a recent return path warm. This is
+// a limit on idle descriptors, never an admission limit on concurrent work.
+const IDLE_SESSION_LIMIT = 3;
+
 export class SemanticRuntimeSessionRegistry {
+  /** Oldest successful data operation first. Observation does not promote a session. */
   private readonly sessions = new Map<string, SemanticRuntimeSessionEntry>();
   private readonly gate = semanticRuntimeSessionRegistryGate;
+  private failedRetirements = 0;
   private closing = false;
   private disposal: Promise<void> | null = null;
 
@@ -56,7 +62,7 @@ export class SemanticRuntimeSessionRegistry {
     return this.gate.runShared(async () => {
       this.assertOpen();
       const entry = this.entry(options);
-      return entry.session.run((context) => operation(context, entry.descriptor));
+      return this.borrow(entry, 'query', () => entry.session.run((context) => operation(context, entry.descriptor)));
     });
   }
 
@@ -69,7 +75,9 @@ export class SemanticRuntimeSessionRegistry {
     return this.gate.runShared(async () => {
       this.assertOpen();
       const selection = this.selection(options);
-      const sessions = await Promise.all(selection.entries.map((entry) => inspectSession(entry, request)));
+      const totalSessions = this.sessions.size;
+      const sessions = await Promise.all(selection.entries.map((entry) =>
+        this.borrow(entry, 'inspect', () => inspectSession(entry, request))));
       const process: SemanticRuntimeSessionRegistryProcessOverview = {
         cacheScope: 'process',
         authority: 'semantic-runtime-process',
@@ -79,12 +87,12 @@ export class SemanticRuntimeSessionRegistry {
         processMemory: readSemanticRuntimeMemorySample(),
       };
       const valueWithoutDisplayText: Omit<SemanticRuntimeSessionRegistryOverview, 'displayText'> = {
-        totalSessions: this.sessions.size,
+        totalSessions,
         matchingSessions: sessions.length,
         process,
         sessions,
         summary:
-          `MCP server has ${this.sessions.size} managed semantic workspace session(s); `
+          `MCP server has ${totalSessions} managed semantic workspace session(s); `
           + `${sessions.length} match the requested selector.`,
       };
       const result = {
@@ -185,6 +193,9 @@ export class SemanticRuntimeSessionRegistry {
       const failures = outcomes
         .filter((outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected')
         .map((outcome) => outcome.reason as unknown);
+      if (this.failedRetirements > 0) {
+        failures.push(new Error(`Failed to retire ${this.failedRetirements} idle semantic workspace session(s).`));
+      }
       if (failures.length > 0) {
         throw new AggregateError(failures, 'Failed to dispose every managed semantic workspace session.');
       }
@@ -212,9 +223,52 @@ export class SemanticRuntimeSessionRegistry {
       options: normalized,
       descriptor,
       session: new ManagedSemanticWorkspaceSession(normalized),
+      readers: 0,
+      warm: false,
     };
     this.sessions.set(key, opened);
     return opened;
+  }
+
+  private async borrow<T>(entry: SemanticRuntimeSessionEntry, use: 'query' | 'inspect', read: () => Promise<T>): Promise<T> {
+    // Pin before awaiting admission: the managed session may itself be draining readers.
+    entry.readers++;
+    try {
+      const value = await read();
+      if (use === 'query') {
+        entry.warm = true;
+        this.sessions.delete(entry.key);
+        this.sessions.set(entry.key, entry);
+      }
+      return value;
+    } finally {
+      entry.readers--;
+      if (entry.readers === 0) {
+        // A failed first operation must not fill the registry or evict a usable workspace.
+        const victim = entry.warm ? this.excessIdleSession() : entry;
+        if (victim) {
+          this.sessions.delete(victim.key);
+          try {
+            await victim.session.dispose();
+          } catch {
+            // Report at shutdown, without masking the query outcome or retaining
+            // an unbounded list of exceptions and their workspace references.
+            this.failedRetirements++;
+          }
+        }
+      }
+    }
+  }
+
+  private excessIdleSession(): SemanticRuntimeSessionEntry | undefined {
+    if (this.sessions.size <= IDLE_SESSION_LIMIT) return;
+    let oldest: SemanticRuntimeSessionEntry | undefined;
+    let idle = 0;
+    for (const entry of this.sessions.values()) {
+      if (entry.readers !== 0) continue;
+      oldest ??= entry;
+      if (++idle > IDLE_SESSION_LIMIT) return oldest;
+    }
   }
 
   private selection(options: SemanticRuntimeSessionRegistryOptions | undefined): SemanticRuntimeSessionSelection {
@@ -245,6 +299,8 @@ interface SemanticRuntimeSessionEntry {
   readonly options: SemanticRuntimeSessionRegistryOptions;
   readonly descriptor: SemanticWorkspaceDescriptor;
   readonly session: ManagedSemanticWorkspaceSession;
+  readers: number;
+  warm: boolean;
 }
 
 interface SemanticRuntimeSessionSelection {
