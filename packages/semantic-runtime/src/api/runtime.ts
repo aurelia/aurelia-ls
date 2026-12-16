@@ -958,7 +958,8 @@ export class SemanticRuntime {
       const open = frameworkSelectionIsOpen(active) || (proposed != null && frameworkSelectionIsOpen(proposed));
       return answer(SemanticRuntimeAnswerResult.Answered, report.summary, report, {
         ...COMPLETE_COLLECTION_ANSWER_OPTIONS,
-        coverage: open ? SemanticRuntimeAnswerCoverage.Open : SemanticRuntimeAnswerCoverage.Complete,
+        coverage: project.sourceDiscovery?.truncated ? SemanticRuntimeAnswerCoverage.Truncated
+          : open ? SemanticRuntimeAnswerCoverage.Open : SemanticRuntimeAnswerCoverage.Complete,
       });
     });
     // Neither a live selection nor a retained orientation answer may be mutated through a consumer's DTO.
