@@ -6,61 +6,19 @@ import {
   SEMANTIC_ROUTER_MIGRATION_KINDS,
   SEMANTIC_ROUTER_MIGRATION_STATUSES,
   SEMANTIC_ROUTER_MIGRATION_TARGETS,
-  SemanticRuntimeAnswerCoverage,
-  SemanticRuntimeAnswerSelection,
   type ManagedSemanticWorkspaceOperationContext as Context,
-  type SemanticRuntimeAnswer,
+  type SemanticAuthoredSourceOwner,
 } from '@aurelia-ls/semantic-runtime';
 import type { SemanticRuntimeSessionRegistry } from '../session-registry.js';
 import { defineAureliaOperation as operation, projectAureliaMcpToolResult, type AureliaToolOperation } from '../tools.js';
-import { oneLine } from '../router-migration.js';
 import { checkTask, explainTask, renameTask } from './source.js';
 import { frameworkTask } from './framework.js';
 import { routerTask } from './router.js';
 import { guidanceTasks } from './guidance.js';
+import { mapTask } from './map.js';
+import { selectProject, type ProjectInput, type TaskResult } from './selection.js';
 
-interface ProjectInput {
-  readonly workspaceRoot: string;
-  readonly projectKey?: string;
-  readonly filePath?: string;
-}
-
-interface TaskResult {
-  readonly answer: SemanticRuntimeAnswer<unknown>;
-  readonly text: string;
-}
-
-type Task<T> = (context: Context, key: string, input: T) => TaskResult | Promise<TaskResult>;
-
-function selectProject(context: Context, input: ProjectInput): string | TaskResult {
-  const { projectKey, filePath } = input;
-  if (projectKey && !filePath) return projectKey;
-  // Never pick the first candidate in a multi-app workspace. Resolve the file
-  // through the same admission plan and transaction as the subsequent read.
-  const source = filePath ? context.runtime.authoredSourceOwnership({
-    sourceFilePath: filePath, inquiryProfile: 'mcp-orientation',
-  }) : undefined;
-  const map = source ? undefined : context.runtime.summary({ projectPage: { size: 12 } });
-  const basis = source ?? map!;
-  const owners = source?.value.owners.map(owner => ({ projectKey: owner.projectKey, rootDir: owner.projectRootDir }))
-    ?? (map!.value.appCandidates.length ? map!.value.appCandidates : map!.value.projects)
-      .map(row => ({ projectKey: row.projectKey, rootDir: row.rootDir }));
-  if (projectKey && owners.some(row => row.projectKey === projectKey)) return projectKey;
-  if (!projectKey && owners.length === 1) return owners[0]!.projectKey;
-  const summary = source && (!owners.length || projectKey)
-    ? 'No matching authored source owner. Check the workspace-relative file and project key.'
-    : 'Select the project with projectKey or a workspace-relative filePath.';
-  const choices = owners.slice(0, 12);
-  return {
-    answer: {
-      schemaVersion: basis.schemaVersion, result: basis.result, analysisBasis: basis.analysisBasis,
-      selection: owners.length > 1 && !projectKey ? SemanticRuntimeAnswerSelection.Ambiguous : SemanticRuntimeAnswerSelection.Absent,
-      coverage: SemanticRuntimeAnswerCoverage.NotApplicable, summary,
-      value: { choices, filePath, more: owners.length > choices.length || !!map?.page?.nextCursor },
-    },
-    text: [summary, ...choices.map(row => 'Project: ' + JSON.stringify(row))].map(oneLine).join('\n'),
-  };
-}
+type Task<T> = (context: Context, key: string, input: T, owner?: SemanticAuthoredSourceOwner) => TaskResult | Promise<TaskResult>;
 
 const file = z.string().min(1).describe('File path relative to workspaceRoot, or absolute.');
 const project = {
@@ -88,18 +46,27 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
         // authored by another project. SR validates this filter against
         // the inventory itself, not just the file's authoring scope.
         const selected = name === 'aurelia_router_migration' && scope.projectKey
-          ? scope.projectKey : selectProject(context, scope);
-        const { answer, text } = typeof selected === 'string' ? await task(context, selected, scope) : selected;
+          ? { projectKey: scope.projectKey } : selectProject(context, scope, name);
+        const { answer, text } = 'answer' in selected ? selected
+          : await task(context, selected.projectKey, scope, selected.owner);
         const { continuations: _expertOnly, value, ...envelope } = answer;
         return projectAureliaMcpToolResult({
           tool: name, workspaceRoot: workspaceDescriptor.workspaceRoot, workspaceDescriptor,
           generatedAt: new Date().toISOString(),
-          value: { ...envelope, value: { ...(typeof selected === 'string' ? { projectKey: selected } : {}), ...value as object } },
+          value: { ...envelope, value: { ...('projectKey' in selected ? { projectKey: selected.projectKey } : {}), ...value as object } },
         }, text);
       });
     };
   }
   return [
+    operation('aurelia_map', 'Find projects, features and files',
+      'Find a project or trace an Aurelia feature through routes, templates, declarations and registrations. Give a filePath to see its owner and related sources.',
+      { ...project, filePath: file.optional(),
+        view: z.enum(['projects', 'features', 'files']).optional()
+          .describe('Omit to orient. Browse all projects (or file owners), project features or admitted files.'),
+        query: z.string().trim().min(1).max(160).optional().describe('Filter features by name, route or source path.'),
+        page },
+      run('aurelia_map', mapTask)),
     operation('aurelia_rename', 'Find references or plan a rename',
       'Find Aurelia references across TypeScript and HTML, or preview rename edits and explicit public aliases. No writes.',
       { ...position, page, newName: z.string().min(1).optional().describe('Proposed name. Omit for references.') },
