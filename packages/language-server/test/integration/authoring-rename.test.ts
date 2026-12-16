@@ -168,3 +168,58 @@ export class App {}`;
     rmSync(root, { recursive: true, force: true });
   }
 }, 90_000);
+
+test("native and template rename keep observable and watched inputs connected and block a stale dynamic watcher", async () => {
+  const view = '<input value.bind="filter"><input value.bind="station">';
+  const body = `import { customElement, observable, watch } from 'aurelia';
+import template from './app.html';
+@customElement({ name: 'ticket-queue', template }) export class App {
+  @observable filter = '';
+  station = 'West';
+  filterChanged() {}
+  @watch('station') assignDesk() {}
+}`;
+  const root = createAureliaAppFixture({
+    "src/app.ts": body, "src/app.html": view,
+    "src/main.ts": "import Aurelia from 'aurelia'; import { App } from './app'; Aurelia.app(App).start();",
+  });
+  const { connection, child, dispose, getStderr } = startServer(root);
+  const script = fileUri(root, "src/app.ts");
+  const template = fileUri(root, "src/app.html");
+  const ts = (token: string, newName?: string, documentVersion = 1) =>
+    connection.sendRequest<RenameFromTsResponse>(AureliaProtocolRequest.RenameFromTypeScript, {
+      uri: script, position: positionAt(body, body.indexOf(token) + 1), newName, documentVersion,
+    });
+  const html = (token: string, newName: string) => connection.sendRequest<ProtocolWorkspaceEdit>("textDocument/rename", {
+    textDocument: { uri: template }, position: positionAt(view, view.indexOf(token) + 1), newName,
+  });
+  try {
+    await initialize(connection, child, getStderr, root);
+    openDocument(connection, script, "typescript", body);
+    openDocument(connection, template, "html", view);
+    for (const [member, next, companion, at] of [
+      ["filter", "searchText", "searchTextChanged", body.indexOf("filterChanged")],
+      ["station", "locationName", "locationName", body.lastIndexOf("station")],
+    ] as const) {
+      expect(await ts(member)).toMatchObject({ status: "available", placeholder: member });
+      const result = await ts(member, next);
+      if (result.status !== "success") throw new Error(JSON.stringify(result));
+      const fromTemplate = await html(member, next);
+      expect(edits(fromTemplate)).toEqual(edits(result.workspaceEdit));
+      expect(edits(fromTemplate)).toHaveLength(3);
+      expect(edits(fromTemplate)).toContainEqual({ file: "app.ts", text: companion, start: positionAt(body, at) });
+      expect(fromTemplate.aureliaWorkspaceEditTransaction?.documents).toHaveLength(2);
+    }
+    expect(await ts("filterChanged")).toMatchObject({ status: "refused", reason: "name-conflict" });
+    changeDocument(connection, script, body.replace("@watch('station')", "@watch(resolveKey())"), 2);
+    expect(await ts("station", "locationName", 2)).toMatchObject({ status: "refused", reason: "unresolved-candidates" });
+    await expect(html("station", "locationName")).rejects.toMatchObject({ code: LSPErrorCodes.RequestFailed });
+    changeDocument(connection, script, body, 3);
+    expect(edits(await html("station", "locationName"))).toHaveLength(3);
+  } finally {
+    dispose();
+    child.kill("SIGKILL");
+    await waitForExit(child);
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 120_000);

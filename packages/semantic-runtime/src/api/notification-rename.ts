@@ -1,0 +1,259 @@
+import ts from 'typescript';
+import { semanticSourceReferenceHostPath } from '../boot/source-ownership.js';
+import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
+import { hasStaticModifier, readPropertyName, unwrapExpression } from '../evaluation/ts-syntax.js';
+import { ExpressionParser } from '../expression/expression-parser.js';
+import { ExpressionParseResultKind } from '../expression/parse-result-algebra.js';
+import { visitExpressionAstNodes } from '../expression/parse-result-inspection.js';
+import type { KernelStore } from '../kernel/store.js';
+import { notificationDecorator } from '../observation/notification-decorator.js';
+import type { WatchDefinition } from '../resources/watch-definition.js';
+import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
+import type { TypeSystemRelatedMemberFamily } from '../type-system/related-member-symbols.js';
+import { describeAddress, semanticExactSourceReference, sourceReferenceForProjectTsNode, type SemanticSourceReference } from './source-reference.js';
+
+export interface NotificationRename {
+  readonly callbacks: SemanticSourceReference[];
+  readonly keys: SemanticSourceReference[];
+  participates: boolean;
+  conflict?: string;
+  uncertain?: string;
+}
+
+/**
+ * The checker knows about program references, not a string interpreted by a
+ * controller or the descriptor's derived callback. Join on the declaration
+ * family, never the spelling alone. The result is not yet edit authority.
+ */
+export function notificationRename(
+  store: KernelStore, emission: AureliaAppWorldProjectEmission, target: SemanticSourceReference,
+  family: TypeSystemRelatedMemberFamily | null | undefined, oldName: string, newName: string | null,
+): NotificationRename {
+  const result: NotificationRename = { callbacks: [], keys: [], participates: false };
+  const types = emission.typeSystem;
+  const declarations = new Set<ts.ClassLikeDeclaration>();
+  const memberClass = (file: string, start: number, end: number) => {
+    const source = types.readProgramSourceFileByHostPath(file);
+    if (!source) return;
+    const owner = enclosingClass(source, start, end);
+    if (owner?.members.some(member => member.name && member.name.getStart() === start && member.name.end === end
+      && !hasStaticModifier(member))) declarations.add(owner);
+  };
+  const file = semanticSourceReferenceHostPath(emission.project.workspaceRootDir, target);
+  if (file && target.start != null && target.end != null) memberClass(file, target.start, target.end);
+  for (const ref of family?.references ?? []) {
+    if (ref.isDeclaration && ref.text === oldName) memberClass(ref.fileName, ref.start, ref.end);
+  }
+  if (!declarations.size) return result;
+
+  const owners = new Set(declarations);
+  const watches = new Map<ts.ClassLikeDeclaration, WatchDefinition[]>();
+  for (const resource of emission.resources.readDefinitions()) {
+    if (!('watches' in resource)) continue;
+    const site = semanticExactSourceReference(describeAddress(store,
+      resource.target.declarationSourceAddressHandle ?? resource.target.addressHandle));
+    const file = semanticSourceReferenceHostPath(emission.project.workspaceRootDir, site);
+    if (file == null || site?.start == null || site.end == null) continue;
+    const source = types.readProgramSourceFileByHostPath(file);
+    const owner = source && enclosingClass(source, site.start, site.end);
+    if (!owner) continue;
+    if (!declarations.has(owner) && !types.readClassPrototypeChain(owner).some(base => declarations.has(base as ts.ClassLikeDeclaration))) {
+      continue;
+    }
+    owners.add(owner);
+    const rows = watches.get(owner) ?? [];
+    rows.push(...resource.watches);
+    watches.set(owner, rows);
+  }
+
+  const handlers = new Set<ts.MethodDeclaration>();
+  const pinned = new Set<string>();
+  for (const owner of owners) {
+    const checker = types.checker;
+    const type = types.readRuntimeTargetType(owner);
+    const lookup = (name: string) => type && checkerPropertySymbol(checker, type, name);
+    const metadata = watches.get(owner) ?? [];
+    const inspected = new Set<WatchDefinition>();
+    const message = (what: string) => `Cannot prove how ${what} would observe '${oldName}' after the rename.`;
+
+    // A watch key is an Aurelia expression, not a TypeScript string reference.
+    // Edit only a direct, unescaped single-name argument. A constant, shared
+    // metadata value or nested expression can serve more than one receiver.
+    function expression(text: string, literal?: ts.StringLiteralLike) {
+      const match = watchAccess(text, oldName, newName);
+      if (match === 'none') return;
+      if (match === 'capture' && newName != null) {
+        result.conflict = `Renaming '${oldName}' to '${newName}' could retarget an existing @watch expression.`;
+        return;
+      }
+      const watch = literal && metadata.find(item => {
+        const key = item.expression.propertyKey;
+        const source = semanticExactSourceReference(describeAddress(store, key?.target?.addressHandle ?? null));
+        if (key?.text !== text || source?.start !== literal.getStart() + 1 || source.end !== literal.end - 1) return false;
+        const path = semanticSourceReferenceHostPath(emission.project.workspaceRootDir, source);
+        return path != null && types.readProgramSourceFileByHostPath(path) === literal.getSourceFile();
+      });
+      if (watch) inspected.add(watch);
+      const source = watch && semanticExactSourceReference(describeAddress(store, watch.expression.propertyKey?.target?.addressHandle ?? null));
+      if (match !== 'direct' || !source || !literal || literal.getText().slice(1, -1) !== oldName
+        || !lookup(oldName) || (newName != null && watchAccess(newName, newName, null) !== 'direct')) {
+        result.uncertain = message('this @watch expression');
+      } else {
+        result.participates = true;
+        result.keys.push(source);
+      }
+    }
+
+    for (const receiver of types.readClassPrototypeChain(owner)) {
+      for (const node of [receiver, ...receiver.members]) {
+        if (!ts.canHaveDecorators(node)) continue;
+        for (const decorator of ts.getDecorators(node) ?? []) {
+          const syntax = unwrapExpression(decorator.expression);
+          const call = ts.isCallExpression(syntax) ? syntax : null;
+          const kind = notificationDecorator(types, call?.expression ?? syntax);
+          const arg = call?.arguments[0] && unwrapExpression(call.arguments[0]);
+          if (kind === 'watch') {
+            if (arg && ts.isStringLiteralLike(arg)) {
+              expression(arg.text, arg);
+            } else if (arg && (ts.isArrowFunction(arg) || ts.isFunctionExpression(arg))) {
+              if (hasUnprovedWatchAccess(arg, family, oldName)) result.uncertain = message('a computed @watch dependency');
+            } else {
+              result.uncertain = message('a computed @watch key');
+            }
+            if (node === receiver && call?.arguments[1]) {
+              const callback = unwrapExpression(call.arguments[1]);
+              if (ts.isStringLiteralLike(callback)) pinned.add(callback.text);
+              else if (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback)) {
+                result.uncertain = message('a computed @watch callback');
+              }
+            }
+          }
+          if (kind !== 'observable') continue;
+          const field = ts.isPropertyDeclaration(node);
+          if (field && hasStaticModifier(node)) continue;
+          const property = field ? readPropertyName(node.name) : observableProperty(arg);
+          const handler = observableCallback(arg, field);
+          if (property == null || handler === undefined) {
+            result.uncertain = message('dynamic @observable metadata');
+            continue;
+          }
+          const callback = handler ?? `${property}Changed`;
+          if (handler != null) pinned.add(callback);
+          if (oldName === callback) {
+            result.conflict = `'${oldName}' is the @observable callback for '${property}'. Renaming it alone could disconnect notifications.`;
+          }
+          if (newName === callback && newName !== oldName) {
+            result.conflict = `Renaming '${oldName}' would attach the @observable callback '${callback}'.`;
+          }
+          if (!field && (oldName === property || newName === property)) {
+            result.uncertain = message('a class-level @observable key');
+          }
+          if (property !== oldName || !field) continue;
+          result.participates = true;
+          if (handler != null) continue;
+          if (newName != null && newName !== oldName && lookup(`${newName}Changed`)) {
+            result.conflict = `Renaming '${oldName}' would attach the existing '${newName}Changed' callback.`;
+          }
+          const method = lookup(callback);
+          if (!method) continue;
+          const declaration = method.valueDeclaration;
+          if (!declaration || !ts.isMethodDeclaration(declaration) || declaration.parent !== receiver
+            || !ts.isIdentifier(declaration.name) || declaration.name.text !== callback) {
+            result.uncertain = message(`the inherited or indirect '${callback}' callback`);
+            continue;
+          }
+          handlers.add(declaration);
+        }
+      }
+    }
+    for (const watch of metadata) {
+      if (!inspected.has(watch) && watch.expression.propertyKey?.text != null) expression(watch.expression.propertyKey.text);
+      const method = watch.callback.methodName;
+      if (method?.text) {
+        const origin = semanticExactSourceReference(describeAddress(store, method.target?.addressHandle ?? null));
+        // A method decorator follows the method itself, not a string lookup.
+        const handler = lookup(method.text)?.valueDeclaration;
+        const token = handler && ts.isMethodDeclaration(handler) ? handler.name : null;
+        if (!token || !origin || origin.start !== token.getStart() || origin.end !== token.end) pinned.add(method.text);
+      }
+    }
+  }
+  if (pinned.has(oldName) || (newName != null && pinned.has(newName))) {
+    result.conflict = `Renaming '${oldName}' would disconnect or capture a named notification callback.`;
+  }
+  if (handlers.size && (pinned.has(`${oldName}Changed`) || (newName && pinned.has(`${newName}Changed`)))) {
+    result.conflict = `The derived '${oldName}Changed' handler also participates in a named callback.`;
+  }
+  for (const method of handlers) result.callbacks.push(sourceReferenceForProjectTsNode(emission.project, method.name));
+  return result;
+}
+
+function enclosingClass(source: ts.SourceFile, start: number, end: number): ts.ClassLikeDeclaration | undefined {
+  function find(node: ts.Node): ts.ClassLikeDeclaration | undefined {
+    if (node.pos > start || node.end < end) return;
+    return ts.forEachChild(node, find) ?? (ts.isClassLike(node) ? node : undefined);
+  }
+  return find(source);
+}
+
+function observableProperty(arg: ts.Expression | null | undefined): string | null {
+  if (arg && ts.isStringLiteralLike(arg)) return arg.text;
+  const name = arg && ts.isObjectLiteralExpression(arg) && arg.properties.find(prop => prop.name && readPropertyName(prop.name) === 'name');
+  return name && ts.isPropertyAssignment(name) && ts.isStringLiteralLike(name.initializer) ? name.initializer.text : null;
+}
+
+/** null: derived; undefined: open. The decorator uses callback || name + 'Changed'. */
+function observableCallback(arg: ts.Expression | null | undefined, field: boolean): string | null | undefined {
+  if (!arg || !field && ts.isStringLiteralLike(arg)) return null;
+  if (!ts.isObjectLiteralExpression(arg)) return undefined;
+  let callback: string | null | undefined = null;
+  for (const prop of arg.properties) {
+    if (!prop.name || ts.isComputedPropertyName(prop.name)) return undefined;
+    if (readPropertyName(prop.name) !== 'callback') continue;
+    if (!ts.isPropertyAssignment(prop)) return undefined;
+    const value = unwrapExpression(prop.initializer);
+    callback = ts.isStringLiteralLike(value) ? value.text || null : undefined;
+  }
+  return callback;
+}
+
+/** A typed dependency function can already participate in the checker family.
+ * A weakly typed read of the same key is not proof of an unrelated property. */
+function hasUnprovedWatchAccess(
+  fn: ts.FunctionExpression | ts.ArrowFunction, family: TypeSystemRelatedMemberFamily | null | undefined, property: string,
+): boolean {
+  function visit(node: ts.Node): boolean {
+    const key = ts.isPropertyAccessExpression(node) ? node.name
+      : ts.isElementAccessExpression(node) ? node.argumentExpression
+      : ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent) ? node.propertyName ?? node.name
+      : null;
+    if (key) {
+      const literal = ts.isStringLiteralLike(key);
+      if (ts.isElementAccessExpression(node) && !literal && !ts.isNumericLiteral(key)) return true;
+      if ((literal || ts.isIdentifier(key)) && key.text === property) {
+        const start = key.getStart() + (literal ? 1 : 0);
+        const file = key.getSourceFile().fileName;
+        if (!family?.references.some(site => site.fileName === file && site.start === start && site.text === property)) return true;
+      }
+    }
+    return ts.forEachChild(node, visit) ?? false;
+  }
+  return visit(fn);
+}
+
+function watchAccess(text: string, oldName: string, newName: string | null): 'direct' | 'open' | 'capture' | 'none' {
+  const parsed = new ExpressionParser().parse(text, 'IsProperty');
+  if (parsed.kind !== ExpressionParseResultKind.ExpressionSuccess) return 'open';
+  const root = parsed.ast;
+  if (root.$kind === 'AccessScope' && text === oldName && root.name.name === oldName) return 'direct';
+  let match = false;
+  let capture = false;
+  visitExpressionAstNodes(root, node => {
+    if (node.$kind === 'AccessScope' || node.$kind === 'CallScope' || node.$kind === 'AccessMember' || node.$kind === 'CallMember') {
+      match ||= node.name.name === oldName;
+      capture ||= node.name.name === newName;
+    }
+    if (node.$kind === 'AccessKeyed') match = true;
+  });
+  return match ? 'open' : capture ? 'capture' : 'none';
+}

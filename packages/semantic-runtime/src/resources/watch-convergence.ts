@@ -10,7 +10,7 @@ import type {
   KernelStoreRecord,
 } from '../kernel/store.js';
 import { OpenSeamReasonKind } from '../kernel/open-seam.js';
-import { EvaluationRead } from '../evaluation/expression-reader.js';
+import type { EvaluationRead } from '../evaluation/expression-reader.js';
 import {
   closedStaticValueMemberValue,
   readStaticOwnProperty,
@@ -28,14 +28,15 @@ import {
 } from '../type-system/checker-signature-parameters.js';
 import { ResourceFrameworkErrorCode } from './framework-error-code.js';
 import {
-  ResourceIssue,
+  type ResourceIssue,
   ResourceIssueKind,
   ResourceIssuePhase,
 } from './resource-issue.js';
 import {
-  ResourceIssuePublication,
+  type ResourceIssuePublication,
   ResourceIssuePublisher,
 } from './resource-issue-publication.js';
+import { notificationDecorator } from '../observation/notification-decorator.js';
 import type { ResourceRecognitionContext } from './resource-recognition-context.js';
 import { ResourceTargetReference } from './resource-reference.js';
 import {
@@ -207,6 +208,13 @@ function readMemberWatchDecorators(
     .filter((entry): entry is WatchEntryRead => entry != null);
 }
 
+function watchDecoratorCall(context: ResourceRecognitionContext, decorator: ts.Decorator) {
+  if (!ts.isCallExpression(decorator.expression)) return null;
+  const kind = context.typeSystem && notificationDecorator(context.typeSystem, decorator.expression.expression);
+  if (kind == null) return decoratorCallNamed(decorator, 'watch');
+  return kind === 'watch' ? decorator.expression : null;
+}
+
 function readClassWatchDecorator(
   store: KernelStore,
   context: ResourceRecognitionContext,
@@ -217,7 +225,7 @@ function readClassWatchDecorator(
   ownerIdentityHandle: IdentityHandle | null,
   provenanceHandle: ProvenanceHandle,
 ): WatchEntryRead | null {
-  const call = decoratorCallNamed(decorator, 'watch');
+  const call = watchDecoratorCall(context, decorator);
   if (call == null) {
     return null;
   }
@@ -276,7 +284,7 @@ function readMethodWatchDecorator(
   ownerIdentityHandle: IdentityHandle | null,
   provenanceHandle: ProvenanceHandle,
 ): WatchEntryRead | null {
-  const call = decoratorCallNamed(decorator, 'watch');
+  const call = watchDecoratorCall(context, decorator);
   if (call == null) {
     return null;
   }

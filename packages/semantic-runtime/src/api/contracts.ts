@@ -5415,6 +5415,7 @@ export enum SemanticTemplateRenameEditKind {
   TemplateLocalUsage = 'template-local-usage',
   /** Authored bindable metadata that names a distinct TypeScript property target. */
   BindablePropertyDeclaration = 'bindable-property-declaration',
+  WatchExpression = 'watch-expression',
   BindableAttribute = 'bindable-attribute',
   BindableAttributeAliasDeclaration = 'bindable-attribute-alias-declaration',
   ResourceNameDeclaration = 'resource-name-declaration',

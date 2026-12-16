@@ -1,6 +1,8 @@
 import path from 'node:path';
 import { templateBindingCounts } from './binding-projections.js';
 import { templateRenameDestinationConflict } from './template-rename-destination.js';
+import { notificationRename } from './notification-rename.js';
+import { routerRenameConflict } from './router-rename-conflict.js';
 import ts from 'typescript';
 import type { ProjectBootFrame } from '../boot/frames.js';
 import { bindingContextSlotTargetTypeSourceMember } from '../configuration/binding-scope-slot-projector.js';
@@ -465,11 +467,10 @@ export class SemanticAppTemplateQueries {
     const relatedMemberRead = context.includeTypeScriptReferences
       ? typeScriptRelatedMemberFamilyRead(this.emission, context.targetSource, newName ?? undefined)
       : null;
-    const callbackFamilyReads = isBindablePropertyRenameSurface(context.renameSurface)
-      ? context.bindableConventionCallbackTargetSources.map((targetSource) =>
-          typeScriptRelatedMemberFamilyRead(this.emission, targetSource, newName == null ? undefined : `${newName}Changed`)
-        )
-      : [];
+    const effects = relatedMemberRead && isBindablePropertyRenameSurface(context.renameSurface)
+      ? this.memberRenameEffects(context, relatedMemberRead, newName, activeSource) : null;
+    if (effects?.refusal) return effects.refusal;
+    const callbackFamilyReads = effects?.callbacks ?? [];
     if (context.candidateRows.length > 0) {
       return templateRenameUnavailable(
         SemanticTemplateRenameUnavailableReason.UnresolvedCandidates,
@@ -548,7 +549,7 @@ export class SemanticAppTemplateQueries {
     const provenTypeScriptEdits = relatedMemberRead?.family == null
       ? []
       : typeScriptRelatedMemberRenameEdits(this.emission.project, relatedMemberRead.family, newName);
-    const bindableConventionCallbackEdits = uniqueTemplateRenameEditRows(
+    const conventionCallbackEdits = uniqueTemplateRenameEditRows(
       callbackFamilyReads.flatMap((read) =>
         typeScriptRelatedMemberRenameEdits(this.emission.project, read.family!, `${newName}Changed`)
       ),
@@ -567,7 +568,8 @@ export class SemanticAppTemplateQueries {
       });
     const typeScriptLikeEdits = uniqueTemplateRenameEditRows([
       ...provenTypeScriptEdits,
-      ...bindableConventionCallbackEdits,
+      ...conventionCallbackEdits,
+      ...(effects?.edits ?? []),
     ]);
     const edits = [...uniqueTemplateRenameEditRows([...typeScriptLikeEdits, ...templateEdits])]
       .sort((left, right) =>
@@ -620,6 +622,49 @@ export class SemanticAppTemplateQueries {
     const omitted = this.emission.templates.frontDoor.plan.cohortPlan.omittedAuthoringDefinitions;
     return omitted === 0 ? null
       : `The selected authoring scope omits ${omitted} template definition(s). Recheck without a template filter or limit.`;
+  }
+
+  /** Shared by template and script entry. Resolve runtime-only edges before
+   * the script path can yield an apparently unclaimed member to native F2. */
+  private memberRenameEffects(
+    context: TemplateReferenceContext | TypeScriptReferenceContext,
+    read: TypeSystemRelatedMemberFamilyRead,
+    newName: string | null,
+    activeSource: SemanticSourceReference | null,
+  ) {
+    const { selectedMemberName: name, targetSource } = context;
+    const refuse = (message: string, open = false) => ({
+      refusal: templateRenameUnavailable(
+        open ? SemanticTemplateRenameUnavailableReason.UnresolvedCandidates : SemanticTemplateRenameUnavailableReason.NameConflict,
+        message, name, targetSource, activeSource, SemanticTemplateRenameStatus.NotAvailable,
+        open ? SemanticRuntimeAnswerCoverage.Open : SemanticRuntimeAnswerCoverage.Complete,
+      ),
+      callbacks: [], edits: [], participates: true,
+    });
+    const writer = routerRenameConflict(this.store, this.emission, name, newName, targetSource, read.family);
+    if (writer) return refuse(writer.message, writer.uncertain);
+    const notifications = notificationRename(this.store, this.emission, targetSource, read.family, name, newName);
+    if (notifications.conflict) return refuse(notifications.conflict);
+    if (notifications.uncertain) return refuse(notifications.uncertain, true);
+    const edits: SemanticTemplateRenameEditRow[] = [];
+    for (const key of notifications.keys) {
+      if (!semanticEditSourceIsEditable(this.emission, key) || this.authoredTextForSource(key) !== name) {
+        return refuse(`The @watch expression for '${name}' has no exact editable key.`, true);
+      }
+      if (newName != null) edits.push(templateRenameEditRow(SemanticTemplateRenameEditKind.WatchExpression, key, name, newName));
+    }
+    for (const source of notifications.callbacks) {
+      const callback = `${name}Changed`;
+      const related = this.referenceRowsForTarget(callback, source, [source], null, null, false, this.templateRuntimeExpressionAccessSites());
+      if (related.templateUsageRows.length || related.candidateRows.length) {
+        return refuse(`The @observable callback '${callback}' also participates in template expressions. Review those uses before renaming.`, true);
+      }
+    }
+    const targets = uniqueSourceReferences([...context.bindableConventionCallbackTargetSources, ...notifications.callbacks]);
+    const callbacks = targets.map(source =>
+      typeScriptRelatedMemberFamilyRead(this.emission, source, newName == null ? undefined : `${newName}Changed`)
+    );
+    return { refusal: null, callbacks, edits, participates: notifications.participates };
   }
 
   private renameFamilyRefusal(
@@ -756,9 +801,9 @@ export class SemanticAppTemplateQueries {
       );
     }
     const relatedMemberRead = typeScriptRelatedMemberFamilyRead(this.emission, context.targetSource, newName ?? undefined);
-    const callbackFamilyReads = context.bindableConventionCallbackTargetSources.map((targetSource) =>
-      typeScriptRelatedMemberFamilyRead(this.emission, targetSource, newName == null ? undefined : `${newName}Changed`)
-    );
+    const effects = this.memberRenameEffects(context, relatedMemberRead, newName, context.activeSource);
+    if (effects.refusal) return effects.refusal;
+    const callbackFamilyReads = effects.callbacks;
     if (context.candidateRows.length > 0) {
       return templateRenameUnavailable(
         SemanticTemplateRenameUnavailableReason.UnresolvedCandidates,
@@ -783,7 +828,7 @@ export class SemanticAppTemplateQueries {
 
     if (
       context.templateUsageRows.length === 0
-      && context.bindableConventionCallbackTargetSources.length === 0
+      && callbackFamilyReads.length === 0 && !effects.participates
     ) {
       return templateRenameUnavailable(
         SemanticTemplateRenameUnavailableReason.NoAureliaReferences,
@@ -866,7 +911,7 @@ export class SemanticAppTemplateQueries {
     const callbackEdits = uniqueTemplateRenameEditRows(callbackFamilyReads.flatMap((read) =>
       typeScriptRelatedMemberRenameEdits(this.emission.project, read.family!, `${newName}Changed`)
     ));
-    const typeScriptLikeEdits = uniqueTemplateRenameEditRows([...typeScriptEdits, ...callbackEdits]);
+    const typeScriptLikeEdits = uniqueTemplateRenameEditRows([...typeScriptEdits, ...callbackEdits, ...effects.edits]);
     const uniqueEdits = [...uniqueTemplateRenameEditRows([...typeScriptLikeEdits, ...aureliaEdits])]
       .sort((left, right) =>
         (left.source?.path ?? '').localeCompare(right.source?.path ?? '')
