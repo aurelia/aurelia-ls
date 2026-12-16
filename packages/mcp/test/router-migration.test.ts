@@ -1,6 +1,5 @@
 import { mkdirSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
@@ -13,8 +12,8 @@ import { expect, test } from 'vitest';
 import type { AureliaMcpRouterMigration } from '../src/router-migration.js';
 import { AureliaMcpSemanticRuntimeAdapter, projectDetachedAureliaMcpResponse } from '../src/runtime-adapter.js';
 import { declarations, links, routerReviewApp } from '../../semantic-runtime/test/support/router-review-app.js';
+import { server } from './support/entries.js';
 
-const server = process.env.AURELIA_MCP_REVIEW_SERVER ?? fileURLToPath(new URL('../out/server.js', import.meta.url));
 const projectTool = 'aurelia_project_configurations';
 const proposal = { view: 'router-migration', compareTo: 'redesign-2595' } as const;
 const corrected = 'redesign-2595-a46dfd2565';
@@ -66,7 +65,7 @@ test('stdio: discover, page and re-read exact migration evidence, then save, rec
     } }));
     app.save('app.html', markup);
     app.save('app.ts', script);
-    await client.connect(new StdioClientTransport({ command: process.execPath, args: [server], cwd: app.root }));
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [server, '--expert'], cwd: app.root }));
     const tools = await client.listTools();
     expect(tools.tools.find(t => t.name === projectTool)?.description).toContain('view=router-migration');
     expect(tools.tools.find(t => t.name === 'aurelia_router_overview')?.description).toContain(projectTool);

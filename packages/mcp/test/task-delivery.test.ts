@@ -1,5 +1,7 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { once } from 'node:events';
+import { createInterface } from 'node:readline';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,10 +9,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { expect, test } from 'vitest';
+import { cli, server } from './support/entries.js';
 
-const server = process.env.AURELIA_TASK_SERVER ?? fileURLToPath(new URL('../out/task-server.js', import.meta.url));
-const cli = process.env.AURELIA_TASK_SERVER == null
-  ? fileURLToPath(new URL('../out/query.js', import.meta.url)) : path.join(path.dirname(server), 'au-query.js');
 const root = fileURLToPath(new URL('../../semantic-runtime/fixtures/pressure/aliased-bindable-surfaces/', import.meta.url));
 const position = { filePath: 'src/product-card.ts', line: 9, character: 45 };
 const rename = { name: 'aurelia_rename', arguments: { ...position, newName: 'headlineText' } };
@@ -22,7 +22,29 @@ async function ask(client: Client, name: string, args: Record<string, unknown>, 
   return { text, data: result.structuredContent! };
 }
 
-test('the private task menu and CLI deliver the same selected facts and text', async () => {
+// Opaque app continuations belong to one issuer. Check the two cursor
+// fields against one another, then follow each on its original connection.
+function firstPage(data: Record<string, unknown>) {
+  const { page, value } = data.value as {
+    page: { nextCursor: string };
+    value: { nextCall: { name: string; arguments: { page: { cursor: string } } } };
+  };
+  expect(page.nextCursor).toBeTruthy();
+  expect(value.nextCall.arguments.page.cursor).toBe(page.nextCursor);
+  const next = structuredClone(value.nextCall);
+  page.nextCursor = value.nextCall.arguments.page.cursor = '<issued>';
+  return next;
+}
+
+function lastPage(data: Record<string, unknown>, cursor: string) {
+  const { page } = data.value as { page: { cursor: string; nextCursor: string | null } };
+  expect(page.nextCursor).toBeNull();
+  expect(page.cursor).toBe(cursor);
+  page.cursor = '<issued>';
+  return data;
+}
+
+test('the default server and CLI deliver the same selected facts and text', async () => {
   const client = new Client({ name: 'task-delivery', version: '1' });
   try {
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [server], cwd: root }));
@@ -44,8 +66,12 @@ test('the private task menu and CLI deliver the same selected facts and text', a
       { name: 'aurelia_map', arguments: { filePath: 'src/product-card.html' } },
       { name: 'aurelia_rename', arguments: { filePath: position.filePath, offset: 230, newName: 'public-label' } },
     ].map(request => ({ ...request, arguments: { ...request.arguments, workspaceRoot: root } }));
-    const replies = [];
-    for (const request of requests) replies.push(await ask(client, request.name, request.arguments));
+    const request = requests[0]!;
+    const replies = [await ask(client, request.name, request.arguments)];
+    const mcpNext = firstPage(replies[0]!.data);
+    const tail = await ask(client, mcpNext.name, mcpNext.arguments);
+    expect(tail.data.value).toMatchObject({ result: 'answered', page: { returnedRows: 1 } });
+    for (const other of requests.slice(1)) replies.push(await ask(client, other.name, other.arguments));
     const find = { name: 'aurelia_find_guidance', arguments: { query: 'route parameters' } };
     const docs = await ask(client, find.name, find.arguments);
     const first = (docs.data.value as { items: {documentPath:string;sectionAnchor:string}[] }).items[0]!;
@@ -53,16 +79,32 @@ test('the private task menu and CLI deliver the same selected facts and text', a
     const fetched = await ask(client, read.name, read.arguments);
     expect(fetched.text).toContain('getRouteParameters');
     replies.push(docs, fetched);
-    const batch = spawnSync(process.execPath, [cli, '--tasks', '--jsonl'], {
-      cwd: root, encoding: 'utf8', input: [...requests, find, read].map(r => JSON.stringify(r)).join('\n'),
-    });
-    expect(batch.status, batch.stderr).toBe(0);
-    const answers = batch.stdout.trimEnd().split('\n').map(line => JSON.parse(line));
-    expect(answers).toHaveLength(replies.length);
-    for (const [i, reply] of replies.entries()) {
-      expect(answers[i]).toEqual({ ...reply.data, generatedAt: expect.any(String) });
+    const child = spawn(process.execPath, [cli, '--jsonl'], { cwd: root });
+    const exit = once(child, 'close');
+    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    const invoke = async (request: object) => {
+      child.stdin.write(JSON.stringify(request) + '\n');
+      const line = await lines.next();
+      expect(line.done).toBe(false);
+      return JSON.parse(line.value as string) as Record<string, unknown>;
+    };
+    try {
+      const first = await invoke(requests[0]!);
+      const cliNext = firstPage(first);
+      expect(cliNext.arguments.page.cursor).not.toBe(mcpNext.arguments.page.cursor);
+      expect(first).toEqual({ ...replies[0]!.data, generatedAt: expect.any(String) });
+      expect(lastPage(await invoke(cliNext), cliNext.arguments.page.cursor)).toEqual({
+        ...lastPage(tail.data, mcpNext.arguments.page.cursor), generatedAt: expect.any(String),
+      });
+      const remaining = [...requests, find, read];
+      for (let i = 1; i < remaining.length; ++i) {
+        expect(await invoke(remaining[i]!)).toEqual({ ...replies[i]!.data, generatedAt: expect.any(String) });
+      }
+    } finally {
+      child.stdin.end();
+      expect((await exit)[0]).toBe(0);
     }
-    const text = spawnSync(process.execPath, [cli, '--tasks', 'rename', '--filePath', position.filePath,
+    const text = spawnSync(process.execPath, [cli, 'rename', '--filePath', position.filePath,
       '--line', '9', '--character', '45', '--newName', 'headlineText'], { cwd: root, encoding: 'utf8' });
     expect(text.status, text.stderr).toBe(0);
     expect(text.stdout.trimEnd()).toBe(replies[1]!.text);
@@ -74,6 +116,11 @@ test('the private task menu and CLI deliver the same selected facts and text', a
     // Same line as the internal member, but the TS literal selects the public name.
     const alias = replies[6]!;
     expect(replies[10]!.text).toBe(alias.text);
+    const plan = (alias.data.value as { value: {
+      edits: unknown[]; recheckCall: { name: string; arguments: Record<string, unknown> };
+    } }).value;
+    const verified = await ask(client, plan.recheckCall.name, plan.recheckCall.arguments);
+    expect(verified.data.value).toMatchObject({ result: 'answered', value: { edits: plan.edits } });
     expect(alias.data.value).toMatchObject({
       selection: 'exact', value: { status: 'available', editCount: 2, candidateCount: 0 },
     });
@@ -82,7 +129,7 @@ test('the private task menu and CLI deliver the same selected facts and text', a
     expect(alias.text).not.toContain('src/product-card.html');
     await ask(client, rename.name, rename.arguments, true);
     await ask(client, 'aurelia_check', { workspaceRoot: root, queryKind: 'routes' }, true);
-    const unsupported = spawnSync(process.execPath, [cli, '--tasks', 'migration',
+    const unsupported = spawnSync(process.execPath, [cli, 'migration',
       '--compareTo', 'redesign-2595', '--siteId', 'example', '--detail', 'compact'], { cwd: root, encoding: 'utf8' });
     expect(unsupported.status).toBe(1);
     expect(unsupported.stderr).toContain('detail: unsupported projection detail; use full.');

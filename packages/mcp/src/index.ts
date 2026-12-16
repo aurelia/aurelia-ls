@@ -1,3 +1,4 @@
+export { createAureliaMcpServer, createAureliaToolSession, type AureliaMcpSurface } from './surface.js';
 export * from './runtime-adapter.js';
 export type { AureliaMcpFrameworkReview } from './framework-review.js';
 export type { AureliaMcpRouterMigration } from './router-migration.js';

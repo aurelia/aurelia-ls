@@ -7,7 +7,8 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { serializeAureliaMcpError } from '../tool-errors.js';
 
 const packageRoot = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
-const rawArgs = process.argv.slice(2);
+const expert = process.argv[2] === '--expert';
+const rawArgs = process.argv.slice(expert ? 3 : 2);
 const booleanPromptArgumentNames = new Set(['includeRouter', 'includeDiagnostics']);
 
 if (rawArgs.length === 0 || rawArgs[0] === '--help' || rawArgs[0] === '-h') {
@@ -17,13 +18,16 @@ if (rawArgs.length === 0 || rawArgs[0] === '--help' || rawArgs[0] === '-h') {
 
 const transport = new StdioClientTransport({
   command: process.execPath,
-  args: ['out/server.js'],
+  args: expert ? ['out/server.js', '--expert'] : ['out/server.js'],
   cwd: packageRoot,
 });
 const client = new Client({ name: 'au-mcp-dev-prompt', version: '0.0.0' });
 
 try {
   const invocation = parseInvocation(rawArgs);
+  if (invocation.input.workspaceRoot != null) {
+    invocation.input.workspaceRoot = path.resolve(process.env.INIT_CWD ?? process.cwd(), invocation.input.workspaceRoot);
+  }
   await client.connect(transport);
   const result = await client.getPrompt({
     name: invocation.promptName,
@@ -144,11 +148,14 @@ function readBooleanStringOption(
 
 function usage(): string {
   return [
-    'Usage: pnpm --filter @aurelia-ls/mcp dev:prompt -- <prompt-name> [json-or-flags]',
-    'Prompts: aurelia_orient_workspace, aurelia_inspect_app_feature, aurelia_build_app_feature',
+    'Usage: pnpm --filter @aurelia-ls/mcp dev:prompt -- [--expert] <prompt-name> [json-or-flags]',
+    'Prompts: aurelia_trace_feature, aurelia_review_migration',
+    'Expert prompts: aurelia_orient_workspace, aurelia_inspect_app_feature, aurelia_build_app_feature',
     'Examples:',
-    '  pnpm --filter @aurelia-ls/mcp dev:prompt -- aurelia_build_app_feature --featureGoal "Add a routed form" --focus forms --includeRouter',
-    '  pnpm --filter @aurelia-ls/mcp dev:prompt -- aurelia_inspect_app_feature --workspaceRoot . --featureGoal "Fix template diagnostics" --includeDiagnostics --json',
+    '  pnpm --filter @aurelia-ls/mcp dev:prompt -- aurelia_trace_feature --workspaceRoot . --query account',
+    '  pnpm --filter @aurelia-ls/mcp dev:prompt -- aurelia_review_migration --workspaceRoot .',
+    '  pnpm --filter @aurelia-ls/mcp dev:prompt -- --expert aurelia_build_app_feature --featureGoal "Add a routed form" --focus forms --includeRouter',
+    '  pnpm --filter @aurelia-ls/mcp dev:prompt -- --expert aurelia_inspect_app_feature --workspaceRoot . --featureGoal "Fix template diagnostics" --includeDiagnostics --json',
     'Boolean prompt arguments such as --includeRouter and --includeDiagnostics accept a bare flag or an explicit true/false value.',
     'Use --output json for raw MCP prompt JSON; text is the default for prompt review.',
   ].join('\n');

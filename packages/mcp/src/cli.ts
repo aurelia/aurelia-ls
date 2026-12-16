@@ -4,11 +4,9 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { z } from 'zod/v4';
 import { LATEST_ROUTER_MIGRATION_TARGET } from '@aurelia-ls/semantic-runtime';
-import { AureliaMcpSemanticRuntimeAdapter } from './runtime-adapter.js';
-import { SemanticRuntimeSessionRegistry } from './session-registry.js';
-import { aureliaTaskOperations } from './tasks/index.js';
+import { createAureliaToolSession } from './surface.js';
 import { serializeAureliaMcpError, type SerializedAureliaMcpError } from './tool-errors.js';
-import { aureliaToolOperations, type AureliaToolOperation } from './tools.js';
+import type { AureliaToolOperation } from './tools.js';
 
 const lineRequest = z.object({
   name: z.string(),
@@ -23,8 +21,8 @@ function lookup(operations: readonly AureliaToolOperation[], command: string): A
   const operation = operations.find(tool => tool.name === command || commandName(tool.name) === command);
   if (!operation) {
     const hint = command === 'router-migration' || command === 'aurelia_router_migration'
-      ? 'Use --tasks migration --help for the unified comparison.'
-      : 'Use list for expert commands or --tasks list for task commands.';
+      ? 'Use migration --help for the unified comparison.'
+      : 'Use list for task commands. For the previous interface, use --expert list.';
     throw new Error(`Unknown command '${command}'. ${hint}`);
   }
   return operation;
@@ -70,11 +68,11 @@ async function runLines(operations: readonly AureliaToolOperation[], cwd: string
 }
 
 export async function runAureliaCli(args: readonly string[], defaultMode: OutputMode, cwd: string): Promise<void> {
-  const tasks = args[0] === '--tasks';
-  if (tasks) args = args.slice(1);
-  const sessions = new SemanticRuntimeSessionRegistry();
+  const tasks = args[0] !== '--expert';
+  // --tasks is accepted for callers of the development preview.
+  if (!tasks || args[0] === '--tasks') args = args.slice(1);
+  const { operations, dispose } = createAureliaToolSession(tasks ? 'tasks' : 'expert');
   try {
-    const operations = tasks ? aureliaTaskOperations(sessions) : aureliaToolOperations(new AureliaMcpSemanticRuntimeAdapter(sessions));
     const command = args[0];
     if (!command || command === '--help' || command === '-h') {
       process.stdout.write((tasks ? taskUsage(operations) : usage()) + '\n');
@@ -93,7 +91,7 @@ export async function runAureliaCli(args: readonly string[], defaultMode: Output
       }
       const { input, outputMode } = parseInvocation(operation, args.slice(1), defaultMode, tasks);
       if (operation.name === 'aurelia_check' && (input.view === 'baseline' || input.since != null)) {
-        throw new Error('Diagnostic comparisons need one retained session. Use --tasks --jsonl for both the baseline and the check after saving.');
+        throw new Error('Diagnostic comparisons need one retained session. Use --jsonl for both the baseline and the check after saving.');
       }
       normalizeInvocationPaths(input, cwd, tasks && 'workspaceRoot' in operation.inputSchema.shape);
       const result = await operation.invoke(input);
@@ -103,7 +101,7 @@ export async function runAureliaCli(args: readonly string[], defaultMode: Output
       process.stdout.write(output + '\n');
     }
   } finally {
-    await sessions.disposeAll();
+    await dispose();
   }
 }
 
@@ -170,7 +168,7 @@ export function parseInvocation(operation: AureliaToolOperation, args: readonly 
         input[name] = take();
       } else {
         if (command === 'framework' && key === '--compareTo') throw new Error(compareHint);
-        throw new Error(`Unknown argument '${key}'. Use ${tasks ? '--tasks ' : ''}${command} --help for its input schema.`);
+        throw new Error(`Unknown argument '${key}'. Use ${tasks ? '' : '--expert '}${command} --help for its input schema.`);
       }
     }
   }
@@ -185,7 +183,7 @@ function parseOutputMode(value: string, key: string): OutputMode {
   throw new Error(`${key} expects json or text.`);
 }
 
-const compareHint = 'Use --tasks migration --compareTo <target> to compare. See --tasks migration --help.';
+const compareHint = 'Use migration --compareTo <target> to compare. See migration --help.';
 
 function validateInvocationInput(command: string, input: Record<string, unknown>): void {
   if (command === 'framework' && input.compareTo != null) {
@@ -264,34 +262,35 @@ function requireValue(args: readonly string[], index: number, key: string): stri
 
 function taskUsage(operations: readonly AureliaToolOperation[]): string {
   return [
-    'Usage: au-query --tasks <command> [--workspaceRoot <app>] [options]',
+    'Usage: node au-query.js <command> [--workspaceRoot <app>] [options]',
+    'Use --expert as the first argument only for the previous specialist interface.',
     'Saved files. Workspace defaults to the current directory. No project execution or writes.',
     ...operations.map(tool => commandName(tool.name) + ': ' + tool.description),
     'Examples (zero-based UTF-16 line and character):',
-    '  au-query --tasks map --view projects',
-    '  au-query --tasks map --query invoice',
-    '  au-query --tasks check --view summary',
-    '  au-query --tasks check --filePath src/app.html',
-    '  au-query --tasks framework',
-    '  au-query --tasks migration --compareTo 2.0.0-rc.2',
-    '  au-query --tasks explain --filePath src/app.html --line 2 --character 12',
-    '  au-query --tasks rename --filePath src/item.ts --line 5 --character 4 --newName title',
-    '  au-query --tasks find-guidance --query "custom element"',
+    '  node au-query.js map --view projects',
+    '  node au-query.js map --query invoice',
+    '  node au-query.js check --view summary',
+    '  node au-query.js check --filePath src/app.html',
+    '  node au-query.js framework',
+    '  node au-query.js migration --compareTo 2.0.0-rc.2',
+    '  node au-query.js explain --filePath src/app.html --line 2 --character 12',
+    '  node au-query.js rename --filePath src/item.ts --line 5 --character 4 --newName title',
+    '  node au-query.js find-guidance --query "custom element"',
     'Use <command> --help [--json] for its inputs. Pass --json for structured content or --input - for stdin.',
-    'au-query --tasks --jsonl accepts one {"name":"…","arguments":{…}} per line in a retained session.',
+    'node au-query.js --jsonl accepts one {"name":"…","arguments":{…}} per line in a retained session.',
     'For a before/after check use view=baseline in that session, save your edits, then send its compareCall.',
   ].join('\n');
 }
 
 function usage(): string {
   return [
-    'Usage: au-query <command> [--workspaceRoot <path>] [options]',
-    'Use list for the operation menu, or <command> --help for its input schema.',
+    'Usage: node au-query.js --expert <command> [--workspaceRoot <path>] [options]',
+    'Use --expert list for the operation menu, or --expert <command> --help for its input schema.',
     'Public tool names such as aurelia_app_query and aurelia_app_diagnostics are accepted as aliases.',
-    'For framework versions, use project-configurations --view framework --projectKey <key from workspace-overview --projectPageSize 10> [--compareTo <target>].',
-    `For router migration, use project-configurations --view router-migration --projectKey <key> --compareTo ${LATEST_ROUTER_MIGRATION_TARGET}. Filters: --kind, --status, --owner, --source.filePath, --source.offset, --rowId, --siteId.`,
+    'For framework versions, use --expert project-configurations --view framework --projectKey <key from workspace-overview --projectPageSize 10> [--compareTo <target>].',
+    `For router migration, use --expert project-configurations --view router-migration --projectKey <key> --compareTo ${LATEST_ROUTER_MIGRATION_TARGET}. Filters: --kind, --status, --owner, --source.filePath, --source.offset, --rowId, --siteId.`,
     'Use --text for the same text as MCP, --json for structured content, --input - to read a JSON object from stdin.',
-    'Use --jsonl for a retained session: one {"name":"…","arguments":{…}} per line, one structured response per line.',
+    'Use --expert --jsonl for a retained session: one {"name":"…","arguments":{…}} per line, one structured response per line.',
     'Use --input <json> or a positional JSON object for nested arguments. Use --field value for scalar fields, --flag [true|false] for booleans.',
     'Aliases: --projectRootHint, --excludedWorkspaceRoot, --authoringTemplateSourceFile and --continuationIntent may repeat. So may --sourceFilePath on project-configurations.',
     'Use --cursor file:line:character[:offset], --sourceFile path, --pageSize/--page.size, --pageCursor/--page.cursor or --projectPageSize/--projectPage.size, --projectPageCursor/--projectPage.cursor.',

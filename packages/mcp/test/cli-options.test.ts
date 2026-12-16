@@ -42,7 +42,7 @@ test('CLI scalar flags follow the selected strict operation, including selectors
     expect(() => parse('migration', '--offset', '-1')).toThrow(/non-negative/);
     expect(parse('explain', '--workspaceRoot', '/app', '--filePath', 'src/app.html', '--offset', '0'))
       .toMatchObject({ offset: 0 });
-    expect(() => parse('framework', '--compareTo', 'installed')).toThrow(/--tasks migration/);
+    expect(() => parse('framework', '--compareTo', 'installed')).toThrow(/migration --compareTo/);
     expect(() => parse('app_query', '--__proto__', 'x')).toThrow(/Unknown argument/);
     expect(() => parse('app_query', '--includeDeclaration', 'unknown')).toThrow(/true or false/);
     expect(() => parse('app_overview', '--workspaceRoot', '/app', '--diagnosticPageSize', '0')).toThrow();

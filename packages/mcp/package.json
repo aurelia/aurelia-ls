@@ -1,6 +1,6 @@
 {
   "name": "@aurelia-ls/mcp",
-  "version": "0.3.4",
+  "version": "0.4.0-dev.0",
   "private": true,
   "type": "module",
   "main": "./out/index.js",
@@ -27,7 +27,7 @@
     "probe:project-local-install": "node scripts/probe-project-local-install.mjs",
     "smoke:postinstall": "pnpm build && node scripts/probe-stdio.mjs",
     "contract:release": "pnpm build && node scripts/contract-release-docs.mjs && node scripts/contract-adversarial-surface.mjs && node scripts/contract-pattern-semantic-diagnostics.mjs && node scripts/contract-continuation-pass-through.mjs",
-    "contract:release-docs": "node scripts/contract-release-docs.mjs",
+    "contract:release-docs": "pnpm build && node scripts/contract-release-docs.mjs",
     "contract:continuation-pass-through": "pnpm build && node scripts/contract-continuation-pass-through.mjs",
     "contract:adversarial-surface": "pnpm build && node scripts/contract-adversarial-surface.mjs",
     "contract:patterns-semantic": "pnpm build && node scripts/contract-pattern-semantic-diagnostics.mjs"

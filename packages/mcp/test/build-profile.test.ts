@@ -13,8 +13,8 @@ import type {
   SemanticRuntimeAppQueryBatchResult,
   SemanticRuntimeSummary,
 } from '@aurelia-ls/semantic-runtime';
+import { server } from './support/entries.js';
 
-const server = process.env.AURELIA_MCP_REVIEW_SERVER ?? fileURLToPath(new URL('../out/server.js', import.meta.url));
 const imports = `import { defineConfig } from 'vite';
 import official from '@aurelia/vite-plugin';
 import { aureliaAot as preset } from '@aurelia-ls/aot-vite';
@@ -61,7 +61,7 @@ test('stdio reads the selected Vite command and saved revisions without executin
     writeFileSync(path.join(app, 'main.ts'), `import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
 @customElement({ name: 'profile-app', template: '<p>Hello</p>' }) export class App {}
 new Aurelia().register(StandardConfiguration).app({ host: document.body, component: App }).start();`);
-    await client.connect(new StdioClientTransport({ command: process.execPath, args: [server], cwd: workspaceRoot }));
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [server, '--expert'], cwd: workspaceRoot }));
     const listed = await client.listTools();
     expect(listed.tools.find(t => t.name === projectTool)?.description).toContain('build/serve');
     const { answer: workspace, text: map } = await ask<SemanticRuntimeSummary>('aurelia_workspace_overview', { projectPage: { size: 10 } });

@@ -3,8 +3,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { expect, test } from 'vitest';
+import { server } from './support/entries.js';
 
-const server = process.env.AURELIA_MCP_REVIEW_SERVER ?? fileURLToPath(new URL('../out/server.js', import.meta.url));
 
 test('text exposes exact changes and preserved aliases, including inside mixed batches', async () => {
   const workspaceRoot = fileURLToPath(new URL('../../semantic-runtime/fixtures/pressure/aliased-bindable-surfaces/', import.meta.url));
@@ -18,7 +18,7 @@ test('text exposes exact changes and preserved aliases, including inside mixed b
     return text;
   }
   try {
-    await client.connect(new StdioClientTransport({ command: process.execPath, args: [server], cwd: workspaceRoot }));
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [server, '--expert'], cwd: workspaceRoot }));
     const cursor = { filePath: 'src/product-card.ts', line: 9, character: 45 };
     const plan = { queryKind: 'template-rename-from-typescript', cursor, newName: 'headlineText' };
     const single = await ask(plan);

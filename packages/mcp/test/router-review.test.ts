@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -15,8 +14,8 @@ import type {
 } from '@aurelia-ls/semantic-runtime';
 import { AureliaMcpSemanticRuntimeAdapter, projectDetachedAureliaMcpResponse } from '../src/runtime-adapter.js';
 import { chained, declarations, links, parameterLinks, renamed, routerReviewApp } from '../../semantic-runtime/test/support/router-review-app.js';
+import { server } from './support/entries.js';
 
-const server = process.env.AURELIA_MCP_REVIEW_SERVER ?? fileURLToPath(new URL('../out/server.js', import.meta.url));
 const template = 'app.html';
 const cursor = (line: number, character = line === 1 ? 17 : 10) => ({ filePath: template, line, character });
 const preview = { routerComparison: 'redesign-2595' } as const;
@@ -38,7 +37,7 @@ test('strict stdio: installed and comparison claims remain independent across a 
   const site = (line: number, compare = true) => ask<SemanticTemplateCursorInfoResult>(
     'template_cursor_info', { cursor: cursor(line), ...(compare ? preview : {}) });
   try {
-    await client.connect(new StdioClientTransport({ command: process.execPath, args: [server], cwd: app.root }));
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [server, '--expert'], cwd: app.root }));
     const revisions: (string | undefined)[] = [];
     for (const source of [declarations, renamed, declarations]) {
       app.save('app.ts', source);

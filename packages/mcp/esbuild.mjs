@@ -15,12 +15,8 @@ const releaseVersion = process.env.AURELIA_MCP_RELEASE_VERSION ?? packageJson.ve
 const releaseRoot = path.resolve(process.env.AURELIA_MCP_RELEASE_DIR ?? path.join(packageRoot, '.release'));
 const stageDir = path.join(releaseRoot, 'package');
 const bundlePath = path.join(stageDir, 'au-mcp.js');
-// Study only. Keep the release's single npm bin (including npx resolution)
-// and default contents unchanged. Run the sibling with node au-query.js.
-const withTasks = process.argv.includes('--with-tasks');
-const withCli = withTasks || process.argv.includes('--with-cli');
+// Keep one npm bin for npx. The adjacent CLI shares the same implementation.
 const cliPath = path.join(stageDir, 'au-query.js');
-const taskPath = path.join(stageDir, 'au-tasks.js');
 const patternsSnapshotModulePath = path.join(workspaceRoot, 'packages/patterns/out/corpus/docs-snapshot.js');
 
 ensureDirectoryContains(releaseRoot, stageDir, 'release staging directory');
@@ -57,10 +53,12 @@ const docsManifest = createAureliaUserDocsSnapshot({
 await esbuild.build({
   entryPoints: {
     'au-mcp': serverEntry,
-    ...(withCli ? { 'au-query': path.join(packageRoot, 'out/query.js') } : {}),
-    ...(withTasks ? { 'au-tasks': path.join(packageRoot, 'out/task-server.js') } : {}),
+    'au-query': path.join(packageRoot, 'out/query.js'),
   },
   bundle: true,
+  splitting: true,
+  // Keep the docs reader beside the bundled snapshot, not under chunks/.
+  chunkNames: 'au-core-[hash]',
   platform: 'node',
   format: 'esm',
   target: 'node22',
@@ -83,8 +81,7 @@ await esbuild.build({
 });
 
 await ensureExecutableShebang(bundlePath);
-if (withCli) await ensureExecutableShebang(cliPath);
-if (withTasks) await ensureExecutableShebang(taskPath);
+await ensureExecutableShebang(cliPath);
 
 const releasePackageJson = {
   name: packageJson.name,
@@ -97,8 +94,8 @@ const releasePackageJson = {
   },
   files: [
     'au-mcp.js',
-    ...(withCli ? ['au-query.js'] : []),
-    ...(withTasks ? ['au-tasks.js'] : []),
+    'au-query.js',
+    'au-core-*.js',
     'docs/',
   ],
   engines: workspacePackageJson.engines ?? { node: '>=22.13 <25' },
@@ -144,8 +141,7 @@ console.log(JSON.stringify({
   releaseRoot,
   stageDir,
   bundlePath,
-  ...(withCli ? { cliPath } : {}),
-  ...(withTasks ? { taskPath } : {}),
+  cliPath,
   tarballPath,
   peerDependencies: releasePackageJson.peerDependencies,
   docs: {

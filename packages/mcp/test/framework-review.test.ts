@@ -23,7 +23,7 @@ import { aureliaMcpResultText } from '../src/result-text.js';
 import { AureliaMcpSemanticRuntimeAdapter, projectDetachedAureliaMcpResponse } from '../src/runtime-adapter.js';
 
 type Review = Extract<AureliaMcpFrameworkReview, { active: unknown }>;
-const server = process.env.AURELIA_MCP_REVIEW_SERVER ?? fileURLToPath(new URL('../out/server.js', import.meta.url));
+import { server } from './support/entries.js';
 const projectTool = 'aurelia_project_configurations';
 const rc1 = '2.0.0-rc.1';
 const rc2 = '2.0.0-rc.2';
@@ -155,7 +155,7 @@ test('stdio: discover versions, compare the selected root, reject stale evidence
   try {
     const first = writeProject(path.join(workspaceRoot, 'first'), rc1);
     const second = writeProject(path.join(workspaceRoot, 'second'), rc2);
-    await client.connect(new StdioClientTransport({ command: process.execPath, args: [server], cwd: workspaceRoot }));
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [server, '--expert'], cwd: workspaceRoot }));
     const listed = await client.listTools();
     const tool = listed.tools.find(tool => tool.name === projectTool)!;
     expect(tool.description).toContain('view=framework');
