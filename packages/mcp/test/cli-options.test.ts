@@ -35,11 +35,14 @@ test('CLI scalar flags follow the selected strict operation, including selectors
     });
     expect(parse('project_configurations', '--workspaceRoot', '/app', '--sourceFilePath', 'a', '--sourceFilePath', 'b'))
       .toMatchObject({ sourceFilePaths: ['a', 'b'] });
-    expect(parse('router_migration', '--workspaceRoot', '/app', '--compareTo', 'redesign-2595',
+    expect(parse('migration', '--workspaceRoot', '/app', '--compareTo', 'redesign-2595',
       '--kind', 'imperative', '--offset', '0', '--siteId', '123', '--filePath', 'app.ts'))
       .toMatchObject({ siteId: '123', offset: 0, kind: 'imperative' });
-    expect(() => parse('router_migration', '--owner', 'App')).toThrow(/--owner/);
-    expect(() => parse('router_migration', '--offset', '-1')).toThrow(/non-negative/);
+    expect(() => parse('migration', '--owner', 'App')).toThrow(/--owner/);
+    expect(() => parse('migration', '--offset', '-1')).toThrow(/non-negative/);
+    expect(parse('explain', '--workspaceRoot', '/app', '--filePath', 'src/app.html', '--offset', '0'))
+      .toMatchObject({ offset: 0 });
+    expect(() => parse('framework', '--compareTo', 'installed')).toThrow(/--tasks migration/);
     expect(() => parse('app_query', '--__proto__', 'x')).toThrow(/Unknown argument/);
     expect(() => parse('app_query', '--includeDeclaration', 'unknown')).toThrow(/true or false/);
     expect(() => parse('app_overview', '--workspaceRoot', '/app', '--diagnosticPageSize', '0')).toThrow();

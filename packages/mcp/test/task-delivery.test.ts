@@ -42,6 +42,7 @@ test('the private task menu and CLI deliver the same selected facts and text', a
       { name: 'aurelia_migration', arguments: { compareTo: '2.0.0-rc.1' } },
       { name: 'aurelia_check', arguments: { view: 'summary' } },
       { name: 'aurelia_map', arguments: { filePath: 'src/product-card.html' } },
+      { name: 'aurelia_rename', arguments: { filePath: position.filePath, offset: 230, newName: 'public-label' } },
     ].map(request => ({ ...request, arguments: { ...request.arguments, workspaceRoot: root } }));
     const replies = [];
     for (const request of requests) replies.push(await ask(client, request.name, request.arguments));
@@ -72,6 +73,7 @@ test('the private task menu and CLI deliver the same selected facts and text', a
     expect(replies[3]!.text).not.toContain('\\u000a');
     // Same line as the internal member, but the TS literal selects the public name.
     const alias = replies[6]!;
+    expect(replies[10]!.text).toBe(alias.text);
     expect(alias.data.value).toMatchObject({
       selection: 'exact', value: { status: 'available', editCount: 2, candidateCount: 0 },
     });

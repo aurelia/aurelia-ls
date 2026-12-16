@@ -1,12 +1,28 @@
 import {
   AuthoredSourceTextCache,
+  authoredSourceLineStartsForText,
   authoredSourceOffsetForLineCharacter,
+  authoredSourcePositionForOffset,
 } from '../kernel/authored-source-text.js';
 import type { ProjectBootFrame } from '../boot/frames.js';
 import { workspaceSourcePathForHostPath } from '../boot/source-ownership.js';
 import path from 'node:path';
 import type { SemanticRuntimeProjectInputHost } from '../kernel/project-input.js';
 import type { SemanticRuntimeSourceCursorInput } from './contracts.js';
+
+/** Re-enter a UTF-16 source span using the same line conventions as the
+ * cursor reader. The caller supplies the text from its pinned source read. */
+export function semanticSourceCursorAtOffset(
+  filePath: string,
+  text: string,
+  offset: number,
+): SemanticRuntimeSourceCursorInput {
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > text.length) {
+    throw new RangeError('The UTF-16 offset is outside the saved file. Refresh the source location.');
+  }
+  const lineStarts = authoredSourceLineStartsForText(text);
+  return { filePath, offset, ...authoredSourcePositionForOffset({ lineStarts }, offset) };
+}
 
 export interface SemanticSourceCursorResolution {
   readonly cursor: SemanticRuntimeSourceCursorInput | null;

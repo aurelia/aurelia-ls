@@ -30,8 +30,9 @@ const project = {
 };
 const position = {
   ...project, filePath: file,
-  line: z.number().int().nonnegative().describe('Zero-based source line.'),
-  character: z.number().int().nonnegative().describe('Zero-based UTF-16 column on the token.'),
+  offset: z.number().int().nonnegative().optional().describe('UTF-16 offset, e.g. start from a saved finding. Or give line and character.'),
+  line: z.number().int().nonnegative().optional().describe('Zero-based line with character. Omit for offset.'),
+  character: z.number().int().nonnegative().optional().describe('Zero-based UTF-16 column on the token.'),
 };
 const page = z.object({
   size: z.number().int().nonnegative().optional().describe('Page size, 0 for totals.'),
@@ -95,6 +96,8 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
       { ...project, compareTo: z.enum(['installed', ...SEMANTIC_FRAMEWORK_TARGETS])
           .describe('Exact target, not a package range. Latest router-only proposal: ' + LATEST_ROUTER_MIGRATION_TARGET + '.'),
         area: z.enum(SEMANTIC_MIGRATION_AREAS).optional().describe('Omit for all assessed areas. Router proposals cover routing only.'),
+        view: z.enum(['rules', 'navigation']).optional()
+          .describe('Rules by default. Router proposals default to navigation sites; use rules there for route configuration changes.'),
         filePath: file.optional().describe('Workspace-relative or absolute. Filter to evidence in this file.'),
         status: z.enum(SEMANTIC_ROUTER_MIGRATION_STATUSES).optional().describe('Rule site or placement outcome. not-ours is router-only.'),
         rowId: z.string().min(1).max(128).optional().describe('Inspect one returned rule finding or placement. Drop other filters.'),

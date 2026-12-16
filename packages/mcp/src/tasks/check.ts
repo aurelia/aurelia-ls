@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import {
   bindSemanticRuntimePageInput,
   canonicalTypeSystemPath,
+  diagnosticOmissionNotice,
+  diagnosticTemplateScopeText,
+  semanticSourceReferenceFileKey,
+  semanticTypeScriptEnvironmentDisplayText,
   pageSemanticRuntimeRows,
   SemanticAppQueryKind as Query,
   SemanticRuntimeAnswerCoverage as Coverage,
@@ -39,9 +44,49 @@ function projectFinding(row: CheckedFinding): CheckedFinding {
     typeScriptDiagnosticCode, frameworkErrorCode, summary, missingInputs, source };
 }
 
-function location(row: CheckedFinding): string {
-  const code = row.frameworkErrorCode ?? row.typeScriptDiagnosticCode ?? row.diagnosticKind;
-  return `${sourceLocation(row.source)} [${row.severity} ${code}] ${row.summary}`;
+// Share a location only within a page and a single comparison side. A
+// warning and checker error there are two reports, not necessarily one cause.
+function findingLines(rows: readonly {
+  finding: CheckedFinding;
+  kind?: string;
+  ambiguous?: boolean;
+  previousSource?: CheckedFinding['source'];
+}[]): string[] {
+  const groups = new Map<string | number, { location: string; messages: string[] }>();
+  for (const [index, { finding, kind, ambiguous, previousSource }] of rows.entries()) {
+    const { source, severity, typeScriptDiagnosticCode: tsCode } = finding;
+    const label = kind ? `[${kind}${ambiguous ? ', ambiguous' : ''}] ` : '';
+    const key = source?.path && source.start != null && source.end != null
+      ? JSON.stringify([label, semanticSourceReferenceFileKey(source), source.start, source.end]) : index;
+    const group = groups.get(key) ?? { location: label + sourceLocation(source), messages: [] };
+    const code = finding.frameworkErrorCode ?? (tsCode == null ? finding.diagnosticKind : 'TS' + tsCode);
+    const message = `  [${severity} ${code}] ${finding.summary}`
+      + (previousSource ? ' (previously ' + sourceLocation(previousSource) + ')' : '');
+    group.messages.push(message);
+    groups.set(key, group);
+  }
+  return [...groups.values()].flatMap(group => [group.location, ...group.messages]);
+}
+
+function scopeLines(
+  answer: SemanticRuntimeAnswer<SemanticAppDiagnosticsResult | SemanticAppDiagnosticSummaryResult>,
+  findings: string[] = [],
+) {
+  const { typeScript, templateScope, diagnosticTotals } = answer.value;
+  const counts = (entries: Readonly<Record<string, number>>) =>
+    Object.entries(entries).map(([name, count]) => `${name}=${count}`).join(', ');
+  const mismatch = typeScript && typeScript.analyzer.version !== typeScript.workspace?.version;
+  return [
+    ...diagnosticTemplateScopeText(templateScope).split('\n'),
+    ...(answer.diagnosticOmissions ?? []).map(reason => diagnosticOmissionNotice(reason, answer.analysisDepth)),
+    ...(mismatch && findings.length
+      ? [`TypeScript ${typeScript.analyzer.version} · workspace ${typeScript.workspace?.version ?? 'unknown'}. Verify against the app build.`] : []),
+    ...findings,
+    ...(Object.keys(diagnosticTotals.severity).length
+      ? [`Severity (all diagnostic rows): ${counts(diagnosticTotals.severity)}.`,
+        `Domains (all diagnostic rows): ${counts(diagnosticTotals.domain)}.`] : []),
+    ...(typeScript ? [semanticTypeScriptEnvironmentDisplayText(typeScript)] : []),
+  ];
 }
 
 function cannotCompare(result: Diagnostics): string | null {
@@ -52,8 +97,10 @@ function cannotCompare(result: Diagnostics): string | null {
   if (!page?.exhausted || page.cursorProblem || rows.length !== page.totalRows) {
     return 'Too many diagnostics for a single comparison. Narrow to a file or page the ordinary check.';
   }
-  if (templateScope.request === 'unknown-file' || templateScope.discoveryTruncated
-    || (templateScope.request !== 'other-file' && templateScope.representation !== 'represented')) {
+  // A project may admit unused templates. Partial coverage is still useful
+  // for comparing reported rows if the same exact files remain represented.
+  if (templateScope.request === 'unknown-file' || templateScope.discoveryTruncated || templateScope.unattributedResources
+    || (templateScope.request !== 'other-file' && !templateScope.representedFiles)) {
     return 'Template representation is incomplete or unconfirmed. Verify ownership and application setup first.';
   }
   return null;
@@ -62,10 +109,11 @@ function cannotCompare(result: Diagnostics): string | null {
 function scopeKey(projectKey: string, filePath: string | undefined, result: Diagnostics) {
   // Source text and revision should change. Reject a different selection,
   // checker, analysis policy or represented file set instead.
+  const { unrepresentedExamples: _examples, ...templates } = result.value.templateScope;
   return JSON.stringify([
     result.analysisBasis?.semanticWorkspaceKey, projectKey, filePath && canonicalTypeSystemPath(filePath),
     result.analysisDepth, result.applicationEntrypointPolicy, result.templateAnalysisBreadth,
-    result.value.typeScript, result.value.templateScope,
+    result.value.typeScript, templates, result.value.comparisonScopeRevision,
   ]);
 }
 
@@ -89,37 +137,37 @@ export function createCheckTask() {
       page: comparing ? { size: collection.maxSize } : { size: page?.size ?? 8, cursor: page?.cursor },
       pagePolicy: comparing ? collection : { maxSize: 20, maxRowsJsonBytes: 8 * 1024 },
     };
+    const scope = filePath ? path.relative(workspaceRoot, filePath).split(path.sep).join('/') + ' only, not consumers' : 'project';
     const finish = (answer: SemanticRuntimeAnswer<unknown>, value: object = {}, lines: string[] = []) =>
-      finishSourceTask('aurelia_check', input, projectKey, answer, value, lines);
-    const scope = filePath ? 'File: ' + filePath : 'Scope: selected project.';
+      finishSourceTask('aurelia_check', input, projectKey, answer, value, lines,
+        answer.result === Result.Answered ? `${projectKey} · ${scope} · row coverage: ${answer.coverage}` : undefined);
 
     if (view === 'summary') {
       const result = await context.runtime.answerAppQuery({ ...query, kind: Query.AppDiagnosticSummary }) as SemanticRuntimeAnswer<SemanticAppDiagnosticSummaryResult>;
       if (result.result !== Result.Answered) return finish(result);
-      const { rows, displayText, typeScript, totalDiagnosticRows, templateScope } = result.value;
+      const { rows, totalDiagnosticRows, diagnosticTotals, typeScript, templateScope } = result.value;
       const groups = rows.map(({ diagnosticDomain, diagnosticKind, diagnosticAuthority, frameworkErrorCode,
         severity, count, sourceFileCount, sampleSources, sampleSummary }) => ({
         diagnosticDomain, diagnosticKind, diagnosticAuthority, frameworkErrorCode, severity, count,
         sourceFileCount, sample: sampleSources[0], sampleSummary,
       }));
       const rowsCall = { name: 'aurelia_check', arguments: selector };
-      return finish(result, { filePath, displayText, typeScript, templateScope, totalDiagnosticRows, groups, rowsCall }, [
-        scope, ...displayText.split('\n'),
-        ...groups.map(group => `[${group.severity}] ${group.diagnosticDomain}/${group.diagnosticKind} ×${group.count} in `
-          + `${group.sourceFileCount} file(s). Example: ${sourceLocation(group.sample ?? null)} ${group.sampleSummary}`),
-        'For individual findings omit view and restart without the group cursor.',
-      ]);
+      const samples = groups.map(group => `[${group.severity}] ${group.diagnosticDomain}/${group.diagnosticKind} ×${group.count} in `
+        + `${group.sourceFileCount} mapped file(s). Example: ${sourceLocation(group.sample ?? null)} ${group.sampleSummary}`);
+      return finish(result, { filePath, typeScript, templateScope, totalDiagnosticRows, diagnosticTotals, groups, rowsCall },
+        [...scopeLines(result, samples), 'For all scoped findings omit view and restart without the group cursor.']);
     }
 
     const result = await context.runtime.answerAppQuery({ ...query, kind: Query.AppDiagnostics }) as Diagnostics;
     if (result.result !== Result.Answered) return finish(result);
-    const { rows, typeScript, displayText, templateScope } = result.value;
+    const { rows, typeScript, displayText, templateScope, diagnosticTotals } = result.value;
     const findings = rows.map(projectFinding);
-    const evidence = { filePath, typeScript, templateScope };
+    const evidence = { filePath, typeScript, templateScope, diagnosticTotals };
     if (!comparing) {
-      return finish(result, { ...evidence, displayText, rows: findings }, [
-        scope, ...displayText.split('\n'), ...findings.map(location),
-      ]);
+      const projectCheckCall = filePath ? { name: 'aurelia_check', arguments: { workspaceRoot, projectKey } } : null;
+      const lines = scopeLines(result, findingLines(findings.map(finding => ({ finding }))));
+      if (projectCheckCall) lines.push('Check the whole project: ' + JSON.stringify(projectCheckCall));
+      return finish(result, { ...evidence, displayText, rows: findings, projectCheckCall }, lines);
     }
 
     // Never print or return the internal collection as a public page.
@@ -127,7 +175,7 @@ export function createCheckTask() {
     const refuse = (reason: string) => {
       const summary = 'No comparison. ' + reason;
       return finish({ ...answer, summary }, { ...evidence, comparison: 'unavailable', reason,
-        checkCall: { name: 'aurelia_check', arguments: selector } }, [scope, ...displayText.split('\n')]);
+        checkCall: { name: 'aurelia_check', arguments: selector } }, scopeLines(result));
     };
     const problem = cannotCompare(result);
     if (problem) return refuse(problem);
@@ -140,9 +188,9 @@ export function createCheckTask() {
       const baselineId = randomUUID();
       const compareCall = { name: 'aurelia_check', arguments: { ...selector, since: baselineId } };
       return {
-        ...finish({ ...answer, summary: `Baseline: ${findings.length} reported findings. Same session only.` },
+        ...finish({ ...answer, summary: `Baseline ${baselineId.slice(0, 8)}: ${findings.length} reported findings. Same session only.` },
           { ...evidence, baselineId, count: findings.length, compareCall },
-          [scope, 'After saving: ' + JSON.stringify(compareCall), ...displayText.split('\n')]),
+          [...scopeLines(result), 'After saving: ' + JSON.stringify(compareCall)]),
         // The managed workspace checks for intervening edits after our
         // callback returns. Only an accepted answer can evict a prior one.
         validated() {
@@ -167,17 +215,15 @@ export function createCheckTask() {
         coverage: Coverage.NotApplicable, summary: window.page.cursorProblem.message });
     }
     const ambiguous = changes.some(change => change.ambiguous);
-    const summary = `Reported findings: ${before.rows.length} → ${findings.length}. ${totals.added} added, `
-      + `${totals.absent} no longer reported, ${totals.relocated} at different locations, ${totals.unchanged} unchanged.`;
+    const summary = `Compared with baseline ${since.slice(0, 8)}: ` + (ambiguous ? 'Ambiguous duplicates. ' : '') + (changes.length
+      ? `${before.rows.length} → ${findings.length} reports. ${totals.added} added, ${totals.absent} no longer reported, `
+        + `${totals.relocated} at different locations, ${totals.unchanged} unchanged.`
+      : `no reported differences; ${findings.length} findings remain.`);
     const guidance = (ambiguous ? 'Duplicate reports: some locations cannot be paired. ' : '')
       + 'These are message and location changes, not proof of causes, moves or fixes. Old locations refer to the baseline.';
     return finish({ ...answer, page: window.page, summary }, {
       ...evidence, comparison: 'reported', since, baselineRevision: before.revision, guidance, ambiguous,
       before: before.rows.length, after: findings.length, totals, rows: window.rows,
-    }, [
-      scope, guidance,
-      ...window.rows.map(change => `[${change.kind}${change.ambiguous ? ', ambiguous' : ''}] ${location(change.finding)}`
-        + (change.previousSource ? ' (previously ' + sourceLocation(change.previousSource) + ')' : '')),
-    ]);
+    }, [...scopeLines(result, findingLines(window.rows)), guidance]);
   };
 }

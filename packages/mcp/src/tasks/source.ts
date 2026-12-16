@@ -5,6 +5,7 @@ import {
   SemanticRuntimeAnswerSelection as Selection,
   bindSemanticRuntimePageInput,
   pageSemanticRuntimeRows,
+  semanticSourceCursorAtOffset,
   type ManagedSemanticWorkspaceOperationContext as Context,
   type SemanticRuntimeAnswer,
   type SemanticRuntimePageInput,
@@ -22,14 +23,29 @@ interface SourceTask {
   readonly filePath?: string;
   readonly page?: SemanticRuntimePageInput;
 }
-type PointTask = SourceTask & Required<Pick<SemanticRuntimeSourceCursorInput, 'filePath' | 'line' | 'character'>>;
+interface PointTask extends SourceTask {
+  readonly filePath: string;
+  readonly line?: number;
+  readonly character?: number;
+  readonly offset?: number;
+}
+
+function point(context: Context, { filePath, line, character, offset }: PointTask): SemanticRuntimeSourceCursorInput {
+  if (offset == null && line != null && character != null) return { filePath, line, character };
+  if (offset == null || line != null || character != null) {
+    throw new TypeError('Give either a UTF-16 offset or both line and character, not both forms.');
+  }
+  const text = context.readSourceText(filePath);
+  if (text == null) throw new Error('Cannot read the selected source. Refresh the location.');
+  return semanticSourceCursorAtOffset(filePath, text, offset);
+}
 
 const policy = { maxSize: 20, maxRowsJsonBytes: 16 * 1024 };
 const defaults = { inquiryProfile: 'mcp-orientation', appRetention: 'retain-app', pagePolicy: policy } as const;
 
 export function finishSourceTask(
   name: string, input: SourceTask, projectKey: string,
-  answer: SemanticRuntimeAnswer<unknown>, value: object, lines: string[],
+  answer: SemanticRuntimeAnswer<unknown>, value: object, lines: string[], heading?: string,
 ) {
   const { page, summary, coverage, selection, result } = answer;
   const valid = result === Result.Answered;
@@ -37,10 +53,10 @@ export function finishSourceTask(
     name, arguments: { ...input, projectKey, page: { size: page.size || 8, cursor: page.nextCursor } },
   } : null;
   const text = [
-    `Saved projectKey=${projectKey} · ${result} · selection=${selection} · coverage=${coverage}.`,
+    heading ?? `Saved projectKey=${projectKey} · ${result} · selection=${selection} · coverage=${coverage}.`,
     summary,
     ...(valid ? lines : []),
-    ...(page == null ? [] : [`Page: ${page.returnedRows}/${page.totalRows}.`]),
+    ...(page == null || (heading && !page.totalRows) ? [] : [`Page: ${page.returnedRows}/${page.totalRows}.`]),
     ...(nextCall ? ['Next call: ' + JSON.stringify(nextCall)] : []),
   ].map(oneLine).join('\n');
   return { answer: { ...answer, value: { ...(valid ? value : {}), nextCall } }, text };
@@ -49,8 +65,8 @@ export function finishSourceTask(
 export async function renameTask(
   context: Context, projectKey: string, input: PointTask & { readonly newName?: string },
 ) {
-  const { filePath, line, character, newName, page } = input;
-  const cursor = { filePath, line, character };
+  const { newName, page } = input;
+  const cursor = point(context, input);
   const common = { ...defaults, projectKey, cursor };
   // Inline templates also live in TypeScript files. Use the actual cursor
   // authority, not the extension, to choose the rename operation.
@@ -129,9 +145,9 @@ function adjacentAttributeValue(answer: SemanticRuntimeAnswer<SemanticTemplateCu
 }
 
 export async function explainTask(context: Context, projectKey: string, input: PointTask) {
-  const { filePath, line, character } = input;
+  const { filePath } = input;
   const answer = await context.runtime.answerAppQuery({
-    ...defaults, projectKey, kind: Query.TemplateCursorInfo, cursor: { filePath, line, character },
+    ...defaults, projectKey, kind: Query.TemplateCursorInfo, cursor: point(context, input),
   }) as SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>;
   if (answer.result !== Result.Answered) return finishSourceTask('aurelia_explain', input, projectKey, answer, {}, []);
   const { displayText, activeSource, selectedDefinition, selectedBindable, selectedRouteTarget,

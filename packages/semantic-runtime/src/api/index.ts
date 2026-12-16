@@ -16,6 +16,7 @@ export { isExactRuntimeTemplatePath } from '../resources/runtime-template-path.j
 export * from './app-topology.js';
 export * from './contracts.js';
 export * from './diagnostic-presentation.js';
+export { diagnosticOmissionNotice, diagnosticTemplateScopeText } from './app-diagnostics.js';
 export * from '../findings/analysis-limitation-policy.js';
 export * from './i18n-projections.js';
 export * from './managed-workspace-session.js';
@@ -24,6 +25,7 @@ export * from './workspace-descriptor.js';
 export * from './router-overview.js';
 export * from './router-migration.js';
 export * from './source-reference.js';
+export { semanticSourceCursorAtOffset } from './source-cursor.js';
 export * from './state-projections.js';
 export * from './typescript-environment.js';
 export * from './typescript-diagnostics.js';

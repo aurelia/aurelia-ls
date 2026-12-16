@@ -1,12 +1,15 @@
 import { expect, test } from 'vitest';
 import type { SemanticRuntimeAnswer } from '@aurelia-ls/semantic-runtime';
 import { declarations, routerReviewApp } from '../../semantic-runtime/test/support/router-review-app.js';
-import { SemanticRuntimeSessionRegistry } from '../src/session-registry.js';
+import {
+  SemanticRuntimeSessionRegistry,
+  type SemanticRuntimeSessionOperation,
+  type SemanticRuntimeSessionRegistryOptions,
+} from '../src/session-registry.js';
 import { aureliaTaskOperations } from '../src/tasks/index.js';
 
-function setup() {
+function setup(sessions = new SemanticRuntimeSessionRegistry()) {
   const app = routerReviewApp();
-  const sessions = new SemanticRuntimeSessionRegistry();
   const menu = aureliaTaskOperations(sessions);
   const scope = { workspaceRoot: app.root };
   const ask = async <T>(name: string, args: object) => {
@@ -29,6 +32,29 @@ interface Check {
   readonly templateScope: { representation: string };
 }
 
+test('a saved UTF-16 finding offset reaches the same template token without converting it to line and column', async () => {
+  const app = setup();
+  const filePath = 'app.html';
+  const source = '<!-- parcel 📦 -->\r\n<div>${missing}</div>';
+  try {
+    app.save(filePath, source);
+    const report = await app.ask<{ rows: { source: { start: number } }[] }>('aurelia_check', { filePath });
+    expect(report.value).toMatchObject({ projectCheckCall: {
+      name: 'aurelia_check', arguments: { workspaceRoot: app.root, projectKey: expect.any(String) },
+    } });
+    const offset = report.value.rows[0]!.source.start;
+    expect(offset).toBe(source.indexOf('missing'));
+    const position = { filePath, line: 1, character: 7 };
+    const a = await app.ask('aurelia_explain', position);
+    const b = await app.ask('aurelia_explain', { filePath, offset });
+    expect(b.value).toEqual(a.value);
+    expect(b.text).toContain('missing');
+    await expect(app.ask('aurelia_explain', { ...position, offset })).rejects.toThrow(/either/);
+    await expect(app.ask('aurelia_explain', { filePath, line: 1 })).rejects.toThrow(/either/);
+    await expect(app.ask('aurelia_explain', { filePath, offset: source.length + 1 })).rejects.toThrow(/outside/);
+  } finally { await app.close(); }
+}, 90_000);
+
 test('compare saved diagnostics across all pages, without certifying lost template coverage or pairing moved reports as fixes', async () => {
   const app = setup();
   const check = (args: object) => app.ask<Check>('aurelia_check', args);
@@ -44,6 +70,11 @@ test('compare saved diagnostics across all pages, without certifying lost templa
     const first = await check({ filePath, view: 'baseline' });
     expect(first.value.count, first.text).toBeGreaterThan(8);
     expect(first.value).not.toHaveProperty('rows');
+    for (const view of ['summary', undefined]) {
+      const empty = await check({ filePath, view, page: { size: 0 } });
+      expect(empty.value).toMatchObject({ diagnosticTotals: { severity: { error: 12 }, domain: { template: 12 } } });
+      expect(empty.text).toContain('error=12');
+    }
     const since = first.value.baselineId!;
     const after = first.value.compareCall.arguments;
     expect(after).toMatchObject({ since });
@@ -65,6 +96,7 @@ test('compare saved diagnostics across all pages, without certifying lost templa
     const moved = await check(after);
     expect(moved.value, moved.text).toMatchObject({ totals: { added: 0, absent: 0, relocated: first.value.count } });
     expect(moved.text).toContain('Duplicate reports');
+    expect(moved.text).toContain(since.slice(0, 8));
     app.save(filePath, '<p>OK</p>');
     const noLonger = await check(after);
     expect(noLonger.value).toMatchObject({ totals: { added: 0, absent: first.value.count } });
@@ -75,6 +107,42 @@ test('compare saved diagnostics across all pages, without certifying lost templa
     expect(loose.text).toContain('no compiled template resource');
     expect((await check(after)).value).toMatchObject({ comparison: 'unavailable' });
     expect((await check({ filePath, view: 'baseline' })).value).not.toHaveProperty('baselineId');
+  } finally { await app.close(); }
+}, 90_000);
+
+test('only validated baselines consume session slots, and a policy change cannot clear a previous report', async () => {
+  class Registry extends SemanticRuntimeSessionRegistry {
+    rejectNext = false;
+    override async run<T>(options: SemanticRuntimeSessionRegistryOptions, read: SemanticRuntimeSessionOperation<T>) {
+      const result = await super.run(options, read);
+      if (this.rejectNext) {
+        this.rejectNext = false;
+        throw new Error('Rejected after reading');
+      }
+      return result;
+    }
+  }
+  const registry = new Registry();
+  const app = setup(registry);
+  const check = (args: object) => app.ask<Check>('aurelia_check', args);
+  const capture = { view: 'baseline' };
+  try {
+    app.save('legacy.ts', 'export const count: number = "missing";');
+    const original = await check(capture);
+    const compare = original.value.compareCall.arguments;
+    expect(original.value.count).toBeGreaterThan(0);
+    for (let i = 1; i < 8; ++i) await check(capture);
+    registry.rejectNext = true;
+    await expect(check(capture)).rejects.toThrow('Rejected after reading');
+    const same = await check(compare);
+    expect(same.value).toMatchObject({ comparison: 'reported', totals: { unchanged: original.value.count } });
+    expect(same.text).toContain('findings remain');
+    app.save('aurelia.project.json', JSON.stringify({
+      version: 1, findings: { 'aurelia.analysis.dynamic-registration-spread': 'off' },
+    }));
+    expect((await check(compare)).value).toMatchObject({ comparison: 'unavailable', reason: expect.stringContaining('scope changed') });
+    await check(capture);
+    expect((await check(compare)).value).toMatchObject({ comparison: 'unavailable', reason: expect.stringContaining('expired') });
   } finally { await app.close(); }
 }, 90_000);
 
@@ -106,9 +174,41 @@ test('one migration task distinguishes release rule sites from router proposals 
     expect((await migration({ compareTo: '2.0.0-rc.2', rowId })).result).toBe('invalid');
     await expect(migration({ compareTo, siteId: rowId })).rejects.toThrow(/router-only/);
     await expect(migration({ compareTo: router, area: 'expressions' })).rejects.toThrow(/routing only/);
+    await expect(migration({ compareTo, view: 'navigation' })).rejects.toThrow(/router proposal/);
     expect((await migration({ compareTo: router })).value).toMatchObject({ area: 'routing', sites: expect.any(Array) });
     app.save('app.html', '<!-- save -->' + html);
     expect((await migration({ compareTo, rowId })).result).toBe('invalid');
     expect((await migration(more)).result).toBe('invalid');
+  } finally { await app.close(); }
+}, 90_000);
+
+test('zero navigation sites can still have a changed route factory under the very same proposal', async () => {
+  const app = setup();
+  const compareTo = 'redesign-2595-a46dfd2565';
+  const ask = (args: object) => app.ask<{
+    rulesCall: { arguments: object };
+    navigationCall: { arguments: object };
+    rows: { id: string; rule: string }[];
+  }>('aurelia_migration', args);
+  try {
+    app.save('app.html', '<au-viewport></au-viewport>');
+    app.save('app.ts', declarations.replace('routes:[', "routes:[{path:'later',component:()=>import('./later')},"));
+    app.save('later.ts', 'export class Later {}');
+    const inventory = await ask({ compareTo, page: { size: 0 } });
+    expect(inventory.value).toMatchObject({
+      view: 'navigation', totals: { sites: 0 }, rulesCall: { arguments: { compareTo, view: 'rules' } },
+    });
+    expect(inventory.text).toContain('No navigation sites');
+    const request = inventory.value.rulesCall.arguments;
+    const rules = await ask({ ...request, status: 'changed' });
+    expect(rules.value, rules.text).toMatchObject({
+      view: 'rules', scope: 'router-only',
+      rows: expect.arrayContaining([expect.objectContaining({ rule: 'router.lazy-factory', area: 'routing' })]),
+    });
+    const rowId = rules.value.rows.find(row => row.rule === 'router.lazy-factory')!.id;
+    expect((await ask({ ...request, rowId })).value.rows).toHaveLength(1);
+    expect((await ask(rules.value.navigationCall.arguments)).value).toMatchObject({
+      view: 'navigation', target: compareTo, totals: { sites: 0 },
+    });
   } finally { await app.close(); }
 }, 90_000);

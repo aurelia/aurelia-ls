@@ -21,7 +21,12 @@ function commandName(name: string): string {
 
 function lookup(operations: readonly AureliaToolOperation[], command: string): AureliaToolOperation {
   const operation = operations.find(tool => tool.name === command || commandName(tool.name) === command);
-  if (!operation) throw new Error(`Unknown command '${command}'. Use list to inspect available commands.`);
+  if (!operation) {
+    const hint = command === 'router-migration' || command === 'aurelia_router_migration'
+      ? 'Use --tasks migration --help for the unified comparison.'
+      : 'Use list for expert commands or --tasks list for task commands.';
+    throw new Error(`Unknown command '${command}'. ${hint}`);
+  }
   return operation;
 }
 
@@ -53,6 +58,7 @@ async function runLines(operations: readonly AureliaToolOperation[], cwd: string
     try {
       const { name, arguments: args } = lineRequest.parse(JSON.parse(line));
       const operation = lookup(operations, name);
+      if (tasks) validateInvocationInput(commandName(operation.name), args);
       normalizeInvocationPaths(args, cwd, tasks && 'workspaceRoot' in operation.inputSchema.shape);
       result = (await operation.invoke(args)).structuredContent;
     } catch (error) {
@@ -85,7 +91,7 @@ export async function runAureliaCli(args: readonly string[], defaultMode: Output
         process.stdout.write(describe(operation, args.includes('--json'), tasks) + '\n');
         return;
       }
-      const { input, outputMode } = parseInvocation(operation, args.slice(1), defaultMode);
+      const { input, outputMode } = parseInvocation(operation, args.slice(1), defaultMode, tasks);
       if (operation.name === 'aurelia_check' && (input.view === 'baseline' || input.since != null)) {
         throw new Error('Diagnostic comparisons need one retained session. Use --tasks --jsonl for both the baseline and the check after saving.');
       }
@@ -111,7 +117,7 @@ type OutputMode = 'json' | 'text';
 /** The operation owns the accepted fields and their domains. The CLI
  * only decodes scalar spellings and the convenience aliases for nested
  * selectors. All paths (flags, JSON and line mode) still go through invoke. */
-export function parseInvocation(operation: AureliaToolOperation, args: readonly string[], defaultMode: OutputMode) {
+export function parseInvocation(operation: AureliaToolOperation, args: readonly string[], defaultMode: OutputMode, tasks = false) {
   const command = commandName(operation.name);
   const fields = operation.inputSchema.shape;
   const input = Object.create(null) as Record<string, unknown>;
@@ -163,7 +169,8 @@ export function parseInvocation(operation: AureliaToolOperation, args: readonly 
       } else if (field instanceof z.ZodString || field instanceof z.ZodEnum || field instanceof z.ZodLiteral) {
         input[name] = take();
       } else {
-        throw new Error(`Unknown argument '${key}'. Use ${command} --help for its input schema.`);
+        if (command === 'framework' && key === '--compareTo') throw new Error(compareHint);
+        throw new Error(`Unknown argument '${key}'. Use ${tasks ? '--tasks ' : ''}${command} --help for its input schema.`);
       }
     }
   }
@@ -178,7 +185,12 @@ function parseOutputMode(value: string, key: string): OutputMode {
   throw new Error(`${key} expects json or text.`);
 }
 
+const compareHint = 'Use --tasks migration --compareTo <target> to compare. See --tasks migration --help.';
+
 function validateInvocationInput(command: string, input: Record<string, unknown>): void {
+  if (command === 'framework' && input.compareTo != null) {
+    throw new Error(compareHint);
+  }
   if (command === 'router-overview' && input.page != null) {
     throw new Error('router-overview uses --rowPageSize because it samples multiple row families; use app-query with a specific router query kind when you need cursor paging.');
   }
@@ -352,6 +364,7 @@ function formatZodError(error: z.ZodError): string {
     .map((issue) => {
       const path = issue.path.length === 0 ? 'input' : issue.path.join('.');
       if (issue.code === 'invalid_value') {
+        if (path === 'compareTo') return `compareTo: choose a specific target: ${issue.values.join(', ')}.`;
         if (path === 'queryKind') {
           return 'queryKind: unsupported query kind; run app-query-catalog for supported values.';
         }

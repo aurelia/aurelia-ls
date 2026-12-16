@@ -68,7 +68,7 @@ export function authoredSourceHostPath(
 }
 
 export function authoredSourcePositionForOffset(
-  source: AuthoredSourceText,
+  source: Pick<AuthoredSourceText, 'lineStarts'>,
   offset: number,
 ): { readonly line: number; readonly character: number } {
   const line = authoredSourceLineIndexForOffset(source.lineStarts, offset);

@@ -112,7 +112,7 @@ export function routerTask(
   }, pagePolicy);
   const { rows, ...inventory } = answer.value;
   const summary = `${scopeLabel} ${advice == null ? '' : 'Status counts are by placement. '}${answer.summary}`;
-  const report = { area: 'routing', ...inventory, summary };
+  const report = { area: 'routing', view: 'navigation', ...inventory, summary };
   const { totals, selected, pageCounts, revision, targetRevision, activeProfile, manualChecks } = inventory;
   if (advice == null) {
     return {
@@ -125,6 +125,11 @@ export function routerTask(
   });
   const nextCall = next && call({ filePath, offset, kind, status, siteId, rowId, page: next });
   const siteCall = site && call(site);
+  // The navigation inventory is not the project rule report. In particular
+  // lazy route setup can change even in an app without a single link.
+  const rulesCall = siteId || rowId || page?.cursor ? null : {
+    name: 'aurelia_migration', arguments: { workspaceRoot, projectKey, compareTo, view: 'rules' },
+  };
   // Only project a decision the shared reader has already issued. A
   // proof request goes through the same inventory and whole-site checks.
   const review = !input.detail && editReview && editReview.status !== 'omitted' ? editReview : null;
@@ -271,8 +276,9 @@ export function routerTask(
   const header = [
     scopeLabel,
     `${projectKey} · ${activeProfile} → ${compareTo} · coverage=${answer.coverage}`,
-    ...(totals.sites === 0 ? ['No sites observed. Verify router registration and analysis scope.'] : []),
+    ...(totals.sites === 0 ? ['No navigation sites observed. Verify registration and check route rules separately.'] : []),
     ...editReviewLines(editReview, location),
+    ...(rulesCall ? ['Project rules (including route setup; do not add counts): ' + JSON.stringify(rulesCall)] : []),
     counts('Project', totals),
     counts('Selected', selected) + ` Page: ${count(pageCounts.rows, 'placement')} / ${count(pageCounts.sites, 'site')}.`,
     'Workspace-relative paths @ UTF-16 start..end (exclusive). A site can span statuses and pages.',
@@ -284,7 +290,7 @@ export function routerTask(
   ];
   return {
     answer: { ...answer, summary, value: {
-      ...report, guidance, nextCall, siteCall, proofCall, editReview: view, sites: wide ? withUnpaired(direct) : compact,
+      ...report, guidance, rulesCall, nextCall, siteCall, proofCall, editReview: view, sites: wide ? withUnpaired(direct) : compact,
     } },
     text: [...header, ...lines].map(oneLine).join('\n'),
   };

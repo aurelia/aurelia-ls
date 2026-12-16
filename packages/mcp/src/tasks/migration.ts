@@ -13,14 +13,22 @@ import {
   type SemanticMigrationArea,
   type SemanticMigrationCounts,
   type SemanticMigrationRow,
+  type SemanticMigrationStatus,
   type SemanticRuntimeAnswer,
+  type SemanticRuntimePageInput,
 } from '@aurelia-ls/semantic-runtime';
 import { oneLine } from '../router-migration.js';
 import { routerTask, type RouterTaskInput } from './router.js';
 
-interface MigrationInput extends Omit<RouterTaskInput, 'compareTo'> {
+interface MigrationInput extends Pick<RouterTaskInput, 'offset' | 'kind' | 'siteId' | 'detail'> {
+  readonly workspaceRoot: string;
   readonly compareTo: SemanticFrameworkProfile;
+  readonly view?: 'rules' | 'navigation';
   readonly area?: SemanticMigrationArea;
+  readonly filePath?: string;
+  readonly rowId?: string;
+  readonly status?: SemanticMigrationStatus | 'not-ours';
+  readonly page?: SemanticRuntimePageInput;
 }
 
 function totals(counts: SemanticMigrationCounts): string {
@@ -36,14 +44,16 @@ export function migrationTask(
   const { workspaceRoot, compareTo, area, status, filePath, rowId, page } = input;
   if (isRouterRedesignProfile(compareTo)) {
     if (area != null && area !== 'routing') throw new TypeError('This proposal covers routing only. Use aurelia_framework for other targets.');
-    return routerTask(context, projectKey, { ...input, compareTo });
+    if (input.view !== 'rules') return routerTask(context, projectKey, { ...input, compareTo });
+  } else if (input.view === 'navigation') {
+    throw new TypeError('Navigation placements require an exact router proposal. Omit view for this target.');
   }
 
   if (input.kind || input.siteId || input.detail || input.offset != null || status === 'not-ours') {
-    throw new TypeError('kind, siteId, detail, offset and not-ours are specific to router-only proposals. Use area, status, filePath or a returned rowId.');
+    throw new TypeError('kind, siteId, detail, offset and not-ours are specific to navigation under router-only proposals. Use area, status, filePath or a returned rule rowId.');
   }
   if (rowId && (area || status || filePath || page)) {
-    throw new TypeError('Use rowId with the project and comparison target only.');
+    throw new TypeError('Keep projectKey, compareTo and view. Replace the filters and page with rowId.');
   }
   const answer = context.runtime.frameworkReport({ projectKey, compareTo, inquiryProfile: 'mcp-orientation' });
   if (answer.result !== Result.Answered) return { answer: { ...answer, value: {} }, text: answer.summary };
@@ -81,14 +91,18 @@ export function migrationTask(
       text: oneLine(summary + ' Repeat the comparison without a cursor or finding ID.'),
     };
   }
+  const pin = { workspaceRoot, projectKey, compareTo };
+  const navigationCall = report.scope === 'router-only'
+    ? { name: 'aurelia_migration', arguments: { ...pin, view: 'navigation' } } : null;
   const nextCall = window.page.nextCursor == null ? null : {
     name: 'aurelia_migration',
-    arguments: { workspaceRoot, projectKey, compareTo, area, status, filePath,
+    arguments: { ...pin, view: 'rules', area, status, filePath,
       page: { size: window.page.size || 5, cursor: window.page.nextCursor } },
   };
   const focused = !!(file || status || area || rowId);
   const scope = { area, status, filePath, rowId };
-  const guidance = 'After saving, restart without IDs or cursors. aurelia_check uses the active rules.';
+  const guidance = 'To focus a rule, keep projectKey and compareTo, set view=rules and replace filters with rowId. '
+    + 'After saving, restart without IDs or cursors. aurelia_check uses the active rules.';
   const location = ({ source }: SemanticMigrationRow) => source
     ? path.relative(workspaceRoot, source.filePath).split(path.sep).join('/') + `@${source.start}..${source.end}`
     : 'project rule';
@@ -112,7 +126,7 @@ export function migrationTask(
   const selection = `${filters.join(' · ') || 'All areas'}: ${selected.length} evidence rows; ${window.rows.length} shown.`;
   const overall = 'Project rule sites: ' + totals(counts) + '.';
   const lines = [
-    `${projectKey} · ${from} → ${target.label} · comparison only · ${report.coverage}`,
+    `${projectKey} · ${from} → ${target.label} · rule comparison only · ${report.coverage}`,
     focused ? selection : overall,
     ...(focused ? evidence : areas.map(a => `  ${a.area}: ${totals(a.counts)}`)),
     focused ? overall : selection,
@@ -120,12 +134,13 @@ export function migrationTask(
     ...(file && counts.gap ? ['File filter excludes project rule gaps. Remove filePath to inspect them.'] : []),
     ...(!focused ? evidence : []),
     'Workspace-relative paths @ UTF-16 start..end (exclusive). ' + guidance,
+    ...(navigationCall ? ['Project navigation sites: ' + JSON.stringify(navigationCall)] : []),
     ...(nextCall ? ['Next call: ' + JSON.stringify(nextCall)] : []),
   ];
   return {
     answer: { ...answer, summary: focused ? selection + ' ' + report.summary : report.summary, page: window.page,
       coverage: answer.coverage === Coverage.Complete && report.coverage === 'open' ? Coverage.Open : answer.coverage,
-      value: { ...report, filter: scope, rows: window.rows, guidance, nextCall } },
+      value: { ...report, view: 'rules', filter: scope, rows: window.rows, guidance, nextCall, navigationCall } },
     text: lines.map(oneLine).join('\n'),
   };
 }
