@@ -5,6 +5,7 @@ import { declarations, routerReviewApp } from '../../semantic-runtime/test/suppo
 import { SemanticRuntimeSessionRegistry } from '../src/session-registry.js';
 import { aureliaTaskOperations } from '../src/tasks/index.js';
 import { routerTask } from '../src/tasks/router.js';
+import { readRouterMigration } from '../src/router-migration.js';
 
 test('a filtered task page keeps other mounts visible without consuming them or repeating the selected site', async () => {
   const app = routerReviewApp();
@@ -54,7 +55,33 @@ new Aurelia().register(StandardConfiguration,RouterConfiguration).app({host:docu
     expect(call).toEqual({
       name: 'aurelia_router_migration', arguments: { workspaceRoot, projectKey, compareTo, siteId, page: { size: 8 } },
     });
-    expect((await ask({ siteId, page: { size: 1 } })).answer.value).toMatchObject({ editReview: null });
+    // A caller-selected small first page can expand into a review. Its
+    // continuation is not another invitation to start the same read.
+    const short = await ask({ siteId, page: { size: 1 } });
+    expect(short.answer.value).toMatchObject({ editReview: null, siteCall: call });
+    const tail = await ask({ siteId, page: { size: 1, cursor: short.answer.page!.nextCursor! } });
+    expect(tail.answer.value).toMatchObject({ editReview: null, nextCall: null, siteCall: null });
+    expect(tail.text).toContain('No change review on a continuation');
+    expect(tail.text).not.toContain('Site call:');
+
+    // Exercise both server limits against the very same two issued rows.
+    for (const [policy, reason] of [
+      [{ maxSize: 1 }, '2 placements exceed'],
+      [{ maxSize: 8, maxRowsJsonBytes: 1 }, 'page byte limit'],
+    ] as const) {
+      const limited = (cursor?: string) => sessions.run(options, context => readRouterMigration(context, {
+        projectKey, target: compareTo, siteId, page: { size: policy.maxSize, cursor },
+      }, policy));
+      const start = await limited();
+      expect(start.answer.page).toMatchObject({ totalRows: 2, returnedRows: 1 });
+      expect(start).toMatchObject({ editReview: null, site: null, next: { cursor: expect.any(String) } });
+      expect(start.guidance).toContain(reason);
+      expect(start.guidance).toContain('nextCall');
+      const end = await limited(start.next!.cursor);
+      expect(end).toMatchObject({ editReview: null, site: null, next: null });
+      expect(end.guidance).not.toMatch(/nextCall|Use siteId/u);
+      expect(end.answer.value.rows[0]!.id).not.toBe(start.answer.value.rows[0]!.id);
+    }
     const site = await ask(call.arguments);
     expect(site.text).toContain('Change review [refused]');
     expect(site.answer.value).toMatchObject({

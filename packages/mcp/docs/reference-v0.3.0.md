@@ -371,8 +371,11 @@ project, view and target. Use a fresh page large enough for every placement.
 Check `structuredContent.value.value.editReview`:
 
 - `null`: no change review on a list, filtered request, partial page or
-  continuation. A row alternative describes a possible spelling on the
-  proposal, **not** a verified edit. Compact lists need not print them all.
+  continuation. A small initial page may offer a larger `siteCall`.
+  Once the site exceeds the placement or byte limit, follow `nextCall`
+  for manual inspection. The last page does not certify the combined
+  rows or send you back to the first page. A row alternative describes
+  a possible spelling on the proposal, **not** a verified edit.
 - `refused`: inspect `reason` and the unedited placements. A change that
   works under North can still navigate to the wrong page under South.
   The original proposal pin is comparison-only.

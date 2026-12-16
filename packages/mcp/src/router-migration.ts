@@ -110,15 +110,24 @@ export function readRouterMigration(
   const valid = answer.result === SemanticRuntimeAnswerResult.Answered;
   const next = valid && page?.nextCursor != null ? { size: page.size || defaultSize, cursor: page.nextCursor } : null;
   const { siteId, kind, status, source, owner, rowId } = request;
-  const focused = siteId != null && kind == null && status == null && source == null
-    && owner == null && rowId == null && request.page?.cursor == null;
+  const wholeSite = siteId != null && kind == null && status == null && source == null
+    && owner == null && rowId == null;
+  const focused = wholeSite && request.page?.cursor == null;
   const onlySite = valid && value.pageCounts.sites === 1 ? value.rows[0]?.siteId : null;
   const editReview = focused && onlySite === siteId && value.rows.length === value.selected.rows
     ? readEdit(context, siteId, answer) : null;
   const size = pagePolicy.maxSize ?? defaultSize;
-  const site = onlySite && !editReview && (!focused || page?.size !== size)
+  // Only an intentionally small first page can benefit from a larger
+  // retry. A continuation must not send callers back into the same drain.
+  const review = editReview ? 'reviewed'
+    : !wholeSite || !valid ? 'inspect'
+    : !focused ? 'continuation'
+    : value.selected.rows > size ? 'placements'
+    : page?.byteClamped ? 'bytes'
+    : 'inspect';
+  const site = onlySite && review === 'inspect' && (!focused || page?.size !== size)
     ? { siteId: onlySite, page: { size } } : null;
-  const guidance = valid ? migrationGuidance(value, next != null, editReview != null) : null;
+  const guidance = valid ? migrationGuidance(value, next != null, review, size) : null;
   return { answer, editReview, site, next, guidance };
 }
 
@@ -146,15 +155,27 @@ export function projectRouterMigration(
   };
 }
 
-function migrationGuidance(value: SemanticRouterMigrationResult, hasNext: boolean, reviewed: boolean): string {
+function migrationGuidance(
+  value: SemanticRouterMigrationResult, hasNext: boolean,
+  review: 'reviewed' | 'inspect' | 'continuation' | 'placements' | 'bytes', limit: number,
+): string {
   const restart = 'After saving, restart without IDs or cursor. An empty result does not verify compatibility.';
   if (value.totals.rows === 0) return restart;
   if (value.selected.rows === 0) return 'No matches. Remove the filters to see other sites. ' + restart;
   if (value.pageCounts.rows === 0) return (hasNext
     ? 'Follow nextCall to inspect the selected rows. '
     : 'End of selected rows. ') + restart;
-  const focus = reviewed ? '' : 'Use siteId alone for a read-only change review (all placements in one page, no filters or cursor). '
-    + 'A rowId selects only one placement. Alternatives are not verified edits. ';
+  let focus = '';
+  if (review === 'inspect') {
+    focus = 'Use siteId alone to inspect every placement. A read-only change review requires all placements on one fresh page. '
+      + 'A rowId selects only one placement. Alternatives are not verified edits. ';
+  } else if (review !== 'reviewed') {
+    focus = review === 'continuation' ? 'No change review on a continuation. '
+      : review === 'placements' ? `This site's ${value.selected.rows} placements exceed the single-page review limit of ${limit}. `
+      : 'The whole site does not fit within the page byte limit for a change review. ';
+    if (hasNext) focus += 'Follow nextCall to inspect the remaining placements. ';
+    focus += 'Review the site manually. Combining pages does not verify an edit. ';
+  }
   return focus + 'Prior URLs are from these saved sources under active rules, not earlier files. '
     + 'Record the href and written URL separately before editing. ' + restart;
 }

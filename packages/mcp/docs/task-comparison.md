@@ -94,7 +94,10 @@ refusals are answers: inspect their status and coverage, not just exit code.
   imported file, provide the consuming app's `projectKey`; reading a dependency
   does not grant edit scope. Follow `siteCall` when offered to request the
   [read-only change review](reference-v0.3.0.md#review-one-source-change-without-writing).
-  It requires the complete site on a fresh page (task limit: eight placements).
+  It requires the complete site on a fresh page (task limit: eight placements,
+  also subject to a byte budget). If the site won't fit, use `nextCall` to
+  inspect the remaining placements manually. Joining pages cannot produce
+  a verified edit.
   Before any external change record both the rendered link and written URL.
   A fresh comparison can't recover old bookmarks. Neither proposal pin is GA.
 - Offline examples are not checked against the selected app. Documentation
