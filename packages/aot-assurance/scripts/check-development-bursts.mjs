@@ -168,10 +168,36 @@ async function exercise() {
     assert.equal(await page.locator('#counter').textContent(), counter);
     record('bad-burst-keeps-app');
 
-    await burst(widget, independent.replace('original', 'restored'), original);
-    await page.waitForFunction(() => window.live && document.querySelector('#independent').textContent === 'restored'
-      && !document.querySelector('vite-error-overlay'));
-    await compare('repair-and-undo', { ...expected, stock: [], color: 'rgb(31, 69, 107)', widget: 'restored' });
+    // Let the new tab miss the module-error broadcasts while the first tab
+    // remains connected. Its Vite client must still learn about the failure.
+    const late = await browser.newPage();
+    const release = Promise.withResolvers();
+    try {
+      await late.route('**/@vite/client', async route => {
+        await release.promise;
+        await route.continue();
+      });
+      const failed = late.waitForResponse(r => r.url().endsWith('/src/main.ts') && r.status() === 500);
+      await late.goto(url, { waitUntil: 'commit' });
+      await failed;
+      await server.waitForRequestsIdle();
+      release.resolve();
+      await late.waitForFunction(() => document.querySelector('vite-error-overlay')?.shadowRoot?.textContent?.includes('my-app.html'));
+      assert.equal(await late.locator('#heading').count(), 0);
+      record('late-client-has-diagnostic');
+
+      await burst(widget, independent.replace('original', 'restored'), original);
+      for (const client of [page, late]) {
+        await client.waitForFunction(() => window.live && document.querySelector('#independent').textContent === 'restored'
+          && !document.querySelector('vite-error-overlay'));
+      }
+      const repaired = { ...expected, stock: [], color: 'rgb(31, 69, 107)', widget: 'restored' };
+      assert.deepEqual(await interact(late), repaired);
+      await compare('repair-and-undo', repaired);
+    } finally {
+      release.resolve();
+      await late.close();
+    }
   } finally {
     await page.close();
     await server.close();

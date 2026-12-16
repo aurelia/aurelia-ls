@@ -1,6 +1,9 @@
 import { isAbsolute, relative, sep } from "node:path";
 import { realpathSync } from "node:fs";
-import { isCSSRequest, isFileLoadingAllowed, type DevEnvironment, type HotUpdateOptions, type ViteDevServer } from "vite";
+import {
+  isCSSRequest, isFileLoadingAllowed, type DevEnvironment, type ErrorPayload,
+  type HotUpdateOptions, type NormalizedHotChannelClient, type ViteDevServer,
+} from "vite";
 import { AotViteError } from "./aot-vite-error.js";
 import type { AotBuildSession } from "./contracts.js";
 import { sourcePathKey } from "./framework-links.js";
@@ -55,7 +58,7 @@ export class Development {
   #external = new Set<string>();
   #active: AotBuildSession | undefined;
   #epoch = 0;
-  #failed = false;
+  #failure: ErrorPayload | undefined;
   #closed = false;
   #pending: Promise<unknown> = Promise.resolve();
 
@@ -64,15 +67,29 @@ export class Development {
     private readonly environment: DevEnvironment,
     private readonly open: Open,
     private readonly discard: () => void,
-  ) {}
+  ) {
+    // Vite buffers a broadcast error only while there are no clients. With
+    // another tab open a new page can fail all its module requests before
+    // connecting, leaving it blank. Replay only to that newly joined client.
+    environment.hot.on("vite:client:connect", this.#replayFailure);
+  }
+
+  readonly #replayFailure = (_data: unknown, client: NormalizedHotChannelClient): void => {
+    if (this.#failure && this.server.config.server.hmr !== false) client.send(this.#failure);
+  };
+
+  #failureFor(error: unknown): ErrorPayload {
+    const { message } = developmentError(this.server, error);
+    return { type: "error", err: { message, stack: "", plugin: "aurelia-aot" } };
+  }
 
   start(): Promise<void> {
     const opening = this.#compile().then(session => {
       if (!this.#closed) this.#active = session;
-    }, () => {
+    }, error => {
       // Keep listening. The same rejected session is observed by the requesting module,
       // so Vite can display its overlay even on an invalid first boot.
-      this.#failed = true;
+      if (!this.#closed) this.#failure = this.#failureFor(error);
     });
     this.#pending = opening;
     return opening;
@@ -116,14 +133,14 @@ export class Development {
     const { file, type } = event;
     if (this.#closed) return;
     if (!this.#files.has(sourcePathKey(file))
-      && !(local(this.server.config.root, file) && (this.#failed || type !== "update")
+      && !(local(this.server.config.root, file) && (this.#failure || type !== "update")
         && /\.(?:[cm]?[jt]sx?|html|json)$/iu.test(file))) return;
 
     const epoch = ++this.#epoch;
     const run = async (): Promise<[] | void> => {
       if (this.#closed || epoch !== this.#epoch) return [];
       const before = this.#active;
-      const normal = before != null && !this.#failed && independent(event, before);
+      const normal = before != null && !this.#failure && independent(event, before);
       if (normal && isCSSRequest(file) && before.isCurrent?.() === true) return;
       const old = before?.hotTemplateFor?.({ sourcePath: file });
       this.#active = undefined;
@@ -138,7 +155,7 @@ export class Development {
         this.environment.moduleGraph.invalidateAll();
         this.#active = session;
         if (!notify) {
-          this.#failed = false;
+          this.#failure = undefined;
           return;
         }
         // A style or independent widget event can arrive first in a multi-file
@@ -146,23 +163,22 @@ export class Development {
         // will see equal revisions, although the mounted client is still old.
         if (normal && session.ownsSource?.({ sourcePath: file }) === false
           && session.sameInputsExceptTextOf?.(before, { sourcePath: file })) return;
-        if (!this.#failed && old && updated && old.key === updated.key && old.signature === updated.signature) {
+        if (!this.#failure && old && updated && old.key === updated.key && old.signature === updated.signature) {
           if (old.revision !== updated.revision) {
             this.environment.hot.send("aurelia-aot:text", {
               key: old.key, from: old.revision, to: updated.revision, fields: updated.fields,
             });
           }
         } else {
-          this.#failed = false;
+          this.#failure = undefined;
           this.environment.hot.send({ type: "full-reload", path: "*" });
         }
       } catch (error) {
         if (this.#closed || epoch !== this.#epoch) return [];
-        this.#failed = true;
+        this.#failure = this.#failureFor(error);
         this.environment.moduleGraph.invalidateAll();
-        const { message } = developmentError(this.server, error);
-        if (notify) this.environment.hot.send({ type: "error", err: { message, stack: "", plugin: "aurelia-aot" } });
-        else this.environment.logger.error(message);
+        if (notify) this.environment.hot.send(this.#failure);
+        else this.environment.logger.error(this.#failure.err.message);
       }
       return [];
     };
@@ -173,6 +189,8 @@ export class Development {
 
   close(): void {
     this.#closed = true;
+    this.environment.hot.off("vite:client:connect", this.#replayFailure);
+    this.#failure = undefined;
     this.#active = undefined;
     this.#files.clear();
     this.discard();
