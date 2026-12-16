@@ -90,8 +90,7 @@ export function collectRetainedCompilerRegistrationPressure(
   app: SemanticApp,
   removedOperationHandles: ReadonlySet<string>,
 ): readonly RuntimeRegistrationRequirementReason[] {
-  app.requireCurrent();
-  const { diWorld, configuredSyntax } = app.emission.appWorld;
+  const { diWorld, configuredSyntax } = app.readCurrentEmission().appWorld;
   const catalogs = new Map(configuredSyntax.catalogEmission.catalogs.map((catalog) => [catalog.productHandle, catalog]));
   const reasons: RuntimeRegistrationRequirementReason[] = [];
   for (const operation of diWorld.registrationOperations) {
@@ -108,6 +107,8 @@ export function collectRetainedCompilerRegistrationPressure(
       ));
     }
   }
+  // The caller supplies removedOperationHandles.has; do not assume it is inert.
+  app.requireCurrent();
   return reasons;
 }
 

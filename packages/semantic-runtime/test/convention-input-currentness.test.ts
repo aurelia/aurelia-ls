@@ -3,7 +3,12 @@ import { expect, test, vi } from 'vitest';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { SemanticRuntimeAnalysisCurrentnessError } from '../src/kernel/analysis-currentness.js';
 import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
-import { materializeSemanticAppTemplateCompilerHandoffs } from '../src/template/browser-template.js';
+import {
+  collectRetainedCompilerRegistrationPressure,
+  materializeSemanticAppStandardConfigurationSourceAttachments,
+  materializeSemanticAppTemplateCompilerHandoffs,
+  semanticAppNeedsRuntimeCompositionAnalysis,
+} from '../src/template/browser-template.js';
 import * as requirements from '../src/template/runtime-registration-requirements.js';
 import { MutableProjectSourceOverlay } from './support/incremental-conformance.js';
 
@@ -21,12 +26,13 @@ const options = {
 async function build() {
   const overlay = new MutableProjectSourceOverlay();
   overlay.write(view, before);
+  const host = new NodeSemanticRuntimeProjectInputHost(overlay);
   const runtime = await createSemanticRuntime({
     workspaceRoot: root, projectDiscovery: 'single-root',
-    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(overlay)),
+    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(host),
   });
   runtime.frameworkSupport.selectBuildCompilerTarget('rc2');
-  return { runtime, overlay };
+  return { runtime, overlay, host };
 }
 
 test('a held app checks its convention HTML even without an import, event or subsequent openApp', async () => {
@@ -75,4 +81,30 @@ test('a convention edit during projection vetoes publication without a watcher n
     expect(projection).toHaveBeenCalledTimes(1);
     expect(app.isCurrent()).toBe(false);
   } finally { projection.mockRestore(); runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
+test('build projections share a single ingress proof and validate after an external selector', async () => {
+  const { runtime, overlay, host } = await build();
+  try {
+    const app = await runtime.openApp(options);
+    const read = vi.spyOn(host, 'readFile');
+    const templateReads = () => read.mock.calls.filter(([file]) => path.resolve(file) === view).length;
+    semanticAppNeedsRuntimeCompositionAnalysis(app);
+    expect(templateReads()).toBe(1);
+    read.mockClear();
+    materializeSemanticAppTemplateCompilerHandoffs({ app });
+    expect(templateReads()).toBe(2);
+    read.mockClear();
+    materializeSemanticAppStandardConfigurationSourceAttachments(app);
+    expect(templateReads()).toBe(2);
+
+    const selector = new Set<string>();
+    const has = vi.spyOn(selector, 'has').mockImplementation(() => {
+      overlay.write(view, after);
+      return false;
+    });
+    expect(() => collectRetainedCompilerRegistrationPressure(app, selector))
+      .toThrow(SemanticRuntimeAnalysisCurrentnessError);
+    expect(has).toHaveBeenCalled();
+  } finally { runtime.retireWorkspaceIncarnation(); }
 }, 60_000);

@@ -22,8 +22,7 @@ import type { TemplateResourceRuntimeAnalysisEmission } from './template-compila
 
 /** Demand discovery uses selected built-in definition identities, never an authored resource name. */
 export function semanticAppNeedsRuntimeCompositionAnalysis(app: SemanticApp): boolean {
-  app.requireCurrent();
-  return app.emission.templates.resources.some((resource) => resource.compilation.compiledTemplate.instructions.some(
+  return app.readCurrentEmission().templates.resources.some((resource) => resource.compilation.compiledTemplate.instructions.some(
     (instruction) => instruction instanceof HydrateElementInstruction
       && isRuntimeAuComposeInstruction(app.runtime.workspace.store, instruction),
   ));

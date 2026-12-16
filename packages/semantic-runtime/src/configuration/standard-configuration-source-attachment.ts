@@ -148,10 +148,10 @@ export class StandardConfigurationSourceAttachment {
 export function materializeSemanticAppStandardConfigurationSourceAttachments(
   app: SemanticApp,
 ): readonly StandardConfigurationSourceAttachment[] {
-  app.requireCurrent();
-  const appWorld = app.emission.appWorld;
+  const emission = app.readCurrentEmission();
+  const appWorld = emission.appWorld;
   const configuration = appWorld.configuration;
-  const sourceIndex = new StaticProjectEvaluationSourceIndex(app.emission.configuration.evaluation);
+  const sourceIndex = new StaticProjectEvaluationSourceIndex(emission.configuration.evaluation);
   const attachments = standardConfigurationRegistrationEffectsForAppWorld(
     app.runtime.workspace.store,
     appWorld,

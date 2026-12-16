@@ -245,10 +245,9 @@ export function materializeSemanticAppTemplateCompilerHandoffs(
   request: SemanticAppTemplateCompilerHandoffRequest,
 ): SemanticAppTemplateCompilerHandoffBatch {
   const app = request.app;
-  app.requireCurrent();
   // Every resource in a handoff belongs to one committed app world. Revalidate that world before
   // returning the detached batch, including the registration requirements projected below.
-  const emission = app.emission;
+  const emission = app.readCurrentEmission();
   const refusal = compilerInputRefusal(app, emission);
   const store = app.runtime.workspace.store;
   const requestedPaths = [...new Set(request.templateSourcePaths ?? [])];

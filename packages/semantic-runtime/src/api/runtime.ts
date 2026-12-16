@@ -4379,8 +4379,14 @@ export class SemanticApp {
   /** Complete app fan-in guarded by the exact app-analysis generation that produced it. */
   get emission(): AureliaAppWorldProjectEmission {
     return this.activeAnswerTransactionStack.length === 0
-      ? this.appGeneration.emission
+      ? this.readCurrentEmission()
       : this.appGeneration.readCommittedEmission();
+  }
+
+  /** @internal Detached build consumers need the full proof even on re-entry
+   * from a query whose own optimistic reads have not yet been validated. */
+  readCurrentEmission(): AureliaAppWorldProjectEmission {
+    return this.appGeneration.emission;
   }
 
   /** Default retained-answer graph guarded by the app generation whose answers it contains. */
