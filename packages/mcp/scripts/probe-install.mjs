@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 const packageName = '@aurelia-ls/mcp';
 const hash = data => createHash('sha256').update(data).digest('hex');
@@ -20,13 +20,14 @@ export function releaseArchive(filename, env = process.env) {
   const sha256 = hash(bytes);
   if (pinned) assert.equal(sha256, expected, 'Archive SHA-256 differs from release:pack');
   return {
-    file, specifier: pathToFileURL(file).href, sha256,
+    // npm encodes local paths itself. A file URL makes a space a literal "%20".
+    file, specifier: 'file:' + file.split(path.sep).join('/'), sha256,
     expectedVersion: filename == null ? version : undefined,
     integrity: 'sha512-' + createHash('sha512').update(bytes).digest('base64'),
   };
 }
 
-// No path supplied by a caller reaches cmd.exe. Put the literal tarball URI in package.json.
+// No path supplied by a caller reaches cmd.exe. Put the literal file spec in package.json.
 export function npmInstall(cwd, { ignoreScripts = true } = {}) {
   const args = ['install', '--no-fund', '--no-audit', ...(ignoreScripts ? ['--ignore-scripts'] : [])];
   const options = { cwd, encoding: 'utf8', windowsHide: true };

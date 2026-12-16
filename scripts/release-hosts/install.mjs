@@ -4,7 +4,6 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 
 export const read = file => JSON.parse(readFileSync(file, 'utf8'));
 export const write = (file, value) => writeFileSync(file, JSON.stringify(value, null, 2) + '\n');
@@ -45,7 +44,8 @@ export function archive(file, expected) {
   const bytes = readFileSync(resolved);
   assert.equal(digest(bytes), expected, 'Unexpected MCP archive');
   return {
-    file: resolved, specifier: pathToFileURL(resolved).href, sha256: expected,
+    // npm expects a local path, not a percent-encoded URL, after "file:".
+    file: resolved, specifier: 'file:' + resolved.split(path.sep).join('/'), sha256: expected,
     integrity: 'sha512-' + createHash('sha512').update(bytes).digest('base64'),
   };
 }

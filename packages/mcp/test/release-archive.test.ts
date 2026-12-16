@@ -16,7 +16,9 @@ test('release probes never choose an archive by age or silently switch after pac
     expect(() => releaseArchive(undefined, selection)).toThrow(/0\.4\.0\.tgz/);
     writeFileSync(archive, 'candidate');
     utimesSync(archive, 1, 1);
-    expect(releaseArchive(undefined, selection).file).toBe(archive);
+    const selected = releaseArchive(undefined, selection);
+    expect(selected.file).toBe(archive);
+    expect(selected.specifier).toBe('file:' + archive.split(path.sep).join('/'));
     expect(releaseArchive(stale, selection).file).toBe(stale);
 
     const pin = {
