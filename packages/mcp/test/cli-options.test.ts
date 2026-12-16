@@ -1,9 +1,31 @@
 import { expect, test } from 'vitest';
-import { parseInvocation } from '../src/cli.js';
+import { describeCommand, parseInvocation } from '../src/cli.js';
 import { AureliaMcpSemanticRuntimeAdapter } from '../src/runtime-adapter.js';
 import { aureliaToolOperations } from '../src/tools.js';
 import { SemanticRuntimeSessionRegistry } from '../src/session-registry.js';
 import { aureliaTaskOperations } from '../src/tasks/index.js';
+
+test('every project task advertises the repeatable paths it accepts, without changing JSON array names', async () => {
+  const registry = new SemanticRuntimeSessionRegistry();
+  try {
+    const tasks = aureliaTaskOperations(registry).filter(task => 'workspaceRoot' in task.inputSchema.shape);
+    expect(tasks.length).toBeGreaterThan(0);
+    for (const task of tasks) {
+      const help = describeCommand(task, false, true);
+      if ('page' in task.inputSchema.shape) expect(help).toContain('--jsonl');
+      const flags = Array.from(help.matchAll(/(--\w+) <path> \(repeatable\)/gu), match => match[1]!);
+      expect(flags).toEqual(['--projectRootHint', '--excludedWorkspaceRoot']);
+      expect(help).not.toMatch(/--(?:projectRootHints|excludedWorkspaceRoots)\b/u);
+      const parsed = parseInvocation(task, flags.flatMap(flag => [flag, 'one', flag, 'two']), 'text', true);
+      expect(parsed.input).toEqual({ projectRootHints: ['one', 'two'], excludedWorkspaceRoots: ['one', 'two'] });
+      expect(JSON.parse(describeCommand(task, true, true)).inputSchema.properties).toMatchObject({
+        projectRootHints: { type: 'array' }, excludedWorkspaceRoots: { type: 'array' },
+      });
+    }
+    const read = aureliaTaskOperations(registry).find(task => task.name === 'aurelia_read_guidance')!;
+    expect(describeCommand(read, false, true)).toMatch(/--view: .*Value: outline/u);
+  } finally { await registry.disposeAll(); }
+});
 
 test('CLI scalar flags follow the selected strict operation, including selectors previously available only as JSON', async () => {
   const registry = new SemanticRuntimeSessionRegistry();

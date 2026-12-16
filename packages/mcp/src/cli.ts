@@ -28,7 +28,14 @@ function lookup(operations: readonly AureliaToolOperation[], command: string): A
   return operation;
 }
 
-function describe(operation: AureliaToolOperation, json: boolean, tasks: boolean): string {
+// A repeatable CLI flag takes a single path. JSON/MCP take an array;
+// derive both help and parsing from this one mapping.
+const workspaceLists = [
+  { flag: '--projectRootHint', field: 'projectRootHints' },
+  { flag: '--excludedWorkspaceRoot', field: 'excludedWorkspaceRoots' },
+] as const;
+
+export function describeCommand(operation: AureliaToolOperation, json: boolean, tasks: boolean): string {
   const { name, description, inputSchema } = operation;
   const schema = z.toJSONSchema(inputSchema, { target: 'draft-7' });
   if (json) return JSON.stringify({ name, description, inputSchema: schema }, null, 2);
@@ -37,9 +44,12 @@ function describe(operation: AureliaToolOperation, json: boolean, tasks: boolean
     'Input: --input <JSON object> or --input - for stdin. Required fields marked *.',
     ...Object.entries(schema.properties ?? {}).map(([key, field]) => {
       if (tasks && key === 'workspaceRoot') return '  --workspaceRoot: optional, defaults to the current directory.';
-      if (key === 'page') return '  --pageSize / --pageCursor: use 0 for totals; reuse a cursor only with the same selectors.';
+      if (key === 'page') return '  --pageSize / --pageCursor: 0 for totals. Start paging in --jsonl and follow nextCall there. A new process can invalidate the cursor.';
       const description = typeof field === 'object' ? field.description ?? '' : '';
-      const choices = typeof field === 'object' && field.enum ? ' Choices: ' + field.enum.join(', ') : '';
+      const list = workspaceLists.find(item => item.field === key);
+      if (list) return `  ${list.flag} <path> (repeatable): ${description}`;
+      const choices = typeof field !== 'object' ? '' : field.enum ? ' Choices: ' + field.enum.join(', ')
+        : field.const !== undefined ? ' Value: ' + String(field.const) : '';
       return `  ${tasks ? '--' : ''}${key}${schema.required?.includes(key) ? '*' : ''}: ${description}${choices}`;
     }),
     'Use --help --json for exact nested fields and enum values.',
@@ -86,7 +96,7 @@ export async function runAureliaCli(args: readonly string[], defaultMode: Output
     } else {
       const operation = lookup(operations, command);
       if (args.includes('--help') || args.includes('-h')) {
-        process.stdout.write(describe(operation, args.includes('--json'), tasks) + '\n');
+        process.stdout.write(describeCommand(operation, args.includes('--json'), tasks) + '\n');
         return;
       }
       const { input, outputMode } = parseInvocation(operation, args.slice(1), defaultMode, tasks);
@@ -122,6 +132,7 @@ export function parseInvocation(operation: AureliaToolOperation, args: readonly 
   let outputMode = defaultMode;
   for (let i = 0; i < args.length; i++) {
     const key = args[i]!;
+    const list = workspaceLists.find(item => item.flag === key);
     const take = () => requireValue(args, i++, key);
     if (key === '-' || looksLikeJsonObject(key) || key === '--input') {
       Object.assign(input, parseJsonInput(key === '--input' ? take() : key));
@@ -131,8 +142,8 @@ export function parseInvocation(operation: AureliaToolOperation, args: readonly 
       outputMode = parseOutputMode(take(), key);
     } else if (key === '--workspaceRoot') {
       workspaceFlagTarget(command, input).workspaceRoot = take();
-    } else if (key === '--projectRootHint' || key === '--excludedWorkspaceRoot') {
-      addStringListValue(workspaceFlagTarget(command, input), key.slice(2) + 's', take());
+    } else if (list) {
+      addStringListValue(workspaceFlagTarget(command, input), list.field, take());
     } else if (key === '--sourceFilePath' && Object.hasOwn(fields, 'sourceFilePaths')) {
       addStringListValue(input, 'sourceFilePaths', take());
     } else if (key === '--authoringTemplateSourceFile') {
@@ -280,6 +291,7 @@ function taskUsage(operations: readonly AureliaToolOperation[]): string {
     '  node au-query.js find-guidance --query "custom element"',
     'Use <command> --help [--json] for its inputs. Pass --json for structured content or --input - for stdin.',
     'node au-query.js --jsonl accepts one {"name":"…","arguments":{…}} per line in a retained session.',
+    'For example, send {"name":"map","arguments":{"view":"projects"}} then send each nextCall in the same process.',
     'For a before/after check use view=baseline in that session, save your edits, then send its compareCall.',
   ].join('\n');
 }
