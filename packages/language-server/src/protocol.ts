@@ -16,6 +16,7 @@ import type {
   SemanticAnalysisLimitationRow,
   SemanticAnalysisLimitationsResult,
   SemanticAppQuery,
+  SemanticAppDiagnosticsResult,
   SemanticFrameworkCapabilityExplanation,
   SemanticFrameworkCapabilityExplanationContender,
   SemanticFrameworkReport,
@@ -56,6 +57,7 @@ import type { Diagnostic, Position, Range, WorkspaceEdit } from "vscode-language
 export const AureliaProtocolRequest = {
   SupportSnapshot: "aurelia/supportSnapshot",
   SourceOwnership: "aurelia/sourceOwnership",
+  CheckActiveFile: "aurelia/checkActiveFile",
   NativeHtmlScriptLibrary: "aurelia/getNativeHtmlScriptLibrary",
   AnalysisLimitations: "aurelia/analysisLimitations",
   BuildProfile: "aurelia/buildProfile",
@@ -88,6 +90,7 @@ type ServerMethod = Exclude<Method, typeof AureliaProtocolRequest.NativeHtmlScri
 export type AureliaServerRequests = Pick<{
   [AureliaProtocolRequest.SupportSnapshot]: Rpc<AureliaSupportSnapshotParams, AureliaSupportSnapshotResponse>;
   [AureliaProtocolRequest.SourceOwnership]: Rpc<SourceOwnershipParams, SourceOwnershipResponse>;
+  [AureliaProtocolRequest.CheckActiveFile]: Rpc<ActiveFileCheckParams, ActiveFileCheckResponse>;
   [AureliaProtocolRequest.AnalysisLimitations]: Rpc<AnalysisLimitationsParams | undefined, AnalysisLimitationsResponse>;
   [AureliaProtocolRequest.BuildProfile]: Rpc<BuildProfileParams, BuildProfileResponse>;
   [AureliaProtocolRequest.FrameworkReport]: Rpc<FrameworkReportParams, FrameworkReportResponse>;
@@ -1494,6 +1497,29 @@ export interface SourceOwnershipOwner {
   readonly projectPath: string;
   readonly role: `${SourceFileRole}`;
 }
+
+/** An explicit editor check, not a pull result ID or a claim about a build. */
+export interface ActiveFileCheckParams {
+  readonly uri: string;
+  readonly documentVersion: number;
+}
+
+export type ActiveFileCheckResponse =
+  | { readonly status: "unavailable" | "stale" }
+  | (ActiveFileCheckParams & (
+    | { readonly status: "unowned" | "ambiguous"; readonly owners: readonly SourceOwnershipOwner[] }
+    | {
+        readonly status: "checked";
+        readonly owner: SourceOwnershipOwner;
+        readonly templateScope: Pick<SemanticAppDiagnosticsResult["templateScope"],
+          "request" | "representation" | "appResources" | "authoringResources" | "sharedFiles" | "discoveryTruncated">;
+        readonly limits: readonly string[];
+        /** File-level Aurelia presentation before any client/native arbitration. */
+        readonly count: number;
+        readonly findings: readonly Pick<Diagnostic, "range" | "code" | "message" | "severity">[];
+        readonly evidenceKey: string;
+      }
+  ));
 
 export interface SourceOwnershipResponse {
   /** Exact revision examined for embedded validation. Null diagnostics keep the native language mode. */

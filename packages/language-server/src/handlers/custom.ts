@@ -60,6 +60,7 @@ import type {
 import { createLanguageServerSupportSnapshot } from "../support-snapshot.js";
 import { handleBuildProfile } from "./build-profile.js";
 import { handleFrameworkReport } from "./framework-report.js";
+import { handleActiveFileCheck } from "./diagnostics.js";
 import { handleRouterMigration, handleRouterMigrationSites } from "./router-migration.js";
 import { handleRouterProjects } from "./router-projects.js";
 import { handleRouterMigrationEdit } from "./router-migration-edit.js";
@@ -978,6 +979,9 @@ export function registerCustomHandlers(ctx: ServerContext): void {
   // Support inspection is deliberately detached from semantic request admission. It may read existing cache counters,
   // but it never asks an app query or causes an app epoch to open/deepen.
   connection.onRequest(AureliaProtocolRequest.SupportSnapshot, (params, token) => handleSupportSnapshot(ctx, params, token));
+  connection.onRequest(AureliaProtocolRequest.CheckActiveFile, (params, token) =>
+    request(ctx, "checkActiveFile", token, params?.uri,
+      (guard) => handleActiveFileCheck(ctx, params, guard)));
   connection.onRequest(AureliaProtocolRequest.AnalysisLimitations, (params, token) =>
     request(ctx, "analysisLimitations", token, undefined,
       (guard) => handleAnalysisLimitations(ctx, params, guard)));

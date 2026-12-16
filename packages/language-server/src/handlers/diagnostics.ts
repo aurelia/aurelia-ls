@@ -1,15 +1,24 @@
 import {
+  ErrorCodes,
+  ResponseError,
   type CancellationToken,
   type DocumentDiagnosticParams,
   type DocumentDiagnosticReport,
 } from "vscode-languageserver/node";
+import type { TextDocument } from "vscode-languageserver-textdocument";
+import { URI } from "vscode-uri";
 import {
   AURELIA_PROJECT_CONFIGURATION_FILE_NAME,
   inferSourceLanguage,
   isSemanticBuildConfigurationFile,
+  SemanticRuntimeAnswerCoverage,
+  SemanticRuntimeAnswerResult,
   SourceLanguage,
 } from "@aurelia-ls/semantic-runtime";
 import type { ServerContext } from "../context.js";
+import type { ActiveFileCheckParams, ActiveFileCheckResponse } from "../protocol.js";
+import type { SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-session.js";
+import { stableDigest } from "../utils/stable-digest.js";
 import {
   mapSemanticProjectConfigurationDiagnostics,
   mapSemanticRuntimeAppDiagnostics,
@@ -84,15 +93,7 @@ async function documentDiagnostics(
     setStage("analysis");
     const answer = await operation.appDiagnostics(document);
     setStage("mapping");
-    const mapped = mapSemanticRuntimeAppDiagnostics(
-      answer,
-      document,
-      ctx.documentUris,
-      (uri) => operation.documents.lookupReadableDocument(uri),
-      {
-        clientOwnsTypeScriptProgramDiagnostics: ctx.typeScriptProgramDiagnostics === "client",
-      },
-    );
+    const mapped = mapAppFile(ctx, operation, document, ownership.value.owners[0]!.projectKey, ownership.value.sourceFilePath, answer);
     if (mapped.failures.length > 0) {
       operation.deferEffect({
         kind: "log",
@@ -100,11 +101,72 @@ async function documentDiagnostics(
         message: `[diagnostics] omitted ${mapped.failures.length} source-backed row(s): ${mapped.failures.join(" ")}`,
       });
     }
-    if (isSemanticBuildConfigurationFile(ownership.value.sourceFilePath)) {
-      return [...mapped.value, ...buildProfileDiagnostics(ctx, operation, ownership.value.owners[0]!.projectKey, document.uri)];
-    }
     return mapped.value;
   });
+}
+
+/** Both readers use the same presentation and native-client policy. Only
+ * the ordinary pull above publishes a report or advances a result ID. */
+function mapAppFile(
+  ctx: ServerContext, operation: SemanticRuntimeLspOperation, document: TextDocument,
+  projectKey: string, filePath: string, answer: Awaited<ReturnType<SemanticRuntimeLspOperation["appDiagnostics"]>>,
+) {
+  const mapped = mapSemanticRuntimeAppDiagnostics(answer, document, ctx.documentUris,
+    uri => operation.documents.lookupReadableDocument(uri),
+    { clientOwnsTypeScriptProgramDiagnostics: ctx.typeScriptProgramDiagnostics === "client" });
+  if (!isSemanticBuildConfigurationFile(filePath)) return mapped;
+  return { ...mapped, value: [...mapped.value, ...buildProfileDiagnostics(ctx, operation, projectKey, document.uri)] };
+}
+
+/** An explicit check of one open buffer. Project admission alone does not
+ * establish that the diagnostic scan represented this template. */
+export async function handleActiveFileCheck(
+  ctx: ServerContext, params: ActiveFileCheckParams, operation: SemanticRuntimeLspOperation,
+): Promise<ActiveFileCheckResponse> {
+  if (typeof params?.uri !== "string" || !params.uri || !Number.isSafeInteger(params.documentVersion)) {
+    throw new ResponseError(ErrorCodes.InvalidParams, "Check Active File needs an open document URI and version.");
+  }
+  const { uri, documentVersion } = params;
+  const path = ctx.documentUris.authoredHostPath(uri);
+  const parsed = URI.parse(uri);
+  if (!path || parsed.query || parsed.fragment || !ctx.ownsDocument(uri)
+    || ![SourceLanguage.Html, SourceLanguage.JavaScript, SourceLanguage.TypeScript].includes(inferSourceLanguage(path))) {
+    return { status: "unavailable" };
+  }
+  const document = operation.documents.openDocument(uri);
+  if (document == null || document.version !== documentVersion) return { status: "stale" };
+  const membership = await operation.authoredSourceOwnership(uri);
+  if (membership.result !== SemanticRuntimeAnswerResult.Answered || !ctx.documentUris.sameDocument(membership.value.sourceFilePath, uri)) {
+    return { status: "unavailable" };
+  }
+  const owners = membership.value.owners.map(({ projectKey, projectRootDir, projectPath, role }) => ({
+    projectKey, rootUri: ctx.documentUris.uriForHostPath(projectRootDir), projectPath, role,
+  }));
+  if (owners.length !== 1) {
+    return { uri, documentVersion, status: owners.length ? "ambiguous" : "unowned", owners };
+  }
+  const owner = owners[0]!;
+  const answer = await operation.appDiagnostics(document);
+  if (answer.result !== SemanticRuntimeAnswerResult.Answered || !answer.analysisBasis?.revision) return { status: "unavailable" };
+  const mapped = mapAppFile(ctx, operation, document, owner.projectKey, path, answer);
+  const { request, representation, appResources, authoringResources, sharedFiles, discoveryTruncated } = answer.value.templateScope;
+  const limits: string[] = (answer.diagnosticOmissions ?? []).map(reason => {
+    switch (reason) {
+      case "source-discovery": return "Source discovery stopped before checking the entire project.";
+      case "authoring-template-limit": return "Some template owners could not be checked.";
+      case "unresolved-registration": return "Unresolved registrations may hide template findings.";
+      case "binding-observation": return "Binding observation was not checked.";
+    }
+  });
+  if (!limits.length && answer.coverage !== SemanticRuntimeAnswerCoverage.Complete) limits.push("The check has incomplete coverage.");
+  if (mapped.failures.length) limits.push("Some findings could not be located in the source.");
+  const review = {
+    uri, documentVersion, owner, limits,
+    templateScope: { request, representation, appResources, authoringResources, sharedFiles, discoveryTruncated },
+    count: mapped.value.length,
+    findings: mapped.value.slice(0, 8).map(({ range, code, message, severity }) => ({ range, code, message, severity })),
+  };
+  return { ...review, status: "checked", evidenceKey: stableDigest({ review, revision: answer.analysisBasis.revision }) };
 }
 
 function isClientOwnedProjectConfigurationParserDiagnostic(
