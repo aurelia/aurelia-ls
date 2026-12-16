@@ -31,7 +31,7 @@ export function notificationDecorator(
     if (fromRuntime === 'observable') return classify('observable');
     if (fromHtml || fromRuntime) return 'other';
 
-    const binding = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node);
+    const binding = project.readProgramSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node);
     const target = resolveValueAlias(checker, binding);
     if (!target?.declarations?.length || seen.has(target)) return null;
     seen.add(target);
