@@ -153,8 +153,12 @@ The TypeScript provider selected by your editor is another independent choice.
 ## Check the setup before sharing a report
 
 1. Record the entry point, launch mode, Node and package versions. If the
-   handshake fails, inspect stderr. If only a tool is missing, verify
-   discovery and the client's allowed tools before changing the project.
+   handshake fails, inspect stderr. The new server and CLI check the actual
+   TypeScript API they load (stable `>=5.9 <7`), even if your package manager
+   only warned about an incompatible peer. The app can use a different
+   compiler with the [separate tools setup](#if-the-app-uses-typescript-7).
+   If only a tool is missing, verify discovery and the client's allowed tools
+   before changing the project.
 2. On the new default, run `aurelia_map` with `view: "projects"`. Confirm
    the intended root, then run `aurelia_check` for that project. Inspect
    `templateScope`, the reported TypeScript versions and any coverage limits.
