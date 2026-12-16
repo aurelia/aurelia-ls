@@ -118,25 +118,25 @@ export class SignupForm {
         contents: `<form submit.trigger="submit()" novalidate>
   <div validation-errors.from-view="nameErrors">
     <label for="signup-name">Name</label>
-    <input id="signup-name" type="text" value.bind="draft.name & validate:changeOrBlur" autocomplete="name">
+    <input id="signup-name" type="text" value.bind="draft.name & validate:'changeOrBlur'" autocomplete="name">
     <p repeat.for="error of nameErrors" role="alert">\${error.result.message}</p>
   </div>
 
   <div validation-errors.from-view="emailErrors">
     <label for="signup-email">Email</label>
-    <input id="signup-email" type="email" value.bind="draft.email & validate:changeOrBlur" autocomplete="email">
+    <input id="signup-email" type="email" value.bind="draft.email & validate:'changeOrBlur'" autocomplete="email">
     <p repeat.for="error of emailErrors" role="alert">\${error.result.message}</p>
   </div>
 
   <div validation-errors.from-view="passwordErrors">
     <label for="signup-password">Password</label>
-    <input id="signup-password" type="password" value.bind="draft.password & validate:changeOrBlur" autocomplete="new-password">
+    <input id="signup-password" type="password" value.bind="draft.password & validate:'changeOrBlur'" autocomplete="new-password">
     <p repeat.for="error of passwordErrors" role="alert">\${error.result.message}</p>
   </div>
 
   <div validation-errors.from-view="confirmErrors">
     <label for="signup-confirm">Confirm password</label>
-    <input id="signup-confirm" type="password" value.bind="draft.confirmPassword & validate:changeOrBlur" autocomplete="new-password">
+    <input id="signup-confirm" type="password" value.bind="draft.confirmPassword & validate:'changeOrBlur'" autocomplete="new-password">
     <p repeat.for="error of confirmErrors" role="alert">\${error.result.message}</p>
   </div>
 
@@ -169,7 +169,7 @@ export class SignupForm {
       },
       {
         summary: 'Choose validation triggers per user experience.',
-        action: 'Use `changeOrBlur` for ordinary inline feedback and `manual` when a field should wait until submit or an explicit check.'
+        action: "Use `validate:'changeOrBlur'` for inline feedback or `validate:'manual'` to wait for an explicit check. Unquoted names are expressions."
       },
       {
         summary: 'Use a server-error pattern for API validation failures.',

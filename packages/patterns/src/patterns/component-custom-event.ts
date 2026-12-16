@@ -39,10 +39,19 @@ export class ApprovalList {
 
   lastApprovalMessage = '';
 
-  handleApprovalRequested(event: CustomEvent<ApprovalRequestedDetail>): void {
+  handleApprovalRequested(event: CustomEvent<unknown>): void {
     const request = event.detail;
+    if (!isApprovalRequestedDetail(request)) return;
     this.lastApprovalMessage = \`\${request.projectName} is queued for approval by \${request.owner}.\`;
   }
+}
+
+// A bubbling DOM event is not proof that this component dispatched it.
+function isApprovalRequestedDetail(value: unknown): value is ApprovalRequestedDetail {
+  return value !== null && typeof value === 'object'
+    && 'projectId' in value && typeof value.projectId === 'string'
+    && 'projectName' in value && typeof value.projectName === 'string'
+    && 'owner' in value && typeof value.owner === 'string';
 }
 `
       },

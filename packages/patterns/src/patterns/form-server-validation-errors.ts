@@ -176,13 +176,13 @@ export class ProfileForm {
         contents: `<form submit.trigger="save()" novalidate>
   <div validation-errors.from-view="nameErrors">
     <label for="profile-name">Name</label>
-    <input id="profile-name" value.bind="draft.name & validate:changeOrBlur" input.trigger="clearServerError('name')">
+    <input id="profile-name" value.bind="draft.name & validate:'changeOrBlur'" input.trigger="clearServerError('name')">
     <p repeat.for="error of nameErrors" role="alert">\${error.result.message}</p>
   </div>
 
   <div validation-errors.from-view="emailErrors">
     <label for="profile-email">Email</label>
-    <input id="profile-email" type="email" value.bind="draft.email & validate:changeOrBlur" input.trigger="clearServerError('email')">
+    <input id="profile-email" type="email" value.bind="draft.email & validate:'changeOrBlur'" input.trigger="clearServerError('email')">
     <p repeat.for="error of emailErrors" role="alert">\${error.result.message}</p>
   </div>
 
