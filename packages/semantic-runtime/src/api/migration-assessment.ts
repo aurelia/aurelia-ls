@@ -1,0 +1,393 @@
+import { createHash } from 'node:crypto';
+import {
+  isRouterRedesignProfile,
+  type SemanticFrameworkObservation,
+  type SemanticFrameworkProfile,
+  type SemanticFrameworkRule,
+  type SemanticFrameworkSelection,
+} from '../framework/versions.js';
+import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
+import {
+  SemanticRuntimeAnswerCoverage, SemanticRuntimeAnswerResult, type SemanticRuntimeAnalysisBasis, type SemanticRuntimeAnswer,
+} from './contracts.js';
+import type { SemanticFrameworkReport } from './framework-report.js';
+
+export const SEMANTIC_MIGRATION_AREAS = Object.freeze([
+  'templates', 'expressions', 'bindings', 'conventions', 'i18n', 'routing', 'other',
+] as const);
+export type SemanticMigrationArea = typeof SEMANTIC_MIGRATION_AREAS[number];
+export type SemanticMigrationStatus = 'changed' | 'unknown' | 'unchanged' | 'gap';
+
+export interface SemanticMigrationCounts {
+  readonly changed: number;
+  readonly unknown: number;
+  readonly unchanged: number;
+  /** Rule-level gaps, not additional authored sites. */
+  readonly gap: number;
+}
+
+export interface SemanticMigrationProfile {
+  readonly profile: SemanticFrameworkProfile;
+  readonly label: string;
+  /** Revision of the interpretation. Not a claim about installed bytes. */
+  readonly revision: string | null;
+}
+
+export interface SemanticMigrationRow {
+  /** Scoped to the exact analysis basis, project and direction of comparison. */
+  readonly id: string;
+  readonly area: SemanticMigrationArea;
+  readonly status: SemanticMigrationStatus;
+  readonly rule: string;
+  /** Absolute path and half-open UTF-16 range; null for an unlocated rule gap. */
+  readonly source: { readonly filePath: string; readonly start: number; readonly end: number } | null;
+  readonly title: string;
+  readonly before: string | null;
+  readonly after: string | null;
+  readonly why: string;
+  /** A verification step, not an authorized edit. */
+  readonly review: string;
+}
+
+export interface SemanticMigrationAssessment {
+  readonly projectKey: string;
+  readonly projectRoot: string;
+  readonly analysisBasis: SemanticRuntimeAnalysisBasis;
+  readonly active: SemanticMigrationProfile;
+  readonly target: SemanticMigrationProfile;
+  /** Distinct advertised versions and unresolved non-type edges, not a global app version. */
+  readonly installed: {
+    readonly versions: readonly string[];
+    readonly unresolved: number;
+    readonly linked: boolean;
+  };
+  /** Router-only targets require the specialized inventory instead of these rows. */
+  readonly scope: 'framework' | 'router-only';
+  readonly coverage: 'open' | 'complete';
+  readonly summary: string;
+  readonly limitations: readonly string[];
+  readonly counts: SemanticMigrationCounts;
+  readonly areas: readonly { readonly area: SemanticMigrationArea; readonly counts: SemanticMigrationCounts }[];
+  readonly rows: readonly SemanticMigrationRow[];
+}
+
+// Review prompts explain the consequences of the owner's observations. No
+// release thresholds, package selection or source matching belong here.
+type Guide = readonly [area: SemanticMigrationArea, title: string, why: string, review: string];
+const guides = new Map<string, Guide>([
+  ['let-underscores', ['templates', '<let> binding name',
+    'How the compiler handles underscores affects the target name. A read can fail or select a different property.',
+    'Check reads of both names in this scope and any same-named view-model properties.']],
+  ['linked-else', ['templates', 'Linked conditional branches',
+    'A later else depends on which conditional controller precedes it.',
+    'Check branch order and render each path, including the case where every condition is false.']],
+  ['native-text', ['templates', 'Native text interpolation',
+    'An element content binding and individual text nodes update different DOM targets.',
+    'Check initial text and later updates in the native element, including multiple expressions.']],
+  ['repeat-object-pattern', ['expressions', 'Repeat object pattern',
+    'The iterator parser can reject a pattern before any row locals are created.',
+    'Check for duplicate or reserved local names. Verify row-local behavior separately.']],
+  ['repeat-array-adjacent-of', ['expressions', 'Array repeat declaration',
+    'Spacing around “of” can affect how the iterator assigns array locals.',
+    'Check the declaration and the values read by each row, including empty positions.']],
+  ['constructor-terminator', ['expressions', 'Bare constructor in an argument',
+    'A bare constructor can consume the delimiter belonging to the enclosing expression.',
+    'Check the surrounding call or argument list and verify the parse with explicit constructor parentheses.']],
+  ['optional-ancestor', ['expressions', 'Optional ancestor lookup',
+    'The depth guarded by ?. determines which missing ancestor can stop evaluation.',
+    'Check each missing ancestor separately, including whether a call and its arguments still run.']],
+  ['repeat-object-reactivity', ['bindings', 'Reactive repeat locals',
+    'A row name may resolve to an outer property instead of a reactive local.',
+    'Verify the row value after an item update, the outer scope and any writes through the local.']],
+  ['array-result-reconnect', ['bindings', 'Array result observation',
+    'A refresh returning the same array can affect observation of subsequent mutations.',
+    'Refresh without replacing the array, then mutate it and check the rendered text.']],
+  ['keyboard-z', ['bindings', 'Keyboard modifier mapping',
+    'The selected key map supplies modifier candidates, not a guarantee of event delivery.',
+    'Check the application key map and exercise the shortcut with the actual listener.']],
+  ['conventions-static-au', ['conventions', 'Template pairing and $au',
+    'Incidental $au text can affect whether the conventions transform attaches a paired template.',
+    'Check the intended template and any real static definition in the selected Vite build and dev server.']],
+  ['conventions-export', ['conventions', 'Private class discovery',
+    'Requiring an export can exclude an in-file dependency or prevent a private component from pairing.',
+    'Check whether this class should be discovered, how it is exported and whether the selected transform reaches it.']],
+  ['i18n-text', ['i18n', 'Translation text rendering',
+    'A tag-like translation may be displayed literally rather than interpreted as markup.',
+    'Check the displayed text in each relevant locale. This is not a recommendation to render HTML.']],
+  ['router.convention-id', ['routing', 'Route identity',
+    'A derived route identifier can differ from its path or component name.',
+    'Check named navigation and navigation menus for this registration.']],
+  ['router.lazy-factory', ['routing', 'Route factory timing',
+    'Deferring a factory can change when route metadata and side effects become available.',
+    'Check setup, discovery and the first navigation with the configured eager-loading option.']],
+  ['router.link', ['routing', 'Route link behavior',
+    'A generated URL, a managed click and a direct browser request can have different destinations.',
+    'Check the rendered link, a click and a reload under the deployed base path.']],
+  ['router.disabled-href-literal', ['routing', 'Disabled href handling',
+    'Disabling interception and leaving the authored href untouched are distinct behaviors.',
+    'Check the rendered href and a direct request with the configured useHref setting.']],
+]);
+
+function guide(rule: string): Guide {
+  return guides.get(rule) ?? [rule.startsWith('router.') ? 'routing' : 'other', rule,
+    'The selected rule can affect this operation.', 'Check the observed behavior under both interpretations.'];
+}
+
+function profile({ profile, label, revision }: SemanticFrameworkSelection): SemanticMigrationProfile {
+  return { profile, label, revision };
+}
+
+function installation({ packages }: SemanticFrameworkSelection): SemanticMigrationAssessment['installed'] {
+  const versions = new Set<string>();
+  let unresolved = 0;
+  let linked = false;
+  for (const edge of packages) {
+    if (edge.kind === 'type') continue;
+    if (edge.status !== 'resolved') ++unresolved;
+    if (edge.version != null && edge.status !== 'mismatch') versions.add(edge.version);
+    if (edge.linked) linked = true;
+  }
+  return { versions: [...versions].sort(), unresolved, linked };
+}
+
+type Source = NonNullable<SemanticMigrationRow['source']>;
+interface Site {
+  readonly rule: string;
+  readonly source: Source;
+  readonly active: SemanticFrameworkObservation[];
+  readonly target: SemanticFrameworkObservation[];
+  readonly equal: SemanticFrameworkObservation[];
+  beforeChanges: number;
+  afterChanges: number;
+}
+
+/** Preserve the report's multiset verdicts. Unknown observations can suppress
+ * a comparison, so the changes and controls alone cannot enumerate the sites. */
+function collectSites(report: SemanticFrameworkReport, proposed: SemanticFrameworkSelection): Map<string, Site> {
+  const sites = new Map<string, Site>();
+  const files = new Map<string, string>();
+  function at({ rule, filePath, start, end }: Source & { readonly rule: string }): Site {
+    let file = files.get(filePath);
+    if (file == null) {
+      file = canonicalTypeSystemPath(filePath);
+      files.set(filePath, file);
+    }
+    const key = JSON.stringify([rule, file, start, end]);
+    let site = sites.get(key);
+    if (site == null) {
+      site = {
+        rule, source: { filePath, start, end }, active: [], target: [], equal: [], beforeChanges: 0, afterChanges: 0,
+      };
+      sites.set(key, site);
+    }
+    return site;
+  }
+  for (const observation of report.active.observations) at(observation).active.push(observation);
+  for (const observation of proposed.observations) at(observation).target.push(observation);
+  for (const change of report.changes) {
+    const site = at(change);
+    if (change.kind !== 'added') ++site.beforeChanges;
+    if (change.kind !== 'removed') ++site.afterChanges;
+  }
+  for (const control of report.unchanged) at(control).equal.push(control);
+  return sites;
+}
+
+function describe(observation: SemanticFrameworkObservation): string {
+  const { rule, state, value, message } = observation;
+  if (state === 'known') {
+    if (rule === 'let-underscores') return "Targets '" + value + "'.";
+    if (rule === 'constructor-terminator' && value === 'AUR0167') return 'Consumes the enclosing delimiter (AUR0167).';
+    if (rule === 'repeat-object-pattern' && value === 'AUR0177') return 'Rejects this object pattern (AUR0177).';
+    if (rule === 'repeat-object-reactivity' && value === 'no-row-locals') return 'Creates no row locals for this pattern.';
+    if (rule === 'conventions-export') {
+      // Retain the finding, not an imperative to edit a possibly intentional private class.
+      switch (value) {
+        case 'missing-export': return 'Rejects the private paired component.';
+        case 'skipped': return 'Skips the private class as an in-file dependency.';
+      }
+    }
+  }
+  return message;
+}
+
+/** Omit the report's matched controls when summarizing a change. Otherwise
+ * several identical controls can crowd the actual difference out of view. */
+function readings(
+  observations: readonly SemanticFrameworkObservation[],
+  omit: readonly SemanticFrameworkObservation[],
+): string | null {
+  if (observations.length === 0) return null;
+  const matched = new Map<string, number>();
+  for (const row of omit) matched.set(row.value, (matched.get(row.value) ?? 0) + 1);
+  const messages = new Map<string, number>();
+  for (const row of observations) {
+    const skip = matched.get(row.value) ?? 0;
+    if (skip > 0) {
+      matched.set(row.value, skip - 1);
+      continue;
+    }
+    const description = describe(row);
+    messages.set(description, (messages.get(description) ?? 0) + 1);
+  }
+  const texts = [...messages.keys()].sort().slice(0, 2).map(text => {
+    const count = messages.get(text)!;
+    const excerpt = text.length > 300 ? text.slice(0, 299).replace(/[\uD800-\uDBFF]$/u, '') + '…' : text;
+    return count > 1 ? excerpt + ' × ' + count : excerpt;
+  });
+  if (messages.size > texts.length) texts.push('+' + (messages.size - texts.length) + ' more readings');
+  return texts.join(' / ');
+}
+
+function siteRow(id: string, site: Site): SemanticMigrationRow {
+  const { active, target, source, rule, beforeChanges, afterChanges, equal } = site;
+  const [area, title, consequence, review] = guide(rule);
+  const multiple = active.length > 1 || target.length > 1;
+  let status: SemanticMigrationStatus;
+  let why: string;
+  if (active.some(row => row.state === 'unknown') || target.some(row => row.state === 'unknown')) {
+    status = 'unknown';
+    why = 'At least one reading is unresolved. A change or a match cannot be established at this site.';
+  } else if (!active.length || !target.length) {
+    status = 'unknown';
+    why = 'Only the ' + (active.length ? 'active' : 'target')
+      + ' interpretation has an observation. Absence does not prove that behavior was added or removed.';
+  } else if (active.length !== target.length) {
+    status = 'unknown';
+    why = 'The observations do not cover the same number of contexts. A site-wide comparison is unresolved.';
+  } else if (beforeChanges > 0 && beforeChanges === afterChanges && beforeChanges + equal.length === active.length) {
+    status = 'changed';
+    why = consequence;
+  } else if (equal.length === active.length) {
+    status = 'unchanged';
+    why = 'The observed semantic values match. This does not establish compatibility beyond this rule and site.';
+  } else {
+    status = 'unknown';
+    why = 'No confirmed comparison for these observations.';
+  }
+  const omit = status === 'changed' ? equal : [];
+  if (multiple) why += ' Several readings share this range; individual contexts are not paired.';
+  if (omit.length) why += ' Matching readings omitted: ' + omit.length + '.';
+  return { id, area, status, rule, source, title, before: readings(active, omit), after: readings(target, omit), why, review };
+}
+
+const checkEvidence: Record<SemanticMigrationArea, string> = {
+  templates: 'Check the template compiler and runtime-html selected by this app.',
+  expressions: 'Check the expression parser and runtime resolved by this app.',
+  bindings: 'Check the parser, runtime and runtime-html versions for the binding.',
+  conventions: 'Check the active Vite plugin, its conventions dependency and file filters for both build and serve.',
+  i18n: 'Check the registered translation provider, catalog and text targets.',
+  routing: 'If this app uses routing, verify the router registration and its dependencies.',
+  other: 'Check the package and registration evidence for this rule.',
+};
+
+function ruleGap(
+  id: string, rule: string, active: SemanticFrameworkRule | undefined, target: SemanticFrameworkRule | undefined, open: boolean,
+): SemanticMigrationRow {
+  const [area, title] = guide(rule);
+  const explain = (row: SemanticFrameworkRule | undefined) => row == null ? null : row.state + ': ' + row.explanation;
+  return {
+    id, rule, area, status: 'gap', source: null, title,
+    before: explain(active), after: explain(target),
+    why: open ? 'The rule could not be established for both interpretations. No authored site was observed.'
+      : 'The rule changes, but no authored site was observed. This is not a confirmed change to the app.',
+    review: open ? checkEvidence[area] : 'Check whether this rule applies to any files or runtime paths outside this review.',
+  };
+}
+
+function counts() {
+  return { changed: 0, unknown: 0, unchanged: 0, gap: 0 };
+}
+
+const priority: readonly SemanticMigrationStatus[] = ['changed', 'unknown', 'gap', 'unchanged'];
+function compare(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function compareRows(a: SemanticMigrationRow, b: SemanticMigrationRow): number {
+  return priority.indexOf(a.status) - priority.indexOf(b.status)
+    || SEMANTIC_MIGRATION_AREAS.indexOf(a.area) - SEMANTIC_MIGRATION_AREAS.indexOf(b.area)
+    || compare(a.source?.filePath ?? '', b.source?.filePath ?? '')
+    || (a.source?.start ?? 0) - (b.source?.start ?? 0) || (a.source?.end ?? 0) - (b.source?.end ?? 0)
+    || compare(a.rule, b.rule);
+}
+
+/** Pure projection of a single unpaged comparison. Callers retain the original
+ * answer for currentness checks; portable identifiers are not live receipts. */
+export function assessFrameworkMigration(
+  answer: SemanticRuntimeAnswer<SemanticFrameworkReport>,
+): SemanticMigrationAssessment {
+  const { value: report, analysisBasis } = answer;
+  if (answer.result !== SemanticRuntimeAnswerResult.Answered || answer.page != null || !analysisBasis?.revision) {
+    throw new TypeError('Migration assessment requires an answered, unpaged framework report with an analysis basis.');
+  }
+  const { projectKey, projectRoot, active, proposed } = report;
+  if (proposed == null) throw new TypeError('Choose an explicit framework comparison target before assessing migration.');
+  const installed = installation(active);
+  const identity = {
+    projectKey, projectRoot, analysisBasis: { ...analysisBasis }, active: profile(active), target: profile(proposed), installed,
+  };
+  const direction = active.label + ' → ' + proposed.label;
+  const total = counts();
+  if (isRouterRedesignProfile(proposed.profile)) {
+    const summary = direction + ': use the router migration inventory for this exact proposal, not a framework-wide upgrade.';
+    return {
+      ...identity, scope: 'router-only', coverage: 'open', summary, counts: total, areas: [], rows: [],
+      limitations: ['This is a router-only proposal, not master or a final release. No placements were assessed here.'],
+    };
+  }
+  const prefix = createHash('sha256').update(JSON.stringify([
+    'framework-migration:1', analysisBasis.semanticWorkspaceKey, analysisBasis.revision, projectKey, projectRoot,
+    active.profile, active.revision, proposed.profile, proposed.revision,
+  ]));
+  const id = (key: string) => prefix.copy().update(key).digest('base64url');
+  const rows: SemanticMigrationRow[] = [];
+  const observed = new Set<string>();
+  for (const [key, site] of collectSites(report, proposed)) {
+    observed.add(site.rule);
+    rows.push(siteRow(id(key), site));
+  }
+  const before = new Map(active.rules.map(row => [row.id, row]));
+  const after = new Map(proposed.rules.map(row => [row.id, row]));
+  let openRules = 0;
+  for (const rule of new Set([...before.keys(), ...after.keys()])) {
+    const from = before.get(rule);
+    const to = after.get(rule);
+    const unresolved = from == null || to == null || from.state === 'unknown' || to.state === 'unknown';
+    if (unresolved) ++openRules;
+    if (observed.has(rule) || (!unresolved && from.state === to.state)) continue;
+    rows.push(ruleGap(id(JSON.stringify([rule])), rule, from, to, unresolved));
+  }
+  rows.sort(compareRows);
+  const byArea = new Map<SemanticMigrationArea, ReturnType<typeof counts>>();
+  for (const row of rows) {
+    let area = byArea.get(row.area);
+    if (area == null) {
+      area = counts();
+      byArea.set(row.area, area);
+    }
+    ++area[row.status];
+    ++total[row.status];
+  }
+  const areas = SEMANTIC_MIGRATION_AREAS.flatMap(area =>
+    byArea.has(area) ? [{ area, counts: byArea.get(area)! }] : []);
+  const limitations = [
+    'Only observed rule sites are compared. Missing observations do not prove compatibility or authorize edits.',
+    'Routing covers selected rule observations, not the #2595 placement inventory or all imperative navigation.',
+  ];
+  const empty = 'No authored rule sites were observed in either interpretation.';
+  if (!observed.size) limitations.unshift(empty);
+  if (active.profile === proposed.profile) limitations.push('This target repeats the active interpretation; it is a control.');
+  if (openRules) limitations.push('Unresolved project rules: ' + openRules + '. Individual sites may have stronger evidence.');
+  if (installed.versions.length > 1) limitations.push('Mixed installed versions: check the owning importer for each rule.');
+  if (installed.linked) limitations.push('Linked packages advertise versions; this does not establish the running revision.');
+  if (installed.unresolved) limitations.push('Missing, unsupported or unresolved package references: ' + installed.unresolved + '.');
+  if (answer.coverage === SemanticRuntimeAnswerCoverage.Truncated) limitations.push('The underlying analysis was truncated.');
+  const open = answer.coverage !== SemanticRuntimeAnswerCoverage.Complete || !observed.size || total.gap > 0 || total.unknown > 0
+    || installed.unresolved > 0 || openRules > 0;
+  const findings = observed.size === 0 ? empty
+    : total.changed + ' changed, ' + total.unknown + ' unresolved, ' + total.unchanged + ' confirmed unchanged rule sites.';
+  const summary = direction + ': ' + findings + ' Rule gaps: ' + total.gap + '. Coverage: '
+    + (open ? 'open.' : 'complete for the reported evidence only.');
+  return { ...identity, scope: 'framework', coverage: open ? 'open' : 'complete', summary, limitations, counts: total, areas, rows };
+}

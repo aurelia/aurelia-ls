@@ -1,0 +1,318 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { expect, test } from 'vitest';
+
+import { semanticRuntimeAnalysisReceiptFor } from '../src/api/analysis-receipt.js';
+import {
+  SEMANTIC_RUNTIME_ANALYSIS_BASIS_SCHEMA_VERSION, SEMANTIC_RUNTIME_API_VERSION,
+  SemanticRuntimeAnswerCoverage, SemanticRuntimeAnswerResult, SemanticRuntimeAnswerSelection,
+  type SemanticRuntimeAnswer,
+} from '../src/api/contracts.js';
+import { projectFrameworkReport, type SemanticFrameworkReport } from '../src/api/framework-report.js';
+import { assessFrameworkMigration, SEMANTIC_MIGRATION_AREAS } from '../src/api/migration-assessment.js';
+import { createSemanticRuntime } from '../src/api/runtime.js';
+import { selectFramework } from '../src/framework/release-rules.js';
+import {
+  SEMANTIC_FRAMEWORK_TARGETS, SEMANTIC_ROUTER_MIGRATION_TARGETS,
+  type SemanticFrameworkObservation, type SemanticFrameworkProfile, type SemanticFrameworkSelection,
+} from '../src/framework/versions.js';
+import { LetBindingInstruction } from '../src/template/instruction-ir.js';
+import { declarations, routerReviewApp } from './support/router-review-app.js';
+
+const one = '2.0.0-rc.1';
+const two = '2.0.0-rc.2';
+const master = 'master-af62886741';
+const root = path.resolve(import.meta.dirname, 'migration-sample');
+const rule = 'let-underscores';
+const at = (start: number, value: string, state: 'known' | 'unknown' = 'known'): SemanticFrameworkObservation => ({
+  filePath: path.join(root, 'src/app.html'), start, end: start + 1, rule, state, value, message: 'Reading: ' + value,
+});
+
+function selection(profile: SemanticFrameworkProfile, ...observations: SemanticFrameworkObservation[]): SemanticFrameworkSelection {
+  const full = selectFramework(profile, []);
+  return { ...full, observations, rules: full.rules.filter(row => row.id === rule) };
+}
+
+function comparison(active: SemanticFrameworkSelection, target: SemanticFrameworkSelection | null) {
+  const value = projectFrameworkReport('sample', root, active, target);
+  return {
+    result: SemanticRuntimeAnswerResult.Answered, selection: SemanticRuntimeAnswerSelection.NotApplicable,
+    schemaVersion: SEMANTIC_RUNTIME_API_VERSION, summary: value.summary, coverage: SemanticRuntimeAnswerCoverage.Complete,
+    analysisBasis: {
+      schemaVersion: SEMANTIC_RUNTIME_ANALYSIS_BASIS_SCHEMA_VERSION, runtimeApiVersion: SEMANTIC_RUNTIME_API_VERSION,
+      semanticWorkspaceKey: 'workspace', sourceWorldRevision: 'world', semanticModelRevision: 'model', revision: 'revision',
+    },
+    value,
+  } satisfies SemanticRuntimeAnswer<SemanticFrameworkReport>;
+}
+
+test('one row per rule and UTF-16 range; context multiplicity, incomplete sides and wording are not edits', () => {
+  const active = selection(one,
+    at(0, 'old'), at(0, 'same'), at(1, 'same'), at(1, 'same'), at(2, 'old'), at(2, '?', 'unknown'),
+    at(3, 'before-only'), at(5, 'same'), at(5, 'same'));
+  const target = selection(two,
+    at(0, 'same'), at(0, 'new'), { ...at(1, 'same'), message: 'New description' }, at(1, 'same'),
+    at(2, 'new'), at(2, 'known'), at(4, 'after-only'), at(5, 'same'));
+  const answer = comparison(active, target);
+  const assessment = assessFrameworkMigration(answer);
+  expect(assessment.coverage).toBe('open');
+  expect(assessment.counts).toEqual({ changed: 1, unknown: 4, unchanged: 1, gap: 0 });
+  expect(assessment.rows.map(row => [row.status, row.source?.start])).toEqual([
+    ['changed', 0], ['unknown', 2], ['unknown', 3], ['unknown', 4], ['unknown', 5], ['unchanged', 1],
+  ]);
+  expect(assessment.rows[0]!.why).toContain('not paired');
+  expect(assessment.rows[0]!.before).toContain('old');
+  expect(assessment.rows[0]!.after).toContain('new');
+  expect(assessment.rows[0]!.after).not.toContain('same');
+  expect(assessment.rows[2]!.after).toBeNull();
+  expect(assessment.rows[3]!.before).toBeNull();
+  expect(new Set(assessment.rows.map(row => row.id)).size).toBe(6);
+  expect(assessment.areas).toEqual([{ area: 'templates', counts: assessment.counts }]);
+  const reversed = comparison({ ...active, observations: [...active.observations].reverse() },
+    { ...target, observations: [...target.observations].reverse() });
+  expect(assessFrameworkMigration(reversed)).toEqual(assessment);
+  expect(assessFrameworkMigration(structuredClone(answer))).toEqual(assessment);
+  expect(JSON.parse(JSON.stringify(assessment))).toEqual(assessment);
+});
+
+test('do not pair ambiguous residuals or let repeated matching readings hide the difference', () => {
+  const active = selection(one, at(1, 'a'), at(1, 'b'), at(1, 'before'), at(1, 'a'), at(1, 'before'));
+  const proposed = selection(two, at(1, 'a'), at(1, 'after'), at(1, 'b'), at(1, 'a'), at(1, 'after'));
+  const matched = assessFrameworkMigration(comparison(active, proposed));
+  expect(matched.rows).toMatchObject([{
+    status: 'changed', before: "Targets 'before'. × 2", after: "Targets 'after'. × 2",
+    why: expect.stringContaining('Matching readings omitted: 3'),
+  }]);
+  // The aggregate rule is open on one side. The report withheld one set of
+  // residuals; do not reconstruct an asserted difference from the raw values.
+  const partial = { ...active, rules: selection('installed').rules };
+  const unresolved = assessFrameworkMigration(comparison(partial, proposed));
+  expect(unresolved.rows).toMatchObject([{ status: 'unknown' }]);
+  const huge = 'first🍀'.repeat(1000);
+  const long = assessFrameworkMigration(comparison(selection(one, at(2, huge)), selection(two, at(2, 'new'))));
+  expect(long.rows[0]!.before!.length).toBeLessThanOrEqual(300);
+  expect(long.rows[0]!.before).toMatch(/…$/u);
+});
+
+test('missing rules, unobserved changes and one-sided evidence are not proof of compatibility', () => {
+  const unknown = selection('installed');
+  const current = selection(two);
+  const gap = assessFrameworkMigration(comparison(unknown, current));
+  expect(gap.rows).toMatchObject([{ rule, status: 'gap', source: null, before: expect.stringContaining('unknown') }]);
+  expect(gap.coverage).toBe('open');
+  const unobserved = assessFrameworkMigration(comparison(selection(one), current));
+  expect(unobserved.rows).toMatchObject([{ status: 'gap', source: null, why: expect.stringContaining('no authored site') }]);
+  const noSites = assessFrameworkMigration(comparison(current, current));
+  expect(noSites.rows).toEqual([]);
+  expect(noSites.coverage).toBe('open');
+  expect(noSites.summary).toContain('No authored rule sites');
+  expect(noSites.limitations.join(' ')).toContain('No authored rule sites');
+  const missing = assessFrameworkMigration(comparison({ ...unknown, rules: [] }, current));
+  expect(missing.rows).toMatchObject([{ status: 'gap', before: null, source: null }]);
+  const oneSide = assessFrameworkMigration(comparison(unknown, selection(two, at(0, 'value'))));
+  expect(oneSide.rows).toMatchObject([{ rule, status: 'unknown', before: null, after: expect.stringContaining('value') }]);
+  const same = comparison(selection(one, at(2, 'fixed')), selection(two, at(2, 'fixed')));
+  expect(assessFrameworkMigration(same).coverage).toBe('complete');
+  expect(assessFrameworkMigration({ ...same, coverage: SemanticRuntimeAnswerCoverage.Open }).coverage).toBe('open');
+  const truncated = assessFrameworkMigration({ ...same, coverage: SemanticRuntimeAnswerCoverage.Truncated });
+  expect(truncated.coverage).toBe('open');
+  expect(truncated.limitations.join(' ')).toContain('truncated');
+});
+
+test('installed evidence keeps linked and unresolved edges separate from comparison pins and type imports', () => {
+  const dependency = {
+    importer: path.join(root, 'app.ts'), specifier: 'aurelia', name: 'aurelia', mode: 'import', kind: 'value',
+    role: 'compiler', linked: true, manifest: null, requested: '^' + one, version: two,
+    resolvedFile: null, runtimeFile: null, status: 'resolved',
+  } as const;
+  const active: SemanticFrameworkSelection = { ...selection(master, at(0, 'active')), packages: [
+    dependency, { ...dependency, kind: 'type', version: one }, { ...dependency, version: null, status: 'missing' },
+    { ...dependency, name: 'not-aurelia', version: one, status: 'mismatch' },
+  ] };
+  const assessment = assessFrameworkMigration(comparison(active, selection('installed', at(0, 'installed'))));
+  expect(assessment.installed).toEqual({ versions: [two], linked: true, unresolved: 2 });
+  expect(assessment.active.revision).toMatch(/^af62886741/);
+  expect(assessment.target.revision).toBeNull();
+  expect(assessment.coverage).toBe('open');
+  expect(assessment.limitations.join(' ')).toContain('Linked packages');
+});
+
+test('pins and the answer basis scope row ids; projection does not transfer an executable receipt', () => {
+  const answer = comparison(selection(one, at(0, 'a')), selection(two, at(0, 'b')));
+  const id = (input: SemanticRuntimeAnswer<SemanticFrameworkReport>) => assessFrameworkMigration(input).rows[0]!.id;
+  const initial = id(answer);
+  const { active, proposed } = answer.value;
+  for (const sample of [
+    comparison(active, selection(master, at(0, 'b'))),
+    comparison(proposed!, active),
+    { ...answer, value: { ...answer.value, projectKey: 'sibling' } },
+    { ...answer, analysisBasis: { ...answer.analysisBasis, revision: 'edited' } },
+    { ...answer, analysisBasis: { ...answer.analysisBasis, semanticWorkspaceKey: 'elsewhere' } },
+  ]) expect(id(sample)).not.toBe(initial);
+  const portable = assessFrameworkMigration(answer);
+  expect(Object.getOwnPropertySymbols(portable)).toEqual([]);
+  expect(portable.analysisBasis).not.toBe(answer.analysisBasis);
+  expect(portable.rows[0]!.source).not.toBe(active.observations[0]);
+  expect(() => assessFrameworkMigration(comparison(active, null))).toThrow(/target/);
+  expect(() => assessFrameworkMigration({ ...answer, analysisBasis: undefined })).toThrow(/basis/);
+  expect(() => assessFrameworkMigration({ ...answer, analysisBasis: { ...answer.analysisBasis, revision: '' } })).toThrow(/basis/);
+  expect(() => assessFrameworkMigration({ ...answer, result: SemanticRuntimeAnswerResult.Invalid })).toThrow(/answered/);
+  expect(() => assessFrameworkMigration({ ...answer, page: {
+    size: 2, totalRows: 2, returnedRows: 2, exhausted: true, cursor: null, nextCursor: null,
+  } })).toThrow(/unpaged/);
+});
+
+test('router-only comparisons redirect to the exact pin; other targets keep bounded route rule sites', () => {
+  const link = { ...at(2, 'archive'), rule: 'router.link' };
+  const active = { ...selectFramework(one, []), observations: [link, at(2, 'orderId')] };
+  for (const target of SEMANTIC_FRAMEWORK_TARGETS) {
+    const proposed = { ...selectFramework(target, []), observations: [
+      { ...link, value: 'reports', message: 'Reading: reports' }, at(2, 'order_id'),
+    ] };
+    const assessment = assessFrameworkMigration(comparison(active, proposed));
+    expect(assessment.target.revision).toBe(proposed.revision);
+    if (SEMANTIC_ROUTER_MIGRATION_TARGETS.some(pin => pin === target)) {
+      expect(assessment).toMatchObject({ scope: 'router-only', coverage: 'open', rows: [], areas: [], target: { profile: target } });
+      expect(assessment.summary).toContain('router migration inventory');
+      expect(assessment.summary).not.toContain('0 changed');
+    } else {
+      expect(assessment.scope).toBe('framework');
+      expect(assessment.counts.changed).toBe(2);
+      expect(assessment.rows.filter(row => row.status === 'changed').map(row => row.area)).toEqual(['templates', 'routing']);
+      expect(assessment.rows.every(row => row.area !== 'other' && SEMANTIC_MIGRATION_AREAS.includes(row.area))).toBe(true);
+      expect(assessment.limitations.join(' ')).toContain('not the #2595 placement inventory');
+    }
+  }
+});
+
+test('a release comparison includes the registered convention route, not a count of navigations', async () => {
+  const project = routerReviewApp();
+  project.save('app.ts', declarations.replace('@route({routes:[', [
+    "@customElement({name:'plain-child',template:'Child'}) class PlainChild { static nav = false; }",
+    '@route({routes:[PlainChild,',
+  ].join('\n')));
+  const runtime = await createSemanticRuntime({ workspaceRoot: project.root });
+  try {
+    const projectKey = runtime.workspace.projects[0]!.projectKey;
+    const review = assessFrameworkMigration(runtime.frameworkReport({ projectKey, compareTo: one }));
+    const route = review.rows.find(row => row.area === 'routing' && row.rule === 'router.convention-id'
+      && row.before?.includes('PlainChild'));
+    expect(route).toMatchObject({
+      status: 'changed', source: { filePath: path.join(project.root, 'app.ts') },
+      before: expect.stringContaining('id "plain-child"'), after: expect.stringContaining('id null'),
+    });
+    const proposal = assessFrameworkMigration(runtime.frameworkReport({
+      projectKey, compareTo: 'redesign-2595-a46dfd2565',
+    }));
+    expect(proposal.scope).toBe('router-only');
+    expect(proposal.rows).toEqual([]);
+  } finally {
+    runtime.retireWorkspaceIncarnation();
+    project.dispose();
+  }
+}, 60_000);
+
+test('ordinary lowering and real convention admission feed a reversible upgrade review on one capture', async () => {
+  const workspaceRoot = mkdtempSync(path.join(tmpdir(), 'sr-review-'));
+  const put = (file: string, value: string | object) => {
+    const name = path.join(workspaceRoot, file);
+    mkdirSync(path.dirname(name), { recursive: true });
+    writeFileSync(name, typeof value === 'string' ? value : JSON.stringify(value));
+  };
+  function install(name: string, version: string, types = 'export {};', parent = '') {
+    const dir = path.join(parent, 'node_modules', name);
+    put(dir + '/package.json', { name, version, type: 'module', types: 'index.d.ts', main: 'index.js' });
+    put(dir + '/index.d.ts', types);
+    put(dir + '/index.js', 'throw Error("do not execute the project or its packages");');
+    return dir;
+  }
+  const html = '@aurelia/runtime-html';
+  const compiler = '@aurelia/template-compiler';
+  const runtimeDir = install(html, two, [
+    'export declare class Aurelia { register(...values: unknown[]): this; app(input: object): this; start(): void; }',
+    'export declare const StandardConfiguration: unknown;',
+    'export declare function customElement(options: object): (value: any) => void;',
+  ].join('\n'));
+  install(compiler, one, undefined, runtimeDir);
+  const plugin = install('@aurelia/vite-plugin', one, 'export default function make(options?: object): object[];');
+  install('@aurelia/plugin-conventions', one, undefined, plugin);
+  put('package.json', { name: 'review', type: 'module', dependencies: { [html]: two } });
+  put('tsconfig.json', { compilerOptions: {
+    module: 'ESNext', moduleResolution: 'Bundler', target: 'ES2022', noLib: true, types: [],
+  }, include: ['src'] });
+  put('vite.config.ts', 'import au from "@aurelia/vite-plugin"; export default { plugins: [au()] };');
+  const markup = '<!-- 🌿 -->\r\n<let order_id.bind="value" plain-name.bind="value"></let>';
+  put('src/app.html', markup);
+  put('src/app.ts', [
+    'import { Aurelia, StandardConfiguration, customElement } from "@aurelia/runtime-html";',
+    'import template from "./app.html";',
+    '@customElement({ name: "sample-app", template }) export class App { value = "Hello"; }',
+    'new Aurelia().register(StandardConfiguration).app({ component: App, host: document.body }).start();',
+  ].join('\n'));
+  put('src/html.d.ts', 'declare module "*.html" { const text: string; export default text; }');
+  put('src/token.ts', 'export class Token { query() { return "$authId"; } }');
+  put('src/token.html', 'Token');
+  const peer = 'export class Peer {} class StampCustomAttribute {}';
+  put('src/peer.ts', peer);
+  put('src/peer.html', '<p stamp></p>');
+  const projectKey = 'app';
+  const runtime = await createSemanticRuntime({ workspaceRoot, projects: [{ projectKey, rootDir: workspaceRoot }] });
+  try {
+    const live = await runtime.openApp({ projectKey, analysisDepth: 'binding-observation' });
+    const targets = () => live.emission.templates.resources.flatMap(resource =>
+      resource.compilation.compiledTemplate.instructions.filter(i => i instanceof LetBindingInstruction).map(i => i.target));
+    expect(targets()).toEqual(['orderId', 'plainName']);
+    const request = { projectKey, compareTo: two } as const;
+    const answer = runtime.frameworkReport(request);
+    const review = assessFrameworkMigration(answer);
+    expect(Object.getOwnPropertySymbols(review)).toEqual([]);
+    expect(review.active).toMatchObject({ profile: 'installed', revision: null });
+    expect(review.target).toMatchObject({ profile: two, revision: expect.stringMatching(/^4ff609/) });
+    expect(review.installed.versions).toEqual([one, two]);
+    expect(review.installed.unresolved).toBeGreaterThan(0);
+    const binding = review.rows.find(row => row.rule === rule && row.status === 'changed')!;
+    expect(binding).toMatchObject({
+      area: 'templates', source: { filePath: path.join(workspaceRoot, 'src/app.html'), start: markup.indexOf('order_id') },
+      before: expect.stringContaining('orderId'), after: expect.stringContaining('order_id'), review: expect.stringContaining('reads'),
+    });
+    expect(markup.slice(binding.source!.start, binding.source!.end)).toBe('order_id');
+    expect(review.rows.find(row => row.rule === rule && row.status === 'unchanged')?.after).toContain('plainName');
+    expect(review.rows.find(row => row.rule === 'conventions-static-au')).toMatchObject({
+      status: 'changed', area: 'conventions', before: expect.stringContaining('does not attach'),
+      after: expect.stringContaining('pairs Token'),
+    });
+    const preview = assessFrameworkMigration(runtime.frameworkReport({ projectKey, compareTo: master }));
+    const peerRow = preview.rows.find(row => row.rule === 'conventions-export' && row.status === 'changed')!;
+    expect(peerRow).toMatchObject({ source: { filePath: path.join(workspaceRoot, 'src/peer.ts') },
+      before: expect.stringContaining('adds private StampCustomAttribute'), after: expect.stringContaining('Skips') });
+    expect(peer.slice(peerRow.source!.start, peerRow.source!.end)).toBe('StampCustomAttribute');
+    expect(targets()).toEqual(['orderId', 'plainName']);
+    expect(semanticRuntimeAnalysisReceiptFor(answer)?.isCurrent()).toBe(true);
+    expect(assessFrameworkMigration(runtime.frameworkReport(request))).toEqual(review);
+
+    install(compiler, two, undefined, runtimeDir);
+    expect(semanticRuntimeAnalysisReceiptFor(answer)?.isCurrent()).toBe(false);
+    const fresh = assessFrameworkMigration(runtime.frameworkReport(request));
+    expect(fresh.rows.some(row => row.id === binding.id)).toBe(false);
+    expect(fresh.rows.filter(row => row.rule === rule).map(row => row.status)).toEqual(['unchanged', 'unchanged']);
+    expect(fresh.rows.find(row => row.rule === 'conventions-static-au')?.status).toBe('changed');
+
+    install(compiler, '0.1.0', undefined, runtimeDir);
+    const unsupported = assessFrameworkMigration(runtime.frameworkReport(request));
+    expect(unsupported.coverage).toBe('open');
+    expect(unsupported.rows.filter(row => row.rule === rule).map(row => row.status)).toEqual(['unknown', 'unknown']);
+    expect(unsupported.rows.find(row => row.rule === 'conventions-static-au')?.status).toBe('changed');
+    install(compiler, two, undefined, runtimeDir);
+
+    put('aurelia.project.json', { version: 2, frameworkProfile: master });
+    const reverse = assessFrameworkMigration(runtime.frameworkReport({ projectKey, compareTo: 'installed' }));
+    expect(reverse.active.profile).toBe(master);
+    expect(reverse.target.profile).toBe('installed');
+    expect(reverse.rows.find(row => row.rule === 'conventions-export' && row.status === 'changed'))
+      .toMatchObject({ before: peerRow.after, after: peerRow.before });
+  } finally {
+    runtime.retireWorkspaceIncarnation();
+    rmSync(workspaceRoot, { recursive: true, force: true });
+  }
+}, 60_000);
