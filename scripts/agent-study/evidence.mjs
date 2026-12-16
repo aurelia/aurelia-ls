@@ -37,6 +37,51 @@ function witnesses(texts, structured, shell = false) {
   return { lines: [...lines.keys()], formats: [...lines.values()], clipped, structuredDigest };
 }
 
+// A deliberately narrow check on the disclosed invocation, not a shell
+// interpreter. A candidate still requires review. Never silently turn a
+// different analyzer, a script mention or mixed output into ordinary evidence.
+function cliMode(command, assigned, json) {
+  const tokens = value => (value.match(/"[^"]*"|'[^']*'|[^\s'"]+/gu) ?? [])
+    .map(word => word.replace(/^(['"])(.*)\1$/u, '$2'));
+  const leaf = word => word?.split(/[\\/]/u).at(-1).toLowerCase();
+  let args = tokens(command);
+  if (/^(?:pwsh|powershell)(?:\.exe)?$/u.test(leaf(args[0]))) {
+    const index = args.findIndex(arg => /^-(?:command|c)$/iu.test(arg));
+    if (index < 0 || index !== args.length - 2) return 'unknown';
+    args = tokens(args.at(-1));
+  }
+  if (/[;\r\n]|&&/u.test(command)) return 'unknown';
+  if (command.includes('|')) {
+    // The usual JSONL input pipe is a single file read. Do not assign
+    // mixed output or an arbitrary downstream transformation to the CLI.
+    const pipe = args.indexOf('|');
+    if (!/^(?:Get-Content|cat)$/iu.test(args[0]) || pipe < 2 || args.at(-1) !== '--jsonl'
+      || command.indexOf('|') !== command.lastIndexOf('|') || args.includes('&')) return 'unknown';
+    args = args.slice(pipe + 1);
+  }
+  if (args[0] === '&') args.shift();
+  if (!/^node(?:\.exe)?$/u.test(leaf(args.shift())) || args.includes('&')) return 'unknown';
+  const file = args.shift();
+  if (leaf(file) !== 'au-query.js') return 'unknown';
+  if (!assigned || file.replaceAll('\\', '/') !== assigned.replaceAll('\\', '/')) return 'unassigned';
+  const tasks = args[0] === '--tasks';
+  if (tasks) args.shift();
+  if (!args.length || args[0] === 'list' || args.includes('--help') || args.includes('-h')) return 'menu';
+  if (!tasks) return 'expert';
+  if (args[0] === '--jsonl') {
+    // Opening a session is not an operation. Require an actual line result.
+    const rows = Array.isArray(json) ? json : [json];
+    const result = row => row?.error || (typeof row?.tool === 'string' && row.tool.startsWith('aurelia_'));
+    return rows.length && rows.every(result) ? 'task' : 'unknown';
+  }
+  return /^[a-z][a-z_-]*$/u.test(args[0]) ? 'task' : 'unknown';
+}
+
+function analyzerCall(row) {
+  return row.type === 'mcp_tool_call' && row.witness?.channel === 'mcp'
+    || row.type === 'command_execution' && row.witness?.cliMode === 'task';
+}
+
 export function evidence(item, arm) {
   if (item.type === 'mcp_tool_call') {
     const { content, structuredContent, structured_content: snake } = item.result ?? {};
@@ -47,22 +92,19 @@ export function evidence(item, arm) {
   if (item.type !== 'command_execution') return undefined;
   const command = item.command ?? '';
   const output = item.aggregated_output ?? '';
-  const candidate = arm.cli && /\bau-query(?:\.js)?\b|--tasks\b/u.test(command);
-  if (!candidate) return { channel: 'shell', ...witnesses([output], undefined, true) };
-  const parts = command.replaceAll(/["']/gu, '').split(/[;&|\n]/u);
-  const discovery = part => /(?:--help\b|\s-h\b|--tasks\s+list\b)/u.test(part);
-  const help = parts.some(discovery);
-  const discoveryOnly = help && !parts.some(part =>
-    /--tasks\s+(?:--jsonl|[a-z])/iu.test(part) && !discovery(part));
+  if (!/\bau-query(?:\.js)?\b|--tasks\b/iu.test(command)) {
+    return { channel: 'shell', ...witnesses([output], undefined, true) };
+  }
   let json;
   if (output.length <= 65536) {
     try { json = JSON.parse(output); } catch {
       try { json = output.trim().split('\n').map(line => JSON.parse(line)); } catch { /* human text */ }
     }
   }
-  // A command may mention help and also run one or more operations.
-  // Never count a command match, exit code or fingerprint as proof of use.
-  return { channel: 'cli-candidate', help, discoveryOnly, ...witnesses(json == null ? [output] : [], json, true) };
+  const mode = cliMode(command, arm.cli, json);
+  const help = mode === 'menu' || /--help\b|\s-h\b/u.test(command);
+  return { channel: 'cli-candidate', cliMode: mode, help, discoveryOnly: mode === 'menu',
+    ...witnesses(json == null ? [output] : [], json, true) };
 }
 
 const blank = {
@@ -87,7 +129,7 @@ export function audit({ trace, score }, audits) {
     return row;
   };
   if (operation !== null && operation !== false) {
-    observed(operation, row => ['mcp', 'cli-candidate'].includes(row.witness?.channel) && !row.witness.discoveryOnly);
+    observed(operation, analyzerCall);
   }
   // A later tool result may only reconfirm what a file read already showed.
   // Require independent witnesses rather than overwriting the first one.
@@ -96,7 +138,7 @@ export function audit({ trace, score }, audits) {
     const event = observed(fact.event, row => row.witness?.lines.includes(fact.hash)
       && !row.witness.discoveryOnly && row.witness.channel !== 'other-server');
     const source = event.witness.channel;
-    assert.equal(source !== 'shell', tool, 'Wrong evidence channel');
+    assert(tool ? analyzerCall(event) : source === 'shell', 'Wrong evidence channel');
     if (tool) {
       assert(Number.isInteger(operation) && operation <= fact.event, 'Evidence cannot precede analyzer use');
       assert(!event.isError && event.status !== 'failed' && (source !== 'cli-candidate' || event.exitCode === 0),
@@ -118,7 +160,7 @@ export function audit({ trace, score }, audits) {
       observed(followThrough.event, row => row.type === 'source' && row.before !== undefined && row.hash !== row.before);
     } else {
       const check = observed(followThrough.event, row =>
-        (row.type === 'command_execution' || row.type === 'mcp_tool_call') && !row.witness?.discoveryOnly);
+        analyzerCall(row) || (row.type === 'command_execution' && row.witness?.channel === 'shell'));
       // A concurrent check may have finished later but started before
       // the relevant evidence. Use event order, not elapsed time.
       const start = check.type === 'command_execution' ? 'command_started' : 'mcp_started';

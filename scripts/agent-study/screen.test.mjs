@@ -69,7 +69,7 @@ test('only observed public responses can witness evidence, never help or a later
   const hash = sha256(fact);
   const { arms } = design('main');
   const cli = (command, output = fact) => evidence({
-    type: 'command_execution', command: '& node "au-query.js" --tasks ' + command, aggregated_output: output,
+    type: 'command_execution', command: `& node "${arms.f.cli}" --tasks ` + command, aggregated_output: output,
   }, arms.f);
   const call = result => evidence({ type: 'mcp_tool_call', server: 'au-mcp', result }, arms.m);
   const witnesses = [

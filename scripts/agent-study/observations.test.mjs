@@ -78,3 +78,42 @@ test('a later completion alone is not a follow-up check', () => {
     assert.throws(() => rate([ordinary, started, started, check]), /start/u);
   }
 });
+
+test('ordinary reads, task commands, menu discovery and possible CLI crossovers stay distinct', () => {
+  const cmd = 'node C:/kit/au-query.js';
+  for (const [command, mode] of [
+    [cmd, 'menu'], [cmd + ' list --json', 'menu'], [cmd + ' --tasks', 'menu'],
+    [cmd + ' --tasks check -h', 'menu'], [cmd + ' --tasks --jsonl', 'unknown'],
+    [cmd + ' app-diagnostics', 'expert'], [cmd + ' check --tasks', 'expert'],
+    ['node C:/older/au-query.js --tasks check', 'unassigned'],
+    ['Write-Output "' + cmd + ' --tasks check"', 'unknown'],
+    [cmd + ' --tasks check; Get-Content app.html', 'unknown'],
+    [cmd + ' --tasks check | Select-Object -First 1', 'unknown'],
+    ['echo --tasks', 'unknown'],
+  ]) {
+    const row = shell(command);
+    assert.equal(row.witness.cliMode, mode, command);
+    assert.throws(() => review([row], { operation: 1 }), /Invalid audit/u);
+    assert.throws(() => review([row], { ordinary: { event: 1, hash } }));
+    assert.throws(() => review([shell(cmd + ' --tasks check'), row], {
+      operation: 1, analyzer: { event: 2, hash },
+    }));
+  }
+  for (const arm of [{}, mcp]) {
+    const cross = shell(cmd + ' --tasks check', sentence, arm);
+    assert.equal(cross.witness.cliMode, 'unassigned');
+    assert.throws(() => review([cross], { ordinary: { event: 1, hash } }));
+    assert.throws(() => review([cross], submitted));
+  }
+  const wrapped = shell('powershell.exe -NoProfile -Command "& node \'C:\\kit with space\\au-query.js\' --tasks check"',
+    sentence, { cli: 'C:/kit with space/au-query.js' });
+  assert.equal(review([wrapped], submitted).analyzerFormat, 'output');
+  const jsonl = shell(cmd + ' --tasks --jsonl', JSON.stringify({ tool: 'aurelia_check', value: { summary: sentence } }));
+  assert.equal(review([jsonl], submitted).analyzerFormat, 'json');
+  const piped = shell('Get-Content requests.jsonl | ' + cmd + ' --tasks --jsonl',
+    JSON.stringify({ tool: 'aurelia_check', value: { summary: sentence } }));
+  assert.equal(review([piped], submitted).analyzerFormat, 'json');
+  assert.throws(() => review([shell('Get-Content requests.txt | ' + cmd + ' --tasks --jsonl')], submitted));
+  const ordinary = shell('Get-Content page.html');
+  assert.equal(review([ordinary], { ordinary: { event: 1, hash } }).ordinaryFormat, 'output');
+});
