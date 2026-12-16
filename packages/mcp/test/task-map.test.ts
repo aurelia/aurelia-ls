@@ -117,6 +117,11 @@ import template from './intake.html';
     const template = follow(route.text, 'Related template');
     expect(template.arguments.filePath).toBe(filePath);
     expect(route.answer).toMatchObject({ value: { templateCall: template } });
+    for (const query of ['desk\\intake.html', './desk/intake.html', path.join(root, filePath)]) {
+      const byPath = await api.map({ query });
+      expect(byPath.text).toContain('Route id="desk-route"');
+      expect(byPath.text).toContain('Check scope: entire project');
+    }
     const reverse = await api.call(template.name, template.arguments);
     expect(reverse.text).toContain('Route id="desk-route"');
     expect(reverse.text).toContain('Check scope: this file');

@@ -15,7 +15,7 @@ function client(workspaceRoot: string) {
   const call = async (name: string, args: object = {}) => {
     const result = await menu.find(tool => tool.name === name)!.invoke({ workspaceRoot, ...args });
     const text = result.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n');
-    return { answer: result.structuredContent.value, text };
+    return { answer: result.structuredContent.value, descriptor: result.structuredContent.workspaceDescriptor, text };
   };
   return { call, dispose: () => sessions.disposeAll() };
 }
@@ -57,9 +57,10 @@ test('check the exact settings owner without an app; keep scope, fallback and na
     expect(first.text).toContain(filePath + '@' + offset);
     expect(first.text).toContain('frameworkProfile=installed');
     expect(next).toMatchObject({ name: 'aurelia_check', arguments: {
-      projectKey: 'tools', projectRootHints: [path.join(root, 'Tool Box')], excludedWorkspaceRoots: [path.join(root, 'old')],
+      workspaceRoot: root, projectKey: 'tools', projectRootHints: ['Tool Box'], excludedWorkspaceRoots: ['old'],
     } });
     const last = await api.call(next.name, next.arguments);
+    expect(last.descriptor).toEqual(first.descriptor);
     expect(last.answer).toMatchObject({ value: {
       rows: [{ diagnosticKind: 'aurelia-project-config-invalid-excluded-root' }], nextCall: null,
     } });

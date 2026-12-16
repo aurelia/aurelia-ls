@@ -21,9 +21,9 @@ import {
 import { sourceLocation } from '../edit-text.js';
 import { findingChanges, type CheckedFinding } from './finding-changes.js';
 import { finishSourceTask } from './source.js';
+import { taskWorkspace, type TaskWorkspace } from './scope.js';
 
-interface CheckInput {
-  readonly workspaceRoot: string;
+interface CheckInput extends TaskWorkspace {
   readonly filePath?: string;
   readonly view?: 'summary' | 'baseline';
   readonly since?: string;
@@ -133,7 +133,7 @@ export function createCheckTask() {
 
   return async (context: Context, projectKey: string, input: CheckInput) => {
     const { workspaceRoot, filePath, view, since, page } = input;
-    const selector = { workspaceRoot, projectKey, filePath };
+    const selector = { ...taskWorkspace(input), projectKey, filePath };
     const comparing = view === 'baseline' || since != null;
     const query = {
       ...defaults, projectKey, sourceFile: filePath ? { filePath } : undefined,
@@ -167,7 +167,7 @@ export function createCheckTask() {
     const findings = rows.map(projectFinding);
     const evidence = { filePath, typeScript, templateScope, diagnosticTotals };
     if (!comparing) {
-      const projectCheckCall = filePath ? { name: 'aurelia_check', arguments: { workspaceRoot, projectKey } } : null;
+      const projectCheckCall = filePath ? { name: 'aurelia_check', arguments: { ...taskWorkspace(input), projectKey } } : null;
       const lines = scopeLines(result, findingLines(findings.map(finding => ({ finding }))));
       if (projectCheckCall) lines.push('Check the whole project: ' + JSON.stringify(projectCheckCall));
       return finish(result, { ...evidence, displayText, rows: findings, projectCheckCall }, lines);

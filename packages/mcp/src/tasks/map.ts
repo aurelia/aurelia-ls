@@ -18,6 +18,7 @@ import {
 } from '@aurelia-ls/semantic-runtime';
 import { oneLine } from '../router-migration.js';
 import { invalidPage, mapCall, mapNext, type MapInput, type TaskResult } from './selection.js';
+import { mapSelectorBudget, taskWorkspace } from './scope.js';
 
 const policy = { maxSize: 12, maxRowsJsonBytes: 12 * 1024 };
 const defaults = { inquiryProfile: 'mcp-orientation' } as const;
@@ -37,7 +38,7 @@ async function files(context: Context, projectKey: string, input: MapInput): Pro
   const { workspaceRoot } = input;
   const answer = await context.runtime.answerAppQuery({
     ...defaults, projectKey, kind: Query.SourceFiles,
-    page: { ...input.page, size: input.page?.size ?? 8 }, pagePolicy: policy,
+    page: { ...input.page, size: input.page?.size ?? 8 }, pagePolicy: mapSelectorBudget(input, policy),
   }) as SemanticRuntimeAnswer<SemanticSourceFilesResult>;
   const page = answer.page!;
   if (page.cursorProblem) return invalidPage(answer, page);
@@ -45,10 +46,10 @@ async function files(context: Context, projectKey: string, input: MapInput): Pro
   const projectRoot = context.runtime.buildProfile({ projectKey, ...defaults }).value.projectRoot;
   const rows = answer.value.rows.map(({ path: projectPath, role, language }) => {
     const filePath = file(workspaceRoot, path.resolve(projectRoot, projectPath));
-    return { filePath, role, language, mapCall: mapCall({ workspaceRoot, projectKey, filePath }) };
+    return { filePath, role, language, mapCall: mapCall({ ...taskWorkspace(input), projectKey, filePath }) };
   });
-  const nextCall = mapNext({ workspaceRoot, projectKey, view: 'files' }, page);
-  const featuresCall = mapCall({ workspaceRoot, projectKey, view: 'features' });
+  const nextCall = mapNext({ ...taskWorkspace(input), projectKey, view: 'files' }, page);
+  const featuresCall = mapCall({ ...taskWorkspace(input), projectKey, view: 'features' });
   return {
     answer: { ...answer, value: { view: 'files', projectRoot, rows, nextCall, featuresCall } },
     text: [
@@ -110,10 +111,11 @@ function featureFiles(row: Feature) {
   return paths;
 }
 
-function matchesQuery(row: Feature, needle: string) {
+function matchesQuery(row: Feature, needle: string, fileNeedle: string) {
   const match = (s?: string | null) => s?.toLowerCase().includes(needle);
   const component = row.kind === 'component' ? row : row.component;
-  if (match(component?.className) || match(component?.elementName) || featureFiles(row).some(match)) return true;
+  if (match(component?.className) || match(component?.elementName)
+    || featureFiles(row).some(name => name?.toLowerCase().includes(fileNeedle))) return true;
   if (row.kind === 'route') return match(row.id) || row.paths.some(match);
   return row.kind === 'use' && (match(row.lookup) || match(row.consumer?.elementName) || match(row.consumer?.className));
 }
@@ -197,9 +199,13 @@ export async function mapTask(
   const selectedFile = filePath ? canonicalTypeSystemPath(filePath) : null;
   const scoped = selectedFile == null ? features : features.filter(row => featureFiles(row).some(name =>
     name && canonicalTypeSystemPath(path.resolve(workspaceRoot, name)) === selectedFile));
+  // Query is a filter, not an ownership request. Compare pasted paths in the
+  // same workspace-relative form as the rows, without rewriting route IDs.
   const needle = query?.toLowerCase();
-  const matches = needle ? scoped.filter(row => matchesQuery(row, needle)) : scoped;
-  const scope = { workspaceRoot, projectKey, filePath, view: 'features' as const, query };
+  const fileNeedle = query && (path.isAbsolute(query) ? file(workspaceRoot, query)
+    : query.replaceAll('\\', '/').replace(/^\.\//u, '')).toLowerCase();
+  const matches = needle ? scoped.filter(row => matchesQuery(row, needle, fileNeedle || needle)) : scoped;
+  const scope = { ...taskWorkspace(input), projectKey, filePath, view: 'features' as const, query };
   const { rows: window, page } = pageSemanticRuntimeRows(matches, bindSemanticRuntimePageInput({
     ...input.page, size: input.page?.size ?? 8,
   }, {
@@ -209,14 +215,14 @@ export async function mapTask(
 
   const rows = window.map(preview);
   const nextCall = mapNext(scope, page);
-  const filesCall = mapCall({ workspaceRoot, projectKey, view: 'files' });
+  const filesCall = mapCall({ ...taskWorkspace(input), projectKey, view: 'files' });
   const authored = filePath == null ? null : owner != null;
   const checkCall = authored === false ? null
-    : { name: 'aurelia_check', arguments: { workspaceRoot, projectKey, filePath } };
+    : { name: 'aurelia_check', arguments: { ...taskWorkspace(input), projectKey, filePath } };
   const target = relatedTemplate(matches, filePath && file(workspaceRoot, filePath));
-  const templateCall = target ? mapCall({ workspaceRoot, projectKey, filePath: target }) : null;
+  const templateCall = target ? mapCall({ ...taskWorkspace(input), projectKey, filePath: target }) : null;
   const absent = authored === false && scoped.length === 0;
-  const ownersCall = absent ? mapCall({ workspaceRoot, filePath, view: 'projects' }) : null;
+  const ownersCall = absent ? mapCall({ ...taskWorkspace(input), filePath, view: 'projects' }) : null;
   const summary = absent ? 'No authored owner or matched feature in the selected project.'
     : `${projectKey}: ${matches.length} feature matches out of ${features.length} project rows.`;
   const lines = [

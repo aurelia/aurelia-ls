@@ -13,7 +13,9 @@ import type { SemanticRuntimeSessionRegistry } from '../session-registry.js';
 import { defineAureliaOperation as operation, projectAureliaMcpToolResult, type AureliaToolOperation } from '../tools.js';
 import { createCheckTask, validateCheck } from './check.js';
 import { explainTask, renameTask, validateExplain, validateRename } from './source.js';
-import { frameworkTask } from './framework.js';
+import { taskWorkspace, selectedWorkspace } from './scope.js';
+import { withConfigurationNotice } from './configuration.js';
+import { frameworkTask, validateFramework } from './framework.js';
 import { migrationTask, validateMigration } from './migration.js';
 import { guidanceTasks } from './guidance.js';
 import { mapTask } from './map.js';
@@ -26,6 +28,8 @@ const file = z.string().min(1).describe('File path relative to workspaceRoot, or
 const project = {
   workspaceRoot: z.string().refine(value => path.isAbsolute(value), 'Expected an absolute workspaceRoot.')
     .describe('Absolute workspace or app root.'),
+  projectRootHints: z.array(z.string().min(1)).optional().describe('Additional project roots under workspaceRoot.'),
+  excludedWorkspaceRoots: z.array(z.string().min(1)).optional().describe('Exclude subtrees from source discovery. Editor settings are not inherited.'),
   projectKey: z.string().min(1).optional().describe('Only needed to disambiguate projects.'),
 };
 const position = {
@@ -45,15 +49,19 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
       // Validate combinations before a missing or ambiguous project can mask a bad request.
       validate?.(input);
       const filePath = input.filePath ? path.resolve(input.workspaceRoot, input.filePath) : undefined;
-      const response = await sessions.run({ workspaceRoot: input.workspaceRoot }, async (context, workspaceDescriptor) => {
-        const scope = { ...input, workspaceRoot: workspaceDescriptor.workspaceRoot, filePath };
-        // A selected app's migration may contain observed dependencies
-        // authored by another project. Each assessment validates this
-        // filter against the inventory, not just the file's authoring scope.
-        const selected = name === 'aurelia_migration' && scope.projectKey
-          ? { projectKey: scope.projectKey } : selectProject(context, scope, name);
-        const { answer, text, validated }: Prepared = 'answer' in selected ? selected
-          : await task(context, selected.projectKey, scope, selected.owner);
+      const response = await sessions.run(taskWorkspace(input), async (context, workspaceDescriptor) => {
+        const scope = { ...input, ...selectedWorkspace(workspaceDescriptor), filePath };
+        const selected = selectProject(context, scope, name);
+        let prepared: Prepared;
+        if ('answer' in selected) {
+          prepared = selected;
+        } else {
+          prepared = await task(context, selected.projectKey, scope, selected.owner);
+          if ((name === 'aurelia_check' && !filePath) || (name === 'aurelia_framework' && !('view' in scope && scope.view))) {
+            prepared = withConfigurationNotice(context, selected.projectKey, scope, prepared);
+          }
+        }
+        const { answer, text, validated } = prepared;
         const { continuations: _expertOnly, value, ...envelope } = answer;
         const reply = projectAureliaMcpToolResult({
           tool: name, workspaceRoot: workspaceDescriptor.workspaceRoot, workspaceDescriptor,
@@ -86,16 +94,18 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
         page: page.describe('Only for view=bindables. Follow nextCall; restart after edits.') },
       run('aurelia_explain', explainTask, validateExplain)),
     operation('aurelia_check', 'Check saved sources',
-      'Check a project or file for Aurelia and TypeScript diagnostics. Omit filePath to include other files affected by an edit. Group results or compare saved checks in this session.',
+      'Check a project or file. Omit filePath to include consumers. Use aurelia.project.json for configuration issues, separate from app checks and baselines.',
       { ...project, filePath: file.optional().describe('Workspace-relative or absolute. This file only, not its consumers.'),
         view: z.enum(['summary', 'baseline']).optional().describe('Omit for rows. Group with summary or take a baseline before edits (no page).'),
         since: z.string().min(1).max(128).optional().describe('Baseline ID from this session and scope. Omit view.'),
         page },
       run('aurelia_check', createCheckTask(), validateCheck)),
     operation('aurelia_framework', 'Identify the active framework',
-      'Inspect installed packages, active rules and available comparison targets. Use aurelia_migration to assess changes.',
-      { ...project, filePath: file.optional().describe('Workspace-relative or absolute. Selects a project, not a row filter.'), page },
-      run('aurelia_framework', frameworkTask)),
+      'Inspect installed packages, active rules and comparison targets, or saved Vite build/serve settings. Use aurelia_migration to assess changes.',
+      { ...project, filePath: file.optional().describe('Workspace-relative or absolute. Selects a project, not a row filter.'),
+        view: z.enum(['build', 'serve']).optional().describe('Vite configuration for this command, not actual output. Omit page.'),
+        page },
+      run('aurelia_framework', frameworkTask, validateFramework)),
     operation('aurelia_migration', 'Assess migration to a framework target',
       'Compare saved code with a release or development profile without switching. Start with compareTo from aurelia_framework. Router-only proposals include links, calls, guards and URL history. No writes.',
       { ...project, compareTo: z.enum(['installed', ...SEMANTIC_FRAMEWORK_TARGETS])

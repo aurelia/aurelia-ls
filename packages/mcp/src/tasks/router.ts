@@ -15,9 +15,9 @@ import {
   type SemanticRuntimePageInput,
 } from '@aurelia-ls/semantic-runtime';
 import { editReviewLines, oneLine, outcomeLines, readRouterMigration } from '../router-migration.js';
+import { taskWorkspace, type TaskWorkspace } from './scope.js';
 
-export interface RouterTaskInput {
-  readonly workspaceRoot: string;
+export interface RouterTaskInput extends TaskWorkspace {
   readonly compareTo: SemanticRouterMigrationTarget;
   readonly filePath?: string;
   readonly offset?: number;
@@ -128,14 +128,14 @@ export function routerTask(
     };
   }
   const call = (selectors: Partial<RouterTaskInput>) => ({
-    name: 'aurelia_migration', arguments: { workspaceRoot, projectKey, compareTo, area: 'routing', ...selectors },
+    name: 'aurelia_migration', arguments: { ...taskWorkspace(input), projectKey, compareTo, area: 'routing', ...selectors },
   });
   const nextCall = next && call({ filePath, offset, kind, status, siteId, rowId, page: next });
   const siteCall = site && call(site);
   // The navigation inventory is not the project rule report. In particular
   // lazy route setup can change even in an app without a single link.
   const rulesCall = siteId || rowId || page?.cursor ? null : {
-    name: 'aurelia_migration', arguments: { workspaceRoot, projectKey, compareTo, view: 'rules' },
+    name: 'aurelia_migration', arguments: { ...taskWorkspace(input), projectKey, compareTo, view: 'rules' },
   };
   // Only project a decision the shared reader has already issued. A
   // proof request goes through the same inventory and whole-site checks.

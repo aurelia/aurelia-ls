@@ -10,9 +10,9 @@ import type {
 } from '@aurelia-ls/semantic-runtime';
 import { isFrameworkReviewPage, pageFrameworkReport } from '../framework-review.js';
 import { oneLine } from '../router-migration.js';
+import { taskWorkspace, type TaskWorkspace } from './scope.js';
 
-interface FrameworkInput {
-  readonly workspaceRoot: string;
+interface FrameworkInput extends TaskWorkspace {
   readonly filePath?: string;
   readonly view?: SemanticBuildProfile['command'];
   readonly page?: SemanticRuntimePageInput;
@@ -77,7 +77,7 @@ export function frameworkTask(
   const targets = page.cursor == null ? value.targets : [];
   const nextCall = page.nextCursor == null ? null : {
     name: 'aurelia_framework',
-    arguments: { workspaceRoot, filePath, projectKey, page: { size: page.size || 10, cursor: page.nextCursor } },
+    arguments: { ...taskWorkspace(input), filePath, projectKey, page: { size: page.size || 10, cursor: page.nextCursor } },
   };
   const guidance = 'Rules shown: cited or unresolved. Check each importer. Unknown or absent observations do not verify compatibility. '
     + 'After saving, repeat without page.cursor. aurelia_check uses the active profile.';

@@ -10,10 +10,11 @@ import {
   type SemanticRuntimePageInput,
   type SemanticRuntimePageResult,
 } from '@aurelia-ls/semantic-runtime';
+import { configurationCheck } from './configuration.js';
 import { oneLine } from '../router-migration.js';
+import { mapSelectorBudget, taskWorkspace, type TaskWorkspace } from './scope.js';
 
-export interface ProjectInput {
-  readonly workspaceRoot: string;
+export interface ProjectInput extends TaskWorkspace {
   readonly projectKey?: string;
   readonly filePath?: string;
 }
@@ -65,6 +66,13 @@ export function validateMap({ view, projectKey, query, filePath }: MapInput) {
 /** A task page belongs to its own operation, never to the project picker. */
 export function selectProject(context: Context, input: ProjectInput, task: string): Selected | TaskResult {
   const { projectKey, filePath, workspaceRoot } = input;
+  if (task === 'aurelia_check') {
+    const native = configurationCheck(context, input);
+    if (native) return native;
+  }
+  // An assessment may show evidence in a dependency the app doesn't
+  // author. Both migration views validate that relationship themselves.
+  if (task === 'aurelia_migration' && projectKey) return { projectKey };
   const map: MapInput | undefined = task === 'aurelia_map' ? input : undefined;
   const browse = map?.view === 'projects';
   if (projectKey && !filePath) return { projectKey };
@@ -83,8 +91,9 @@ export function selectProject(context: Context, input: ProjectInput, task: strin
     // A named consumer must still prove an exact link before showing a match.
     if (map && projectKey) return { projectKey };
   }
+  const policy = mapSelectorBudget(input, choicePolicy);
   const projects = source ? undefined : context.runtime.summary({
-    projectPage: pageInput, pagePolicy: choicePolicy, inquiryProfile: 'mcp-orientation',
+    projectPage: pageInput, pagePolicy: policy, inquiryProfile: 'mcp-orientation',
   });
   // appCandidates is complete; projects is a page of a different collection.
   // Use candidates only for automatic selection, not for rendering the page.
@@ -105,7 +114,7 @@ export function selectProject(context: Context, input: ProjectInput, task: strin
     queryKey: JSON.stringify(['map-owners', workspaceRoot, filePath]),
     epochKey: source.analysisBasis!.revision,
     orderingKey: 'authored-source-owners',
-  }, choicePolicy));
+  }, policy));
   const page = local?.page ?? projects!.page!;
   if (page.cursorProblem) return invalidPage(basis, page);
   const items = local
@@ -113,11 +122,11 @@ export function selectProject(context: Context, input: ProjectInput, task: strin
     : projects!.value.projects.map(({ projectKey, rootDir, shapeKind, sourceFiles }) =>
       ({ projectKey, rootDir, shapeKind, sourceFiles }));
   const choices = items.map(row => ({
-    ...row, mapCall: mapCall({ workspaceRoot, projectKey: row.projectKey, filePath }),
+    ...row, mapCall: mapCall({ ...taskWorkspace(input), projectKey: row.projectKey, filePath }),
   }));
   const missing = !page.totalRows || projectKey != null;
-  const projectsCall = filePath && !page.totalRows ? mapCall({ workspaceRoot, view: 'projects' }) : null;
-  const nextCall = mapNext({ workspaceRoot, filePath, view: 'projects' }, page);
+  const projectsCall = filePath && !page.totalRows ? mapCall({ ...taskWorkspace(input), view: 'projects' }) : null;
+  const nextCall = mapNext({ ...taskWorkspace(input), filePath, view: 'projects' }, page);
   const scope = filePath ? 'authored file owners' : 'workspace projects';
   const summary = browse ? `Browsing ${scope}.`
     : missing ? filePath ? 'No matching authored source owner. Check the workspace-relative file and project key.'

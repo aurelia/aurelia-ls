@@ -19,9 +19,9 @@ import {
 } from '@aurelia-ls/semantic-runtime';
 import { oneLine } from '../router-migration.js';
 import { routerTask, validateNavigation, type RouterTaskInput } from './router.js';
+import { taskWorkspace, type TaskWorkspace } from './scope.js';
 
-interface MigrationInput extends Pick<RouterTaskInput, 'offset' | 'kind' | 'siteId' | 'detail'> {
-  readonly workspaceRoot: string;
+interface MigrationInput extends Pick<RouterTaskInput, 'offset' | 'kind' | 'siteId' | 'detail'>, TaskWorkspace {
   readonly compareTo: SemanticFrameworkProfile;
   readonly view?: 'rules' | 'navigation';
   readonly area?: SemanticMigrationArea;
@@ -98,7 +98,7 @@ export function migrationTask(
       text: oneLine(summary + ' Repeat the comparison without a cursor or finding ID.'),
     };
   }
-  const pin = { workspaceRoot, projectKey, compareTo };
+  const pin = { ...taskWorkspace(input), projectKey, compareTo };
   const navigationCall = report.scope === 'router-only'
     ? { name: 'aurelia_migration', arguments: { ...pin, view: 'navigation' } } : null;
   const nextCall = window.page.nextCursor == null ? null : {
