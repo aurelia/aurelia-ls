@@ -1,42 +1,69 @@
-# MCP Provider Setup
+# Connect an Aurelia MCP client
 
-The server requires Node `>=22.13 <25` and the TypeScript peer `>=5.9 <7`.
-For a TypeScript 7 app, use the [separate tools setup](../../README.md#if-the-app-uses-typescript-7).
-For a supported peer, install the release tarball inside the Aurelia app:
+Choose the server **before** copying tool names into project rules or permissions.
+The executable and server name can be identical even when the menus differ.
 
-```bash
-npm i -D https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.3.4/aurelia-ls-mcp-0.3.4.tgz
+| What you run | Node arguments after any Node options | What to look for |
+| --- | --- | --- |
+| [Published 0.3.4](https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.3.4/aurelia-ls-mcp-0.3.4.tgz) | Installed `au-mcp.js` | `aurelia_app_query` |
+| [Current source build](../../README.md#develop-from-source), not a published release | Absolute path to `packages/mcp/out/server.js` | `aurelia_map`, `aurelia_check` |
+| Task build installed from a local tarball | Installed `au-mcp.js` | Same task tools |
+| Existing query integration on either new build | Append `"--expert"` **after** the script path as a separate argument | `aurelia_app_query` |
+
+Use **one** menu per connection. The direct CLI (`au-query.js`) is not a
+stdio server. Don't use `au-tasks.js` from earlier experiments. See
+[switching clients](../task-comparison.md#switching-clients) for selectors
+and operations that don't translate directly.
+
+## Choose a path you trust
+
+The server needs Node `>=22.13 <25` and a TypeScript peer `>=5.9 <7`.
+[Install the published release](../../README.md#install-the-published-release)
+for the older menu. For a TypeScript 7 app, use a
+[separate TypeScript 6 tools install](../../README.md#if-the-app-uses-typescript-7).
+For a hoisted package, run this from the app (or the separate tools folder)
+and put the printed absolute path in the client's argument list:
+
+```sh
+node -p "require.resolve('@aurelia-ls/mcp/au-mcp.js')"
 ```
 
-When npm installs the executable under the app's own `node_modules`, launch it with:
+[Codex](codex.md) · [Claude Code](claude-code.md) · [Claude Desktop](claude-desktop.md) · [Cursor](cursor.md) · [VS Code](vscode.md)
 
-```bash
-node --max-old-space-size=8192 ./node_modules/@aurelia-ls/mcp/au-mcp.js
-```
-
-For a workspace-hoisted install, run `node -p "require.resolve('@aurelia-ls/mcp/au-mcp.js')"`
-from the app and use the resulting absolute executable path in the provider configuration.
-
-Provider guides:
-
-- [Codex](./codex.md)
-- [Claude Code](./claude-code.md)
-- [Claude Desktop](./claude-desktop.md)
-- [Cursor](./cursor.md)
-- [VS Code](./vscode.md)
-
-After configuring the server, add the compact project-rule guidance from
-[Aurelia AI Authoring Guidance](../ai-authoring.md) to the agent or workspace
-rule file for your MCP client. It teaches when to use Patterns, bundled docs,
-and `support.followUp` semantic-runtime verification.
+- Paths must exist on the machine running Node. For remote development
+  use the server's view of the workspace, not a local drive mapping.
+- Review the Node executable, script, arguments and installation before
+  starting a server from project configuration. A relative path may launch
+  code from the checkout. Avoid sharing machine-specific paths.
+- Use only a workspace whose source can be shared with the client. A local
+  process can read saved files and return paths and source excerpts. A
+  working directory selects where the command starts; it is **not** a
+  filesystem sandbox or a substitute for `workspaceRoot`.
 
 ## Verify the checker
 
-After setup, restart the MCP client and run `aurelia_app_overview` or
-`aurelia_app_query` with `queryKind=typescript-diagnostic-summary`. A good
-project-local install reports a TypeScript relation of `same-package`. A separate
-TypeScript 6 server alongside TypeScript 7 reports `different-version` by design.
+Reconnect, inspect the **actual tool list**, then exercise the installed menu.
+If tools are missing, check for a different install, stale tool names and
+client filters. Review existing permissions rather than granting all tools.
+A connected indicator alone does not verify the project or the checker.
 
-Global or user-profile installs are convenient, but they can resolve a different
-TypeScript package than the Aurelia app. Verify version-sensitive findings with
-the app's actual build compiler.
+1. **Task menu:** call `aurelia_map` with
+   `{"workspaceRoot":"/absolute/path/to/workspace","view":"projects"}`.
+   Match the intended directory, following `nextCall` as needed. Use its
+   returned `projectKey` and the same absolute root with `aurelia_check`,
+   `view: "summary"`. Omit `filePath` for the whole project. For a file
+   check, relative paths start at the **workspace**, not the selected app.
+   After reconnecting, start fresh rather than reusing cursors or baselines.
+2. **Published 0.3.4 or expert menu instead:** call `aurelia_app_query` with
+   the same absolute `workspaceRoot` and `queryKind: "typescript-diagnostic-summary"`.
+   Use `aurelia_workspace_overview` to choose a project if needed.
+3. Read the analyzer version, workspace version and relation. Expect
+   `same-package` for a shared local compiler, not merely equal version
+   strings. A TypeScript 6 analyzer beside a TypeScript 7 workspace normally
+   reports `different-version`; verify version-sensitive results with the
+   app's own build. A project picker, partial coverage or an empty page is
+   not proof of a clean app. Save edits before rechecking.
+
+Use the [authoring guidance](../ai-authoring.md) for your menu, including
+Pattern `support.followUp` checks. Refresh saved examples and permission
+lists when changing menus.

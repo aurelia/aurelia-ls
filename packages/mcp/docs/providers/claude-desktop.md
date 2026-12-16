@@ -1,23 +1,18 @@
-# Claude Desktop MCP Setup
+# Claude Desktop MCP setup
 
-For TypeScript 7, use the [separate tools setup](../../README.md#if-the-app-uses-typescript-7)
-and substitute its absolute server path below. The checker will be TypeScript 6.
-For TypeScript `>=5.9 <7`, install the release tarball inside the app:
+These arguments start the [published 0.3.4 server](https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.3.4/aurelia-ls-mcp-0.3.4.tgz)
+after installation. For the new task tools, use the absolute path to the
+[built server](../../README.md#develop-from-source) instead, or install a
+task build locally. For TypeScript 7, point at the
+[separate tools install](../../README.md#if-the-app-uses-typescript-7).
 
-```bash
-npm i -D https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.3.4/aurelia-ls-mcp-0.3.4.tgz
-```
-
-Open Claude Desktop settings, go to Developer settings, and edit
-`claude_desktop_config.json`.
-
-Config locations:
+Open Developer settings and edit `claude_desktop_config.json`. Merge the
+entry into `mcpServers`; don't overwrite other servers. Replace the sample
+path with an absolute path on this machine. If Desktop cannot find Node,
+use its full executable path as `command`.
 
 - macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
 - Windows: `%APPDATA%\Claude\claude_desktop_config.json`
-
-Use absolute paths so Claude Desktop does not depend on a shell working
-directory:
 
 ```json
 {
@@ -27,15 +22,16 @@ directory:
       "args": [
         "--max-old-space-size=8192",
         "C:/absolute/path/to/your/aurelia-app/node_modules/@aurelia-ls/mcp/au-mcp.js"
-      ],
-      "cwd": "C:/absolute/path/to/your/aurelia-app"
+      ]
     }
   }
 }
 ```
 
-Fully quit and restart Claude Desktop after editing the config. Then ask Claude
-to use `aurelia_app_overview` on the Aurelia app and
-[check the reported versions](README.md#verify-the-checker).
+Quit and restart Desktop. Supply the intended app or workspace's absolute
+path as `workspaceRoot` when calling project tools, even if the script lives
+somewhere else. [Verify the checker](README.md#verify-the-checker) with `aurelia_map` then
+`aurelia_check` on a task build, or `aurelia_app_query` on 0.3.4 or in
+explicit expert mode.
 
-Reference: [MCP local server setup for Claude Desktop](https://modelcontextprotocol.io/docs/develop/connect-local-servers).
+[Claude Desktop local configuration and troubleshooting](https://modelcontextprotocol.io/docs/develop/connect-local-servers).
