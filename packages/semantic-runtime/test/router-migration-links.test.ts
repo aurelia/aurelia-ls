@@ -23,6 +23,51 @@ async function review(script: string, template: string) {
   } finally { app.dispose(); }
 }
 
+test('a custom element can receive load on an anchor without ever rendering its href', async () => {
+  const app = routerReviewApp('installed');
+  const projectKey = 'travel';
+  const host = `@customElement({ name: 'ticket-link', template: 'Trip' })
+class Ticket { href = ''; }
+`;
+  const source = declarations.replace('@route(', host + '@route(')
+    .replace(',RouterConfiguration)', ',RouterConfiguration,Ticket)')
+    .replace('class App {}', 'class App { track() {} }');
+  const plain = '<a load="reports">Open</a>';
+  const asElement = '<a load="reports" as-element="ticket-link">Trip</a>';
+  app.save('app.ts', source);
+  const competing = '<a load="reports" click.trigger="track()">Other handler</a>';
+  app.save('app.html', asElement + plain + competing + '<au-viewport></au-viewport>');
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root, projects: [{ rootDir: app.root, projectKey }] });
+  try {
+    const target = LATEST_ROUTER_MIGRATION_TARGET;
+    const inspect = () => {
+      const inventory = runtime.routerMigration({ projectKey, target }).value;
+      const report = runtime.frameworkReport({ projectKey, compareTo: target }).value;
+      const states = [report.active, report.proposed!].map(profile => profile.observations
+        .filter(row => row.rule === 'router.link').sort((a, b) => a.start - b.start).map(row => row.state));
+      return { inventory, states };
+    };
+    const initial = inspect();
+    expect(initial.states).toEqual([['unknown', 'known', 'unknown'], ['unknown', 'known', 'unknown']]);
+    expect(initial.inventory.rows[0]).toMatchObject({ status: 'unknown', before: null, after: null, alternatives: [] });
+    expect(initial.inventory.rows[1]).toMatchObject({ status: 'changed', before: { href: '/reports' } });
+    expect(initial.inventory.rows[2]).toMatchObject({ status: 'unknown', before: null, after: null });
+    // The tag need not have an as-element marker: a registered element
+    // itself can be called 'a'. The template and route table stay unchanged.
+    app.save('app.ts', source.replace("name: 'ticket-link'", "name: 'a'"));
+    const next = inspect();
+    expect(next.states[0]![1]).toBe('unknown');
+    expect(next.states[1]![1]).toBe('unknown');
+    const custom = next.inventory.rows[1]!;
+    expect(custom).toMatchObject({ status: 'unknown', before: null, after: null, alternatives: [] });
+    expect(custom.reason).toContain('view model');
+    const review = runtime.routerMigrationEdit({ projectKey, target, siteId: custom.siteId, revision: next.inventory.revision });
+    expect(review.value).toMatchObject({ status: 'refused', edit: null, proposalId: null });
+    app.save('app.ts', source);
+    expect(inspect()).toEqual(initial);
+  } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
+}, 90_000);
+
 test('the compatibility saved field is a prior href, not evidence for a distinct prior written URL', async () => {
   const { current, original } = await review(chained, links);
   for (const rows of [original, current]) {

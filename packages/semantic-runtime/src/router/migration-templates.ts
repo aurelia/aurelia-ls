@@ -15,7 +15,7 @@ import {
 import type { ImperativeNavigationValue } from './imperative-types.js';
 import { openValue, type MigrationInput } from './migration-input.js';
 import type { MigrationContexts, Placement } from './migration-context.js';
-import { RouterResourceInstructionKind, selectedRouterAttribute } from './resource-selection.js';
+import { createLoadReceiverReader, loadReceiverUncertainty, RouterResourceInstructionKind, selectedRouterAttribute } from './resource-selection.js';
 import { EagerRouteComponentKind, type EagerPathGenerationInstruction } from './route-eager-path-generation.js';
 import type { RouteInstructionOccurrence } from './route-instruction-materialization.js';
 
@@ -110,7 +110,9 @@ export function* templateMigrationInputs(
     const targets = new Map(c.attributeSyntax.syntaxes.map(syntax => [syntax.attribute.productHandle, syntax.target]));
     const classifications = new Map(c.attributeClassification.classifications.map(row => [row.syntaxProductHandle, row]));
     const selected = new Map<ProductHandle, HydrateAttributeInstruction>();
-    for (const instruction of resourceLocalTemplateInstructions(resource)) {
+    const instructions = resourceLocalTemplateInstructions(resource);
+    const receivers = createLoadReceiverReader(instructions);
+    for (const instruction of instructions) {
       if (instruction instanceof HydrateAttributeInstruction && instruction.attribute.productHandle != null) {
         selected.set(instruction.attribute.productHandle, instruction);
       }
@@ -183,8 +185,9 @@ export function* templateMigrationInputs(
       const behavior = hostBehavior(host, kind, options?.useHref ?? null);
       const other = (pattern: RegExp) => host.attributes.some(attr => attr.productHandle !== handle
         && (pattern.test(attr.rawName) || pattern.test(targets.get(attr.productHandle) ?? '')));
-      const competing = other(/^(?:\.\.\.|(?:as-element|href|load|onclick|click)(?:\.|$))/iu);
-      const interception = 'Another attribute may intercept the click or write the same address.';
+      const customHost = host.tagName === 'a' && receivers(instruction, kind).length !== 0;
+      const competing = customHost || other(/^(?:\.\.\.|(?:as-element|href|load|onclick|click)(?:\.|$))/iu);
+      const interception = customHost ? loadReceiverUncertainty : 'Another attribute may intercept the click or write the same address.';
       const editProblem = host.namespace !== HtmlNamespaceKind.Html || host.element.recoveries.length > 0
         ? 'The link is not an ordinary, unrecovered HTML anchor.'
         : competing || other(/^(?:external|data-external|target|download)(?:\.|$)/iu)

@@ -10,7 +10,7 @@ import { routerInterpretation } from '../router/interpretation.js';
 import { activeRootLink, historicalRootTarget } from '../router/link-comparison.js';
 import { writtenAddress, type Effect, type Reading } from '../router/migration-effect.js';
 import type { Match } from '../router/migration-resolution.js';
-import { RouterResourceInstructionKind, selectedRouterAttribute } from '../router/resource-selection.js';
+import { createLoadReceiverReader, loadReceiverUncertainty, RouterResourceInstructionKind, selectedRouterAttribute } from '../router/resource-selection.js';
 import { HtmlElement } from '../template/html-ir.js';
 import { HydrateAttributeInstruction, MultiAttrInstruction, SetPropertyInstruction } from '../template/instruction-ir.js';
 import { TemplateProductDetails } from '../template/product-details.js';
@@ -255,9 +255,12 @@ export function routerFrameworkObservations(
     const root = resource.compilation.compilerWorld.world.appRoot;
     const options = root == null ? null : app.routerOptions.readRouterOptionsForAppRoot(root);
     if (options == null) continue;
-    for (const instruction of resourceLocalTemplateInstructions(resource)) {
-      if (!(instruction instanceof HydrateAttributeInstruction)
-        || selectedRouterAttribute(store, instruction.resource) == null) continue;
+    const instructions = resourceLocalTemplateInstructions(resource);
+    const receivers = createLoadReceiverReader(instructions);
+    for (const instruction of instructions) {
+      if (!(instruction instanceof HydrateAttributeInstruction)) continue;
+      const kind = selectedRouterAttribute(store, instruction.resource);
+      if (kind == null) continue;
       const handle = instruction.attribute.productHandle;
       const attribute = handle == null ? null : store.readProductDetail(TemplateProductDetails.HtmlAttribute, handle);
       if (attribute == null || instruction.node.productHandle == null) continue;
@@ -266,10 +269,14 @@ export function routerFrameworkObservations(
       const [bindingHandle] = instruction.bindingInstructionProductHandles;
       const binding = bindingHandle == null ? null : store.readProductDetail(TemplateProductDetails.Instruction, bindingHandle);
       if (!(host instanceof HtmlElement) || host.tagName !== 'a') continue;
+      if (receivers(instruction, kind).length) {
+        record('router.link', attribute.sourceAddressHandle, options, loadReceiverUncertainty);
+        continue;
+      }
       const fact = placements.length === 1 && instruction.bindingInstructionProductHandles.length === 1
         && attribute.value === attribute.rawValue && binding instanceof SetPropertyInstruction
         && !host.attributes.some(other => other.productHandle !== handle
-          && /^(?:href|load|external|data-external|target|download)(?:\.|$)/iu.test(other.rawName ?? ''))
+          && /^(?:\.\.\.|(?:as-element|href|load|onclick|click|external|data-external|target|download)(?:\.|$))/iu.test(other.rawName ?? ''))
         ? activeRootLink(app, placements[0]!, binding.value)
         : 'No single static route link. Check active ownership, live bindings, host attributes and lowering.';
       record('router.link', attribute.sourceAddressHandle, options, fact);

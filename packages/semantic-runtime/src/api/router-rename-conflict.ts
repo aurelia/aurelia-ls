@@ -3,10 +3,10 @@ import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-
 import type { ProductHandle } from '../kernel/handles.js';
 import type { KernelStore } from '../kernel/store.js';
 import { CustomElementDefinition } from '../resources/custom-element-definition.js';
-import { RouterResourceInstructionKind, selectedRouterAttribute } from '../router/resource-selection.js';
+import { createLoadReceiverReader, RouterResourceInstructionKind, selectedRouterAttribute } from '../router/resource-selection.js';
 import { bindingExpressionAstForProduct } from '../template/expression-parse-product.js';
 import {
-  HydrateAttributeInstruction, HydrateElementInstruction, InterpolationInstruction, MultiAttrInstruction,
+  HydrateAttributeInstruction, InterpolationInstruction, MultiAttrInstruction,
   PropertyBindingInstruction, SetPropertyInstruction, TemplateBindingMode,
 } from '../template/instruction-ir.js';
 import { TemplateProductDetails } from '../template/product-details.js';
@@ -59,22 +59,17 @@ export function routerRenameConflict(
   const writers = new Map<ProductHandle, Writer>();
   for (const resource of [...emission.templates.resources, ...emission.templates.authoringResources]) {
     const instructions = resourceLocalTemplateInstructions(resource);
-    // Attribute hydration may precede the element's hydration. Join on the
-    // compiler node, then use the resolved definition (also for as-element).
-    // Prefer a definite conflict to an unresolved key on another instance.
-    const nodes = new Map<ProductHandle, Writer>();
+    const receivers = createLoadReceiverReader(instructions);
     for (const load of instructions) {
-      if (!(load instanceof HydrateAttributeInstruction) || load.node.productHandle == null
-        || selectedRouterAttribute(store, load.resource) !== RouterResourceInstructionKind.Load) continue;
+      if (!(load instanceof HydrateAttributeInstruction)) continue;
+      const kind = selectedRouterAttribute(store, load.resource);
+      if (kind !== RouterResourceInstructionKind.Load) continue;
       const key = outputProperty(store, load);
       if (key != null && key !== oldName && key !== newName) continue;
-      if (nodes.get(load.node.productHandle)?.key == null) nodes.set(load.node.productHandle, { key, load });
-    }
-    if (!nodes.size) continue;
-    for (const host of instructions) {
-      if (!(host instanceof HydrateElementInstruction) || host.node.productHandle == null || host.definitionProductHandle == null) continue;
-      const writer = nodes.get(host.node.productHandle);
-      if (writer && writers.get(host.definitionProductHandle)?.key == null) writers.set(host.definitionProductHandle, writer);
+      for (const { definitionProductHandle: host } of receivers(load, kind)) {
+        // Prefer a definite conflict to an unresolved key on another instance.
+        if (host != null && writers.get(host)?.key == null) writers.set(host, { key, load });
+      }
     }
   }
   if (!writers.size) return null;
