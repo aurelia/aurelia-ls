@@ -124,6 +124,7 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
         kind: z.enum(SEMANTIC_ROUTER_MIGRATION_KINDS).optional().describe('Filter by operation family.'),
         status: z.enum(SEMANTIC_ROUTER_MIGRATION_STATUSES).optional().describe('Filter by placement outcome.'),
         siteId: z.string().min(1).max(128).optional().describe('Use alone to inspect every placement and review a possible source change. No writes.'),
+        detail: z.literal('full').optional().describe('Use full with siteId only. Follow proofCall for detailed destinations and their declarations.'),
         rowId: z.string().min(1).max(128).optional().describe('Inspect one placement with the returned rowId.'),
         page },
       run('aurelia_router_migration', routerTask)),

@@ -57,6 +57,12 @@ new Aurelia().register(StandardConfiguration,RouterConfiguration).app({host:docu
     });
     // A caller-selected small first page can expand into a review. Its
     // continuation is not another invitation to start the same read.
+    const totals = await ask({ siteId, page: { size: 0 } });
+    expect(totals.answer.value).toMatchObject({
+      siteCall: call, editReview: null, sites: [], nextCall: { arguments: { page: { cursor: expect.any(String) } } },
+    });
+    expect(totals.text).not.toContain('Use rowId');
+    expect(totals.text).toContain('siteCall');
     const short = await ask({ siteId, page: { size: 1 } });
     expect(short.answer.value).toMatchObject({ editReview: null, siteCall: call });
     const tail = await ask({ siteId, page: { size: 1, cursor: short.answer.page!.nextCursor! } });
@@ -85,11 +91,17 @@ new Aurelia().register(StandardConfiguration,RouterConfiguration).app({host:docu
     const site = await ask(call.arguments);
     expect(site.text).toContain('Change review [refused]');
     expect(site.answer.value).toMatchObject({
+      proofCall: { name: call.name, arguments: { ...call.arguments, detail: 'full' } },
       editReview: { status: 'refused', siteId, edit: null },
       selected: { rows: 2, sites: 1 }, sites: [{ siteId, neighbors: [], placements: expect.arrayContaining([
         expect.objectContaining({ status: 'changed' }), expect.objectContaining({ status: 'unchanged' }),
       ]) }],
     });
+    const evidence = await ask({ ...call.arguments, detail: 'full' });
+    expect(evidence.answer.value).toMatchObject({
+      proofCall: null, editReview: { status: 'refused', siteId, edit: null },
+    });
+    expect(evidence.text).not.toContain('Proof call:');
     const rowId = first.text.match(/rowId=(\S+)/u)![1]!;
     const row = await ask({ rowId });
     expect(row.answer.value).toMatchObject({ sites: [{ placements: [{
@@ -107,6 +119,62 @@ new Aurelia().register(StandardConfiguration,RouterConfiguration).app({host:docu
     const recheck = await ask({ ...byStatus, offset: 5 });
     expect(recheck.answer.value).toMatchObject({ selected: { rows: 0 }, sites: [] });
     expect(recheck.text).toContain('does not verify compatibility');
+  } finally {
+    await sessions.disposeAll();
+    app.dispose();
+  }
+}, 90_000);
+
+test('a task site decision preserves every placement and both historical entries without resending the full proof', async () => {
+  const app = routerReviewApp();
+  const sessions = new SemanticRuntimeSessionRegistry();
+  const workspaceRoot = app.root;
+  const compareTo = 'redesign-2595-a46dfd2565';
+  const task = aureliaTaskOperations(sessions).find(t => t.name === 'aurelia_router_migration')!;
+  try {
+    const script = declarations + `
+@route({routes:[{id:'reports',path:'archive',component:Archive},{id:'other',path:'reports',component:Report}]})
+@customElement({name:'second-app',template}) export class Second {}
+new Aurelia().register(StandardConfiguration,RouterConfiguration).app({host:document.body, component:Second}).start();`;
+    app.save('app.ts', script);
+    app.save('app.html', '<a load="reports">x</a><au-viewport></au-viewport>');
+    const input = { workspaceRoot, compareTo, status: 'changed', page: { size: 1 } };
+    const first = await task.invoke(input);
+    const call = (first.structuredContent.value as { value: { siteCall: { arguments: object } } }).value.siteCall;
+    const site = await task.invoke(call.arguments);
+    const review = {
+      status: 'proposed', edit: { oldText: 'load="reports"', newText: 'load="route: reports"' },
+      tradeoffs: expect.arrayContaining([expect.stringContaining('rendered href changes')]),
+    };
+    const requests = { ...call.arguments, detail: 'full' };
+    const placements = ['App', 'Second'].map(owner => expect.objectContaining({
+      owner, editedAfter: expect.objectContaining({
+        href: '/archive', address: '/archive', destination: expect.objectContaining({ component: 'Archive' }),
+        previousHref: expect.objectContaining({ component: 'Report' }),
+        previousAddress: expect.objectContaining({ component: 'Archive' }),
+      }),
+    }));
+    expect(site.structuredContent.value).toMatchObject({ value: {
+      editReview: { ...review, placements: expect.arrayContaining(placements) },
+      proofCall: { name: task.name, arguments: requests }, sites: [{ totalPlacements: 2 }],
+    } });
+    expect(site.content).toContainEqual({ type: 'text', text: expect.stringContaining('Proof call: ') });
+    const proof = await task.invoke(requests);
+    expect(proof.structuredContent.value).toMatchObject({ value: {
+      proofCall: null, editReview: { ...review, placements: expect.arrayContaining(placements) },
+      sites: [{ placements: expect.arrayContaining([expect.objectContaining({ registration: expect.anything() })]) }],
+    } });
+    // The short decision must survive as a whole, not rely on key order
+    // under head/tail clipping. Compare fixed paths for a portable fixture.
+    const bytes = (reply: typeof site) => Buffer.byteLength(JSON.stringify(reply.structuredContent)
+      .replaceAll(JSON.stringify(workspaceRoot).slice(1, -1), 'app'));
+    expect(bytes(site)).toBeLessThan(12_000);
+    expect(bytes(proof)).toBeGreaterThan(bytes(site) * 2);
+    await expect(task.invoke({ ...input, detail: 'full' })).rejects.toThrow(/siteId/u);
+    app.save('app.ts', script.replace("id:'reports'", "id:'records'"));
+    expect((await task.invoke(requests)).structuredContent.value).toMatchObject({
+      result: 'invalid', value: { editReview: null, proofCall: null },
+    });
   } finally {
     await sessions.disposeAll();
     app.dispose();

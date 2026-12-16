@@ -3,6 +3,8 @@ import {
   SemanticRuntimeAnswerResult,
   type ManagedSemanticWorkspaceOperationContext,
   type SemanticRouterMigrationCounts,
+  type SemanticRouterMigrationDestination,
+  type SemanticRouterMigrationEditResult,
   type SemanticRouterMigrationEntry,
   type SemanticRouterMigrationKind,
   type SemanticRouterMigrationOutcome,
@@ -22,11 +24,52 @@ interface RouterTaskInput {
   readonly kind?: SemanticRouterMigrationKind;
   readonly status?: SemanticRouterMigrationStatus;
   readonly siteId?: string;
+  readonly detail?: 'full';
   readonly rowId?: string;
   readonly page?: SemanticRuntimePageInput;
 }
 
 const pagePolicy = { maxSize: 8, maxRowsJsonBytes: 32 * 1024 };
+
+// The site answer used to serialize the same declarations for every
+// URL role and then repeat all three unedited readings in the rows.
+// Keep each role distinct, even when two components have the same name.
+function destination(target: SemanticRouterMigrationDestination | null | undefined, primary = false) {
+  if (target == null) return target;
+  const { component, id, match, parameters, viewport } = target;
+  return {
+    component, match,
+    ...(primary ? { id } : {}),
+    ...(viewport !== 'default' ? { viewport } : {}),
+    ...(Object.keys(parameters).length ? { parameters } : {}),
+  };
+}
+
+function reading(value: SemanticRouterMigrationOutcome | null) {
+  if (!value) return null;
+  const { disposition, summary, address, href, previousHref, previousAddress } = value;
+  return {
+    disposition, address, href,
+    ...(disposition === 'planned' ? {} : { summary }),
+    destination: destination(value.destination, true),
+    copied: destination(value.copied), reload: destination(value.reload),
+    ...(previousHref !== undefined || previousAddress !== undefined
+      ? { previousHref: destination(previousHref), previousAddress: destination(previousAddress) }
+      : { saved: destination(value.saved) }),
+  };
+}
+
+function preview(review: SemanticRouterMigrationEditResult) {
+  const { projectRoot: _root, totals: _totals, placements, ...decision } = review;
+  return {
+    ...decision,
+    placements: placements.map(row => ({
+      rowId: row.rowId, owner: row.owner, placement: row.placement,
+      before: reading(row.before), after: reading(row.after), legacy: reading(row.legacy),
+      editedBefore: reading(row.editedBefore), editedAfter: reading(row.editedAfter), editedLegacy: reading(row.editedLegacy),
+    })),
+  };
+}
 
 function counts(label: string, c: SemanticRouterMigrationCounts): string {
   return `${label}: ${c.rows} placements / ${c.sites} sites; ${c.changed} changed, ${c.unchanged} unchanged, `
@@ -42,16 +85,20 @@ export function routerTask(
 ): { answer: SemanticRuntimeAnswer<unknown>; text: string } {
   const { workspaceRoot, compareTo, filePath, offset, kind, status, siteId, rowId, page } = input;
   if (offset != null && filePath == null) throw new TypeError('An offset requires filePath.');
+  const wholeSite = siteId != null && filePath == null && kind == null && status == null && rowId == null;
+  if (input.detail && (!wholeSite || page?.cursor != null)) {
+    throw new TypeError('Use detail=full with siteId on an unfiltered first page.');
+  }
   const scope = { projectKey, target: compareTo, inquiryProfile: 'mcp-orientation' } as const;
-  const { answer, editReview, site, next, guidance } = readRouterMigration(context, {
+  const { answer, editReview, site, next, guidance: advice } = readRouterMigration(context, {
     ...scope, kind, status, siteId, rowId, page,
     source: filePath == null ? undefined : { filePath, offset },
   }, pagePolicy);
   const { rows, ...inventory } = answer.value;
   const { totals, selected, pageCounts, revision, targetRevision, activeProfile, manualChecks } = inventory;
-  if (guidance == null) {
+  if (advice == null) {
     return {
-      answer: { ...answer, value: { ...inventory, sites: [], guidance, nextCall: null, siteCall: null, editReview: null } },
+      answer: { ...answer, value: { ...inventory, sites: [], guidance: null, nextCall: null, siteCall: null, proofCall: null, editReview: null } },
       text: oneLine(`${answer.result}: ${answer.summary} Restart without IDs or a cursor.`),
     };
   }
@@ -60,6 +107,16 @@ export function routerTask(
   });
   const nextCall = next && call({ filePath, offset, kind, status, siteId, rowId, page: next });
   const siteCall = site && call(site);
+  // Only project a decision the shared reader has already issued. A
+  // proof request goes through the same inventory and whole-site checks.
+  const decision = !input.detail && editReview && editReview.status !== 'omitted' ? preview(editReview) : null;
+  const proofCall = decision && call({ siteId: decision.siteId, detail: 'full', page: { size: pagePolicy.maxSize } });
+  const summarizeRows = wholeSite && !input.detail && rows.length > 0 && (editReview?.status === 'omitted'
+    || (!editReview && (page?.cursor != null || rows.length < selected.rows)));
+  const guidance = advice + (decision
+    ? ' Static preview. Recheck old text. Roles omit declarations, secondary IDs, default viewport and empty parameters.'
+      + ' Names alone do not prove identity. Use proofCall for full structured details.'
+    : summarizeRows ? ' Use rowId alone to inspect a placement in detail.' : '');
   const detail = siteId != null || rowId != null;
   const file = (name: string) => path.relative(workspaceRoot, name).split(path.sep).join('/');
   const location = (source: SemanticRouterMigrationSource) => `${file(source.filePath)}@${source.start}..${source.end}`;
@@ -72,10 +129,11 @@ export function routerTask(
     guidance,
     ...(siteCall ? ['Site call: ' + JSON.stringify(siteCall)] : []),
     ...editReviewLines(editReview, location),
+    ...(proofCall ? ['Proof call: ' + JSON.stringify(proofCall)] : []),
   ];
 
   function placement(row: SemanticRouterMigrationEntry, neighbor: boolean) {
-    const full = detail && !neighbor;
+    const full = detail && !neighbor && !summarizeRows;
     const { id, status, owner, ownerSource, placement, placementSource, registration, installedVersion, activeProfile,
       before, after, legacy, reason, alternatives, manualChecks, omissions } = row;
     lines.push(
@@ -93,6 +151,7 @@ export function routerTask(
       if (!full) {
         lines.push(`  ${label} [${disposition}]: ${summary}`);
         const { href, address, previousHref, previousAddress } = value;
+        if (summarizeRows) return { disposition, summary };
         return { disposition, summary, href, address, previousHref, previousAddress };
       }
       lines.push(...outcomeLines(label, value, location).map(line => '  ' + line));
@@ -101,12 +160,7 @@ export function routerTask(
     const same = after != null && legacy != null && JSON.stringify(after) === JSON.stringify(legacy);
     const original = outcome('Before', before);
     const proposed = outcome(same ? 'After + LegacyUrlSyntax' : 'After', after);
-    const result = {
-      id, status, owner, placement, installedVersion, activeProfile, reason,
-      ...(full ? { ownerSource, placementSource, registration } : {}),
-      before: original, after: proposed, legacy: same ? proposed : outcome('LegacyUrlSyntax', legacy),
-      alternatives, manualChecks, omissions,
-    };
+    const fallback = same ? proposed : outcome('LegacyUrlSyntax', legacy);
     if (!editReview && pageCounts.sites === 1) {
       for (const option of alternatives) {
         lines.push(`  Review ${JSON.stringify(option.value)}: ${option.preserves} ${option.tradeoff}`);
@@ -114,7 +168,16 @@ export function routerTask(
     }
     for (const check of manualChecks) if (check !== reason) lines.push('  Check: ' + check);
     if (omissions.length) lines.push('  Omitted or abbreviated: ' + omissions.join(', '));
-    return result;
+    const identity = { id, status, owner, placement, installedVersion, activeProfile, reason, alternatives, manualChecks, omissions };
+    if (decision) {
+      // A refusal before a trial can have no corresponding proof rows.
+      return decision.placements.some(p => p.rowId === id) ? identity
+        : { ...identity, before: reading(before), after: reading(after), legacy: reading(legacy) };
+    }
+    return {
+      ...identity, ...(full ? { ownerSource, placementSource, registration } : {}),
+      before: original, after: proposed, legacy: fallback,
+    };
   }
 
   const groups = new Map<string, SemanticRouterMigrationEntry[]>();
@@ -169,7 +232,9 @@ export function routerTask(
   lines.push(...manualChecks);
   if (nextCall) lines.push('Next call: ' + JSON.stringify(nextCall));
   return {
-    answer: { ...answer, value: { ...inventory, sites, guidance, nextCall, siteCall, editReview } },
+    answer: { ...answer, value: {
+      ...inventory, sites, guidance, nextCall, siteCall, proofCall, editReview: decision ?? editReview,
+    } },
     text: lines.map(oneLine).join('\n'),
   };
 }

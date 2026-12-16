@@ -77,6 +77,10 @@ test('the private task menu and CLI deliver the same selected facts and text', a
     expect(alias.text).not.toContain('src/product-card.html');
     await ask(client, rename.name, rename.arguments, true);
     await ask(client, 'aurelia_check', { workspaceRoot: root, queryKind: 'routes' }, true);
+    const unsupported = spawnSync(process.execPath, [cli, '--tasks', 'router-migration',
+      '--compareTo', 'redesign-2595', '--siteId', 'example', '--detail', 'compact'], { cwd: root, encoding: 'utf8' });
+    expect(unsupported.status).toBe(1);
+    expect(unsupported.stderr).toContain('detail: unsupported projection detail; use full.');
     const bad = await ask(client, read.name, { patternId: 'missing-pattern' }, true);
     expect(bad.text).toContain(find.name);
     expect(bad.text).not.toContain('aurelia_pattern_menu');

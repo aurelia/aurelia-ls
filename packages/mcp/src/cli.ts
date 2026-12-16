@@ -353,7 +353,7 @@ function formatZodError(error: z.ZodError): string {
           return 'applicationEntrypointPolicy: unsupported policy; use require-single-graph or aggregate-independent-graphs.';
         }
         if (path === 'detail') {
-          return 'detail: unsupported projection detail; use compact or handles.';
+          return `detail: unsupported projection detail; use ${issue.values.join(' or ')}.`;
         }
         if (path === 'diagnosticProjection') {
           return 'diagnosticProjection: unsupported policy; use available-products or type-projection.';

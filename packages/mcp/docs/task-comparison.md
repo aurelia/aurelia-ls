@@ -86,6 +86,11 @@ refusals are answers: inspect their status and coverage, not just exit code.
 - A reference is not necessarily an edit. Read the plan's exact edits,
   preserved alias uses, refusal reason and unproven candidates separately.
   Never apply one slice of a paged plan in isolation. Recheck after edits.
+- In `aurelia_explain`, “none at this cursor” applies only to the selected
+  token. A binding target can have warnings on its expression. When present,
+  inspect `attributeValueSource` (UTF-16 offsets) and follow `checkCall` to
+  check the same saved file. Read the finding locations and any `nextCall`;
+  a file check is not a verdict about one binding or the running app.
 - In the [router inventory](../../../docs/router-migration.md), placement
   counts are not site counts. Summary rows are grouped only within a page;
   related placements outside a filter or page are labeled separately and
@@ -97,7 +102,19 @@ refusals are answers: inspect their status and coverage, not just exit code.
   It requires the complete site on a fresh page (task limit: eight placements,
   also subject to a byte budget). If the site won't fit, use `nextCall` to
   inspect the remaining placements manually. Joining pages cannot produce
-  a verified edit.
+  a verified edit. Use `rowId` to drill into a single summarized placement.
+- A focused site review returns the decision first. Match each site's
+  placement `id` to `editReview.placements[].rowId` for the six readings
+  (before, proposed and legacy, each with and without the edit). A refusal
+  can precede any trial; never infer a recommendation from an alternative.
+  The compact readings preserve URL roles separately but omit declarations,
+  secondary route IDs, empty parameter maps and default viewports. Equal
+  component names do **not** establish identity. Follow `proofCall` (same
+  fresh, unfiltered site with `detail: "full"`, CLI `--detail full --json`)
+  for verbose structured evidence, including declaration locations.
+  This rechecks the site; it cannot bypass an omitted or refused review.
+  If a result is truncated or the saved source changed, do not act on a
+  fragment. Re-read from the saved source and check every placement.
   Before any external change record both the rendered link and written URL.
   A fresh comparison can't recover old bookmarks. Neither proposal pin is GA.
 - Offline examples are not checked against the selected app. Documentation

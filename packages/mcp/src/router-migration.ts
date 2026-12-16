@@ -113,8 +113,11 @@ export function readRouterMigration(
   const wholeSite = siteId != null && kind == null && status == null && source == null
     && owner == null && rowId == null;
   const focused = wholeSite && request.page?.cursor == null;
-  const onlySite = valid && value.pageCounts.sites === 1 ? value.rows[0]?.siteId : null;
-  const editReview = focused && onlySite === siteId && value.rows.length === value.selected.rows
+  // A totals-only question about one known site has no first row to
+  // select. Offer the fresh site read separately from its paging cursor.
+  const onlySite = !valid ? null : value.pageCounts.sites === 1 ? value.rows[0]?.siteId
+    : focused && page?.size === 0 && value.selected.sites === 1 ? siteId : null;
+  const editReview = focused && onlySite === siteId && value.rows.length > 0 && value.rows.length === value.selected.rows
     ? readEdit(context, siteId, answer) : null;
   const size = pagePolicy.maxSize ?? defaultSize;
   // Only an intentionally small first page can benefit from a larger
@@ -127,7 +130,7 @@ export function readRouterMigration(
     : 'inspect';
   const site = onlySite && review === 'inspect' && (!focused || page?.size !== size)
     ? { siteId: onlySite, page: { size } } : null;
-  const guidance = valid ? migrationGuidance(value, next != null, review, size) : null;
+  const guidance = valid ? migrationGuidance(value, next != null, review, size, site != null) : null;
   return { answer, editReview, site, next, guidance };
 }
 
@@ -157,14 +160,15 @@ export function projectRouterMigration(
 
 function migrationGuidance(
   value: SemanticRouterMigrationResult, hasNext: boolean,
-  review: 'reviewed' | 'inspect' | 'continuation' | 'placements' | 'bytes', limit: number,
+  review: 'reviewed' | 'inspect' | 'continuation' | 'placements' | 'bytes', limit: number, hasSiteCall: boolean,
 ): string {
   const restart = 'After saving, restart without IDs or cursor. An empty result does not verify compatibility.';
   if (value.totals.rows === 0) return restart;
   if (value.selected.rows === 0) return 'No matches. Remove the filters to see other sites. ' + restart;
-  if (value.pageCounts.rows === 0) return (hasNext
-    ? 'Follow nextCall to inspect the selected rows. '
-    : 'End of selected rows. ') + restart;
+  if (value.pageCounts.rows === 0) {
+    const rows = hasNext ? 'Follow nextCall to inspect the selected rows. ' : 'End of selected rows. ';
+    return rows + (hasSiteCall ? 'Use siteCall instead to request a change review. ' : '') + restart;
+  }
   let focus = '';
   if (review === 'inspect') {
     focus = 'Use siteId alone to inspect every placement. A read-only change review requires all placements on one fresh page. '
