@@ -96,18 +96,21 @@ or documentation check can still fail.
   identity; the packer uses the same value or the explicit rehearsal
   override. Update the package README and this guide's local tarball
   example. Leave the hosted version and active install URLs unchanged.
-  Write
-  `release-notes/mcp-v<VERSION>.md` with the exact install artifact,
-  changed tool names, CLI entry, the compatibility mode and links to
-  the matching reference and provider guides. Leave historical notes
-  intact. Include instructions for resetting a client's cached tool
-  schemas and updating persistent rules.
+  Move the draft from `release-notes/unreleased.md` to
+  `release-notes/mcp-v<VERSION>.md`. Update the links in the root changelog.
+  Replace source-only setup with the actual archive name and an example
+  using the installed `au-query.js`. Check the first call, client settings
+  and links to the matching reference and provider guides. Leave previous
+  release notes intact.
 - Rebuild from the intended commit. Run the package checks above and
   record the bytes that passed. Keep the tag, archive name,
   `package.json` version and MCP handshake consistent.
 - For an approved release, tag the verified commit `mcp-v<VERSION>`.
   Attach `aurelia-ls-mcp-<VERSION>.tgz` with its matching release notes
-  to that GitHub Release. There is no npm publish step.
+  to that GitHub Release. For the release body, replace repository-relative
+  links with absolute links to the matching tag. Open the links: a guide
+  at the tag may still direct readers to the previous download.
+  There is no npm publish step.
 - Verify the **hosted** asset against the local archive. In a clean app
   with a supported TypeScript peer, install from the new URL and run
   `node ./node_modules/@aurelia-ls/mcp/au-query.js list`. Check
