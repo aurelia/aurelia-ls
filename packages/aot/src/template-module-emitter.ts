@@ -440,7 +440,13 @@ function validateHeader(
   if (String(header.capture.kind) !== 'none' && String(header.capture.kind) !== 'all') {
     throw unsupportedHeader(request, `Definition '${definition.definitionId}' has a capture predicate.`);
   }
-  if (header.watches.length > 0) {
+  // A paired HTML namespace supplies the template, not the class. The
+  // framework merges Watch metadata from that class exactly once; copying
+  // callbacks into the namespace would duplicate them or lose their receiver.
+  const classOwned = definition.definitionId === request.handoff.rootDefinitionId
+    && header.headerKind === 'root-resource-overlay'
+    && request.handoff.address.sourceAttachment?.templateModuleRole === CustomElementTemplateModuleRole.DefinitionModule;
+  if (header.watches.length > 0 && !classOwned) {
     throw unsupportedHeader(request, `Definition '${definition.definitionId}' has executable watches.`);
   }
   for (const bindable of header.bindables) {

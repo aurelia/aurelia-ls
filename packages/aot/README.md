@@ -117,6 +117,13 @@ These are positive compiler facts only. An iterator declaration never overrides 
 scope lookup. A member can change, alias another read, resolve to a Node or produce an Array.
 The ordinary kit preserves the original structural expressions and the framework bindings.
 
+For a class with a paired convention template, the class still owns its watches. AOT does
+not copy executable callbacks into HTML or replace Aurelia's controller lifecycle. When
+replacing the parser, the provider includes the controller's string watch expressions
+(including those on custom attributes) in the same exact lookup table used for other
+runtime requests. Open watch demand is not permission to guess a property name. Keep the
+original configuration if the parser cannot be replaced safely.
+
 An application replacing only explicit registrations needs neither the generated browser facade
 nor its eager global platform initialization. The application registry captures its ordered services once;
 live aggregate groups are expanded at registration time. A replaced browser quick-start call still

@@ -859,6 +859,7 @@ export class SemanticAotArtifactProvider {
       const lookups = collectAotRuntimeLookups(
         root,
         handoffs,
+        batch.watcherExpressions,
       );
       // Unconfined hook effects can change any later compilation. Preserve both source and DI configuration as a unit.
       const runtimeConfigurationMode = compilation.fallbackScope !== 'none'
@@ -1535,6 +1536,7 @@ interface AotRuntimeLookupDemand {
 export function collectAotRuntimeLookups(
   root: string,
   handoffs: readonly TemplateCompilerCompiledHandoffValue[],
+  watcherExpressions: readonly AotRuntimeExpressionEntry[] = [],
 ): AotRuntimeLookupDemand {
   let spreadLookup = false;
   const entries = new Map<string, { readonly entry: AotRuntimeExpressionEntry; readonly ast: string }>();
@@ -1551,6 +1553,9 @@ export function collectAotRuntimeLookups(
     }
     if (previous == null) entries.set(key, { entry, ast });
   };
+  // Controllers ask for string watch expressions independently of template
+  // instructions, including on custom attributes with no template of their own.
+  for (const expression of watcherExpressions) add(expression);
   const visit = (instruction: TemplateCompilerCompiledHandoffInstructionValue): void => {
     if (instruction.type === TemplateCompilerFrameworkInstructionType.TranslationBinding) {
       add({ expressionType: 'Interpolation', source: instruction.from.value, value: instruction.from.interpolation });
