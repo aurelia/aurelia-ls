@@ -1,6 +1,11 @@
 # Aurelia 2
 
-Language intelligence for Aurelia 2 templates using the shared Aurelia semantic runtime.
+Check bindings, follow definitions and rename symbols across templates and scripts.
+
+Open a template or script in your project and press **F1** for the Command Palette.
+
+- **Aurelia: Check Active File** shows whether Aurelia included this file, even when Problems is empty.
+- **Aurelia: Preview Rename** lets you review edits across files before applying them.
 
 The extension models component contracts and template-to-TypeScript connections.
 It recognizes decorators, conventions, `static $au`, `.define()` calls, package
