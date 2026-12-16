@@ -39,7 +39,7 @@ async function fixture(t) {
     });
     return verifyBuildOutput(result, outDir, publicDir);
   };
-  return { root, outDir, update, compile };
+  return { root, publicDir, outDir, update, compile };
 }
 
 test('two internally consistent builds cannot be paired across a public data change', async t => {
@@ -196,4 +196,22 @@ test('same-page delivery distinguishes a live lazy import, substituted responses
     assert.equal(await page.locator('button').innerText(), '');
   }), /No emitted entry executed/);
   await assertWrittenBuild(outDir, written);
+});
+
+test('a default icon fallback must not replace a real public asset', async t => {
+  const { publicDir, outDir, compile } = await fixture(t);
+  const bytes = Buffer.from([0, 1, 255]);
+  await writeFile(join(publicDir, 'favicon.ico'), bytes);
+  const manifest = await compile();
+  const server = new StaticBuildServer(outDir);
+  const origin = await server.start();
+  try {
+    assert(manifest.files.some(f => f.kind === 'public' && f.fileName === 'favicon.ico'));
+    const response = await fetch(origin + '/favicon.ico');
+    assert.equal(response.status, 200);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
+    await rm(join(outDir, 'favicon.ico'));
+    assert.equal((await fetch(origin + '/favicon.ico')).status, 204);
+    await assert.rejects(assertWrittenBuild(outDir, manifest), /Missing build files: favicon.ico/);
+  } finally { await server.close(); }
 });

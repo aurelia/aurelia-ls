@@ -153,7 +153,7 @@ export async function verifyPageDelivery<T>(
   const fetched: PageDelivery['fetched'][number][] = [];
   const capture = async (response: Response) => {
     unanswered.delete(response.request());
-    if (response.status() === 204 && response.url() === new URL('/favicon.ico', origin).href) return;
+    if (response.status() === 204 && response.url() === new URL('/favicon.ico', origin).href && !files.has('favicon.ico')) return;
     const file = lookup(response.url());
     assert.equal(response.status(), 200, response.url());
     const sha256 = sha(await response.body());

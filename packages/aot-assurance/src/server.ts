@@ -11,6 +11,7 @@ import { extname, resolve, sep } from 'node:path';
 const contentTypes: Readonly<Record<string, string>> = {
   '.css': 'text/css; charset=utf-8',
   '.html': 'text/html; charset=utf-8',
+  '.ico': 'image/x-icon',
   '.js': 'text/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.map': 'application/json; charset=utf-8',
@@ -62,10 +63,6 @@ async function serveFile(
 ): Promise<void> {
   try {
     const requestUrl = new URL(request.url ?? '/', 'http://127.0.0.1');
-    if (requestUrl.pathname === '/favicon.ico') {
-      response.writeHead(204, { 'cache-control': 'no-store' }).end();
-      return;
-    }
     const relative = decodeURIComponent(requestUrl.pathname === '/' ? '/index.html' : requestUrl.pathname);
     const file = resolve(root, `.${relative}`);
     if (file !== root && !file.startsWith(rootPrefix)) {
@@ -82,7 +79,9 @@ async function serveFile(
       'cache-control': 'no-store',
     });
     createReadStream(file).pipe(response);
-  } catch {
-    response.writeHead(404).end();
+  } catch (error) {
+    // Silence implicit icon requests only when the build didn't supply one.
+    const icon = request.url === '/favicon.ico' && error instanceof Error && 'code' in error && error.code === 'ENOENT';
+    response.writeHead(icon ? 204 : 404, { 'cache-control': 'no-store' }).end();
   }
 }
