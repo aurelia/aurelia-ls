@@ -20,6 +20,7 @@ export const ROUTER_EDIT_TARGET = 'redesign-2595-a46dfd2565' satisfies SemanticR
 
 interface EffectProof {
   readonly outcome: Outcome;
+  readonly rootTable: boolean;
   readonly target: string | null;
   readonly copy: string | null;
   readonly reload: string | null;
@@ -27,6 +28,7 @@ interface EffectProof {
 
 interface PlacementProof {
   readonly key: string;
+  readonly form: 'explicit route field' | 'component instruction' | 'plain string' | 'replacement';
   readonly rowId: string;
   readonly before: EffectProof;
   readonly after: EffectProof;
@@ -181,6 +183,7 @@ function effectProof(
       reload: atSource(outcome.reload), saved: atSource(saved),
       previousHref: atSource(previousHref), previousAddress: atSource(previousAddress), summary,
     },
+    rootTable: attempt.kind === 'match' && attempt.selected.parent == null,
     target: targetKey(resolver, attempt.kind === 'match' ? attempt : null, edit),
     copy: targetKey(resolver, enter?.(outcome.href) ?? null, edit),
     reload: targetKey(resolver, enter?.(outcome.address) ?? null, edit),
@@ -260,6 +263,11 @@ export function inspectMigrationSite(
     }
     placements.push({
       key: JSON.stringify([input.context, ancestry(resolver, input.placement!, edit)]),
+      // Use the compiler/receiver interpretation of the trial, not the first
+      // placement's suggestion or a spelling guessed from the old URL.
+      form: input.slot === 'route' ? 'explicit route field'
+        : input.value.kind === 'object' && input.value.slot === 'component' ? 'component instruction'
+          : input.value.kind === 'string' ? 'plain string' : 'replacement',
       rowId: entry.id, before, after, legacy,
     });
   }
@@ -290,6 +298,20 @@ function checkIssued(effect: EffectProof, label: string): string | null {
   return null;
 }
 
+/** Describe the failed trial without returning rejected source as an edit.
+ * A written URL is not the rendered href or proof of completed activation. */
+function plannedDestination({ outcome, rootTable }: EffectProof): string {
+  const name = outcome.destination?.component ?? 'route';
+  const address = outcome.address == null ? '' : ` (written URL ${JSON.stringify(outcome.address)})`;
+  return name + (rootTable ? ' at the app root' : '') + address;
+}
+
+const trialRules = {
+  before: 'RC.2',
+  after: 'the #2595 proposal',
+  legacy: 'the #2595 proposal with LegacyUrlSyntax',
+} as const;
+
 /** All placements must preserve the original selected mount, parameters and
  * viewport. The only permitted address loss is an obsolete viewport suffix. */
 export function verifyMigrationChange(
@@ -309,12 +331,17 @@ export function verifyMigrationChange(
     const expected = active.before;
     if (!expected.target) return 'A resolved route declaration is required to compare destinations across the edit.';
     const view = expected.outcome.destination?.viewport;
-    for (const result of [trial.before, trial.after, trial.legacy]) {
+    for (const arm of ['before', 'after', 'legacy'] as const) {
+      const result = trial[arm];
       if (result.target !== expected.target) {
-        const name = result.outcome.destination?.component;
-        return name != null
-          ? `In ${label} the replacement selects ${name} instead of the original ${expected.outcome.destination?.component ?? 'route'} with its parameters and viewport.`
-          : `In ${label} the replacement cannot resolve the same destination. ${result.outcome.summary}`;
+        const prefix = `In ${label} on ${trialRules[arm]}, the tested ${trial.form}`;
+        const original = 'the original RC.2 destination ' + plannedDestination(expected);
+        if (!result.target || !result.outcome.destination) {
+          return `${prefix} cannot be verified against ${original}. ${result.outcome.summary}`;
+        }
+        const sameName = result.outcome.destination.component === expected.outcome.destination?.component;
+        return `${prefix} would select ${plannedDestination(result)} instead of ${original}.`
+          + (sameName ? ' The component name is the same, but the mount, parameters or viewport differ.' : '');
       }
       const problem = checkIssued(result, label);
       if (problem) return problem;

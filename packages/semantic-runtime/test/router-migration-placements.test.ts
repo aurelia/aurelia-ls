@@ -178,9 +178,13 @@ test('plan every placement even from a changed-only page; expose a failed mount 
     expect(refusal).toMatchObject({ status: 'refused', edit: null, proposalId: null });
     expect(refusal.placements).toHaveLength(2);
     expect(refusal.placements.find(row => row.rowId === staff.id)).toMatchObject({
-      before: { destination: { component: 'StaffReports' } }, editedAfter: null,
+      before: { destination: { component: 'StaffReports' } }, editedBefore: null, editedAfter: null, editedLegacy: null,
     });
-    expect(refusal.reason).toMatch(/staff.*CompanyArchive.*StaffReports/);
+    const form = site.startsWith('load=') ? 'explicit route field' : 'component instruction';
+    expect(refusal.reason).toContain(`In App /staff on the #2595 proposal, the tested ${form}`);
+    expect(refusal.reason).toContain('CompanyArchive at the app root (written URL "/shared")');
+    expect(refusal.reason).toContain('original RC.2 destination StaffReports (written URL "/staff/reports")');
+    expect(refusal.reason).not.toMatch(/route:|component:|load=/);
   }
   const { sales, staff } = mounts("this.root.load('reports')");
   const { revision } = runtime.routerMigration({ ...request, page: { size: 0 } }).value;
@@ -189,3 +193,23 @@ test('plan every placement even from a changed-only page; expose a failed mount 
   expect(result.placements.map(row => row.rowId).sort()).toEqual([sales.id, staff.id].sort());
   expect(result.placements.every(row => row.editedAfter?.address === '/shared')).toBe(true);
 }, 120_000);
+
+test('a same-named destination at the app root is not the original child mount', async () => {
+  const app = routerReviewApp('installed');
+  app.save('app.ts', script.replace('component: StaffReports', 'component: CompanyArchive'));
+  app.save('app.html', shell);
+  app.save('section.html', section);
+  const review = await createSemanticRuntime({
+    workspaceRoot: app.root, projects: [{ rootDir: app.root, projectKey: request.projectKey }],
+  });
+  try {
+    const { rows, revision } = review.routerMigration({ ...request, kind: 'template', status: 'changed' }).value;
+    const site = rows.find(row => row.text === 'load="reports"')!;
+    const decision = review.routerMigrationEdit({ ...request, siteId: site.siteId, revision }).value;
+    expect(decision).toMatchObject({ status: 'refused', edit: null, proposalId: null });
+    expect(decision.reason).toContain('CompanyArchive at the app root (written URL "/shared")');
+    expect(decision.reason).toContain('original RC.2 destination CompanyArchive (written URL "/staff/reports")');
+    expect(decision.reason).toContain('The component name is the same');
+    expect(decision.placements.every(row => row.editedAfter == null)).toBe(true);
+  } finally { review.retireWorkspaceIncarnation(); app.dispose(); }
+}, 90_000);
