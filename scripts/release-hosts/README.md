@@ -42,6 +42,7 @@ tree or the tarball's inventory. At the pinned baseline that revision is
 node scripts/release-hosts/corpus.mjs --reference aurelia "$docsRevision" > "$out/docs.json"
 node scripts/release-hosts/checker.mjs "$tarball" "$sha256" 5.9.3 "$out/local.json" --reference "$out/docs.json"
 node scripts/release-hosts/checker.mjs "$tarball" "$sha256" 6.0.3 "$out/tools.json" --layout sidecar --reference "$out/docs.json"
+node scripts/release-hosts/checker.mjs "$tarball" "$sha256" 5.8.3 "$out/below.json" --layout negative
 node scripts/release-hosts/checker.mjs "$tarball" "$sha256" 7.0.2 "$out/reject.json" --layout negative
 node scripts/release-hosts/checker.mjs "$tarball" "$sha256" 7.0.2 "$out/separate.json" --layout sidecar --reference "$out/docs.json"
 node scripts/release-hosts/checker.mjs "$tarball" "$sha256" 7.0.2 "$out/alias.json" --layout dual --reference "$out/docs.json"
@@ -68,17 +69,19 @@ on 24.14.0. This samples versions, not every platform or peer combination.
 - **Sidecar:** start supported tools with a missing app installation, then
   install without restarting. Compare TypeScript's actual module admission
   and template diagnostics through a nearer mapping and restoration.
-- **Negative:** require missing-entry failure, native TS7 peer rejection and
-  failure on deliberately omitted checker. With `--check-guidance`, then
-  make only TypeScript 7 available from the parent directory to reproduce
-  the lookup after a warning-only install. Every packaged executable must
-  exit with advice on stderr and no protocol output. Do not bypass peer
-  requirements for real use.
+- **Negative:** require missing-entry failure, npm peer rejection on each
+  side of the supported range, and failure on a deliberately omitted checker.
+  With `--check-guidance`, then make only that unsupported version available
+  in the parent directory to reproduce the lookup after a warning-only
+  install. TS7 lacks the required API; **5.8.3 has it** but is below the
+  floor. Every executable in both modes must exit with advice on stderr
+  and no protocol output. Do not bypass peer requirements for real use.
 - **TS7 sidecar / dual:** an independent native app or a TS6 compatibility
   alias next to native TS7. Exercise both CLIs, rename, a removed option and
   Unicode template-literal inference. **Green means the checker divergence
-  was reproduced**, not TS7 support. The alias's manifest and API versions can
-  differ. This is not a native TypeScript editor-provider test.
+  was reproduced**, not TS7 support. The pinned alias has a 6.0.2 manifest
+  but exposes the 6.0.3 API. Check both independently of the native CLI.
+  This is not a native TypeScript editor-provider test.
 
 ## Installed editor server + installed MCP
 

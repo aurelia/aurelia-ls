@@ -20,7 +20,9 @@ const { values, positionals: [file, hash, version, output] } = parseArgs({
 const { layout, offline } = values;
 assert.ok(['local', 'sidecar', 'dual', 'negative'].includes(layout));
 const seven = ['7.0.2', '7.1.1-rc'].includes(version);
-assert.ok(seven ? layout !== 'local' : /^([56])\.\d+\.\d+$/.test(version) && ['local', 'sidecar'].includes(layout));
+if (seven) assert.notEqual(layout, 'local');
+else if (layout === 'negative') assert.equal(version, '5.8.3');
+else assert.ok(/^([56])\.\d+\.\d+$/.test(version) && ['local', 'sidecar'].includes(layout));
 assert.ok(output && !existsSync(output), 'Provide a fresh receipt path');
 const artifact = archive(file, hash);
 const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'aurelia host-')));
@@ -67,24 +69,36 @@ function negative() {
     // bypassing npm's direct peer check or changing the installed package.
     make(base, { typescript: version });
     install(base, offline);
-    const manifest = createRequire(entry).resolve('typescript/package.json');
+    const local = createRequire(entry);
+    const manifest = local.resolve('typescript/package.json');
     assert.equal(realpathSync(manifest), realpathSync(path.join(base, 'node_modules/typescript/package.json')));
     assert.equal(read(manifest).version, version);
+    const ts = local('typescript');
+    const hasCompiler = typeof ts.createProgram === 'function';
+    record('parent-checker', { manifest, version: ts.version, hasCompiler });
+    // Both sides violate the peer contract, but only the below-floor
+    // compiler has a usable createProgram. Test the actual resolution.
+    assert.equal(ts.version, version);
+    assert.equal(hasCompiler, !seven);
     const refused = {};
     for (const name of ['au-mcp.js', 'au-query.js']) {
       const bin = path.join(path.dirname(entry), name);
       for (const flags of [[], ['--expert']]) {
         const result = run([bin, ...flags]);
-        assert.equal(result.status, 1, result.stderr);
-        assert.equal(result.stdout, '');
-        assert.match(result.stderr, /TypeScript compiler API \(>=5\.9 <7\)/);
-        assert.match(result.stderr, /TypeScript 6 in a separate tools directory/);
-        assert.doesNotMatch(result.stderr, /TypeError|at file:|node_modules/);
-        refused[[name, ...flags].join(' ')] = { entry: sha(bin), message: result.stderr.trim() };
+        refused[[name, ...flags].join(' ')] = {
+          entry: sha(bin), status: result.status, stdoutBytes: Buffer.byteLength(result.stdout), message: result.stderr.trim(),
+        };
       }
     }
-    assert.ok(refused['au-mcp.js']);
     record('unsupported-api', refused);
+    assert.equal(Object.keys(refused).length, 4, 'Expected both launchers in both modes');
+    for (const [command, result] of Object.entries(refused)) {
+      assert.equal(result.status, 1, command + ': ' + result.message);
+      assert.equal(result.stdoutBytes, 0, command);
+      assert.match(result.message, /TypeScript compiler API \(>=5\.9 <7\)/);
+      assert.match(result.message, /TypeScript 6 in a separate tools directory/);
+      assert.doesNotMatch(result.message, /TypeError|at file:|node_modules/);
+    }
   }
 }
 
@@ -120,6 +134,18 @@ async function supported() {
   if (tools !== app) make(tools, { ...dependency, typescript: '6.0.3' });
   install(tools, offline);
   const installed = receipt.installed = inspect(tools, artifact);
+  if (layout === 'dual') {
+    // The pinned compatibility package advertises 6.0.2 while exporting
+    // the 6.0.3 compiler API. Neither identifies the separate native CLI.
+    const alias = read(installed.checker);
+    const native = read(path.join(app, 'node_modules/@typescript/native/package.json'));
+    assert.equal(alias.name, '@typescript/typescript6');
+    assert.equal(alias.version, '6.0.2');
+    assert.equal(installed.analyzer, '6.0.3');
+    assert.equal(native.name, 'typescript');
+    assert.equal(native.version, version);
+    record('compatibility-alias', { package: alias.name, manifest: alias.version, api: installed.analyzer, native: native.version });
+  }
   if (values.reference) receipt.corpus = verifyCorpus(installed.pkg, read(values.reference));
   const hosts = await connectMcp(installed, tools, artifact);
   receipt.menus = hosts.menus;
