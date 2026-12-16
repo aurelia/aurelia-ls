@@ -121,7 +121,9 @@ export function auditTemplate(cases) {
 export function audit({ trace, score }, audits) {
   const entry = audits?.[score.ticket] ?? blank;
   const { discovery, operation, ordinary, analyzer, followThrough, damage, note } = entry;
-  assert(['unknown', 'search', 'visible', 'not-visible'].includes(discovery));
+  // This trace records calls, not the discovery interface. Even a menu
+  // response in command output cannot establish what the client showed.
+  assert.equal(discovery, 'unknown', 'No tool exposure event in this trace format');
   assert(['unknown', 'observed', 'not-observed'].includes(damage));
   const observed = (line, predicate) => {
     const row = trace[line - 1];
@@ -170,7 +172,7 @@ export function audit({ trace, score }, audits) {
         'A follow-up check must start after the evidence and before completion');
     }
   }
-  if (operation || ordinary || analyzer || discovery !== 'unknown' || damage !== 'unknown') {
+  if (operation || ordinary || analyzer || damage !== 'unknown') {
     assert(typeof note === 'string' && note.trim(), 'Document audit judgments in the private notes');
   }
   return {

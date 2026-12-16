@@ -117,3 +117,13 @@ test('ordinary reads, task commands, menu discovery and possible CLI crossovers 
   const ordinary = shell('Get-Content page.html');
   assert.equal(review([ordinary], { ordinary: { event: 1, hash } }).ordinaryFormat, 'output');
 });
+
+test('the exec trace does not establish exposure even when help or a tool call completes', () => {
+  const menu = shell('node C:/kit/au-query.js --tasks list', 'check: Check saved sources');
+  for (const trace of [[], [menu], [tool({ content: [{ type: 'text', text: sentence }] })]]) {
+    assert.equal(review(trace, {}).discovery, 'unknown');
+    for (const discovery of ['search', 'visible', 'not-visible']) {
+      assert.throws(() => review(trace, { discovery }), /exposure/u);
+    }
+  }
+});

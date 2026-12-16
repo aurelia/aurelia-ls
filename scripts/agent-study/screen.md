@@ -19,7 +19,7 @@ the plan also binds the installed tree, lockfile, Node and SDK versions.
 ```sh
 node scripts/agent-study/screen.mjs <consumer>
 node scripts/agent-study/screen.mjs <consumer> --pin <reviewed.json>
-node --test scripts/agent-study/study.test.mjs scripts/agent-study/screen.test.mjs
+node --test scripts/agent-study/study.test.mjs scripts/agent-study/screen.test.mjs scripts/agent-study/observations.test.mjs
 ```
 
 Preview reads the install, any specified pin and archive, and neutral IDs,
@@ -144,7 +144,7 @@ IDs. Missing action data stays null; false means reviewed, none witnessed.
 
 | Field | What the reviewer records |
 |---|---|
-| `discovery` | `unknown` unless an observable client event establishes `search`, `visible` or `not-visible`. Explain the observation in the note. Configuration and canary access alone do not prove menu exposure. |
+| `discovery` | Leave `unknown` for this exec trace. It contains no direct tool-search or exposure event. A call, a CLI help response, configuration or a canary cannot establish what the client presented. Record any independent client observations and their provenance separately. |
 | `operation` | First completed assigned analyzer invocation event, including an error. Verify actual CLI execution and subcommand manually. A path mention, list, help, echo or merely starting JSONL is insufficient. Inspect compound commands. |
 | `ordinary`, `analyzer` | Independently record `{"event":8,"hash":"…"}` for the first witnessed **decision-relevant** response from each channel. Did the analyzer add information or confirm an earlier file read? Don't select boilerplate, file names alone or the final answer. Leave mixed commands unattributed if the source is unclear. |
 | `followThrough` | `{"event":11,"kind":"edit","via":"analyzer"}` for an observed later source delta; use `"kind":"check"` for a relevant later verification attempt or `"via":"ordinary"` to reference shell evidence. A check needs an observed matching start after the fact and before its completion. Otherwise leave it unproved, even if it completed later. Explain how it bears on the fact. Watchers can coalesce writes. Ordering alone is not causation. |
