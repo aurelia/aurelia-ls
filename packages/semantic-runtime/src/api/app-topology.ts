@@ -25,6 +25,8 @@ import {
 } from '../application/index.js';
 import type { BindableBindingMode } from '../resources/bindable-definition.js';
 import { CustomElementDefinition } from '../resources/custom-element-definition.js';
+import { HydrateElementInstruction } from '../template/instruction-ir.js';
+import type { TemplateResourceVisibilityKind } from '../template/compiler-world-reference.js';
 import type { ResourceDependencyReferenceKind } from '../resources/resource-reference.js';
 import {
   RuntimeBindingDataFlowDirection,
@@ -58,6 +60,7 @@ import {
 import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
 import {
   resolvedRouteableComponentName,
+  RouteConfigStageKind,
   type RouteConfigModel,
 } from '../router/model.js';
 import { emptyBindableTypeSurface, projectBindableTypeSurface } from './bindable-projection.js';
@@ -369,7 +372,28 @@ export interface SemanticTemplateDocumentOwnershipResult {
   readonly rootDir: string;
   readonly sources: readonly SemanticSourceReference[];
   readonly components: readonly SemanticComponentFileOwnership[];
+  /** Optional, source-backed entry and consumer evidence. Absent on ordinary document admission reads. */
+  readonly features?: readonly SemanticTemplateFeatureSource[];
 }
+
+/**
+ * Indices refer only to this answer's components array. Null means the product
+ * does not identify a retained template owner. Never rejoin by name or path.
+ */
+export type SemanticTemplateFeatureSource = {
+  readonly componentIndex: number | null;
+  readonly source: SemanticSourceReference | null;
+} & (
+  | { readonly kind: 'root' }
+  | ({ readonly kind: 'route' } & SemanticApplicationRouteRow)
+  | {
+    readonly kind: 'use';
+    readonly consumerIndex: number | null;
+    readonly lookup: string;
+    readonly visibility: TemplateResourceVisibilityKind | null;
+    readonly visibilitySource: SemanticSourceReference | null;
+  }
+);
 
 /** Physical file sources for one component, preserving the definition and its backing declaration separately. */
 export interface SemanticComponentFileOwnership {
@@ -378,6 +402,7 @@ export interface SemanticComponentFileOwnership {
   readonly registrationSource: SemanticSourceReference | null;
   readonly targetDeclarationSource: SemanticSourceReference | null;
   readonly templateSource: SemanticSourceReference;
+  readonly handles?: { readonly definitionProductHandle: ProductHandle | null };
 }
 
 /** Test one exact authored document against a bounded template-document ownership answer. */
@@ -398,6 +423,7 @@ export function semanticTemplateDocumentOwnershipOwnsSource(
 export function readSemanticTemplateDocumentOwnership(
   store: KernelStore,
   emission: AureliaAppWorldProjectEmission,
+  includeFeatureSources = false,
 ): SemanticTemplateDocumentOwnershipResult {
   const sources = new Map<string, SemanticSourceReference>();
   const components: SemanticComponentFileOwnership[] = [];
@@ -418,19 +444,67 @@ export function readSemanticTemplateDocumentOwnership(
       registrationSource: fileSource(definition.sourceAddressHandle),
       targetDeclarationSource: fileSource(definition.target.declarationSourceAddressHandle),
       templateSource: template,
+      ...(includeFeatureSources ? { handles: { definitionProductHandle: definition.productHandle } } : {}),
     });
   }
+  components.sort((left, right) =>
+    left.elementName.localeCompare(right.elementName)
+    || (left.className ?? '').localeCompare(right.className ?? '')
+  );
   return {
     projectKey: emission.project.projectKey,
     rootDir: emission.project.rootDir,
     sources: [...sources.entries()]
       .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
       .map(([, source]) => source),
-    components: components.sort((left, right) =>
-      left.elementName.localeCompare(right.elementName)
-      || (left.className ?? '').localeCompare(right.className ?? '')
-    ),
+    components,
+    ...(includeFeatureSources ? { features: templateFeatureSources(store, emission, components) } : {}),
   };
+}
+
+// Read the actual resolved route target and hydration instruction. A tag
+// can denote different definitions even in two templates of the same app.
+function templateFeatureSources(
+  store: KernelStore,
+  emission: AureliaAppWorldProjectEmission,
+  components: readonly SemanticComponentFileOwnership[],
+): SemanticTemplateFeatureSource[] {
+  const byProduct = new Map<ProductHandle, number>();
+  for (const [i, component] of components.entries()) {
+    const handle = component.handles?.definitionProductHandle;
+    if (handle != null) byProduct.set(handle, i);
+  }
+  const index = (handle: ProductHandle | null | undefined) => handle == null ? null : byProduct.get(handle) ?? null;
+  const rows: SemanticTemplateFeatureSource[] = [];
+  for (const root of emission.configuration.readConfiguration().appRoots) {
+    rows.push({
+      kind: 'root', source: describeAddress(store, root.sourceAddressHandle),
+      componentIndex: index(rootDefinition(emission, root)?.productHandle),
+    });
+  }
+  for (const route of emission.routes.readRouteConfigs()) {
+    // A definition's default path is not a placement in a parent's route table.
+    if (route.stage !== RouteConfigStageKind.Applied) continue;
+    rows.push({
+      kind: 'route', ...applicationRouteRow(store, route),
+      componentIndex: index(route.component?.resolvedProductHandle),
+    });
+  }
+  for (const { compilation } of emission.templates.resources) {
+    const consumerIndex = index(compilation.definition.productHandle);
+    for (const instruction of compilation.compiledTemplate.instructions) {
+      if (!(instruction instanceof HydrateElementInstruction)) continue;
+      rows.push({
+        kind: 'use', consumerIndex,
+        componentIndex: index(instruction.definitionProductHandle),
+        source: describeAddress(store, instruction.sourceAddressHandle),
+        lookup: instruction.resourceLookupName,
+        visibility: instruction.resource?.visibilityKind ?? null,
+        visibilitySource: describeAddress(store, instruction.resource?.sourceAddressHandle ?? null),
+      });
+    }
+  }
+  return rows;
 }
 
 /**
@@ -614,12 +688,16 @@ function applicationRootRows(
 type RootOccurrences = { first: AppRoot; count: number };
 type RootConfiguration = { sequences: number; steps: number; admissions: Set<ProductHandle> };
 
+function rootDefinition(emission: AureliaAppWorldProjectEmission, root: AppRoot) {
+  const candidate = emission.resourceIndex.lookupByTargetReference(root.component);
+  return candidate instanceof CustomElementDefinition ? candidate : null;
+}
+
 /** Product owns configuration and definition roles; compiler world selection also admits identity. */
 function indexApplicationRoots(emission: AureliaAppWorldProjectEmission, configuration: ConfigurationKernelEmission) {
   const byDefinition = new Map<ProductHandle, RootOccurrences>();
   const entries = configuration.appRoots.map(appRoot => {
-    const candidate = emission.resourceIndex.lookupByTargetReference(appRoot.component);
-    const definition = candidate instanceof CustomElementDefinition ? candidate : null;
+    const definition = rootDefinition(emission, appRoot);
     if (definition?.productHandle != null) {
       const owners = byDefinition.get(definition.productHandle);
       if (owners == null) byDefinition.set(definition.productHandle, { first: appRoot, count: 1 });

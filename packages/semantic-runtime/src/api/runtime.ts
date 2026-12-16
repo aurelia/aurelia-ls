@@ -4776,7 +4776,7 @@ export class SemanticApp {
       case SemanticAppQueryKind.TemplateCompilations:
         return this.templateQueries.templateCompilations(query.page, query.detail);
       case SemanticAppQueryKind.TemplateDocumentOwnership:
-        return this.templateDocumentOwnership();
+        return this.templateDocumentOwnership(query.detail);
       case SemanticAppQueryKind.AttributeInterpretationExplanation:
         return this.attributeInterpretationExplanation(query);
       case SemanticAppQueryKind.TemplateCompletions:
@@ -5798,14 +5798,16 @@ export class SemanticApp {
     );
   }
 
-  templateDocumentOwnership(): SemanticRuntimeAnswer<SemanticTemplateDocumentOwnershipResult> {
+  templateDocumentOwnership(
+    detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}` = SemanticRuntimeDetail.Compact,
+  ): SemanticRuntimeAnswer<SemanticTemplateDocumentOwnershipResult> {
     const claimed = this.answerPublicQueryIfNeeded<SemanticTemplateDocumentOwnershipResult>({
-      kind: SemanticAppQueryKind.TemplateDocumentOwnership,
+      kind: SemanticAppQueryKind.TemplateDocumentOwnership, detail,
     });
     if (claimed != null) {
       return claimed;
     }
-    const value = readSemanticTemplateDocumentOwnership(this.runtime.workspace.store, this.emission);
+    const value = readSemanticTemplateDocumentOwnership(this.runtime.workspace.store, this.emission, includeHandles(detail));
     return answer(
       SemanticRuntimeAnswerResult.Answered,
       `Recovered ${value.sources.length} exact component-template source(s).`,
