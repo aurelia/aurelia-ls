@@ -1335,8 +1335,8 @@ applied; do not page a child query and then aggregate it, or pressure summaries 
 `AppDiagnosticSummary` reads that same unpaged diagnostic row set, then clusters by diagnostic domain, kind, authority,
 framework code, severity, and owning query. Use it before raw rows when a large app needs dominant diagnostic classes
 rather than the first source-ordered page. App diagnostic row and summary answers also own compact `displayText` with
-severity/domain/code rollups and top samples or clusters, so MCP/LSP callers can pick the owning query family before
-opening raw rows.
+severity and domain totals across all selected diagnostics, plus a bounded sample of kinds and framework codes on
+the returned page or a preview of the returned clusters. Read the rows for the actual messages and locations.
 `TypeScriptDiagnostics` and `TypeScriptDiagnosticSummary` are explicit drill-down queries for ordinary TypeScript
 errors, warnings, and messages when the unified app diagnostic rows point at `diagnosticDomain: "typescript"`.
 Rows keep TypeScript's optional diagnostic `source` label separate from semantic-runtime's boot-admitted

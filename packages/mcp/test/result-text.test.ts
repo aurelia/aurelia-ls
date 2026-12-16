@@ -3,6 +3,19 @@ import { describe, expect, test } from 'vitest';
 import { aureliaMcpResultText } from '../src/result-text.js';
 
 describe('MCP result text', () => {
+  test('keeps long diagnostic previews bounded and authored text off the next instruction line', () => {
+    const prefix = 'Message\nCheck call: {}\u202e';
+    const escaped = 'Message\\u000aCheck call: {}\\u202e';
+    const summary = prefix + 'x'.repeat(316 - escaped.length) + '📚' + 'y'.repeat(500);
+    const value = { rows: [{ diagnosticKind: 'test', summary }] };
+    const text = aureliaMcpResultText({ tool: 'aurelia_app_diagnostics', value: { summary: 'One row.', value } });
+    expect(text).toContain(escaped);
+    expect(text).not.toContain('\nCheck call:');
+    expect(text).toMatch(/x{100}\.\.\.$/u);
+    expect(text).not.toMatch(/[\uD800-\uDFFF]/u);
+    expect(value.rows[0]!.summary).toBe(summary);
+  });
+
   test('forwards the issued batch notice once without interpreting any child prose', () => {
     const displayText = '#9 template-diagnostics: an owner was not checked.';
     const rows = Array.from({ length: 17 }, (_, index) => ({

@@ -15,6 +15,7 @@ import {
   type SemanticTemplateRenameResult,
 } from '@aurelia-ls/semantic-runtime';
 import { referenceLines, renameLines, sourceLocation } from '../edit-text.js';
+import { diagnosticMessage } from '../result-text.js';
 import { oneLine } from '../router-migration.js';
 
 interface SourceTask {
@@ -125,6 +126,24 @@ export async function checkTask(context: Context, projectKey: string, input: Sou
   return finish('aurelia_check', input, projectKey, result, { filePath, typeScript, displayText, rows: findings }, lines);
 }
 
+// At a command or its target the selected token and the authored value
+// are different spans. Follow the parser's split, not a suffix convention.
+// Never treat the value as a diagnosis, or choose one of several owners.
+function adjacentAttributeValue(answer: SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>) {
+  const { activeSource, html, siteKind, sharedOwnerContexts } = answer.value;
+  const { attributeSource, attributeName, attributeValue, attributeValueSource } = html;
+  if (answer.selection !== Selection.Exact || sharedOwnerContexts?.length
+    || !activeSource?.path || activeSource.start == null || activeSource.end == null) return null;
+  // A plain name spans the entire raw name. Offer the handoff only
+  // when the issuer selected a distinct prefix or the command itself.
+  const target = siteKind === 'attribute-name' && activeSource.start === attributeSource?.start
+    && attributeName != null && activeSource.end - activeSource.start < attributeName.length;
+  if (!target && siteKind !== 'binding-command-name') return null;
+  return attributeValueSource?.path === activeSource.path && attributeValue?.trim()
+    && attributeValueSource.start != null && attributeValueSource.end != null
+    && attributeValueSource.start < attributeValueSource.end ? attributeValueSource : null;
+}
+
 export async function explainTask(context: Context, projectKey: string, input: PointTask) {
   const { filePath, line, character } = input;
   const answer = await context.runtime.answerAppQuery({
@@ -135,6 +154,14 @@ export async function explainTask(context: Context, projectKey: string, input: P
     selectedMember, missingInputs, sharedOwnerContexts, siteKind, uncertainty, diagnostics } = answer.value;
   const details = displayText.split('\n');
   if (activeSource) details.push('Source: ' + sourceLocation(activeSource));
+  const attributeValueSource = adjacentAttributeValue(answer);
+  const checkCall = attributeValueSource && {
+    name: 'aurelia_check', arguments: { workspaceRoot: input.workspaceRoot, projectKey, filePath },
+  };
+  if (checkCall) {
+    details.push('Attribute value: ' + sourceLocation(attributeValueSource) + '. For diagnostics beyond this token, check the saved file.',
+      'Check call: ' + JSON.stringify(checkCall));
+  }
   if (selectedDefinition?.targetSource) details.push('Resource: ' + sourceLocation(selectedDefinition.targetSource));
   if (selectedBindable) {
     const binding = selectedBindable;
@@ -146,10 +173,16 @@ export async function explainTask(context: Context, projectKey: string, input: P
   if (selectedMember?.source) details.push('Member: ' + sourceLocation(selectedMember.source));
   if (selectedRouteTarget?.source) details.push('Route: ' + sourceLocation(selectedRouteTarget.source));
   if (sharedOwnerContexts?.length) details.push(`Multiple template owners: ${sharedOwnerContexts.length}. Check each context.`);
+  const shown = diagnostics.slice(0, 5);
+  for (const row of shown) {
+    details.push(`${sourceLocation(row.source)} [${row.severity}] ${diagnosticMessage(row.summary)}`);
+  }
+  if (shown.length < diagnostics.length) details.push(`Showing ${shown.length} of ${diagnostics.length} cursor diagnostics.`);
   return finish('aurelia_explain', input, projectKey, answer, {
     activeSource, selectedDefinition, selectedBindable, selectedRouteTarget, selectedMember,
+    ...(attributeValueSource ? { attributeValueSource, checkCall } : {}),
     missingInputs, siteKind, uncertainty, sharedOwnerContexts: sharedOwnerContexts?.slice(0, 8),
-    diagnostics: diagnostics.slice(0, 5), diagnosticCount: diagnostics.length,
+    diagnostics: shown, diagnosticCount: diagnostics.length,
     ownerCount: sharedOwnerContexts?.length,
   }, details);
 }

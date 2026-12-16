@@ -4040,10 +4040,8 @@ function appDiagnosticsDisplayText(
     if (frameworkCodes.length > 0) {
       lines.push(`Framework codes on this page: ${frameworkCodes.join(', ')}.`);
     }
-    lines.push(`Samples: ${rows.slice(0, RUNTIME_DISPLAY_SAMPLE_LIMIT).map((row) =>
-      `${row.diagnosticDomain}/${row.diagnosticKind}: ${trimDisplayLine(row.summary)}`
-    ).join(' | ')}.`);
-    lines.push('Next: use diagnostic-overview for clusters or page the related query kind for exact product-family rows.');
+    const kinds = runtimeUniqueValues(rows, row => `${row.diagnosticDomain}/${row.diagnosticKind}`, RUNTIME_DISPLAY_LIST_LIMIT);
+    lines.push(`Sample kinds on this page: ${kinds.join(', ')}.`);
   }
   return lines.join('\n');
 }

@@ -70,6 +70,110 @@ new Aurelia().register(StandardConfiguration).app({ host: document.body, compone
   }
 }, 90_000);
 
+test('task binding targets point to their own file without moving expression warnings onto the name', async () => {
+  const app = routerReviewApp();
+  const sessions = new SemanticRuntimeSessionRegistry();
+  const tasks = aureliaTaskOperations(sessions);
+  const expert = aureliaToolOperations(new AureliaMcpSemanticRuntimeAdapter(sessions));
+  const workspaceRoot = app.root;
+  const filePath = 'app.html';
+  const markup = '<select value.bind="selected"><option value.bind="item.id">Pick</option></select>'
+    + '<option value.bind="label">Text</option><input title="private" disabled>';
+  const explain = (token: string, delta = 0) => ask(tasks, 'aurelia_explain', {
+    workspaceRoot, filePath, line: 0, character: markup.indexOf(token) + delta,
+  });
+  try {
+    app.save('app.ts', `import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
+import template from './app.html';
+@customElement({ name: 'form-app', template }) export class App { selected = 1; item = { id: 2 }; label='Text'; }
+new Aurelia().register(StandardConfiguration).app({ host: document.body, component: App }).start();`);
+    app.save(filePath, markup);
+    const option = 'value.bind="item.id"';
+    const target = await explain(option, 2);
+    const command = await explain(option, 7);
+    const peer = await explain('value.bind="label"', 2);
+    for (const [result, expression] of [[target, 'item.id'], [command, 'item.id'], [peer, 'label']] as const) {
+      const start = markup.indexOf(expression);
+      expect(result.answer.value).toMatchObject({
+        diagnosticCount: 0,
+        attributeValueSource: { path: filePath, start, end: start + expression.length },
+        checkCall: { name: 'aurelia_check', arguments: { workspaceRoot, projectKey: expect.any(String) } },
+      });
+      expect(result.text).toContain(`app.html@${start}..${start + expression.length}`);
+      expect(result.text).not.toContain(expression);
+    }
+    for (const token of ['title=', 'disabled']) {
+      const result = await explain(token, 2);
+      expect(result.text).not.toMatch(/Check call:|private/u);
+      expect(result.answer.value).not.toHaveProperty('checkCall');
+    }
+    const call = JSON.parse(target.text.match(/^Check call: (.+)$/mu)![1]!);
+    expect(target.answer.value).toMatchObject({ checkCall: call });
+    const check = (page?: object) => ask(tasks, call.name, { ...call.arguments, page });
+    const direct = await check();
+    expect(direct.answer.page).toMatchObject({ totalRows: 2, returnedRows: 2 });
+    const id = await explain('item.id', 6);
+    const select = await explain('selected', 3);
+    for (const [cursor, warning] of [[id, 'number is not assignable'], [select, 'string -> number']] as const) {
+      expect(cursor.text).toContain(warning);
+      expect(cursor.answer.value).toMatchObject({ diagnostics: [expect.objectContaining({ summary: expect.stringContaining(warning) })] });
+      expect(cursor.answer.value).not.toHaveProperty('checkCall');
+      expect(direct.text.split(warning)).toHaveLength(2);
+    }
+    expect(direct.text).not.toMatch(/Samples:|diagnostic-overview|aurelia_diagnostic_overview/u);
+    expect(direct.answer.value).toMatchObject({ displayText: expect.not.stringMatching(/Samples:|Next:/u), nextCall: null });
+    const zero = await check({ size: 0 });
+    expect(zero.answer.value).toMatchObject({ rows: [], nextCall: { name: call.name } });
+    expect(zero.text).toMatch(/Severity \(all diagnostic rows\):/u);
+    const first = await check({ size: 1 });
+    const next = JSON.parse(first.text.match(/^Next call: (.+)$/mu)![1]!);
+    expect(first.answer.value).toMatchObject({ nextCall: next });
+    const second = await ask(tasks, next.name, next.arguments);
+    expect(second.answer).toMatchObject({ result: 'answered', value: { nextCall: null } });
+    expect(second.text).not.toMatch(/Next call:|diagnostic-overview/u);
+    const raw = await ask(expert, 'aurelia_app_diagnostics', { workspaceRoot, sourceFile: { filePath } });
+    expect(raw.text).toContain('aurelia_diagnostic_overview');
+    expect(raw.text).toContain('still passes the observer value to astAssign');
+    expect(raw.text).not.toContain('Samples:');
+    app.save(filePath, markup.replace(option, 'model.bind="item.id"'));
+    const stale = await ask(tasks, next.name, next.arguments);
+    expect(stale.answer.result).toBe('invalid');
+    expect(stale.text).not.toMatch(/Next call:|string -> number/u);
+    expect((await check()).answer.page).toMatchObject({ totalRows: 0 });
+    app.save(filePath, '<input value.bind="">');
+    const empty = await ask(tasks, 'aurelia_explain', { workspaceRoot, filePath, line: 0, character: 9 });
+    expect(empty.answer.value).not.toHaveProperty('checkCall');
+  } finally {
+    await sessions.disposeAll();
+    app.dispose();
+  }
+}, 90_000);
+
+test('explaining one shared target does not pick the value context of a particular owner', async () => {
+  const app = routerReviewApp();
+  const sessions = new SemanticRuntimeSessionRegistry();
+  try {
+    app.save('app.ts', `import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
+import template from './app.html';
+@customElement({ name: 'first-card', template }) export class One { label = 1; }
+@customElement({ name: 'second-card', template }) export class Two { label = 'Text'; }
+@customElement({ name: 'form-app', template: '<first-card></first-card><second-card></second-card>', dependencies: [One, Two] })
+export class App {}
+new Aurelia().register(StandardConfiguration).app({ host: document.body, component: App }).start();`);
+    app.save('app.html', '<input value.bind="label">');
+    const result = await ask(aureliaTaskOperations(sessions), 'aurelia_explain', {
+      workspaceRoot: app.root, filePath: 'app.html', line: 0, character: 9,
+    });
+    expect(result.answer.value).toMatchObject({ ownerCount: 2 });
+    expect(result.answer.value).not.toHaveProperty('checkCall');
+    expect(result.text).toContain('Multiple template owners: 2');
+    expect(result.text).not.toContain('Check call:');
+  } finally {
+    await sessions.disposeAll();
+    app.dispose();
+  }
+});
+
 test('a workspace without a default app does not recommend opening the missing default', async () => {
   const app = routerReviewApp();
   const adapter = new AureliaMcpSemanticRuntimeAdapter();

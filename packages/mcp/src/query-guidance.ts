@@ -32,6 +32,9 @@ export function expertCatalog(request?: SemanticAppQueryCatalogRequest) {
 
 export function expertQuery(kind: SemanticAppQuery['kind'], answer: SemanticRuntimeAnswer<unknown>) {
   switch (kind) {
+    case Query.AppDiagnostics:
+      return answer.page?.returnedRows ? withHint(answer,
+        `use ${tools.diagnosticOverview} for clusters or page the related query kind with ${tools.appQuery}.`) : answer;
     case Query.AppOverview:
       return withHint(answer, `use analysis-limitations or diagnostic queries for normal pressure, ${tools.appQueryBatch} for binding summaries, ${tools.routerOverview} for routed apps, and open-seam queries only for explicit semantic audit.`);
     case Query.RouterOverview:

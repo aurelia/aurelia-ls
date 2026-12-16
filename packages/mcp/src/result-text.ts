@@ -1,7 +1,7 @@
 import type { AureliaDocsFetchResult, AureliaPatternExample, AureliaPatternMenuItem } from '@aurelia-ls/patterns';
 import { frameworkReviewText, isFrameworkReviewPage } from './framework-review.js';
 import { editEvidence } from './edit-text.js';
-import { isRouterMigration, routerMigrationText } from './router-migration.js';
+import { isRouterMigration, oneLine, routerMigrationText } from './router-migration.js';
 
 export function aureliaMcpResultText(value: unknown): string {
   if (isRecord(value)) {
@@ -420,10 +420,18 @@ const ROW_PREVIEW_KEYS = [
   'summary',
 ] as const;
 
+/** Keep the diagnostic's explanation together without letting one message consume a preview. */
+export function diagnosticMessage(summary: string): string {
+  const message = oneLine(summary.slice(0, 321));
+  return message.length <= 320 ? message : message.slice(0, 317).replace(/[\uD800-\uDBFF]$/u, '') + '...';
+}
+
 function compactRowPreviewText(row: Record<string, unknown>): string {
   const preferred = ROW_PREVIEW_KEYS
     .filter((key) => key in row)
-    .map((key) => compactRowField(key, row[key]))
+    .map((key) => key === 'summary' && 'diagnosticKind' in row && typeof row.summary === 'string'
+      ? `summary=${diagnosticMessage(row.summary)}`
+      : compactRowField(key, row[key]))
     .filter((text): text is string => text != null)
     .slice(0, 5);
   if (preferred.length > 0) {
