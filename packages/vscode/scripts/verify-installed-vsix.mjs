@@ -19,6 +19,7 @@ import { Writable } from "node:stream";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { isCliEntry } from "../../../scripts/is-cli-entry.mjs";
+import { editorProfileArguments } from "./editor-profile.mjs";
 import {
   artifactPaths,
   artifactSchemaVersion,
@@ -136,7 +137,7 @@ export function publicInstalledPlan({ repositoryHead, packageJson, root = eviden
   });
 }
 
-export function buildInstallInvocation({ electron, vscodeExecutablePath, artifactPath, layout }) {
+export function buildInstallInvocation({ electron, vscodeExecutablePath, resolvedVersion, artifactPath, layout }) {
   const resolvedCli = electron.resolveCliArgsFromVSCodeExecutablePath(
     vscodeExecutablePath,
     { reuseMachineInstall: true },
@@ -154,8 +155,7 @@ export function buildInstallInvocation({ electron, vscodeExecutablePath, artifac
     if (!samePath(command, expectedCli)) throw new Error("Resolved VS Code CLI executable identity drifted.");
   }
   const args = [
-    `--user-data-dir=${layout.userDataDirectory}`,
-    `--extensions-dir=${layout.extensionsDirectory}`,
+    ...editorProfileArguments(layout.userDataDirectory, layout.extensionsDirectory, resolvedVersion),
     "--install-extension",
     artifactPath,
   ];
@@ -215,8 +215,7 @@ export function buildHostInvocation({
   });
   const launchArgs = Object.freeze([
     layout.workspaceFile,
-    `--user-data-dir=${layout.userDataDirectory}`,
-    `--extensions-dir=${layout.extensionsDirectory}`,
+    ...editorProfileArguments(layout.userDataDirectory, layout.extensionsDirectory, resolvedVersion),
     "--log=trace",
     "--disable-workspace-trust",
     "--skip-welcome",
@@ -726,6 +725,7 @@ export async function verifyInstalledVsix(dependencies = {}) {
     const installInvocation = buildInstallInvocation({
       electron: resolution.electron,
       vscodeExecutablePath: resolution.vscodeExecutablePath,
+      resolvedVersion: resolution.resolvedVersion,
       artifactPath,
       layout,
     });

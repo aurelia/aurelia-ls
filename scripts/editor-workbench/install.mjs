@@ -20,13 +20,6 @@ export async function installWorkbench({ vscodeExecutablePath, outputRoot, artif
   const extensionsDirectory = path.join(outputRoot, "extensions");
   const layout = { extensionsDirectory, userDataDirectory: path.join(outputRoot, "installer") };
   for (const dir of Object.values(layout)) mkdirSync(dir);
-  const invocation = buildInstallInvocation({ electron, vscodeExecutablePath, artifactPath, layout });
-  const installWindow = { startedEpochMilliseconds: Date.now() };
-  const result = await runChildProcess(invocation);
-  installWindow.completedEpochMilliseconds = Date.now();
-  assert.equal(result.exitCode, 0, String(result.stderr));
-  const product = discoverInstalledProduct(extensionsDirectory, inspection.identity);
-
   // Windows builds keep the application resources either next to Code.exe
   // or one level below it in a revision-named directory.
   const bin = path.dirname(vscodeExecutablePath);
@@ -41,8 +34,14 @@ export async function installWorkbench({ vscodeExecutablePath, outputRoot, artif
   });
   assert.equal(versions.length, 1, "Use a single extracted VS Code archive");
   const [version] = versions;
+  const invocation = buildInstallInvocation({ electron, vscodeExecutablePath, resolvedVersion: version, artifactPath, layout });
+  const installWindow = { startedEpochMilliseconds: Date.now() };
+  const result = await runChildProcess(invocation);
+  installWindow.completedEpochMilliseconds = Date.now();
+  assert.equal(result.exitCode, 0, String(result.stderr));
+  const product = discoverInstalledProduct(extensionsDirectory, inspection.identity);
   const profile = version === "1.91.0" ? installedPackageManifestProfile.Minimum191 : installedPackageManifestProfile.Current;
   const extensionPath = product.extensionPath;
   const verify = () => check(extensionPath, installWindow, version, profile);
-  return { version, artifactSha256, verify, window: { outputRoot, extensionsDirectory, vscodeExecutablePath, extensionPath } };
+  return { version, artifactSha256, verify, window: { outputRoot, extensionsDirectory, vscodeExecutablePath, extensionPath, version } };
 }

@@ -751,7 +751,10 @@ describe("Extension Host tail collector", () => {
       vscodeExecutablePath: "mock-vscode-current-stable",
       extensionDevelopmentPath: expect.any(String),
       extensionTestsPath: expect.stringContaining("tail-product-support.cjs"),
-      launchArgs: expect.arrayContaining([expect.stringContaining("--user-data-dir=")]),
+      launchArgs: expect.arrayContaining([
+        expect.stringContaining("--user-data-dir="),
+        expect.stringContaining("--shared-data-dir="),
+      ]),
       extensionTestsEnv: expect.objectContaining({
         AURELIA_LS_EXTENSION_HOST_TAIL_JOURNEY: "cold-full-diagnostics",
       }),

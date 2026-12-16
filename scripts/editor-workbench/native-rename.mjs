@@ -33,7 +33,7 @@ const artifactPath = path.join(outputRoot, "typescript-native.vsix");
 writeFileSync(artifactPath, nativeBytes);
 const electron = createRequire(new URL("../../packages/vscode/package.json", import.meta.url))("@vscode/test-electron");
 const layout = { extensionsDirectory: window.extensionsDirectory, userDataDirectory: path.join(outputRoot, "installer") };
-const result = await runChildProcess(buildInstallInvocation({ electron, vscodeExecutablePath, artifactPath, layout }));
+const result = await runChildProcess(buildInstallInvocation({ electron, vscodeExecutablePath, resolvedVersion: version, artifactPath, layout }));
 assert.equal(result.exitCode, 0, String(result.stderr));
 
 const receipt = { version, artifactSha256, nativeSha256, before: verify() };

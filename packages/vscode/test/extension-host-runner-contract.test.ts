@@ -884,6 +884,7 @@ describe("Extension Host support runner", () => {
             expect(env.AURELIA_LS_EXTENSION_HOST_PRODUCT_MODE).toBe("installed-vsix");
             expect(env.AURELIA_LS_INSTALLED_PRODUCT_PATH).toBe(productRoot);
             expect(options.launchArgs).toContain(`--user-data-dir=${join(root, shard, "profile", "user-data")}`);
+            expect(options.launchArgs).toContain(`--shared-data-dir=${join(root, shard, "profile", "user-data", "shared-data")}`);
             expect(options.launchArgs).toContain(`--extensions-dir=${join(installedRoot, "extensions")}`);
             expect(options.launchArgs).not.toContain("--disable-extensions");
             const ui = shard !== "worker-lifecycle";

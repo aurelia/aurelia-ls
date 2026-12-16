@@ -25,6 +25,10 @@ directory, and verifies the installed inventory before and after the checks.
 Each window gets a new profile and a copy of the
 [aliased bindable fixture](../../packages/semantic-runtime/fixtures/pressure/aliased-bindable-surfaces)
 with the checkout's framework dependencies linked as in other host tests.
+On current VS Code, `--user-data-dir` alone does not isolate application
+storage shared between profiles. The installer and window also direct
+`--shared-data-dir` inside their disposable user data. The 1.91.0 control
+has no such store or flag.
 Use an isolated developer machine: the driver starts headless VS Code with a
 local ephemeral debugging endpoint and workspace trust disabled for this
 fixture. It never uses the developer's opened folders or normal profile.

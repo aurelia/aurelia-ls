@@ -80,7 +80,7 @@ describe("installed VSIX release gate", () => {
     const root = contractRoot(gate, "invocation-");
     const layout = gate.installedLayout("0123456789abcdef0123456789abcdef01234567", root);
     let resolverOptions: unknown;
-    const install = gate.buildInstallInvocation({
+    const installOptions = {
       electron: {
         resolveCliArgsFromVSCodeExecutablePath: (_executable: string, options: unknown) => {
           resolverOptions = options;
@@ -91,28 +91,36 @@ describe("installed VSIX release gate", () => {
       vscodeExecutablePath: process.execPath,
       artifactPath: path.join(root, "artifact.vsix"),
       layout,
-    });
+    };
+    const install = gate.buildInstallInvocation({ ...installOptions, resolvedVersion: "1.151.0" });
     expect(resolverOptions).toEqual({ reuseMachineInstall: true });
     expect(install.args).toEqual([
       `--user-data-dir=${layout.userDataDirectory}`,
       `--extensions-dir=${layout.extensionsDirectory}`,
+      `--shared-data-dir=${path.join(layout.userDataDirectory, "shared-data")}`,
       "--install-extension",
       path.join(root, "artifact.vsix"),
     ]);
     expect(install.args.join(" ")).not.toMatch(/--force|--disable-extensions|--inspect/u);
 
     const productPath = path.join(layout.extensionsDirectory, "aureliaeffect.aurelia-2-0.5.0");
-    const host = gate.buildHostInvocation({
+    const hostOptions = {
       vscodeExecutablePath: process.execPath,
-      resolvedVersion: "1.132.0",
       product: { extensionPath: productPath },
       identity: identity("0.5.0"),
       layout,
-    });
+    };
+    const host = gate.buildHostInvocation({ ...hostOptions, resolvedVersion: "1.151.0" });
     expect(host.extensionDevelopmentPath).toBe(gate.driverRoot);
     expect(host.extensionDevelopmentPath).not.toBe(productPath);
     expect(host.launchArgs).toContain(`--user-data-dir=${layout.userDataDirectory}`);
     expect(host.launchArgs).toContain(`--extensions-dir=${layout.extensionsDirectory}`);
+    expect(host.launchArgs).toContain(`--shared-data-dir=${path.join(layout.userDataDirectory, "shared-data")}`);
+    const minimumInstall = gate.buildInstallInvocation({ ...installOptions, resolvedVersion: "1.91.0" });
+    const minimumHost = gate.buildHostInvocation({ ...hostOptions, resolvedVersion: "1.91.0" });
+    const withoutSharedStorage = (arg: string) => !arg.startsWith("--shared-data-dir=");
+    expect(minimumInstall.args).toEqual(install.args.filter(withoutSharedStorage));
+    expect(minimumHost.launchArgs).toEqual(host.launchArgs.filter(withoutSharedStorage));
     expect(host.launchArgs).toContain("--log=trace");
     expect(host.launchArgs.join(" ")).not.toMatch(/--disable-extensions|--inspect/u);
     expect(host.extensionTestsEnv).not.toHaveProperty("AURELIA_LS_FORCE_IPC_TRANSPORT");

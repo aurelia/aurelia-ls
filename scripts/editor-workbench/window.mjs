@@ -7,6 +7,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { editorProfileArguments } from "../../packages/vscode/scripts/editor-profile.mjs";
 import {
   prepareWorkspaceDependencies, readClientLogEvidence,
 } from "../../packages/vscode/scripts/collect-extension-host-tails.mjs";
@@ -100,7 +101,7 @@ export async function runWindow(install, name, journey) {
     workspaceRoot, "--goto", at, "--headless", "--new-window", "--disable-gpu",
     "--skip-welcome", "--skip-release-notes", "--disable-telemetry", "--disable-workspace-trust",
     ...(journey.traceExtension ? ["--log", journey.traceExtension + ":trace"] : []),
-    "--user-data-dir=" + userDataDirectory, "--extensions-dir=" + extensionsDirectory,
+    ...editorProfileArguments(userDataDirectory, extensionsDirectory, install.version),
     "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
   ];
   const env = { ...process.env, AURELIA_LS_FORCE_IPC_TRANSPORT: "0" };

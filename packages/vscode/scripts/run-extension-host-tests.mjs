@@ -28,6 +28,7 @@ import {
 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isCliEntry } from "../../../scripts/is-cli-entry.mjs";
+import { editorProfileArguments } from "./editor-profile.mjs";
 import { publicationSubtreeContentShape } from "../test/extension-host/resource-discovery-host-driver.cjs";
 import { createTestSelection } from "../test/extension-host/test-completion.cjs";
 import { pageDrainMainSource } from "../test/fixtures/resource-discovery-page-drain.mjs";
@@ -312,8 +313,9 @@ async function launchShards(plan, host, dependencies, { staticContractSha256, re
       extensionTestsPath,
       launchArgs: [
         workspace.testWorkspace,
-        `--user-data-dir=${workspace.userDataDirectory}`,
-        `--extensions-dir=${installed?.extensionsDirectory ?? workspace.extensionsDirectory}`,
+        ...editorProfileArguments(
+          workspace.userDataDirectory, installed?.extensionsDirectory ?? workspace.extensionsDirectory, resolvedVersion,
+        ),
         ...(installed == null ? ["--disable-extensions"] : []),
         "--disable-workspace-trust",
         "--skip-welcome",
@@ -381,6 +383,7 @@ export async function runInstalledVsixExtensionHostTests(plan, dependencies = {}
   const installInvocation = buildInstallInvocation({
     electron,
     vscodeExecutablePath,
+    resolvedVersion,
     artifactPath,
     layout: { extensionsDirectory, userDataDirectory: installProfile },
   });

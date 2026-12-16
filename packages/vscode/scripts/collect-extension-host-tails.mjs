@@ -22,6 +22,7 @@ import process from "node:process";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { isCliEntry } from "../../../scripts/is-cli-entry.mjs";
+import { editorProfileArguments } from "./editor-profile.mjs";
 import { minimumVSCodeVersion } from "./extension-host-version-contract.mjs";
 import {
   invocationSchemaVersion as electronInvocationSchemaVersion,
@@ -460,8 +461,7 @@ async function runSample({ row, resolution, workspace, launchElectron }) {
   });
   const launchArgs = [
     workspace.testWorkspace,
-    `--user-data-dir=${workspace.userDataDirectory}`,
-    `--extensions-dir=${workspace.extensionsDirectory}`,
+    ...editorProfileArguments(workspace.userDataDirectory, workspace.extensionsDirectory, resolution.resolvedVersion),
     "--disable-extensions",
     "--disable-workspace-trust",
     "--skip-welcome",
