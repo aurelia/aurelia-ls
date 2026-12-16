@@ -17,6 +17,7 @@ const read = name => fs.readFile(file(name), 'utf8');
 const packageJson = JSON.parse(await read('package.json'));
 const workspacePackage = JSON.parse(await read('../../package.json'));
 const hostedPath = `mcp-v${publishedReleaseVersion}/aurelia-ls-mcp-${publishedReleaseVersion}.tgz`;
+const hostedQueryDefault = publishedReleaseVersion === '0.3.4';
 const readme = await read('README.md');
 const tasks = await read('docs/task-comparison.md');
 const authoring = await read('docs/ai-authoring.md');
@@ -57,7 +58,7 @@ for (const name of ['../../README.md', '../../docs/getting-started.md', 'README.
   // unflagged server. A new menu mentioned above the URL doesn't count.
   if (['../../docs/getting-started.md', 'README.md', 'docs/providers/README.md'].includes(name)) {
     const firstCall = text.slice(links[0].index + links[0][0].length).match(/`(aurelia_\w+)`/)?.[1];
-    const expected = publishedReleaseVersion === '0.3.4'
+    const expected = hostedQueryDefault
       ? ['aurelia_app_query', 'aurelia_workspace_overview']
       : ['aurelia_map', 'aurelia_check'];
     assert.ok(expected.includes(firstCall), `${name}: ${firstCall} is not a starting call for hosted MCP ${publishedReleaseVersion}`);
@@ -81,6 +82,25 @@ assert.deepEqual(menu([]).map(({ name, command }) => [name, command]).sort(), do
 const expertMenu = menu(['--expert']);
 assert.deepEqual(expertMenu.map(({ name }) => name).sort(), documentedExpert.sort(),
   'Expert names must match the versioned reference');
+// The linked installation and the separate task example can have different
+// defaults. A working launch plus yesterday's allowlist can expose zero tools.
+// The guide uses JSON-compatible, single-line arrays for these TOML settings.
+const codex = await read('docs/providers/codex.md');
+for (const section of codex.split(/^## /m)) {
+  for (const [, entry] of section.matchAll(/```toml\r?\n([\s\S]*?)```/g)) {
+    const allowed = entry.match(/^enabled_tools\s*=\s*(.+)$/m);
+    if (!allowed) continue;
+    const args = JSON.parse(entry.match(/^args\s*=\s*(.+)$/m)?.[1] ?? '[]');
+    const legacy = hostedQueryDefault && section.includes(hostedPath);
+    const expertMode = legacy || args.at(-1) === '--expert';
+    const names = expertMode ? documentedExpert : documentedTasks.map(([name]) => name);
+    const tools = JSON.parse(allowed[1]);
+    assert.ok(Array.isArray(tools) && tools.length, 'Codex: an empty allowlist hides every tool');
+    for (const name of tools) {
+      assert.ok(names.includes(name), `Codex: ${name} unavailable on the selected menu`);
+    }
+  }
+}
 for (const [, args] of expert.matchAll(/node packages\/mcp\/out\/(?:dev\/invoke|query)\.js (.+)/g)) {
   const [mode, command] = args.split(/\s+/);
   assert.equal(mode, '--expert', 'Development commands in the 0.3 reference require the expert menu');
