@@ -10,7 +10,7 @@ import { TemplateResourceScopeLane } from '../src/template/compiler-world.js';
 import {
   IncrementalConformanceHarness,
   type IncrementalConformanceChildTrace,
-} from './support/incremental-conformance.js';
+} from './support/incremental-conformance-harness.js';
 
 describe('incremental production conformance', () => {
   test('matches cold semantic truth while retaining unaffected template families', async () => {
