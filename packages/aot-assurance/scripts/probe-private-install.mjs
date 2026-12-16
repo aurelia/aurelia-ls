@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import {
-  assertScenarioBrowserEvidence, runBrowserBatch, StaticBuildServer,
+  assertScenarioBrowserEvidence, assertWrittenBuild, runBrowserBatch, StaticBuildServer,
 } from '../out/index.js';
 
 const assurance = resolve(import.meta.dirname, '..');
@@ -154,16 +154,19 @@ async function exercise(scenario, mode) {
     cpSync(join(assurance, 'fixtures', scenario, file), join(app, file), { recursive: true });
   }
   execFileSync(process.execPath, ['node_modules/typescript/bin/tsc', '--noEmit', '-p', scenario], options);
-  const lane = name => spawnSync(process.execPath, ['--experimental-strip-types', '../private-consumer.mts', name], {
+  const report = name => join(root, scenario + '-' + name + '.json');
+  const observer = join(import.meta.dirname, 'observe-private-build.mjs');
+  const lane = name => spawnSync(process.execPath, ['--experimental-strip-types', observer, name], {
     ...options, cwd: app,
   });
-  const out = join(app, 'dist-' + mode);
-  const jit = join(app, 'dist-jit');
+  const out = join(app, 'dist', mode);
+  const jit = join(app, 'dist', 'jit');
   let refusal;
   if (mode === 'compatible') {
     const negative = lane('strict');
     assert.equal(negative.status, 1, negative.stderr);
-    assert.ok(!existsSync(join(app, 'dist-strict')));
+    assert.ok(!existsSync(join(app, 'dist', 'strict')));
+    assert.ok(!existsSync(report('strict')));
     refusal = negative.stderr.split(/\r?\n/).find(line => line.includes('getBoundingClientRect'));
     assert.ok(refusal, negative.stderr);
     assert.match(refusal, /dynamic-gate\.ts:8:\d+/);
@@ -173,8 +176,9 @@ async function exercise(scenario, mode) {
     assert.equal(result.status, 0, result.stderr);
     if (name === 'compatible') assert.match(result.stderr, /getBoundingClientRect/);
   }
-  const semantic = readJSON(join(app, 'evidence-' + mode + '.json'));
-  const receipt = readJSON(join(out, 'aurelia-aot-receipt.json'));
+  const { evidence: semantic, graph: receipt, written: aotOutput } = readJSON(report(mode));
+  assert.ok(!existsSync(join(out, 'aurelia-aot-receipt.json')), 'Private graph published in output');
+  const written = { jit: readJSON(report('jit')).written, aot: aotOutput };
   for (const { id } of receipt.graph) {
     if (isAbsolute(id)) assert.ok(inside(root, id), id);
     assert.doesNotMatch(id, /\/development\/|\/index\.dev\./);
@@ -210,12 +214,19 @@ async function exercise(scenario, mode) {
   const aotServer = new StaticBuildServer(out);
   let batch;
   try {
-    batch = await runBrowserBatch(await jitServer.start(), await aotServer.start(), scenario);
+    batch = await runBrowserBatch(await jitServer.start(), await aotServer.start(), scenario, { written });
     assertScenarioBrowserEvidence(scenario, batch);
+    const delivery = { jit: batch.jit.delivery, aot: batch.aot.delivery };
+    for (const name of ['jit', 'aot']) {
+      assert.equal(delivery[name].build, written[name].sha256);
+      assert.ok(delivery[name].executed.includes(written[name].files.find(file => file.kind === 'entry').fileName));
+    }
+    assert.ok(delivery.aot.executed.includes(entry.fileName));
     const mutation = mode === 'strict' ? await mutate(batch.browser, aotServer.url, out, entry.fileName, script) : undefined;
+    await Promise.all([assertWrittenBuild(jit, written.jit), assertWrittenBuild(out, written.aot)]);
     return {
       scenario, browser: batch.browser.version(), jit: scriptStats(jitScript), delivered: scriptStats(script),
-      compiled, preserved, refusal, mutation, checkpoints: batch.aot.semantic.checkpoints.map(c => c.label),
+      compiled, preserved, refusal, written, delivery, mutation, checkpoints: batch.aot.semantic.checkpoints.map(c => c.label),
     };
   } finally {
     await batch?.browser.close();
@@ -262,7 +273,7 @@ async function mutate(browser, origin, out, file, script) {
   const mapped = map.findEntry(generated.length - 1, generated.at(-1).length);
   assert.ok(mapped.originalSource, 'No source mapping for the minified showOuter access');
   const source = resolve(dirname(join(out, file)), mapped.originalSource);
-  assert.equal(source, resolve(out, '../src/local-aot-app.html'));
+  assert.equal(source, resolve(out, '../../src/local-aot-app.html'));
   const text = readFileSync(source, 'utf8');
   assert.equal(payload.sourcesContent[payload.sources.indexOf(mapped.originalSource)], text);
   const line = text.split('\n')[mapped.originalLine];
