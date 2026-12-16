@@ -12,7 +12,7 @@ import {
 import type { SemanticRuntimeSessionRegistry } from '../session-registry.js';
 import { defineAureliaOperation as operation, projectAureliaMcpToolResult, type AureliaToolOperation } from '../tools.js';
 import { createCheckTask, validateCheck } from './check.js';
-import { explainTask, renameTask, validatePoint } from './source.js';
+import { explainTask, renameTask, validatePoint, validateRename } from './source.js';
 import { frameworkTask } from './framework.js';
 import { migrationTask, validateMigration } from './migration.js';
 import { guidanceTasks } from './guidance.js';
@@ -30,7 +30,7 @@ const project = {
 };
 const position = {
   ...project, filePath: file,
-  offset: z.number().int().nonnegative().optional().describe('UTF-16 offset, e.g. start from a saved finding. Or give line and character.'),
+  offset: z.number().int().nonnegative().optional().describe('Saved UTF-16 offset including BOM and original line endings. Or give line and character.'),
   line: z.number().int().nonnegative().optional().describe('Zero-based line with character. Omit for offset.'),
   character: z.number().int().nonnegative().optional().describe('Zero-based UTF-16 column on the token.'),
 };
@@ -77,8 +77,9 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
       run('aurelia_map', mapTask, validateMap)),
     operation('aurelia_rename', 'Find references or plan a rename',
       'Find Aurelia references across TypeScript and HTML, or preview rename edits and explicit public aliases. No writes.',
-      { ...position, page, newName: z.string().min(1).optional().describe('Proposed name. Omit for references.') },
-      run('aurelia_rename', renameTask, validatePoint)),
+      { ...position, page, newName: z.string().min(1).optional().describe('Proposed name. Omit for references.'),
+        expectedText: z.string().min(1).optional().describe('With newName, require this exact spelling under the cursor. Recheck the plan before editing.') },
+      run('aurelia_rename', renameTask, validateRename)),
     operation('aurelia_explain', 'Explain a template token',
       'Inspect a binding, event, member, custom element, attribute or route at a template cursor.',
       position, run('aurelia_explain', explainTask, validatePoint)),

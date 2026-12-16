@@ -1,4 +1,6 @@
+import path from 'node:path';
 import {
+  canonicalTypeSystemPath,
   SemanticAppQueryKind as Query,
   SemanticRuntimeAnswerResult as Result,
   SemanticRuntimeAnswerCoverage as Coverage,
@@ -10,6 +12,7 @@ import {
   type SemanticRuntimeAnswer,
   type SemanticRuntimePageInput,
   type SemanticRuntimeSourceCursorInput,
+  type SemanticSourceReference,
   type SemanticTemplateCursorInfoResult,
   type SemanticTemplateReferencesResult,
   type SemanticTemplateRenameResult,
@@ -65,10 +68,29 @@ export function finishSourceTask(
   return { answer: { ...answer, value: { ...(valid ? value : {}), nextCall } }, text };
 }
 
+interface RenameInput extends PointTask {
+  readonly newName?: string;
+  readonly expectedText?: string;
+}
+
+export function validateRename(input: RenameInput) {
+  validatePoint(input);
+  if (input.expectedText != null && !input.newName) throw new TypeError('expectedText requires a newName.');
+}
+
+// The selected token can differ from both the resolved TS member and the
+// declaration to edit. Read the actual spelling in the same managed operation.
+function selectedToken(context: Context, input: PointTask, source: SemanticSourceReference | null) {
+  if (!source?.path || source.start == null || source.end == null || source.start < 0 || source.end <= source.start
+    || canonicalTypeSystemPath(path.resolve(input.workspaceRoot, source.path)) !== canonicalTypeSystemPath(input.filePath)) return null;
+  const text = context.readSourceText(input.filePath);
+  return text != null && source.end <= text.length ? { start: source.start, text: text.slice(source.start, source.end) } : null;
+}
+
 export async function renameTask(
-  context: Context, projectKey: string, input: PointTask & { readonly newName?: string },
+  context: Context, projectKey: string, input: RenameInput,
 ) {
-  const { newName, page } = input;
+  const { newName, expectedText, page } = input;
   const cursor = point(context, input);
   const common = { ...defaults, projectKey, cursor };
   // Inline templates also live in TypeScript files. Use the actual cursor
@@ -79,7 +101,8 @@ export async function renameTask(
   }) as SemanticRuntimeAnswer<SemanticTemplateReferencesResult>;
   const name = 'aurelia_rename';
   if (refs.result !== Result.Answered) return finishSourceTask(name, input, projectKey, refs, {}, []);
-  if (newName != null && page?.cursor != null && (refs.selection !== Selection.Exact || !refs.value.origin)) {
+  if (newName != null && (page?.cursor != null || expectedText != null)
+    && (refs.selection !== Selection.Exact || !refs.value.origin)) {
     return finishSourceTask(name, input, projectKey, {
       ...refs, result: Result.Invalid, selection: Selection.NotApplicable, coverage: Coverage.NotApplicable,
       summary: 'The original rename target is no longer selected. Restart without a cursor.', page: null,
@@ -102,31 +125,65 @@ export async function renameTask(
   }) as SemanticRuntimeAnswer<SemanticTemplateRenameResult>;
   if (plan.result !== Result.Answered) return finishSourceTask(name, input, projectKey, plan, {}, []);
   if (!plan.analysisBasis) throw new Error('Rename plan is missing its source revision.');
-  const { edits, candidateRows } = plan.value;
+  const { edits, candidateRows, activeSource } = plan.value;
+  const token = selectedToken(context, input, activeSource);
+  const selectedText = token?.text ?? null;
+  if (expectedText != null && expectedText !== selectedText) {
+    return finishSourceTask(name, input, projectKey, {
+      ...plan, result: Result.Invalid, selection: Selection.NotApplicable, coverage: Coverage.NotApplicable,
+      summary: `No plan: expected ${JSON.stringify(expectedText)}, selected ${selectedText == null ? 'unverified' : JSON.stringify(selectedText)}. Refresh the source location.`,
+      page: null,
+    }, {}, []);
+  }
+  // Bind even a one-page review to the entire selection, not just the old
+  // tokens: an additional caller can leave every earlier span untouched.
+  const at = token ? { filePath: input.filePath, offset: token.start }
+    : { filePath: cursor.filePath, line: cursor.line, character: cursor.character };
+  const scope = {
+    queryKey: JSON.stringify([name, input.workspaceRoot, projectKey, at, newName, expectedText]),
+    epochKey: JSON.stringify([plan.analysisBasis.revision, selectedText, plan.value.targetSource, edits, plan.value.preservedAliases]),
+    orderingKey: 'task-rename-edits-v2',
+  };
   const window = pageSemanticRuntimeRows(edits, bindSemanticRuntimePageInput({
     size: page?.size ?? 10, cursor: page?.cursor,
-  }, {
-    queryKey: JSON.stringify([name, input.workspaceRoot, projectKey, cursor, newName]),
-    epochKey: JSON.stringify([plan.analysisBasis.revision, edits]),
-    orderingKey: 'task-rename-edits-v1',
-  }, policy));
+  }, scope, policy));
   if (window.page.cursorProblem) {
     return finishSourceTask(name, input, projectKey, {
       ...plan, result: Result.Invalid, selection: Selection.NotApplicable, coverage: Coverage.NotApplicable,
       summary: window.page.cursorProblem.message, page: window.page,
     }, {}, []);
   }
+  const restart = edits.length
+    ? pageSemanticRuntimeRows(edits, bindSemanticRuntimePageInput({ size: 0 }, scope, policy)).page.nextCursor
+    : null;
+  const recheckCall = restart ? {
+    name, arguments: { workspaceRoot: input.workspaceRoot, projectKey, ...at, newName, expectedText, page: { size: 10, cursor: restart } },
+  } : null;
+  const partial = edits.length > window.rows.length;
+  const editKinds = [...new Set(edits.map(edit => edit.editKind))];
   const value = {
     ...plan.value, origin: refs.value.origin, edits: window.rows, editCount: edits.length,
+    selectedText, newName, editKinds, partial, recheckCall,
     candidateRows: candidateRows.slice(0, 5), candidateCount: candidateRows.length,
   };
   const lines = window.rows.length || !edits.length
     ? renameLines({ ...value, candidateRows })
     : ['No edits shown on this page.'];
   if (plan.value.reason && plan.value.displayText !== plan.summary) lines.push(plan.value.displayText);
-  if (edits.length > window.rows.length) lines.push('Partial page. Inspect all edits before changing source.');
-  if (edits.length) lines.push('After saving, run aurelia_check for the active project.');
-  return finishSourceTask(name, input, projectKey, { ...plan, page: window.page }, value, lines);
+  if (partial) lines.push('Partial page. Inspect all edits before changing source.');
+  if (recheckCall) {
+    lines.push('Recheck before editing. This returns the first page only if the whole plan is still current.',
+      'Recheck call: ' + JSON.stringify(recheckCall),
+      'No writes. After saving, run aurelia_check for this project without a file filter.');
+  }
+  const heading = edits.length
+    ? `Selected ${JSON.stringify(selectedText ?? plan.value.placeholder)} → ${JSON.stringify(newName)} · ${window.rows.length} of ${edits.length} edits shown`
+      + ` · projectKey=${projectKey} · coverage=${plan.coverage}.`
+    : undefined;
+  if (edits.length) {
+    lines.unshift(`Verify declaration/scope at ${sourceLocation(plan.value.targetSource)}, not just spelling. Use saved UTF-16 positions including BOM and original line endings.`);
+  }
+  return finishSourceTask(name, input, projectKey, { ...plan, page: window.page }, value, lines, heading);
 }
 
 // At a command or its target the selected token and the authored value

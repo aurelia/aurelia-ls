@@ -15,6 +15,7 @@ test('rejects unusable selectors before workspace admission can mask the error w
     ['explain', { filePath }, /offset/u],
     ['explain', { filePath, line: 2 }, /character/u],
     ['rename', { filePath, offset: 0, line: 0, character: 0 }, /not both/u],
+    ['rename', { filePath, offset: 0, expectedText: 'caption' }, /newName/u],
     ['check', { view: 'summary', since: 'other' }, /since/u],
     ['check', { view: 'baseline', page: { size: 0 } }, /baseline/u],
     ['map', { filePath, view: 'files' }, /features/u],
@@ -36,3 +37,71 @@ test('rejects unusable selectors before workspace admission can mask the error w
     app.dispose();
   }
 });
+
+test('a shifted alias and a new caller both invalidate a reviewed rename, for different reasons', async () => {
+  const app = routerReviewApp();
+  const sessions = new SemanticRuntimeSessionRegistry();
+  const rename = aureliaTaskOperations(sessions).find(t => t.name === 'aurelia_rename')!;
+  const card = `import { bindable, customElement } from '@aurelia/runtime-html';
+import template from './card.html';
+@customElement({ name: 'desk-card', template }) export class Card {
+  @bindable({ attribute: 'display-label' }) labelText = 'Item';
+}`;
+  const start = `import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
+import template from './app.html';
+import { Card } from './card';
+@customElement({ name: 'desk-app', template, dependencies: [Card] }) export class App { title='Item'; }
+new Aurelia().register(StandardConfiguration).app({ host: document.body, component: App }).start();`;
+  const request = {
+    workspaceRoot: app.root, filePath: 'card.ts', offset: card.indexOf('labelText') + 1,
+    newName: 'caption', expectedText: 'labelText',
+  };
+  async function ask(input: object) {
+    const reply = await rename.invoke(input);
+    return {
+      text: reply.content.flatMap(p => p.type === 'text' ? [p.text] : []).join('\n'),
+      answer: reply.structuredContent.value,
+    };
+  }
+  try {
+    app.save('app.ts', start);
+    app.save('app.html', '<desk-card display-label.bind="title"></desk-card>');
+    app.save('card.ts', card);
+    app.save('card.html', '<em>${labelText}</em>');
+    const first = await ask({ ...request, page: { size: 1 } });
+    const next = JSON.parse(first.text.match(/^Next call: (.+)$/mu)![1]!);
+    const recheck = JSON.parse(first.text.match(/^Recheck call: (.+)$/mu)![1]!);
+    expect(first.answer).toMatchObject({ value: {
+      selectedText: 'labelText', editCount: 2, partial: true, preservedAliases: { total: 1 }, nextCall: next, recheckCall: recheck,
+    } });
+    expect(first.text.split('\n')[0]).toContain('1 of 2');
+    expect(recheck.arguments.expectedText).toBe('labelText');
+    expect((await ask(next.arguments)).answer).toMatchObject({ value: { partial: true, nextCall: null } });
+    expect((await ask(recheck.arguments)).answer).toMatchObject({ result: 'answered', value: { editCount: 2 } });
+
+    // Every old span is untouched. Its validity is not a proof of completeness.
+    app.save('app.ts', start + '\nexport function render(card: Card) { return card.labelText; }');
+    const invalid = await ask(recheck.arguments);
+    expect(invalid.answer).toMatchObject({ result: 'invalid', value: { nextCall: null } });
+    expect(invalid.text).not.toContain('Proposed edits');
+    const fresh = await ask(request);
+    expect(fresh.answer).toMatchObject({ value: { editCount: 3, partial: false } });
+    expect(fresh.text).toContain('app.ts@');
+
+    // The identical coordinates now select a real *different* surface.
+    const delta = card.indexOf('labelText') - card.indexOf('display-label');
+    app.save('card.ts', card.replace('@bindable', ' '.repeat(delta) + '@bindable'));
+    const blocked = await ask(request);
+    expect(blocked.answer).toMatchObject({ result: 'invalid', value: { nextCall: null } });
+    expect(blocked.text).toContain('display-label');
+    expect(blocked.text).not.toContain('Proposed edits');
+    const intended = await ask({ ...request, expectedText: 'display-label' });
+    expect(intended.answer).toMatchObject({ value: {
+      selectedText: 'display-label', editKinds: expect.arrayContaining(['bindable-attribute-alias-declaration']),
+    } });
+    expect(intended.text).not.toContain('card.html');
+  } finally {
+    await sessions.disposeAll();
+    app.dispose();
+  }
+}, 90_000);
