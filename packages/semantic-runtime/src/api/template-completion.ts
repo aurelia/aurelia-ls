@@ -496,6 +496,8 @@ export function readSemanticTemplateCursorInfo(
     {
       selection: SemanticRuntimeAnswerSelection.Exact,
       coverage: !ambiguous && read.missingInputs.length === 0 && read.value.routerComparison?.status !== 'unknown'
+        && value.selectedBindable?.attributeOrigin !== 'open'
+        && !sharedOwnerContexts?.some(owner => owner.selectedBindable?.attributeOrigin === 'open')
         ? SemanticRuntimeAnswerCoverage.Complete
         : SemanticRuntimeAnswerCoverage.Open,
     },
@@ -1284,7 +1286,9 @@ function semanticTemplateCursorInfoDisplayText(
     lines.push(`Selected resource: ${value.selectedDefinition.resourceKind} ${templateDisplayName(name)}.`);
   }
   if (value.selectedBindable != null) {
-    lines.push(`Selected bindable: ${value.selectedBindable.attribute} (${selectedBindableModeDisplay(value.selectedBindable)}).`);
+    lines.push(value.selectedBindable.attributeOrigin === 'open'
+      ? 'The public attribute name is unresolved. The fallback match does not establish a binding or mode.'
+      : `Selected bindable: ${value.selectedBindable.attribute} (${selectedBindableModeDisplay(value.selectedBindable)}).`);
   }
   if (value.selectedRouteTarget != null) {
     lines.push(`Selected route target: ${value.selectedRouteTarget.targetKind} ${value.selectedRouteTarget.matchedName}.`);

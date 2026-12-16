@@ -31,10 +31,20 @@ export function bindableTarget(token: Cursor) {
 }
 
 function row(b: SemanticResourceInventoryBindableRow) {
-  const { name, attributeOrigin, mode, primary, valueType, valueTypeIsWeak, attributeSource } = b;
+  const { attributeOrigin, mode, primary, valueTypeIsWeak, attributeSource } = b;
+  // A page must make progress even when its first row exceeds the byte
+  // budget. Don't turn a clipped name or type into a plausible contract.
+  const omitted: string[] = [];
+  function field(key: 'name' | 'attribute' | 'valueType') {
+    const value = b[key];
+    if (value == null || value.length <= 512) return value;
+    omitted.push(key);
+    return null;
+  }
   return {
-    name, attribute: attributeOrigin === 'open' ? null : b.attribute, attributeOrigin, mode, primary,
-    valueType, valueTypeIsWeak, attributeSource, source: b.propertySource ?? b.navigationSource,
+    name: field('name'), attribute: attributeOrigin === 'open' ? null : field('attribute'),
+    attributeOrigin, mode, primary, valueType: field('valueType'), valueTypeIsWeak, attributeSource,
+    source: b.propertySource ?? b.navigationSource, omitted,
   };
 }
 
@@ -44,14 +54,14 @@ export async function inspectBindables(
   context: Context, projectKey: string, cursor: SemanticRuntimeSourceCursorInput,
   token: Cursor, page?: SemanticRuntimePageInput,
 ): Promise<{ answer: SemanticRuntimeAnswer<unknown>; value: object; lines: string[] }> {
-  function unavailable(summary: string, ambiguous = false) {
+  function unavailable(summary: string, ambiguous = false, truncated = token.coverage === Coverage.Truncated) {
     const stale = page?.cursor != null;
     return {
       answer: {
         ...token,
         result: stale ? Result.Invalid : Result.Answered,
         selection: stale ? Selection.NotApplicable : ambiguous ? Selection.Ambiguous : Selection.Absent,
-        coverage: stale ? Coverage.NotApplicable : Coverage.Open,
+        coverage: stale ? Coverage.NotApplicable : truncated ? Coverage.Truncated : Coverage.Open,
         summary: stale ? 'The selected bindable list is no longer available. Restart without a cursor.' : summary,
       },
       value: { view: 'bindables', reason: summary },
@@ -68,9 +78,11 @@ export async function inspectBindables(
     projectKey, kind: Query.TemplateResourceAvailability, cursor, includeTypeSurfaces: true,
     inquiryProfile: 'mcp-orientation', appRetention: 'retain-app',
   }) as SemanticRuntimeAnswer<SemanticTemplateResourceAvailabilityResult>;
+  if (scope.result !== Result.Answered) return { answer: scope, value: {}, lines: [] };
+  const truncated = token.coverage === Coverage.Truncated || scope.coverage === Coverage.Truncated;
   const template = scope.value.selectedTemplate;
-  if (scope.result !== Result.Answered || scope.selection !== Selection.Exact || !template) {
-    return unavailable(scope.summary, scope.selection === Selection.Ambiguous);
+  if (scope.selection !== Selection.Exact || !template) {
+    return unavailable(scope.summary, scope.selection === Selection.Ambiguous, truncated);
   }
   const key = semanticSourceReferenceKey(definition.targetSource);
   const matches = scope.value.rows.filter(({ resource }) =>
@@ -79,7 +91,7 @@ export async function inspectBindables(
   const [selected] = matches;
   if (matches.length !== 1 || !selected || selected.state !== 'available'
     || selected.resource.metadataState !== 'full-definition') {
-    return unavailable('No unique, fully defined resource for this declaration in the selected template.', matches.length > 1);
+    return unavailable('No unique, fully defined resource for this declaration in the selected template.', matches.length > 1, truncated);
   }
 
   const { bindables, identityKey } = selected.resource;
@@ -87,26 +99,30 @@ export async function inspectBindables(
   const resource = { name, matchedName, targetName, targetSource, resourceKind,
     visibility: selected.visibilityKind, availabilitySource: selected.availabilitySource };
   const unknown = bindables.filter(b => b.attributeOrigin === 'open').length;
-  const coverage = token.coverage === Coverage.Truncated || scope.coverage === Coverage.Truncated
-    ? Coverage.Truncated : unknown || token.coverage !== Coverage.Complete ? Coverage.Open : scope.coverage;
+  const coverage = truncated ? Coverage.Truncated
+    : unknown || token.coverage !== Coverage.Complete ? Coverage.Open : scope.coverage;
   const window = pageSemanticRuntimeRows(bindables.map(row), bindSemanticRuntimePageInput({
     size: page?.size ?? 8, cursor: page?.cursor,
   }, {
-    queryKey: JSON.stringify([projectKey, cursor, template.scopeIdentityKey, identityKey]),
+    queryKey: JSON.stringify([scope.analysisBasis!.semanticWorkspaceKey, projectKey, cursor, template.scopeIdentityKey, identityKey]),
     epochKey: JSON.stringify([token.analysisBasis!.revision, scope.analysisBasis!.revision]),
     orderingKey: 'task-bindables-v1',
   }, { maxSize: 20, maxRowsJsonBytes: 8 * 1024 }));
   if (window.page.cursorProblem) {
     return unavailable(window.page.cursorProblem.message);
   }
-  const summary = `${matchedName ?? name} → ${targetName ?? name} at ${sourceLocation(targetSource)}. `
+  const summary = `${matchedName ?? name ?? 'Resource'} → ${targetName ?? name ?? '?'} at ${sourceLocation(targetSource)}. `
     + `${bindables.length} declared bindable(s)${unknown ? ', ' + unknown + ' unresolved attribute name(s)' : ''}.`;
   const lines = [
     `Visible in ${template.definitionName} via ${resource.visibility} at ${sourceLocation(resource.availabilitySource)}.`,
     'Public attribute → property. Definition modes are not the effective mode of a particular use.',
-    ...window.rows.map(b => `${b.attribute ?? '[attribute unresolved]'} → ${b.name}: ${b.valueType ?? 'type unknown'}`
-      + `${b.valueTypeIsWeak ? ' (weak)' : ''} · ${b.mode} · ${sourceLocation(b.source)}`
-      + (b.attributeSource ? ' · attribute ' + sourceLocation(b.attributeSource) : '')),
+    ...window.rows.map(b => {
+      const attribute = b.attribute ?? (b.attributeOrigin === 'open' ? '[attribute unresolved]' : '[attribute omitted]');
+      const type = b.valueType ?? (b.omitted.includes('valueType') ? '[type omitted]' : 'type unknown');
+      return `${attribute} → ${b.name ?? '[property omitted]'}: ${type}`
+        + `${b.valueTypeIsWeak ? ' (weak)' : ''} · ${b.mode} · ${sourceLocation(b.source)}`
+        + (b.attributeSource ? ' · attribute ' + sourceLocation(b.attributeSource) : '');
+    }),
   ];
   return {
     answer: { ...scope, summary, coverage, page: window.page },

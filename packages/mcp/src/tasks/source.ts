@@ -21,9 +21,9 @@ import { referenceLines, renameLines, sourceLocation } from '../edit-text.js';
 import { diagnosticMessage } from '../result-text.js';
 import { bindableTarget, inspectBindables } from './bindables.js';
 import { oneLine } from '../router-migration.js';
+import { taskWorkspace, type TaskWorkspace } from './scope.js';
 
-interface SourceTask {
-  readonly workspaceRoot: string;
+interface SourceTask extends TaskWorkspace {
   readonly filePath?: string;
   readonly page?: SemanticRuntimePageInput;
 }
@@ -141,7 +141,7 @@ export async function renameTask(
   const at = token ? { filePath: input.filePath, offset: token.start }
     : { filePath: cursor.filePath, line: cursor.line, character: cursor.character };
   const scope = {
-    queryKey: JSON.stringify([name, input.workspaceRoot, projectKey, at, newName, expectedText]),
+    queryKey: JSON.stringify([name, plan.analysisBasis.semanticWorkspaceKey, projectKey, at, newName, expectedText]),
     epochKey: JSON.stringify([plan.analysisBasis.revision, selectedText, plan.value.targetSource, edits, plan.value.preservedAliases]),
     orderingKey: 'task-rename-edits-v2',
   };
@@ -158,7 +158,7 @@ export async function renameTask(
     ? pageSemanticRuntimeRows(edits, bindSemanticRuntimePageInput({ size: 0 }, scope, policy)).page.nextCursor
     : null;
   const recheckCall = restart ? {
-    name, arguments: { workspaceRoot: input.workspaceRoot, projectKey, ...at, newName, expectedText, page: { size: 10, cursor: restart } },
+    name, arguments: { ...taskWorkspace(input), projectKey, ...at, newName, expectedText, page: { size: 10, cursor: restart } },
   } : null;
   const partial = edits.length > window.rows.length;
   const editKinds = [...new Set(edits.map(edit => edit.editKind))];
@@ -228,13 +228,19 @@ export async function explainTask(context: Context, projectKey: string, input: E
   const bindablesCall = bindableTarget(answer) && {
     name: 'aurelia_explain', arguments: { ...input, projectKey, view: 'bindables' },
   };
-  const { displayText, activeSource, selectedDefinition, selectedBindable, selectedRouteTarget,
+  const { displayText, activeSource, selectedDefinition, selectedBindable: candidate, selectedRouteTarget,
     selectedMember, missingInputs, sharedOwnerContexts, siteKind, uncertainty, diagnostics } = answer.value;
+  const selectedBindable = candidate?.attributeOrigin === 'open' ? null : candidate;
+  const owners = sharedOwnerContexts?.slice(0, 8).map(owner =>
+    owner.selectedBindable?.attributeOrigin === 'open' ? { ...owner, selectedBindable: null } : owner);
   const details = displayText.split('\n');
+  if (sharedOwnerContexts?.length) {
+    details.unshift(`Multiple template owners: ${sharedOwnerContexts.length}. The cursor preview is not a shared contract.`);
+  }
   if (activeSource) details.push('Source: ' + sourceLocation(activeSource));
   const attributeValueSource = adjacentAttributeValue(answer);
   const checkCall = attributeValueSource && {
-    name: 'aurelia_check', arguments: { workspaceRoot: input.workspaceRoot, projectKey, filePath },
+    name: 'aurelia_check', arguments: { ...taskWorkspace(input), projectKey, filePath },
   };
   if (checkCall) {
     details.push('Attribute value: ' + sourceLocation(attributeValueSource) + '. For diagnostics beyond this token, check the saved file.',
@@ -250,7 +256,6 @@ export async function explainTask(context: Context, projectKey: string, input: E
   }
   if (selectedMember?.source) details.push('Member: ' + sourceLocation(selectedMember.source));
   if (selectedRouteTarget?.source) details.push('Route: ' + sourceLocation(selectedRouteTarget.source));
-  if (sharedOwnerContexts?.length) details.push(`Multiple template owners: ${sharedOwnerContexts.length}. Check each context.`);
   if (bindablesCall) details.push('Bindables call: ' + JSON.stringify(bindablesCall));
   const shown = diagnostics.slice(0, 5);
   for (const row of shown) {
@@ -261,7 +266,8 @@ export async function explainTask(context: Context, projectKey: string, input: E
     activeSource, selectedDefinition, selectedBindable, selectedRouteTarget, selectedMember,
     ...(attributeValueSource ? { attributeValueSource, checkCall } : {}),
     ...(bindablesCall ? { bindablesCall } : {}),
-    missingInputs, siteKind, uncertainty, sharedOwnerContexts: sharedOwnerContexts?.slice(0, 8),
+    ...(candidate?.attributeOrigin === 'open' ? { unresolvedAttribute: true } : {}),
+    missingInputs, siteKind, uncertainty, sharedOwnerContexts: owners,
     diagnostics: shown, diagnosticCount: diagnostics.length,
     ownerCount: sharedOwnerContexts?.length,
   }, details);

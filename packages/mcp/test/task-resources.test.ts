@@ -80,6 +80,40 @@ test('reads public inputs for the selected use, not every resource sharing its n
   } finally { await app.close(); }
 }, 90_000);
 
+test('a shared template is not an invitation to choose whichever component was registered first', async () => {
+  const app = fixture();
+  try {
+    app.save('app.ts', setup.replace(
+      "@customElement({ name: 'host-app', template, dependencies: [Local] })",
+      `@customElement({ name: 'one-view', template, dependencies: [Local] }) class First {}
+@customElement({ name: 'other-view', template }) class Other {}
+@customElement({ name: 'host-app', template: '<one-view></one-view><other-view></other-view>', dependencies: [First, Other] })`,
+    ));
+    const cursor = await app.ask({});
+    expect(cursor.answer).toMatchObject({ value: { ownerCount: 2 } });
+    expect(cursor.text).not.toContain('Bindables call:');
+    const requested = await app.ask({ view: 'bindables' });
+    expect(requested.answer).toMatchObject({
+      selection: 'ambiguous', coverage: 'open', value: { nextCall: null },
+    });
+    expect(requested.text).not.toMatch(/titleText|shipTo|0 bindables/u);
+  } finally { await app.close(); }
+}, 90_000);
+
+test('a large explicit attribute is not clipped into an apparent spelling or dumped as the first row', async () => {
+  const app = fixture();
+  try {
+    const name = 'x'.repeat(9_500);
+    app.save('app.ts', setup.replace('display-label', name));
+    const result = await app.ask({ view: 'bindables' });
+    expect(result.answer).toMatchObject({ page: { totalRows: 2, returnedRows: 2 }, value: {
+      rows: [{ attribute: 'count' }, { name: 'titleText', attribute: null, attributeOrigin: 'explicit', omitted: ['attribute'] }],
+    } });
+    expect(result.text).toContain('attribute omitted');
+    expect(JSON.stringify(result)).not.toContain(name.slice(0, 100));
+  } finally { await app.close(); }
+}, 90_000);
+
 test('unresolved attribute configuration is not the default public spelling or an empty contract', async () => {
   const app = fixture();
   try {
@@ -94,6 +128,11 @@ test('unresolved attribute configuration is not the default public spelling or a
     } });
     expect(list.text).toContain('attribute unresolved');
     expect(JSON.stringify(list)).not.toContain('title-text');
+    app.save('app.html', '<item-card title-text.bind="caption"></item-card>');
+    const fallback = await app.ask({ offset: 13 });
+    expect(fallback.answer).toMatchObject({ coverage: 'open', value: { selectedBindable: null } });
+    expect(fallback.text).toContain('attribute name is unresolved');
+    expect(fallback.text).not.toMatch(/Selected bindable:|Bindable: title-text|effective=twoWay/u);
     app.save('app.html', '<unknown-card></unknown-card>');
     const missing = await app.ask(request);
     expect(missing.answer).toMatchObject({ selection: 'absent', value: { nextCall: null } });

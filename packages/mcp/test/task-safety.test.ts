@@ -14,6 +14,7 @@ test('rejects unusable selectors before workspace admission can mask the error w
   const cases: [string, object, RegExp][] = [
     ['explain', { filePath }, /offset/u],
     ['explain', { filePath, line: 2 }, /character/u],
+    ['explain', { filePath, offset: 2, page: { size: 1 } }, /bindables/u],
     ['rename', { filePath, offset: 0, line: 0, character: 0 }, /not both/u],
     ['rename', { filePath, offset: 0, expectedText: 'caption' }, /newName/u],
     ['check', { view: 'summary', since: 'other' }, /since/u],
