@@ -4,37 +4,38 @@
 
 [VS Code changelog](packages/vscode/CHANGELOG.md) · [MCP and CLI changes](packages/mcp/release-notes/unreleased.md) · [Earlier MCP releases](packages/mcp/release-notes/)
 
-### Renames across scripts and templates
+### Review a framework upgrade before changing dependencies
 
-Renaming an `@observable` field from `status` to `serviceState` now also
-renames `statusChanged()` to `serviceStateChanged()`. It's easy to miss the
-second edit. On a departure board, the template reads the field to show
-“Delayed by 12 minutes”. The callback changes “Ticket changes closed” to
-“Rebooking open”. Leave the old callback name in place and the app still
-builds. Passengers see the delay but never see the offer to rebook.
+A [shipping label](docs/framework-versions.md) prints the gift recipient’s
+name on Aurelia RC.1 and the buyer’s name on RC.2. The template checks
+cleanly on both.
 
-The tools also follow literal `@watch` keys and can block changes
-that would turn a field into a lifecycle hook. [VS Code](packages/vscode/README.md#rename)
-can preview and apply the edits together. [MCP and the CLI](docs/agent-workflows.md#which-references-should-the-agent-leave-alone)
-can show an agent the proposed edits without changing any files.
+In `<let recipient_name.bind="gift.recipientName">`, the RC.1 compiler
+creates a local called `recipientName`. RC.2 keeps the underscore, so
+`${recipientName}` now reads the property on the component.
 
-### Checking the same project in VS Code and MCP
+In a [source build](docs/development.md#build-from-source), **Aurelia:
+Review Framework Version** in VS Code and `aurelia_migration` in MCP can
+show you which declarations change meaning. To check links, router calls
+and redirects, choose a [router snapshot](docs/router-migration.md).
+Both snapshots predate the merge of the router redesign.
 
-- **Linked JavaScript packages.** VS Code and MCP now find a custom
-  element imported only through a template’s `<import>` tag. The import
-  stays local to that template. Upgrade just the extension and **F12**
-  finds the declaration, but MCP 0.3.4 can still miss it.
+### Other changes in VS Code and MCP
+
+- **Renames.** Renaming `@observable status` to `serviceState` now also
+  renames `statusChanged()` to `serviceStateChanged()`. The tools follow
+  literal `@watch` keys and can block renames that would create or disconnect
+  a lifecycle hook. [VS Code](packages/vscode/README.md#rename) can preview
+  and apply the edits. [MCP and the CLI](packages/mcp/docs/task-comparison.md#explain-and-rename-a-token)
+  show the proposed edits without changing files.
 - **Template diagnostics.** A check now tells you whether it included the
   template. **Aurelia: Check Active File** sees unsaved edits, even in a
   component’s script. MCP’s `aurelia_check` reads saved files and can
   [compare diagnostics across saves](packages/mcp/release-notes/unreleased.md#what-did-my-edit-change).
-  A new error can be easy to miss if the first page still shows yesterday’s findings.
-- **Framework upgrades.** [Compare versions](docs/framework-versions.md)
-  without changing dependencies. For example, `<let order_id.bind="value">`
-  creates `orderId` with the RC.1 compiler and `order_id` with RC.2.
-  To check which links and calls might open a different page, choose a
-  [router snapshot](docs/router-migration.md). Both snapshots predate
-  the merge of the router redesign.
+- **Linked JavaScript packages.** VS Code and MCP now find a custom
+  element imported only through a template’s `<import>` tag. The import
+  stays local to that template. Upgrade just the extension and **F12**
+  finds the declaration, but MCP 0.3.4 can still miss it.
 - **Shared configuration.** If anyone still uses the 0.5.5 extension
   or MCP 0.3.4, keep
   [`aurelia.project.json` at version 1](docs/project-configuration.md).

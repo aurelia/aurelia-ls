@@ -1,49 +1,53 @@
 # Aurelia MCP and CLI · Unreleased
 
-A template already has a dozen errors. You mistype `parcel.trackingCode`
-as `parcel.trackingNode`, save, and the first page of errors looks exactly
-the same. Your agent can now compare checks across saves. In this example,
-the two new reports, one from Aurelia and one from TypeScript, point to
-the same word: `trackingNode`.
+Your agent can now compare diagnostics across saves, even in templates
+it didn’t edit. You can run the same check in the new CLI.
 
 ## What did my edit change?
 
-1. Call `aurelia_map` with an absolute `workspaceRoot` and `view: "projects"`.
-   Choose the project you want to check.
-2. Before editing, call `aurelia_check` with the same root, the returned
-   `projectKey`, `view: "baseline"` and the template’s `filePath`. If you’re
-   changing a script and want to check all its consumers, omit `filePath`
-   to check the project instead.
-3. Save your edit and run the returned `compareCall` **on the same connection**.
-   The comparison covers the whole set of findings you selected, not just
+Your API now expects priority codes as strings. If you narrow `priority`
+from `string | number` to `string` in TypeScript, what breaks in HTML?
+
+1. Before editing, call `aurelia_map` with `view: "projects"` and the
+   absolute `workspaceRoot`. In a monorepo, choose the app by directory.
+2. Call `aurelia_check` with that root, the returned `projectKey` and
+   `view: "baseline"`. Omit `filePath` to include the project’s templates.
+3. Save the TypeScript change. Run the returned `compareCall` **on the
+   same connection**. It compares all the findings in scope, not just
    the first page.
-4. Take a second baseline **while the typo is still there**. Fix the typo
-   and save. Now try both calls:
 
-   - The first baseline shows no new errors. You’re back where you started,
-     with a dozen errors.
-   - The second shows which two reports disappeared with the fix.
+In this example, checking the TypeScript file alone finds nothing.
+The project comparison shows eight unchanged errors and one new
+warning on `priority` in the template:
 
-What if you change the component to import another template instead?
-The old file still contains the typo. Check `templateScope` on that file:
-an unavailable comparison doesn’t mean the error went away.
+```html
+<select value.bind="priority">
+  <option value="">All</option>
+  <option model.bind="2">High</option>
+</select>
+```
+
+Choosing **High** writes the number `2` back to the property. The empty
+option used to hide this mismatch from the checker. For the string `"2"`,
+use `value="2"` on the **option**. Save and run the same `compareCall`
+again. No new findings. The eight original errors are still there.
+
+If the comparison is unavailable, check `templateScope`. A template
+that dropped out of the analysis hasn’t necessarily been fixed.
 
 ## Try it from an agent or a terminal
 
-The [eight default tools](../docs/task-comparison.md) also trace routes
-to components, explain bindings, preview renames, compare framework versions
-and search the bundled Aurelia docs and examples. They read saved files
-without running your app or applying edits.
-
 [Build the server and CLI from source](../README.md#develop-from-source)
-to try them. The 0.3.4 download doesn't include these tools.
+to try the [eight default tools](../docs/task-comparison.md). They read
+saved files without running your app or applying edits. The 0.3.4
+download doesn’t include them.
 For [terminal comparisons](../docs/task-comparison.md#compare-saved-checks),
 keep one process open with `node packages/mcp/out/query.js --jsonl`.
 
 Use Node `>=22.13 <25`. The server and CLI now check that they load
 a stable TypeScript API `>=5.9 <7`. Your app can still use TypeScript 7.
-Run the server from this checkout with its own checker and point
-`workspaceRoot` at your app.
+Run the server from this checkout with its own checker. Point
+`workspaceRoot` at your app or monorepo, not the tools checkout.
 
 ## Fixes in projects and examples
 

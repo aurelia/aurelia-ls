@@ -2,20 +2,16 @@
 
 ## Unreleased
 
-### Rename a property without losing its watcher
+### F2 now updates the watcher, too
 
-**F2** could rename a property and its template binding but miss the
-watcher. In a dispatch form, selecting North left “Route to: West desk”
-on screen. The dropdown used the new name, but `@watch('station')` didn’t.
+In a dispatch form, **F2** could rename `station` in the class and the
+dropdown but miss `@watch('station')`. You could select North and still
+see “Route to: West desk”.
 
-Now, renaming the property in `<select id="station" value.bind="station">`
-to `locationName` also updates the decorator to `@watch('locationName')`.
-The HTML `id` stays `station`.
-
-**Aurelia: Preview Rename** shows the edits across files. When you choose
-**Apply Rename**, Aurelia checks again, even if a dependency outside the
-preview changed. If Aurelia refuses a rename, VS Code no longer changes
-just the script or just the HTML.
+To review all three edits first, run **Aurelia: Preview Rename** instead
+of F2. The HTML `id="station"` stays put. **Apply Rename** checks again,
+including dependencies outside the preview. If Aurelia refuses a rename,
+F2 no longer falls back to changing just the script or just the HTML.
 
 - Renaming `@observable filter` to `searchText` now also renames
   `filterChanged()` to `searchTextChanged()`.
@@ -37,12 +33,11 @@ unsaved changes in other files. It doesn’t refresh the Problems panel.
 - **Aurelia: Review Framework Version** shows which packages your app
   resolves. Pick another version to see where it would interpret the same
   code differently, without changing your editor diagnostics.
-- **Aurelia: Review Router Migration to #2595** can show you when a link
-  keeps its `href` but opens a different page. Check clicks, copied links
-  and old bookmarks separately. The comparison uses a snapshot
-  from before the router redesign merged. On RC.2, look for
-  **Review Change** to preview and apply one edit. To compare links on
-  hover, set `aurelia.routerComparison`.
+- **Aurelia: Review Router Migration to #2595** compares your app with a
+  snapshot from before the router redesign merged. A link can keep its
+  `href` but open a different page. Check clicks, copied links and old
+  bookmarks separately. On RC.2, look for **Review Change** to preview
+  and apply one edit. For comparisons on hover, set `aurelia.routerComparison`.
 - **Aurelia: Review Build Profile** shows what your Vite configuration
   selects for the default development server and production build,
   without running either.
@@ -53,6 +48,8 @@ reject the whole version 2 file, including your exclusions.
 
 ### Other fixes
 
+- A `<select>` can now warn when a numeric option would write into a
+  string property, even if the list starts with `<option value="">All</option>`.
 - Hover and **Go to Definition** (**F12**) now find custom elements from a
   linked JavaScript package even when the only import is in the HTML template.
 - Fixed old diagnostics reappearing after edits to a template or its dependencies.
