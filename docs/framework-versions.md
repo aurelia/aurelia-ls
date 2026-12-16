@@ -1,30 +1,97 @@
 # Reviewing an Aurelia framework change
 
-These instructions describe the source build of the language tools. The
-published extension and MCP versions listed in [Getting Started](getting-started.md)
-may predate framework review.
+Sam orders a gift for Jo. On Aurelia 2 RC.1 the shipping label says
+**Ship to Jo**. On RC.2 the same template says **Ship to Sam**. A check for
+missing properties finds nothing wrong on either version.
 
-**For a normal upgrade, start with the app as it is.** You don't need a
-configuration file or a second framework installation to ask what would change.
+You can [compare the two versions](#compare-before-you-upgrade) while the app
+is still on RC.1. You don't need a second installation or an
+`aurelia.project.json` file. A [development profile](#when-the-package-version-hasnt-changed)
+solves a different problem: you're already running newer code than the
+version number suggests.
 
-1. Open a template in VS Code and run **Aurelia: Review Framework Version**.
-   Inspect the active interpretation first. Check the project and the packages
-   resolved by its importers.
-2. Choose a target. Check the direction, coverage and counts first. Select a
-   finding to compare the two readings, see why it matters and open its
-   source. A router-only snapshot opens the read-only
-   [navigation inventory](router-migration.md) for that exact pin. Choose
-   **Review Router Rules** there to inspect route configuration as well.
-3. After an edit or dependency change, run the review again. Save before
-   comparing the result with MCP: the editor sees unsaved text, MCP reads
-   saved files. Neither a comparison nor a navigation applies a fix.
+## What should change?
 
-In [MCP](../packages/mcp/docs/task-comparison.md), select the app by
-matching its root in `aurelia_map` with `view: "projects"`. Use the returned
-`projectKey` and absolute `workspaceRoot` with `aurelia_framework` to
-inspect installed packages, active rules and comparison targets. Then call
-`aurelia_migration` with the same project and an explicit `compareTo`.
-For example, to focus on changed template sites:
+Orders normally go to the buyer. For gifts, the template uses a local
+variable to put the recipient's name on the label:
+
+```ts
+export class ShippingLabel {
+  recipientName = 'Sam';
+  gift = { recipientName: 'Jo' };
+}
+```
+
+```html
+<let recipient_name.bind="gift.recipientName"></let>
+<p>Ship to ${recipientName}</p>
+```
+
+The difference is on the **left** of `.bind`:
+
+- RC.1 turns `recipient_name` into `recipientName`. The local takes precedence
+  over the property on the view model, so the label shows Jo.
+- RC.2 keeps the underscore. The local is now `recipient_name`. The
+  interpolation still asks for `recipientName`, and there's a perfectly good
+  property by that name on the view model: Sam.
+
+Without that property, you'd get a missing member diagnostic on RC.2.
+Here the binding succeeds.
+
+To support both versions, change one character in the declaration. Both
+compilers turn `recipient-name` into `recipientName`.
+
+```html
+<let recipient-name.bind="gift.recipientName"></let>
+<p>Ship to ${recipientName}</p>
+```
+
+Changing the interpolation to `${recipient_name}` instead would fix RC.2 but
+break RC.1. If this is the only use of the local, you could also read
+`${gift.recipientName}` directly.
+
+To test the fix, set `this.gift.recipientName = 'Chris'` while the label
+is visible. It should change from Jo to Chris on both versions. If the buyer
+and recipient have the same name, even the original label can look right.
+
+## Compare before you upgrade
+
+This review is available in the [source build](development.md#build-from-source).
+VS Code extension 0.5.5 and MCP 0.3.4 predate it.
+
+You can compare with `2.0.0-rc.1`, `2.0.0-rc.2` or, with limited coverage,
+`2.0.0-rc.0`. These are comparison targets, not `frameworkProfile` settings.
+See [which behaviors the tools check](../packages/semantic-runtime/FRAMEWORK-VERSIONS.md#verified-changes).
+
+### In VS Code
+
+1. With a template or script open in the RC.1 app, run
+   **Aurelia: Review Framework Version**. Check the project and active
+   profile in the title. The default is **Installed packages**.
+2. Choose **Compare with Aurelia 2.0.0-rc.2**. Search for `recipient_name` or
+   `let-underscores`. The result points to the declaration in `<let>`,
+   not the interpolation on the next line.
+3. Select the result to see which name each compiler uses. Choose
+   **Open Source** to inspect the binding or **Back** to review another
+   finding. Longer explanations have a **More** button.
+4. Edit the declaration and run the comparison again. Look for
+   `recipient-name` under **Unchanged behavior**.
+
+The review includes unsaved edits. It won't apply changes or put
+hypothetical errors in Problems. The editor checks again before opening
+source and can ask you to repeat an outdated review. If several projects
+own the file, start from the intended project's `aurelia.project.json`.
+
+### With MCP
+
+MCP reads files on disk. Save the template **and its view model**. Call
+[`aurelia_map`](../packages/mcp/docs/task-comparison.md) with the absolute
+`workspaceRoot` and `view: "projects"`. Find the app by directory. Give
+`aurelia_framework` the same root and the app's `projectKey` to see which
+packages and rules apply and which targets you can compare.
+
+For the label example, pass these arguments to `aurelia_migration`, using
+your own root and project key:
 
 ```json
 {
@@ -36,97 +103,92 @@ For example, to focus on changed template sites:
 }
 ```
 
-Replace the example path and key with your own. Omit the filters for the
-whole assessment. Project totals describe the review, not just this page.
-Follow the returned next call to continue. To inspect one finding, supply
-its `rowId` with the same workspace, project, target and view instead of
-filters or a page. After a save or dependency change, restart without IDs or cursors.
+The `let-underscores` row shows the change from `recipientName` to
+`recipient_name`. Save the hyphen edit and repeat the request. The row
+disappears because you asked for changes. Remove `status` to find it again
+as `unchanged`. Remove `area` too to review the whole project.
 
-If you use the source server's `--expert` mode, select the project with
-`aurelia_workspace_overview` instead. Use `aurelia_project_configurations`
-with `view: "framework"` for rule observations, optionally with `compareTo`.
-The corresponding view for navigation placements is `"router-migration"`.
+Follow `nextCall` for another page in the same session. To inspect one rule
+finding, keep the workspace, project and `compareTo`, set `view: "rules"`
+and replace the filters and page with its `rowId`. After saving a change or
+replacing a dependency, start again without IDs or cursors.
+
+In `--expert` mode, choose the app with `aurelia_workspace_overview`. Use
+`aurelia_project_configurations` with `view: "framework"` and optional
+`compareTo` for rule observations, or `view: "router-migration"` for
+navigation.
+
+## Which version is the app using?
+
+In a workspace with two versions of Aurelia, the answer can depend on
+**who imports the package**. A tool at the workspace root might find the
+RC.2 template compiler while the app's `@aurelia/runtime-html` imports its
+own nested RC.1 copy. In that case the shipping label still gets the RC.1
+spelling.
+
+Run **Aurelia: Review Framework Version** and choose
+**Inspect active interpretation**. Under **Installed · by importer**,
+find `@aurelia/template-compiler` and check the import from
+`@aurelia/runtime-html`. Select it to see what the importer requested,
+which version it found and where the package manifest is.
+
+The compiler settles how the local is spelled. Other rules may also depend
+on the runtime that reads its instructions. A missing package or an
+unrecognized version can leave those questions open while the spelling
+is known. And finding a plugin or router on disk doesn't tell you whether
+the plugin processed this file or the app registered that router.
 
 ## What the counts mean
 
-In a rule review, a **rule site** is one rule at one written source range.
-Two rules at the same range count separately. A template used several times
-can have several readings at one site; the review compares them as a group
-without guessing which context on one side corresponds to which on the other.
+The first result in VS Code gives project totals. Select it for coverage and
+a breakdown by area. MCP reports the same project totals even if you ask for
+one file or one page.
 
-| Result | How to use it |
+A **rule site** is one rule at one location. Two rules at the same location
+count twice. If several components share a template, the review compares
+their results at that site as a group, not component by component.
+
+| Result | What to check |
 | --- | --- |
-| Changed | The comparison established different behavior. Check the affected uses before deciding on an edit. |
-| Unresolved (`unknown`) | A reading is uncertain or the two sides don't supply comparable evidence. A site seen on just one side is not proof of added or removed behavior. |
-| Unchanged | The observed values match for this rule at this site. This is not a verdict on the whole file. |
-| Rule gap (`gap`) | A rule is unresolved or differs between interpretations, but no site was observed. This is a project-level check, not another affected location. A file filter omits it. |
+| Changed (`changed`) | What relies on the difference? For the label, look for reads of both names. |
+| Unresolved (`unknown`) | The tools couldn't compare the two sides reliably. For example, seeing a site on only one side doesn't establish that a feature appeared or disappeared. |
+| Unchanged (`unchanged`) | Both versions agree on this rule here. Other uses in the same file can still differ. |
+| Rule gap (`gap`) | The rule differs or is unresolved, but the tools found no site to check. Look for uses outside the review. A file filter omits these project-wide gaps. |
 
-Review the gaps even if every page was returned. Complete coverage of the
-reported evidence does not establish that every file, runtime path or build
-was checked. With no observed sites, the assessment stays open.
-
-## Two views of a router proposal
-
-For either #2595 pin, use the same project and `compareTo` in
-`aurelia_migration` and switch `view`:
-
-- `"navigation"` (default): links, imperative calls and guard redirects
-  across their routing contexts. Use this view to inspect a destination,
-  rendered link or previously saved URL.
-- `"rules"`: only router rule sites and gaps. Check derived route IDs,
-  factory timing and the observed behavior of static links. This is the
-  same comparison as **Review Router Rules** in the editor.
-
-For example, a project can declare a route with
-`{ path: 'forecast', component: () => import('./forecast') }`
-without writing a single link or router call. The navigation inventory
-can be empty. With eager loading off, a comparison from RC.2 to either
-proposal can still show that the factory moves from route table setup to
-navigation or discovery. With eager loading on, check the unchanged rows.
-
-**Don't add the counts.** A link can appear in both views, and a single
-site can have several navigation placements. A change from matching by ID
-to matching by path can still reach the same destination.
-
-For a release, a master snapshot or `installed`, routing is one area of
-the framework rule review. Those targets do not select a #2595 navigation
-inventory.
-
-## What should change?
-
-Consider this template:
-
-```html
-<let review_name.bind="message" review-title.bind="message"></let>
-<p>${review_name} | ${reviewName} | ${reviewTitle}</p>
-```
-
-The RC.1 compiler writes `reviewName`. The RC.2 compiler writes
-`review_name`. Both write `reviewTitle`. With no other property of either
-name, the missing member in ordinary diagnostics should switch **after** the
-upgrade, **not** while you compare. If the component already has a property
-of that name, the expression may silently read a different value. Check the
-binding and its uses rather than replacing every occurrence of an underscore.
-
-The installed version is the one at the relevant import, not a dependency
-range or the newest copy in the workspace. An RC.1 runtime can load its own
-nested RC.1 compiler even when a tool at the workspace root finds RC.2.
-Different packages own different decisions. A compiler can determine the
-spelling above without proving that the runtime understands a new instruction.
-Likewise, an installed conventions plugin does not establish that it processes
-a particular file, and a router dependency is not a router registration.
+When confirmed and uncertain results appear together, the editor offers a
+shortcut to the unresolved sites or gaps. Choose **Back to all results** to
+return. If the review found no sites, coverage stays open. Even a complete
+review covers only the rules and sites it reports. Build and test the app
+after the upgrade.
 
 ## When the package version hasn't changed
 
-| What you're doing | Active interpretation | Compare with |
-| --- | --- | --- |
-| Preparing an RC.1 app for RC.2 | Installed | `2.0.0-rc.2` |
-| Checking an RC.2 app against a development snapshot | Installed | `master-af62886741` |
-| Editing against that snapshot while it still advertises RC.2 | `master-af62886741` | `installed` to see the difference in reverse |
-| Investigating the router redesign on that snapshot | `master-af62886741` | `redesign-2595-a46dfd2565` (router only) |
+The framework at `af62886741` still reports RC.2. Yet the same
+[review panel](../fixtures/release-versions/app/src/review-panel.html)
+behaves differently with Vite conventions enabled. On published RC.2,
+the `stamp` attribute sets the browser tab title to **Stamped**. On the
+development checkout the panel still says **Review**, but the tab keeps
+the [original title](../fixtures/release-versions/app/index.html), **Release review**.
 
-Only the last two rows need an override. In the app's own
-[`aurelia.project.json`](project-configuration.md#framework-profile):
+Look at [the two classes in the same file](../fixtures/release-versions/app/src/review-panel.ts).
+Only `ReviewPanel` is exported. The development version skips
+`StampCustomAttribute`. Export that class too and the title changes again.
+In your app, check that conventions process the file before changing its
+exports.
+
+**Considering the change?** Leave **Installed packages** active and
+compare with `master-af62886741`. Only that review uses the development
+rules.
+
+**Already running that exact checkout?** You can use those rules for
+everyday editing. First make sure everyone's tools support version 2 of
+the [project file](project-configuration.md#framework-profile). Older tools
+reject the **entire** file, including exclusions. If you still need
+[version 1](project-configuration.md#sharing-a-configuration-and-rolling-back),
+stick with a comparison.
+
+Otherwise, set these fields in the app's `aurelia.project.json`. Keep
+your existing exclusions and finding settings.
 
 ```json
 {
@@ -135,68 +197,83 @@ Only the last two rows need an override. In the app's own
 }
 ```
 
-This changes live analysis. For example, with conventions active on a paired
-component, a private `StampCustomAttribute` in the same file can be included
-on RC.2 but skipped by the development transform. Export the class if it is
-meant to be an in-file dependency, then check the app with its actual build
-configuration. Don't apply that advice indiscriminately to excluded files.
+Now the development rules are active. Compare with **Installed packages**
+(`installed`) to see the difference in reverse. Remove `frameworkProfile`
+or set it to `"installed"` to return to automatic selection.
 
-Remove `frameworkProfile` or set it to `"installed"` to return to automatic
-selection. A pin identifies a reviewed revision, not a moving branch. It
-doesn't change the installed package facts, run the application, switch the
-Vite compiler target or grant AOT support. If an older host also reads this
-project, keep configuration version 1 without `frameworkProfile` until
-both hosts support version 2. Older readers can ignore the entire file,
-including exclusions.
+The profile refers to a fixed revision, not the tip of master. It changes
+analysis without installing packages, running the app, switching the Vite
+compiler or changing AOT support.
 
-The [#2595 merge](https://github.com/aurelia/aurelia/pull/2595) came **after**
-`master-af62886741`. Both router snapshots also predate the merge:
-`redesign-2595` means `1f1641b78b`, before the `useHref: false` fix;
-`redesign-2595-a46dfd2565` includes that fix. Neither represents the final
-PR tip, tracks current master or predicts a 2.0 release. As an active
-profile, each changes router rules only; other rules still use installed
-packages. As a comparison, each keeps the active non-router interpretation.
+### Preview packages
 
-An explicit `pkg.pr.new` dependency can advertise RC.2 but behave differently.
-For example, the #2595 preview at `95ee0f2` parses `[item]of pairs` as
-array destructuring, unlike the published RC.2 parser. When the importing
-manifest identifies such a preview request, automatic review leaves the
-affected release rules unresolved. It doesn't select a snapshot for you.
-Check the installed revision and test the app. A request doesn't prove
-what ran, and a lockfile override, a linked checkout or repackaged build
-can differ without such a request.
+Packages from a pull request can also advertise RC.2. For instance, the
+parser in the #2595 preview at `95ee0f2` recognizes `[item]of pairs` as
+array destructuring where published RC.2 doesn't. If an importing manifest
+requests a `pkg.pr.new` preview, automatic selection leaves the affected rules
+unresolved rather than guessing a revision. Verify the installed code and
+try the behavior in the app. A lockfile override, linked checkout or
+repackaged build can go undetected.
 
-Published comparisons cover `2.0.0-rc.1`, `2.0.0-rc.2` and the limited
-historical control `2.0.0-rc.0`. These numbers are comparison targets, not
-valid overrides in `aurelia.project.json`. Missing, mixed or
-unrecognized versions can leave individual rules unresolved. A review only
-covers the behavior it identifies; zero confirmed changes is not a clean
-bill of health. Check dynamic routes and existing bookmarked URLs in a real
-browser. See the [compatibility matrix](../packages/semantic-runtime/FRAMEWORK-VERSIONS.md#verified-changes)
-for the verified differences and exclusions.
+## Two views of a router proposal
 
-For a project-wide review of router links, imperative calls and guard
-redirects, use the [router migration inventory](router-migration.md).
+Consider a route with no links to it:
+
+```ts
+const route = { path: 'forecast', component: () => import('./forecast') };
+```
+
+Even if the [navigation inventory](router-migration.md) is empty, the
+upgrade can change when the import runs. With eager loading off, RC.2
+calls the factory when it sets up the route table. Both router snapshots
+defer the call until navigation or discovery. With `useEagerLoading: true`,
+look for the factory under **Unchanged behavior**.
+
+Selecting a router snapshot in **Review Framework Version** opens a
+read-only review. Inspect both views for the same app and revision:
+
+- **Navigation** (MCP `aurelia_migration`, `view: "navigation"`, the default
+  for these snapshots) shows template links, calls in code and guard
+  redirects in their routing contexts. Check the destination, the rendered
+  address and any bookmarks people already have.
+- **Review Router Rules** (`view: "rules"` with the same `compareTo`)
+  includes route IDs, factory timing and the behavior of static links.
+  A link can appear in both views, and one link can occur in several
+  contexts. Don't add the counts. Even a change from matching by ID to
+  matching by path can still take you to the same page.
+
+`redesign-2595` names `1f1641b78b`. `redesign-2595-a46dfd2565` includes
+the later `useHref: false` fix. Both snapshots and `master-af62886741`
+predate the [#2595 merge](https://github.com/aurelia/aurelia/pull/2595).
+Neither router snapshot represents the merge or a final 2.0 release.
+
+To study the router on top of `master-af62886741`, keep that profile active
+and **compare with** a router snapshot. The comparison keeps the development
+rules for templates. If you set `frameworkProfile` to the router snapshot
+instead, all non-router rules come from installed packages.
+
+For release, master and `installed` targets, the review includes routing
+rules alongside other framework rules. Only router snapshots offer the
+separate navigation inventory.
 
 ## Maintaining the next profile
 
-1. Pin an immutable revision and a distinct name in the
+1. Give each new revision a distinct name in the
    [profile catalog](../packages/semantic-runtime/src/framework/versions.ts).
-   Preserve the meaning of older pins. Separate proposals that may ship
-   independently.
-2. Verify each behavior against both package sets. Record which packages
-   implement it in the [release rules](../packages/semantic-runtime/src/framework/release-rules.ts).
-   Keep lowering, registration and observation in their existing owners.
-   Give new observed rules an area and a verification step in the
+   Keep old names tied to their original commits. Separate changes that
+   could ship independently.
+2. Check both versions. Identify which packages implement the behavior in
+   [release rules](../packages/semantic-runtime/src/framework/release-rules.ts).
+   Keep lowering, registration and observation in the code that performs
+   them. Give each new rule an area and a verification step in the
    [migration assessment](../packages/semantic-runtime/src/api/migration-assessment.ts).
-   Check an example that should **not** change, too.
-3. Exercise the [installed fixture](../fixtures/release-versions/README.md)
-   outside this checkout. Test a mixed workspace, a dependency-only
-   replacement, reversal and a linked build whose manifest still names the
-   previous release. Check the actual emitted binding or registration and
-   the editor and MCP answers, not only the rule flags.
-4. On publication, inspect the real npm artifacts. Give the exact published
-   version only the behaviors verified there. Don't promote a whole preview
-   by renaming it. Check configuration and editor schema parity, both hosts'
-   target lists and the old pin again. A new compiler ABI needs separate
-   build qualification.
+3. Try the [installed fixture](../fixtures/release-versions/README.md)
+   outside the checkout. Include a mixed workspace, a dependency-only
+   switch and reversal, and a linked build that still reports the previous
+   release. Compare the emitted binding or registration with what the editor
+   and MCP report. Include a case that should stay the same.
+4. On publication, check the actual npm packages before enabling a rule
+   for that exact version. Don't promote a whole preview by renaming it.
+   Check the configuration and editor schemas, both tools' comparison
+   targets and the older profile again. Qualify new compiler ABIs separately
+   for builds.
