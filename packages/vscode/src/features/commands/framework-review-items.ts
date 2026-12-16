@@ -14,7 +14,7 @@ interface Choice extends QuickPickItem {
 }
 
 export interface ReviewItem extends QuickPickItem {
-  readonly show?: "all" | "uncertain";
+  readonly show?: "all" | "uncertain" | "navigation";
   readonly explanation?: string;
   readonly source?: ReviewLocation | null;
 }
@@ -46,7 +46,7 @@ export function frameworkChoices(review: FrameworkReview): Choice[] {
     { label: "Inspect active interpretation", description: review.active.label, detail: installation(review), compareTo: null },
     ...review.targets.filter(target => target.profile !== review.active.profile).map(target => ({
       label: `Compare with ${target.label}`, description: target.profile, compareTo: target.profile,
-      ...(target.routerOnly ? { routerTarget: target.profile, detail: "Router sites and placements only · read-only" } : {}),
+      ...(target.routerOnly ? { routerTarget: target.profile, detail: "Router sites, placements and rules · read-only" } : {}),
     })),
   ];
 }
@@ -74,18 +74,21 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
   const identity = (selection: FrameworkMigrationReview["proposed"]) =>
     [selection.label, selection.revision, selection.summary].filter(Boolean).join("\n");
   const draft = unsaved ? "Includes unsaved editor text" : undefined;
+  const routerOnly = review.status === "assessment" && review.scope === "router-only";
   if (review.status === "assessment") {
     const coverage = review.coverage === "open" ? "Open coverage" : "Complete for reported evidence only";
     items.push({
       label: counts(review.counts),
       description: [coverage, draft].filter(Boolean).join(" · "),
-      detail: `Counted per rule and site · gaps are not sites · ${installation(review)}`,
+      detail: routerOnly ? "Router rules only · may overlap navigation sites · do not add these counts"
+        : `Counted per rule and site · gaps are not sites · ${installation(review)}`,
       explanation: [
-        review.summary, installation(review), ...review.limitations,
+        review.summary, ...(routerOnly ? [] : [installation(review)]), ...review.limitations,
         ...review.areas.map(row => `${row.area}: ${counts(row.counts)}`),
-        `Active: ${identity(active)}`, `Comparison only: ${identity(review.proposed)}`,
+        ...(routerOnly ? [] : [`Active: ${identity(active)}`, `Comparison only: ${identity(review.proposed)}`]),
       ].join("\n\n"),
     });
+    if (routerOnly) items.push({ label: "Back to navigation sites", show: "navigation" });
     const { unknown, gap, changed, unchanged } = review.counts;
     if ((unknown || gap) && (changed || unchanged)) {
       const description = `${unknown} unresolved · ${gap} rule gap${gap === 1 ? "" : "s"}`;
@@ -102,7 +105,7 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
       ].join("\n\n"),
     });
   }
-  if (configuration != null) {
+  if (!routerOnly && configuration != null) {
     const { source, applicationState, diagnosticCount } = configuration;
     items.push({
       label: `aurelia.project.json · ${applicationState}`, description: locate(source), source,
@@ -120,9 +123,13 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
     };
     for (const { status, area, title, rule, source, excerpt, before, after, why, review: followUp } of review.rows) {
       const where = status === "gap" ? "No observed site" : locate(source);
+      // Show both readings together or neither. Clipping off just the new
+      // spelling hides the change, and an unresolved site is not a delta.
+      const pair = status === "changed" && before && after ? singleLine(`${before} → ${after}`) : "";
+      const lead = pair && pair.length <= 56 ? pair : excerpt ? title : null;
       groups[status].push({
         label: singleLine(excerpt || title), description: `${where} · ${area} · ${rule}`, source,
-        detail: singleLine(`${excerpt ? title + " · " : ""}${why}`),
+        detail: singleLine(lead ? `${lead} · ${why}` : why),
         explanation: [
           `${title} · ${rule} · ${where}`,
           `Active · ${active.label}: ${before ?? "No observation"}`,
@@ -152,6 +159,9 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
       }
     }
   }
+  // The installed framework records and full rule catalogs include other
+  // areas. They remain available through Inspect active interpretation.
+  if (routerOnly) return { all: items, uncertain };
   const sides = proposed == null ? [active] : [active, proposed];
   for (const side of sides) {
     if (!side.rules.length) continue;

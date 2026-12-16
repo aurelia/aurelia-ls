@@ -600,7 +600,7 @@ export interface FrameworkReview {
 /** Project only authorized editor locations. Raw observations are not a second assessment. */
 export interface FrameworkMigrationReview extends Pick<FrameworkReview,
   "projectKey" | "projectRootUri" | "documentVersion" | "activeKey" | "evidenceKey" | "configuration">,
-  Pick<SemanticMigrationAssessment, "coverage" | "counts" | "areas" | "summary" | "limitations" | "installed"> {
+  Pick<SemanticMigrationAssessment, "scope" | "coverage" | "counts" | "areas" | "summary" | "limitations" | "installed"> {
   readonly status: "assessment";
   readonly active: Omit<FrameworkReview["active"], "observations">;
   readonly proposed: Omit<FrameworkInterpretation, "observations">;

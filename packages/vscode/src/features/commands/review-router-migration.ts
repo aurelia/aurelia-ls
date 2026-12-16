@@ -6,6 +6,7 @@ import { sameDocumentUri } from "../../core/uri-identity.js";
 import { hasSynchronizedLanguage } from "../../client-languages.js";
 import { createPreviewDiff, type PreviewDiff } from "./edit-preview.js";
 import { projectReviewCommand, projectReviewSession } from "./project-review.js";
+import { reviewRouterRules } from "./review-framework.js";
 import { unsynchronizedReviewInput } from "../project-inputs.js";
 import { RouterChecks } from "./router-checks.js";
 import { showRouterDetails } from "./router-details.js";
@@ -201,7 +202,13 @@ async function reviewProject(
         return await showGuideAndReturn(vscode, tools.guide, "start", session.current, token) ? "recheck" : false;
       } else {
         await fresh();
-        if (item.action === "manual") {
+        if (item.action === "rules") {
+          const result = await reviewRouterRules(ctx, cancellation, session, inputs, first);
+          if (result === "changed") throw new ReviewChanged();
+          if (result === "unavailable") return await retry("Router rule evidence is unavailable. Recheck the app?");
+          if (result === "done") return true;
+          // Back to the same navigation filter, after its own fresh proof.
+        } else if (item.action === "manual") {
           // An accepted checklist has just revalidated the same inventory.
           // The loop still checks for any movement since that read.
           if (await checks.show(token, fresh)) continue;

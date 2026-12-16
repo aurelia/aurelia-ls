@@ -1,5 +1,5 @@
 import type {
-  FrameworkMigrationReview, FrameworkReportParams, FrameworkReportResponse, FrameworkReview,
+  FrameworkMigrationReview, FrameworkReportParams, FrameworkReportResponse, FrameworkReview, RouterMigrationSiteReview,
 } from "@aurelia-ls/language-server/protocol";
 import type { CancellationTokenSource } from "vscode";
 import type { ClientContext } from "../../core/context.js";
@@ -15,6 +15,17 @@ const unavailable = "Open a template, script or aurelia.project.json in an activ
 const failed = "Aurelia could not review this framework version. Check Aurelia Output and retry.";
 type InspectRouter = ReturnType<typeof createRouterMigrationReview>["inspect"];
 type Session = NonNullable<ReturnType<typeof projectReviewSession>>;
+type Inputs = ReturnType<Session["watchProject"]>;
+
+async function readReport(
+  ctx: ClientContext, session: Session, inputs: Inputs, request: FrameworkReportParams, cancellation: CancellationTokenSource,
+): Promise<FrameworkReportResponse | null> {
+  const ready = () => session.current() && !unsynchronizedReviewInput(ctx, session.params.uri);
+  if (!ready()) return { status: "stale" };
+  const observed = inputs.revision;
+  const value = await session.read(() => ctx.lsp.getFrameworkReport(request, cancellation.token));
+  return ready() && inputs.revision === observed ? value : { status: "stale" };
+}
 
 /** Command arguments (including command URIs) cannot supply a path, range, profile or previously issued review. */
 export function createFrameworkReview(ctx: ClientContext, own: OwnContribution, inspectRouter: InspectRouter) {
@@ -35,9 +46,9 @@ export function createFrameworkReview(ctx: ClientContext, own: OwnContribution, 
 
 async function reviewFramework(
   ctx: ClientContext, cancellation: CancellationTokenSource, session: Session,
-  inputs: ReturnType<Session["watchProject"]>, inspectRouter: InspectRouter,
+  inputs: Inputs, inspectRouter: InspectRouter,
 ): Promise<boolean> {
-  const { vscode, lsp } = ctx;
+  const { vscode } = ctx;
   const { token } = cancellation;
   const { current, params } = session;
   const unsynced = () => unsynchronizedReviewInput(ctx, params.uri);
@@ -45,12 +56,7 @@ async function reviewFramework(
     if (!token.isCancellationRequested) await vscode.window.showInformationMessage(unsynced() ?? message);
     return false;
   };
-  const read = async (request: FrameworkReportParams): Promise<FrameworkReportResponse | null> => {
-    if (!current() || unsynced()) return { status: "stale" };
-    const observed = inputs.revision;
-    const value = await session.read(() => lsp.getFrameworkReport(request, token));
-    return current() && inputs.revision === observed && !unsynced() ? value : { status: "stale" };
-  };
+  const read = (request: FrameworkReportParams) => readReport(ctx, session, inputs, request, cancellation);
   const refusal = (result: FrameworkReportResponse | null) => {
     if (!current() || result?.status === "stale") return notice(changed);
     if (result?.status === "ambiguous") return notice("Several projects own this source. Open the intended project's aurelia.project.json.");
@@ -69,60 +75,87 @@ async function reviewFramework(
   }, token);
   if (!choice) return false;
   if (!initialGuard.ready()) return notice(changed);
-  // A router proposal needs the placement inventory, not a second, partial
-  // framework interpretation. Reprove the active app before that handoff.
+  // Start with navigation for a router proposal. Rule evidence is a separate
+  // view of that same app and pin, never part of its placement counts.
   const compareTo = choice.routerTarget ? null : choice.compareTo;
   const request: FrameworkReportParams = compareTo == null ? params : { ...params, compareTo, presentation: "migration" };
   const review = await read(request);
   if (review?.status !== "review" && review?.status !== "assessment") return refusal(review);
   if (review.activeKey !== initial.activeKey || review.projectRootUri !== initial.projectRootUri
     || review.projectKey !== initial.projectKey || (review.proposed?.profile ?? null) !== compareTo
-    || (review.status === "assessment") !== (compareTo != null)) return notice(changed);
+    || (review.status === "assessment" ? review.scope !== "framework" : compareTo != null)) return notice(changed);
 
-  const guard = session.guard(review, reviewLocations(review));
-  if (!guard?.ready()) return notice(changed);
   if (choice.routerTarget) {
+    if (!session.guard(review, reviewLocations(review))?.ready()) return notice(changed);
     inputs.dispose();
     return inspectRouter(cancellation, choice.routerTarget, {
       projectKey: review.projectKey, projectRootUri: review.projectRootUri, activeProfile: review.active.profile,
     });
   }
+  const result = await showReview(ctx, cancellation, session, inputs, request, review);
+  return result === "changed" ? notice(changed) : result === "done";
+}
+
+/** Navigation filters and placement authority do not carry over to rule evidence. */
+export async function reviewRouterRules(
+  ctx: ClientContext, cancellation: CancellationTokenSource, session: Session, inputs: Inputs, inventory: RouterMigrationSiteReview,
+) {
+  const request = { ...session.params, compareTo: inventory.target, presentation: "migration" } as const;
+  const review = await readReport(ctx, session, inputs, request, cancellation);
+  if (!review || review.status === "unavailable") return "unavailable";
+  if (review.status !== "assessment" || review.scope !== "router-only" || review.projectKey !== inventory.projectKey
+    || review.projectRootUri !== inventory.projectRootUri || review.active.profile !== inventory.activeProfile
+    || review.proposed.profile !== inventory.target || review.proposed.revision !== inventory.targetRevision) return "changed";
+  return showReview(ctx, cancellation, session, inputs, request, review);
+}
+
+async function showReview(
+  ctx: ClientContext, cancellation: CancellationTokenSource, session: Session, inputs: Inputs,
+  request: FrameworkReportParams, review: FrameworkReview | FrameworkMigrationReview,
+): Promise<"changed" | "done" | "navigation"> {
+  const { vscode } = ctx;
+  const { token } = cancellation;
+  const guard = session.guard(review, reviewLocations(review));
+  if (!guard?.ready()) return "changed";
   const subject = [review.active.label, review.proposed?.label].filter(Boolean).join(" → ");
-  const title = `${review.projectKey} · ${subject}`;
+  const rules = review.status === "assessment" && review.scope === "router-only";
+  const title = rules ? `${review.projectKey} · Router rules · ${review.proposed.label} · read-only` : `${review.projectKey} · ${subject}`;
   const items = frameworkReviewItems(vscode, review, guard.unsaved);
   let visible = items.all;
   const revalidate = async () => {
     if (!guard.ready()) return false;
-    const fresh = await read(request);
+    const fresh = await readReport(ctx, session, inputs, request, cancellation);
     return guard.ready() && fresh?.status === review.status && fresh.evidenceKey === review.evidenceKey
+      && (fresh.status === "review" || (review.status === "assessment" && fresh.scope === review.scope))
       && fresh.activeKey === review.activeKey && fresh.proposed?.profile === review.proposed?.profile;
   };
-  while (guard.ready() && !unsynced()) {
+  while (guard.ready() && !unsynchronizedReviewInput(ctx, session.params.uri)) {
     const item = await vscode.window.showQuickPick(visible, {
       title, placeHolder: review.status === "assessment"
         ? "Search by rule, area or file · not router placements · no changes to Problems"
         : "Select a row for details and source",
       matchOnDescription: true, matchOnDetail: true,
     }, token);
-    if (!item) return true;
-    if (!await revalidate()) return notice(changed);
+    if (!item) return "done";
+    if (item.show === "navigation") return "navigation";
+    if (!await revalidate()) return "changed";
     if (item.show) {
       visible = items[item.show];
       continue;
     }
-    if (!item.explanation) return false;
+    if (!item.explanation) return "changed";
     const open = { title: "Open Source" };
     const back = { title: "Back" };
     const action = await showRouterDetails(vscode, item.label, item.explanation, item.source ? [open, back] : [back],
       async () => await revalidate() ? true : "recheck");
-    if (!action) return true;
-    if (action === "recheck" || !await revalidate()) return notice(changed);
+    if (!action) return "done";
+    if (action === "recheck" || !await revalidate()) return "changed";
     if (action.title === back.title) continue;
-    if (action.title !== open.title || !item.source) return false;
-    if (!await guard.navigate(item.source, inputs)) return notice(changed);
-    return true;
+    if (action.title !== open.title || !item.source) return "changed";
+    if (!await guard.navigate(item.source, inputs)) return "changed";
+    return "done";
   }
-  return notice(changed);
+  return "changed";
 }
 
 function reviewLocations(review: FrameworkReview | FrameworkMigrationReview) {

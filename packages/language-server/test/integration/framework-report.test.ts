@@ -128,10 +128,15 @@ test("framework review follows the exact project, captured buffers and nested co
     ]));
     expect(first.targets.filter(t => t.routerOnly).map(t => t.profile).sort())
       .toEqual(["redesign-2595", "redesign-2595-a46dfd2565"]);
-    for (const invalid of [undefined, "redesign-2595", "redesign-2595-a46dfd2565"]) {
-      await expect(migration(old, invalid)).rejects.toMatchObject({ code: ErrorCodes.InvalidParams });
-    }
+    await expect(migration(old)).rejects.toMatchObject({ code: ErrorCodes.InvalidParams });
     const forward = await migration(old, rc2);
+    expect(forward.scope).toBe("framework");
+    for (const pin of ["redesign-2595", "redesign-2595-a46dfd2565"]) {
+      const rules = await migration(old, pin);
+      expect(rules.scope).toBe("router-only");
+      expect(rules.rows.every(row => row.area === "routing")).toBe(true);
+      expect(rules.rows.some(row => row.rule === "let-underscores")).toBe(false);
+    }
     expect(forward.activeKey).toBe(first.activeKey);
     expect(forward.active).not.toHaveProperty("observations");
     expect(forward.rows).toContainEqual(expect.objectContaining({

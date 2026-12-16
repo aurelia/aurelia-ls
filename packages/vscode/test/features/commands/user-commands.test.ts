@@ -469,7 +469,7 @@ describe("UserCommandsFeature", () => {
     "navigate", "back", "cancel", "different target", "dirty config changed", "changed dependency",
     "wrong content", "session replaced", "foreign source", "foreign proposal", "closed while opening", "closed config", "disposed",
     "change during read", "change during open", "change during more", "invisible unsaved", "gap", "unknown", "inspect",
-    "focus", "stale focus", "no sites",
+    "focus", "stale focus", "no sites", "short readings", "long readings",
   ])("framework review selects a temporary target, explains evidence and guards navigation: %s", async outcome => {
     const { getFrameworkReport, vscode, recorded, languageSession, dispose } = createHarness();
     const rc2 = "2.0.0-rc.2";
@@ -508,9 +508,11 @@ describe("UserCommandsFeature", () => {
       source: outcome === "foreign proposal" ? { ...source, uri: "file:///other/app.ts" } : source,
       title: "Local class", before: "Private class registered", after: "Not discovered",
       why: "Export required", review: "Check registration.",
+      ...(outcome === "short readings" && { before: "Targets 'pickup_code'.", after: "Targets 'pickupCode'." }),
+      ...(outcome === "long readings" && { after: "Long outcome. ".repeat(20) }),
     } as const;
     const comparison: FrameworkMigrationReview = {
-      status: "assessment", projectKey: active.projectKey, projectRootUri: active.projectRootUri,
+      status: "assessment", scope: "framework", projectKey: active.projectKey, projectRootUri: active.projectRootUri,
       documentVersion: active.documentVersion, configuration: active.configuration,
       activeKey: outcome === "different target" ? "different" : active.activeKey, evidenceKey: "compared",
       active: active.active, proposed: { profile: master, revision: "af62886741", label: "Pinned master", rules: [], summary: "Preview" },
@@ -600,6 +602,19 @@ describe("UserCommandsFeature", () => {
       return;
     }
     expect(choices[0]?.detail).toContain(rc2);
+    if (outcome === "short readings" || outcome === "long readings") {
+      const change = rows.find(item => item.label === "Local");
+      if (outcome === "short readings") {
+        expect(change?.detail).toMatch(/^Targets 'pickup_code'\. → Targets 'pickupCode'\./u);
+      } else {
+        expect(change?.detail).toBe("Local class · Export required");
+      }
+      const unknown = rows.find(item => item.label === "textarea");
+      expect(unknown?.detail).toContain("One side is open.");
+      expect(unknown?.detail).not.toContain("→");
+      expect(rows.find(item => item.label === "Branch")?.detail).toBe("Not observed.");
+      return;
+    }
     if (outcome === "focus" || outcome === "stale focus") {
       expect(rows[1]).toMatchObject({ label: "Review unresolved sites and rule gaps", description: "1 unresolved · 1 rule gap" });
       if (outcome === "focus") {

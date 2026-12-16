@@ -3,7 +3,7 @@ import type { CancellationToken, Disposable, QuickPickItem, Uri } from "vscode";
 import { expect, test, vi } from "vitest";
 import {
   AURELIA_WORKSPACE_EDIT_TRANSACTION_SCHEMA, aureliaWorkspaceEditContentRevision,
-  type FrameworkReportParams, type FrameworkReportResponse, type FrameworkReview,
+  type FrameworkMigrationReview, type FrameworkReportParams, type FrameworkReportResponse, type FrameworkReview,
   type ReviewLocation, type RouterMigrationEntry, type RouterMigrationParams,
   type RouterMigrationEditParams, type RouterMigrationEditResponse, type RouterMigrationResponse, type RouterMigrationReview,
   type RouterMigrationSite, type RouterMigrationSiteReview, type RouterMigrationSitesParams, type RouterMigrationSitesResponse,
@@ -259,6 +259,7 @@ test.each(["original", "corrected", "app changed", "profile changed", "stale sel
       expect(h.getRouterMigration.mock.calls.map(([p]) => p.target)).toEqual([pin, pin, pin]);
       for (const i of [2, 4]) {
         const items = h.pick.mock.calls[i]![0];
+        expect(h.pick.mock.calls[i]![1]?.title).toContain("read-only");
         expect(items.some(item => item.action === "change")).toBe(false);
         expect(items.filter(item => item.action === "placement")).toHaveLength(2);
       }
@@ -271,6 +272,76 @@ test.each(["original", "corrected", "app changed", "profile changed", "stale sel
     h.dispose();
   },
 );
+
+test.each(["open", "back", "other project", "active changed", "other pin", "wrong revision", "other scope",
+  "stale", "watcher", "unavailable"])("reviews router metadata separately even with no navigation sites: %s", async mode => {
+  const h = harness();
+  const statuses = { changed: 0, unchanged: 0, unknown: 0, gap: 0, notOurs: 0 };
+  const empty = { ...statuses, rows: 0, sites: 0, imperative: 0, guard: 0, template: 0, sitesByStatus: statuses };
+  h.getRouterMigrationSites.mockResolvedValue({
+    ...index, page: page(0), totals: empty, selected: empty, pageCounts: empty, rows: [],
+  });
+  const factory = "() => import('./later')";
+  h.active.getText = () => factory;
+  h.open.mockResolvedValue(h.active);
+  const span = { start: { line: 0, character: 0 }, end: { line: 0, character: factory.length } };
+  const result: FrameworkMigrationReview = {
+    status: "assessment", scope: "router-only", projectKey: index.projectKey, projectRootUri: index.projectRootUri,
+    documentVersion: 1, activeKey: "active", evidenceKey: "rules", configuration: index.configuration,
+    active: { profile: "installed", label: "Installed", revision: null, packages: [], rules: [
+      { id: "native-text", state: "unknown", explanation: "Not part of this comparison" },
+    ], summary: "" },
+    proposed: { profile: target, label: "Updated #2595", revision: index.targetRevision, rules: [], summary: "" },
+    installed: { versions: ["2.0.0-rc.2"], linked: false, unresolved: 0 }, coverage: "open", areas: [],
+    counts: { changed: 1, unknown: 0, gap: 0, unchanged: 0 }, summary: "One changed rule site",
+    limitations: ["Do not add counts."], rows: [{
+      id: "lazy", status: "changed", rule: "router.lazy-factory", area: "routing", title: "Route factory timing",
+      excerpt: factory, source: { uri: origin, documentVersion: 1, contentRevision: aureliaWorkspaceEditContentRevision(factory), range: span },
+      before: "At setup", after: "Deferred", why: "Timing changes", review: "Check when the route loads.",
+    }],
+  };
+  h.getFrameworkReport.mockImplementation(async () => {
+    if (mode === "unavailable") return { status: "unavailable" };
+    if (mode === "watcher") h.watcher.fireChange(h.sibling.uri);
+    if (mode === "stale" && h.getFrameworkReport.mock.calls.length > 1) return { status: "stale" };
+    return {
+      ...result,
+      ...(mode === "other project" && { projectKey: "other" }),
+      ...(mode === "other scope" && { scope: "framework" as const }),
+      ...(mode === "active changed" && { active: { ...result.active, profile: "master-af62886741" as const } }),
+      ...(mode === "other pin" && { proposed: { ...result.proposed, profile: "redesign-2595" as const } }),
+      ...(mode === "wrong revision" && { proposed: { ...result.proposed, revision: "earlier" } }),
+    };
+  });
+  h.pick.mockImplementationOnce(pickAction("rules"))
+    .mockImplementationOnce(items => items.find(i => i.label === (mode === "back" ? "Back to navigation sites" : factory)));
+  await h.run();
+  expect(h.pick.mock.calls[0]![0][1]?.label).toBe("Review Router Rules");
+  expect(h.getFrameworkReport.mock.calls[0]?.[0]).toEqual({
+    uri: origin, documentVersion: 1, compareTo: target, presentation: "migration",
+  });
+  expect(h.getRouterMigrationEdit).not.toHaveBeenCalled();
+  expect(h.getRouterMigration).not.toHaveBeenCalled();
+  if (mode === "open" || mode === "back") {
+    const items = h.pick.mock.calls[1]![0];
+    expect(items[0]?.detail).toContain("do not add");
+    expect(items[0]?.label).toContain("1 changed");
+    expect(items.find(item => item.label === factory)?.detail).toMatch(/^At setup → Deferred/u);
+    expect(items.some(item => item.label === "native-text")).toBe(false);
+    if (mode === "open") {
+      expect(h.getFrameworkReport).toHaveBeenCalledTimes(3);
+      expect(h.recorded.shownDocuments[0]?.opts).toMatchObject({ selection: span });
+    } else {
+      expect(h.pick.mock.calls[2]![0][1]?.label).toBe("Review Router Rules");
+      expect(h.getRouterMigrationSites).toHaveBeenCalledTimes(3);
+    }
+  } else {
+    expect(h.pick).toHaveBeenCalledTimes(mode === "stale" ? 2 : 1);
+    expect(h.message.mock.calls.at(-1)?.[0]).toContain(mode === "unavailable" ? "unavailable" : "changed");
+  }
+  if (mode !== "open") expect(h.open).not.toHaveBeenCalled();
+  h.dispose();
+});
 
 test("the opt-in inventory command remains available in an active workspace without a focused app editor", () => {
   const manifest = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8"));
@@ -376,6 +447,8 @@ test("shows full project counts and placement evidence, then revalidates the sit
   await h.run();
   expect(h.getRouterMigrationSites.mock.calls[0]?.[0]).toEqual(siteRequest);
   // Opening the site, showing each page, returning from the modal and navigating require fresh reads.
+  expect(h.pick.mock.calls[1]?.[1]?.title).not.toContain("read-only");
+  expect(h.pick.mock.calls[1]![0].some(item => item.action === "change")).toBe(true);
   expect(h.message.mock.calls.length).toBeGreaterThan(2);
   expect(h.getRouterMigration.mock.calls.map(([request]) => request))
     .toEqual([placementRequest, ...Array(h.message.mock.calls.length + 2).fill(recheckRequest)]);
@@ -736,6 +809,7 @@ test("the original comparison requires explicit selection and never offers Revie
   expect(h.getRouterMigrationSites.mock.calls.map(([request]) => request.target)).toEqual([target, historical.target]);
   expect(h.getRouterMigration.mock.calls[0]?.[0]).toEqual({ ...placementRequest, target: historical.target, reviewKey: "old" });
   expect(h.pick.mock.calls[2]?.[1]?.title).toContain("read-only");
+  expect(h.pick.mock.calls[3]?.[1]?.title).toContain("read-only");
   expect(h.pick.mock.calls[3]![0].some(item => item.action === "change")).toBe(false);
   expect(h.getRouterMigrationEdit).not.toHaveBeenCalled();
 });

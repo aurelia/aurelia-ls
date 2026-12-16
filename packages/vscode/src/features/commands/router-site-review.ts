@@ -62,7 +62,8 @@ export async function inspectRouterSite(
   };
   const items = siteItems(vscode, index, site, rows, related.length > 0, tools.compare != null);
   const placements = countText(rows.length, "placement");
-  const title = `${location(vscode, site.source)} · ${placements} · #2595 ${index.targetRevision.slice(0, 10)}`;
+  const mode = tools.compare && index.target === corrected ? "" : " · read-only";
+  const title = `${location(vscode, site.source)} · ${placements} · #2595 ${index.targetRevision.slice(0, 10)}${mode}`;
   const placeholder = rows.length > 1
     ? `All ${placements} · ${totalsText(site.counts, "nonzero")} · Search mounts or URLs`
     : "Select a placement to compare outcomes";

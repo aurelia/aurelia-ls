@@ -115,7 +115,10 @@ export function projectItems(
     detail: [basis, totals.unknown && `${totals.unknown} unresolved`, totals.gap && countText(totals.gap, "gap")].filter(Boolean).join(" · "),
   };
   const separator = (label: string): MigrationItem => ({ action: "separator", kind: vscode.QuickPickItemKind.Separator, label });
-  const items = [summary];
+  const items: MigrationItem[] = [summary, {
+    action: "rules", label: "Review Router Rules", description: "Whole app · read-only",
+    detail: "Check route configuration and rule changes separately, even with no navigation sites.",
+  }];
   let resume: MigrationItem | undefined;
   if (recovered === "unmatched") {
     items.push({ action: "summary", label: "Previous site not identified", detail: "The source or its scope changed. Choose a site again." });
@@ -127,7 +130,7 @@ export function projectItems(
     items.push(resume);
   }
   if (!rows.length) {
-    items.push({ action: totals.rows ? "filter" : "coverage", label: totals.rows ? "No matching placements" : "No sites reported",
+    items.push({ action: totals.rows ? "filter" : "coverage", label: totals.rows ? "No matching placements" : "No navigation sites reported",
       detail: totals.rows ? "Clear filters to see the project." : "Check coverage and manual obligations before drawing conclusions.",
       explanation: actions.at(-1)?.explanation });
   }

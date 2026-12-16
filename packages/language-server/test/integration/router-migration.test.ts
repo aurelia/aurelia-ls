@@ -6,7 +6,7 @@ import { declarations, links } from "../../../semantic-runtime/test/support/rout
 import {
   AureliaProtocolRequest, aureliaWorkspaceEditContentRevision,
   type RouterMigrationParams, type RouterMigrationResponse, type RouterMigrationEditParams, type RouterMigrationEditResponse,
-  type RouterProjectsResponse, type RouterMigrationSitesResponse,
+  type RouterProjectsResponse, type RouterMigrationSitesResponse, type FrameworkReportResponse,
 } from "../../src/protocol.js";
 import {
   changeDocument, createFixture, decodeHover, fileUri, initialize, normalizedUriPath,
@@ -83,6 +83,58 @@ export declare function customElement(value: unknown): ClassDecorator;`,
   }
   return Object.entries(files).map(([file, value]) => [`${name}/${file}`, value]);
 }
+
+test("router rule comparisons retain deferred route factories even when no navigation sites exist", async () => {
+  const lazy = "() => import('./later')";
+  const code = declarations.replace("component:Archive", "component:" + lazy);
+  const files = Object.fromEntries(fixture("app", code));
+  delete files["app/src/calls.js"];
+  files["app/src/app.html"] = "<au-viewport></au-viewport>";
+  files["app/src/later.ts"] = "throw Error('do not run'); export class Later {}";
+  const root = createFixture(files);
+  const { connection, child, dispose, getStderr } = startServer(root);
+  const uri = fileUri(root, "app/src/app.ts");
+  const rules = async (compareTo: string, documentVersion = 1) => {
+    const result = await connection.sendRequest<FrameworkReportResponse>(AureliaProtocolRequest.FrameworkReport, {
+      uri, documentVersion, compareTo, presentation: "migration",
+    });
+    if (result.status !== "assessment") throw new Error(result.status);
+    return result;
+  };
+  try {
+    await initialize(connection, child, getStderr, root, { projectRootHintUris: [fileUri(root, "app")] });
+    openDocument(connection, uri, "typescript", code);
+    const keys = new Set<string>();
+    for (const pin of [target, newer]) {
+      const inventory = await connection.sendRequest<RouterMigrationSitesResponse>(AureliaProtocolRequest.RouterMigrationSites,
+        { uri, documentVersion: 1, target: pin });
+      if (inventory.status !== "review") throw new Error(inventory.status);
+      expect(inventory.totals).toMatchObject({ sites: 0, rows: 0 });
+      const result = await rules(pin);
+      expect(result.scope).toBe("router-only");
+      expect(result.proposed).toMatchObject({ profile: pin, revision: inventory.targetRevision });
+      expect(result.rows.every(row => row.area === "routing")).toBe(true);
+      expect(result.rows.find(row => row.rule === "router.lazy-factory")).toMatchObject({
+        status: "changed", excerpt: lazy, before: expect.stringContaining("during route table setup"),
+        after: expect.stringContaining("deferred until"), source: { uri, documentVersion: 1, range: {
+          start: positionAt(code, code.indexOf(lazy)), end: positionAt(code, code.indexOf(lazy) + lazy.length),
+        } },
+      });
+      keys.add(result.evidenceKey);
+    }
+    expect(keys.size).toBe(2);
+    changeDocument(connection, uri, declarations, 2);
+    const current = await rules(newer, 2);
+    expect(keys.has(current.evidenceKey)).toBe(false);
+    expect(current.rows.some(row => row.rule === "router.lazy-factory" && row.status === "changed")).toBe(false);
+    expect(existsSync(path.join(root, "executed.txt"))).toBe(false);
+  } finally {
+    dispose();
+    child.kill("SIGKILL");
+    await waitForExit(child);
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 120_000);
 
 test("discovers trusted sibling anchors and binds a multi-page site index to the same placement and edit proofs", async () => {
   const files = Object.fromEntries([...fixture("one", script), ...fixture("two", alternate)]);

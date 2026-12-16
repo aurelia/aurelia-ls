@@ -32,9 +32,8 @@ export async function handleFrameworkReport(
   if (compareTo != null && !targets.some(row => row.profile === compareTo)) {
     throw new ResponseError(ErrorCodes.InvalidParams, "Choose a supported Aurelia framework comparison target.");
   }
-  if (params?.presentation !== undefined
-    && (params.presentation !== "migration" || compareTo == null || isRouterRedesignProfile(compareTo))) {
-    throw new ResponseError(ErrorCodes.InvalidParams, "Choose a framework comparison. Use router migration for router-only proposals.");
+  if (params?.presentation !== undefined && (params.presentation !== "migration" || compareTo == null)) {
+    throw new ResponseError(ErrorCodes.InvalidParams, "Choose an explicit rule comparison target.");
   }
   const selection = await selectReviewProject(ctx, params, operation);
   if (selection.status !== "ready") return selection;
@@ -75,10 +74,10 @@ export async function handleFrameworkReport(
   const basis = { ...selection.project, active };
   const activeKey = stableDigest(basis);
   if (assessment) {
-    if (!report.proposed || assessment.scope !== "framework") return { status: "unavailable" };
-    const { coverage, counts, areas, summary, limitations, installed } = assessment;
+    if (!report.proposed) return { status: "unavailable" };
+    const { scope, coverage, counts, areas, summary, limitations, installed } = assessment;
     const review = {
-      ...selection.project, activeKey, coverage, counts, areas, summary, limitations, installed,
+      ...selection.project, activeKey, scope, coverage, counts, areas, summary, limitations, installed,
       active: { ...interpretation(report.active), packages: active.packages },
       proposed: interpretation(report.proposed),
       rows: assessment.rows.map(({ source, ...details }) => ({ ...details, ...at(source) })),

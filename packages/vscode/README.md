@@ -138,7 +138,8 @@ does not switch the runtime, build provider or compiler used by your application
 The router-only interpretations `"redesign-2595"` (at `1f1641b78b`) and
 `"redesign-2595-a46dfd2565"` (at `a46dfd2565`) are explicit proposals, not
 master or released versions. Choosing either opens the **read-only router review**
-at that exact revision. It counts sites and placements separately. A framework
+at that exact revision. Use **Review Router Rules** there for route configuration
+as well as the separate navigation inventory. A framework
 comparison may include routing rules, but it does not check all placements.
 For the separate single-site preview workflow, use
 [Review Router Migration to #2595](#review-a-router-migration).
@@ -363,6 +364,14 @@ app to open one of its verified source files. To switch apps or compare the olde
 read-only snapshot (`1f1641b78b`), use **Choose App or Target…**. The first row
 opens project options. You can also use the title buttons or type an action's name.
 
+- **Review Router Rules** checks route configuration and rule observations for
+  the whole app at the same pin. Check this even with no navigation sites:
+  a path-backed factory such as `component: () => import('./forecast')` can
+  change when it runs even if no link points to it. Choose a rule for both
+  readings and **Open Source** where available, or **Back to navigation sites**
+  to return to the filtered inventory. Rules are read-only. Link evidence
+  can overlap both views; don't add the counts or infer click behavior from
+  an unchanged rule.
 - Search the entire list by file, authored text, component or address. Each
   **site** is one authored occurrence, not a string or a single placement.
   The same template can change under North but stay unchanged under South.
