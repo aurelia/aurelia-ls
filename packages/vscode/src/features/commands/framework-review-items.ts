@@ -53,6 +53,13 @@ export function frameworkChoices(review: FrameworkReview): Choice[] {
 
 const singleLine = (text: string) => text.replace(/\s+/gu, " ").trim();
 
+// Some router observations already name the exact proposal. Keep that
+// qualifier once; an installed package's more specific version still matters.
+function reading(label: string, value: string | null): string {
+  const prefix = label + ": ";
+  return value?.startsWith(prefix) ? value : prefix + (value ?? "No observation");
+}
+
 function counts({ changed, unknown, unchanged, gap }: FrameworkMigrationReview["counts"]) {
   const sites = changed + unknown + unchanged;
   const label = sites ? `${changed} changed · ${unknown} unresolved · ${unchanged} unchanged` : "No authored sites observed";
@@ -132,8 +139,8 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
         detail: singleLine(lead ? `${lead} · ${why}` : why),
         explanation: [
           `${title} · ${rule} · ${where}`,
-          `Active · ${active.label}: ${before ?? "No observation"}`,
-          `Comparison · ${review.proposed.label}: ${after ?? "No observation"}`,
+          `Active · ${reading(active.label, before)}`,
+          `Comparison · ${reading(review.proposed.label, after)}`,
           "", why, followUp,
         ].join("\n"),
       });

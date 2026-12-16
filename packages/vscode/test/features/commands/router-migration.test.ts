@@ -297,7 +297,7 @@ test.each(["open", "back", "other project", "active changed", "other pin", "wron
     limitations: ["Do not add counts."], rows: [{
       id: "lazy", status: "changed", rule: "router.lazy-factory", area: "routing", title: "Route factory timing",
       excerpt: factory, source: { uri: origin, documentVersion: 1, contentRevision: aureliaWorkspaceEditContentRevision(factory), range: span },
-      before: "At setup", after: "Deferred", why: "Timing changes", review: "Check when the route loads.",
+      before: "At setup", after: "Updated #2595: Deferred", why: "Timing changes", review: "Check when the route loads.",
     }],
   };
   h.getFrameworkReport.mockImplementation(async () => {
@@ -326,7 +326,9 @@ test.each(["open", "back", "other project", "active changed", "other pin", "wron
     const items = h.pick.mock.calls[1]![0];
     expect(items[0]?.detail).toContain("do not add");
     expect(items[0]?.label).toContain("1 changed");
-    expect(items.find(item => item.label === factory)?.detail).toMatch(/^At setup → Deferred/u);
+    const item = items.find(row => row.label === factory);
+    expect(item?.detail).toMatch(/^At setup → Updated #2595: Deferred/u);
+    expect(item?.explanation).toContain("Comparison · Updated #2595: Deferred");
     expect(items.some(item => item.label === "native-text")).toBe(false);
     if (mode === "open") {
       expect(h.getFrameworkReport).toHaveBeenCalledTimes(3);
