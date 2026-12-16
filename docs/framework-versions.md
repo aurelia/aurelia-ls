@@ -12,8 +12,9 @@ configuration file or a second framework installation to ask what would change.
    resolved by its importers.
 2. Choose a target. Check the direction, coverage and counts first. Select a
    finding to compare the two readings, see why it matters and open its
-   source. Choosing a router-only proposal takes you to the read-only
-   [router inventory](router-migration.md) for that exact pin instead.
+   source. A router-only proposal opens the read-only
+   [navigation inventory](router-migration.md) for that exact pin. Choose
+   **Review Router Rules** there to inspect route configuration as well.
 3. After an edit or dependency change, run the review again. Save before
    comparing the result with MCP: the editor sees unsaved text, MCP reads
    saved files. Neither a comparison nor a navigation applies a fix.
@@ -43,14 +44,13 @@ For example, to focus on changed template sites:
 Replace the example path and key with your own. Omit the filters for the
 whole assessment. Project totals describe the review, not just this page.
 Follow the returned next call to continue. To inspect one finding, supply
-its `rowId` with the same workspace, project and target instead of filters
-or a page. After a save or dependency change, restart without IDs or cursors.
+its `rowId` with the same workspace, project, target and view instead of
+filters or a page. After a save or dependency change, restart without IDs or cursors.
 This task server is not the default MCP tool set.
 
 ## What the counts mean
 
-For a release, a development snapshot or a comparison back to
-`installed`, a **rule site** is one rule at one written source range.
+In a rule review, a **rule site** is one rule at one written source range.
 Two rules at the same range count separately. A template used several times
 can have several readings at one site; the review compares them as a group
 without guessing which context on one side corresponds to which on the other.
@@ -66,10 +66,32 @@ Review the gaps even if every page was returned. Complete coverage of the
 reported evidence does not establish that every file, runtime path or build
 was checked. With no observed sites, the assessment stays open.
 
-For these targets, **routing** includes observations such as a derived
-route ID or a static link. It is not a scan of all navigations. A #2595
-target instead uses the router inventory's sites and placements, including
-imperative calls and guard redirects. Don't add these totals together.
+## Two views of a router proposal
+
+For either #2595 pin, use the same project and `compareTo` in
+`aurelia_migration` and switch `view`:
+
+- `"navigation"` (default): links, imperative calls and guard redirects
+  across their routing contexts. Use this view to inspect a destination,
+  rendered link or previously saved URL.
+- `"rules"`: only router rule sites and gaps. Check derived route IDs,
+  factory timing and the observed behavior of static links. This is the
+  same comparison as **Review Router Rules** in the editor.
+
+For example, a project can declare a route with
+`{ path: 'forecast', component: () => import('./forecast') }`
+without writing a single link or router call. The navigation inventory
+can be empty. With eager loading off, a comparison from RC.2 to either
+proposal can still show that the factory moves from route table setup to
+navigation or discovery. With eager loading on, check the unchanged rows.
+
+**Don't add the counts.** A link can appear in both views, and a single
+site can have several navigation placements. A change from matching by ID
+to matching by path can still reach the same destination.
+
+For a release, a master snapshot or `installed`, routing is one area of
+the framework rule review. Those targets do not select a #2595 navigation
+inventory.
 
 ## What should change?
 

@@ -61,7 +61,7 @@ export interface SemanticMigrationAssessment {
     readonly unresolved: number;
     readonly linked: boolean;
   };
-  /** Router-only targets require the specialized inventory instead of these rows. */
+  /** Router-only rows are still rule sites, not navigation placements. */
   readonly scope: 'framework' | 'router-only';
   readonly coverage: 'open' | 'complete';
   readonly summary: string;
@@ -121,7 +121,7 @@ const guides = new Map<string, Guide>([
     'Deferring a factory can change when route metadata and side effects become available.',
     'Check setup, discovery and the first navigation with the configured eager-loading option.']],
   ['router.link', ['routing', 'Route link behavior',
-    'A generated URL, a managed click and a direct browser request can have different destinations.',
+    'A change to the generated URL or the way a route matches need not change the click destination.',
     'Check the rendered link, a click and a reload under the deployed base path.']],
   ['router.disabled-href-literal', ['routing', 'Disabled href handling',
     'Disabling interception and leaving the authored href untouched are distinct behaviors.',
@@ -163,10 +163,13 @@ interface Site {
 
 /** Preserve the report's multiset verdicts. Unknown observations can suppress
  * a comparison, so the changes and controls alone cannot enumerate the sites. */
-function collectSites(report: SemanticFrameworkReport, proposed: SemanticFrameworkSelection): Map<string, Site> {
+function collectSites(
+  report: SemanticFrameworkReport, proposed: SemanticFrameworkSelection, include: (rule: string) => boolean,
+): Map<string, Site> {
   const sites = new Map<string, Site>();
   const files = new Map<string, string>();
-  function at({ rule, filePath, start, end }: Source & { readonly rule: string }): Site {
+  function at({ rule, filePath, start, end }: Source & { readonly rule: string }): Site | undefined {
+    if (!include(rule)) return undefined;
     let file = files.get(filePath);
     if (file == null) {
       file = canonicalTypeSystemPath(filePath);
@@ -182,14 +185,15 @@ function collectSites(report: SemanticFrameworkReport, proposed: SemanticFramewo
     }
     return site;
   }
-  for (const observation of report.active.observations) at(observation).active.push(observation);
-  for (const observation of proposed.observations) at(observation).target.push(observation);
+  for (const observation of report.active.observations) at(observation)?.active.push(observation);
+  for (const observation of proposed.observations) at(observation)?.target.push(observation);
   for (const change of report.changes) {
     const site = at(change);
+    if (site == null) continue;
     if (change.kind !== 'added') ++site.beforeChanges;
     if (change.kind !== 'removed') ++site.afterChanges;
   }
-  for (const control of report.unchanged) at(control).equal.push(control);
+  for (const control of report.unchanged) at(control)?.equal.push(control);
   return sites;
 }
 
@@ -329,13 +333,10 @@ export function assessFrameworkMigration(
   };
   const direction = active.label + ' → ' + proposed.label;
   const total = counts();
-  if (isRouterRedesignProfile(proposed.profile)) {
-    const summary = direction + ': use the router migration inventory for this exact proposal, not a framework-wide upgrade.';
-    return {
-      ...identity, scope: 'router-only', coverage: 'open', summary, counts: total, areas: [], rows: [],
-      limitations: ['This is a router-only proposal, not master or a final release. No placements were assessed here.'],
-    };
-  }
+  // A router overlay inherits non-router rules. Neither those controls nor
+  // their gaps belong here. Route metadata can change without any navigation.
+  const routerOnly = isRouterRedesignProfile(proposed.profile);
+  const include = (rule: string) => !routerOnly || rule.startsWith('router.');
   const prefix = createHash('sha256').update(JSON.stringify([
     'framework-migration:1', analysisBasis.semanticWorkspaceKey, analysisBasis.revision, projectKey, projectRoot,
     active.profile, active.revision, proposed.profile, proposed.revision,
@@ -343,7 +344,7 @@ export function assessFrameworkMigration(
   const id = (key: string) => prefix.copy().update(key).digest('base64url');
   const rows: SemanticMigrationRow[] = [];
   const observed = new Set<string>();
-  for (const [key, site] of collectSites(report, proposed)) {
+  for (const [key, site] of collectSites(report, proposed, include)) {
     observed.add(site.rule);
     rows.push(siteRow(id(key), site));
   }
@@ -351,6 +352,7 @@ export function assessFrameworkMigration(
   const after = new Map(proposed.rules.map(row => [row.id, row]));
   let openRules = 0;
   for (const rule of new Set([...before.keys(), ...after.keys()])) {
+    if (!include(rule)) continue;
     const from = before.get(rule);
     const to = after.get(rule);
     const unresolved = from == null || to == null || from.state === 'unknown' || to.state === 'unknown';
@@ -371,11 +373,20 @@ export function assessFrameworkMigration(
   }
   const areas = SEMANTIC_MIGRATION_AREAS.flatMap(area =>
     byArea.has(area) ? [{ area, counts: byArea.get(area)! }] : []);
-  const limitations = [
-    'Only observed rule sites are compared. Missing observations do not prove compatibility or authorize edits.',
-    'Routing covers selected rule observations, not the #2595 placement inventory or all imperative navigation.',
-  ];
-  const empty = 'No authored rule sites were observed in either interpretation.';
+  const limitations = ['Only observed rule sites are compared. Missing observations do not prove compatibility or authorize edits.'];
+  if (routerOnly) {
+    limitations.push(
+      'This router-only proposal is not master or a final release. Route identity and factory timing can change without a navigation site.',
+      'A link may appear in both views. Do not add rule counts to navigation sites or placements.',
+    );
+    if (answer.coverage === SemanticRuntimeAnswerCoverage.Open) {
+      limitations.push('The underlying framework report has open coverage, which may include non-router evidence.');
+    }
+  } else {
+    limitations.push('Routing covers selected rule observations, not the #2595 placement inventory or all imperative navigation.');
+  }
+  const empty = routerOnly ? 'No authored router rule sites were observed in either interpretation.'
+    : 'No authored rule sites were observed in either interpretation.';
   if (!observed.size) limitations.unshift(empty);
   if (active.profile === proposed.profile) limitations.push('This target repeats the active interpretation; it is a control.');
   if (openRules) limitations.push('Unresolved project rules: ' + openRules + '. Individual sites may have stronger evidence.');
@@ -388,6 +399,10 @@ export function assessFrameworkMigration(
   const findings = observed.size === 0 ? empty
     : total.changed + ' changed, ' + total.unknown + ' unresolved, ' + total.unchanged + ' confirmed unchanged rule sites.';
   const summary = direction + ': ' + findings + ' Rule gaps: ' + total.gap + '. Coverage: '
-    + (open ? 'open.' : 'complete for the reported evidence only.');
-  return { ...identity, scope: 'framework', coverage: open ? 'open' : 'complete', summary, limitations, counts: total, areas, rows };
+    + (open ? 'open.' : 'complete for the reported evidence only.')
+    + (routerOnly ? ' Navigation placements are separate.' : '');
+  return {
+    ...identity, scope: routerOnly ? 'router-only' : 'framework', coverage: open ? 'open' : 'complete',
+    summary, limitations, counts: total, areas, rows,
+  };
 }

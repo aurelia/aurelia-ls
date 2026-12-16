@@ -17,6 +17,7 @@ import {
   SEMANTIC_FRAMEWORK_TARGETS, SEMANTIC_ROUTER_MIGRATION_TARGETS,
   type SemanticFrameworkObservation, type SemanticFrameworkProfile, type SemanticFrameworkSelection,
 } from '../src/framework/versions.js';
+import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
 import { LetBindingInstruction } from '../src/template/instruction-ir.js';
 import { declarations, routerReviewApp } from './support/router-review-app.js';
 
@@ -163,7 +164,7 @@ test('pins and the answer basis scope row ids; projection does not transfer an e
   } })).toThrow(/unpaged/);
 });
 
-test('router-only comparisons redirect to the exact pin; other targets keep bounded route rule sites', () => {
+test('router-only comparisons keep only router rule sites and gaps, never inherited compiler findings', () => {
   const link = { ...at(2, 'archive'), rule: 'router.link' };
   const active = { ...selectFramework(one, []), observations: [link, at(2, 'orderId')] };
   for (const target of SEMANTIC_FRAMEWORK_TARGETS) {
@@ -173,9 +174,12 @@ test('router-only comparisons redirect to the exact pin; other targets keep boun
     const assessment = assessFrameworkMigration(comparison(active, proposed));
     expect(assessment.target.revision).toBe(proposed.revision);
     if (SEMANTIC_ROUTER_MIGRATION_TARGETS.some(pin => pin === target)) {
-      expect(assessment).toMatchObject({ scope: 'router-only', coverage: 'open', rows: [], areas: [], target: { profile: target } });
-      expect(assessment.summary).toContain('router migration inventory');
-      expect(assessment.summary).not.toContain('0 changed');
+      expect(assessment).toMatchObject({ scope: 'router-only', coverage: 'open', target: { profile: target } });
+      expect(assessment.areas).toEqual([{ area: 'routing', counts: assessment.counts }]);
+      expect(assessment.rows.every(row => row.rule.startsWith('router.'))).toBe(true);
+      expect(assessment.rows.filter(row => row.status === 'changed')).toMatchObject([{ rule: 'router.link' }]);
+      expect(assessment.rows.filter(row => row.status === 'gap').map(row => row.rule)).toContain('router.lazy-factory');
+      expect(assessment.limitations.join(' ')).toContain('Do not add');
     } else {
       expect(assessment.scope).toBe('framework');
       expect(assessment.counts.changed).toBe(2);
@@ -206,7 +210,78 @@ test('a release comparison includes the registered convention route, not a count
       projectKey, compareTo: 'redesign-2595-a46dfd2565',
     }));
     expect(proposal.scope).toBe('router-only');
-    expect(proposal.rows).toEqual([]);
+    expect(proposal.rows.find(row => row.rule === 'router.convention-id' && row.before?.includes('PlainChild')))
+      .toMatchObject({ status: 'unchanged', source: route!.source });
+    expect(proposal.rows.some(row => row.rule === 'router.link' && row.status === 'changed')).toBe(true);
+    expect(proposal.rows.every(row => row.area === 'routing')).toBe(true);
+    expect(proposal.limitations.join(' ')).toContain('both');
+  } finally {
+    runtime.retireWorkspaceIncarnation();
+    project.dispose();
+  }
+}, 60_000);
+
+test('no navigation sites can coexist with changed factory timing and convention identities on both router pins', async () => {
+  const project = routerReviewApp();
+  const source = declarations.replace('@route({routes:[', [
+    "@customElement({name:'plain-child',template:'Child'}) class PlainChild { static nav = false; }",
+    "@route({routes:[PlainChild, { path:'forecast', component:()=>import('./forecast') },",
+  ].join('\n'));
+  project.save('app.ts', source);
+  project.save('forecast.ts', 'throw Error("Never execute this factory"); export class Forecast {}');
+  project.save('app.html', '<let order_id.bind="value"></let><au-viewport></au-viewport>');
+  // RC.1 predates derived convention IDs. Keep the same declarations, source,
+  // registration and resolution graph, changing only the advertised versions.
+  class LegacyInstall extends NodeSemanticRuntimeProjectInputHost {
+    override readFile(file: string) {
+      const text = super.readFile(file);
+      if (text == null || path.basename(file) !== 'package.json') return text;
+      const pkg = JSON.parse(text);
+      return ['@aurelia/runtime-html', '@aurelia/router', '@aurelia/route-recognizer'].includes(pkg.name)
+        ? JSON.stringify({ ...pkg, version: one }) : text;
+    }
+  }
+  const runtime = await createSemanticRuntime({
+    workspaceRoot: project.root, projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new LegacyInstall()),
+  });
+  try {
+    const projectKey = runtime.workspace.projects[0]!.projectKey;
+    const ids = new Set<string>();
+    for (const target of SEMANTIC_ROUTER_MIGRATION_TARGETS) {
+      const inventory = runtime.routerMigrationSites({ projectKey, target }).value;
+      expect(inventory.totals.sites).toBe(0);
+      const answer = runtime.frameworkReport({ projectKey, compareTo: target });
+      expect(answer.value.active.observations.some(row => row.rule === rule)).toBe(true);
+      expect(answer.value.changes.some(row => row.rule === 'router.lazy-factory')).toBe(true);
+      const review = assessFrameworkMigration(answer);
+      expect(review.target.revision).toBe(inventory.targetRevision);
+      const factory = review.rows.find(row => row.rule === 'router.lazy-factory')!;
+      expect(factory).toMatchObject({
+        area: 'routing', status: 'changed', source: { filePath: path.join(project.root, 'app.ts') },
+        before: expect.stringContaining('during route table setup'),
+        after: expect.stringContaining('deferred until navigation or discovery'),
+      });
+      expect(source.slice(factory.source!.start, factory.source!.end)).toContain('forecast');
+      ids.add(factory.id);
+      expect(review.rows.find(row => row.rule === 'router.convention-id' && row.before?.includes('PlainChild')))
+        .toMatchObject({ status: 'changed', before: expect.stringContaining('id null'), after: expect.stringContaining('id "plain-child"') });
+      expect(review.rows.find(row => row.rule === 'router.link')).toMatchObject({ status: 'gap', source: null });
+      expect(review.rows.every(row => row.area === 'routing')).toBe(true);
+      expect(review.counts.changed).toBe(2);
+      expect(review.rows.some(row => row.rule === 'router.disabled-href-literal')).toBe(target === 'redesign-2595-a46dfd2565');
+    }
+    expect(ids.size).toBe(2);
+    project.save('app.ts', source.replace(',RouterConfiguration)', ',RouterConfiguration.customize({useEagerLoading:true}))'));
+    const eager = assessFrameworkMigration(runtime.frameworkReport({ projectKey, compareTo: 'redesign-2595' }));
+    expect(eager.rows.find(row => row.rule === 'router.lazy-factory')).toMatchObject({
+      status: 'unchanged', after: expect.stringContaining('during route table setup'),
+    });
+    project.save('app.ts', source.replace(',RouterConfiguration)',
+      ',RouterConfiguration.customize({useEagerLoading:globalThis.runtimeSetting}))'));
+    const dynamic = assessFrameworkMigration(runtime.frameworkReport({ projectKey, compareTo: 'redesign-2595' }));
+    expect(dynamic.rows.find(row => row.rule === 'router.lazy-factory')).toMatchObject({
+      status: 'unknown', source: { filePath: path.join(project.root, 'app.ts') },
+    });
   } finally {
     runtime.retireWorkspaceIncarnation();
     project.dispose();
