@@ -2,7 +2,7 @@ import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test } from 'vitest';
-import { routerReviewApp } from '../../semantic-runtime/test/support/router-review-app.js';
+import { declarations, routerReviewApp } from '../../semantic-runtime/test/support/router-review-app.js';
 import { SemanticRuntimeSessionRegistry } from '../src/session-registry.js';
 import { aureliaTaskOperations } from '../src/tasks/index.js';
 
@@ -41,6 +41,7 @@ test.each([true, false])('a blocked task can reach project 13 (first row is an a
     }
     const blocked = await api.call('aurelia_check', { page: { size: 0, cursor: 'not-a-project-page' } });
     expect(blocked.text).toContain('aurelia_check was not run');
+    expect(blocked.text).not.toMatch(/^Map call:/mu);
     const next = follow(blocked.text, 'Next');
     expect(blocked.text.indexOf('Next call:')).toBeLessThan(blocked.text.indexOf('Project:'));
     expect(next.name).toBe('aurelia_map');
@@ -65,10 +66,145 @@ test.each([true, false])('a blocked task can reach project 13 (first row is an a
     expect(start.arguments.page.size).toBeGreaterThan(0);
     expect(zero.answer).toMatchObject({ page: { returnedRows: 0, totalRows: 13 }, value: { choices: [], nextCall: start } });
     expect((await api.call(start.name, start.arguments)).text).toContain('wing-01');
+    cpSync(seed.root, path.join(root, 'wing-14'), { recursive: true });
+    const stale = await api.call(next.name, next.arguments);
+    expect(stale.answer).toMatchObject({ result: 'invalid', value: { nextCall: null } });
+    expect(stale.text).not.toContain('Map call:');
   } finally {
     await api.dispose();
     seed.dispose();
     rmSync(root, { recursive: true, force: true });
+  }
+}, 90_000);
+
+test('route, declaration and file reads keep local and shared uses distinct across saved registration changes', async () => {
+  const seed = routerReviewApp();
+  const root = mkdtempSync(path.join(tmpdir(), 'map-visibility-'));
+  const api = client(root);
+  const save = (file: string, text: string) => writeFileSync(path.join(root, file), text);
+  try {
+    cpSync(seed.root, path.join(root, 'desk'), { recursive: true });
+    save('desk/package.json', '{"name":"desk","dependencies":{"@aurelia/runtime-html":"2.0.0-rc.2"}}');
+    save('desk/app.ts', `import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
+import { route, RouterConfiguration } from '@aurelia/router';
+import { Intake } from './intake';
+import { Badge } from '../shared';
+import template from './app.html';
+@route({routes:[{id:'desk-route',path:'inbox',component:Intake}]})
+@customElement({ name:'desk-app', template }) export class App {}
+new Aurelia().register(StandardConfiguration,RouterConfiguration,Badge).app({host:document.body, component:App}).start();`);
+    save('desk/app.html', '<desk-badge></desk-badge><au-viewport></au-viewport>');
+    save('shared.ts', `import { customElement } from '@aurelia/runtime-html';
+import template from './shared.html';
+@customElement({ name:'desk-badge', template }) export class Badge {}`);
+    save('shared.html', 'Shared');
+    const local = `import { customElement } from '@aurelia/runtime-html';
+import template from './intake.html';
+@customElement({ name:'desk-badge', template:'Local' }) class Badge {}
+@customElement({ name:'intake-panel', template, dependencies:[Badge] }) export class Intake {}`;
+    save('desk/intake.ts', local);
+    const filePath = 'desk/intake.html';
+    save(filePath, '<desk-badge></desk-badge>');
+    save('desk/unrelated.html', '<desk-badge></desk-badge>');
+
+    const route = await api.map({ query: 'INBOX' });
+    expect(route.answer).toMatchObject({ value: {
+      counts: { root: 1, route: 1 },
+      rows: [{ kind: 'route', id: 'desk-route', paths: ['inbox'], source: { filePath: 'desk/app.ts' },
+        component: { className: 'Intake', template: filePath, declaration: 'desk/intake.ts' } }],
+    } });
+    expect(route.text).toContain('Check scope: entire project');
+    const template = follow(route.text, 'Related template');
+    expect(template.arguments.filePath).toBe(filePath);
+    expect(route.answer).toMatchObject({ value: { templateCall: template } });
+    const reverse = await api.call(template.name, template.arguments);
+    expect(reverse.text).toContain('Route id="desk-route"');
+    expect(reverse.text).toContain('Check scope: this file');
+    expect(reverse.text).not.toContain('shared.html');
+    expect(JSON.stringify(reverse.answer)).not.toMatch(/kernel:|ProductHandle|componentIndex/u);
+    const usage = (template: string) => expect.objectContaining({ value: expect.objectContaining({
+      rows: expect.arrayContaining([expect.objectContaining({
+        kind: 'use', lookup: 'desk-badge',
+        consumer: expect.objectContaining({ template: filePath }),
+        component: expect.objectContaining({ className: 'Badge', template }),
+      })]),
+    }) });
+    expect(reverse.answer).toEqual(usage('desk/intake.ts'));
+    const unowned = await api.map({ filePath: 'shared.html' });
+    expect(unowned.answer).toMatchObject({ selection: 'absent' });
+    const observed = await api.map({ filePath: 'shared.html', projectKey: 'desk' });
+    expect(observed.text).toContain('desk/app.html');
+    expect(observed.text).not.toContain('Check call:');
+    expect(observed.answer).toMatchObject({ value: { checkCall: null } });
+    const noLinks = await api.map({ filePath: 'desk/unrelated.html' });
+    expect(noLinks.answer).toMatchObject({ value: { rows: [], role: 'template' } });
+    expect(noLinks.text).toContain('No linked feature');
+
+    const first = await api.map({ filePath, page: { size: 1 } });
+    const next = follow(first.text, 'Next');
+    expect((await api.call(next.name, next.arguments)).answer).toMatchObject({ result: 'answered' });
+    expect((await api.map({ ...next.arguments, query: 'Badge' })).answer).toMatchObject({ result: 'invalid' });
+    save('desk/intake.ts', local.replace('[Badge]', '[]'));
+    const stale = await api.call(next.name, next.arguments);
+    expect(stale.answer).toMatchObject({ result: 'invalid', value: { nextCall: null } });
+    expect(stale.text).not.toContain('Check call:');
+    const rerouted = await api.map({ filePath });
+    expect(rerouted.answer).toEqual(usage('shared.html'));
+    const shared = follow(rerouted.text, 'Related template');
+    expect(shared.arguments.filePath).toBe('shared.html');
+    expect((await api.call(shared.name, shared.arguments)).answer)
+      .toMatchObject({ value: { authored: false, checkCall: null } });
+    save('desk/intake.ts', local);
+    expect((await api.map({ filePath })).answer).toEqual(usage('desk/intake.ts'));
+  } finally {
+    await api.dispose();
+    seed.dispose();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 90_000);
+
+test('a size-zero file list can select a sole non-app project without treating an HTML file as a feature', async () => {
+  const app = routerReviewApp();
+  const api = client(app.root);
+  try {
+    app.save('app.ts', 'export const text = 1;');
+    app.save('app.html', 'plain');
+    const first = await api.map({ view: 'files', page: { size: 0 } });
+    expect(first.answer).toMatchObject({ result: 'answered', page: { returnedRows: 0 }, value: { view: 'files', rows: [] } });
+    const next = follow(first.text, 'Next');
+    const files = await api.call(next.name, next.arguments);
+    expect(files.text).toContain('app.html');
+    expect(files.text).not.toContain('template owner');
+  } finally {
+    await api.dispose();
+    app.dispose();
+  }
+});
+
+test('search covers the entire feature set and does not echo unbounded route aliases', async () => {
+  const app = routerReviewApp();
+  const api = client(app.root);
+  try {
+    const long = 'a'.repeat(14_000);
+    const paths = ['archive', long, 'second', 'third', 'fourth', 'last-place'];
+    app.save('app.ts', declarations.replace("path:'archive'", 'path:' + JSON.stringify(paths)));
+    const zero = await api.map({ query: 'last-place', page: { size: 0 } });
+    expect(zero.answer).toMatchObject({ page: { returnedRows: 0, totalRows: 1 }, value: { rows: [] } });
+    const start = follow(zero.text, 'Next');
+    expect(start.arguments.query).toBe('last-place');
+    const page = await api.call(start.name, start.arguments);
+    expect(page.answer).toMatchObject({ page: { totalRows: 1 }, value: {
+      rows: [{ abbreviated: true, pathCount: paths.length, source: { filePath: 'app.ts' }, kind: 'route' }],
+      nextCall: null,
+    } });
+    expect(page.text).toContain('Abbreviated');
+    expect(JSON.stringify(page)).not.toContain(long.slice(0, 400));
+    const miss = await api.map({ query: 'no-such-route' });
+    expect(miss.answer).toMatchObject({ value: { rows: [], templateCall: null } });
+    expect(miss.text).toContain('applied routes');
+  } finally {
+    await api.dispose();
+    app.dispose();
   }
 }, 90_000);
 
@@ -91,7 +227,7 @@ test('file maps and project browsing preserve the exact scope of the next task',
       })]), checkCall: check,
     } });
     expect((await api.call(check.name, check.arguments)).answer).toMatchObject({ result: 'answered' });
-    expect((await api.map({ filePath: 'app.html', projectKey: 'different' })).answer)
+    expect((await api.call('aurelia_check', { filePath: 'app.html', projectKey: 'different' })).answer)
       .toMatchObject({ selection: 'absent' });
     expect((await api.map({ filePath: 'absent.html' })).answer).toMatchObject({ selection: 'absent' });
     expect((await api.map({ view: 'features', page: again.arguments.page })).answer)

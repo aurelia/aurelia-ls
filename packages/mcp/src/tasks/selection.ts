@@ -68,7 +68,7 @@ export function selectProject(context: Context, input: ProjectInput, task: strin
   }
   if (projectKey && !filePath) return { projectKey };
 
-  const pageInput = { size: map?.page?.size ?? choicePolicy.maxSize, cursor: browse ? map?.page?.cursor : undefined };
+  const pageInput = { size: map?.page?.size ?? choicePolicy.maxSize, cursor: map?.page?.cursor };
   // File admission is independent of candidate shape and template compilation.
   // Never scan app worlds or infer the owner from a path prefix.
   const source = filePath ? context.runtime.authoredSourceOwnership({
@@ -78,6 +78,9 @@ export function selectProject(context: Context, input: ProjectInput, task: strin
   if (owners && !browse) {
     const owner = projectKey ? owners.find(row => row.projectKey === projectKey) : owners.length === 1 ? owners[0] : null;
     if (owner) return { projectKey: owner.projectKey, owner };
+    // A dependency can belong to another project or have no authored owner.
+    // A named consumer must still prove an exact link before showing a match.
+    if (map && projectKey) return { projectKey };
   }
   const projects = source ? undefined : context.runtime.summary({
     projectPage: pageInput, pagePolicy: choicePolicy, inquiryProfile: 'mcp-orientation',
@@ -87,8 +90,11 @@ export function selectProject(context: Context, input: ProjectInput, task: strin
   if (projects && !browse) {
     const [only] = projects.value.appCandidates;
     if (only && projects.value.appCandidates.length === 1) return { projectKey: only.projectKey };
-    if (!only && projects.page?.totalRows === 1) {
-      const row = projects.value.projects[0];
+    if (!only && projects.page?.totalRows === 1 && !projects.page.cursorProblem) {
+      // A zero-size feature/file request can still select a sole non-app
+      // project. No project row was requested on its behalf.
+      const [row] = projects.value.projects.length ? projects.value.projects
+        : context.runtime.summary({ projectPage: { size: 1 }, inquiryProfile: 'mcp-orientation' }).value.projects;
       if (row) return { projectKey: row.projectKey };
     }
   }
@@ -106,9 +112,10 @@ export function selectProject(context: Context, input: ProjectInput, task: strin
     : projects!.value.projects.map(({ projectKey, rootDir, shapeKind, sourceFiles }) =>
       ({ projectKey, rootDir, shapeKind, sourceFiles }));
   const choices = items.map(row => ({
-    ...row, mapCall: mapCall({ workspaceRoot, projectKey: row.projectKey, filePath, view: browse ? undefined : map?.view, query: map?.query }),
+    ...row, mapCall: mapCall({ workspaceRoot, projectKey: row.projectKey, filePath }),
   }));
   const missing = !page.totalRows || projectKey != null;
+  const projectsCall = filePath && !page.totalRows ? mapCall({ workspaceRoot, view: 'projects' }) : null;
   const nextCall = mapNext({ workspaceRoot, filePath, view: 'projects' }, page);
   const scope = filePath ? 'authored file owners' : 'workspace projects';
   const summary = browse ? `Browsing ${scope}.`
@@ -121,8 +128,12 @@ export function selectProject(context: Context, input: ProjectInput, task: strin
       + (nextCall ? ' More available.' : '')
       + (projects ? ` App candidates: ${projects.value.appCandidates.length}.` : ''),
     ...(nextCall ? ['Next call: ' + JSON.stringify(nextCall)] : []),
-    ...choices.map(({ mapCall, ...row }) => 'Project: ' + JSON.stringify(row)),
-    ...(choices.length ? ['Map call: ' + JSON.stringify(choices[0]!.mapCall)] : []),
+    ...items.map(row => 'Project: ' + JSON.stringify(row)),
+    ...(choices.length ? [(choices.length === 1 ? 'Map call: ' : 'Example map call: ') + JSON.stringify(choices[0]!.mapCall)] : []),
+    ...(projectsCall ? [
+      'To inspect a dependency, retry map with filePath and the consuming projectKey.',
+      'Projects call: ' + JSON.stringify(projectsCall),
+    ] : []),
   ];
   return {
     answer: {
@@ -131,7 +142,7 @@ export function selectProject(context: Context, input: ProjectInput, task: strin
       coverage: browse ? basis.coverage : Coverage.NotApplicable, summary, page,
       value: {
         view: 'projects', choices, filePath, appCandidates: projects?.value.appCandidates.length,
-        more: nextCall != null, nextCall,
+        more: nextCall != null, nextCall, projectsCall,
       },
     },
     text: lines.map(oneLine).join('\n'),
