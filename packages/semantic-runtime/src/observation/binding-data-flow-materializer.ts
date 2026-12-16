@@ -59,7 +59,10 @@ import {
   CheckerExpressionTypeEvaluationResultKind,
   CheckerExpressionTypeOpenKind,
 } from '../type-system/expression-type-evaluation.js';
-import type { RuntimeAssignmentValueConverterWritebackStage } from '../type-system/value-converter-writeback.js';
+import {
+  type RuntimeAssignmentValueConverterWritebackStage,
+  RuntimeValueConverterWritebackStageState,
+} from '../type-system/value-converter-writeback.js';
 import {
   CheckerExpressionTypeEvaluationContext,
 } from '../type-system/expression-type-context.js';
@@ -1050,6 +1053,13 @@ class RuntimeBindingDataFlowDraftMaterializer {
       targetTypes.targetValueType,
       sourceProjection.sourceAssignmentValueType,
       sourceProjection.targetToSourceValueType,
+      // Missing fromView and a generic T -> T can both preserve the input
+      // projection. Equal display strings alone do not prove that lineage.
+      sourceProjection.valueConverterWritebackStages.every(stage =>
+        stage.state === RuntimeValueConverterWritebackStageState.Type
+        && stage.inputType?.productHandle != null
+        && stage.inputType.productHandle === stage.outputType?.productHandle
+      ),
       target.valueChannel,
       target.targetAccess,
     );

@@ -129,14 +129,12 @@ export class SelectValueObserverChannelDrafts {
     const valueDomain = uniqueStrings(optionValues.flatMap((option) => option.valueDomain));
     const primitiveValueDomain = uniquePrimitiveValueDomain(optionValues);
     const sourceShape = this.selectMultipleSourceShape(`${local}:source`, readSourceType());
-    const runtimeValueType = this.selectOptionRuntimeValueType(
+    const runtimeValueType = this.selectOptionValueType(
       `${local}:select-multiple-option-domain`,
       binding,
-      targetAccess.propertyType,
       optionValues,
-      sourceShape.elementType ?? null,
       valueDomain,
-      primitiveValueDomain,
+      sourceShape.elementType ?? targetAccess.propertyType,
     );
     if (runtimeValueType == null) {
       return {
@@ -267,7 +265,7 @@ export class SelectValueObserverChannelDrafts {
     }
     const valueDomain = uniqueStrings(optionValues.flatMap((option) => option.valueDomain));
     const primitiveValueDomain = uniquePrimitiveValueDomain(optionValues);
-    const optionValueType = this.selectDynamicOptionValueType(
+    const optionValueType = this.selectOptionValueType(
       `${local}:select-dynamic-option-domain`,
       binding,
       optionValues,
@@ -306,24 +304,13 @@ export class SelectValueObserverChannelDrafts {
     };
   }
 
-  private selectDynamicOptionValueType(
-    local: string,
-    binding: PropertyBinding,
-    optionValues: readonly BindingValueExpression[],
-    valueDomain: readonly string[],
-  ): CheckerTypeReference | null {
-    if (valueDomain.length > 0 && optionValues.every(optionHasLiteralDomain)) {
-      return this.owner.types.stringLiteralDomainType(local, valueDomain, binding.sourceAddressHandle);
-    }
-    return this.optionValueUnionType(local, binding, optionValues);
-  }
-
   private selectDynamicRuntimeValueType(
     sourceType: CheckerTypeReference | null,
     optionValueType: CheckerTypeReference | null,
     valueDomain: readonly string[],
   ): CheckerTypeReference | null {
-    if (sourceType == null || !this.sourceTypeSupportsDynamicSelect(sourceType, optionValueType, valueDomain)) {
+    if (sourceType == null || (optionValueType == null && valueDomain.length > 0)
+      || !this.sourceTypeSupportsDynamicSelect(sourceType, optionValueType, valueDomain)) {
       return null;
     }
     return sourceType;
@@ -434,14 +421,12 @@ export class SelectValueObserverChannelDrafts {
     }
     const valueDomain = uniqueStrings(optionValues.flatMap((option) => option.valueDomain));
     const primitiveValueDomain = uniquePrimitiveValueDomain(optionValues);
-    const runtimeValueType = this.selectOptionRuntimeValueType(
+    const runtimeValueType = this.selectOptionValueType(
       `${local}:select-option-domain`,
       binding,
-      targetAccess.propertyType,
       optionValues,
-      readSourceType(),
       valueDomain,
-      primitiveValueDomain,
+      readSourceType() ?? targetAccess.propertyType,
     );
     if (runtimeValueType == null) {
       return {
@@ -452,7 +437,7 @@ export class SelectValueObserverChannelDrafts {
         isCollection: false,
         usesCustomMatcher,
         observerCouplings: selectSingleObserverCouplings(usesCustomMatcher),
-        openReason: 'SelectValueObserver did not expose any static or TypeChecker-backed <option> value type for the single-select value channel.',
+        openReason: 'SelectValueObserver could not close a single-select value type covering all <option> values.',
         openReasonKinds: [OpenSeamReasonKind.BindingValueChannelSelectOptionDomainOpen],
       };
     }
@@ -474,41 +459,38 @@ export class SelectValueObserverChannelDrafts {
     };
   }
 
-  private selectOptionRuntimeValueType(
+  private selectOptionValueType(
     local: string,
     binding: PropertyBinding,
-    fallbackType: CheckerTypeReference | null,
     optionValues: readonly BindingValueExpression[],
-    sourceType: CheckerTypeReference | null,
     valueDomain: readonly string[],
-    primitiveValueDomain: readonly RuntimeBindingPrimitiveValue[],
+    emptyFallback: CheckerTypeReference | null = null,
   ): CheckerTypeReference | null {
-    if (valueDomain.length > 0 && optionValues.every(optionHasLiteralDomain)) {
-      return this.owner.types.primitiveLiteralDomainType(local, primitiveValueDomain, binding.sourceAddressHandle)
-        ?? this.owner.types.stringLiteralDomainType(local, valueDomain, binding.sourceAddressHandle);
+    if (optionValues.length === 0) return emptyFallback;
+    // The string domain can stand in for the type only when it covers every option.
+    // A numeric model literal still needs its checker type alongside a placeholder.
+    if (valueDomain.length > 0 && optionValues.every(option => option.valueDomain.length > 0)) {
+      return this.owner.types.stringLiteralDomainType(local, valueDomain, binding.sourceAddressHandle);
     }
-    return this.optionValueUnionType(local, binding, optionValues)
-      ?? sourceType
-      ?? fallbackType;
-  }
-
-  private optionValueUnionType(
-    local: string,
-    binding: PropertyBinding,
-    optionValues: readonly BindingValueExpression[],
-  ): CheckerTypeReference | null {
-    const typed = optionValues.flatMap(option => option.valueType ? [option.valueType] : []);
-    const literals = uniquePrimitiveValueDomain(optionValues.filter(option => option.valueType == null));
+    // Bound string literals have a synthetic type, unlike static strings. Project
+    // both from their literal values in the same checker as the typed options.
+    const typed: CheckerTypeReference[] = [];
+    const literalOptions: BindingValueExpression[] = [];
+    for (const option of optionValues) {
+      if (option.valueType != null && option.valueDomain.length === 0) typed.push(option.valueType);
+      else literalOptions.push(option);
+    }
+    const literals = uniquePrimitiveValueDomain(literalOptions);
     const checker = typed.length > 0 ? this.owner.types.readTypeShape(typed[0]!)?.carrier?.checker : undefined;
     const literalType = this.owner.types.primitiveLiteralDomainType(`${local}:literal-options`, literals, binding.sourceAddressHandle, checker);
     if (literalType) typed.push(literalType);
-    return this.owner.types.unionValueType(`${local}:typed-options`, typed, binding.sourceAddressHandle);
+    const union = this.owner.types.unionValueType(`${local}:typed-options`, typed, binding.sourceAddressHandle);
+    // A display-only union (e.g. a synthetic object model beside a literal)
+    // cannot justify treating the primitive subset as the complete option type.
+    return optionValues.some(option => option.primitiveValueDomain.length > 0)
+      && this.owner.types.readTypeShape(union)?.carrier == null ? null : union;
   }
 
-}
-
-function optionHasLiteralDomain(option: BindingValueExpression): boolean {
-  return option.primitiveValueDomain.length > 0 || option.valueDomain.length > 0;
 }
 
 function uniquePrimitiveValueDomain(

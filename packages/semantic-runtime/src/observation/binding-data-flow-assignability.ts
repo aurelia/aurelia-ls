@@ -37,6 +37,7 @@ import {
 } from '../type-system/type-shape.js';
 import type { ProductDetailReadView } from '../kernel/product-details.js';
 import type { ProductHandle } from '../kernel/handles.js';
+import { OpenSeamReasonKind } from '../kernel/open-seam.js';
 import {
   RuntimeBindingTargetAccessStrategy,
   RuntimeBindingTargetKind,
@@ -55,6 +56,7 @@ import {
   RuntimeBindingDataFlowTypeMismatchKind,
   type RuntimeBindingPrimitiveValue,
   type RuntimeBindingValueChannel,
+  RuntimeBindingValueChannelAuthority,
   RuntimeBindingValueChannelCouplingKind,
   RuntimeBindingValueChannelKind,
 } from './runtime-binding-observation.js';
@@ -110,6 +112,7 @@ export class BindingDataFlowAssignabilityEvaluator {
     targetValueType: CheckerTypeReference | null,
     sourceAssignmentValueType: CheckerTypeReference | null,
     targetToSourceValueType: CheckerTypeReference | null,
+    preservesChannelType: boolean,
     valueChannel: RuntimeBindingValueChannel | null,
     targetAccess: RuntimeBindingTargetAccess | null,
   ): BindingDataFlowAssignability {
@@ -117,7 +120,7 @@ export class BindingDataFlowAssignabilityEvaluator {
       ? this.isSourceAssignableToTarget(sourceType, targetValueType, valueChannel, targetAccess)
       : null;
     const targetToSourceAssignable = bindingDataFlowDirectionIncludesTargetToSource(direction)
-      ? this.isTargetAssignableToSource(targetToSourceValueType, sourceAssignmentValueType, valueChannel)
+      ? this.isTargetAssignableToSource(targetToSourceValueType, sourceAssignmentValueType, valueChannel, preservesChannelType)
       : null;
     return {
       sourceToTargetAssignable,
@@ -165,6 +168,7 @@ export class BindingDataFlowAssignabilityEvaluator {
     valueChannel: RuntimeBindingValueChannel | null,
     targetAccess: RuntimeBindingTargetAccess | null,
   ): boolean | null {
+    if (selectCollectionDomainOpen(valueChannel)) return null;
     const setter = this.nativeDomStringSetter(targetAccess, valueChannel);
     if (setter === 'type-dependent') return null;
     if (setter === 'dom-string') {
@@ -399,7 +403,15 @@ export class BindingDataFlowAssignabilityEvaluator {
     targetType: CheckerTypeReference | null,
     sourceType: CheckerTypeReference | null,
     valueChannel: RuntimeBindingValueChannel | null,
+    preservesChannelType: boolean,
   ): boolean | null {
+    if (valueChannel?.channelKind === RuntimeBindingValueChannelKind.SelectSingleOptionValue
+      || valueChannel?.channelKind === RuntimeBindingValueChannelKind.SelectDynamicOptionValue) {
+      // Never substitute option literals for a fromView result (including an open one).
+      if (!preservesChannelType) return this.isTypeAssignable(targetType, sourceType);
+      if (valueChannel.authority === RuntimeBindingValueChannelAuthority.Open) return null;
+    }
+    if (selectCollectionDomainOpen(valueChannel)) return null;
     const valueDomain = valueChannel?.valueDomain ?? [];
     const primitiveValueDomain = this.primitiveValueDomain(valueChannel);
     if (valueChannel?.channelKind === RuntimeBindingValueChannelKind.CheckedDynamicModelValue) {
@@ -411,9 +423,14 @@ export class BindingDataFlowAssignabilityEvaluator {
       return null;
     }
     if (bindingValueChannelMutatesCollection(valueChannel)) {
+      // SelectValueObserver mutates the selected array in place with option
+      // values. It does not assign the result of a scalar fromView call.
+      const mutationType = valueChannel?.channelKind === RuntimeBindingValueChannelKind.SelectMultipleOptionValues
+        ? valueChannel.runtimeValueType
+        : targetType;
       return primitiveValueDomain.length > 0
         ? this.isPrimitiveDomainAssignableToSourceMutation(primitiveValueDomain, sourceType, valueChannel)
-        : this.isTypeAssignableToSourceMutationValue(targetType, sourceType, valueChannel);
+        : this.isTypeAssignableToSourceMutationValue(mutationType, sourceType, valueChannel);
     }
     const checkerAssignable = this.isTypeAssignable(targetType, sourceType);
     if (checkerAssignable != null) {
@@ -428,6 +445,10 @@ export class BindingDataFlowAssignabilityEvaluator {
   private primitiveValueDomain(
     valueChannel: RuntimeBindingValueChannel | null,
   ): readonly RuntimeBindingPrimitiveValue[] {
+    // In a select with typed models and a placeholder the listed primitives
+    // are only a subset. Prefer the full checker type for array reads and writes.
+    if (valueChannel?.channelKind === RuntimeBindingValueChannelKind.SelectMultipleOptionValues
+      && this.typeAccess.readTypeShape(valueChannel.runtimeValueType)?.carrier != null) return [];
     const direct = valueChannel?.primitiveValueDomain ?? [];
     return direct.length > 0
       ? direct
@@ -635,6 +656,15 @@ export class BindingDataFlowAssignabilityEvaluator {
       ? false
       : checkerPrimitiveTypeAssignableToType(checker, 'boolean', valueType);
   }
+}
+
+/** A missing option type or unresolved multiple mode is distinct from an open collection source. */
+function selectCollectionDomainOpen(channel: RuntimeBindingValueChannel | null): boolean {
+  if (channel?.authority !== RuntimeBindingValueChannelAuthority.Open) return false;
+  return channel.channelKind === RuntimeBindingValueChannelKind.SelectDynamicOptionValue
+    || (channel.channelKind === RuntimeBindingValueChannelKind.SelectMultipleOptionValues
+      && (channel.openReasonKinds.includes(OpenSeamReasonKind.BindingValueChannelSelectOptionDomainOpen)
+        || channel.openReasonKinds.includes(OpenSeamReasonKind.BindingValueChannelSelectOptionValueOpen)));
 }
 
 /** Returns whether a binding value-channel mutates an authored collection source instead of assigning the source slot. */
