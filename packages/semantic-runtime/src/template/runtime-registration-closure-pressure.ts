@@ -353,6 +353,8 @@ function programmaticUsePressure(emission: AureliaAppWorldProjectEmission): Runt
   const compilerApiNames = new Set([
     'IExpressionParser',
     'ExpressionParser',
+    // Watch.add can publish parser inputs not present on any static header.
+    'Watch',
     'CustomExpression',
     'ITemplateCompiler',
     'TemplateCompiler',
@@ -1121,8 +1123,12 @@ function addRuntimeCompilationPressure(
   eventReasons: RuntimeRegistrationRequirementReason[],
 ): void {
   const entry = reason(
-    RuntimeRegistrationRequirementReasonKind.RuntimeTemplateCompilationRequired,
-    `Programmatic runtime compiler API '${exportName}' is used outside the browser-final handoff.`,
+    exportName === 'Watch'
+      ? RuntimeRegistrationRequirementReasonKind.ProgrammaticUseOpen
+      : RuntimeRegistrationRequirementReasonKind.RuntimeTemplateCompilationRequired,
+    exportName === 'Watch'
+      ? 'Programmatic Watch access may supply controller parser inputs outside the compiled definitions.'
+      : `Programmatic runtime compiler API '${exportName}' is used outside the browser-final handoff.`,
     [fileName, exportName],
   );
   resourceReasons.push(entry);

@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 
-import type { ComputationRead, ComputationReadValidation } from '../kernel/computation-lifecycle.js';
+import type { ComputationDomainReadProjection, ComputationRead, ComputationReadValidation } from '../kernel/computation-lifecycle.js';
 import { SemanticRuntimeAnalysisCurrentnessError } from '../kernel/analysis-currentness.js';
 import type { IdentityHandle, OpenSeamHandle, ProductHandle } from '../kernel/handles.js';
+import { isWatchOnlyDefinitionSeam } from '../resources/watch-definition.js';
 import type { ProductDetailReadView } from '../kernel/product-details.js';
 import type {
-  KernelMaterializationReadView,
   KernelReadProjectionRevision,
   KernelReadProjectionRevisionView,
 } from '../kernel/store.js';
@@ -55,7 +55,7 @@ import {
 } from '../evaluation/function-execution.js';
 import { EvaluationStringValue } from '../evaluation/values.js';
 
-type TemplateCompilerClosureReadView = Pick<KernelMaterializationReadView, 'readMaterializationsByOwner'>;
+type TemplateCompilerClosureReadView = Pick<ComputationDomainReadProjection, 'readMaterializationsByOwner' | 'readOpenSeam'>;
 type TemplateCompilerReadStore = TemplateCompilerClosureReadView
   & ProductDetailReadView
   & KernelReadProjectionRevisionView;
@@ -703,6 +703,7 @@ function compilerScopeClosure(
     .filter((owner) => !supportedOwners.has(owner))
     .sort();
   const openSeamHandles = [...new Set(materializations.flatMap((materialization) => materialization.openSeamHandles))]
+    .filter(handle => !isWatchOnlyDefinitionSeam(store.readOpenSeam?.(handle)))
     .sort();
   return new TemplateCompilerScopeClosure(
     unsupportedContainerIdentityHandles.length === 0 && openSeamHandles.length === 0

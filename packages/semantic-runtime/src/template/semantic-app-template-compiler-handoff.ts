@@ -49,6 +49,7 @@ import {
   TemplateCompilerSourceCompiledTemplateUnavailable,
   type TemplateCompilerCompiledHandoffLocalFamilyProjection,
   type TemplateCompilerCompiledHandoffSpreadClosure,
+  type TemplateCompilerCompiledHandoffSpreadExpressionEntry,
   type TemplateCompilerCompiledHandoffAddress,
   type TemplateCompilerCompiledHandoffValue,
 } from './template-compiler-compiled-handoff-value.js';
@@ -159,6 +160,8 @@ export class SemanticAppTemplateCompilerHandoffBatch {
       readonly specifier: string | null;
       readonly sourcePath: string;
     }[],
+    /** Controller.createWatchers parser calls that remain after template compilation. */
+    readonly watcherExpressions: readonly TemplateCompilerCompiledHandoffSpreadExpressionEntry[],
   ) {}
 }
 
@@ -306,7 +309,7 @@ export function materializeSemanticAppTemplateCompilerHandoffs(
         stableKeys: [refusal.kind],
       });
     }
-    const requirements = projectSemanticAppRuntimeRegistrationRequirements(
+    const { requirements, watcherExpressions } = projectSemanticAppRuntimeRegistrationRequirements(
       emission,
       materialized.flatMap((entry) => entry.requirementInputs),
       store,
@@ -326,6 +329,7 @@ export function materializeSemanticAppTemplateCompilerHandoffs(
       inputs.sourcePaths,
       inputs.potentialRuntimeContentHook,
       inputs.packageImports,
+      watcherExpressions,
     );
     app.requireCurrent();
     return batch;

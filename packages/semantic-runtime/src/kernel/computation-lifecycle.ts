@@ -1,4 +1,5 @@
-import type { HotDetailHandle, KernelRecordHandle, ProductHandle } from './handles.js';
+import type { HotDetailHandle, KernelRecordHandle, OpenSeamHandle, ProductHandle } from './handles.js';
+import type { OpenSeam } from './open-seam.js';
 import type { HotDetailSlot } from './hot-details.js';
 import type {
   MaterializationOwnerHandle,
@@ -231,6 +232,8 @@ export interface ComputationRead {
  * The resulting read must account for every value consumed through this view.
  */
 export interface ComputationDomainReadProjection extends ProductDetailReadView, KernelReadProjectionRevisionView {
+  /** Projections without exact seam evidence (including prospective carries) must remain conservative. */
+  readOpenSeam?(handle: OpenSeamHandle): OpenSeam | null;
   readMaterializationsByOwner(ownerHandle: MaterializationOwnerHandle): readonly MaterializationRecord[];
 }
 
@@ -253,6 +256,10 @@ class ComputationDomainReadProjectionAuthority implements ComputationDomainReadP
 
   readProjectionRevision() {
     return this.delegate().readProjectionRevision();
+  }
+
+  readOpenSeam(handle: OpenSeamHandle): OpenSeam | null {
+    return this.delegate().readOpenSeam?.(handle) ?? null;
   }
 
   readMaterializationsByOwner(
@@ -1177,6 +1184,10 @@ export class ComputationRun implements KernelPublicationContext {
     );
     const candidateDomainReadProjection: ComputationDomainReadProjection = Object.freeze({
       readProjectionRevision: () => this.publications.readProjectionRevision(),
+      readOpenSeam: (handle: OpenSeamHandle) => {
+        const record = this.publications.read(handle);
+        return record?.kind === 'open-seam' ? record : null;
+      },
       readMaterializationsByOwner: (ownerHandle: MaterializationOwnerHandle) =>
         this.readProjectedMaterializationsByOwner(ownerHandle),
       readProductDetail: <TDetail>(slot: ProductDetailSlot<TDetail>, productHandle: ProductHandle) =>

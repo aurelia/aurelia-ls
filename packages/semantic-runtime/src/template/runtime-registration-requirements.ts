@@ -10,6 +10,7 @@ import {
 import type { ExpressionAstNode } from '../expression/ast.js';
 import { bindingBehaviorProjectsThroughValueConverter } from '../expression/binding-behavior-bind-effects.js';
 import { ExpressionParseResultKind } from '../expression/parse-result-algebra.js';
+import { projectRuntimeExpressionAstValue } from '../expression/runtime-ast-value.js';
 import { parseI18nTranslationKeyInterpolation } from '../i18n/key-evaluation-result.js';
 import type { ProductHandle, IdentityHandle } from '../kernel/handles.js';
 import type { ProductDetailReadView } from '../kernel/product-details.js';
@@ -31,6 +32,8 @@ import {
 import type { BuiltInResourceEmission } from '../resources/built-in-resource-catalog-materializer.js';
 import type { BindingBehaviorDefinition } from '../resources/binding-behavior-definition.js';
 import { ResourceDefinitionKind } from '../resources/resource-kind.js';
+import { ResourceProductDetails } from '../resources/product-details.js';
+import { hasOpenWatchMetadata, WatchExpressionKind, WatchPropertyKeyKind } from '../resources/watch-definition.js';
 import { checkerSymbolValueType, checkerValueImportName } from '../type-system/checker-node-helpers.js';
 import { checkerRawTypeAssignable } from '../type-system/checker-type-assignability.js';
 import { CheckerStrictTrueComparisonKind } from '../type-system/checker-type-member-surface.js';
@@ -60,6 +63,9 @@ import {
 } from './runtime-registration-closure-pressure.js';
 import { RuntimeSpreadCompilationHandoffState } from './runtime-spread-compilation-handoff.js';
 import { RuntimeCompositionCompilerDemand } from './runtime-composition-compiler-demand.js';
+import { TemplateCompilationCohortKind } from './template-compilation-cohort.js';
+import type { TemplateCompilerWorldEmission } from './compiler-world-materializer.js';
+import { sourceReference, type TemplateCompilerCompiledHandoffSpreadExpressionEntry } from './template-compiler-compiled-handoff-value.js';
 import { nodeObserverDemandForFamily } from './runtime-node-observer-demand.js';
 import type { TemplateCompilerContextFamilyValueRow } from './template-compiler-context-family-value.js';
 import type { TemplateInstruction } from './instruction-ir.js';
@@ -136,7 +142,7 @@ export function projectSemanticAppRuntimeRegistrationRequirements(
   compilerInputs: readonly RuntimeRegistrationRequirementCompilerInput[],
   store: KernelStore,
   cohortReasons: readonly RuntimeRegistrationRequirementReason[] = [],
-): SemanticAppRuntimeRegistrationRequirements {
+) {
   const resourceReasons: RuntimeRegistrationRequirementReason[] = [];
   const rendererReasons: RuntimeRegistrationRequirementReason[] = [];
   const eventReasons: RuntimeRegistrationRequirementReason[] = [];
@@ -167,7 +173,9 @@ export function projectSemanticAppRuntimeRegistrationRequirements(
   rendererReasons.push(...closurePressure.renderers);
   eventReasons.push(...closurePressure.eventModifier);
 
-  const resourceUses = collectRuntimeHtmlResourceUses(appEmission, compilerInputs, resourceReasons, rendererReasons, eventReasons);
+  const { resourceUses, watcherExpressions } = collectRuntimeHtmlResourceUses(
+    appEmission, compilerInputs, store, resourceReasons, rendererReasons, eventReasons,
+  );
   const observerReasons = [...closurePressure.nodeObserverLocator];
   const targets: RuntimeNodeObserverTarget[] = [];
   const rendererProjection = collectRendererUses(
@@ -204,7 +212,7 @@ export function projectSemanticAppRuntimeRegistrationRequirements(
     }
   }
   observerReasons.push(...resourceReasons, ...rendererReasons);
-  return new SemanticAppRuntimeRegistrationRequirements(
+  const requirements = new SemanticAppRuntimeRegistrationRequirements(
     resourceSelection ?? conservativeSelection(
       RuntimeRegistrationRequirementGroupKind.RuntimeHtmlDefaultResources,
       runtimeHtmlDefaultResourcesGroup,
@@ -226,15 +234,17 @@ export function projectSemanticAppRuntimeRegistrationRequirements(
       reasons: dedupeReasons(observerReasons),
     },
   );
+  return { requirements, watcherExpressions };
 }
 
 function collectRuntimeHtmlResourceUses(
   appEmission: AureliaAppWorldProjectEmission,
   inputs: readonly RuntimeRegistrationRequirementCompilerInput[],
+  store: KernelStore,
   resourceReasons: RuntimeRegistrationRequirementReason[],
   rendererReasons: RuntimeRegistrationRequirementReason[],
   eventReasons: RuntimeRegistrationRequirementReason[],
-): readonly RequirementUse[] {
+) {
   const configured = appEmission.appWorld.configuredResources.catalogEmission.resources;
   const byDefinition = new Map(configured.flatMap((emission) => emission.definition?.productHandle == null
     ? []
@@ -248,6 +258,15 @@ function collectRuntimeHtmlResourceUses(
   const expressionDemand: ExpressionResourceDemand = {
     store: appEmission.templates.expressionWorld.projector.publication, byResource, uses, reasons: resourceReasons,
   };
+  const watchers = controllerWatchDemand(store, expressionDemand);
+  // A root or a route can own a controller even without a compiled template.
+  for (const { definition, cohorts } of appEmission.templates.cohortPlan.ownerPlans) {
+    for (const cohort of cohorts) {
+      if (cohort.kind === TemplateCompilationCohortKind.App) {
+        watchers.visit(definition.productHandle, cohort.parentCompilerWorld);
+      }
+    }
+  }
   const compositionDemand = new RuntimeCompositionCompilerDemand(appEmission.templates.resources, inputs);
   for (const input of inputs) {
     const family = input.family;
@@ -272,6 +291,9 @@ function collectRuntimeHtmlResourceUses(
     }
     const parses = new Map(spreads.expressionParses.map((parse) => [parse.productHandle, parse]));
     const runtimeRendering = input.resource.runtimeAnalysis.runtimeRendering;
+    for (const controller of input.resource.runtimeAnalysis.runtimeComposition.composedControllers) {
+      watchers.visit(controller.definitionProductHandle, input.resource.compilation.compilerWorld);
+    }
     const planned = input.resource.runtimeAnalysis.expressionResourcePlan.entries;
     const unplannedTransfers = new Map(runtimeRendering.dynamicExpressionParses.map(parse => [parse.productHandle, parse]));
     for (const entry of planned) unplannedTransfers.delete(entry.expressionProductHandle);
@@ -328,6 +350,7 @@ function collectRuntimeHtmlResourceUses(
       }
       const reference = instructionResourceReference(instruction);
       if (reference == null) continue;
+      watchers.visit(reference.definitionProductHandle, input.resource.compilation.compilerWorld);
       const emission = builtInEmissionForReference(reference, byDefinition, byResource);
       if (emission == null) {
         if (reference.definitionProductHandle == null || reference.resourceProductHandle == null) {
@@ -390,7 +413,52 @@ function collectRuntimeHtmlResourceUses(
       eventReasons.push(laneReason);
     }
   }
-  return [...uses.values()];
+  return { resourceUses: [...uses.values()], watcherExpressions: watchers.entries };
+}
+
+/** A controller's watch metadata is separate from its template instructions.
+ * The controller only asks IExpressionParser for strings, not functions or numeric/symbol keys. */
+function controllerWatchDemand(store: KernelStore, demand: ExpressionResourceDemand) {
+  const entries: TemplateCompilerCompiledHandoffSpreadExpressionEntry[] = [];
+  const seen = new Map<ProductHandle, Set<ProductHandle>>();
+  function visit(handle: ProductHandle | null, compiler: TemplateCompilerWorldEmission) {
+    if (handle == null) return;
+    const world = compiler.world.productHandle;
+    let definitions = seen.get(world);
+    if (!definitions) seen.set(world, definitions = new Set());
+    if (definitions.has(handle)) return;
+    definitions.add(handle);
+    const definition = store.readProductDetail(ResourceProductDetails.Definition, handle);
+    if (definition?.type !== ResourceDefinitionKind.CustomElement && definition?.type !== ResourceDefinitionKind.CustomAttribute) return;
+    const site = sourceReference(store, definition.sourceAddressHandle)?.label ?? definition.name;
+    const refuse = (detail: string) => demand.reasons.push(reason(
+      RuntimeRegistrationRequirementReasonKind.CompilerHandoffUnavailable,
+      `Cannot precompile controller watch for '${definition.name}' at ${site}: ${detail}`,
+      [world, handle, detail],
+    ));
+    if (hasOpenWatchMetadata(store, definition)) refuse('watch metadata is unresolved.');
+    for (const { expression } of definition.watches) {
+      if (expression.kind === WatchExpressionKind.DependencyCollectionFunction) continue;
+      const key = expression.propertyKey;
+      if (key?.kind === WatchPropertyKeyKind.Number || key?.kind === WatchPropertyKeyKind.Symbol) continue;
+      if (key?.kind !== WatchPropertyKeyKind.String || key.text == null) {
+        refuse('watch expression is unknown.');
+        continue;
+      }
+      const source = key.text;
+      const result = compiler.expressionParser.parse(source, 'IsProperty');
+      const ast = runtimeAcceptedBindingExpressionAstForResult(result);
+      const value = ast && projectRuntimeExpressionAstValue(ast, compiler.compilerTarget).value;
+      if (!ast || !value) {
+        refuse(`no exact IsProperty projection for ${JSON.stringify(source)}.`);
+        continue;
+      }
+      entries.push({ source, expressionType: 'IsProperty', value });
+      // The controller locator need not be the template's lexical scope.
+      collectUnplannedExpressionUses(ast, handle, world, null, demand);
+    }
+  }
+  return { visit, entries };
 }
 
 type CompositionSpreadOrigin = Exclude<RuntimeSpreadCompilationOrigin, { kind: 'template' }>;

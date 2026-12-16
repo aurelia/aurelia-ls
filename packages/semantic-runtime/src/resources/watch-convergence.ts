@@ -48,7 +48,6 @@ import {
   nullableConvergenceOpenForNode,
   nullableConvergenceOpenForRead,
   readObjectProperty,
-  readStaticClassProperty,
   targetReferenceForFunction,
 } from './resource-convergence-support.js';
 import {
@@ -112,6 +111,7 @@ export function readWatches(
   definitionObjectWatchesPolicy: WatchDefinitionObjectWatchesPolicy = WatchDefinitionObjectWatchesPolicy.Include,
 ): WatchRead {
   const publisher = new ResourceIssuePublisher(store);
+  const chain = targetClass == null ? [] : context.typeSystem?.readClassPrototypeChain(targetClass) ?? [targetClass];
   const reads = [
     ...(definitionObjectWatchesPolicy === WatchDefinitionObjectWatchesPolicy.Include
       ? readWatchListValue(
@@ -127,9 +127,21 @@ export function readWatches(
       )
       : []),
     ...readDecoratorWatches(store, context, publisher, `${local}:decorator`, targetClass, ownerIdentityHandle, provenanceHandle),
-    ...readWatchListExpression(store, context, publisher, `${local}:static`, readStaticClassProperty(targetClass, 'watches'), targetClass, ownerIdentityHandle, provenanceHandle, WatchContributionKind.StaticWatches),
+    ...readStaticWatches(store, context, publisher, `${local}:static`, chain, ownerIdentityHandle, provenanceHandle),
   ];
+  // Method decorators register on the first instance's constructor, not on
+  // every derived type. Type.watches, below, instead uses normal static lookup.
+  if (targetClass != null && chain.slice(1).some(base => base.members.some(member =>
+    ts.isMethodDeclaration(member) && !hasStaticModifier(member)
+    && ts.getDecorators(member)?.some(decorator => watchDecoratorCall(context.readNodeContext(base), decorator) != null)
+  ))) {
+    reads.push(openWatchEntry('Inherited method watch registration depends on construction order.', targetClass));
+  }
   return watchReadFromEntries(reads);
+}
+
+function openWatchEntry(summary: string, node: ts.Node): WatchEntryRead {
+  return new WatchEntryRead(null, null, new ConvergenceOpen(summary, node, [OpenSeamReasonKind.ResourceWatchOpen]));
 }
 
 function watchReadFromEntries(reads: readonly WatchEntryRead[]): WatchRead {
@@ -200,11 +212,11 @@ function readMemberWatchDecorators(
   provenanceHandle: ProvenanceHandle,
 ): readonly WatchEntryRead[] {
   const name = memberName(member);
-  if (name == null || !ts.canHaveDecorators(member)) {
+  if (!ts.canHaveDecorators(member)) {
     return [];
   }
   return (ts.getDecorators(member) ?? [])
-    .map((decorator, index) => readMethodWatchDecorator(store, context, publisher, `${local}:${name}:${index}`, decorator, member, targetClass, name, ownerIdentityHandle, provenanceHandle))
+    .map((decorator, index) => readMethodWatchDecorator(store, context, publisher, `${local}:${name ?? member.pos}:${index}`, decorator, member, targetClass, name, ownerIdentityHandle, provenanceHandle))
     .filter((entry): entry is WatchEntryRead => entry != null);
 }
 
@@ -212,6 +224,7 @@ function watchDecoratorCall(context: ResourceRecognitionContext, decorator: ts.D
   if (!ts.isCallExpression(decorator.expression)) return null;
   const kind = context.typeSystem && notificationDecorator(context.typeSystem, decorator.expression.expression);
   if (kind == null) return decoratorCallNamed(decorator, 'watch');
+  if (kind === 'wrapped-watch' || kind === 'open') return 'open' as const;
   return kind === 'watch' ? decorator.expression : null;
 }
 
@@ -226,6 +239,7 @@ function readClassWatchDecorator(
   provenanceHandle: ProvenanceHandle,
 ): WatchEntryRead | null {
   const call = watchDecoratorCall(context, decorator);
+  if (call === 'open') return openWatchEntry('Cannot close a possible watch through a decorator wrapper.', decorator);
   if (call == null) {
     return null;
   }
@@ -280,7 +294,7 @@ function readMethodWatchDecorator(
   decorator: ts.Decorator,
   member: ts.ClassElement,
   targetClass: ts.ClassLikeDeclarationBase,
-  methodName: string,
+  methodName: string | null,
   ownerIdentityHandle: IdentityHandle | null,
   provenanceHandle: ProvenanceHandle,
 ): WatchEntryRead | null {
@@ -288,6 +302,8 @@ function readMethodWatchDecorator(
   if (call == null) {
     return null;
   }
+  if (call === 'open') return openWatchEntry('Cannot close a possible watch through a decorator wrapper.', decorator);
+  if (methodName == null) return openWatchEntry('The watched callback has a computed name.', member);
   if (!ts.isMethodDeclaration(member) || hasStaticModifier(member)) {
     return publishWatchIssueEntry(
       store,
@@ -700,20 +716,27 @@ function watchMethodNameExpression(methodName: string, addressHandle: AddressHan
   );
 }
 
-function readWatchListExpression(
+function readStaticWatches(
   store: KernelStore,
   context: ResourceRecognitionContext,
   publisher: ResourceIssuePublisher,
   local: string,
-  expression: ts.Expression | null,
-  targetClass: ts.ClassLikeDeclarationBase | null,
+  chain: readonly ts.ClassLikeDeclarationBase[],
   ownerIdentityHandle: IdentityHandle | null,
   provenanceHandle: ProvenanceHandle,
-  contributionKind: WatchContributionKind,
 ): readonly WatchEntryRead[] {
-  return expression == null
-    ? []
-    : readWatchListValue(store, context, publisher, local, context.expressionReader.evaluateExpression(expression), targetClass, ownerIdentityHandle, provenanceHandle, contributionKind);
+  for (const owner of chain) {
+    const member = owner.members.find(candidate => hasStaticModifier(candidate) && memberName(candidate) === 'watches');
+    if (!member) continue;
+    if (!ts.isPropertyDeclaration(member) || !member.initializer) {
+      return [openWatchEntry('Static watches are not an initialized field.', member)];
+    }
+    const owningContext = context.readNodeContext(owner);
+    return readWatchListValue(store, owningContext, publisher, local,
+      owningContext.expressionReader.evaluateExpression(member.initializer), chain[0]!, ownerIdentityHandle,
+      provenanceHandle, WatchContributionKind.StaticWatches);
+  }
+  return [];
 }
 
 function readWatchListValue(
@@ -769,7 +792,8 @@ function watchReadPressure(
   read: EvaluationRead<EvaluationValue>,
 ): readonly WatchEntryRead[] {
   const open = convergenceOpenForReadPressure(summary, read)[0] ?? null;
-  return open == null ? [] : [new WatchEntryRead(null, null, open)];
+  return open == null ? [] : [new WatchEntryRead(null, null,
+    nullableConvergenceOpenForRead(summary, read, [OpenSeamReasonKind.ResourceWatchOpen]))];
 }
 
 function readWatchListEntry(

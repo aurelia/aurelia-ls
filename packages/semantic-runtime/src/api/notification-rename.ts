@@ -5,10 +5,9 @@ import { hasStaticModifier, readPropertyName, unwrapExpression } from '../evalua
 import { ExpressionParser } from '../expression/expression-parser.js';
 import { ExpressionParseResultKind } from '../expression/parse-result-algebra.js';
 import { visitExpressionAstNodes } from '../expression/parse-result-inspection.js';
-import { OpenSeamReasonKind } from '../kernel/open-seam.js';
 import type { KernelStore } from '../kernel/store.js';
 import { notificationDecorator } from '../observation/notification-decorator.js';
-import type { WatchDefinition } from '../resources/watch-definition.js';
+import { hasOpenWatchMetadata, type WatchDefinition } from '../resources/watch-definition.js';
 import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
 import type { TypeSystemRelatedMemberFamily } from '../type-system/related-member-symbols.js';
 import { describeAddress, semanticExactSourceReference, sourceReferenceForProjectTsNode, type SemanticSourceReference } from './source-reference.js';
@@ -74,11 +73,7 @@ export function notificationRename(
     const source = types.readProgramSourceFileByHostPath(file);
     const owner = source && enclosingClass(source, site.start, site.end);
     if (!owner || !related(owner)) continue;
-    const anchor = resource.identityHandle ?? resource.sourceAddressHandle;
-    const product = resource.productHandle;
-    if (anchor && product && store.readMaterializationsByOwner(anchor).some(record =>
-      record.productHandles.includes(product) && record.openSeamHandles.some(handle =>
-        store.readOpenSeam(handle)?.reasonKinds.includes(OpenSeamReasonKind.ResourceWatchOpen)))) {
+    if (hasOpenWatchMetadata(store, resource)) {
       result.uncertain = `Cannot prove how open watch metadata on '${resource.name}' would observe '${oldName}'.`;
     }
     owners.add(owner);

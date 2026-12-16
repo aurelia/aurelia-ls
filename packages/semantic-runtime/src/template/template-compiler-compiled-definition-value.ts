@@ -1,8 +1,5 @@
-import type { ProductDetailReadView } from '../kernel/product-details.js';
-import type {
-  KernelMaterializationReadView,
-  KernelReadProjectionRevisionView,
-} from '../kernel/store.js';
+import type { ComputationDomainReadProjection } from '../kernel/computation-lifecycle.js';
+import { isWatchOnlyDefinitionSeam } from '../resources/watch-definition.js';
 import {
   BindableSetterKind,
   type BindableDefinition,
@@ -263,9 +260,7 @@ export class TemplateCompilerCompiledDefinitionFamilyResult {
   }
 }
 
-type TemplateCompilerCompiledDefinitionFamilyReadView = ProductDetailReadView
-  & Pick<KernelMaterializationReadView, 'readMaterializationsByOwner'>
-  & KernelReadProjectionRevisionView;
+type TemplateCompilerCompiledDefinitionFamilyReadView = ComputationDomainReadProjection;
 
 export interface TemplateCompilerCompiledDefinitionFamilyRequest {
   readonly family: TemplateCompilerContextFamilyValue;
@@ -445,7 +440,7 @@ class RootDefinitionMaterializationClosure {
 }
 
 function rootDefinitionMaterializationClosure(
-  readView: Pick<KernelMaterializationReadView, 'readMaterializationsByOwner'>,
+  readView: TemplateCompilerCompiledDefinitionFamilyReadView,
   root: CustomElementDefinition,
 ): RootDefinitionMaterializationClosure | null {
   const ownerHandle = root.identityHandle ?? root.sourceAddressHandle;
@@ -454,7 +449,8 @@ function rootDefinitionMaterializationClosure(
     .filter((materialization) => materialization.productHandles.includes(root.productHandle!));
   if (materializations.length === 0) return null;
   return new RootDefinitionMaterializationClosure(
-    [...new Set(materializations.flatMap((entry) => entry.openSeamHandles))].sort(),
+    [...new Set(materializations.flatMap((entry) => entry.openSeamHandles))]
+      .filter(handle => !isWatchOnlyDefinitionSeam(readView.readOpenSeam?.(handle))).sort(),
   );
 }
 

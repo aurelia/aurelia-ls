@@ -751,6 +751,10 @@ export class RuntimeTemplateCompilerSpreadCompileHost implements TemplateCompile
     return new TemplateCompilerReadView({
       readProjectionRevision: () => projection.readProjectionRevision(),
       readProductDetail: (slot, handle) => projection.readProductDetail(slot, handle),
+      readOpenSeam: handle => {
+        const record = this.records.find(entry => entry.handle === handle);
+        return record?.kind === 'open-seam' ? record : projection.readOpenSeam?.(handle) ?? null;
+      },
       readMaterializationsByOwner: owner => [
         ...projection.readMaterializationsByOwner(owner),
         ...local.filter(record => record.ownerHandle === owner),
