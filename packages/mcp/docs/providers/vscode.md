@@ -1,5 +1,7 @@
 # VS Code MCP setup
 
+Already using `au-mcp`? [Check permissions and scope before upgrading](README.md#upgrade-an-existing-connection).
+
 These arguments start the [published 0.3.4 server](https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.3.4/aurelia-ls-mcp-0.3.4.tgz)
 after installation. For the new task tools, use the absolute path to the
 [built server](../../README.md#develop-from-source) instead, or install a
