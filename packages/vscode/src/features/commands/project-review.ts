@@ -61,8 +61,8 @@ export function projectReviewSession(
     && vscode.window.activeTextEditor?.document === document && sameSession(document.uri);
   const current = () => sameOrigin() && document.version === params.documentVersion;
   // Retire the UI on Worker loss, but allow a diff to temporarily take focus.
-  const watchProject = (editTargets?: Iterable<string>) =>
-    inputs.watch({ token, onRetire: () => cancellation.cancel(), editTargets });
+  const watchProject = (editTargets?: Iterable<string>, onChange?: () => void) =>
+    inputs.watch({ token, onRetire: () => cancellation.cancel(), editTargets, onChange });
   const read = <T>(request: () => Promise<T>) => vscode.window.withProgress({
     location: vscode.ProgressLocation.Notification, title, cancellable: true,
   }, async (_, progress) => {

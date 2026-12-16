@@ -14,6 +14,7 @@ export const AureliaCommand = {
   OpenAureliaOutput: "aurelia.openAureliaOutput",
   OpenRelatedFile: "aurelia.openRelatedFile",
   ReviewAnalysisLimitations: "aurelia.reviewAnalysisLimitations",
+  CheckActiveFile: "aurelia.checkActiveFile",
   ReviewBuildProfile: "aurelia.reviewBuildProfile",
   ReviewFramework: "aurelia.reviewFramework",
   PreviewRename: "aurelia.previewRename",

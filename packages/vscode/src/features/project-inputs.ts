@@ -30,6 +30,7 @@ export function unsynchronizedReviewInput(ctx: ClientContext, origin: string): s
 interface WatchOptions {
   readonly token?: CancellationToken;
   readonly editTargets?: Iterable<string>;
+  readonly onChange?: () => void;
   /** Reviews cancel their UI on retirement. Native providers must veto instead of cancelling the caller. */
   readonly onRetire?: () => void;
 }
@@ -45,7 +46,7 @@ export function projectInputScope(
     return owner != null && owner.client === client && owner.incarnation === incarnation;
   };
 
-  const watch = ({ token, onRetire, editTargets }: WatchOptions) => {
+  const watch = ({ token, onRetire, onChange, editTargets }: WatchOptions) => {
     const targets = editTargets && new Set([...editTargets].map(uri => documentUriIdentityKey(vscode, uri)));
     // Neither an outstanding RPC nor a non-modal prompt should keep listeners
     // alive once the worker or document has gone away.
@@ -77,27 +78,31 @@ export function projectInputScope(
         initial?.set(open, state);
       }
     }
-    const change = (uri: Uri) => { if (targets || input(uri)) revision++; };
+    const advance = () => { revision++; onChange?.(); };
+    const change = (uri: Uri) => { if (targets || input(uri)) advance(); };
     subscriptions.push(
       languageClient.onDidChangeSessions(() => { if (!sameSession(document.uri)) retire(); }),
       vscode.workspace.onDidOpenTextDocument(open => {
         if (open === document && !hasSynchronizedLanguage(open)) retire();
         if (!input(open.uri)) return;
         const state = observe(open);
-        if (!state.diskOnly) state.openedAt = ++revision;
+        if (!state.diskOnly) {
+          advance();
+          state.openedAt = revision;
+        }
       }),
       vscode.workspace.onDidChangeTextDocument(({ document: open }) => {
         const previous = observed.get(open);
         if (previous?.version === open.version && previous.diskOnly === diskOnly(open)) return;
         if (input(open.uri)) {
           observe(open);
-          revision++;
+          advance();
         }
       }),
       vscode.workspace.onDidCloseTextDocument(open => {
         if (open === document && open.isClosed) retire();
         const previous = observed.get(open);
-        if (previous && (!previous.diskOnly || previous.version !== open.version || !diskOnly(open))) revision++;
+        if (previous && (!previous.diskOnly || previous.version !== open.version || !diskOnly(open))) advance();
         observed.delete(open);
       }),
       ...session.fileEvents.flatMap(watcher => [

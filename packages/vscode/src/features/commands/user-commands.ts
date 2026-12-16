@@ -22,6 +22,7 @@ import {
 import { AureliaCommand } from "../../product-contract.js";
 import { createBuildReview } from "./review-build-profile.js";
 import { createFrameworkReview } from "./review-framework.js";
+import { createActiveFileCheck } from "./check-active-file.js";
 import { createRenamePreview } from "./preview-rename.js";
 import { createRouterMigrationReview } from "./review-router-migration.js";
 import type { ClientLogger } from "../../log.js";
@@ -179,6 +180,10 @@ export const UserCommandsFeature: ClientFeature = {
 
     const run = <T>(id: string, fn: () => Promise<T>) =>
       errors.capture(`command.${id}`, fn, { context: { command: id } });
+
+    const checkActive = createActiveFileCheck(ctx, own);
+    own(vscode.commands.registerCommand(AureliaCommand.CheckActiveFile, () =>
+      run("checkActiveFile", checkActive)));
 
     const reviewBuild = createBuildReview(ctx, own);
     own(vscode.commands.registerCommand(AureliaCommand.ReviewBuildProfile, () =>

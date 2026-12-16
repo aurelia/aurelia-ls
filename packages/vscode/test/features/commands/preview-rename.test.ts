@@ -61,7 +61,7 @@ function harness(origin = script) {
   const renameFromTs = vi.fn(async (_uri: string, _position: unknown, name?: string) =>
     name == null ? prepared : { status: "success", workspaceEdit: await readPlan(), candidateCount: 0 });
   const getRouterMigrationSites = vi.fn(async () => ({ status: "unowned" }));
-  const prepareTemplateRename = vi.fn(async () => prepared);
+  const prepareTemplateRename = vi.fn(async (): Promise<typeof prepared | null> => prepared);
   const converted = { entries: () => plan().documentChanges!.map(change => {
     if (!("textDocument" in change)) throw new Error("Expected text edit");
     return [vscode.Uri.parse(change.textDocument.uri), change.edits];
@@ -102,13 +102,25 @@ function harness(origin = script) {
     dispose: () => contributions.forEach(item => item.dispose()) };
 }
 
-test("offers the command only from an active writable symbol context", () => {
+test("keeps explicit preview reachable on writable HTML during ownership rechecks", () => {
   const manifest = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8"));
   const command = AureliaCommand.PreviewRename;
   expect(manifest.contributes.commands).toContainEqual({ command, category: "Aurelia", title: "Preview Rename" });
   expect(manifest.contributes.menus.commandPalette).toContainEqual({
-    command, when: expect.stringMatching(/aurelia.active.*!editorReadonly.*aurelia.activeTemplateOwned.*typescript.*javascript/),
+    command, when: expect.stringMatching(/aurelia.active.*!editorReadonly.*editorLangId == html.*aurelia-html.*typescript.*javascript/),
   });
+  const entry = manifest.contributes.menus.commandPalette.find((item: { command: string }) => item.command === command);
+  expect(entry.when).not.toContain("activeTemplateOwned");
+});
+
+test("palette visibility grants no rename when the active HTML has no applicable template symbol", async () => {
+  const h = harness(template);
+  h.prepareTemplateRename.mockResolvedValueOnce(null);
+  await h.run();
+  expect(h.warn).toHaveBeenCalledOnce();
+  expect(h.input).not.toHaveBeenCalled();
+  expect(h.readPlan).not.toHaveBeenCalled();
+  expect(h.apply).not.toHaveBeenCalled();
 });
 
 test.each([script, template])("previews the complete rename at %s and submits exactly one freshly verified edit", async origin => {

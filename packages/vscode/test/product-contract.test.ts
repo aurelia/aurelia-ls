@@ -202,6 +202,14 @@ describe("VS Code product contract", () => {
     });
     expect(extensionReadme).toContain("Aurelia: Review Build Profile");
     expect(manifest.contributes?.commands).toContainEqual({
+      command: AureliaCommand.CheckActiveFile, title: "Check Active File", category: "Aurelia",
+    });
+    const palette = manifest.contributes?.menus?.commandPalette;
+    const check = palette?.find(row => row.command === AureliaCommand.CheckActiveFile);
+    expect(check?.when).toContain("resourceScheme == file");
+    expect(check?.when).not.toMatch(/aurelia\.|editorTextFocus/u);
+    expect(extensionReadme).toContain("Aurelia: Check Active File");
+    expect(manifest.contributes?.commands).toContainEqual({
       command: AureliaCommand.ReviewFramework, title: "Review Framework Version", category: "Aurelia",
     });
     expect(manifest.contributes?.menus?.commandPalette).toContainEqual({

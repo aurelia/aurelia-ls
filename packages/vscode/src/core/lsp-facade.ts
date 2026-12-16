@@ -4,6 +4,8 @@ import {
   AureliaProtocolNotification,
   AureliaProtocolRequest,
   type AureliaServerRequests,
+  type ActiveFileCheckParams,
+  type ActiveFileCheckResponse,
   type AnalysisLimitationsParams,
   type AppProjectSelectionKind,
   type AttributeInterpretationExplanationParams,
@@ -367,6 +369,17 @@ export class LspFacade implements Disposable {
       undefined,
       "read-currentness",
     );
+  }
+
+  async checkActiveFile(params: ActiveFileCheckParams, token: CancellationToken): Promise<ActiveFileCheckResponse | null> {
+    const session = this.#sessionForUri(params.uri);
+    if (session == null) return null;
+    try {
+      return await this.#sendRequest(session, AureliaProtocolRequest.CheckActiveFile, params, token, "read-currentness");
+    } catch (error) {
+      if (isContentModifiedError(error) || error instanceof StaleLanguageClientSessionError) return { status: "stale" };
+      throw error;
+    }
   }
 
   async getBuildProfile(params: BuildProfileParams, token?: CancellationToken): Promise<BuildProfileResponse | null> {

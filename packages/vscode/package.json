@@ -213,6 +213,11 @@
         "category": "Aurelia"
       },
       {
+        "command": "aurelia.checkActiveFile",
+        "title": "Check Active File",
+        "category": "Aurelia"
+      },
+      {
         "command": "aurelia.reviewBuildProfile",
         "title": "Review Build Profile",
         "category": "Aurelia"
@@ -349,6 +354,11 @@
       ],
       "editor/context": [
         {
+          "command": "aurelia.checkActiveFile",
+          "when": "aurelia.active && resourceScheme == file && (editorLangId == html || editorLangId == aurelia-html || editorLangId == typescript || editorLangId == typescriptreact || editorLangId == javascript || editorLangId == javascriptreact)",
+          "group": "aurelia@3"
+        },
+        {
           "command": "aurelia.goToAvailableResource",
           "when": "aurelia.active && aurelia.activeTemplateOwned",
           "group": "aurelia@1"
@@ -360,6 +370,10 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "aurelia.checkActiveFile",
+          "when": "resourceScheme == file && (editorLangId == html || editorLangId == aurelia-html || editorLangId == typescript || editorLangId == typescriptreact || editorLangId == javascript || editorLangId == javascriptreact)"
+        },
         {
           "command": "aurelia.createSupportReport"
         },
@@ -393,7 +407,7 @@
         },
         {
           "command": "aurelia.previewRename",
-          "when": "aurelia.active && !editorReadonly && (aurelia.activeTemplateOwned || editorLangId == typescript || editorLangId == typescriptreact || editorLangId == javascript || editorLangId == javascriptreact)"
+          "when": "aurelia.active && !editorReadonly && (editorLangId == html || editorLangId == aurelia-html || editorLangId == typescript || editorLangId == typescriptreact || editorLangId == javascript || editorLangId == javascriptreact)"
         },
         {
           "command": "aurelia.reviewRouterMigration",

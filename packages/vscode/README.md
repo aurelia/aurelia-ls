@@ -45,6 +45,23 @@ briefly while you type. If the template or a synchronized dependency changes
 during a pull, Aurelia discards the obsolete response and requests current results
 instead of publishing the old message or a temporary empty report.
 
+**Did the fix work, or did the file leave analysis?** With the template or
+script active, run **Aurelia: Check Active File** from the Command Palette.
+The title tells you whether this check included the template, found only
+authoring evidence or couldn't establish participation. No owning project
+and multiple owning projects both stop a file check; neither is a clean
+result. For an unmatched template, check the component's template import,
+file naming and registration. For a missing owner, check project roots
+and exclusions. An unavailable service is a different problem.
+
+The picker uses current editor inputs. A saved tab can still have an
+unsaved neighbor in the same workspace. Select a finding to jump to its
+rechecked range, **Recheck** after a change, or press Escape to close.
+Up to eight locations are shown. This is a new, file-only Aurelia check,
+not a refresh or history of Problems. Native validation and diagnostic
+grouping can make counts differ from Problems and saved-source tools.
+It doesn't tell you what a build emitted or whether the app works.
+
 For a directory-linked package **inside the same workspace**, a single open
 declaration can supply unsaved text to the importing template. Go to Definition
 can follow that live editor rather than opening a second copy from disk. This
@@ -587,6 +604,7 @@ visible. Use the Keyboard Shortcuts editor to replace or remove this default.
 | Aurelia: Go to Resource... | — | Search current navigable resource inventory across active Aurelia workspace folders |
 | Aurelia: Review Build Profile | — | Inspect the active project's Vite build and serve settings and open their source |
 | Aurelia: Review Framework Version | — | Inspect installed packages and active behavior, compare a target and open affected sites |
+| Aurelia: Check Active File | — | Check project ownership, template participation and Aurelia findings in the current editor |
 | Aurelia: Preview Rename | — | Inspect read-only diffs and recheck all changes before applying a symbol rename |
 | Aurelia: Review Router Migration to #2595 | — | Review template links, calls and guard returns in the active app against the proposal at a46dfd2565 |
 | Aurelia: Open Related File | `Alt+R` | Open a component class or file-backed template, prompting when topology proves multiple counterparts |
