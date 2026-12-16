@@ -251,37 +251,18 @@ export function bindingSourceEnvironmentSelectionForTemplateExpressionParseAtOff
     resource.runtimeAnalysis.scopes.bindingExpressionScopes,
     resource.runtimeAnalysis.expressionResourcePlan,
   );
-  const accessUses = runtimeExpressionAccessUsesForTemplateExpressionAtOffset(
-    store,
+  const selection = selectRuntimeBindingSourceContextProjection({
     resource,
-    expressionParse.productHandle,
-    offset,
-  );
-  const accessUseOwnsSourceEnvironment = accessUses.some((accessUse) =>
-    bindingBehaviorEvaluationForRuntimeExpressionAccessUse(accessUse) != null
-  );
-  const selection = accessUseOwnsSourceEnvironment
-    ? selectRuntimeExpressionAccessUseSourceContextProjection({
-        resource,
-        accessUses,
-        expressionProductHandle: expressionParse.productHandle,
-        expressionChainIndex,
-        expression,
-        localKey: `template-expression-selection:${expressionParse.productHandle}:access-use-source-scope`,
-        sourceExpressions,
-      })
-    : selectRuntimeBindingSourceContextProjection({
-        bindings,
-        expressionProductHandle: expressionParse.productHandle,
-        expressionChainIndex,
-        expression,
-        localKey: `template-expression-selection:${expressionParse.productHandle}:source-scope`,
-        sourceExpressions,
-        bindingBehaviorForBinding: (binding) => bindingBehaviorEvaluationForTemplateExpression(
-          resource,
-          binding,
-        ),
-      });
+    bindings,
+    accessUses: runtimeExpressionAccessUsesForTemplateExpressionAtOffset(
+      store, resource, expressionParse.productHandle, offset,
+    ),
+    expressionProductHandle: expressionParse.productHandle,
+    expressionChainIndex,
+    expression,
+    localKey: `template-expression-selection:${expressionParse.productHandle}:source-scope`,
+    sourceExpressions,
+  });
   return selection.kind === RuntimeBindingSourceContextProjectionSelectionKind.Open
     ? {
         kind: RuntimeBindingSourceEnvironmentSelectionKind.Open,
@@ -351,17 +332,25 @@ function selectRuntimeBindingSourceEnvironment(
 
 export function selectRuntimeBindingSourceContextProjection(
   input: {
+    readonly resource: TemplateResourceRuntimeAnalysisEmission;
     readonly bindings: readonly RuntimeExpressionBinding[];
+    readonly accessUses?: readonly RuntimeExpressionAccessUse[];
     readonly expressionProductHandle: ProductHandle;
     readonly expressionChainIndex: number | null;
     readonly expression: ExpressionAstNode;
     readonly localKey: string;
     readonly sourceExpressions: RuntimeBindingSourceExpressionContextProjector;
-    readonly bindingBehaviorForBinding: (
-      binding: RuntimeExpressionBinding,
-    ) => CheckerExpressionTypeBindingBehaviorEvaluation;
   },
 ): RuntimeBindingSourceContextProjectionSelectionResult {
+  // Repeat evaluates a key in the row Scope, not the Scope of the iterator
+  // binding. Respect the operation's captured receiver and evaluation phase
+  // in both the token-specific cursor and whole-expression overlay.
+  const accessUses = input.accessUses ?? auxiliaryExpressionAccessUses(
+    input.resource, input.expressionProductHandle, input.bindings,
+  );
+  if (accessUses.some(use => bindingBehaviorEvaluationForRuntimeExpressionAccessUse(use) != null)) {
+    return selectRuntimeExpressionAccessUseSourceContextProjection({ ...input, accessUses });
+  }
   const projections: RuntimeBindingSourceExpressionContextProjection[] = [];
   let openReason: string | null = null;
   for (const binding of input.bindings) {
@@ -373,7 +362,7 @@ export function selectRuntimeBindingSourceContextProjection(
         expression: input.expression,
         localKey: input.localKey,
       },
-      input.bindingBehaviorForBinding(binding),
+      bindingBehaviorEvaluationForTemplateExpression(input.resource, binding),
     );
     if (projection.kind === RuntimeBindingSourceExpressionProjectionKind.Open) {
       openReason ??= projection.openReason;
@@ -382,6 +371,21 @@ export function selectRuntimeBindingSourceContextProjection(
     projections.push(projection);
   }
   return selectConvergedRuntimeBindingSourceContextProjection(projections, openReason);
+}
+
+function auxiliaryExpressionAccessUses(
+  resource: TemplateResourceRuntimeAnalysisEmission,
+  expression: ProductHandle,
+  bindings: readonly RuntimeExpressionBinding[],
+): readonly RuntimeExpressionAccessUse[] {
+  // The iterator binding is indexed under both its own expression and
+  // each tail expression. Don't scan ordinary expressions (in particular
+  // all accesses of an interpolation for each hole) or other render sites.
+  if (!bindings.some(binding => 'expressionProductHandle' in binding && binding.expressionProductHandle !== expression)) {
+    return [];
+  }
+  return runtimeExpressionAccessUsesForTemplateExpression(resource, expression)
+    .filter(use => bindings.some(binding => binding.productHandle === use.ownerProductHandle));
 }
 
 function selectRuntimeExpressionAccessUseSourceContextProjection(
@@ -519,8 +523,8 @@ function bindingBehaviorEvaluationForRuntimeExpressionAccessUse(
   accessUse: RuntimeExpressionAccessUse,
 ): CheckerExpressionTypeBindingBehaviorEvaluation | null {
   switch (accessUse.operationKind) {
-    // Repeat invokes astEvaluate directly for key/contextual expressions; these authored accesses belong to the
-    // repeated-item Scope but never enter the iterator binding's astBind lifecycle.
+    // Repeat invokes astEvaluate directly in the row Scope for key and
+    // the controller Scope for contextual. Neither enters iterator astBind.
     case RuntimeExpressionOperationKind.RepeatKey:
     case RuntimeExpressionOperationKind.RepeatContextual:
       return CheckerExpressionTypeBindingBehaviorEvaluation.AstEvaluateOnly;
@@ -529,7 +533,7 @@ function bindingBehaviorEvaluationForRuntimeExpressionAccessUse(
   }
 }
 
-export function bindingBehaviorEvaluationForTemplateExpression(
+function bindingBehaviorEvaluationForTemplateExpression(
   resource: TemplateResourceRuntimeAnalysisEmission,
   binding: RuntimeExpressionBinding,
 ): CheckerExpressionTypeBindingBehaviorEvaluation {

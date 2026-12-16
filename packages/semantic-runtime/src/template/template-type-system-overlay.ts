@@ -132,7 +132,6 @@ import {
 import { templateControllerSwitchCaseBranch } from './template-controller-switch-branch.js';
 import {
   bindingScopesForTemplateExpressionParse,
-  bindingBehaviorEvaluationForTemplateExpression,
   RuntimeBindingSourceContextProjectionSelectionKind,
   runtimeExpressionBindingsForTemplateExpressionProductHandle,
   runtimeExpressionBindingsForTemplateExpressionProductHandleAtChain,
@@ -817,16 +816,13 @@ export class TemplateTypeSystemOverlayBuilder {
     }
 
     const selection = selectRuntimeBindingSourceContextProjection({
+      resource,
       bindings,
       expressionProductHandle,
       expressionChainIndex,
       expression,
       localKey,
       sourceExpressions: projectors.sourceExpressions,
-      bindingBehaviorForBinding: (binding) => bindingBehaviorEvaluationForTemplateExpression(
-        resource,
-        binding,
-      ),
     });
     if (selection.kind === RuntimeBindingSourceContextProjectionSelectionKind.Open) {
       return TemplateTypeSystemOverlayExpressionProjection.unsupported(
