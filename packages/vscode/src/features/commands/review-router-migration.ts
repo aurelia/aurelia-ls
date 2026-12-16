@@ -1,12 +1,12 @@
 import type { CancellationTokenSource } from "vscode";
-import type { RouterMigrationParams } from "@aurelia-ls/language-server/protocol";
+import type { RouterMigrationParams, RouterMigrationSiteReview } from "@aurelia-ls/language-server/protocol";
 import type { ClientContext } from "../../core/context.js";
 import type { OwnContribution } from "../../core/feature.js";
 import { sameDocumentUri } from "../../core/uri-identity.js";
 import { hasSynchronizedLanguage } from "../../client-languages.js";
 import { createPreviewDiff, type PreviewDiff } from "./edit-preview.js";
 import { projectReviewCommand, projectReviewSession } from "./project-review.js";
-import { unsynchronizedRouterInput } from "./router-change-inputs.js";
+import { unsynchronizedReviewInput } from "../project-inputs.js";
 import { RouterChecks } from "./router-checks.js";
 import { showRouterDetails } from "./router-details.js";
 import { createRouterGuide } from "./router-guide.js";
@@ -27,14 +27,16 @@ interface Tools {
   memory: RouterReviewMemory;
   checks: RouterChecks;
   guide: ReturnType<typeof createRouterGuide>;
-  compare: PreviewDiff;
+  compare: PreviewDiff | null;
 }
+
+type ActiveApp = RouterApp & Pick<RouterMigrationSiteReview, "activeProfile">;
 
 /** Never carry server ids, cursors, results or guards between reviews. */
 interface Scope {
   target: RouterMigrationParams["target"];
   filter: MigrationFilter;
-  app?: RouterApp;
+  app?: RouterApp & { activeProfile?: RouterMigrationSiteReview["activeProfile"] };
   applied: boolean;
 }
 
@@ -45,14 +47,21 @@ export function createRouterMigrationReview(ctx: ClientContext, own: OwnContribu
     memory: new RouterReviewMemory(ctx.vscode),
     checks: new RouterChecks(),
   };
-  return projectReviewCommand(ctx, own, failed, async cancellation => {
-    const scope: Scope = { target: corrected, filter: {}, applied: false };
+  const review = async (cancellation: CancellationTokenSource, available: Tools, scope: Scope) => {
     while (!cancellation.token.isCancellationRequested) {
-      const result = await reviewProject(ctx, cancellation, scope, tools);
+      const result = await reviewProject(ctx, cancellation, scope, available);
       if (result !== "recheck") return scope.applied || result;
     }
     return scope.applied;
-  });
+  };
+  return {
+    command: projectReviewCommand(ctx, own, failed, cancellation =>
+      review(cancellation, tools, { target: corrected, filter: {}, applied: false })),
+    // Framework comparison is inspection only. Keep the diff/apply path
+    // unreachable there, including after switching app, pin or rechecking.
+    inspect: (cancellation: CancellationTokenSource, target: Scope["target"], app: ActiveApp) =>
+      review(cancellation, { ...tools, compare: null }, { target, app, filter: {}, applied: false }),
+  };
 }
 
 /** The active editor selects the app. A switch opens an authenticated app
@@ -86,7 +95,7 @@ async function reviewProject(
   const owner = ctx.languageClient.sessionForUri(session.params.uri);
   if (!owner) return notice(unavailable);
   const params = { ...session.params, target: scope.target };
-  const unsynced = () => unsynchronizedRouterInput(ctx, params.uri);
+  const unsynced = () => unsynchronizedReviewInput(ctx, params.uri);
   const retry = async (reason: string): Promise<"recheck" | false> => {
     if (!session.sameOrigin()) return notice(changed);
     const choice = await vscode.window.showInformationMessage(reason, { title: "Recheck" }, otherApp, openGuide);
@@ -122,6 +131,9 @@ async function reviewProject(
     if (scope.app && (scope.app.projectKey !== first.projectKey || scope.app.projectRootUri !== first.projectRootUri)) {
       return notice("The selected document no longer identifies that app. Open a file in the intended app and review again.");
     }
+    if (scope.app?.activeProfile && scope.app.activeProfile !== first.activeProfile) {
+      return notice("The active interpretation changed. Run Review Framework Version again.");
+    }
     scope.app = { projectKey: first.projectKey, projectRootUri: first.projectRootUri };
     const guard = session.guard(first, [first.configuration?.source, ...index.rows.map(site => site.source)]);
     if (!guard?.ready()) throw new ReviewChanged();
@@ -152,7 +164,8 @@ async function reviewProject(
       if (inputs.revision !== verified) await fresh();
       const previous = resume ? tools.memory.recover(owner, first, index.rows) : null;
       const model = projectItems(vscode, list, scope.filter, guard.unsaved, checks.label(),
-        previous?.status === "matched" ? previous.site : previous?.status === "unmatched" ? "unmatched" : null, index.rows);
+        previous?.status === "matched" ? previous.site : previous?.status === "unmatched" ? "unmatched" : null,
+        index.rows, tools.compare != null);
       const picked = await routerPick(vscode, token, {
         ...model, search, focus: model.resume,
         placeholder: "Search all listed sites, files and actions · type filter, guide or recheck",

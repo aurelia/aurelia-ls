@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 import {
   aureliaWorkspaceEditContentRevision, type BuildProfileResponse, type FrameworkReportParams,
-  type FrameworkReportResponse, type FrameworkReview,
+  type FrameworkReportResponse, type FrameworkReview, type FrameworkMigrationReview,
 } from "@aurelia-ls/language-server/protocol";
 import type { CancellationToken, Disposable } from "vscode";
 import {
@@ -385,7 +385,9 @@ function createHarness(input: {
     ({ status: "unowned" }));
   const getFrameworkReport = vi.fn(async (_params: FrameworkReportParams, _token: CancellationToken): Promise<FrameworkReportResponse> =>
     ({ status: "unowned" }));
-  const languageSession = { workspace: { key: "repo" }, client: {}, incarnation: 1 };
+  const languageSession = {
+    workspace: { key: "repo" }, client: {}, incarnation: 1, fileEvents: [stubVscode.workspace.createFileSystemWatcher("**/*")],
+  };
   let changed: (() => void) | undefined;
   const onAnalysisChanged = (listener: (event: { workspace: { key: string } }) => void) => {
     changed = () => listener({ workspace: languageSession.workspace });
@@ -466,6 +468,8 @@ describe("UserCommandsFeature", () => {
   test.each([
     "navigate", "back", "cancel", "different target", "dirty config changed", "changed dependency",
     "wrong content", "session replaced", "foreign source", "foreign proposal", "closed while opening", "closed config", "disposed",
+    "change during read", "change during open", "change during more", "invisible unsaved", "gap", "unknown", "inspect",
+    "focus", "stale focus", "no sites",
   ])("framework review selects a temporary target, explains evidence and guards navigation: %s", async outcome => {
     const { getFrameworkReport, vscode, recorded, languageSession, dispose } = createHarness();
     const rc2 = "2.0.0-rc.2";
@@ -478,6 +482,7 @@ describe("UserCommandsFeature", () => {
     const target = { uri: vscode.Uri.parse(uri), version: 1, isClosed: false, getText: () => outcome === "wrong content" ? "" : text };
     const config = {
       uri: vscode.Uri.parse("file:///repo/aurelia.project.json"), version: 4, isDirty: true, getText: () => '{"version":2}',
+      languageId: outcome === "invisible unsaved" ? "plaintext" : "jsonc",
     };
     const active: FrameworkReview = {
       status: "review", projectKey: "shop", projectRootUri: "file:///repo", documentVersion: 7,
@@ -498,18 +503,44 @@ describe("UserCommandsFeature", () => {
       },
       proposed: null, changes: [], unchanged: [],
     };
-    const comparison: FrameworkReview = {
-      ...active, evidenceKey: "compared", activeKey: outcome === "different target" ? "different" : active.activeKey,
-      proposed: { profile: master, revision: "af62886741", label: "Pinned master", rules: [], summary: "Preview",
-        observations: [{ source, excerpt: "textarea", rule: "native-text", state: "known", value: "text", message: "Native text." }] },
-      changes: [{ rule: "conventions-export", kind: "changed", excerpt: "Local",
-        source: outcome === "foreign proposal" ? { ...source, uri: "file:///other/app.ts" } : source,
-        before: "Private class registered", after: "Not discovered", message: "Export required" }],
-      unchanged: [{ rule: "let-underscores", source, excerpt: "plain-name", state: "known", value: "plainName", message: "Unchanged target" }],
+    const row = {
+      id: "local", area: "conventions", status: "changed", rule: "conventions-export", excerpt: "Local",
+      source: outcome === "foreign proposal" ? { ...source, uri: "file:///other/app.ts" } : source,
+      title: "Local class", before: "Private class registered", after: "Not discovered",
+      why: "Export required", review: "Check registration.",
+    } as const;
+    const comparison: FrameworkMigrationReview = {
+      status: "assessment", projectKey: active.projectKey, projectRootUri: active.projectRootUri,
+      documentVersion: active.documentVersion, configuration: active.configuration,
+      activeKey: outcome === "different target" ? "different" : active.activeKey, evidenceKey: "compared",
+      active: active.active, proposed: { profile: master, revision: "af62886741", label: "Pinned master", rules: [], summary: "Preview" },
+      installed: { versions: [rc2], linked: true, unresolved: 0 },
+      summary: "Only the listed sites.", coverage: "open", areas: [], limitations: [
+        "Do not infer compatibility.".repeat(outcome === "change during more" ? 60 : 1),
+      ],
+      counts: { changed: 1, unchanged: 1, unknown: 1, gap: 1 },
+      rows: [
+        row,
+        { ...row, id: "text", area: "templates", rule: "native-text", excerpt: "textarea", status: "unknown",
+          before: "Cannot prove.", after: "Native text.", why: "One side is open." },
+        { ...row, id: "branch", area: "templates", rule: "linked-else", title: "Branch", status: "gap",
+          source: null, excerpt: null, before: null, why: "Not observed." },
+        { ...row, id: "let", area: "templates", rule: "let-underscores", excerpt: "plain-name", status: "unchanged",
+          before: "plainName", after: "plainName", why: "Unchanged target" },
+      ],
     };
-    getFrameworkReport.mockResolvedValueOnce(active).mockResolvedValueOnce(comparison).mockResolvedValue({
-      ...comparison, evidenceKey: outcome === "changed dependency" ? "replaced" : comparison.evidenceKey,
-    });
+    const externalChange = () => languageSession.fileEvents[0]!.fireChange(vscode.Uri.parse("file:///repo/other.ts"));
+    const chosen = outcome === "inspect" ? active : outcome === "no sites" ? {
+      ...comparison, counts: { changed: 0, unknown: 0, unchanged: 0, gap: 1 },
+      rows: comparison.rows.filter(row => row.status === "gap"),
+    } : comparison;
+    getFrameworkReport.mockResolvedValueOnce(active).mockResolvedValueOnce(chosen)
+      .mockImplementation(async () => {
+        if (outcome === "change during read") externalChange();
+        const drift = outcome === "changed dependency" || outcome === "stale focus"
+          || (outcome === "change during more" && show.mock.calls.length);
+        return { ...chosen, evidenceKey: drift ? "replaced" : chosen.evidenceKey };
+      });
     const progress = new vscode.CancellationTokenSource();
     type Item = { label: string; detail?: string; compareTo?: string; description?: string };
     let rows: readonly Item[] = [];
@@ -518,22 +549,30 @@ describe("UserCommandsFeature", () => {
       if (items.some(item => item.compareTo === master)) {
         choices = items;
         if (outcome === "cancel") return;
+        if (outcome === "inspect") return items[0];
         return items.find(item => item.compareTo === master);
       }
-      if (rows.length) return;
+      if (rows.length) return items.find(item => item.label === "Back to all results");
       rows = items;
-      return items.find(item => item.detail === "Export required");
+      if (outcome === "focus" || outcome === "stale focus") return items[1];
+      if (outcome === "no sites") return;
+      if (outcome === "change during more") return items[0];
+      if (outcome === "inspect") return items.find(item => item.label === "Local");
+      if (outcome === "unknown") return items.find(item => item.label === "textarea");
+      if (outcome === "gap") return items.find(item => item.label === "Branch");
+      return items.find(item => item.detail?.includes("Export required"));
     });
     const show = vi.fn(async (_title: string, options?: { detail?: string }, open?: unknown, back?: unknown) => {
       if (!options?.detail) return;
       if (outcome === "dirty config changed") config.version++;
       if (outcome === "session replaced") languageSession.incarnation++;
       if (outcome === "disposed") dispose();
-      return outcome === "back" ? back : open;
+      return outcome === "back" || outcome === "change during more" ? back : open;
     });
     const open = vi.fn(async () => {
       if (outcome === "closed while opening") target.isClosed = true;
       if (outcome === "closed config") Object.assign(vscode.workspace, { textDocuments: [] });
+      if (outcome === "change during open") externalChange();
       return target;
     });
     Object.assign(vscode, { ProgressLocation: { Notification: 15 } });
@@ -545,6 +584,12 @@ describe("UserCommandsFeature", () => {
     // No command URI payload can override the active source, force a target or skip review.
     await recorded.commandHandlers.get(AureliaCommand.ReviewFramework)!({ uri: "file:///other/app.ts", compareTo: "installed" });
     progress.dispose();
+    if (outcome === "invisible unsaved") {
+      expect(getFrameworkReport).not.toHaveBeenCalled();
+      expect(show.mock.calls[0]?.[0]).toContain("cannot see unsaved changes");
+      expect(recorded.shownDocuments).toEqual([]);
+      return;
+    }
     expect(getFrameworkReport.mock.calls[0]?.[0]).toEqual({ uri: origin, documentVersion: 7 });
     if (outcome === "foreign source") {
       expect(getFrameworkReport).toHaveBeenCalledTimes(1);
@@ -555,29 +600,79 @@ describe("UserCommandsFeature", () => {
       return;
     }
     expect(choices[0]?.detail).toContain(rc2);
+    if (outcome === "focus" || outcome === "stale focus") {
+      expect(rows[1]).toMatchObject({ label: "Review unresolved sites and rule gaps", description: "1 unresolved · 1 rule gap" });
+      if (outcome === "focus") {
+        expect(pick.mock.calls[2]![0].map(item => item.label)).toEqual([
+          "Back to all results", "Needs review at authored sites", "textarea", "Rule gaps · no observed site", "Branch",
+        ]);
+        expect(pick.mock.calls[3]![0]).toEqual(rows);
+        expect(getFrameworkReport).toHaveBeenCalledTimes(4);
+      } else {
+        expect(pick).toHaveBeenCalledTimes(2);
+        expect(show.mock.calls.at(-1)?.[0]).toContain("changed");
+      }
+      expect(open).not.toHaveBeenCalled();
+      return;
+    }
+    if (outcome === "no sites") {
+      expect(rows[0]?.label).toBe("No authored sites observed · 1 rule gap");
+      expect(rows[0]?.description).toContain("Open coverage");
+      expect(rows.some(item => item.label === "Branch")).toBe(true);
+      expect(open).not.toHaveBeenCalled();
+      return;
+    }
+    if (outcome === "inspect") {
+      expect(getFrameworkReport.mock.calls.every(([request]) => request.compareTo == null)).toBe(true);
+      expect(rows.map(item => item.label)).toContain("Active · Needs review");
+      expect(recorded.shownDocuments[0]?.opts).toMatchObject({ selection: range });
+      return;
+    }
     if (outcome === "cancel") {
       expect(getFrameworkReport).toHaveBeenCalledTimes(1);
       expect(show).not.toHaveBeenCalled();
     } else {
-      expect(getFrameworkReport.mock.calls[1]?.[0]).toEqual({ uri: origin, documentVersion: 7, compareTo: master });
+      expect(getFrameworkReport.mock.calls[1]?.[0]).toEqual({
+        uri: origin, documentVersion: 7, compareTo: master, presentation: "migration",
+      });
+    }
+    if (outcome === "gap") {
+      expect(show.mock.calls[0]?.[1]?.detail).toContain("Not observed.");
+      expect(show.mock.calls[0]?.[2]).toEqual({ title: "Back" });
+      expect(open).not.toHaveBeenCalled();
+      return;
+    }
+    if (outcome === "unknown") {
+      expect(show.mock.calls[0]?.[1]?.detail).toMatch(/Cannot prove[\s\S]*Native text[\s\S]*One side is open/);
+      expect(recorded.shownDocuments[0]?.opts).toMatchObject({ selection: range });
+      return;
     }
     if (outcome === "navigate") {
       expect(getFrameworkReport).toHaveBeenCalledTimes(4);
       expect(rows[0]?.description).toContain("unsaved");
+      expect(rows[0]?.label).toBe("1 changed · 1 unresolved · 1 unchanged · 1 rule gap");
+      expect(rows[0]?.description).toContain("Open coverage");
+      expect(rows.findIndex(item => item.label === "plain-name")).toBeLessThan(rows.findIndex(item => item.label === "Branch"));
       expect(rows.map(item => item.label)).toEqual(expect.arrayContaining([
-        "Changes at authored sites", "Unchanged behavior", "Active · Needs review", "Installed · by importer", "textarea",
+        "Changes at authored sites", "Unchanged behavior", "Needs review at authored sites", "Installed · by importer", "textarea",
       ]));
-      expect(show.mock.calls[0]?.[1]?.detail).toMatch(/Private class registered[\s\S]*Not discovered/);
+      expect(show.mock.calls[0]?.[1]?.detail).toMatch(/Private class registered[\s\S]*Not discovered[\s\S]*Check registration/);
       expect(recorded.shownDocuments[0]?.opts).toMatchObject({ selection: range });
     } else {
       expect(recorded.shownDocuments).toEqual([]);
-      if (outcome === "changed dependency") {
+      if (outcome === "changed dependency" || outcome === "change during read") {
         expect(show.mock.calls.some(([, options]) => options?.detail)).toBe(false);
+      }
+      if (outcome === "change during more") {
+        expect(show.mock.calls[0]?.[3]).toEqual({ title: "More" });
+        expect(show.mock.calls.filter(([, options]) => options?.detail)).toHaveLength(1);
       }
       if (outcome === "back") expect(pick).toHaveBeenCalledTimes(3);
       else if (outcome === "disposed") expect(getFrameworkReport.mock.calls[1]?.[1].isCancellationRequested).toBe(true);
       else if (outcome !== "cancel") expect(show.mock.calls.at(-1)?.[0]).toContain("changed");
-      if (!["closed while opening", "wrong content", "closed config"].includes(outcome)) expect(open).not.toHaveBeenCalled();
+      if (!["closed while opening", "wrong content", "closed config", "change during open"].includes(outcome)) {
+        expect(open).not.toHaveBeenCalled();
+      }
     }
   });
 

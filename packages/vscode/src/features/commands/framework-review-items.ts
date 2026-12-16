@@ -1,27 +1,43 @@
 import type {
-  FrameworkInterpretation,
+  FrameworkMigrationReview,
   FrameworkReportParams,
   FrameworkReview,
   ReviewLocation,
+  RouterMigrationParams,
 } from "@aurelia-ls/language-server/protocol";
 import type { QuickPickItem } from "vscode";
 import type { VscodeApi } from "../../vscode-api.js";
 
 interface Choice extends QuickPickItem {
   readonly compareTo: Exclude<FrameworkReportParams["compareTo"], undefined>;
+  readonly routerTarget?: RouterMigrationParams["target"];
 }
 
 export interface ReviewItem extends QuickPickItem {
+  readonly show?: "all" | "uncertain";
   readonly explanation?: string;
   readonly source?: ReviewLocation | null;
 }
 
-function installation({ active }: FrameworkReview): string {
-  const versions = [...new Set(active.packages.flatMap(pkg => pkg.version == null ? [] : [pkg.version]))];
-  const uncertain = active.packages.filter(pkg => pkg.status !== "resolved").length;
+type Review = FrameworkReview | FrameworkMigrationReview;
+
+function installation(review: Review): string {
+  if (review.status === "review") {
+    // Raw package observations include type-only and mismatched edges. Do
+    // not present these as the installed baseline of a migration assessment.
+    const { packages } = review.active;
+    const versions = [...new Set(packages.flatMap(pkg => pkg.version == null ? [] : [pkg.version]))];
+    const unresolved = packages.filter(pkg => pkg.status !== "resolved").length;
+    return [
+      `Importer records: ${versions.join(", ") || "no version established"}`,
+      packages.some(pkg => pkg.linked) && "linked", unresolved && `${unresolved} import(s) need review`,
+    ].filter(Boolean).join(" · ");
+  }
+  const { versions, unresolved, linked } = review.installed;
   return [
     `Installed: ${versions.join(", ") || "no version established"}`,
-    ...(uncertain ? [`${uncertain} import(s) need review`] : []),
+    ...(linked ? ["linked"] : []),
+    ...(unresolved ? [`${unresolved} import(s) need review`] : []),
   ].join(" · ");
 }
 
@@ -30,36 +46,62 @@ export function frameworkChoices(review: FrameworkReview): Choice[] {
     { label: "Inspect active interpretation", description: review.active.label, detail: installation(review), compareTo: null },
     ...review.targets.filter(target => target.profile !== review.active.profile).map(target => ({
       label: `Compare with ${target.label}`, description: target.profile, compareTo: target.profile,
+      ...(target.routerOnly ? { routerTarget: target.profile, detail: "Router sites and placements only · read-only" } : {}),
     })),
   ];
 }
 
 const singleLine = (text: string) => text.replace(/\s+/gu, " ").trim();
 
-export function frameworkReviewItems(vscode: VscodeApi, review: FrameworkReview, unsaved: boolean): ReviewItem[] {
-  const { active, proposed, configuration, changes } = review;
+function counts({ changed, unknown, unchanged, gap }: FrameworkMigrationReview["counts"]) {
+  const sites = changed + unknown + unchanged;
+  const label = sites ? `${changed} changed · ${unknown} unresolved · ${unchanged} unchanged` : "No authored sites observed";
+  return `${label} · ${gap} rule gap${gap === 1 ? "" : "s"}`;
+}
+
+export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved: boolean) {
+  const { active, proposed, configuration } = review;
   const items: ReviewItem[] = [];
-  const group = (label: string) => items.push({ label, kind: vscode.QuickPickItemKind.Separator });
+  const uncertain: ReviewItem[] = [];
+  const separator = (label: string): ReviewItem => ({ label, kind: vscode.QuickPickItemKind.Separator });
+  const group = (label: string) => items.push(separator(label));
   const locate = (source: ReviewLocation | null) => {
     if (!source) return "Source unavailable";
     const file = vscode.workspace.asRelativePath(vscode.Uri.parse(source.uri, true), true);
     const start = source.range?.start;
     return start == null ? file : `${file}:${start.line + 1}:${start.character + 1}`;
   };
-  const identity = (selection: FrameworkInterpretation) =>
+  const identity = (selection: FrameworkMigrationReview["proposed"]) =>
     [selection.label, selection.revision, selection.summary].filter(Boolean).join("\n");
-  const scope = "Only the listed behaviors were reviewed. Missing or unknown evidence is not a compatibility check.";
-  items.push({
-    label: proposed == null ? "Active interpretation" : changes.length === 0
-      ? "No confirmed site changes" : `${changes.length} site change${changes.length === 1 ? "" : "s"}`,
-    description: unsaved ? "Includes unsaved editor text" : undefined,
-    detail: installation(review),
-    explanation: [
-      `Active: ${identity(active)}`,
-      proposed == null ? null : `Comparison only: ${identity(proposed)}`,
-      review.summary, installation(review), scope,
-    ].filter(Boolean).join("\n\n"),
-  });
+  const draft = unsaved ? "Includes unsaved editor text" : undefined;
+  if (review.status === "assessment") {
+    const coverage = review.coverage === "open" ? "Open coverage" : "Complete for reported evidence only";
+    items.push({
+      label: counts(review.counts),
+      description: [coverage, draft].filter(Boolean).join(" · "),
+      detail: `Counted per rule and site · gaps are not sites · ${installation(review)}`,
+      explanation: [
+        review.summary, installation(review), ...review.limitations,
+        ...review.areas.map(row => `${row.area}: ${counts(row.counts)}`),
+        `Active: ${identity(active)}`, `Comparison only: ${identity(review.proposed)}`,
+      ].join("\n\n"),
+    });
+    const { unknown, gap, changed, unchanged } = review.counts;
+    if ((unknown || gap) && (changed || unchanged)) {
+      const description = `${unknown} unresolved · ${gap} rule gap${gap === 1 ? "" : "s"}`;
+      const focus = [unknown && "unresolved sites", gap && "rule gaps"].filter(Boolean).join(" and ");
+      items.push({ label: `Review ${focus}`, description, show: "uncertain" });
+      uncertain.push({ label: "Back to all results", description, show: "all" });
+    }
+  } else {
+    items.push({
+      label: "Active interpretation", description: draft, detail: installation(review),
+      explanation: [
+        `Active: ${identity(active)}`, installation(review),
+        "Only the listed behaviors were reviewed. Missing or unknown evidence is not a compatibility check.",
+      ].join("\n\n"),
+    });
+  }
   if (configuration != null) {
     const { source, applicationState, diagnosticCount } = configuration;
     items.push({
@@ -68,48 +110,49 @@ export function frameworkReviewItems(vscode: VscodeApi, review: FrameworkReview,
       explanation: `Active: ${identity(active)}\n\nProject configuration: ${applicationState}. ${diagnosticCount} diagnostic(s). Check Problems for details.`,
     });
   }
-  if (proposed != null && changes.length) {
-    group("Changes at authored sites");
-    for (const { source, excerpt, rule, before, after, message } of changes) {
-      items.push({
-        label: singleLine(excerpt || rule), description: locate(source), source,
-        detail: singleLine(message),
+  if (review.status === "assessment") {
+    // Keep every authored control searchable before the unlocated rule gaps.
+    const groups: Record<FrameworkMigrationReview["rows"][number]["status"], ReviewItem[]> = {
+      changed: [separator("Changes at authored sites")],
+      unknown: [separator("Needs review at authored sites")],
+      unchanged: [separator("Unchanged behavior")],
+      gap: [separator("Rule gaps · no observed site")],
+    };
+    for (const { status, area, title, rule, source, excerpt, before, after, why, review: followUp } of review.rows) {
+      const where = status === "gap" ? "No observed site" : locate(source);
+      groups[status].push({
+        label: singleLine(excerpt || title), description: `${where} · ${area} · ${rule}`, source,
+        detail: singleLine(`${excerpt ? title + " · " : ""}${why}`),
         explanation: [
-          `${rule} · ${locate(source)}`, `Active · ${active.label}\n${before ?? "No observation"}`,
-          `Comparison · ${proposed.label}\n${after ?? "No observation"}`,
-        ].join("\n\n"),
+          `${title} · ${rule} · ${where}`,
+          `Active · ${active.label}: ${before ?? "No observation"}`,
+          `Comparison · ${review.proposed.label}: ${after ?? "No observation"}`,
+          "", why, followUp,
+        ].join("\n"),
       });
     }
-  }
-  if (review.unchanged.length) group("Unchanged behavior");
-  for (const { source, excerpt, rule, message } of review.unchanged) {
-    items.push({
-      label: singleLine(excerpt || rule), description: locate(source), source, detail: singleLine(message),
-      explanation: `Unchanged · ${rule} · ${locate(source)}\n\n${message}`,
-    });
-  }
-  const sides = proposed == null ? [active] : [active, proposed];
-  // The runtime deliberately withholds a comparison if either side is open. In those groups, retain
-  // the other side's known observations too; it may be the only source-backed evidence available.
-  const openRules = new Set(sides.flatMap(side => [
-    ...side.rules.filter(row => row.state === "unknown").map(row => row.id),
-    ...side.observations.filter(row => row.state === "unknown").map(row => row.rule),
-  ]));
-  for (const state of ["unknown", "known"] as const) {
-    for (const side of sides) {
-      const rows = side.observations.filter(row => row.state === state
-        && (proposed == null || openRules.has(row.rule)));
+    for (const [status, rows] of Object.entries(groups)) {
+      if (rows.length === 1) continue;
+      const include = status === "unknown" || status === "gap";
+      for (const row of rows) {
+        items.push(row);
+        if (include) uncertain.push(row);
+      }
+    }
+  } else {
+    for (const state of ["unknown", "known"] as const) {
+      const rows = review.active.observations.filter(row => row.state === state);
       if (!rows.length) continue;
-      const role = side === active ? "Active" : "Comparison";
-      group(`${role} · ${state === "known" ? "Observed behavior" : "Needs review"}`);
+      group(`Active · ${state === "known" ? "Observed behavior" : "Needs review"}`);
       for (const { source, excerpt, rule, message } of rows) {
         items.push({
           label: singleLine(excerpt || rule), description: locate(source), source, detail: singleLine(message),
-          explanation: `${role}: ${side.label}\n${rule} · ${locate(source)}\n\n${message}`,
+          explanation: `Active: ${active.label}\n${rule} · ${locate(source)}\n\n${message}`,
         });
       }
     }
   }
+  const sides = proposed == null ? [active] : [active, proposed];
   for (const side of sides) {
     if (!side.rules.length) continue;
     group(`${side === active ? "Active" : "Comparison"} · Rules`);
@@ -124,7 +167,7 @@ export function frameworkReviewItems(vscode: VscodeApi, review: FrameworkReview,
   for (const pkg of active.packages) {
     items.push({
       label: `${pkg.name ?? pkg.specifier} · ${pkg.version ?? "version unavailable"}`,
-      description: [pkg.status, pkg.linked ? "linked" : null].filter(Boolean).join(" · "),
+      description: [pkg.kind, pkg.status, pkg.linked ? "linked" : null].filter(Boolean).join(" · "),
       detail: singleLine(pkg.importer),
       explanation: [
         `${pkg.specifier} (${pkg.kind}) from ${pkg.importer}`,
@@ -134,5 +177,5 @@ export function frameworkReviewItems(vscode: VscodeApi, review: FrameworkReview,
       ].filter(Boolean).join("\n\n"),
     });
   }
-  return items;
+  return { all: items, uncertain };
 }

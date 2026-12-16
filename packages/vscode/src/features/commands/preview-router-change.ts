@@ -12,7 +12,8 @@ import { previewFiles, type FilePreview, type PreviewDiff } from "./edit-preview
 import { projectReviewSession } from "./project-review.js";
 import { changeEffects, consentDetail, routerChangeItems, scopeLabel, type RouterChange } from "./router-change-items.js";
 import { location } from "./router-migration-items.js";
-import { unsynchronizedRouterInput, verifyRouterEditorText } from "./router-change-inputs.js";
+import { unsynchronizedReviewInput } from "../project-inputs.js";
+import { verifyRouterEditorText } from "./router-change-inputs.js";
 import { showRouterDetails } from "./router-details.js";
 import { postimageRange } from "./router-review-memory.js";
 
@@ -96,7 +97,7 @@ export async function reviewRouterChange(
   const origin = vscode.window.activeTextEditor?.document;
   if (!owner || !session.sameOrigin()) return "cancelled";
   const read = async (planKey?: string): Promise<RouterChange> => {
-    const unsynchronized = unsynchronizedRouterInput(ctx, params.uri);
+    const unsynchronized = unsynchronizedReviewInput(ctx, params.uri);
     if (unsynchronized) throw new Error(unsynchronized);
     if (!pageCurrent()) throw new Error(stale);
     const value = await session.read(() => lsp.getRouterMigrationEdit(planKey ? { ...params, planKey } : params, token));
@@ -119,7 +120,7 @@ export async function reviewRouterChange(
       ...(change.status === "proposed" ? [change.source] : []),
       ...change.placements.map(placement => placement.placementSource),
     ]);
-    const current = () => pageCurrent() && guard?.ready() === true && !unsynchronizedRouterInput(ctx, params.uri);
+    const current = () => pageCurrent() && guard?.ready() === true && !unsynchronizedReviewInput(ctx, params.uri);
     const replay = async () => {
       if (!current()) throw new Error(stale);
       const fresh = await read(change.status === "proposed" ? change.planKey : undefined);

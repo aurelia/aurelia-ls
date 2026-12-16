@@ -22,7 +22,7 @@ export async function inspectRouterSite(
   ctx: ClientContext, session: NonNullable<ReturnType<typeof projectReviewSession>>, cancellation: CancellationTokenSource,
   index: RouterMigrationSiteReview, site: RouterMigrationSite, ready: () => boolean,
   tools: {
-    memory: RouterReviewMemory; compare: PreviewDiff; guide: ReturnType<typeof createRouterGuide>;
+    memory: RouterReviewMemory; compare: PreviewDiff | null; guide: ReturnType<typeof createRouterGuide>;
     checks: ReturnType<RouterChecks["forReview"]>;
     inputs: ReturnType<typeof session.watchProject>;
   },
@@ -60,7 +60,7 @@ export async function inspectRouterSite(
     if (!current() || !await read(evidence.revalidate) || !current()) throw new ReviewChanged();
     return true;
   };
-  const items = siteItems(vscode, index, site, rows, related.length > 0);
+  const items = siteItems(vscode, index, site, rows, related.length > 0, tools.compare != null);
   const placements = countText(rows.length, "placement");
   const title = `${location(vscode, site.source)} · ${placements} · #2595 ${index.targetRevision.slice(0, 10)}`;
   const placeholder = rows.length > 1
@@ -76,7 +76,7 @@ export async function inspectRouterSite(
       if (!session.sameOrigin()) throw new ReviewChanged();
       return "recheck";
     }
-    if (item.action === "change" && index.target === corrected) {
+    if (item.action === "change" && tools.compare && index.target === corrected) {
       // The selected row is the matching placement for the compact consent.
       // It never narrows the planner's full-site scope.
       const selectedAt = tools.inputs.revision;

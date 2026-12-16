@@ -97,16 +97,27 @@ is different from the range in `package.json`. Normal installs need no configura
 The editor uses the published versions it recognizes, not a branch guess or the Vite provider.
 
 Choose **Compare with** to ask about another target on the same captured sources.
-Select a row for the full explanation, then **Open Source** to select the affected text
-or **Back** to review another row. For example, compare RC.1 with RC.2 on this template:
+For a release, pinned master or the installed packages, the first row separates
+changed, unresolved and confirmed unchanged sites from **rule gaps**. Each rule
+counts once at a given range, even if several contexts reach it. A gap means
+there was no observed site for a rule that differs or needs investigation. It
+doesn't add to the number of affected sites. Open the first row for coverage,
+limits and counts by area. When confirmed and unresolved evidence coexist,
+use the next row to focus on unresolved sites or rule gaps. **Back to all
+results** restores the full list.
+
+Search for a file, excerpt or area. Select a row to compare both readings, see
+why they matter and what to verify. Use **More** for long explanations, **Open Source**
+for an eligible location or **Back** for another row. Try RC.1 → RC.2 on this template:
 
 ```html
 <let review_name.bind="message" review-title.bind="message"></let>
 ```
 
-The first local changes from `reviewName` to `review_name`; `reviewTitle` stays the same.
-Look under **Unchanged behavior** for confirmed controls. An unresolved package, a
-missing observation or a zero change count does not establish compatibility. RC.0
+The first local changes from `reviewName` to `review_name`; check which name the
+template reads. Look under **Unchanged behavior** for `reviewTitle`. An unresolved
+package, a missing observation or a zero change count does not establish compatibility.
+Even complete coverage refers only to the reported evidence. RC.0
 coverage is limited. The review does not install dependencies, run project code,
 change the active interpretation, add preview Problems or apply edits. Escape closes
 the picker. Rerun after changing an input; navigation rechecks the reviewed evidence.
@@ -125,8 +136,12 @@ with **Installed packages** to review the reverse direction. Set `frameworkProfi
 to `"installed"` or remove that field to return to automatic selection. This setting
 does not switch the runtime, build provider or compiler used by your application.
 The router-only interpretations `"redesign-2595"` (at `1f1641b78b`) and
-`"redesign-2595-a46dfd2565"` (at `a46dfd2565`) are explicit proposal snapshots,
-not master or a released version. See also [Review a router migration](#review-a-router-migration).
+`"redesign-2595-a46dfd2565"` (at `a46dfd2565`) are explicit proposals, not
+master or released versions. Choosing either opens the **read-only router review**
+at that exact revision. It counts sites and placements separately. A framework
+comparison may include routing rules, but it does not check all placements.
+For the separate single-site preview workflow, use
+[Review Router Migration to #2595](#review-a-router-migration).
 For the evidence and limits of each profile, see
 [Framework versions](https://github.com/aurelia/aurelia-ls/blob/main/docs/framework-versions.md).
 

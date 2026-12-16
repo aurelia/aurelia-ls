@@ -184,7 +184,8 @@ export const UserCommandsFeature: ClientFeature = {
     own(vscode.commands.registerCommand(AureliaCommand.ReviewBuildProfile, () =>
       run("reviewBuildProfile", reviewBuild)));
 
-    const reviewFramework = createFrameworkReview(ctx, own);
+    const reviewRouterMigration = createRouterMigrationReview(ctx, own);
+    const reviewFramework = createFrameworkReview(ctx, own, reviewRouterMigration.inspect);
     own(vscode.commands.registerCommand(AureliaCommand.ReviewFramework, () =>
       run("reviewFramework", reviewFramework)));
 
@@ -192,9 +193,8 @@ export const UserCommandsFeature: ClientFeature = {
     own(vscode.commands.registerCommand(AureliaCommand.PreviewRename, () =>
       run("previewRename", previewRename)));
 
-    const reviewRouterMigration = createRouterMigrationReview(ctx, own);
     own(vscode.commands.registerCommand(AureliaCommand.ReviewRouterMigration, () =>
-      run("reviewRouterMigration", reviewRouterMigration)));
+      run("reviewRouterMigration", reviewRouterMigration.command)));
 
     // Accept hides the picker before its fresh proof arrives. A later choice or
     // editor switch retires that intent, even if the user subsequently returns.

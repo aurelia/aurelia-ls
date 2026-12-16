@@ -3,6 +3,7 @@ import type { CancellationToken, Disposable, QuickPickItem, Uri } from "vscode";
 import { expect, test, vi } from "vitest";
 import {
   AURELIA_WORKSPACE_EDIT_TRANSACTION_SCHEMA, aureliaWorkspaceEditContentRevision,
+  type FrameworkReportParams, type FrameworkReportResponse, type FrameworkReview,
   type ReviewLocation, type RouterMigrationEntry, type RouterMigrationParams,
   type RouterMigrationEditParams, type RouterMigrationEditResponse, type RouterMigrationResponse, type RouterMigrationReview,
   type RouterMigrationSite, type RouterMigrationSiteReview, type RouterMigrationSitesParams, type RouterMigrationSitesResponse,
@@ -107,7 +108,10 @@ const siteRequest = { uri: origin, documentVersion: 1, target, page: { size: 50,
 const placementRequest = { ...siteRequest, reviewKey: review.reviewKey, siteId: site.siteId };
 const recheckRequest = { ...placementRequest, previousEvidenceKeys: [review.evidenceKey] };
 
-type Item = QuickPickItem & Partial<MigrationItem> & { readonly filter?: MigrationFilter };
+type Item = QuickPickItem & Partial<MigrationItem> & {
+  readonly filter?: MigrationFilter;
+  readonly routerTarget?: RouterMigrationParams["target"];
+};
 const pickAction = (action: MigrationItem["action"]) => (items: readonly Item[]) => items.find(item => item.action === action);
 type Picker = StubQuickPick & { show(): void; value: string; activeItems?: readonly Item[] };
 const waitForInput = Symbol("wait for another command");
@@ -129,6 +133,9 @@ function harness() {
   const sessionForUri = vi.fn((_uri: string | Uri): typeof session | undefined => session);
   type Catalog = typeof session & RouterProjectsResponse & { failed: boolean };
   const getRouterProjects = vi.fn(async (_token: CancellationToken, _workspaceKey?: string): Promise<Catalog[]> => []);
+  const getFrameworkReport = vi.fn(async (
+    _params: FrameworkReportParams, _token: CancellationToken,
+  ): Promise<FrameworkReportResponse> => ({ status: "unavailable" }));
   const getRouterMigrationSites = vi.fn(async (
     _params: RouterMigrationSitesParams, _token: CancellationToken,
   ): Promise<RouterMigrationSitesResponse> => index);
@@ -140,7 +147,7 @@ function harness() {
   const contributions: Disposable[] = [];
   UserCommandsFeature.activate({
     vscode: api, extension: stubExtensionContext(vscode), errors, logger,
-    lsp: { getRouterMigrationSites, getRouterMigration, getRouterMigrationEdit, getRouterProjects,
+    lsp: { getRouterMigrationSites, getRouterMigration, getRouterMigrationEdit, getRouterProjects, getFrameworkReport,
       onAnalysisChanged: subscription },
     languageClient: { sessions: [], sessionForUri, onDidChangeSessions: sessionsChanged.event },
   } as never, contribution => { contributions.push(contribution); return contribution; });
@@ -192,7 +199,7 @@ function harness() {
     getRouterMigration.mockResolvedValue({ ...review, rows: review.rows.map(row => ({ ...row, source })) });
   };
   return { run, pick, checks, message, getRouterProjects, getRouterMigrationSites, getRouterMigration, getRouterMigrationEdit, useSource,
-    recorded, active, config, session, sibling, open, progress, buffer, vscode, watcher, sessionsChanged, sessionForUri,
+    recorded, active, config, session, sibling, open, progress, buffer, vscode, watcher, sessionsChanged, sessionForUri, getFrameworkReport,
     dispose: () => contributions.forEach(item => item.dispose()) };
 }
 
@@ -214,6 +221,56 @@ test.each([
   expect(h.getRouterMigration).not.toHaveBeenCalled();
   expect(h.pick).toHaveBeenCalledOnce();
 });
+
+test.each(["original", "corrected", "app changed", "profile changed", "stale selection"])(
+  "framework handoff keeps the exact #2595 pin and read-only placement review: %s", async mode => {
+    const h = harness();
+    const pin = mode === "original" ? "redesign-2595" : target;
+    const targetRevision = mode === "original" ? "1f1641b78b" : review.targetRevision;
+    const active: FrameworkReview = {
+      status: "review", projectKey: review.projectKey, projectRootUri: review.projectRootUri,
+      documentVersion: 1, configuration: review.configuration, activeKey: "active", evidenceKey: "one",
+      summary: "Active", changes: [], unchanged: [], proposed: null,
+      active: { profile: "installed", label: "Installed", revision: null, packages: [], rules: [], observations: [], summary: "" },
+      targets: [
+        { profile: "redesign-2595", label: "Original", routerOnly: true },
+        { profile: target, label: "Corrected", routerOnly: true },
+      ],
+    };
+    h.getFrameworkReport.mockResolvedValueOnce(active).mockResolvedValue(
+      mode === "stale selection" ? { ...active, activeKey: "new" } : active,
+    );
+    h.getRouterMigrationSites.mockResolvedValue({
+      ...index, target: pin, targetRevision,
+      ...(mode === "app changed" && { projectKey: "different" }),
+      ...(mode === "profile changed" && { activeProfile: "master-af62886741" }),
+    });
+    h.getRouterMigration.mockResolvedValue({ ...review, target: pin, targetRevision });
+    h.pick.mockImplementationOnce(items => items.find(i => i.routerTarget === pin))
+      .mockImplementationOnce(pickAction("site")).mockImplementationOnce(pickAction("recheck"))
+      .mockImplementationOnce(pickAction("site")).mockImplementationOnce(pickAction("open"));
+    await h.recorded.commandHandlers.get(AureliaCommand.ReviewFramework)!({ uri: "file:///other/app.ts", target, action: "change" });
+    expect(h.getFrameworkReport.mock.calls.map(([p]) => p)).toEqual(Array(2).fill({ uri: origin, documentVersion: 1 }));
+    expect(h.getRouterMigrationEdit).not.toHaveBeenCalled();
+    if (mode === "stale selection") expect(h.getRouterMigrationSites).not.toHaveBeenCalled();
+    else expect(h.getRouterMigrationSites.mock.calls[0]?.[0]).toEqual({ ...siteRequest, target: pin });
+    if (mode === "original" || mode === "corrected") {
+      expect(h.getRouterMigrationSites).toHaveBeenCalledTimes(2);
+      expect(h.getRouterMigration.mock.calls.map(([p]) => p.target)).toEqual([pin, pin, pin]);
+      for (const i of [2, 4]) {
+        const items = h.pick.mock.calls[i]![0];
+        expect(items.some(item => item.action === "change")).toBe(false);
+        expect(items.filter(item => item.action === "placement")).toHaveLength(2);
+      }
+      expect(h.recorded.shownDocuments[0]?.opts).toMatchObject({ selection: range });
+    } else {
+      expect(h.pick).toHaveBeenCalledOnce();
+      expect(h.getRouterMigration).not.toHaveBeenCalled();
+      expect(h.recorded.shownDocuments).toEqual([]);
+    }
+    h.dispose();
+  },
+);
 
 test("the opt-in inventory command remains available in an active workspace without a focused app editor", () => {
   const manifest = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8"));

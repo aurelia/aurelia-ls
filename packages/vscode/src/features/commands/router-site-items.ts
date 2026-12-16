@@ -94,7 +94,7 @@ export function projectActions(
 export function projectItems(
   vscode: VscodeApi, index: SiteIndex, filter: MigrationFilter, unsaved: boolean, marks: string,
   recovered: RouterMigrationSite | "unmatched" | null,
-  wholeProject: readonly RouterMigrationSite[],
+  wholeProject: readonly RouterMigrationSite[], allowPreview = true,
 ) {
   const { first: review, rows } = index;
   const { totals, selected } = review;
@@ -103,7 +103,8 @@ export function projectItems(
   const actions = projectActions(review, filter, placements, marks, limited);
   const filtered = selected.rows !== totals.rows || scopeText(filter) !== "Whole project";
   const active = review.activeProfile === review.target ? "Proposal already active" : `Active: ${review.activeProfile}`;
-  const title = `${review.projectKey} · #2595 ${review.targetRevision.slice(0, 10)}${review.target !== corrected ? " · read-only" : ""}`;
+  const mode = allowPreview && review.target === corrected ? "" : " · read-only";
+  const title = `${review.projectKey} · #2595 ${review.targetRevision.slice(0, 10)}${mode}`;
   const basis = [active, unsaved && "unsaved", review.configuration?.diagnosticCount && "check configuration",
     limited && "limited search", routerBasis(wholeProject), review.coverage === "open" && "open coverage"].filter(Boolean).join(" · ");
   const summary: MigrationItem = {
@@ -147,10 +148,10 @@ export function projectItems(
 
 export function siteItems(
   vscode: VscodeApi, review: RouterMigrationSiteReview, site: RouterMigrationSite, rows: readonly RouterMigrationEntry[],
-  hasRelatedSources: boolean,
+  hasRelatedSources: boolean, allowPreview = true,
 ) {
   const items: MigrationItem[] = [];
-  if (review.target === corrected) items.push({
+  if (allowPreview && review.target === corrected) items.push({
     action: "change", label: "Review Change", description: countText(rows.length, "placement"),
     detail: "Check one source edit across every placement or see why it cannot be proposed.",
   });

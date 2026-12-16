@@ -11,6 +11,22 @@ import { documentUriIdentityKey } from "../core/uri-identity.js";
 export const diskOnlyJson = (open: TextDocument) => !open.isDirty && /\.jsonc?$/iu.test(open.uri.path)
   && !hasSynchronizedLanguage(open);
 
+/** An off-page file can affect the entire review. A version guard on an already dirty
+ * editor isn't enough if its language mode never sent that version to this Worker. */
+export function unsynchronizedReviewInput(ctx: ClientContext, origin: string): string | null {
+  const { vscode, languageClient } = ctx;
+  const owner = languageClient.sessionForUri(origin);
+  if (!owner) return null;
+  for (const doc of vscode.workspace.textDocuments) {
+    if (!doc.isDirty || doc.isClosed || doc.isUntitled || hasSynchronizedLanguage(doc)
+      || !/\.(?:[cm]?[jt]sx?|html|jsonc?|css)$/iu.test(doc.uri.path)
+      || languageClient.sessionForUri(doc.uri)?.client !== owner.client) continue;
+    const name = vscode.workspace.asRelativePath(doc.uri, true);
+    return `Aurelia cannot see unsaved changes in ${name} in this language mode. Save or discard them, or restore the source language, then recheck.`;
+  }
+  return null;
+}
+
 interface WatchOptions {
   readonly token?: CancellationToken;
   readonly editTargets?: Iterable<string>;
