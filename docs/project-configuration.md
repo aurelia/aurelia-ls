@@ -36,13 +36,13 @@ The smallest configuration is:
 }
 ```
 
-A configuration using every current semantic section is:
+Use version 1 for exclusions and finding settings shared by old and new
+readers. You don't need a profile field for the installed behavior:
 
 ```jsonc
 {
   // Comments and trailing commas are allowed.
-  "version": 2,
-  "frameworkProfile": "installed",
+  "version": 1,
   "authoredSources": {
     "excludedRoots": [
       "generated",
@@ -54,6 +54,11 @@ A configuration using every current semantic section is:
   },
 }
 ```
+
+To add a [framework profile](#framework-profile) later, change the version
+and add the profile in the same edit. Keep your existing exclusions and
+finding settings. Replacing the whole file with a minimal example removes
+those settings even when the new file is valid.
 
 The file uses JSONC: standard JSON values plus comments and trailing commas. JavaScript and TypeScript syntax such as
 unquoted property names, hexadecimal numbers, single-quoted strings, or expressions is not accepted.
@@ -106,12 +111,12 @@ Selecting one in the file uses installed packages for those rules. A profile is
 not evidence that a package is installed, a plugin ran, or a resource is registered.
 It does not install dependencies, select a build target, or enable AOT features.
 
-To migrate, change `version` to `2` before adding the field. Version 1 rejects
-the whole file if `frameworkProfile` is present, as it does for other unknown
-root fields. In version 2 an unrecognized value (including a version number or
+Version 1 rejects the whole file if `frameworkProfile` is present, as it
+does for other unknown root fields. In version 2 an unrecognized value (including a version number or
 an unpinned `"master"`) reports an error and falls back to `installed` while
 retaining valid sibling settings. To return to installed behavior, remove the
-field or set it to `"installed"`. Remove it before reverting to version 1.
+field or set it to `"installed"`. For an older reader, remove it and
+restore version 1 together.
 
 ## Authored-source exclusions
 
