@@ -676,6 +676,7 @@ export class SemanticRuntime {
     projectKey: string; bytes: number; value: SemanticRouterMigrationEditResult;
   }>();
   private readonly appsByCacheKey = new Map<string, SemanticApp>();
+  private orderAppsByUse = false;
   private readonly projectShapesByGenerationKey = new Map<string, SemanticProjectShapeCacheEntry>();
   private readonly queryClaimsByProfile = new Map<SemanticRuntimeInquiryProfile, QueryClaimGraph>();
   private readonly analysisLifetime = new SemanticRuntimeAnalysisLifetimeAuthority();
@@ -1557,6 +1558,25 @@ export class SemanticRuntime {
       value,
       COMPLETE_COLLECTION_ANSWER_OPTIONS,
     );
+  }
+
+  /** @internal Only the idle managed host may retire apps independently of caller-owned lifetimes. */
+  trimIdleAppEpochs(limit: number): void {
+    if (!Number.isSafeInteger(limit) || limit < 1 || this.activeAnalysisTransactions.length > 0) {
+      throw new Error('Trimming app epochs requires a positive limit and an idle runtime.');
+    }
+    this.orderAppsByUse = true;
+    while (this.appsByCacheKey.size > limit) {
+      const oldest = this.appsByCacheKey.values().next().value!;
+      const key = oldest.project.projectKey;
+      this.disposeCachedAppEpochs(QueryClaimDisposalReason.RetentionBudgetExceeded, undefined, oldest);
+      if (!this.hasCachedAppForProject(key)) {
+        this.projectEvaluations.retireProject(key);
+        this.disposeRuntimeQueryClaimsByPolicy(queryClaimDisposalPolicy(QueryClaimDisposalReason.RetentionBudgetExceeded, {
+          epochKeys: [semanticAppProjectEpochKey(key)],
+        }), null);
+      }
+    }
   }
 
   /** Clear cache state owned by this runtime/session without touching the process-owned dependency cache. */
@@ -2987,17 +3007,25 @@ export class SemanticRuntime {
     const exactCacheKey = appCacheKey(plan);
     const exact = this.appsByCacheKey.get(exactCacheKey);
     if (exact?.isCurrent(validationScope) === true) {
-      return exact;
+      return this.cachedAppHit(exactCacheKey, exact);
     }
-    for (const app of this.appsByCacheKey.values()) {
+    for (const [key, app] of this.appsByCacheKey) {
       if (
         app !== exact
         && app.isCurrentForCacheRequest(plan, validationScope)
       ) {
-        return app;
+        return this.cachedAppHit(key, app);
       }
     }
     return null;
+  }
+
+  private cachedAppHit(key: string, app: SemanticApp): SemanticApp {
+    if (this.orderAppsByUse && this.appsByCacheKey.size > 1) {
+      this.appsByCacheKey.delete(key);
+      this.appsByCacheKey.set(key, app);
+    }
+    return app;
   }
 
   private hasCachedAppForProject(projectKey: string): boolean {

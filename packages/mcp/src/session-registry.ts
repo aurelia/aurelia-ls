@@ -45,6 +45,9 @@ export type SemanticRuntimeSessionRegistryProjector<TValue, TResult> = (
 // Keep a working root, a sibling and a recent return path warm. This is
 // a limit on idle descriptors, never an admission limit on concurrent work.
 const IDLE_SESSION_LIMIT = 3;
+// A single workspace can contain many separately booted projects. A descriptor
+// limit alone would leave every app and its checker alive in that workspace.
+const IDLE_APP_LIMIT = 3;
 
 export class SemanticRuntimeSessionRegistry {
   /** Oldest successful data operation first. Observation does not promote a session. */
@@ -244,6 +247,15 @@ export class SemanticRuntimeSessionRegistry {
     } finally {
       entry.readers--;
       if (entry.readers === 0) {
+        if (entry.warm) {
+          try {
+            entry.session.trimIdleAppEpochs(IDLE_APP_LIMIT);
+          } catch {
+            // A partially reclaimed runtime must not serve another operation.
+            entry.warm = false;
+            this.failedRetirements++;
+          }
+        }
         // A failed first operation must not fill the registry or evict a usable workspace.
         const victim = entry.warm ? this.excessIdleSession() : entry;
         if (victim) {

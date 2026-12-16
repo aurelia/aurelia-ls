@@ -359,6 +359,17 @@ export class ManagedSemanticWorkspaceSession {
     if (typeof project !== 'function') {
       throw new TypeError('Managed semantic workspace analysis-cache overview projector must be a function.');
     }
+    const runtime = this.idleRuntime();
+    return runtime == null ? null : project(runtime.sessionAnalysisCacheOverview(request));
+  }
+
+  /** @internal Bounded hosts call this synchronously after their last reader exits.
+   * Never revoke a borrowed generation or interfere with a queued transition. */
+  trimIdleAppEpochs(limit: number): void {
+    this.idleRuntime()?.trimIdleAppEpochs(limit);
+  }
+
+  private idleRuntime(): SemanticRuntime | null {
     const incarnation = this.activeIncarnation;
     if (
       this.isClosing
@@ -370,7 +381,7 @@ export class ManagedSemanticWorkspaceSession {
     ) {
       return null;
     }
-    return project(incarnation.runtime.sessionAnalysisCacheOverview(request));
+    return incarnation.runtime;
   }
 
   /**

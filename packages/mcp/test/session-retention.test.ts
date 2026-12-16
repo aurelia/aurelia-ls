@@ -1,3 +1,5 @@
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test, vi } from 'vitest';
 import {
@@ -92,6 +94,66 @@ test('pins every reader until egress without blocking independent roots or bypas
     await dispose();
   }
 }, 60_000);
+
+test('one multi-project workspace releases cold app graphs only after the last callback exits', async () => {
+  const registry = new SemanticRuntimeSessionRegistry();
+  const seed = routerReviewApp();
+  const workspaceRoot = mkdtempSync(path.join(tmpdir(), 'aurelia-recent-'));
+  const workspace = { workspaceRoot };
+  const start = signal();
+  const finish = signal();
+  const read = (projectKey: string, cursor?: string) => registry.run(workspace, ({ runtime }) =>
+    runtime.answerAppQuery({
+      projectKey, kind: 'app-diagnostics', inquiryProfile: 'mcp-orientation', appRetention: 'retain-app',
+      sourceFile: { filePath: projectKey + '/app.html' }, page: { size: 1, cursor },
+    }));
+  const cache = () => registry.overview(workspace, { cachedAppLimit: 10 },
+    value => value.sessions[0]!.analysisCache!.value);
+  try {
+    for (const name of ['alpha', 'beta', 'gamma', 'delta']) {
+      const dir = path.join(workspaceRoot, name);
+      mkdirSync(dir);
+      for (const file of ['app.ts', 'tsconfig.json', 'typings.d.ts']) {
+        copyFileSync(path.join(seed.root, file), path.join(dir, file));
+      }
+      writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name, dependencies: { aurelia: '2.0.0-rc.2' } }));
+      writeFileSync(path.join(dir, 'app.html'), '<p>${missing} ${notHere}</p>');
+    }
+    const first = await read('alpha');
+    const cold = await read('beta');
+    await read('gamma');
+    const cursor = first.page!.nextCursor!;
+    expect(cursor).toBeTruthy();
+    expect(cold.page!.nextCursor).toBeTruthy();
+    // A hit, not a new generation, makes alpha recent.
+    expect((await read('alpha', cursor)).result).toBe('answered');
+    const held = registry.run(workspace, async ({ runtime }) => {
+      runtime.summary();
+      start.resolve();
+      await finish.promise;
+    });
+    try {
+      await Promise.race([start.promise, held]);
+      await read('delta');
+      expect(await cache()).toMatchObject({ cachedAppCount: 4, typeSystemProjectCount: 4 });
+    } finally { finish.resolve(); await held; }
+    const remaining = await cache();
+    expect(remaining).toMatchObject({ cachedAppCount: 3, typeSystemProjectCount: 3 });
+    expect(remaining.cachedApps.map(app => app.projectKey)).toEqual(['alpha', 'delta', 'gamma']);
+    expect((await read('alpha', cursor)).result).toBe('answered');
+    expect(await read('beta', cold.page!.nextCursor!)).toMatchObject({
+      result: 'invalid', page: { returnedRows: 0, cursorProblem: { kind: 'stale' } },
+    });
+    const restart = await read('beta');
+    expect(restart.value).toEqual(cold.value);
+    expect((await read('beta', restart.page!.nextCursor!)).result).toBe('answered');
+    expect((await read('alpha', cursor)).result).toBe('answered');
+  } finally {
+    await registry.disposeAll();
+    seed.dispose();
+    rmSync(workspaceRoot, { recursive: true, force: true });
+  }
+}, 90_000);
 
 test('failed admissions and rejected projections do not displace live sessions or mask cleanup failures', async () => {
   const { registry, workspace, read, retained, dispose } = fixture();
