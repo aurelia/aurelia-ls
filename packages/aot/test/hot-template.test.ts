@@ -45,6 +45,24 @@ async function application(decorator = false) {
 }
 
 describe('compiled root hot text', () => {
+  it('distinguishes a first-save optimizer cache from a newly resolved package', async () => {
+    const { open, source, sourcePath } = await application();
+    const root = path.resolve(path.dirname(sourcePath), '..');
+    const widget = path.join(root, 'ordinary.js');
+    const first = await open(source);
+    await mkdir(path.join(root, 'node_modules/.vite'), { recursive: true });
+    // The old negative probe must still force revalidation. A fresh lookup
+    // only finds missing children, not a new local copy of the framework.
+    expect(first.isCurrent()).toBe(false);
+    const cached = await open(source);
+    expect(cached.hotTemplateFor({ sourcePath })!.signature).toBe(first.hotTemplateFor({ sourcePath })!.signature);
+    await writeFile(widget, (await readFile(widget, 'utf8')).replace('original', 'changed'));
+    const edited = await open(source);
+    expect(edited.sameInputsExceptTextOf(first, { sourcePath: widget })).toBe(true);
+    expect(edited.sameInputsExceptTextOf(first, { sourcePath })).toBe(false);
+    for (const session of [first, cached, edited]) session.close();
+  }, 45_000);
+
   it('distinguishes package resolution from watcher subscriptions and unrelated output files', async () => {
     const { open, source, sourcePath } = await application();
     const root = path.resolve(path.dirname(sourcePath), '..');

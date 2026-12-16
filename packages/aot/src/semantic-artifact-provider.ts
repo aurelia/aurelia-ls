@@ -325,7 +325,8 @@ interface PackageResolutionRead {
  * source or the previously selected manifest. Never watch whole directories. */
 function packageResolutionInputs(reads: ReturnType<SemanticApp['project']['inputGeneration']['readRegisteredInputs']>) {
   const inputs: PackageResolutionRead[] = [];
-  for (const { descriptor, observedRevision, value } of reads) {
+  const resolved = createHash('sha256');
+  for (const { descriptor, readKey, observedRevision, value } of reads) {
     switch (descriptor.kind) {
       case SemanticRuntimeProjectInputReadKind.Realpath:
         break;
@@ -344,9 +345,12 @@ function packageResolutionInputs(reads: ReturnType<SemanticApp['project']['input
         continue;
     }
     inputs.push({ descriptor, observedRevision });
+    // Missing paths must invalidate a held session. Across two completed
+    // resolutions, however, an absent node_modules and absent children under
+    // a newly created Vite cache can denote the same package selection.
+    if (value === true || typeof value === 'string') resolved.update(JSON.stringify([readKey, observedRevision]));
   }
-  // The generation supplies these in read-key order. Capture no live authorities or host callbacks.
-  return { inputs, revision: createHash('sha256').update(JSON.stringify(inputs)).digest('hex') };
+  return { inputs, revision: resolved.digest('hex') };
 }
 
 /** One publication slot per invocation, never reused by a later or overlapping build. */
