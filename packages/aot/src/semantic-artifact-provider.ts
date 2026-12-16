@@ -796,7 +796,7 @@ export class SemanticAotArtifactProvider {
       const inputs = { root: app.project.rootDir, host: app.project.inputGeneration.host };
       // Compiler replacement is downstream of template compilation. Never report the secondary
       // registration refusal instead of the operation and authored source that caused it.
-      assertCompilationAdmission(inputs, compilation, runtimeTemplates);
+      assertCompilationAdmission(inputs, compilation, runtimeTemplates, request);
       const hook = batch.potentialRuntimeContentHook;
       if (compilation.fallbackScope === 'template' && compilation.compiled.length > 0 && hook != null) {
         const site = diagnosticSite(inputs, hook.source);
@@ -999,6 +999,7 @@ function assertCompilationAdmission(
   inputs: DiagnosticInputs,
   compilation: SemanticAotCompilationPlan,
   selection: RuntimeTemplateSelection | null,
+  request: SemanticAotBuildRequest,
 ): void {
   let conflict: SemanticAppTemplateCompilerHandoffResource | undefined;
   if (compilation.unavailable.length > 0) {
@@ -1010,7 +1011,13 @@ function assertCompilationAdmission(
       return resource.unrepresentedHtmlDeclaration == null || file == null || !selection.files.has(canonicalPath(file))
         || rejection?.frontierCause?.frontierKind !== 'native-slot-without-shadow-dom-invalid';
     });
-    if (blockers.length > 0) throw unavailableHandoffError(inputs, blockers);
+    if (blockers.length > 0) {
+      // The same admission policy must allow the proposed change. Include open siblings
+      // and the unfiltered blockers: a runtime hook is not a remedy for invalid source.
+      const alternative = planSemanticAotCompilation(compilation.unavailable, 'compatible');
+      const recovery = alternative.fallbackScope === 'application' && alternative.unavailable.length === 0 ? request : null;
+      throw unavailableHandoffError(inputs, blockers, recovery);
+    }
     conflict = compilation.unavailable[0];
   } else if (compilation.fallbackScope === 'template' && compilation.compiled.length > 0) {
     conflict = compilation.preserved.find(resource => resource.unrepresentedHtmlDeclaration != null);

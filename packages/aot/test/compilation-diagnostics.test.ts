@@ -110,6 +110,39 @@ describe('causal build diagnostics', () => {
     }]);
   });
 
+  it('gives a usable whole-app alternative to an unconfined hook in hybrid mode', async () => {
+    const root = path.resolve(import.meta.dirname, '../../aot-assurance/fixtures/compatible-hooks');
+    const provider = new SemanticAotArtifactProvider();
+    const profile = { ...options, root, runtimeConfiguration: 'preserve' } as const;
+    await expect(provider.openBuild({
+      ...profile, compilationMode: 'hybrid', runtimeTemplates: ['src/runtime-page.html'],
+    })).rejects.toMatchObject({
+      code: 'AOT_ARTIFACT_UNSUPPORTED_VALUE',
+      message: expect.stringMatching(/getBoundingClientRect.*remove runtimeTemplates.*compilationMode: "compatible".*entire application as JIT/u),
+    });
+    const runtime = await provider.openBuild({ ...profile, compilationMode: 'compatible' });
+    expect(runtime.evidence().compilation.fallbackScope).toBe('application');
+    expect(runtime.evidence().artifacts).toHaveLength(0);
+  });
+
+  it('does not recommend a mode-only switch when the requested guarantees conflict with JIT', async () => {
+    const root = path.resolve(import.meta.dirname, '../../aot-assurance/fixtures/compatible-hooks');
+    const provider = new SemanticAotArtifactProvider();
+    await expect(provider.openBuild({ ...options, root, resolveTemplateAssets: () => [] })).rejects.toMatchObject({
+      code: 'AOT_ARTIFACT_UNSUPPORTED_VALUE',
+      message: expect.stringMatching(/getBoundingClientRect.*RC\.2.*templateAssets/u),
+    });
+    await expect(provider.openBuild({
+      ...options, root,
+      frameworkLinks: {
+        protocol: 1, policy: 'require-applied', mapPosture: 'performance-no-map', modules: [], graphFingerprint: 'fixture',
+      },
+    })).rejects.toMatchObject({
+      code: 'AOT_ARTIFACT_UNSUPPORTED_VALUE',
+      message: expect.stringMatching(/getBoundingClientRect.*frameworkLinks.*require-applied/u),
+    });
+  });
+
   it('does not mask a malformed inline expression behind an unrelated JIT fallback trigger', async () => {
     const { view, build } = await application(
       '<pc-panel-0></pc-panel-0>', ['processContent: node => { node.getBoundingClientRect(); }'],
@@ -120,7 +153,7 @@ describe('causal build diagnostics', () => {
     for (const mode of ['strict', 'compatible'] as const) {
       await expect(build(mode)).rejects.toMatchObject({
         code: 'AOT_ARTIFACT_INVALID_SOURCE', sourcePath: file, start, end: start + 'message +'.length,
-        message: expect.not.stringContaining('Use compilationMode'),
+        message: expect.not.stringContaining('compilationMode: "compatible"'),
       });
     }
   });

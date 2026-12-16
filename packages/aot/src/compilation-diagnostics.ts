@@ -1,6 +1,6 @@
 import path from 'node:path';
 import type { SemanticAppTemplateCompilerHandoffResource } from '@aurelia-ls/semantic-runtime/browser-template';
-import type { SemanticAotBuildAdvisory } from './semantic-artifact-provider.js';
+import type { SemanticAotBuildAdvisory, SemanticAotBuildRequest } from './semantic-artifact-provider.js';
 import { AotArtifactError } from './template-module-emitter.js';
 
 type Resource = SemanticAppTemplateCompilerHandoffResource;
@@ -46,7 +46,25 @@ export function frameworkRejection(reason: Reason): string | null {
   return reason.frontierCause?.frameworkErrorCode ?? reason.frontierCause?.issue?.frameworkErrorCode ?? null;
 }
 
-export function unavailableHandoffError(inputs: DiagnosticInputs, resources: readonly Resource[]): AotArtifactError {
+/** An admissible JIT alternative can still conflict with the requested build guarantees. */
+function recoveryAdvice(request: SemanticAotBuildRequest): string {
+  const conflicts: string[] = [];
+  if (request.frameworkLinks?.policy === 'require-applied') {
+    conflicts.push('Whole-application JIT cannot satisfy frameworkLinks policy "require-applied".');
+  }
+  if (request.resolveTemplateAssets != null && request.compilerTarget !== 'post-rc2-preview') {
+    conflicts.push('The standard RC.2 JIT loader cannot process templateAssets. '
+      + 'Before switching to JIT, bind imported URLs explicitly and verify that templateAssets is no longer needed.');
+  }
+  const retain = ' To retain AOT, rewrite the unsupported hook operation.';
+  if (conflicts.length > 0) return retain + ' ' + conflicts.join(' ');
+  const remove = request.compilationMode === 'hybrid' ? 'remove runtimeTemplates and ' : '';
+  return retain + ` Otherwise, ${remove}set compilationMode: "compatible" to preserve the entire application as JIT, including its compiler and parser.`;
+}
+
+export function unavailableHandoffError(
+  inputs: DiagnosticInputs, resources: readonly Resource[], recovery: SemanticAotBuildRequest | null,
+): AotArtifactError {
   const failures = resources.map(resource => {
     const reason = resource.reasons.find(reason => frameworkRejection(reason) != null)
       ?? resource.reasons.find(reason => reason.frontierCause?.source != null)
@@ -58,9 +76,7 @@ export function unavailableHandoffError(inputs: DiagnosticInputs, resources: rea
     return { site, code, message: `${site.label}: ${classification} '${resource.resourceName}': ${detail}` };
   });
   const primary = failures.find(failure => failure.code != null) ?? failures[0]!;
-  const advice = resources.every(resource => resource.runtimeFallback != null)
-    ? ' Use compilationMode: "compatible" to preserve the entire application as JIT, including its compiler and parser.'
-    : '';
+  const advice = recovery == null ? '' : recoveryAdvice(recovery);
   return new AotArtifactError(
     primary.code == null ? 'AOT_ARTIFACT_UNSUPPORTED_VALUE' : 'AOT_ARTIFACT_INVALID_SOURCE',
     [primary, ...failures.filter(failure => failure !== primary)].map(failure => failure.message).join('\n') + advice,
