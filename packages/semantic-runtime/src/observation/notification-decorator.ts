@@ -6,22 +6,29 @@ import type { TypeSystemProject } from '../type-system/project.js';
 import { AURELIA_OBSERVABLE_DECORATOR_MODULES } from './observable-decorator-recognition.js';
 
 const watchModules = new Set(['aurelia', '@aurelia/runtime-html']);
+type Notification = 'watch' | 'observable';
+type DecoratorKind = Notification | 'wrapped-watch' | 'wrapped-observable' | 'open' | 'other' | null;
 
 /** Keep the value import's identity through a barrel. A local decorator
  * spelled watch or observable does not create an Aurelia rename edge. */
 export function notificationDecorator(
   project: TypeSystemProject,
   expression: ts.Expression,
-): 'watch' | 'observable' | 'open' | 'other' | null {
+): DecoratorKind {
   const { checker } = project;
   const seen = new Set<ts.Symbol>();
   let node = project.readProgramNode(unwrapExpression(expression));
-  let mutable = false;
+  let open = false;
+  let wrapped = false;
+  function classify(kind: Notification): DecoratorKind {
+    if (open) return 'open';
+    return wrapped ? `wrapped-${kind}` : kind;
+  }
   while (node && (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node))) {
     const fromHtml = checkerValueImportName(node, checker, watchModules);
     const fromRuntime = checkerValueImportName(node, checker, AURELIA_OBSERVABLE_DECORATOR_MODULES);
-    if (fromHtml === 'watch') return mutable ? 'open' : 'watch';
-    if (fromRuntime === 'observable') return mutable ? 'open' : 'observable';
+    if (fromHtml === 'watch') return classify('watch');
+    if (fromRuntime === 'observable') return classify('observable');
     if (fromHtml || fromRuntime) return 'other';
 
     const binding = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node);
@@ -30,40 +37,70 @@ export function notificationDecorator(
     seen.add(target);
     if (target !== binding || ts.isPropertyAccessExpression(node)) {
       for (const specifier of watchModules) {
-        if (project.readProgramExportedSymbol(specifier, 'watch') === target) return mutable ? 'open' : 'watch';
+        if (project.readProgramExportedSymbol(specifier, 'watch') === target) return classify('watch');
       }
       for (const specifier of AURELIA_OBSERVABLE_DECORATOR_MODULES) {
-        if (project.readProgramExportedSymbol(specifier, 'observable') === target) return mutable ? 'open' : 'observable';
+        if (project.readProgramExportedSymbol(specifier, 'observable') === target) return classify('observable');
       }
     }
 
     // A JS barrel may bind a value instead of re-exporting an import alias.
-    // Follow only direct identifiers or namespace accesses. No calls, property
-    // initializers or user wrappers; a mutable forwarding chain is not proof.
+    // Only an immutable value alias can preserve decorator identity.
     const value = target.valueDeclaration;
-    if (!value || !ts.isVariableDeclaration(value) || !ts.isIdentifier(value.name)
-      || !value.initializer || !ts.isVariableDeclarationList(value.parent)) return 'other';
-    mutable ||= !(value.parent.flags & ts.NodeFlags.Const);
-    node = unwrapExpression(value.initializer);
-    // A locally created no-op isn't a framework decorator just because its
-    // importer calls it "watch". A factory that calls another function,
-    // however, might wrap a real watch. Don't treat it as inert.
-    if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
-      if (mutable) return 'open';
-      return inertFunction(node) ? 'other' : null;
+    if (!value) return 'other';
+    let fn: DecoratorFunction;
+    if (ts.isFunctionDeclaration(value)) {
+      if (!value.body) return 'other';
+      fn = value;
+    } else {
+      if (!ts.isVariableDeclaration(value) || !ts.isIdentifier(value.name)
+        || !value.initializer || !ts.isVariableDeclarationList(value.parent)) return 'other';
+      open ||= !(value.parent.flags & ts.NodeFlags.Const);
+      node = unwrapExpression(value.initializer);
+      if (!ts.isArrowFunction(node) && !ts.isFunctionExpression(node)) continue;
+      if (open) return 'open';
+      fn = node;
     }
+    // A direct call is evidence of a possible notification, never permission
+    // to edit the wrapper's input. Resolve its callee through the same symbols
+    // (and cycle guard) as the decorator, not through its spelling.
+    const call = singleExpression(fn);
+    if (!call || !ts.isCallExpression(call)) {
+      if (ts.isFunctionDeclaration(fn) || inertFunction(fn)) return 'other';
+      return null;
+    }
+    open ||= !forwardsArguments(fn, call);
+    wrapped = true;
+    node = unwrapExpression(call.expression);
   }
   return null;
 }
 
-/** Empty decorator or factory returning an empty decorator. No evaluation. */
-function inertFunction(fn: ts.ArrowFunction | ts.FunctionExpression): boolean {
-  if (fn.parameters.some(parameter => parameter.initializer || !ts.isIdentifier(parameter.name))) return false;
+type DecoratorFunction = ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration;
+
+/** A decorator can install behavior without returning the result of its call. */
+function singleExpression(fn: DecoratorFunction): ts.Expression | null {
   const { body } = fn;
-  if (ts.isBlock(body) && body.statements.length === 0) return true;
-  const only = ts.isBlock(body) && body.statements.length === 1 ? body.statements[0] : null;
-  const value = !ts.isBlock(body) ? body : only && ts.isReturnStatement(only) ? only.expression : null;
-  if (!value) return false;
-  const returned = unwrapExpression(value);
-  return (ts.isArrowFunction(returned) || ts.isFunctionExpression(returned)) && inertFunction(returned);
+  if (!body) return null;
+  if (!ts.isBlock(body)) return unwrapExpression(body);
+  const only = body.statements.length === 1 && body.statements[0];
+  if (!only || !(ts.isReturnStatement(only) || ts.isExpressionStatement(only))) return null;
+  return only.expression ? unwrapExpression(only.expression) : null;
+}
+
+function forwardsArguments(fn: DecoratorFunction, call: ts.CallExpression): boolean {
+  return fn.parameters.length > 0 && fn.parameters.length === call.arguments.length && fn.parameters.every((param, i) => {
+    const arg = call.arguments[i]!;
+    if (param.initializer || !ts.isIdentifier(param.name) || !!param.dotDotDotToken !== ts.isSpreadElement(arg)) return false;
+    const value = unwrapExpression(ts.isSpreadElement(arg) ? arg.expression : arg);
+    return ts.isIdentifier(value) && value.text === param.name.text;
+  });
+}
+
+/** Empty decorator or factory returning an empty decorator. No evaluation. */
+function inertFunction(fn: DecoratorFunction): boolean {
+  if (fn.parameters.some(parameter => parameter.initializer || !ts.isIdentifier(parameter.name))) return false;
+  if (fn.body && ts.isBlock(fn.body) && fn.body.statements.length === 0) return true;
+  const returned = singleExpression(fn);
+  return !!returned && (ts.isArrowFunction(returned) || ts.isFunctionExpression(returned)) && inertFunction(returned);
 }

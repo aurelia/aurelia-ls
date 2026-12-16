@@ -250,6 +250,49 @@ test.each(['const', 'let', 'inert'])('decorator values forwarded by %s are not n
   } finally { app.dispose(); }
 });
 
+test('notification wrappers are neither exact aliases nor foreign decorators, regardless of spelling', async () => {
+  const members = component(`@live filter = ''; station = 'West'; title = '';
+    filterChanged() {}
+    @track('station') assignDesk() {}`).replace(header,
+    `import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
+     import { live, track } from './tools.js';
+     import template from './app.html';`);
+  const imports = `import { watch as w } from '@aurelia/runtime-html';
+    import { observable as o } from '@aurelia/runtime';`;
+  const direct = 'export { w as track, o as live };';
+  const app = await setup(members, markup + '<p>${title}</p>', imports + direct, true);
+  try {
+    for (const provider of [
+      'export function track(key) { return w(key); } export function live(...args) { return o(...args); }',
+      'export const track = key => w(key); export const live = (...args) => o(...args);',
+      'const relay = w; export const track = function(key) { return relay(key); }; export const live = (v, c) => { o(v, c); };',
+    ]) {
+      app.replaceProvider(imports + provider);
+      for (const kind of [script, template] as const) {
+        for (const [member, target] of [['station', 'locationName'], ['filter', 'searchText']] as const) {
+          expect((await app.plan(kind, member, target)).value, provider)
+            .toMatchObject({ status: 'not-available', reason: 'unresolved-candidates', edits: [] });
+        }
+        expect(edits((await app.plan(kind, 'title', 'heading')).value)).toHaveLength(2);
+      }
+      expect((await app.plan(script, 'filterChanged', 'onFilter')).value).toMatchObject({ status: 'not-available', edits: [] });
+    }
+    // The call can ignore its argument. Do not equate 'other' with the actual key.
+    app.replaceProvider(imports + "export function track(other) { return w('station'); } export function live(...args) {}");
+    app.replace(members.replace("@track('station')", "@track('other')"));
+    expect((await app.plan(template, 'station', 'locationName')).value).toMatchObject({ status: 'not-available', edits: [] });
+    app.replace(members);
+    for (const [provider, count] of [
+      ['function foreign(k) { return (...args) => {}; } export function track(k) { return foreign(k); } export function live(...args) {}', 2],
+      [direct, 3],
+    ] as const) {
+      app.replaceProvider(imports + provider);
+      expect(edits((await app.plan(template, 'station', 'locationName')).value)).toHaveLength(count);
+      expect(edits((await app.plan(template, 'filter', 'searchText')).value)).toHaveLength(count);
+    }
+  } finally { app.dispose(); }
+});
+
 test('a provider-only switch to inert arrow decorators named watch and observable drops only framework edits', async () => {
   const members = component(`@observable filter = ''; station = 'West';
     filterChanged() {}

@@ -134,10 +134,12 @@ export function notificationRename(
           const call = ts.isCallExpression(syntax) ? syntax : null;
           const kind = notificationDecorator(types, call?.expression ?? syntax);
           const arg = call?.arguments[0] && unwrapExpression(call.arguments[0]);
-          if (kind === 'open') result.uncertain = message('a mutable notification decorator');
-          if (kind === 'watch') {
+          if (kind === 'open') result.uncertain = message('an indirect or mutable notification decorator');
+          if (kind === 'watch' || kind === 'wrapped-watch') {
             if (arg && ts.isStringLiteralLike(arg)) {
-              expression(arg.text, arg);
+              // A forwarding function can veto an affected rename, but its
+              // argument isn't a proved, editable Aurelia key.
+              expression(arg.text, kind === 'watch' ? arg : undefined);
             } else if (arg && (ts.isArrowFunction(arg) || ts.isFunctionExpression(arg))) {
               if (hasUnprovedWatchAccess(arg, family, oldName)
                 && !projected.unrelated(sourceReferenceForProjectTsNode(emission.project, arg))) {
@@ -154,7 +156,7 @@ export function notificationRename(
               }
             }
           }
-          if (kind !== 'observable') continue;
+          if (kind !== 'observable' && kind !== 'wrapped-observable') continue;
           const field = ts.isPropertyDeclaration(node);
           if (field && hasStaticModifier(node)) continue;
           const property = field ? readPropertyName(node.name) : observableProperty(arg);
@@ -164,6 +166,13 @@ export function notificationRename(
             continue;
           }
           const callback = handler ?? `${property}Changed`;
+          if (kind === 'wrapped-observable') {
+            if (oldName === property || newName === property || oldName === callback || newName === callback) {
+              result.uncertain = message('a wrapper around @observable');
+            }
+            pinned.add(callback);
+            continue;
+          }
           if (handler != null) pinned.add(callback);
           if (oldName === callback) {
             result.conflict = `'${oldName}' is the @observable callback for '${property}'. Renaming it alone could disconnect notifications.`;
