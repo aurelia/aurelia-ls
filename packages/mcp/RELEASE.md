@@ -86,10 +86,11 @@ or documentation check can still fail.
 ## When preparing a release
 
 - Choose the release version separately from these development builds.
-  Update the source package version and the server identity in
-  `src/tool-contracts.ts` together. Update the source version in the
-  package README and this guide's local tarball example. Keep the
-  hosted version and active install URLs unchanged at this stage. Write
+  Set the version in `package.json`. Both source launchers read that
+  identity; the packer uses the same value or the explicit rehearsal
+  override. Update the package README and this guide's local tarball
+  example. Leave the hosted version and active install URLs unchanged.
+  Write
   `release-notes/mcp-v<VERSION>.md` with the exact install artifact,
   changed tool names, CLI entry, the compatibility mode and links to
   the matching reference and provider guides. Leave historical notes
