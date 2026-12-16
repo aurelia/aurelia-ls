@@ -40,7 +40,7 @@ function witnesses(texts, structured, shell = false) {
 // A deliberately narrow check on the disclosed invocation, not a shell
 // interpreter. A candidate still requires review. Never silently turn a
 // different analyzer, a script mention or mixed output into ordinary evidence.
-function cliMode(command, assigned, json) {
+function cliMode(command, arm, json) {
   const tokens = value => (value.match(/"[^"]*"|'[^']*'|[^\s'"]+/gu) ?? [])
     .map(word => word.replace(/^(['"])(.*)\1$/u, '$2'));
   const leaf = word => word?.split(/[\\/]/u).at(-1).toLowerCase();
@@ -63,11 +63,13 @@ function cliMode(command, assigned, json) {
   if (!/^node(?:\.exe)?$/u.test(leaf(args.shift())) || args.includes('&')) return 'unknown';
   const file = args.shift();
   if (leaf(file) !== 'au-query.js') return 'unknown';
-  if (!assigned || file.replaceAll('\\', '/') !== assigned.replaceAll('\\', '/')) return 'unassigned';
-  const tasks = args[0] === '--tasks';
-  if (tasks) args.shift();
+  if (!arm.cli || file.replaceAll('\\', '/') !== arm.cli.replaceAll('\\', '/')) return 'unassigned';
+  // The same au-query.js basename originally defaulted to the expert
+  // interface. Use the reviewed condition, not today's product behavior.
+  const explicit = args[0] === '--tasks' || args[0] === '--expert' ? args.shift() : undefined;
   if (!args.length || args[0] === 'list' || args.includes('--help') || args.includes('-h')) return 'menu';
-  if (!tasks) return 'expert';
+  if (explicit === '--expert' || (!explicit && arm.defaultTasks !== true)) return 'expert';
+  if (args.includes('--expert') || args.includes('--tasks')) return 'unknown';
   if (args[0] === '--jsonl') {
     // Opening a session is not an operation. Require an actual line result.
     const rows = Array.isArray(json) ? json : [json];
@@ -101,7 +103,7 @@ export function evidence(item, arm) {
       try { json = output.trim().split('\n').map(line => JSON.parse(line)); } catch { /* human text */ }
     }
   }
-  const mode = cliMode(command, arm.cli, json);
+  const mode = cliMode(command, arm, json);
   const help = mode === 'menu' || /--help\b|\s-h\b/u.test(command);
   return { channel: 'cli-candidate', cliMode: mode, help, discoveryOnly: mode === 'menu',
     ...witnesses(json == null ? [output] : [], json, true) };

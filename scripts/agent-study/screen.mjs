@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -23,6 +23,8 @@ const reference = Object.freeze({
   cliSha256: '751b8136e0d5d43aa0fc7dbb50304fd3e006cf4970a8e7e91faeb0254684560a',
 });
 const digest = file => sha256(readFileSync(file));
+const taskServerEntry = pin => pin.layout === 'task-default' ? 'au-mcp.js' : 'au-tasks.js';
+const sharedCore = name => /^au-core-[\w-]+\.js$/u.test(name);
 
 // A new pair requires an independent operator decision. Never infer expected
 // hashes from the installed package, a Git branch or an unreviewed archive.
@@ -30,7 +32,12 @@ function reviewedPin(file, lock) {
   const pinFile = realpathSync(file);
   const raw = readFileSync(pinFile);
   const pin = JSON.parse(raw.toString('utf8').replace(/^\uFEFF/u, ''));
-  assert.deepEqual(Object.keys(pin).sort(), ['archive', 'archiveSha256', 'cliSha256', 'revision', 'serverSha256']);
+  const keys = ['archive', 'archiveSha256', 'cliSha256', 'revision', 'serverSha256'];
+  if (Object.hasOwn(pin, 'layout')) {
+    assert.equal(pin.layout, 'task-default', 'Unknown reviewed layout');
+    keys.push('layout');
+  }
+  assert.deepEqual(Object.keys(pin).sort(), keys.sort());
   assert.match(pin.revision, /^[a-f0-9]{40}$/iu);
   for (const key of ['archiveSha256', 'serverSha256', 'cliSha256']) assert.match(pin[key], /^[a-f0-9]{64}$/iu);
   assert.equal(typeof pin.archive, 'string');
@@ -40,18 +47,30 @@ function reviewedPin(file, lock) {
   const integrity = 'sha512-' + createHash('sha512').update(bytes).digest('base64');
   assert.equal(read(lock).packages?.['node_modules/@aurelia-ls/mcp']?.integrity, integrity,
     'Install the reviewed archive in the selected npm consumer');
-  // Read the two members from those exact bytes. No unpacking to disk and
+  // Read members from those exact bytes. No unpacking to disk and
   // no code execution from either the package or the operator pin.
   const member = name => sha256(execFileSync('tar', ['-xzOf', '-', 'package/' + name], {
     input: bytes, windowsHide: true, maxBuffer: 64 * 1024 * 1024,
   }));
   const serverSha256 = pin.serverSha256.toLowerCase();
   const cliSha256 = pin.cliSha256.toLowerCase();
-  assert.equal(member('au-tasks.js'), serverSha256, 'Reviewed archive task MCP mismatch');
+  assert.equal(member(taskServerEntry(pin)), serverSha256, 'Reviewed archive task MCP mismatch');
   assert.equal(member('au-query.js'), cliSha256, 'Reviewed archive task CLI mismatch');
+  // The new entry files are launchers. Check every shared implementation
+  // member against the reviewed archive, never the chunk name alone.
+  const implementation = {};
+  if (pin.layout === 'task-default') {
+    const names = execFileSync('tar', ['-tzf', '-'], { input: bytes, windowsHide: true, encoding: 'utf8' })
+      .split(/\r?\n/u).filter(name => name.startsWith('package/')).map(name => name.slice('package/'.length));
+    const chunks = names.filter(sharedCore);
+    assert(chunks.length && new Set(chunks).size === chunks.length, 'Expected distinct shared implementation members');
+    implementation.layout = pin.layout;
+    implementation.coreSha256 = Object.fromEntries(chunks.map(name => [name, member(name)]));
+  }
   return {
     pinFile, pinSha256: sha256(raw), revision: pin.revision.toLowerCase(),
     archive, archiveSha256: pin.archiveSha256.toLowerCase(), serverSha256, cliSha256,
+    ...implementation,
   };
 }
 
@@ -59,9 +78,9 @@ export function conditions(server, cli, pin = reference) {
   const pointer = transport => 'A local Aurelia analyzer is available via ' + transport + '.';
   const directed = ' Use it to check your work.';
   const mcp = { server, digest: pin.serverSha256 };
-  const shell = { cli, digest: pin.cliSha256 };
+  const shell = { cli, digest: pin.cliSha256, ...(pin.layout === 'task-default' ? { defaultTasks: true } : {}) };
   const m = pointer('MCP (au-mcp)');
-  const f = pointer('node "' + cli + '" --tasks');
+  const f = pointer('node "' + cli + '"' + (shell.defaultTasks ? '' : ' --tasks'));
   return {
     a: {},
     n: mcp,
@@ -95,12 +114,17 @@ export function screenDesign(manifest, variant, server, cli, pin = reference) {
 export function installedStack(consumer, pinFile) {
   const modules = path.join(consumer, 'node_modules');
   const pkg = path.join(modules, '@aurelia-ls', 'mcp');
-  const server = path.join(pkg, 'au-tasks.js');
   const cli = path.join(pkg, 'au-query.js');
   const lock = path.join(consumer, 'package-lock.json');
   const pin = pinFile === undefined ? reference : reviewedPin(pinFile, lock);
+  const server = path.join(pkg, taskServerEntry(pin));
   assert.equal(digest(server), pin.serverSha256, 'Expected frozen task MCP');
   assert.equal(digest(cli), pin.cliSha256, 'Expected matching task CLI');
+  if (pin.coreSha256) {
+    const chunks = readdirSync(pkg).filter(sharedCore);
+    const actual = Object.fromEntries(chunks.map(name => [name, digest(path.join(pkg, name))]));
+    assert.deepEqual(actual, pin.coreSha256, 'Installed shared implementation differs from reviewed archive');
+  }
   const docs = read(path.join(pkg, 'docs/aurelia-user-docs.manifest.json'));
   assert.equal(docs.source.sourceRevision, revisions.rc2);
   const versions = Object.fromEntries(['typescript', '@modelcontextprotocol/sdk', 'zod']

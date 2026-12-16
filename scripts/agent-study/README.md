@@ -10,6 +10,9 @@ judge, outcomes, neighboring sessions or study records.
 The [second study](screen.md) has a fixed six-condition edit screen.
 Its preview does not invoke a client, stage a case or call a model. The
 custom plans below remain available for reproducing the first study.
+Use its historical installation for reproduction: the harness launches
+`au-mcp.js` without flags, which now selects the task surface rather than
+the expert surface.
 
 ## Freeze the inputs
 
@@ -54,10 +57,12 @@ replace the arms in a new plan, retaining the same tasks, documents,
 timeout and scoring. Fields:
 
 - `server` or `cli`: absolute trusted JS entry. Set `digest` to the SHA-256
-  of that exact entry; also record dependencies separately. The MCP client
+  of that exact entry; also freeze the entire installation, including
+  shared `au-core-*.js` modules. The MCP client
   requires successful registration under `au-mcp`. The CLI is offered
   through a `hint` containing the executable path, e.g.
-  `Run node /tools/au-query.js --tasks --help for the local analyzer.`
+  `Run node /tools/au-query.js --help for the local analyzer.`
+  Historical private CLI installs need `--tasks` before `--help`.
 - `advice`: true for [the study instructions](design.mjs), or a string for
   a specific intervention. `hint`: an optional extra sentence in the
   user request. Keep directly requested use separate from natural use.

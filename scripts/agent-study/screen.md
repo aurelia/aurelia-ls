@@ -10,8 +10,8 @@ not an estimate of model quality or a reason to change a default.
 
 Use the trusted standalone npm **consumer directory** containing
 `node_modules/@aurelia-ls/mcp` and `package-lock.json`. Without a pin, the
-[private task build](../../packages/mcp/docs/task-comparison.md) at
-`aa1e3cc8b` remains the reproducible reference. It is not necessarily the
+historical private task build at `aa1e3cc8b` remains the reproducible
+reference. It is not necessarily the
 candidate to study after later semantic fixes. Retain the
 install as a unit. The entry hashes and TypeScript 5.9.3 peer are checked;
 the plan also binds the installed tree, lockfile, Node and SDK versions.
@@ -29,20 +29,27 @@ read prompts or answer keys, execute the agent or edit configuration.
 
 ### Select a reviewed replacement pair
 
-Review **one** private `--with-tasks` archive and verify both entry points
-against the intended semantics. Record that review separately. Supply a
-trusted operator JSON file (UTF-8) outside the install, with exactly these
-keys. The revision is the full source commit, not the package version.
+Review **one** archive and verify both entry points against the intended
+semantics. Record that review separately. Supply a trusted operator JSON
+file (UTF-8) outside the install. For the [task-default
+distribution](../../packages/mcp/docs/task-comparison.md) use these keys.
+The revision is the full source commit, not the package version.
 
 ```json
 {
+  "layout": "task-default",
   "revision": "<40 hex characters>",
-  "archive": "./aurelia-ls-mcp-0.3.4.tgz",
+  "archive": "./reviewed-build.tgz",
   "archiveSha256": "<64 hex characters>",
-  "serverSha256": "<SHA-256 of package/au-tasks.js>",
+  "serverSha256": "<SHA-256 of package/au-mcp.js>",
   "cliSha256": "<SHA-256 of package/au-query.js>"
 }
 ```
+
+To replay an old private `--with-tasks` archive, **omit** `layout` and
+use the digest of `package/au-tasks.js` as `serverSha256`. Those five-key
+pins retain their original CLI hint and interpretation. Do not mix the
+two layouts in one plan, or infer one from a version string.
 
 Use the reviewed digests, not values learned from the consumer under test.
 The archive path is absolute or relative to the pin file. Install that
@@ -53,7 +60,10 @@ never a single job. There is no automatic upgrade or acceptance mode.
 
 The override verifies the npm lock's SHA-512 integrity against the archive,
 reads both JS members via system `tar` without extracting to disk, and
-checks the installed pair. Before each job it rechecks the original pin
+checks the installed pair. Task-default plans also compare the names and
+bytes of all shared `au-core-*.js` modules with that exact reviewed archive.
+Launcher hashes alone do not identify their implementation. Before each
+job it rechecks the original pin
 bytes, archive, install and plan. The recorded stack includes the pair,
 pin and archive hashes even on ordinary trials. The unmasked report keeps
 these identities without local paths. Hashes establish byte identity, not
@@ -74,7 +84,7 @@ needs a new review, plan and records, never a partial block substitution.
 All agents get the same task within a block, local shell, dependencies,
 checks and matched docs. No study-specific project instructions. Nothing
 requests a particular operation or explanation. No “natural CLI” claim:
-an unadvertised private executable wouldn't be a fair comparison.
+an unadvertised executable wouldn't be a fair comparison.
 
 - **a vs n**: ordinary tools versus MCP availability without prompting.
 - **n vs m**: does a terse pointer change actual uptake or the edit?
@@ -153,7 +163,9 @@ IDs. Missing action data stays null; false means reviewed, none witnessed.
 
 A CLI mention is a candidate, not an invocation. Inspect `cliMode` in
 every arm. Only an explicit Node invocation of the assigned entry with
-leading `--tasks` and an operation is eligible for task credit. The
+an operation is eligible for task credit. Historical CLI entries require
+leading `--tasks`; task-default entries offer the bare path and accept
+the transitional `--tasks` spelling. `--expert` never counts. The
 classifier recognizes simple commands, direct PowerShell wrappers and
 a single file-read pipe into JSONL with actual result records. Without
 a process exit code, the attempt may have stopped before launch and

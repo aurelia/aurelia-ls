@@ -195,7 +195,7 @@ test('synthetic reports keep positive edits, harm, missing checks, invalid runs 
   assert(data.every(row => row.review[0].met === false && row.audit.discovery === 'unknown'));
 });
 
-test('an operator must select one reviewed archive pair, frozen through staging and records', t => {
+function reviewedPair(t, layout) {
   const root = mkdtempSync(path.join(tmpdir(), 'screen-review-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const consumer = path.join(root, 'test consumer');
@@ -207,9 +207,11 @@ test('an operator must select one reviewed archive pair, frozen through staging 
   };
   const server = 'throw Error("do not run server");';
   const cli = 'throw Error("do not run CLI");';
+  const chunks = layout ? ['au-core-TEXT1234.js', 'au-core-PEER5678.js'] : [];
   for (const dir of [pkg, path.join(root, 'package')]) {
-    put(path.join(dir, 'au-tasks.js'), server);
+    put(path.join(dir, layout ? 'au-mcp.js' : 'au-tasks.js'), server);
     put(path.join(dir, 'au-query.js'), cli);
+    for (const name of chunks) put(path.join(dir, name), 'throw Error("' + name + '");');
   }
   put(path.join(pkg, 'docs/aurelia-user-docs.manifest.json'), { source: { sourceRevision: design('main').revisions.rc2 } });
   for (const key of ['@modelcontextprotocol/sdk', 'zod', 'typescript']) {
@@ -224,16 +226,69 @@ test('an operator must select one reviewed archive pair, frozen through staging 
   setLock(integrity);
   const pinFile = path.join(root, 'review.json');
   const pin = {
+    ...(layout ? { layout } : {}),
     revision: 'a'.repeat(40), archive, archiveSha256: sha256(bytes),
     serverSha256: sha256(server).toUpperCase(), cliSha256: sha256(cli),
   };
   put(pinFile, pin);
-  assert.throws(() => installedStack(consumer), /frozen task MCP/u);
+  // Exercise the real preview command against synthetic hashes only.
+  const scripts = path.join(root, 'scripts', 'agent-study');
+  for (const name of ['screen.mjs', 'books.mjs', 'design.mjs']) {
+    put(path.join(scripts, name), readFileSync(path.join(import.meta.dirname, name), 'utf8'));
+  }
+  put(path.join(root, 'fixtures', 'agent-eval', 'second.json'), neutral);
   const preview = JSON.parse(execFileSync(process.execPath, [
-    path.join(import.meta.dirname, 'screen.mjs'), consumer, '--pin', pinFile,
+    path.join(scripts, 'screen.mjs'), consumer, '--pin', pinFile,
   ], { encoding: 'utf8', windowsHide: true }));
-  const { stack } = preview;
   assert.equal(preview.mode, 'preview');
+  assert.deepEqual(preview.sources, screenDesign(neutral, 'main', preview.stack.server, preview.stack.cli, preview.stack.pin).sources);
+  return { root, consumer, pkg, put, server, cli, chunks, archive, bytes, integrity, setLock, pinFile, pin, preview };
+}
+
+test('a reviewed task-default archive pins the shared implementation and both launchers', t => {
+  const { consumer, pkg, put, server, cli, chunks, pinFile, pin, preview } = reviewedPair(t, 'task-default');
+  const { arms, stack } = preview;
+  assert.equal(stack.server, path.join(pkg, 'au-mcp.js'));
+  assert.equal(stack.pin.layout, pin.layout);
+  assert.deepEqual(stack.pin.coreSha256, Object.fromEntries(chunks.map(name => [name, sha256('throw Error("' + name + '");')])));
+  assert.equal(arms.m.server, stack.server);
+  assert.equal(arms.m.digest, sha256(server));
+  assert.equal(arms.f.digest, sha256(cli));
+  assert.equal(arms.f.defaultTasks, true);
+  assert.equal(arms.l.defaultTasks, true);
+  assert(arms.f.hint.includes('node "' + stack.cli + '"'));
+  assert(!arms.f.hint.includes('--tasks'));
+  const launch = 'node "' + stack.cli + '" migration';
+  assert.equal(evidence({ type: 'command_execution', command: launch }, arms.f).cliMode, 'task');
+  assert.equal(evidence({ type: 'command_execution', command: launch }, { cli: stack.cli }).cliMode, 'expert');
+
+  const plan = { ...screenDesign(neutral, 'main', stack.server, stack.cli, stack.pin), stack };
+  const changed = structuredClone(plan);
+  delete changed.arms.f.defaultTasks;
+  assert.throws(() => checkPlan(changed, plan.screen.jobs[0]), /Screen changed: arms/u);
+  put(pinFile, { ...pin, layout: 'detected' });
+  assert.throws(() => installedStack(consumer, pinFile));
+  put(pinFile, pin);
+  put(stack.server, cli);
+  assert.throws(() => installedStack(consumer, pinFile), /frozen task MCP/u);
+  put(stack.server, server);
+  put(path.join(pkg, chunks[1]), 'other code');
+  assert.throws(() => installedStack(consumer, pinFile), /shared implementation/u);
+  put(path.join(pkg, chunks[1]), 'throw Error("' + chunks[1] + '");');
+  put(path.join(pkg, 'au-core-EXTRA123.js'), 'unexpected');
+  assert.throws(() => installedStack(consumer, pinFile), /shared implementation/u);
+});
+
+test('an operator must select one reviewed archive pair, frozen through staging and records', t => {
+  const { root, consumer, pkg, put, server, cli, archive, bytes, integrity, setLock, pinFile, pin, preview } = reviewedPair(t);
+  assert.throws(() => installedStack(consumer), /frozen task MCP/u);
+  const { stack } = preview;
+  assert.equal(stack.server, path.join(pkg, 'au-tasks.js'));
+  assert(!Object.hasOwn(stack.pin, 'layout'));
+  assert(!Object.hasOwn(stack.pin, 'coreSha256'));
+  assert.deepEqual(preview.arms.f, {
+    cli: stack.cli, digest: pin.cliSha256, hint: 'A local Aurelia analyzer is available via node "' + stack.cli + '" --tasks.',
+  });
   assert.equal(stack.pin.pinSha256, sha256(JSON.stringify(pin)));
   assert.equal(stack.pin.archiveSha256, sha256(bytes));
   for (const name of ['n', 'm', 'd']) assert.equal(preview.arms[name].digest, sha256(server));

@@ -128,6 +128,32 @@ test('the exec trace does not establish exposure even when help or a tool call c
   }
 });
 
+test('only the assigned task-default CLI can supply task findings without a mode switch', () => {
+  const cmd = 'node C:/kit/au-query.js';
+  const current = { ...cli, defaultTasks: true };
+  for (const suffix of [' check', ' --tasks check', ' aurelia_migration']) {
+    const row = shell(cmd + suffix, sentence, current);
+    assert.equal(review([row], submitted).analyzerFormat, 'output');
+  }
+  for (const [command, expected] of [
+    [cmd + ' --expert app-query', 'expert'],
+    [cmd + ' --expert --jsonl', 'expert'],
+    [cmd + ' --tasks --expert app-query', 'unknown'],
+    [cmd + ' check --expert', 'unknown'],
+    [cmd + ' --jsonl', 'unknown'],
+    [cmd + ' check --help', 'menu'],
+    ['node C:/other/au-query.js check', 'unassigned'],
+  ]) {
+    const row = shell(command, sentence, current);
+    assert.equal(row.witness.cliMode, expected, command);
+    assert.throws(() => review([row], submitted));
+  }
+  const json = JSON.stringify({ tool: 'aurelia_check', value: { summary: sentence } });
+  assert.equal(review([shell(cmd + ' --jsonl', json, current)], submitted).analyzerFormat, 'json');
+  assert.throws(() => review([shell(cmd + ' --expert --jsonl', json, current)], submitted));
+  assert.throws(() => review([shell(cmd + ' check')], submitted));
+});
+
 test('a command event with no exit code does not establish an analyzer invocation', () => {
   const operation = { ...shell('node C:/kit/au-query.js --tasks check', ''), status: 'failed' };
   const denied = { ...operation, exitCode: null };

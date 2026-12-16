@@ -29,8 +29,8 @@ if (values.blind) {
     : report(data, decisions);
   result = { blocks: matched, ...findings };
   if (study.screen && study.stack?.pin) {
-    const { revision, pinSha256, archiveSha256, serverSha256, cliSha256 } = study.stack.pin;
-    result.candidate = { revision, pinSha256, archiveSha256, serverSha256, cliSha256 };
+    const { revision, pinSha256, archiveSha256, serverSha256, cliSha256, layout, coreSha256 } = study.stack.pin;
+    result.candidate = { revision, pinSha256, archiveSha256, serverSha256, cliSha256, layout, coreSha256 };
   }
 }
 writeFileSync(output, JSON.stringify(result, null, 2) + '\n', { flag: 'wx' });
