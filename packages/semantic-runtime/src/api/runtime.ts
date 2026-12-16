@@ -292,6 +292,8 @@ import {
 import {
   appDiagnosticRows,
   appDiagnosticSummaryRows,
+  appDiagnosticTotals,
+  diagnosticComparisonScopeRevision,
   diagnosticOmissionNotice,
   diagnosticScope,
   diagnosticTemplateScopeText,
@@ -4027,17 +4029,17 @@ function semanticSourceReferenceRangeDisplay(
     : `${base}:${sourceRange.start.line + 1}:${sourceRange.start.character + 1}`;
 }
 
+type DiagnosticDisplayEvidence = Pick<SemanticAppDiagnosticsResult, 'templateScope' | 'typeScript' | 'diagnosticTotals'>;
+
 function appDiagnosticsDisplayText(
   rows: readonly SemanticAppDiagnosticRow[],
-  allRows: readonly SemanticAppDiagnosticRow[],
-  templateScope: SemanticAppDiagnosticsResult['templateScope'],
-  typeScript: SemanticAppDiagnosticsResult['typeScript'],
+  total: number,
+  evidence: DiagnosticDisplayEvidence,
   notice: string | null,
 ): string {
   const lines = [
-    `Diagnostics: returned ${rows.length} of ${allRows.length} row(s).`,
-    diagnosticTemplateScopeText(templateScope),
-    ...appDiagnosticTotalsText(allRows, typeScript, notice),
+    `Diagnostics: returned ${rows.length} of ${total} row(s).`,
+    ...appDiagnosticTotalsText(total, evidence, notice),
   ];
   if (rows.length > 0) {
     const frameworkCodes = runtimeUniqueValues(rows, (row) => row.frameworkErrorCode, RUNTIME_DISPLAY_LIST_LIMIT);
@@ -4053,21 +4055,24 @@ function appDiagnosticsDisplayText(
 // Count the selected diagnostics, not the returned clusters: a cluster can
 // represent several rows and a size-zero page deliberately contains none.
 function appDiagnosticTotalsText(
-  rows: readonly SemanticAppDiagnosticRow[],
-  typeScript: SemanticAppDiagnosticsResult['typeScript'],
+  total: number,
+  { diagnosticTotals, typeScript, templateScope }: DiagnosticDisplayEvidence,
   notice: string | null,
 ): string[] {
   const scope = typeScript == null
     ? 'Scope: available products only; excludes TypeScript diagnostics and query-time type projections.'
     : semanticTypeScriptEnvironmentDisplayText(typeScript);
-  return rows.length === 0
-    ? [scope, notice ?? 'Pressure: no app diagnostics in this projection.']
-    : [
-        scope,
-        ...(notice == null ? [] : [notice]),
-        `Severity (all diagnostic rows): ${runtimeCountMapDisplay(runtimeCountValues(rows, (row) => row.severity))}.`,
-        `Domains (all diagnostic rows): ${runtimeCountMapDisplay(runtimeCountValues(rows, (row) => row.diagnosticDomain))}.`,
-      ];
+  const lines = [diagnosticTemplateScopeText(templateScope), scope];
+  if (notice != null) lines.push(notice);
+  if (total === 0) {
+    if (notice == null) lines.push('Pressure: no app diagnostics in this projection.');
+  } else {
+    lines.push(
+      `Severity (all diagnostic rows): ${runtimeCountEntriesDisplay(Object.entries(diagnosticTotals.severity))}.`,
+      `Domains (all diagnostic rows): ${runtimeCountEntriesDisplay(Object.entries(diagnosticTotals.domain))}.`,
+    );
+  }
+  return lines;
 }
 
 function includeTypeScriptDiagnostics(query: Pick<SemanticAppQuery, 'diagnosticProjection'>): boolean {
@@ -4076,16 +4081,14 @@ function includeTypeScriptDiagnostics(query: Pick<SemanticAppQuery, 'diagnosticP
 
 function appDiagnosticSummaryDisplayText(
   rows: readonly SemanticAppDiagnosticSummaryRow[],
-  diagnostics: readonly SemanticAppDiagnosticRow[],
-  templateScope: SemanticAppDiagnosticSummaryResult['templateScope'],
-  typeScript: SemanticAppDiagnosticSummaryResult['typeScript'],
+  total: number,
+  evidence: DiagnosticDisplayEvidence,
   notice: string | null,
 ): string {
   const covered = rows.reduce((count, row) => count + row.count, 0);
   const lines = [
-    `Diagnostic clusters: ${rows.length} on this page, covering ${covered} of ${diagnostics.length} diagnostic row(s).`,
-    diagnosticTemplateScopeText(templateScope),
-    ...appDiagnosticTotalsText(diagnostics, typeScript, notice),
+    `Diagnostic clusters: ${rows.length} on this page, covering ${covered} of ${total} diagnostic row(s).`,
+    ...appDiagnosticTotalsText(total, evidence, notice),
   ];
   if (rows.length > 0) {
     lines.push(`Clusters: ${rows.slice(0, RUNTIME_DISPLAY_SAMPLE_LIMIT).map((row) =>
@@ -4147,10 +4150,14 @@ function runtimeUniqueValuesFromMany<TRow>(
 }
 
 function runtimeCountMapDisplay(counts: ReadonlyMap<string, number>): string {
-  if (counts.size === 0) {
+  return runtimeCountEntriesDisplay([...counts.entries()]);
+}
+
+function runtimeCountEntriesDisplay(entries: [string, number][]): string {
+  if (entries.length === 0) {
     return 'none';
   }
-  return [...counts.entries()]
+  return entries
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([key, count]) => `${key}=${count}`)
     .join(', ');
@@ -5480,18 +5487,14 @@ export class SemanticApp {
       return claimed;
     }
     const detail = appQuery.detail ?? SemanticRuntimeDetail.Compact;
-    const { rows, templateScope, coverage, diagnosticOmissions, notice } = this.appDiagnosticProjection(appQuery, detail);
+    const { rows, evidence, coverage, diagnosticOmissions, notice } = this.appDiagnosticProjection(appQuery, detail);
     const paged = pageRows(rows, appQuery.page);
-    const typeScript = includeTypeScriptDiagnostics(appQuery)
-      ? semanticTypeScriptEnvironmentSummary(this.emission.typeSystem)
-      : null;
     return answer(
       SemanticRuntimeAnswerResult.Answered,
       `Returned ${paged.rows.length} of ${rows.length} app diagnostic row(s).`,
       {
-        displayText: paged.page.cursorProblem?.message ?? appDiagnosticsDisplayText(paged.rows, rows, templateScope, typeScript, notice),
-        templateScope,
-        typeScript,
+        displayText: paged.page.cursorProblem?.message ?? appDiagnosticsDisplayText(paged.rows, rows.length, evidence, notice),
+        ...evidence,
         rows: paged.rows,
         presentation: appDiagnosticPresentation(paged.rows, paged.rows.length === rows.length),
       },
@@ -5511,20 +5514,16 @@ export class SemanticApp {
       return claimed;
     }
     const detail = appQuery.detail ?? SemanticRuntimeDetail.Compact;
-    const { rows: diagnosticRows, templateScope, coverage, diagnosticOmissions, notice } = this.appDiagnosticProjection(appQuery, detail);
+    const { rows: diagnosticRows, evidence, coverage, diagnosticOmissions, notice } = this.appDiagnosticProjection(appQuery, detail);
     const rows = appDiagnosticSummaryRows(diagnosticRows);
     const paged = pageRows(rows, appQuery.page);
-    const typeScript = includeTypeScriptDiagnostics(appQuery)
-      ? semanticTypeScriptEnvironmentSummary(this.emission.typeSystem)
-      : null;
     return answer(
       SemanticRuntimeAnswerResult.Answered,
       `Returned ${paged.rows.length} of ${rows.length} app diagnostic cluster(s); ${diagnosticRows.length} diagnostic row(s) in total.`,
       {
         totalDiagnosticRows: diagnosticRows.length,
-        displayText: paged.page.cursorProblem?.message ?? appDiagnosticSummaryDisplayText(paged.rows, diagnosticRows, templateScope, typeScript, notice),
-        templateScope,
-        typeScript,
+        displayText: paged.page.cursorProblem?.message ?? appDiagnosticSummaryDisplayText(paged.rows, diagnosticRows.length, evidence, notice),
+        ...evidence,
         rows: paged.rows,
       },
       { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, coverage, diagnosticOmissions, page: paged.page },
@@ -5618,7 +5617,15 @@ export class SemanticApp {
     // Available-products explicitly asks only for the current tier. Ordinary diagnostics
     // also promise binding observations, even if a caller forced a shallower app.
     const depth = query.diagnosticProjection === 'available-products' ? undefined : this.emission.analysisDepth;
-    return { rows, templateScope, ...diagnosticScope(omission, depth) };
+    const evidence = {
+      templateScope,
+      comparisonScopeRevision: diagnosticComparisonScopeRevision(
+        this.project, this.emission.preTemplate.framework, query.diagnosticProjection,
+      ),
+      diagnosticTotals: appDiagnosticTotals(rows),
+      typeScript: includeTypeScriptDiagnostics(query) ? semanticTypeScriptEnvironmentSummary(this.emission.typeSystem) : null,
+    };
+    return { rows, evidence, ...diagnosticScope(omission, depth) };
   }
 
   /**

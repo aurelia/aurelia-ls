@@ -3314,10 +3314,21 @@ export interface SemanticDiagnosticTemplateScope {
   readonly discoveryTruncated: boolean;
 }
 
-export interface SemanticAppDiagnosticsResult {
+/** Scope and totals of the selected raw rows, independent of paging or clustering. */
+interface SemanticAppDiagnosticEvidence {
   readonly templateScope: SemanticDiagnosticTemplateScope;
-  readonly displayText: string;
+  /** Opaque project admission, checking policy and framework guard. Compare together
+   * with the request and template scope; not proof of equal inputs or fixed problems. */
+  readonly comparisonScopeRevision: string;
+  readonly diagnosticTotals: {
+    readonly severity: Readonly<Record<string, number>>;
+    readonly domain: Readonly<Record<string, number>>;
+  };
   readonly typeScript: SemanticRuntimeTypeSystemTypeScriptEnvironmentSummary | null;
+}
+
+export interface SemanticAppDiagnosticsResult extends SemanticAppDiagnosticEvidence {
+  readonly displayText: string;
   readonly rows: readonly SemanticAppDiagnosticRow[];
   readonly presentation?: SemanticDiagnosticPresentationResult;
 }
@@ -3336,11 +3347,9 @@ export interface SemanticAppDiagnosticSummaryRow {
   readonly sampleSources: readonly SemanticSourceReference[];
 }
 
-export interface SemanticAppDiagnosticSummaryResult {
-  readonly templateScope: SemanticDiagnosticTemplateScope;
+export interface SemanticAppDiagnosticSummaryResult extends SemanticAppDiagnosticEvidence {
   readonly totalDiagnosticRows: number;
   readonly displayText: string;
-  readonly typeScript: SemanticRuntimeTypeSystemTypeScriptEnvironmentSummary | null;
   readonly rows: readonly SemanticAppDiagnosticSummaryRow[];
 }
 

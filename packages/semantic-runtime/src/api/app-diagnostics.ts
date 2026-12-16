@@ -1,6 +1,9 @@
+import { createHash } from 'node:crypto';
 import { SourceFileRole } from '../kernel/address.js';
 import { externalizeSourceFileRole } from '../kernel/source-classification.js';
 import type { ProjectBootFrame } from '../boot/frames.js';
+import type { SemanticFrameworkSelection } from '../framework/versions.js';
+import { canonicalTypeSystemPath, canonicalTypeSystemSourcePath } from '../type-system/source-file-path.js';
 import { semanticSourceReferenceHostPath } from '../boot/source-ownership.js';
 import { DiIssueSubjectKind } from '../di/di-issue.js';
 import { SemanticAppAnalysisDepth, semanticAppAnalysisDepthSatisfies } from '../configuration/app-analysis.js';
@@ -35,6 +38,54 @@ import {
 } from './source-reference.js';
 
 export type TemplateDiagnosticOmission = Exclude<SemanticDiagnosticOmission, 'binding-observation'>;
+
+// Boot facts are immutable within the captured project. Reuse their digest
+// across file checks without retaining the project or any diagnostic rows.
+const policyRevisions = new WeakMap<ProjectBootFrame, string>();
+
+function diagnosticPolicyRevision(project: ProjectBootFrame): string {
+  const cached = policyRevisions.get(project);
+  if (cached != null) return cached;
+
+  // The boot revision includes exact file reads, store handles and source
+  // offsets. For comparison use the resulting settings and memberships instead.
+  const compiler = project.compilerOptions;
+  const hash = createHash('sha256').update(JSON.stringify([
+    canonicalTypeSystemPath(project.rootDir), project.projectKey,
+    project.authoredSources.excludedRootDirs.map(canonicalTypeSystemPath).sort(),
+    project.projectConfiguration.effectiveFindingPolicies.map(rule => [rule.ruleId, rule.disposition]),
+    compiler.configFilePath, compiler.options, compiler.configuredProjects,
+  ]));
+  const files = project.sourceFiles.map(source =>
+    JSON.stringify([canonicalTypeSystemSourcePath(source.path), source.role, source.language]));
+  for (const file of files.sort()) hash.update(file);
+  const revision = hash.digest('base64url');
+  policyRevisions.set(project, revision);
+  return revision;
+}
+
+export function diagnosticComparisonScopeRevision(
+  project: ProjectBootFrame,
+  framework: SemanticFrameworkSelection,
+  projection: SemanticAppQuery['diagnosticProjection'],
+): string {
+  // Active interpretation, not the observations at edited sites or the
+  // generation-local root handles used to decide compiler-world reuse.
+  return createHash('sha256').update(JSON.stringify([
+    diagnosticPolicyRevision(project), projection ?? 'type-projection',
+    framework.profile, framework.revision, framework.rules.map(rule => [rule.id, rule.state]),
+  ])).digest('base64url');
+}
+
+export function appDiagnosticTotals(rows: readonly SemanticAppDiagnosticRow[]) {
+  const severity: Record<string, number> = {};
+  const domain: Record<string, number> = {};
+  for (const row of rows) {
+    severity[row.severity] = (severity[row.severity] ?? 0) + 1;
+    domain[row.diagnosticDomain] = (domain[row.diagnosticDomain] ?? 0) + 1;
+  }
+  return { severity, domain };
+}
 
 export function diagnosticTemplateScopeText(scope: SemanticDiagnosticTemplateScope): string {
   const { candidateFiles, representedCandidates, representedFiles, sharedFiles } = scope;
