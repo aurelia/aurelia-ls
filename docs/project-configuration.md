@@ -1,249 +1,245 @@
-# Aurelia Project Configuration
+# Aurelia project configuration
 
-`aurelia.project.json` is the optional, durable project-semantics file shared by Aurelia tooling. Put it at the exact
-root of the project it describes. In a workspace with nested projects, each project root may have its own file.
-
-**Version 1** sets authored-source boundaries and finding presentation.
-**Version 2** adds an optional framework profile. Both versions use the
-installed packages by default.
-
-## Sharing a configuration and rolling back
-
-Use version 1 if anyone working on the project still uses the 0.5.5 VS Code
-extension or MCP 0.3.4. Neither reads version 2: they reject the **whole
-file**, including otherwise valid exclusions and finding settings. A new
-client's `--expert` option changes its tool menu, not how it reads this file.
-
-For example, if version 1 excludes `generated/`, changing the version to 2
-can bring `generated/` back into an older reader's analysis, even with
-`"frameworkProfile": "installed"`. The two readers can then report different
-projects or diagnostics from the same saved files.
-
-You can upgrade either host without changing the file. Only opt in to
-version 2 when you need an active profile and every reader supports it.
-Before rolling back a reader, remove `frameworkProfile` and set `version`
-back to `1` **in the same save**, retaining `authoredSources` and `findings`.
-Check that a previously excluded file stays outside the project. Removing the
-whole configuration is not equivalent.
-
-## Minimal and complete examples
-
-The smallest configuration is:
-
-```jsonc
-{
-  "version": 1
-}
-```
-
-Use version 1 for exclusions and finding settings shared by old and new
-readers. You don't need a profile field for the installed behavior:
-
-```jsonc
-{
-  // Comments and trailing commas are allowed.
-  "version": 1,
-  "authoredSources": {
-    "excludedRoots": [
-      "generated",
-      "coverage",
-    ],
-  },
-  "findings": {
-    "aurelia.analysis.dynamic-registration-spread": "warning",
-  },
-}
-```
-
-To add a [framework profile](#framework-profile) later, change the version
-and add the profile in the same edit. Keep your existing exclusions and
-finding settings. Replacing the whole file with a minimal example removes
-those settings even when the new file is valid.
-
-The file uses JSONC: standard JSON values plus comments and trailing commas. JavaScript and TypeScript syntax such as
-unquoted property names, hexadecimal numbers, single-quoted strings, or expressions is not accepted.
-
-## Fields and defaults
-
-| Field | Required | Default | Meaning |
-| --- | --- | --- | --- |
-| `version` | Yes | None | The persisted format version. Supply the number `1` or `2` exactly once. |
-| `frameworkProfile` | No (version 2 only) | `"installed"` | Selects the active Aurelia interpretation for analysis in this project. |
-| `authoredSources` | No | No native exclusions | Controls which descendant directories count as authored project source. |
-| `authoredSources.excludedRoots` | No | `[]` | Project-relative descendant directory roots excluded from authored-source membership. |
-| `findings` | No | Every known rule uses its deterministic default | Maps stable semantic finding rule IDs to presentation dispositions. |
-| `$schema` | No | Omitted | Optional string metadata. It does not select the format version or change runtime semantics. |
-
-Unknown or duplicate root fields are errors. The `authoredSources` object also rejects unknown or duplicate fields.
-Finding keys use namespaced rule IDs; their handling is described below.
-
-The VS Code extension recognizes the exact filename and provides bundled editing
-assistance without a `$schema` field. There is no stable public schema URL to
-add today.
-
-## Framework profile
-
-For ordinary projects, omit `frameworkProfile`. Tooling uses the installed
-package versions resolved from the relevant importers, not requested dependency
-ranges. A linked checkout can still advertise the last published version. If
-you are developing against the specific master revision below, opt in explicitly:
-
-```jsonc
-{
-  "version": 2,
-  "frameworkProfile": "master-af62886741"
-}
-```
-
-| Value | Active interpretation |
-| --- | --- |
-| `installed` | Use the resolved packages. Missing, unsupported or incompatible versions can leave specific rules unknown. |
-| `master-af62886741` | Use the modeled development changes at Aurelia revision `af62886741e5f4fbf6a7ca386565c163cd03e374`, even when packages still advertise RC.2. This does not track a moving branch. |
-| `redesign-2595` | Original router snapshot at `1f1641b78b8b0eb275c96f7ff66f57f2c8d1e423`. This name does not follow the pull request. |
-| `redesign-2595-a46dfd2565` | Router snapshot at `a46dfd25650105672933a1769d71f0c33fce3a5c`, including the fix that leaves `href` values alone when `useHref` is false. |
-
-This setting changes live analysis. To inspect an alternative without changing
-that analysis, [compare framework versions in VS Code or MCP](framework-versions.md).
-The editor sees unsaved changes; MCP reads saved files.
-
-Comparing to either router snapshot keeps the active profile for non-router rules.
-Selecting one in the file uses installed packages for those rules. A profile is
-not evidence that a package is installed, a plugin ran, or a resource is registered.
-It does not install dependencies, select a build target, or enable AOT features.
-
-Version 1 rejects the whole file if `frameworkProfile` is present, as it
-does for other unknown root fields. In version 2 an unrecognized value (including a version number or
-an unpinned `"master"`) reports an error and falls back to `installed` while
-retaining valid sibling settings. To return to installed behavior, remove the
-field or set it to `"installed"`. For an older reader, remove it and
-restore version 1 together.
+The Aurelia extension for VS Code and the MCP server share one optional
+file, `aurelia.project.json`. Put it at the **root of the project** to
+[exclude a directory](#authored-source-exclusions),
+[change the severity of a finding](#finding-presentation) or
+[work against a specific framework snapshot](#framework-profile).
 
 ## Authored-source exclusions
 
-Automatic discovery skips TypeScript `outDir` and `declarationDir` directories from the project's effective
-configurations. It also skips Vite's `build.outDir` when the selected config declares a literal path in an exported
-object or a `defineConfig` call. TypeScript `files` entries can explicitly name individual authored files inside a
-build output directory. Imported dependencies remain readable across this discovery boundary.
+In a shop app, `src/price.ts` imports the `Product` type from
+`generated/api.ts`. You can keep using that type without treating
+everything the generator writes as source code you maintain.
+Save this as **`shop/aurelia.project.json`**:
 
-For a build destination supplied by a command-line override, a dynamic configuration function or another build tool,
-declare its folder in `authoredSources.excludedRoots` to keep emitted bundles out of editor analysis.
+```jsonc
+{
+  "version": 1,
+  "authoredSources": {
+    "excludedRoots": ["generated"]
+  }
+}
+```
 
-Each `excludedRoots` entry names one directory boundary relative to the project root. An accepted entry:
+Aurelia's [list of project files](#check-what-took-effect) still includes
+`src/price.ts`, but no longer includes `generated/api.ts`. TypeScript can
+still follow the import. The exclusion doesn't change the build or
+prevent a tool from reading the file.
 
-- is a non-empty string without leading or trailing whitespace;
-- is relative, not absolute, URI/scheme-qualified, or drive-qualified;
-- names a strict descendant of the project root;
-- uses ordinary path segments, without empty, `.` or `..` segments;
-- is a directory root, not a glob or negated pattern;
-- contains no control characters; and
-- does not name an existing file.
+If you open a monorepo in VS Code, the paths still start at the project.
+For `apps/shop/generated`, put the same file in `apps/shop` and keep
+`"generated"`. A separately discovered shop project doesn't inherit
+exclusions from the repository root.
 
-Both `/` and `\` separators are accepted and normalized for the host. The
-directory may name future generated output, so it can be configured before a
-generator runs. Equivalent or nested redundant boundaries are normalized into
-the effective exclusion set.
+### How to write a path
 
-Exclusions change authored-source membership. Normal module resolution may
-still read excluded files as dependency evidence. Bundling, generated output,
-and TypeScript module resolution stay with their existing owners.
+Name the directory, **without a trailing slash**. You can list it before
+the generator has run.
+
+| Entry | Result |
+| --- | --- |
+| `"generated"` | Excludes the directory and its descendants. No need to list `"generated/client"` too. |
+| `"generated/client"` | Excludes just that subtree. `"generated\\client"` also works in JSON. |
+| `"generated/"`, `"./generated"`, `"generated//client"` | Invalid. Don't leave a segment empty or use `.` or `..`. |
+| `"generated/**"`, `"!generated/client"` | Invalid. These are paths, not glob patterns. |
+| `"generated/api.ts"` | Invalid if the file exists. You can't exclude individual files. |
+
+Use nonempty, project-relative strings. Absolute paths, drive names, URIs,
+control characters and leading or trailing whitespace aren't allowed.
+
+### Do I need to exclude build output?
+
+The tools already skip TypeScript's `outDir` and `declarationDir` during
+discovery. They also recognize Vite's `build.outDir` when the selected
+config exports an object with a literal path, directly or through
+`defineConfig`. If you supply the path on the command line, calculate it
+in a config function or use another build tool, list the output directory
+here if it shows up as source.
+
+A TypeScript `files` list can bring an individual source file in a declared
+output directory back into the project. It can't undo an explicit exclusion
+in `aurelia.project.json`.
 
 ## Finding presentation
 
-The `findings` object controls how admitted semantic findings are projected to consumers. Presentation policy leaves the
-underlying analysis evidence, source admission, and resource-analysis coverage unchanged.
+When you call `.register(...plugins)`, the tools may not be able to tell
+which plugins the app registers. By default, VS Code shows an information
+message at the spread when that happens. To make it a warning in the shop,
+keep the exclusion and add `findings`:
 
-The current known rule is:
+```jsonc
+{
+  "version": 1,
+  "authoredSources": {
+    "excludedRoots": ["generated"]
+  },
+  "findings": {
+    "aurelia.analysis.dynamic-registration-spread": "warning"
+  }
+}
+```
 
-| Rule ID | Default | Meaning |
-| --- | --- | --- |
-| `aurelia.analysis.dynamic-registration-spread` | `information` | Analysis reached a registration spread whose contents could not be proved statically. |
+Use `"information"`, `"warning"`, `"error"` or `"off"`. Turning the message
+off can also remove its entry from **Review Analysis Limitations** in
+**Aurelia Resources**. Changing the severity doesn't resolve the list of
+plugins or affect how the app registers them.
 
-Every known rule accepts `off`, `information`, `warning`, or `error`:
+`aurelia.analysis.dynamic-registration-spread` is the only rule you can
+configure here today. Other Problems, including TypeScript errors, don't
+take their severity from this file.
 
-- `off` suppresses eligible projected findings; it does not promise a visible review row;
-- `information`, `warning`, and `error` select its consumer-facing presentation level.
+## Framework profile
 
-A well-formed namespaced rule ID has at least two lowercase dot-separated segments. Each segment starts with a letter
-and then contains lowercase letters or digits, optionally separated by single hyphens. A well-formed ID unknown to the
-installed tooling is reported as a warning and ignored. A malformed rule ID, an invalid disposition, or a duplicate
-rule declaration is an error for that entry. Valid known sibling rules remain effective.
+**To see what would change on upgrade, leave the file alone.**
+[Compare framework versions](framework-versions.md) instead. With no
+override, the tools use the packages resolved from each importer, not
+the ranges in `package.json`. Missing or incompatible packages can
+leave individual rules unresolved.
 
-## Application and failure states
+What if the app already runs a newer build? At revision `af62886741`,
+for example, the `aurelia` package still reports `2.0.0-rc.2`. If the
+shop uses that exact revision and [everyone can read version 2](#sharing-a-configuration-and-rolling-back),
+select its rules like this:
 
-Tooling retains the normalized result and exact diagnostics even when part of a file cannot be applied:
+```diff
+ {
+-  "version": 1,
++  "version": 2,
++  "frameworkProfile": "master-af62886741",
+   "authoredSources": {
+     "excludedRoots": ["generated"]
+   },
+```
 
-| State | Meaning | Effective result |
-| --- | --- | --- |
-| `absent` | No exact-root file exists. | Installed framework profile, no native source exclusions, and default finding policy. |
-| `applied` | The file has a unique supported version and no configuration diagnostics. | Every authored value is accepted. |
-| `partial` | The root and version are accepted, but a section or entry has diagnostics. | Valid sibling sections survive. Structurally invalid sections fall back as a unit; supported list or map entries can be retained independently. |
-| `rejected` | The file is unreadable, invalid JSONC, not an object, or has a root/version contract error. | Installed framework profile, no native source exclusions, and default finding policy. |
+The profile changes how the tools analyze the app while you work. It doesn't
+install packages, register plugins, choose a Vite build or enable AOT.
 
-Failures remain local to a section where possible. A valid `authoredSources`
-section still applies when `findings` is invalid, and a valid known finding rule
-still applies when `authoredSources` is malformed. An invalid section container
-rejects that section. For `authoredSources`, unknown or duplicate fields and a
-non-array `excludedRoots` value also reject the section. Valid entries in a
-structurally valid list or map survive invalid siblings. Unknown or duplicate
-root fields reject the file's semantic contents.
-
-The accepted version is the authored `1` or `2` whenever the version field is unique and supported,
-even if an unrelated root error rejects the file. Otherwise it is unknown.
-
-In the [new default MCP](../packages/mcp/docs/task-comparison.md), pass
-the exact path of `aurelia.project.json` as `filePath` to `aurelia_check`.
-This checks the configuration, **not** the app's templates. Follow
-`configurationCall` when a project check or current framework report
-flags configuration diagnostics. Save and check the file again after a
-repair. Recheck the project separately.
-
-For the configuration inventory itself, start the source server with
-`--expert` and call `aurelia_project_configurations`. Its default view
-lists existing files only. It reports the accepted version, effective
-framework profile, application state, applied exclusions and diagnostic
-count. Each effective finding policy says whether it
-came from the project or a default. Use `view=diagnostics` for exact messages
-and source spans. A project without a configuration still uses defaults
-internally, but has no inventory row.
-
-## Project semantics and VS Code settings
-
-Keep durable, cross-consumer project meaning in `aurelia.project.json`. Keep editor lifecycle and presentation choices
-in VS Code settings:
-
-| Surface | Owns |
+| `frameworkProfile` | Rules to use |
 | --- | --- |
-| `aurelia.project.json` | Framework profile, authored-source membership, and semantic finding presentation shared by semantic-runtime, the language server, and MCP. |
-| `aurelia.activationMode` | Whether the VS Code extension automatically admits, forcibly enables, or excludes a workspace folder. |
-| `aurelia.inlayHints.bindingMode` | VS Code presentation for binding-mode inlay hints. |
-| `aurelia.templateDiagnostics.suppressNative` | Disable embedded CSS and JavaScript diagnostics in proved Aurelia templates. The default validates interpolation-aware regions. |
+| `"installed"` | The resolved packages. Same as omitting the field. |
+| `"master-af62886741"` | The development changes modeled at [af62886741](https://github.com/aurelia/aurelia/commit/af62886741e5f4fbf6a7ca386565c163cd03e374). |
+| `"redesign-2595"` | The original router snapshot at [1f1641b78b](https://github.com/aurelia/aurelia/commit/1f1641b78b8b0eb275c96f7ff66f57f2c8d1e423). |
+| `"redesign-2595-a46dfd2565"` | The router snapshot at [a46dfd2565](https://github.com/aurelia/aurelia/commit/a46dfd25650105672933a1769d71f0c33fce3a5c), which leaves `href` values alone when `useHref` is false. |
 
-Extension activation, snippets, UI preferences, and logging stay in VS Code
-settings. Shared `frameworkProfile`, `authoredSources` and `findings` policy stays in
-`aurelia.project.json`.
+These names stay pinned. Neither a moving branch name like `"master"` nor a
+release number like `"2.0.0-rc.2"` is a valid profile.
 
-With the default setting, an owned template uses Aurelia HTML mode when an
-enabled embedded validator encounters a compiler-owned interpolation. The
-extension validates CSS and JavaScript against the original document ranges.
-Enabling suppression applies Aurelia HTML mode to every proved template and
-disables those embedded findings. In both cases Aurelia continues to diagnose
-supported malformed template markup. Unowned HTML keeps its native language mode;
-language-specific icons, snippets, formatting and editor settings follow the
-active language.
+Setting a router profile in the file uses installed packages for everything
+else. [Comparing against a router snapshot](router-migration.md) leaves the
+current profile in effect for non-router rules.
 
-The VS Code extension associates the exact filename with a separate, bundled
-editor-assistance schema. VS Code's JSONC service can report syntax and
-duplicate-key problems. Project meaning comes from semantic-runtime's canonical
-schema and parser, which own format acceptance, semantic diagnostics,
-filesystem checks, and the effective configuration applied across consumers.
+## Sharing a configuration and rolling back
 
-## Current boundary and future versions
+**Version 1 is enough for exclusions and findings.** You can upgrade the
+tools without changing your project file. The source builds also read
+version 2. VS Code extension 0.5.5 and MCP 0.3.4 reject the **whole file**
+if it says version 2, even if you didn't set a profile. In the shop,
+`generated/api.ts` would reappear in the source list and the registration
+warning would revert to information.
 
-New known finding rule IDs may extend both versions through the namespaced `findings` map;
-older tooling warns about and ignores well-formed unknown IDs. Because both versions
-reject unknown root fields, new root structure or section grammar requires a
-new format version.
+Before returning to an older tool, remove `frameworkProfile` and change
+`version` to `1` **in the same save**. Keep the team's other settings.
+Two easy mistakes:
 
-Future AOT or convention settings belong here only when IDE, MCP, and build
-consumers can share one contract and lifecycle. Incompatible changes require an
-explicit new version and migration boundary.
+- Change only the number. Version 1 rejects the file if the profile field
+  is still there, even when its value is `"installed"`.
+- Replace the file with `{ "version": 1 }`. The tools accept it, but you've
+  also removed your exclusions and severity settings.
+
+[Check which files the project includes](#check-what-took-effect), not
+just whether the error went away.
+
+## Fields and defaults
+
+The file accepts JSON with comments and trailing commas (JSONC). Use
+double quotes for property names and strings. The smallest valid file is
+`{ "version": 1 }`.
+
+| Field | If omitted | What you can set |
+| --- | --- | --- |
+| `version` | Required | The number `1` or `2`, once. This is the file format, not your Aurelia version. |
+| `authoredSources.excludedRoots` | `[]` | Directory paths relative to this project. The entire `authoredSources` object is optional. |
+| `findings` | Each rule's default | An object mapping a rule ID to a severity or `"off"`. |
+| `frameworkProfile` | `"installed"` | A profile name. Only version 2 allows this field. |
+| `$schema` | No schema URL | Optional string. Doesn't select the file format. VS Code provides completions for this filename without it. |
+
+## What happens if a setting is wrong?
+
+In the shop example, writing `"generated/"` instead of `"generated"` loses
+the exclusion but keeps the warning. Misspell `authoredSources` instead
+and you lose both.
+
+| State | What took effect |
+| --- | --- |
+| `absent` | No file at this root. The tools use installed packages, default severities and no extra exclusions. |
+| `applied` | The tools accepted every setting in the file. |
+| `partial` | Check the messages. Settings outside the faulty section or entry can still apply. |
+| `rejected` | None of the file's settings apply. The defaults are the same as for an absent file. |
+
+- **Whole file:** unreadable or malformed JSONC, a non-object root, an
+  unknown or repeated top-level field, an invalid `$schema` or a missing
+  or unsupported version. A tool can recognize the version number and
+  still reject the file.
+- **Section:** `authoredSources` and `findings` must be objects.
+  Inside `authoredSources`, an unknown or repeated field or a non-array
+  `excludedRoots` invalidates that section.
+- **Entry:** a bad path doesn't invalidate the other paths. A malformed
+  or repeated rule ID or an invalid severity invalidates that rule.
+  In version 2, an invalid profile produces an error and falls back
+  to installed packages without undoing valid exclusions or findings.
+
+Tools warn about unfamiliar but well-formed rule IDs and ignore them.
+IDs have at least two dot-separated parts. Each starts with a lowercase
+letter and uses lowercase letters or digits, with optional single hyphens
+between groups.
+
+## Check what took effect
+
+Save the configuration before comparing a result in VS Code with MCP.
+The editor can see unsaved changes; MCP reads files on disk.
+
+**In VS Code**, open `aurelia.project.json` and check Problems for errors
+in the file. If you built the extension from this checkout, you can also
+open each script and run **Aurelia: Check Active File**. In the shop,
+the command checks `src/price.ts` but reports **No Aurelia project owns
+this file** for `generated/api.ts`. That's the expected result for an
+excluded file.
+
+With the [CLI built from this checkout](../packages/mcp/README.md#develop-from-source),
+run these commands from the shop directory. Replace `/path/to/aurelia-ls`
+with the path to your checkout:
+
+```sh
+node /path/to/aurelia-ls/packages/mcp/out/query.js check --filePath aurelia.project.json
+node /path/to/aurelia-ls/packages/mcp/out/query.js map --view files
+```
+
+The first command checks the configuration, **not the templates**.
+The second lists project files. Look for `src/price.ts` and check that
+`generated/api.ts` is absent, following any further pages. If the
+workspace contains several projects, select the right `--projectKey`.
+Run `check` without `--filePath` to check the project itself.
+
+In the [source build of MCP](../packages/mcp/docs/task-comparison.md),
+use `aurelia_check` and `aurelia_map` with the app's absolute
+`workspaceRoot`. If a project check or framework report returns a
+`configurationCall`, follow it to the configuration issue.
+
+For the exact settings in use, inspect the structured result of
+`aurelia_project_configurations` in the source server's `--expert` mode.
+Look for `applicationState`, `appliedExcludedSourceRootDirs` and
+`effectiveFindingPolicies`. Use `view: "diagnostics"` for messages and
+locations. The default inventory lists existing files only.
+
+## Which settings belong in VS Code?
+
+If a choice is just for your editor, use [VS Code settings](../packages/vscode/README.md#settings)
+rather than adding keys to the project file.
+
+| To… | Use |
+| --- | --- |
+| Turn off the extension for a workspace folder and its subtree | `aurelia.activationMode` set to `"off"`. A separately launched MCP server still has its own workspace settings. |
+| Show the binding mode of an implicit `.bind` | `aurelia.inlayHints.bindingMode` |
+| Suppress embedded CSS and JavaScript diagnostics in Aurelia templates | `aurelia.templateDiagnostics.suppressNative`. This also hides genuine errors. See [Diagnostics](../packages/vscode/README.md#diagnostics). |
+| Compare router behavior on hover in the source build | `aurelia.routerComparison` |
