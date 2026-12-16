@@ -13,8 +13,15 @@ const protocol = createRequire(new URL('../../packages/language-server/package.j
 export const uri = file => pathToFileURL(file).href;
 export const text = file => readFileSync(file, 'utf8');
 
-export async function inspectEditor(receipt) {
-  const { artifactPath, extension, inspection, rev, version } = read(receipt);
+export async function inspectEditor(receipt, { installedExtension } = {}) {
+  const { artifactPath, extension: recorded, inspection, rev, version } = read(receipt);
+  // Only the location may change. The original archive and receipt still
+  // authenticate the entire installation, including the checker and client.
+  const extension = installedExtension ?? recorded;
+  if (installedExtension !== undefined) {
+    assert.equal(realpathSync(extension), extension, 'Expected a physical installation path');
+    assert.equal(path.basename(extension), path.basename(recorded), 'Installation name changed');
+  }
   assert.match(rev, /^[0-9a-f]{40}$/);
   assert.match(version, /^\d+\.\d+\.\d+$/);
   assert.equal(inspection.identity.id, 'AureliaEffect.aurelia-2');

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -43,6 +43,17 @@ test('a matching server alone cannot qualify a mixed or stale VSIX installation'
   const editor = await inspectEditor(receipt);
   assert.equal(editor.clientSha256, digest('client'));
   assert.equal(editor.installedFiles, entries.length);
+  // Authenticate a relocated physical copy without changing the historical receipt.
+  const relocated = path.join(realpathSync(dir), 'new root', 'installed');
+  cpSync(extension, relocated, { recursive: true });
+  const moved = await inspectEditor(receipt, { installedExtension: relocated });
+  assert.deepEqual(moved, { ...editor, server: path.join(relocated, 'dist/server/main.cjs') });
+  await assert.rejects(inspectEditor(receipt, { installedExtension: path.dirname(relocated) }), /Installation name changed/);
+  writeFileSync(path.join(relocated, 'dist/extension.cjs'), 'stale');
+  await assert.rejects(inspectEditor(receipt, { installedExtension: relocated }), /extension\.cjs/);
+  const alias = path.join(dir, 'alias');
+  symlinkSync(extension, alias, 'junction');
+  await assert.rejects(inspectEditor(receipt, { installedExtension: alias }), /physical installation/);
   write(pkg, { ...manifest, activationEvents: [] });
   await assert.rejects(inspectEditor(receipt), /manifest differs/);
   write(pkg, manifest);

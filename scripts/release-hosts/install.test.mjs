@@ -1,10 +1,25 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { Dirent, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { archive, checkerInputs, connectMcp, sha, taskResult, verifyMenu, verifyRuntime } from './install.mjs';
+import { archive, checkerInputs, connectMcp, filesUnder, sha, taskResult, verifyMenu, verifyRuntime } from './install.mjs';
+
+test('release inventories keep deduplicated regular files but refuse real links', t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'dedup fixture-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const root = path.join(dir, 'installed');
+  mkdirSync(root);
+  writeFileSync(path.join(root, 'payload.js'), 'content');
+  t.mock.method(Dirent.prototype, 'isFile', () => false);
+  t.mock.method(Dirent.prototype, 'isSymbolicLink', () => true);
+  assert.deepEqual(filesUnder(root), ['payload.js']);
+  const outside = path.join(dir, 'outside');
+  mkdirSync(outside);
+  symlinkSync(outside, path.join(root, 'redirect'), 'junction');
+  assert.throws(() => filesUnder(root), /Unexpected link or non-file: redirect/);
+});
 
 test('same server name is not evidence of its mode; reject mixed, old and missing tools', () => {
   const tasks = ['map', 'explain', 'check', 'rename', 'framework', 'migration', 'find_guidance', 'read_guidance']

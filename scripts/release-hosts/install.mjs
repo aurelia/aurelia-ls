@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
@@ -20,7 +20,10 @@ export function filesUnder(root, skipPackages = false) {
       const file = prefix + entry.name;
       if (entry.isDirectory()) collect(path.join(dir, entry.name), file + '/');
       else {
-        assert.ok(entry.isFile(), 'Unexpected link or non-file: ' + file);
+        // A Windows dedup reparse tag can look like a link in a directory
+        // listing. Check the entry itself, never the target of an actual link.
+        assert.ok(entry.isFile() || (entry.isSymbolicLink() && lstatSync(path.join(dir, entry.name)).isFile()),
+          'Unexpected link or non-file: ' + file);
         files.push(file);
       }
     }
