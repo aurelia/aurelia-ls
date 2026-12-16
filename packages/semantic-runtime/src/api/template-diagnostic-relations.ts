@@ -4,6 +4,7 @@ import {
 } from '../configuration/scope.js';
 import { ConfigurationProductDetails } from '../configuration/product-details.js';
 import type { ExpressionAstNode } from '../expression/ast.js';
+import { ExpressionParseResultKind } from '../expression/parse-result-algebra.js';
 import { ExpressionParseResultInspector, type ExpressionScopeAccess } from '../expression/parse-result-inspection.js';
 import type { SourceSpan } from '../expression/source-span.js';
 import { FrameworkCapabilityAdmissionState, type FrameworkCapabilityDemand } from '../framework/capability-demand.js';
@@ -284,13 +285,16 @@ export class TemplateDiagnosticRelations {
       };
   }
 
-  /** The authored binding that supplied an otherwise untyped local, or an unresolved with-context root. */
-  scopeProducerForAccess(
+  /** Follow the actual scope chain to the producer, including a Repeat
+   * declaration whose assignment the selected parser cannot establish. */
+  scopeOriginForAccess(
     scopeHandle: ProductHandle | null,
     access: ExpressionScopeAccess | null,
     missingRoot: boolean,
-  ): IdentityHandle | null {
+  ): { kind: 'producer'; identity: IdentityHandle } | { kind: 'open-repeat-local' } | null {
     if (scopeHandle == null || access == null) return null;
+    const uncertainRepeat = missingRoot && this.resource.compilation.compilerWorld.frameworkRules
+      ?.some(rule => rule.id === 'repeat-array-adjacent-of' && rule.state === 'unknown');
     let scope: BindingScope | null = this.store.productDetails.read(ConfigurationProductDetails.BindingScope, scopeHandle);
     for (let depth = access.ancestor; scope != null && depth > 0; depth--) scope = scope.runtimeParent;
     while (scope != null) {
@@ -298,13 +302,16 @@ export class TemplateDiagnosticRelations {
       for (let state: BindingScope | null = scope; state != null; state = state.predecessor) {
         for (const creator of state.scopeCreators) {
           if (creator.assignedSlotNames.includes(access.name.name)) return null;
-          if (slot != null && creator.creatorKind === BindingScopeCreatorKind.RuntimeBindingScopeEffect) {
+          if ((slot != null || uncertainRepeat) && creator.creatorKind === BindingScopeCreatorKind.RuntimeBindingScopeEffect) {
             const effect = this.store.productDetails.read(TemplateProductDetails.RuntimeBindingScopeEffect, creator.productHandle);
-            if (effect instanceof LetBindingScopeEffect && effect.target === slot.name
+            if (slot == null) {
+              if (effect instanceof IteratorBindingScopeEffect && this.mayAssignArrayLocal(effect, access.name.name)) {
+                return { kind: 'open-repeat-local' };
+              }
+            } else if (effect instanceof LetBindingScopeEffect && effect.target === slot.name
               && slot.sourceAddressHandle === (effect.targetSourceAddressHandle ?? effect.sourceAddressHandle)) {
               return this.directScopeProducer(effect.expressionProductHandle);
-            }
-            if (effect instanceof IteratorBindingScopeEffect && creator.introducedSlotNames.includes(slot.name)) {
+            } else if (effect instanceof IteratorBindingScopeEffect && creator.introducedSlotNames.includes(slot.name)) {
               return this.directScopeProducer(effect.iterableExpressionProductHandle);
             }
           }
@@ -325,13 +332,26 @@ export class TemplateDiagnosticRelations {
     return null;
   }
 
-  private directScopeProducer(handle: ProductHandle | null): IdentityHandle | null {
+  private mayAssignArrayLocal(effect: IteratorBindingScopeEffect, name: string): boolean {
+    if (effect.iterableExpressionProductHandle == null) return false;
+    const parse = this.store.productDetails.read(TemplateProductDetails.ExpressionParse, effect.iterableExpressionProductHandle);
+    if (parse?.result.kind !== ExpressionParseResultKind.IteratorSuccess) return false;
+    const pattern = parse.result.ast.declaration;
+    if (pattern.$kind !== 'ArrayBindingPattern' || pattern.unspacedOf !== 'array-binding'
+      || !pattern.elements.some(element => element.$kind === 'BindingIdentifier' && element.name.name === name)) return false;
+    const owner = this.store.productDetails.read(TemplateProductDetails.Instruction, effect.ownerInstructionProductHandle);
+    return owner instanceof HydrateTemplateControllerInstruction
+      && frameworkTemplateControllerSemanticsForInstruction(this.store, owner)?.controllerName === BuiltInTemplateControllerName.Repeat;
+  }
+
+  private directScopeProducer(handle: ProductHandle | null): { kind: 'producer'; identity: IdentityHandle } | null {
     if (handle == null) return null;
     const parse = this.store.productDetails.read(TemplateProductDetails.ExpressionParse, handle);
     const ast = parse == null ? null : bindingExpressionAstForParse(parse);
     // A fallback, conditional, or callback can produce a value independently of a missing root in its operand.
     const access = directReceiverRoot(ast);
-    return access == null ? null : this.store.readProduct(handle)?.identityHandle ?? null;
+    const identity = access == null ? null : this.store.readProduct(handle)?.identityHandle;
+    return identity == null ? null : { kind: 'producer', identity };
   }
 
   private scopesForContextAuthority(

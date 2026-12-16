@@ -119,17 +119,36 @@ test('a same-version PR parser request reopens compact repeat without changing u
       return JSON.stringify(manifest);
     }
   }
-  const host = new ParserInstall('2.0.0-rc.2', false, '<p repeat.for="[compact]of pairs">${compact}</p>');
+  const markup = [
+    '<p repeat.for="[item]of pairs">${item} ${typo} ${$parent.item}</p>',
+    '<p>${item}</p>',
+    '<p repeat.for="[spaced] of pairs">${spaced}</p>',
+  ].join('\n');
+  const host = new ParserInstall('2.0.0-rc.2', false, markup);
   const open = () => createSemanticRuntime({
     workspaceRoot, projectInputAuthority: new SemanticRuntimeProjectInputAuthority(host),
   });
   const runtime = await open();
   try {
     const request = { projectKey: runtime.workspace.projects[0]!.projectKey, compareTo: 'master-af62886741' as const };
+    const diagnostics = async () => {
+      const app = await runtime.openApp({ analysisDepth: 'binding-observation' });
+      const result = app.ask({
+        kind: SemanticAppQueryKind.TemplateDiagnostics, sourceFile: { filePath }, page: { size: 50 },
+      }).value as SemanticTemplateDiagnosticsResult;
+      return result.rows.map(row => [row.source?.start, row.diagnosticKind, row.severity, row.missingInput]);
+    };
+    const missing = (start: number) =>
+      [start, 'missing-expression-member', 'error', 'expression-member:selected-member-missing'];
+    const item = markup.indexOf('${item}') + 2;
+    const unrelated = [
+      missing(markup.indexOf('typo')), missing(markup.indexOf('$parent.item') + '$parent.'.length), missing(markup.lastIndexOf('item')),
+    ];
     const original = runtime.frameworkReport(request).value;
     expect(original.changes.some(row => row.rule === rule)).toBe(true);
+    expect(await diagnostics()).toEqual([missing(item), ...unrelated]);
     // Both the public RC.2 and the PR build advertise RC.2. Only the latter
-    // parses [compact]of pairs as ArrayDestructuring, not ArrayBindingPattern.
+    // parses [item]of pairs as ArrayDestructuring, not ArrayBindingPattern.
     host.request = 'https://user:secret@pkg.pr.new/aurelia/aurelia/@aurelia/expression-parser@95ee0f2';
     const answer = runtime.frameworkReport(request);
     const { active, proposed, changes, unchanged } = answer.value;
@@ -152,11 +171,16 @@ test('a same-version PR parser request reopens compact repeat without changing u
     const assessment = assessFrameworkMigration(answer);
     expect(assessment.rows.find(row => row.rule === rule)?.status).toBe('unknown');
     expect(assessment.limitations.join(' ')).toContain('PR build');
+    expect(await diagnostics()).toEqual([
+      [item, 'binding-source-runtime-branch-open', 'information', 'framework-rule:repeat-array-adjacent-of'],
+      ...unrelated,
+    ]);
     const cold = await open();
     try { expect(cold.frameworkReport(request).value).toEqual(answer.value); }
     finally { cold.retireWorkspaceIncarnation(); }
     host.request = '2.0.0-rc.2';
     expect(runtime.frameworkReport(request).value).toEqual(original);
+    expect(await diagnostics()).toEqual([missing(item), ...unrelated]);
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 60_000);
 

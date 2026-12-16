@@ -195,7 +195,6 @@ import type {
   SemanticTemplateCursorUncertainty,
 } from './contracts.js';
 import {
-  SemanticDiagnosticRelationKind,
   SemanticDiagnosticProjectionPolicy,
   SemanticRuntimeAnswerCoverage,
   SemanticRuntimeAnswerResult,
@@ -230,6 +229,7 @@ import {
   cursorDiagnosticRows,
   expressionParseErrorDiagnostic,
   missingExpressionRootDiagnostic,
+  openRepeatLocalDiagnostic,
   runtimeBindingIssueDiagnostic,
   runtimeBindingBehaviorIssueDiagnostic,
   runtimeBindingScopeIssueDiagnostic,
@@ -2430,8 +2430,8 @@ function templateDiagnosticRowForDiagnostic(
   if (diagnostic.diagnosticKind === 'weak-expression-member-owner'
     && diagnostic.missingInputs.includes('expression-member-owner-type:missing-slot-type') && row.diagnosticRelations == null) {
     const owner = ExpressionParseResultInspector.memberOwnerAtOffset(site.parse.result, span.nameSpan.start);
-    const producer = templateDiagnosticRelations(selection, context).scopeProducerForAccess(scopeHandle, directReceiverRoot(owner), false);
-    if (producer != null) context.scopeProducerByRow.set(row, producer);
+    const origin = templateDiagnosticRelations(selection, context).scopeOriginForAccess(scopeHandle, directReceiverRoot(owner), false);
+    if (origin?.kind === 'producer') context.scopeProducerByRow.set(row, origin.identity);
   }
   return [row];
 }
@@ -2635,10 +2635,13 @@ function expressionRootDiagnosticRowsForSelection(
       declaration,
       sharedTemplate: shared,
     };
-    const diagnostic = typeSystemGlobalThisValueExists(emission.typeSystem, rootName)
-      && !isAureliaExpressionGlobalName(rootName)
-      ? unsupportedExpressionGlobalDiagnostic(rootName, source)
-      : missingExpressionRootDiagnostic(rootName, source, shared ? owner?.resourceName : undefined);
+    const origin = templateDiagnosticRelations(selection, context).scopeOriginForAccess(
+      cursorContext.query.bindingScopeProductHandle, site.access, true,
+    );
+    const diagnostic = origin?.kind === 'open-repeat-local' ? openRepeatLocalDiagnostic(rootName, source)
+      : typeSystemGlobalThisValueExists(emission.typeSystem, rootName) && !isAureliaExpressionGlobalName(rootName)
+        ? unsupportedExpressionGlobalDiagnostic(rootName, source)
+        : missingExpressionRootDiagnostic(rootName, source, shared ? owner?.resourceName : undefined);
     const rowKey = templateDiagnosticRowKey(diagnostic, source);
     const key = shared && diagnostic.diagnosticKind === 'missing-expression-member'
       ? JSON.stringify([rowKey, definition.target.declarationSourceAddressHandle ?? definition.productHandle])
@@ -2670,11 +2673,8 @@ function expressionRootDiagnosticRowsForSelection(
         ...(diagnostic.diagnosticKind === 'missing-expression-member' && owner != null ? { owner } : {}),
       },
     };
-    if (diagnostic.diagnosticKind === 'missing-expression-member') {
-      const producer = templateDiagnosticRelations(selection, context).scopeProducerForAccess(
-        cursorContext.query.bindingScopeProductHandle, site.access, true,
-      );
-      if (producer != null) context.scopeProducerByRow.set(row, producer);
+    if (diagnostic.diagnosticKind === 'missing-expression-member' && origin?.kind === 'producer') {
+      context.scopeProducerByRow.set(row, origin.identity);
     }
     return [row];
   });

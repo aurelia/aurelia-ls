@@ -1231,6 +1231,28 @@ export function expressionRuntimeEvaluationErrorDiagnostic(
   };
 }
 
+export function openRepeatLocalDiagnostic(
+  rootName: string,
+  source: NonNullable<SemanticTemplateDiagnosticRow['source']>,
+): SemanticTemplateCursorDiagnosticRow {
+  const missingInput = 'framework-rule:repeat-array-adjacent-of';
+  return {
+    diagnosticKind: 'binding-source-runtime-branch-open',
+    diagnosticAuthority: 'framework-runtime-behavior',
+    frameworkErrorCode: null,
+    severity: 'information',
+    summary: `Cannot verify whether repeat assigns "${rootName}" without spaces around "of". Check the installed parser or use spaces around "of".`,
+    missingInput,
+    missingInputs: [missingInput],
+    source,
+    selectedMemberName: rootName,
+    ownerTypeDisplay: null,
+    ownerTypeShapeKind: null,
+    ownerTypeOrigin: null,
+    suggestion: null,
+  };
+}
+
 export function missingExpressionRootDiagnostic(
   rootName: string,
   source: NonNullable<SemanticTemplateDiagnosticRow['source']>,
