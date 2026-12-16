@@ -1,12 +1,31 @@
-# Reviewing a project for router proposal #2595
+# Reviewing a project against router snapshots of #2595
 
-Use the development build of the language tools. The review asks what would
-change if this project used the path and identity rules from
-[#2595 at a46dfd2565](https://github.com/aurelia/aurelia/tree/a46dfd25650105672933a1769d71f0c33fce3a5c).
-You can compare the project without editing it. For some RC.2 sites VS Code
-can also preview and apply **one source change**. Neither is a GA prediction.
-The comparison does not choose between
-the [separate proposals for pages without child routes](https://github.com/aurelia/aurelia/issues/2598).
+Start with the app on its **published dependencies**. You can compare the
+project without installing a router preview, changing the active profile
+or editing any files. For some RC.2 sites VS Code can also preview and
+apply **one source change**. Look for **Aurelia: Review Router Migration
+to #2595** in the Command Palette or `aurelia_migration` in the connected
+MCP tool list. VS Code extension 0.5.5 and MCP 0.3.4 predate these reviews.
+
+[The router redesign merged](https://github.com/aurelia/aurelia/pull/2595)
+after both supported snapshots. The VS Code project review defaults to
+the path and identity rules at [a46dfd2565](https://github.com/aurelia/aurelia/tree/a46dfd25650105672933a1769d71f0c33fce3a5c),
+not the merge commit, current master or a final 2.0 release. For example,
+the [merged router](https://github.com/aurelia/aurelia/commit/28ce9d0ca4d89bc89c63faff3e713c2e8e7ff58c)
+can restore application data in `history.state` on reload where this
+snapshot doesn't. The review compares addresses and destinations, not
+that data. It does not choose between the
+[separate proposals for pages without child routes](https://github.com/aurelia/aurelia/issues/2598).
+
+**Already installed a PR build?** A preview can still report
+`2.0.0-rc.2` while a string opens a different page from the one it opens
+on published RC.2. If the registered router import or the router's own
+runtime or route recognizer dependency requests a `pkg.pr.new` preview,
+automatic selection keeps the version visible but leaves router behavior
+unresolved. Local builds or overrides may leave no such request. Check
+which packages your app loads. Use a [development profile](framework-versions.md)
+only to study a specific supported snapshot. To plan the move from RC.2,
+review a checkout with the released packages and the original source.
 
 ## Start with the project, not a search for strings
 
@@ -19,7 +38,7 @@ chooser instead.
 
 Check the app and comparison in the title. **Choose App or Target…** lets
 you open a file in another discovered app or compare with the original
-proposal, `1f1641b78b` (read-only). The default is the updated proposal,
+snapshot, `1f1641b78b` (read-only). The default is the newer snapshot,
 `a46dfd2565`. Neither choice installs a package or switches the
 [active interpretation](framework-versions.md), normally the installed
 packages. Don't activate the proposal to preview it: comparing a router
@@ -104,24 +123,30 @@ and the same workspace, for example:
   "projectKey": "storefront",
   "view": "navigation",
   "compareTo": "redesign-2595-a46dfd2565",
-  "page": { "size": 10 }
+  "page": { "size": 5 }
 }
 ```
 
-Follow `nextCall` without changing the selectors. Also inspect the
-[router rules](framework-versions.md#two-views-of-a-router-proposal) for
-the same pin, even with no navigation sites. The counts can overlap.
+Follow `nextCall` without changing the selectors. Also follow `rulesCall`
+to inspect the [router rules](framework-versions.md#two-views-of-a-router-proposal)
+for the same pin, even with no navigation sites. A rule can lack a source
+observation in that report even when the navigation review finds affected
+links. Don't add the counts.
 
 Start a new request without
 the cursor to filter, for instance with `"kind": "imperative"` or
 `"status": "changed"`. To see **every observed placement** of one authored operation,
 follow `siteCall` if offered, or keep the project, target and navigation
 view and replace filters and paging with `siteId`. Use `rowId` for one
-placement.
+placement. Use `proofCall` when offered for the full readings and source
+locations. A refusal isn't a proposed edit. If the comparison is too large
+or the site spans pages, inspect every placement manually; combining pages
+cannot verify an edit.
+
 After a change, start again without old identifiers. The editor can include
 unsaved text; the MCP server can't.
 
-In `--expert` mode on the source server use `aurelia_project_configurations`
+In `--expert` mode use `aurelia_project_configurations`
 with `view: "router-migration"` instead. A CLI using the short command
 `migration` has the same contract as the default MCP tool.
 
@@ -171,7 +196,7 @@ the proposal.
 ## Preview one change in VS Code
 
 The edit command is for projects with the installed and active RC.2
-router, comparing against the updated #2595 pin. It can handle selected
+router, comparing against the a46dfd2565 snapshot. It can handle selected
 literal links, router calls in TypeScript or JavaScript, and redirects
 returned from `canLoad`. A broader set of operations can be reviewed
 without offering edits.
