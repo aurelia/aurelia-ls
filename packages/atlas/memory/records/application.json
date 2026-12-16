@@ -80,25 +80,25 @@
         "When a binding source root is an injected state/service/model member, AppTopology.serviceInteractionBindings should publish direct read/write handoff rows from the binding data-flow instead of requiring a component-member TypeScript body.",
         "Keep the direct handoff scope-backed: use the binding row's materialized BindingScope to prove that the root slot resolves to the injected component member source, so template locals named `state` do not become false service/state interactions.",
         "Support source roles are not path-only: `ApplicationSupportSourceRoleIndex` admits DI targets from `resolve(...)` sites when the owning component member establishes a support role such as `state`, so compact files like `src/task-list-state.ts` remain topology-visible without magic folders.",
-        "Direct state binding rows should report the invoked/read top-level support member. For complex expressions such as `state.completedCount === 0`, use binding observed-dependency rows to name `completedCount` instead of treating the whole expression as a state member.",
+        "Use each access in the expression, not its display text or the observed dependency list, to identify a direct state member. For example, `state.completedCount === 0` reads `completedCount`; a dynamic key alone does not identify a member.",
         "Ground ordinary `state.member` observability in Aurelia expression connectable reads. ProxyObservable feeds watcher/trackable/nested-collection reads into the same observation circuit, but it is not a reason to reintroduce forwarding getters.",
         "Small state/domain methods invoked by templates can also be the low-boilerplate boundary, but direct template calls to ordinary methods should not promise hidden method-body dependency reads. Use binding data-flow/topology rows for the call itself, direct template member reads or getters for observed UI state, and explicit trackable/proxy contexts when method body dependency collection is actually framework-owned.",
         "Listener bindings are part of the same direct handoff lane when no view-model adaptation is needed. A form can use `submit.trigger=\"state.submitRequest(requestId)\"`; semantic-runtime should project the ListenerBinding source expression, close the event listener target operation through an `event-handler-invocation` value channel, and expose the app-topology service interaction as a `call` against the injected state layer.",
-        "Listener expressions may also evaluate to a method reference or handler factory. Preserve the full binding source display, including arguments such as `$event`, while AppTopology reports the invoked support member name without call arguments.",
+        "Keep the listener expression for display, including method references and handler factories. Identify a call from its callee: in `state.save(state.name)`, the argument is not a second handler.",
         "Keep component listener methods for real adaptation such as validation controller orchestration, route/presentation policy, or argument shaping. Do not reintroduce a `submit()` forwarding method only to make template-to-state calls visible."
       ],
       "anchors": [
         {
           "kind": "source",
           "filePath": "packages/semantic-runtime/src/api/app-topology.ts",
-          "symbolName": "directInjectionServiceInteractionBindingRowsForDataFlow",
-          "summary": "Direct binding-data-flow to injected support-member topology rows."
+          "symbolName": "collectServiceInteractionBindings",
+          "summary": "Overview counts and detailed rows share the same join of binding accesses to injection and interaction sites."
         },
         {
           "kind": "source",
           "filePath": "packages/semantic-runtime/src/api/app-topology.ts",
-          "symbolName": "serviceInteractionOperationKindsForDataFlow",
-          "summary": "Read/write operation projection from binding direction and assignment policy."
+          "symbolName": "serviceAccessOperation",
+          "summary": "Classify handler calls, reads and writable assignments using the value channel, access role and flow direction."
         },
         {
           "kind": "source",
@@ -121,14 +121,25 @@
         {
           "kind": "source",
           "filePath": "packages/semantic-runtime/src/api/app-topology.ts",
-          "symbolName": "serviceInteractionBindingMemberName",
-          "summary": "AppTopology support-member display helper that strips trailing call arguments from direct listener expressions."
+          "symbolName": "listenerCallee",
+          "summary": "Select the handler expression, not the arguments or an unrelated read."
         },
         {
           "kind": "source",
           "filePath": "packages/semantic-runtime/src/api/app-topology.ts",
-          "symbolName": "serviceInteractionBindingMemberNames",
-          "summary": "AppTopology support-member projection that uses observed dependencies for complex direct state expressions."
+          "symbolName": "directServiceMember",
+          "summary": "Recover the member name from a property, member call or literal key."
+        },
+        {
+          "kind": "source",
+          "filePath": "packages/semantic-runtime/src/api/app-topology.ts",
+          "symbolName": "scopeMemberOwnsSite",
+          "summary": "Require the resolved slot to own the site; a same-named local or static member is not the injected instance member."
+        },
+        {
+          "kind": "source",
+          "filePath": "packages/semantic-runtime/test/app-row-ownership.test.ts",
+          "summary": "Tests for shadowing, literal and dynamic keys, listener arguments, write targets and overview counts."
         },
         {
           "kind": "source",
@@ -183,12 +194,12 @@
         {
           "kind": "source-declaration-exists",
           "filePath": "packages/semantic-runtime/src/api/app-topology.ts",
-          "symbolName": "directInjectionServiceInteractionBindingRowsForDataFlow"
+          "symbolName": "collectServiceInteractionBindings"
         },
         {
           "kind": "source-declaration-exists",
           "filePath": "packages/semantic-runtime/src/api/app-topology.ts",
-          "symbolName": "serviceInteractionOperationKindsForDataFlow"
+          "symbolName": "serviceAccessOperation"
         },
         {
           "kind": "source-declaration-exists",
@@ -198,12 +209,17 @@
         {
           "kind": "source-declaration-exists",
           "filePath": "packages/semantic-runtime/src/api/app-topology.ts",
-          "symbolName": "serviceInteractionBindingMemberName"
+          "symbolName": "listenerCallee"
         },
         {
           "kind": "source-declaration-exists",
           "filePath": "packages/semantic-runtime/src/api/app-topology.ts",
-          "symbolName": "serviceInteractionBindingMemberNames"
+          "symbolName": "directServiceMember"
+        },
+        {
+          "kind": "source-declaration-exists",
+          "filePath": "packages/semantic-runtime/src/api/app-topology.ts",
+          "symbolName": "scopeMemberOwnsSite"
         },
         {
           "kind": "source-declaration-exists",
@@ -216,7 +232,7 @@
         }
       ],
       "createdAt": "2026-05-18",
-      "updatedAt": "2026-05-30"
+      "updatedAt": "2026-12-16"
     }
   ]
 }

@@ -112,12 +112,17 @@
         {
           "kind": "source",
           "filePath": "packages/language-server/src/handlers/custom.ts",
-          "summary": "Custom TS-origin rename propagation response boundary; preserves success, not-applicable, refused, and blocked states for the VS Code client."
+          "summary": "The server prepares and maps TypeScript-origin rename plans and distinguishes refusal, blocked mapping and non-applicability."
         },
         {
           "kind": "source",
-          "filePath": "packages/vscode/src/features/rename/ts-rename-feature.ts",
-          "summary": "VS Code TS rename provider that delegates TypeScript edits and merges or blocks Aurelia template propagation based on the custom response status."
+          "filePath": "packages/vscode/src/features/rename/rename-feature.ts",
+          "summary": "The VS Code script and template rename provider rechecks the plan and project inputs before returning edits. A refused operation must not fall through to a partial native rename."
+        },
+        {
+          "kind": "source",
+          "filePath": "packages/vscode/test/features/rename/ts-rename-feature.test.ts",
+          "summary": "Tests for native-only edits, cross-domain ownership and changes during plan conversion or replay."
         },
         {
           "kind": "lens",
@@ -165,17 +170,15 @@
         },
         {
           "kind": "source-file-exists",
-          "filePath": "packages/language-server/src/handlers/custom.ts",
-          "summary": "Custom LSP request boundary still exists."
+          "filePath": "packages/language-server/src/handlers/custom.ts"
         },
         {
           "kind": "source-file-exists",
-          "filePath": "packages/vscode/src/features/rename/ts-rename-feature.ts",
-          "summary": "VS Code TS-origin rename propagation provider still exists."
+          "filePath": "packages/vscode/src/features/rename/rename-feature.ts"
         }
       ],
       "createdAt": "2026-05-22",
-      "updatedAt": "2026-11-21"
+      "updatedAt": "2026-12-16"
     },
     {
       "id": "reuse:app-builder-generated-fixture-contracts",
@@ -989,7 +992,7 @@
         "Treat page truncation and `nextCursor` as transport state only. Drain continuations when all rows are required, regardless of semantic coverage.",
         "A page size of zero is a summary-only request: return no rows, preserve totals and answer semantics, and provide a continuation only when rows exist.",
         "Opaque cursors are scoped to the normalized query, effective app-world generation (including analysis depth and authoring-template plan), and row ordering. Reject stale or cross-query cursors instead of interpreting their payload in adapters.",
-        "Reject unsupported selector fields before opening or materializing an app. Catalog shaping must never silently erase caller intent.",
+        "Before opening an app, reject unsupported selector fields as `unsupported`. A reference or rename query without its required cursor is `invalid`, not a successful lookup with no match.",
         "MCP, LSP, and AOT consumers may choose different paging budgets, but none may rewrite the semantic answer axes. Page policy stays outside semantic query identity while remaining part of retained-answer response-policy identity so one caller's clamp cannot poison another caller's replay.",
         "A page-draining adapter must verify that result, selection, and coverage remain invariant, retain every non-page continuation, reject cursor cycles or contradictory exhaustion, and clear page state only after exhaustion.",
         "LSP completion `isIncomplete` means the client should requery an intentionally narrowed list after more typing. It is neither transport continuation nor semantic open coverage and must not be set for missing inputs or handler failure.",
@@ -1011,8 +1014,13 @@
         {
           "kind": "source",
           "filePath": "packages/semantic-runtime/src/api/runtime.ts",
-          "symbolName": "answerUnsupportedSemanticAppQuerySelectors",
-          "summary": "Pre-open refusal boundary for unsupported selector intent."
+          "symbolName": "answerSemanticAppQuerySelectorProblem",
+          "summary": "Preflight distinguishes unsupported selector fields from a missing required cursor before opening an app."
+        },
+        {
+          "kind": "source",
+          "filePath": "packages/semantic-runtime/test/reference-replay.test.ts",
+          "summary": "Missing cursors invalidate references and both rename origins. A batch of only these queries does not open an app."
         },
         {
           "kind": "source",
@@ -1050,7 +1058,7 @@
         {
           "kind": "source-declaration-exists",
           "filePath": "packages/semantic-runtime/src/api/runtime.ts",
-          "symbolName": "answerUnsupportedSemanticAppQuerySelectors"
+          "symbolName": "answerSemanticAppQuerySelectorProblem"
         },
         {
           "kind": "source-declaration-exists",
@@ -1071,7 +1079,7 @@
         }
       ],
       "createdAt": "2026-07-31",
-      "updatedAt": "2026-08-01"
+      "updatedAt": "2026-12-16"
     },
     {
       "id": "decision:open-seam-causal-public-projection",

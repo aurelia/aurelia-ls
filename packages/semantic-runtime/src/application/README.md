@@ -54,10 +54,10 @@ the template expression. Getter/setter rows still matter when the member perform
 projection, or service calls. The direct lane must still spend modeled `BindingScope.locate(...)` results: the root
 name only proves a DI support handoff when the resolved scope slot points back to the injected component member. Do not
 fall back to string-root matching for this join, because template locals can legally shadow names such as `state`.
-For complex direct state expressions, report the support member from observed-dependency rows rather than from the whole
-binding display. A binding such as `disabled.bind="state.completedCount === 0"` has a full `bindingSourceName` for UI
-explanation, but its topology interaction member is `completedCount`; this keeps AppTopology useful for architecture
-queries, repair planning, and app-builder verification.
+For complex expressions, use the binding's individual accesses rather than parsing the display text or joining
+observed dependencies. For example, `disabled.bind="state.completedCount === 0"` keeps the full expression as
+`bindingSourceName` but reports `completedCount` as the interaction member. A literal key such as
+`state['completedCount']` also identifies a member; `state[key]` alone does not.
 Listener bindings participate in this direct lane too. A template submit handler such as
 `submit.trigger="state.submitRequest(requestId)"` should close through the runtime listener binding, an
 `event-handler-invocation` value channel, and a topology `call` interaction against the injected state layer. A component

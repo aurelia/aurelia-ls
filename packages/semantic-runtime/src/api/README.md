@@ -37,8 +37,9 @@ app-level dispatch, and direct cursor-locus convenience methods.
 App-query identity, locus, and invalidation epoch keys live in `app-query-identity.ts`. Keep reuse/invalidation keys
 there rather than rebuilding private string keys in the MCP adapter, scripts, or individual answerers.
 `unsupportedSemanticAppQuerySelectorFields(...)` is the catalog-owned authority for caller fields that the current query
-cannot consume. `answerUnsupportedSemanticAppQuerySelectors(...)` turns those facts into an `unsupported` answer before
-app-world construction, while `semanticAppQueryRequestKey(...)` keeps invalid request shapes distinct from the normalized
+cannot consume. Before app-world construction, `answerSemanticAppQuerySelectorProblem(...)` returns `unsupported`
+for such fields and `invalid` for an otherwise supported reference or rename query missing its required cursor.
+`semanticAppQueryRequestKey(...)` keeps invalid request shapes distinct from the normalized
 valid-query identity. `semanticAppQueryCatalogShape(...)` then normalizes the supported envelope before app dispatch,
 claim identity, materialization policy, authoring-template opt-in, default inquiry-profile selection, and continuation
 target-query shaping. Update these boundaries together when a query option is added so unsupported cursor/source/detail
