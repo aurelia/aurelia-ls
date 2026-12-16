@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import {
-  assertScenarioBrowserEvidence, assertWrittenBuild, runBrowserBatch, StaticBuildServer,
+  assertScenarioBrowserEvidence, assertWrittenBuild, fixtureSourceTree, runBrowserBatch, StaticBuildServer,
 } from '../out/index.js';
 
 const assurance = resolve(import.meta.dirname, '..');
@@ -51,6 +51,7 @@ try {
   summary.recipe = checkDocumentedBuild();
   summary.strict = await exercise('local-templates', 'strict');
   summary.compatible = await exercise('compatible-hooks', 'compatible');
+  summary.patchworks = await exercise('patchworks', 'strict');
   console.log(JSON.stringify(summary, null, 2));
   if (!process.argv.includes('--keep')) rmSync(root, { recursive: true, force: true });
 } catch (error) {
@@ -150,9 +151,11 @@ function checkTypes() {
 
 async function exercise(scenario, mode) {
   const app = join(root, scenario);
-  for (const file of ['index.html', 'tsconfig.json', 'src']) {
-    cpSync(join(assurance, 'fixtures', scenario, file), join(app, file), { recursive: true });
-  }
+  const fixture = join(assurance, 'fixtures', scenario);
+  const sourceTree = await fixtureSourceTree(fixture);
+  const inputs = ['index.html', 'tsconfig.json', 'src'];
+  if (existsSync(join(fixture, 'public'))) inputs.push('public');
+  for (const file of inputs) cpSync(join(fixture, file), join(app, file), { recursive: true });
   execFileSync(process.execPath, ['node_modules/typescript/bin/tsc', '--noEmit', '-p', scenario], options);
   const report = name => join(root, scenario + '-' + name + '.json');
   const observer = join(import.meta.dirname, 'observe-private-build.mjs');
@@ -172,11 +175,13 @@ async function exercise(scenario, mode) {
     assert.match(refusal, /dynamic-gate\.ts:8:\d+/);
   }
   for (const name of ['jit', mode]) {
+    assert.equal(await fixtureSourceTree(app), sourceTree, 'Installed application differs from the fixture');
     const result = lane(name);
     assert.equal(result.status, 0, result.stderr);
+    assert.equal(await fixtureSourceTree(app), sourceTree, `Application changed during the ${name} build`);
     if (name === 'compatible') assert.match(result.stderr, /getBoundingClientRect/);
   }
-  const { evidence: semantic, graph: receipt, written: aotOutput } = readJSON(report(mode));
+  const { evidence: semantic, graph: receipt, written: aotOutput, decision } = readJSON(report(mode));
   assert.ok(!existsSync(join(out, 'aurelia-aot-receipt.json')), 'Private graph published in output');
   const written = { jit: readJSON(report('jit')).written, aot: aotOutput };
   for (const { id } of receipt.graph) {
@@ -198,8 +203,20 @@ async function exercise(scenario, mode) {
   });
   const preserved = semantic.compilation.preserved.map(({ resourceName, disposition }) => ({ resourceName, disposition }));
   assert.equal(semantic.compilation.mode, mode);
+  assert.equal(decision.compilation.fallbackScope, semantic.compilation.fallbackScope);
+  assert.equal(decision.compilation.runtimeConfiguration, semantic.runtimeConfiguration.mode);
   if (mode === 'strict') {
-    assert.deepEqual(compiled.map(a => a.definitionName).sort(), ['convention-local-app', 'local-aot-app', 'owned-dependency']);
+    if (scenario === 'patchworks') {
+      // The mixed app must retain every template, including the watched queue.
+      const views = readdirSync(join(app, 'src'), { recursive: true })
+        .filter(file => file.endsWith('.html')).map(file => resolve(app, 'src', file)).sort();
+      const retained = decision.compilation.resources.filter(row =>
+        row.disposition === 'compile' && row.output === 'retained' && row.chunks.includes(entry.fileName));
+      assert.equal(views.length, 5);
+      assert.deepEqual(retained.map(row => resolve(row.sourcePath)).sort(), views);
+    } else {
+      assert.deepEqual(compiled.map(a => a.definitionName).sort(), ['convention-local-app', 'local-aot-app', 'owned-dependency']);
+    }
     assert.equal(semantic.compilation.fallbackScope, 'none');
     assert.equal(semantic.runtimeConfiguration.mode, 'require-replaceable');
   } else {
@@ -222,11 +239,11 @@ async function exercise(scenario, mode) {
       assert.ok(delivery[name].executed.includes(written[name].files.find(file => file.kind === 'entry').fileName));
     }
     assert.ok(delivery.aot.executed.includes(entry.fileName));
-    const mutation = mode === 'strict' ? await mutate(batch.browser, aotServer.url, out, entry.fileName, script) : undefined;
+    const mutation = scenario === 'local-templates' ? await mutate(batch.browser, aotServer.url, out, entry.fileName, script) : undefined;
     await Promise.all([assertWrittenBuild(jit, written.jit), assertWrittenBuild(out, written.aot)]);
     return {
-      scenario, browser: batch.browser.version(), jit: scriptStats(jitScript), delivered: scriptStats(script),
-      compiled, preserved, refusal, written, delivery, mutation, checkpoints: batch.aot.semantic.checkpoints.map(c => c.label),
+      scenario, sourceTree, browser: batch.browser.version(), jit: scriptStats(jitScript), delivered: scriptStats(script),
+      compiled, preserved, refusal, decision, written, delivery, mutation, checkpoints: batch.aot.semantic.checkpoints.map(c => c.label),
     };
   } finally {
     await batch?.browser.close();

@@ -14,6 +14,12 @@ Build evidence reports the actual analysis count and final inquiry depth. Ordina
 composition captures can require a deeper binding-observation inquiry on the same semantic runtime. The composition
 scenario asserts that conditional upgrade rather than hiding it behind an invariant count of one.
 
+The [delivery checks](src/delivery.ts) start outside the Vite hooks. After each successful build,
+they compare the returned code, maps, assets and separate public directory with the actual files on
+disk. During the scenario the browser records the responses it received and which scripts executed.
+The harness reads the maps separately. This establishes that the expected bytes reached the page,
+not that every module in a chunk ran. A graph receipt alone cannot establish either fact.
+
 Run `pnpm --filter @aurelia-ls/aot-assurance controls:built` after building for the
 separate untimed challenges. The composition cases compare literal conditional
 choices, controller teardown, writeback and receiver-dependent input modes against
@@ -22,7 +28,8 @@ The [package controls](test/package-registrations.mjs) compare real JIT and stri
 installed resources, including named and namespace dependencies, component vs global registration and
 markup-only imports. They count actual runtime compilation of the library template. Negative cases change
 resolution, loader output or the final consumer while keeping the original library declaration.
-The hybrid fixture needs an executable setter: it checks a strict refusal,
+The [delivery controls](test/delivery.test.mjs) challenge the link between returned, written and
+served bytes. The hybrid fixture needs an executable setter: it checks a strict refusal,
 evidence for the compiled siblings, the official loader, lazy runtime compiler
 calls, and failures at HTML metadata and template-value boundaries.
 Watch cases compare minified bytes, source maps, receipts and behavior across
@@ -84,7 +91,15 @@ The provider receipt describes the input to the lab transform; the experiment
 reports the changed payload and delivered JS separately. Do not compare the
 diagnostic bundle's bytes or infer a latency or retention improvement.
 
-The default package assurance runs nineteen complementary scenarios (seventeen strict and two explicit preservations):
+The default package assurance runs twenty complementary scenarios (eighteen strict and two explicit preservations):
+
+- [`patchworks`](fixtures/patchworks) is a mixed JavaScript and TypeScript repair desk. Its
+  JavaScript intake adapter reads `public/intake.json` and reconciles two customer formats.
+  In the queue, enter `sAM` and turn on customer search. R49 must appear without another
+  keystroke. Now try `LEO`: a filter that reads only the legacy field would lose R45.
+  The [scenario](src/patchworks-scenario.ts) also checks the selected repair, its parts and
+  station changes through a string watcher. Both lanes must satisfy these expectations
+  independently. Matching two broken results is not success.
 
 - `g0` is the deeply instrumented parser/teardown control and owns the runtime string-parse guard;
 - `content-moves` is strict AOT for relocation of original source-hook descendants. It moves authored content into
@@ -222,6 +237,7 @@ pnpm --filter @aurelia-ls/aot-assurance assure
 node packages/aot-assurance/out/cli.js --receipt .temp/aot-assurance-receipt.json
 node packages/aot-assurance/out/cli.js --scenario hello-world
 node packages/aot-assurance/out/cli.js --scenario local-templates
+node packages/aot-assurance/out/cli.js --scenario patchworks
 node packages/aot-assurance/out/cli.js --scenario built-in-controllers
 node packages/aot-assurance/out/cli.js --scenario browser-recovery
 node packages/aot-assurance/out/cli.js --scenario explicit-shadow

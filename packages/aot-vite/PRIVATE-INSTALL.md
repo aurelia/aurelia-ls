@@ -12,14 +12,16 @@ there is no link recipe, alternate DI instance or local source alias.
 From the repository root with the workspace prepared, use a **new** destination:
 
 ```powershell
-pnpm --filter @aurelia-ls/aot-assurance build
+pnpm --filter @aurelia-ls/aot-assurance run build --force
 $kit = Join-Path ([System.IO.Path]::GetTempPath()) ("au-kit-" + [guid]::NewGuid())
 node packages/aot-vite/scripts/pack-private.mjs $kit
 node packages/aot-assurance/scripts/probe-private-install.mjs $kit --keep
 ```
 
-The build produces the adapter, provider and shared semantic runtime. Pack
-**after** building, with source and build outputs held fixed. The packer stages
+Use a forced build for the kit, not for ordinary development. A restored or
+copied output can satisfy the incremental checker yet pair yesterday's JavaScript
+with today's declarations. Build the adapter, provider, semantic runtime and
+assurance tools together. Hold sources and outputs fixed while packing. The packer stages
 only production JS, declarations and private manifests. It replaces workspace
 references in the staged copies only. The provider bundles semantic-runtime
 and declares its registry dependencies explicitly: npm does not install a
@@ -30,15 +32,23 @@ linked. A changed build needs a new kit, even if the package versions match.
 The check requires the assurance package's Playwright Chromium. It creates a
 fresh npm consumer in the OS temporary directory, copies in the tarballs, runs
 `npm install --ignore-scripts` and `npm ls --all`, checks type resolution, then
-builds the copied [local templates](../aot-assurance/fixtures/local-templates)
-and [compatible hooks](../aot-assurance/fixtures/compatible-hooks) applications
+builds the [local templates](../aot-assurance/fixtures/local-templates),
+[compatible hooks](../aot-assurance/fixtures/compatible-hooks) and
+[Patchworks repair desk](../aot-assurance/fixtures/patchworks) applications
 using the [installed consumer](../aot-assurance/scripts/private-consumer.mts).
-The consumer imports only the installed packages. The assurance runner stays
-outside the installation, serving the resulting static files, exercising both
-JIT and AOT lanes in Chromium, and changing one byte in a fetched, minified
-instruction to verify the predicted DOM difference against its source map.
-The compatible fixture must fail in strict mode, then produce **the original
-JIT bytes** and no compiled templates in compatible mode.
+The consumer imports only installed packages. Its graph stays outside the
+served output. After Vite finishes, the [observer](../aot-assurance/scripts/observe-private-build.mjs)
+checks the files written to disk against Vite's output. The browser check
+verifies the responses and executing scripts in the same Chromium session
+that exercises the application. It reads maps separately.
+
+The local-templates check changes one byte in a fetched, minified instruction
+to test the predicted DOM difference against its source map. The compatible
+fixture must fail in strict mode, then produce **the original JIT bytes** and
+no compiled templates in compatible mode. Patchworks mixes JavaScript and
+TypeScript. Its strict build must retain all five templates in the executing
+entry. The browser must fetch the public data file, refilter the queue on a
+checkbox change and update the assigned station through a watcher.
 
 The JSON result includes installed versions, the lockfile digest, upstream
 declaration diagnostics and browser checks. The upstream RC.2 declarations
@@ -58,6 +68,10 @@ generated modules available to Vite, all at the same RC.2 version.
 ```powershell
 npm install --save-dev --save-exact ./aurelia-ls-aot-0.1.0.tgz ./aurelia-ls-aot-vite-0.1.0.tgz vite@8.2.2 typescript@6.0.3 @aurelia/vite-plugin@2.0.0-rc.2
 ```
+
+Replacing an earlier kit with the same version numbers? Rerun the explicit
+install command above with **both tarball paths** and restart Vite. Replacing
+the files and running bare `npm install` can leave the old code installed.
 
 With a regular `index.html`, a `tsconfig.json` including `src` and the
 application's usual bootstrap, put this in **vite.config.mjs** and run
@@ -91,7 +105,9 @@ configuration; that is not compiler removal. Explicit
 application** on JIT. It is not a catch-all on failed artifacts. See the
 [provider's scope](../aot/README.md) for admission boundaries. Source maps
 and optional build receipts contain authored code or local paths; keep evidence
-separate from what you choose to deploy.
+separate from what you choose to deploy. For a graph without an output asset,
+use `receipt: { fileName: false, onReceipt(graph) { /* inspect locally */ } }`.
+Treat it as provisional until the build succeeds.
 
 ## Editing an application
 
@@ -102,6 +118,12 @@ Use the **same configuration** above, with one preset per Vite process:
 | `npx vite` | Development client. Structural or script edits reload the application. Fix an analysis error to recover. |
 | `npx vite build --watch` | Rebuild disk output on edits. Wait for a successful build before consuming it. |
 | `npx vite build` then `npx vite preview` | Serve the previous production output, not the current source. |
+
+A failed build can leave a perfectly functional **older** app in `dist`.
+Check the command's exit status before opening preview. For side-by-side
+programmatic builds, use separate directories under `dist/` or outside the
+project. A sibling like `dist-jit/` can become an input to the next build
+when the saved configuration does not identify it as generated output.
 
 Use the normal Vite watcher; restart the process after changing packages or the
 toolchain. The ordinary CSS and independent self-accepting JS paths stay with
@@ -131,5 +153,6 @@ exercise actual Vite servers and Chromium:
 
 ```powershell
 node packages/aot-assurance/scripts/check-development.mjs $consumer
+node packages/aot-assurance/scripts/check-development-bursts.mjs $consumer
 node packages/aot-assurance/scripts/check-hybrid-development.mjs $consumer
 ```
