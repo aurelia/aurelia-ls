@@ -16,6 +16,7 @@ const checkpointLabels = [
   'assignments',
   'assignment-created',
   'assignment-detail',
+  'assignment-project',
   'reviews',
   'review-created',
   'review-detail',
@@ -176,6 +177,21 @@ export function assertProjectsAndMilestonesExpectations(transcript: LaneTranscri
   assert.equal(assignmentDetail.status, 'Done');
   assert.equal(assignmentDetail.project, 'Docs cleanup');
   assert.equal(assignmentDetail.backLocation, '/assignments/');
+
+  const assignmentProject = route(
+    transcript,
+    'assignment-project',
+    '/projects@main/2@detail',
+    'Project Detail | Projects | Project Milestone Hub',
+  );
+  assert.equal(assignmentProject.kind, 'project-detail');
+  assert.equal(assignmentProject.heading, 'Docs cleanup');
+  assert.equal(assignmentProject.phase, 'Active');
+  assert.equal(assignmentProject.backLocation, '/projects/');
+  assert.deepEqual(assignmentProject.assignments, [
+    { title: 'Check deployment checklist', status: 'Done', detailLocation: '/assignments/2' },
+    { title: 'Trace generated wire', status: 'Done', detailLocation: '/assignments/4' },
+  ], `${transcript.lane} Docs cleanup must list its existing and newly created assignments`);
 
   const reviews = route(transcript, 'reviews', '/reviews@main', 'Reviews | Project Milestone Hub');
   assert.equal(reviews.kind, 'review-list');

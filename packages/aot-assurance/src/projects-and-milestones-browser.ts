@@ -40,9 +40,7 @@ export async function runProjectsAndMilestonesLane(
     await waitForProjectRows(page, ['Platform refresh', 'Docs cleanup', 'Compiler audit']);
     checkpoints.push({ label: 'project-created', observation: await captureProjectsAndMilestones(page) });
 
-    await page.locator('project-list-route li').filter({ hasText: 'Platform refresh' })
-      .getByRole('link', { name: 'Open project' }).click();
-    await waitForDetail(page, 'project-detail-route', 'Platform refresh');
+    await openProject(page, 'Platform refresh');
     checkpoints.push({ label: 'project-detail', observation: await captureProjectsAndMilestones(page) });
 
     await rootNavigation(page).getByRole('link', { name: 'Milestones', exact: true }).click();
@@ -75,6 +73,11 @@ export async function runProjectsAndMilestonesLane(
       .getByRole('link', { name: 'Open assignment' }).click();
     await waitForDetail(page, 'task-item-detail-route', 'Trace generated wire');
     checkpoints.push({ label: 'assignment-detail', observation: await captureProjectsAndMilestones(page) });
+
+    // Both assignment views can show the right label even when the project omits the new row.
+    await rootNavigation(page).getByRole('link', { name: 'Projects', exact: true }).click();
+    await openProject(page, 'Docs cleanup');
+    checkpoints.push({ label: 'assignment-project', observation: await captureProjectsAndMilestones(page) });
 
     await rootNavigation(page).getByRole('link', { name: 'Reviews', exact: true }).click();
     await waitForReviewRows(page, ['Architecture review', 'Launch checklist review']);
@@ -110,6 +113,12 @@ export async function runProjectsAndMilestonesLane(
 
 function rootNavigation(page: Page) {
   return page.locator('my-app > main > nav');
+}
+
+async function openProject(page: Page, name: string): Promise<void> {
+  await page.locator('project-list-route li').filter({ hasText: name })
+    .getByRole('link', { name: 'Open project' }).click();
+  await waitForDetail(page, 'project-detail-route', name);
 }
 
 async function waitForProjectRows(page: Page, expected: readonly string[]): Promise<void> {

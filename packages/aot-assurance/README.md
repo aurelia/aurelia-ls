@@ -176,6 +176,7 @@ The default package assurance runs nineteen complementary scenarios (seventeen s
 - `projects-and-milestones` runs a curated ordinary application assembled by the former app-builder program. It covers
   the initial router redirect, four routed list/detail areas, shared DI state, project and assignment creation, boolean
   and numeric-model form channels, async review loading and creation, and object-model selection through a matcher.
+  After saving an assignment, it checks both its project label and the selected project's assignment list in the same session.
   Its AOT build must emit exactly the shell plus its eight route resources. Registration breadth remains provisional.
 - `explicit-shadow` combines explicit open shadow roots with native named/default slots and Aurelia `au-slot`
   projections. Its source hook constructs the native static/default outlets and binding/interpolation-named outlets
