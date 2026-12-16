@@ -195,23 +195,7 @@ function readAotOptions(
       at(frameworkLinks ? 'frameworkLinks' : 'runtimeConfiguration'));
   }
   const runtimeTemplates = readTemplates(templates, hybrid, target, report);
-  const build = member(config, 'build');
-  if (build?.kind === EvaluationValueKind.Object) {
-    const ssr = member(build, 'ssr');
-    if (ssr?.kind === EvaluationValueKind.String || ssr?.kind === EvaluationValueKind.Boolean && ssr.value) {
-      report('AOT_SSR_UNSUPPORTED', 'error',
-        'Aurelia AOT supports client builds. Remove build.ssr or use a separate server configuration.',
-        build.properties.get('ssr')?.node ?? call);
-    }
-    const watch = member(build, 'watch');
-    if (frameworkLinks && (watch?.kind === EvaluationValueKind.Object
-      || watch?.kind === EvaluationValueKind.Boolean && watch.value)) {
-      report('AOT_WATCH_LINKS', 'error', 'Disable frameworkLinks for watch builds.', at('frameworkLinks'));
-    }
-  }
-  if (frameworkLinks && command === 'serve') {
-    report('AOT_SERVE_LINKS', 'error', 'Disable frameworkLinks for the development server.', at('frameworkLinks'));
-  }
+  checkViteHost(config, command, frameworkLinks ? at('frameworkLinks') : null, call, report);
   if (plugin.options.value.kind === EvaluationValueKind.Object && present(member(plugin.options.value, 'transformHtml'))) {
     report('AOT_TRANSFORM_HTML', 'error',
       'A custom transformHtml cannot run on already compiled HTML. Supply the transformed template as source.',
@@ -222,6 +206,48 @@ function readAotOptions(
     runtimeTemplateCount: runtimeTemplates?.length ?? null,
     runtimeTemplates: runtimeTemplates?.slice(0, 8) ?? null,
   };
+}
+
+/** Match the selected preset's Vite guard, not a general validation of Vite options. */
+function checkViteHost(
+  config: EvaluationObjectValue,
+  command: SemanticBuildProfile['command'],
+  links: ts.Node | null,
+  call: ts.Node,
+  report: Report,
+): void {
+  if (command === 'serve') {
+    if (links != null) report('AOT_SERVE_LINKS', 'error', 'Disable frameworkLinks for the development server.', links);
+    // Vite development needs file notifications even with HMR off. Only
+    // literal null (including a resolved alias) disables the watcher.
+    const server = member(config, 'server');
+    const settings = server?.kind === EvaluationValueKind.Object ? server : null;
+    const watch = settings == null ? null : member(settings, 'watch');
+    const at = settings?.properties.get('watch')?.node ?? config.properties.get('server')?.node ?? call;
+    if (watch?.kind === EvaluationValueKind.Null) {
+      report('AOT_SERVE_WATCH_DISABLED', 'error',
+        'Remove server.watch: null. Aurelia AOT needs Vite file watching to invalidate compiler inputs during development.', at);
+    } else if (present(server) == null || server?.kind === EvaluationValueKind.BoundaryObject
+      || (settings != null && present(watch) == null)) {
+      report('AOT_SERVE_WATCH_UNRESOLVED', 'warning',
+        'Cannot verify server.watch. Check that the development configuration does not set it to null.', at);
+    }
+  }
+  const build = member(config, 'build');
+  if (build?.kind === EvaluationValueKind.Object) {
+    const ssr = member(build, 'ssr');
+    if (ssr?.kind === EvaluationValueKind.String || ssr?.kind === EvaluationValueKind.Null
+      || ssr?.kind === EvaluationValueKind.Boolean && ssr.value) {
+      report('AOT_SSR_UNSUPPORTED', 'error',
+        'Aurelia AOT supports client builds. Remove build.ssr or use a separate server configuration.',
+        build.properties.get('ssr')?.node ?? call);
+    }
+    const watch = member(build, 'watch');
+    if (command === 'build' && links != null && (watch?.kind === EvaluationValueKind.Object
+      || watch?.kind === EvaluationValueKind.Boolean && watch.value)) {
+      report('AOT_WATCH_LINKS', 'error', 'Disable frameworkLinks for watch builds.', links);
+    }
+  }
 }
 
 function readTemplates(value: EvaluationValue | null, hybrid: boolean, node: ts.Node, report: Report): string[] | null {

@@ -152,6 +152,88 @@ test('retains the importer and exact helper reads; an edit rejects an old receip
   } finally { first.receipt.dispose(); }
 }, 30_000);
 
+test('only an active AOT development server needs server.watch, at the effective option site', async () => {
+  const root = await files({ 'vite.config.ts': config(preset) });
+  const file = path.join(root, 'vite.config.ts');
+  const overlay = new MutableProjectSourceOverlay();
+  const session = workspace(root, ['.'], overlay);
+  const watch = 'AOT_SERVE_WATCH_DISABLED';
+  async function check(source: string, command: 'build' | 'serve' = 'serve') {
+    overlay.write(file, imports + source);
+    return session.run(context => read(context, command));
+  }
+  const serve = (server: string) => 'export default {plugins:[' + preset + '], server:' + server + '};';
+  const disabled = serve('{watch:null}');
+  expect(await check(disabled, 'build')).toMatchObject({ status: 'aot', diagnostics: [] });
+  expect(await check(disabled)).toMatchObject({
+    status: 'aot', diagnostics: [{ code: watch, severity: 'error', message: expect.stringContaining('server.watch') }],
+  });
+  for (const setting of ['{}', '{watch:undefined}', '{watch:{}}', '{hmr:false}', '{...{watch:null},watch:{}}']) {
+    expect((await check(serve(setting))).diagnostics, setting).toEqual([]);
+  }
+  expect((await check('export default {plugins:[' + preset + '],build:{watch:null}};')).diagnostics).toEqual([]);
+  expect((await check('const server = {}; server.watch=null; export default {server, plugins:[' + preset + ']};'))
+    .diagnostics.map(d => d.code)).toEqual([watch]);
+  const factory = 'export default defineConfig(({command}) => ({server:{watch:null},plugins:command === "serve" ? [jit()] : [' + preset + ']}));';
+  expect(await check(factory)).toMatchObject({ status: 'jit', diagnostics: [] });
+  expect(await check(factory, 'build')).toMatchObject({ status: 'aot', diagnostics: [] });
+  expect((await check(preset + '; export default {server:{watch:null},plugins:[]};')).diagnostics.map(d => d.code))
+    .toEqual(['AURELIA_PROVIDER_INACTIVE']);
+  const open = await check(serve('{watch:process.env.WATCH ? {} : null}'));
+  expect(open.diagnostics).toMatchObject([{ code: 'AOT_SERVE_WATCH_UNRESOLVED', severity: 'warning' }]);
+  expect((await check(serve('{get watch(){ throw Error("not a static value") }}'))).diagnostics)
+    .toMatchObject([{ code: 'AOT_SERVE_WATCH_UNRESOLVED', severity: 'warning' }]);
+}, 30_000);
+
+test('a saved helper alone can invalidate server watching and undo it without affecting a sibling', async () => {
+  const source = imports + 'import {server} from "./settings"; export default {server,plugins:[' + preset + ']};';
+  const enabled = 'export const server = {watch:{}};';
+  const disabled = '/* 🛠️ */ const off = null; export const server = {watch: off};';
+  const root = await files({
+    'one/vite.config.ts': source, 'one/settings.ts': enabled,
+    'two/vite.config.ts': source, 'two/settings.ts': enabled,
+  });
+  const session = workspace(root, ['one', 'two']);
+  const inspect = (projectKey: string) => ({ runtime }: ManagedSemanticWorkspaceOperationContext) =>
+    runtime.buildProfile({ projectKey, command: 'serve' }).value;
+  const first = await session.runWithReceipt(inspect('one'));
+  const helper = path.join(root, 'one/settings.ts');
+  try {
+    expect(first.value).toMatchObject({ status: 'aot', diagnostics: [] });
+    await writeFile(helper, disabled);
+    expect(await session.run(context => context.tryAbsorbReceipt(first.receipt))).toBe(false);
+    const changed = await session.run(inspect('one'));
+    expect(changed.diagnostics).toMatchObject([{ code: 'AOT_SERVE_WATCH_DISABLED', source: { filePath: helper } }]);
+    const span = changed.diagnostics[0]!.source!;
+    expect(disabled.slice(span.start, span.end)).toBe('watch: off');
+    expect(await session.run(inspect('two'))).toMatchObject({ status: 'aot', diagnostics: [] });
+    await writeFile(helper, enabled);
+    expect(await session.run(inspect('one'))).toEqual(first.value);
+  } finally { first.receipt.dispose(); }
+}, 30_000);
+
+test('separates build watch from development links and checks the client-only SSR guard', async () => {
+  const root = await files({ 'vite.config.ts': config(preset) });
+  const overlay = new MutableProjectSourceOverlay();
+  const session = workspace(root, ['.'], overlay);
+  async function codes(command: 'build' | 'serve', fields: string, options = '') {
+    overlay.write(path.join(root, 'vite.config.ts'),
+      imports + 'export default {plugins:aot({provider:new Provider(),' + options + '}),' + fields + '};');
+    return (await session.run(context => read(context, command))).diagnostics.map(d => d.code);
+  }
+  const recipe = 'frameworkLinks:{protocol:1,graphFingerprint:"' + 'a'.repeat(64)
+    + '",policy:"require-applied",mapPosture:"mapped",modules:[{role:"target",packageName:"aurelia",'
+    + 'packageRelativePath:"dist/esm/index.mjs",resolvedId:' + JSON.stringify(path.join(root, 'entry.mjs'))
+    + ',expectedSha256:"' + 'b'.repeat(64) + '"}]}';
+  expect(await codes('serve', 'build:{watch:{}}', recipe)).toEqual(['AOT_SERVE_LINKS']);
+  expect(await codes('build', 'build:{watch:{}}', recipe)).toEqual(['AOT_WATCH_LINKS']);
+  expect(await codes('build', 'build:{watch:null}', recipe)).toEqual([]);
+  for (const command of ['build', 'serve'] as const) {
+    expect(await codes(command, 'build:{ssr:null}')).toEqual(['AOT_SSR_UNSUPPORTED']);
+    expect(await codes(command, 'build:{ssr:false}')).toEqual([]);
+  }
+}, 30_000);
+
 test('diagnoses invalid option values, incompatible guarantees and duplicate normalized template paths', async () => {
   const root = await files({ 'vite.config.ts': config(preset) });
   const overlay = new MutableProjectSourceOverlay();
