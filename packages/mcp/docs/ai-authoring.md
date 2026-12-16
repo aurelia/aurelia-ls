@@ -6,6 +6,11 @@ analyzer for every edit. Put the relevant lines in a workspace rule file
 such as `AGENTS.md` or `CLAUDE.md`. Don't give an agent both sets of tool
 names or ask it to configure a second server automatically.
 
+When upgrading from 0.3.4, **replace** the old block if you switch to
+tasks. An old instruction to start with `aurelia_pattern_menu` needs the
+specialist menu; it will not switch modes for you. Review permissions and
+[verify the connected client](task-comparison.md#switching-clients).
+
 ## Default tasks: new source build
 
 Use this block if the client lists `aurelia_map`. See the [task reference](task-comparison.md).
@@ -50,7 +55,8 @@ features, which aren't necessarily present on 0.3.4.
 # Aurelia Agent Instructions
 
 - Start with `aurelia_workspace_overview` for the absolute workspaceRoot.
-  Match the project root and preserve workspace hints and exclusions.
+  Supply projectRootHints and excludedWorkspaceRoots on that first call
+  when applicable; preserve them on subsequent calls. Match the project root.
   Use `aurelia_app_overview` for context and `aurelia_app_query_catalog`
   before choosing app query kinds.
 - Use `aurelia_pattern_menu` and `aurelia_pattern_example` by patternId for

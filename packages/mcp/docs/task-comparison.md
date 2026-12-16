@@ -37,11 +37,31 @@ node /path/to/au-query.js map --workspaceRoot /work/shop --view projects
 
 ## Switching clients
 
-The server name and executable do not distinguish menus. Check
-`tools/list` after restarting the client. Update cached schemas,
-allowlists, saved prompts and project instructions together. A partial
-allowlist may hide a follow-up tool. Don't replay old IDs or cursors on
-a new connection.
+**Upgrading from 0.3.4?** Stop the server before replacing the package.
+A running process can keep serving the previous menu after an in-place
+install. Both modes use the same `au-mcp` name and executable.
+
+Keep [project configuration](../../../docs/project-configuration.md) at
+version 1 while any editor or MCP reader still needs it. MCP 0.3.4
+rejects a version-2 file as a whole; even unchanged exclusions can stop
+applying.
+
+1. Choose one menu. To keep an existing integration, put `--expert` **after**
+   the new server script path. To adopt the eight tasks, omit it. None
+   of the 19 previous tool names is a task name.
+2. Update [copied project instructions](ai-authoring.md) and review **both**
+   allow and deny lists. An old allowlist can hide every task; denying an
+   old name does not deny its replacement. Check the [client setup](providers/README.md)
+   actually active for this workspace.
+3. Reconnect and refresh tools, input schemas, prompts and resources.
+   Even `aurelia://semantic-runtime/orientation` has different content on the
+   two menus. The earlier three prompts stay on the expert menu; the task
+   prompts are `aurelia_trace_feature` and `aurelia_review_migration`.
+4. Verify a permitted read through the **connected client**. Use
+   `aurelia_map` with `view: "projects"` or, in expert mode,
+   `aurelia_workspace_overview`. Confirm the intended root and exclusions.
+   A successful launch, a CLI listing or a visible resource alone cannot
+   verify client permissions. Restart any paging, baselines and reviews.
 
 | Previous call or goal | Default task to try |
 |---|---|
@@ -55,12 +75,22 @@ a new connection.
 | Pattern example or docs fetch | `aurelia_read_guidance` |
 
 These are routes to the same **questions**, not drop-in argument or
-response conversions. For example, a file in a nested project needs a
-workspace-relative path, not a path relative to the selected project.
+response conversions. For example, replace the expert diagnostic selector
+`sourceFile: { filePath: "apps/shop/src/app.html" }` with the task's
+top-level `filePath: "apps/shop/src/app.html"`. The path is relative to the
+workspace, not the selected project. A task may answer with an absent or
+ambiguous selection instead of running the check. Even with zero rows,
+inspect `templateScope` before saying the template was checked.
 For the full query catalog, batches, completions, configuration inventory
 or cache controls, launch with `--expert` as the first argument after the
 script path. That mode also exposes the earlier prompts and resources.
 A failed task does not switch modes.
+
+**Rolling back:** stop the server. Restore the previous dependency and lockfile,
+reinstall, and restore the old launch command (no `--expert`), permissions,
+project instructions and compatible configuration. If converting back to
+version 1, remove `frameworkProfile` too. Reconnect and repeat the scope
+check. There is no separate CLI in 0.3.4.
 
 If you tried the earlier task prototype, replace `au-tasks.js` with
 `au-mcp.js` (`out/task-server.js` → `out/server.js` from source). The CLI
@@ -83,6 +113,14 @@ example, give `aurelia_map` these arguments:
   "view": "projects"
 }
 ```
+
+MCP **prompts** take strings. When `prompts/list` advertises
+`projectRootHints` or `excludedWorkspaceRoots`, pass each as a JSON array
+encoded in a string. For example, the text of the `projectRootHints` field
+can be `["apps/storefront","libs/ui"]`. The first **tool call** in the
+prompt uses real arrays. The published 0.3.4 prompts
+can ignore extra arguments without reporting an error. On that version,
+give the arrays directly to workspace tools, including the first overview.
 
 A hint adds a known project root to discovery. An exclusion leaves a
 subtree out of workspace discovery and authored ownership. These are
@@ -300,8 +338,11 @@ to `migration`. In expert mode the equivalent detailed views remain on
   configuration change. Also follow the project-wide `rulesCall`: a lazy
   route factory can change behavior with no navigation sites. The two
   views may overlap; never add their counts. `navigationCall` returns to
-  the inventory. Neither proposal is part of the pinned master snapshot.
-  See [version selection](../../../docs/framework-versions.md).
+  the inventory. These are historical snapshots from before the #2595
+  merge, not its final code, the pinned master snapshot or a GA release.
+  A preview package can report the same version as a published RC while
+  behaving differently. Inspect the requested and resolved packages, and
+  read the [version-selection limits](../../../docs/framework-versions.md).
 
 ## Look up offline guidance
 
