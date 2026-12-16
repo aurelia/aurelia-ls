@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import assert from 'node:assert/strict';
+import { withTaskClient } from './contract-task-client.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -22,7 +24,11 @@ const typescriptDiagnosticsFixtureRoot = path.join(repoRoot, 'packages/semantic-
 const projectConfigurationFixtureRoot = path.join(repoRoot, 'packages/mcp/fixtures/project-configuration-valid');
 const projectConfigurationDiagnosticsFixtureRoot = path.join(repoRoot, 'packages/mcp/fixtures/project-configuration-diagnostics');
 
-const child = spawn(process.execPath, [serverPath], {
+await withTaskClient(verifyDefaultSurface);
+
+// Retain the specialist checks, including the independent raw JSON-RPC
+// reader. None of these 19 operations should be registered by default.
+const child = spawn(process.execPath, [serverPath, '--expert'], {
   cwd: repoRoot,
   stdio: ['pipe', 'pipe', 'pipe'],
 });
@@ -31,8 +37,8 @@ let nextId = 1;
 let buffer = '';
 const pending = new Map();
 
-child.stdout.on('data', (chunk) => {
-  buffer += chunk.toString('utf8');
+child.stdout.setEncoding('utf8').on('data', (chunk) => {
+  buffer += chunk;
   for (;;) {
     const lineEnd = buffer.indexOf('\n');
     if (lineEnd < 0) {
@@ -86,9 +92,52 @@ try {
   await verifyInvalidQueryKindRemedy();
   await verifyCursorOutOfRangeRemedy();
   await verifyDirectAdapterSourceFileGuard();
-  console.log('MCP adversarial surface contract passed.');
+  console.log('MCP adversarial surface contract passed (default tasks and explicit expert).');
 } finally {
   child.kill();
+}
+
+async function verifyDefaultSurface({ client, tools, names, call }) {
+  assert.deepEqual(tools.map(tool => tool.name).sort(), [
+    'aurelia_check', 'aurelia_explain', 'aurelia_find_guidance', 'aurelia_framework',
+    'aurelia_map', 'aurelia_migration', 'aurelia_read_guidance', 'aurelia_rename',
+  ]);
+  for (const tool of tools) {
+    assert.equal(tool.annotations?.readOnlyHint, true, tool.name);
+    assert.equal(tool.annotations?.openWorldHint, false, tool.name);
+    assert.equal(tool.inputSchema.additionalProperties, false, tool.name);
+    assert.deepEqual(missingDescriptions(tool.inputSchema, tool.name), []);
+  }
+  const instructions = client.getInstructions();
+  assert(instructions && !containsLocalPathOrScratchReference(instructions));
+  for (const name of instructions.match(/\baurelia_[a-z_]+\b/gu) ?? []) {
+    assert(names.has(name), 'Default server instructions point outside the current tool menu: ' + name);
+  }
+
+  // Invalid requests must neither silently broaden scope nor switch the
+  // server to the old interface. A subsequent valid call must still work.
+  const workspaceRoot = fixtureRoot;
+  const bad = async (name, args, problem) => {
+    const { text } = await call({ name, arguments: args }, { reject: true });
+    assert.match(text, problem, name + ': ' + text);
+  };
+  await bad('aurelia_app_query', { workspaceRoot, queryKind: 'summary' }, /aurelia_app_query/u);
+  await bad('aurelia_router_migration', { workspaceRoot }, /aurelia_router_migration/u);
+  await bad('aurelia_map', { workspaceRoot: '.' }, /workspaceRoot/u);
+  await bad('aurelia_check', { workspaceRoot, queryKind: 'routes' }, /queryKind/u);
+  await bad('aurelia_check', { workspaceRoot, page: { pageSize: 1 } }, /pageSize/u);
+  await bad('aurelia_explain', { workspaceRoot, filePath: 'src/app.html', line: 0, character: 1, offset: 2 }, /offset/u);
+  await bad('aurelia_rename', { workspaceRoot, filePath: 'src/app.html', offset: Number.MAX_SAFE_INTEGER }, /offset/u);
+  await bad('aurelia_migration', { workspaceRoot, compareTo: 'next' }, /compareTo/u);
+  await bad('aurelia_migration', { workspaceRoot, compareTo: 'redesign-2595', area: 'templates' }, /routing/iu);
+  await bad('aurelia_migration', { workspaceRoot, compareTo: '2.0.0-rc.2', view: 'navigation' }, /navigation/iu);
+  await bad('aurelia_read_guidance', { patternId: 'missing-pattern' }, /aurelia_find_guidance/u);
+  const { data } = await call({ name: 'aurelia_check', arguments: { workspaceRoot, since: 'not-a-session-baseline' } });
+  assert.equal(data.value.comparison, 'unavailable');
+  assert.equal(data.value.totals, undefined);
+  const current = await call(data.value.checkCall);
+  assert.equal(current.data.result, 'answered');
+  assert.equal(current.data.value.projectKey, data.value.projectKey);
 }
 
 async function initialize() {

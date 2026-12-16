@@ -1,5 +1,8 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { withTaskClient } from './contract-task-client.mjs';
 
 import {
   AureliaMcpSemanticRuntimeAdapter,
@@ -11,7 +14,11 @@ import { aureliaMcpResultText } from '../out/result-text.js';
 const packageRoot = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const fixtureRoot = path.join(packageRoot, 'semantic-runtime/fixtures/pressure/router-dynamic-pattern');
 const failures = [];
+const aliasRoot = path.join(packageRoot, 'semantic-runtime/fixtures/pressure/aliased-bindable-surfaces');
 
+await withTaskClient(verifyTaskHandoffs);
+
+// Specialist adapter answers additionally expose raw semantic continuations.
 const adapter = new AureliaMcpSemanticRuntimeAdapter(new SemanticRuntimeSessionRegistry());
 
 const single = await adapter.appQuery({
@@ -217,7 +224,7 @@ await adapter.dispose();
 
 const aliasAdapter = new AureliaMcpSemanticRuntimeAdapter();
 try {
-  const workspaceRoot = path.join(packageRoot, 'semantic-runtime/fixtures/pressure/aliased-bindable-surfaces');
+  const workspaceRoot = aliasRoot;
   const cursor = { filePath: 'src/product-card.ts', line: 9, character: 45 };
   const rename = await aliasAdapter.appQuery({ workspaceRoot, queryKind: 'template-rename-from-typescript',
     cursor, newName: 'headlineText' }, projectDetachedAureliaMcpResponse);
@@ -242,7 +249,54 @@ if (failures.length > 0) {
   process.exit(1);
 }
 
-console.log('contract ok: MCP app-query surfaces pass through semantic-runtime continuation rows.');
+console.log('contract ok: MCP task calls replay in the advertised menu and expert continuations retain their evidence.');
+
+async function verifyTaskHandoffs({ call }) {
+  const workspaceRoot = aliasRoot;
+  const follow = async (request, wanted) => {
+    assert.equal(request.name, wanted);
+    assert.equal(request.arguments.workspaceRoot, workspaceRoot);
+    const { data } = await call(request);
+    assert.equal(data.result, 'answered', data.summary);
+    return data.value;
+  };
+  const filePath = 'src/product-card.ts';
+  const template = 'src/app.html';
+  const source = file => readFile(path.join(workspaceRoot, file), 'utf8');
+  const declaration = await source(filePath);
+  const view = await source(template);
+  const { data: explanation } = await call({
+    name: 'aurelia_explain', arguments: { workspaceRoot, filePath: template, offset: view.indexOf('display-label') },
+  });
+  assert.equal(explanation.selection, 'exact');
+  const checked = await follow(explanation.value.checkCall, 'aurelia_check');
+  assert.equal(path.resolve(workspaceRoot, checked.filePath), path.join(workspaceRoot, template));
+  assert.equal(checked.templateScope.representation, 'represented');
+  const project = await follow(checked.projectCheckCall, 'aurelia_check');
+  assert.equal(project.templateScope.request, 'project');
+  assert.equal(project.projectKey, checked.projectKey);
+
+  // The internal field and the public alias on the very same line lead to
+  // different plans. The next page must not be replayable across them.
+  const rename = {
+    workspaceRoot, filePath, offset: declaration.indexOf('labelText'), newName: 'headlineText', page: { size: 1 },
+  };
+  const { data: first } = await call({ name: 'aurelia_rename', arguments: rename });
+  assert.equal(first.selection, 'exact');
+  const { nextCall, recheckCall } = first.value;
+  const crossed = await call({ ...nextCall, arguments: { ...nextCall.arguments, offset: declaration.indexOf('display-label') } });
+  assert.equal(crossed.data.result, 'invalid');
+  assert(!crossed.data.value.edits?.length && !crossed.data.value.nextCall);
+  const second = await follow(nextCall, 'aurelia_rename');
+  assert.equal(second.nextCall, null);
+  const edits = [...first.value.edits, ...second.edits];
+  assert.deepEqual(edits.map(edit => edit.source.path).sort(), ['src/product-card.html', filePath]);
+  assert(edits.every(edit => edit.oldText === 'labelText' && edit.newText === rename.newName));
+  const rechecked = await follow(recheckCall, 'aurelia_rename');
+  assert.deepEqual(rechecked.edits, edits);
+  assert.equal(await source(filePath), declaration);
+  assert.equal(await source(template), view);
+}
 
 function expectContinuation(answer, targetQueryKind, message, evidence) {
   const targetContinuations = answer?.continuations?.filter((row) => row.targetQueryKind === targetQueryKind) ?? [];
