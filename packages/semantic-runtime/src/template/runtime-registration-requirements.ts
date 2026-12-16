@@ -65,7 +65,7 @@ import { RuntimeSpreadCompilationHandoffState } from './runtime-spread-compilati
 import { RuntimeCompositionCompilerDemand } from './runtime-composition-compiler-demand.js';
 import { TemplateCompilationCohortKind } from './template-compilation-cohort.js';
 import type { TemplateCompilerWorldEmission } from './compiler-world-materializer.js';
-import { sourceReference, type TemplateCompilerCompiledHandoffSpreadExpressionEntry } from './template-compiler-compiled-handoff-value.js';
+import { sourceReference, type TemplateCompilerRuntimeExpressionEntry } from './template-compiler-compiled-handoff-value.js';
 import { nodeObserverDemandForFamily } from './runtime-node-observer-demand.js';
 import type { TemplateCompilerContextFamilyValueRow } from './template-compiler-context-family-value.js';
 import type { TemplateInstruction } from './instruction-ir.js';
@@ -419,7 +419,7 @@ function collectRuntimeHtmlResourceUses(
 /** A controller's watch metadata is separate from its template instructions.
  * The controller only asks IExpressionParser for strings, not functions or numeric/symbol keys. */
 function controllerWatchDemand(store: KernelStore, demand: ExpressionResourceDemand) {
-  const entries: TemplateCompilerCompiledHandoffSpreadExpressionEntry[] = [];
+  const entries: TemplateCompilerRuntimeExpressionEntry[] = [];
   const seen = new Map<ProductHandle, Set<ProductHandle>>();
   function visit(handle: ProductHandle | null, compiler: TemplateCompilerWorldEmission) {
     if (handle == null) return;

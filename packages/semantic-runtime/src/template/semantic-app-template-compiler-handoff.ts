@@ -49,7 +49,7 @@ import {
   TemplateCompilerSourceCompiledTemplateUnavailable,
   type TemplateCompilerCompiledHandoffLocalFamilyProjection,
   type TemplateCompilerCompiledHandoffSpreadClosure,
-  type TemplateCompilerCompiledHandoffSpreadExpressionEntry,
+  type TemplateCompilerRuntimeExpressionEntry,
   type TemplateCompilerCompiledHandoffAddress,
   type TemplateCompilerCompiledHandoffValue,
 } from './template-compiler-compiled-handoff-value.js';
@@ -161,7 +161,7 @@ export class SemanticAppTemplateCompilerHandoffBatch {
       readonly sourcePath: string;
     }[],
     /** Controller.createWatchers parser calls that remain after template compilation. */
-    readonly watcherExpressions: readonly TemplateCompilerCompiledHandoffSpreadExpressionEntry[],
+    readonly watcherExpressions: readonly TemplateCompilerRuntimeExpressionEntry[],
   ) {}
 }
 

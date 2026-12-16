@@ -92,7 +92,7 @@ export type TemplateCompilerCompiledHandoffSpreadClosure =
       readonly state: 'exact';
       readonly reasons: readonly [];
       /** Static SpreadValueRenderer requests, independent of any captured spread cases. */
-      readonly directExpressions: readonly TemplateCompilerCompiledHandoffSpreadExpressionEntry[];
+      readonly directExpressions: readonly TemplateCompilerRuntimeExpressionEntry[];
     }
   | {
       readonly state: 'open' | 'pending' | 'ineligible';
@@ -361,8 +361,8 @@ export interface TemplateCompilerCompiledHandoffProjectionReference {
   readonly definition: TemplateCompilerCompiledHandoffDefinitionReference;
 }
 
-/** One runtime parser lookup that remains string-valued after a spread instruction closure is precompiled. */
-export interface TemplateCompilerCompiledHandoffSpreadExpressionEntry {
+/** One string lookup the runtime can make after compilation, e.g. for a spread or a controller watch. */
+export interface TemplateCompilerRuntimeExpressionEntry {
   readonly expressionType: ExpressionType;
   readonly source: string;
   readonly value: RuntimeExpressionAstValue;
@@ -387,7 +387,7 @@ export interface TemplateCompilerCompiledHandoffSpreadCase {
   readonly captureOrdinals: readonly number[];
   readonly target: TemplateCompilerCompiledHandoffSpreadTarget;
   readonly instructions: readonly TemplateCompilerCompiledHandoffInstructionValue[];
-  readonly residualExpressions: readonly TemplateCompilerCompiledHandoffSpreadExpressionEntry[];
+  readonly residualExpressions: readonly TemplateCompilerRuntimeExpressionEntry[];
 }
 
 export interface TemplateCompilerCompiledHandoffSpreadPlan {

@@ -35,7 +35,7 @@ import {
   projectTemplateCompilerCompiledHandoffInstructionValue,
   sameCompiledAttributeSite,
   type TemplateCompilerCompiledHandoffSpreadCase,
-  type TemplateCompilerCompiledHandoffSpreadExpressionEntry,
+  type TemplateCompilerRuntimeExpressionEntry,
   type TemplateCompilerCompiledHandoffSpreadPlan,
 } from './template-compiler-compiled-handoff-value.js';
 import type { TemplateCompilerContextFamilyValue } from './template-compiler-context-family-value.js';
@@ -76,7 +76,7 @@ export class RuntimeSpreadCompilationHandoffResult {
     readonly instructionClosures: readonly TemplateCompilerRuntimeInstructionClosureValue[],
     readonly reasons: readonly RuntimeSpreadCompilationHandoffReason[],
     /** Parser requests in the static rows, outside any compileSpread invocation. */
-    readonly directExpressions: readonly TemplateCompilerCompiledHandoffSpreadExpressionEntry[] = [],
+    readonly directExpressions: readonly TemplateCompilerRuntimeExpressionEntry[] = [],
   ) {
     const exact = state === RuntimeSpreadCompilationHandoffState.Exact;
     if (
@@ -842,9 +842,9 @@ function residualExpressions(
   request: RuntimeSpreadCompilationHandoffRequest,
   instructions: readonly TemplateInstruction[],
   dynamicParses?: ReadonlyMap<ProductHandle, TemplateExpressionParse>,
-): readonly TemplateCompilerCompiledHandoffSpreadExpressionEntry[] | RuntimeSpreadCompilationHandoffReason {
+): readonly TemplateCompilerRuntimeExpressionEntry[] | RuntimeSpreadCompilationHandoffReason {
   const compilerTarget = request.resource.compilation.compilerWorld.compilerTarget;
-  const entries: TemplateCompilerCompiledHandoffSpreadExpressionEntry[] = [];
+  const entries: TemplateCompilerRuntimeExpressionEntry[] = [];
   for (const instruction of instructions) {
     if (!(instruction instanceof SpreadValueBindingInstruction)) continue;
     const parse = dynamicParses == null ? directSpreadParse(request, instruction)
