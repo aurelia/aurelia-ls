@@ -9,19 +9,19 @@ const packageName = '@aurelia-ls/mcp';
 const hash = data => createHash('sha256').update(data).digest('hex');
 export const readJson = file => JSON.parse(readFileSync(file, 'utf8'));
 
-export function releaseArchive(filename) {
-  if (filename == null) {
-    const dir = fileURLToPath(new URL('../.release/', import.meta.url));
-    const archives = readdirSync(dir, { withFileTypes: true })
-      .filter(e => e.isFile() && e.name.endsWith('.tgz'))
-      .map(e => path.join(dir, e.name));
-    filename = archives.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
-    assert(filename, 'No tarball in .release. Run release:pack first.');
-  }
-  const file = realpathSync(filename);
+export function releaseArchive(filename, env = process.env) {
+  const { AURELIA_MCP_PROBE_TARBALL: packed, AURELIA_MCP_PROBE_SHA256: expected } = env;
+  const version = env.AURELIA_MCP_RELEASE_VERSION ?? readJson(new URL('../package.json', import.meta.url)).version;
+  const dir = env.AURELIA_MCP_RELEASE_DIR ?? fileURLToPath(new URL('../.release/', import.meta.url));
+  const pinned = packed != null || expected != null;
+  if (pinned) assert(packed && path.isAbsolute(packed), 'Missing absolute archive path from release:pack');
+  const file = realpathSync(filename ?? packed ?? path.join(dir, `aurelia-ls-mcp-${version}.tgz`));
   const bytes = readFileSync(file);
+  const sha256 = hash(bytes);
+  if (pinned) assert.equal(sha256, expected, 'Archive SHA-256 differs from release:pack');
   return {
-    file, specifier: pathToFileURL(file).href, sha256: hash(bytes),
+    file, specifier: pathToFileURL(file).href, sha256,
+    expectedVersion: filename == null ? version : undefined,
     integrity: 'sha512-' + createHash('sha512').update(bytes).digest('base64'),
   };
 }
@@ -44,6 +44,7 @@ export function inspectInstall(cwd, archive) {
   assert.equal(lock.integrity, archive.integrity, 'npm did not install the requested archive');
   assert.equal(pkg.name, packageName);
   assert.equal(pkg.version, lock.version);
+  if (archive.expectedVersion != null) assert.equal(pkg.version, archive.expectedVersion, 'Wrong MCP release version');
   assert.deepEqual(pkg.bin, { 'au-mcp': './au-mcp.js' }, 'One unambiguous npx launcher');
   const bin = path.join(modules, '.bin', process.platform === 'win32' ? 'au-mcp.cmd' : 'au-mcp');
   assert(statSync(bin).isFile(), 'Missing npm launcher');

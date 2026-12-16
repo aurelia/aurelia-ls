@@ -290,24 +290,30 @@ jobs:
 
       - name: Probe release tarball
         id: mcp_tarball_probe
-        if: ${{ always() }}
+        if: ${{ always() && steps.mcp_pack.outcome == 'success' }}
         continue-on-error: true
+        env:
+          AURELIA_MCP_PROBE_TARBALL: ${{ steps.mcp_pack.outputs.tarball_path }}
+          AURELIA_MCP_PROBE_SHA256: ${{ steps.mcp_pack.outputs.tarball_sha256 }}
         run: pnpm --filter @aurelia-ls/mcp probe:release-tarball
 
       - name: Probe project-local install
         id: mcp_local_install_probe
-        if: ${{ always() }}
+        if: ${{ always() && steps.mcp_pack.outcome == 'success' }}
         continue-on-error: true
+        env:
+          AURELIA_MCP_PROBE_TARBALL: ${{ steps.mcp_pack.outputs.tarball_path }}
+          AURELIA_MCP_PROBE_SHA256: ${{ steps.mcp_pack.outputs.tarball_sha256 }}
         run: pnpm --filter @aurelia-ls/mcp probe:project-local-install
 
       - name: Upload MCP release tarball
         id: mcp_upload
-        if: ${{ always() && steps.mcp_pack.outcome == 'success' }}
+        if: ${{ always() && steps.mcp_tarball_probe.outcome == 'success' && steps.mcp_local_install_probe.outcome == 'success' }}
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: aurelia-ls-mcp-release
-          path: packages/mcp/.release/*.tgz
+          path: ${{ steps.mcp_pack.outputs.tarball_path }}
           if-no-files-found: error
           include-hidden-files: true
 

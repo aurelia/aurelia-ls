@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -118,9 +119,14 @@ await fs.writeFile(
   `${JSON.stringify(releasePackageJson, null, 2)}\n`,
 );
 
-await fs.mkdir(releaseRoot, { recursive: true });
-const pack = spawnCommand('npm', ['pack', stageDir, '--pack-destination', releaseRoot], {
-  cwd: packageRoot,
+// Keep paths out of the Windows shell command. The package is always an
+// immediate child of the destination, including in a custom staging tree.
+const command = process.platform === 'win32' ? process.env.ComSpec ?? 'cmd.exe' : 'npm';
+const args = process.platform === 'win32'
+  ? ['/d', '/c', 'npm pack --ignore-scripts --pack-destination ..']
+  : ['pack', '--ignore-scripts', '--pack-destination', '..'];
+const pack = spawnSync(command, args, {
+  cwd: stageDir, windowsHide: true,
   encoding: 'utf8',
   stdio: ['ignore', 'pipe', 'pipe'],
 });
@@ -134,7 +140,16 @@ if (pack.status !== 0) {
 }
 
 const tarballName = pack.stdout.trim().split(/\r?\n/).filter(Boolean).at(-1);
-const tarballPath = tarballName == null ? null : path.join(releaseRoot, tarballName);
+if (tarballName !== `aurelia-ls-mcp-${releaseVersion}.tgz`) {
+  throw new Error(`Unexpected npm pack result for ${releaseVersion}: ${tarballName}`);
+}
+const tarballPath = path.join(releaseRoot, tarballName);
+const tarballSha256 = createHash('sha256').update(await fs.readFile(tarballPath)).digest('hex');
+// Hand both install probes and the artifact step the exact product of this invocation.
+if (process.env.GITHUB_OUTPUT) {
+  if (/[\r\n]/u.test(tarballPath)) throw new Error('Cannot send a multiline archive path to GitHub Actions.');
+  await fs.appendFile(process.env.GITHUB_OUTPUT, `tarball_path=${tarballPath}\ntarball_sha256=${tarballSha256}\n`);
+}
 console.log(JSON.stringify({
   packageName: releasePackageJson.name,
   version: releasePackageJson.version,
@@ -143,6 +158,7 @@ console.log(JSON.stringify({
   bundlePath,
   cliPath,
   tarballPath,
+  tarballSha256,
   peerDependencies: releasePackageJson.peerDependencies,
   docs: {
     sourceRoot: docsSourceRoot,
@@ -174,24 +190,4 @@ function ensureDirectoryContains(parent, child, label) {
   if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) {
     throw new Error(`Refusing unsafe ${label}: ${child}`);
   }
-}
-
-function spawnCommand(command, args, options) {
-  if (process.platform !== 'win32') {
-    return spawnSync(command, args, options);
-  }
-  return spawnSync(process.env.ComSpec ?? 'cmd.exe', [
-    '/d',
-    '/s',
-    '/c',
-    [command, ...args.map(quoteWindowsShellArgument)].join(' '),
-  ], options);
-}
-
-function quoteWindowsShellArgument(value) {
-  const text = String(value);
-  if (/^[A-Za-z0-9_./:\\@+=,-]+$/.test(text)) {
-    return text;
-  }
-  return `"${text.replace(/"/g, '\\"')}"`;
 }

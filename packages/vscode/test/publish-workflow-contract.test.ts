@@ -302,6 +302,25 @@ describe("VS Code publish workflow contract", () => {
       expect(step(mcp, name)["continue-on-error"], name).toBe(true);
     }
     expect(step(mcp, "Require complete MCP release checks").if).toBe("${{ always() }}");
+    const archive = "${{ steps.mcp_pack.outputs.tarball_path }}";
+    expect(step(mcp, "Pack MCP release tarball").id).toBe("mcp_pack");
+    for (const [name, id] of [
+      ["Probe release tarball", "mcp_tarball_probe"],
+      ["Probe project-local install", "mcp_local_install_probe"],
+    ]) {
+      expect(step(mcp, name)).toMatchObject({
+        id,
+        if: "${{ always() && steps.mcp_pack.outcome == 'success' }}",
+        env: {
+          AURELIA_MCP_PROBE_TARBALL: archive,
+          AURELIA_MCP_PROBE_SHA256: "${{ steps.mcp_pack.outputs.tarball_sha256 }}",
+        },
+      });
+    }
+    expect(step(mcp, "Upload MCP release tarball")).toMatchObject({
+      if: "${{ always() && steps.mcp_tarball_probe.outcome == 'success' && steps.mcp_local_install_probe.outcome == 'success' }}",
+      with: { name: "aurelia-ls-mcp-release", path: archive, "if-no-files-found": "error" },
+    });
     const ciHost = ciJobs["vscode-extension-host"];
     expect(ciHost).toMatchObject({ "runs-on": "windows-latest", "timeout-minutes": 60, strategy: hostMatrix });
     expect(ciHost?.needs).toBeUndefined();
