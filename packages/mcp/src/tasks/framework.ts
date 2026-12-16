@@ -1,6 +1,8 @@
 import path from 'node:path';
 import type {
   ManagedSemanticWorkspaceOperationContext,
+  SemanticBuildProfile,
+  SemanticBuildSource,
   SemanticFrameworkObservation,
   SemanticFrameworkSelection,
   SemanticRuntimeAnswer,
@@ -12,16 +14,53 @@ import { oneLine } from '../router-migration.js';
 interface FrameworkInput {
   readonly workspaceRoot: string;
   readonly filePath?: string;
+  readonly view?: SemanticBuildProfile['command'];
   readonly page?: SemanticRuntimePageInput;
 }
 
-/** filePath disambiguates the project, never filters its installed evidence. */
+export function validateFramework({ view, page }: FrameworkInput) {
+  if (view && page) throw new TypeError('Omit page for a Vite build or serve profile.');
+}
+
+function buildText(profile: SemanticBuildProfile, relative: (file: string) => string): string {
+  const { projectKey, projectRoot, configPath, source, providerModule, providerImport, options } = profile;
+  const site = (at: SemanticBuildSource) => `${relative(at.filePath)}@${at.start}..${at.end}`;
+  const lines = [
+    profile.summary,
+    `Saved projectKey=${projectKey} · ${projectRoot}`,
+    `Default config: ${configPath ? relative(configPath) : 'none'} · status=${profile.status}`,
+  ];
+  if (source) lines.push(`Source: ${site(source)} (workspace-relative, UTF-16, end exclusive)`);
+  if (providerModule) lines.push('Provider: ' + providerModule + (providerImport ? ' imported at ' + site(providerImport) : ''));
+  if (options) {
+    lines.push('Configured conventions: ' + (options.conventions ?? 'unresolved')
+      + (profile.status === 'aot' ? ' · frameworkLinks requested: ' + (options.frameworkLinks ?? 'unresolved') : ''));
+    const { runtimeTemplates, runtimeTemplateCount } = options;
+    if (runtimeTemplates?.length) {
+      lines.push(`Requested runtime templates (${runtimeTemplates.length} of ${runtimeTemplateCount ?? 'unknown'}): `
+        + JSON.stringify(runtimeTemplates));
+    }
+  }
+  for (const { severity, code, message, source: at } of profile.diagnostics) {
+    lines.push(`[${severity} ${code}]${at ? ' ' + site(at) : ''}: ${message}`);
+  }
+  lines.push('Default Vite command only, not --config or preview. This read does not switch profiles or verify installation. '
+    + 'Check the actual Vite run for compilation or fallback.');
+  return lines.map(oneLine).join('\n');
+}
+
+/** filePath selects the project, never a config override or a package row filter. */
 export function frameworkTask(
   context: ManagedSemanticWorkspaceOperationContext,
   projectKey: string,
   input: FrameworkInput,
 ): { answer: SemanticRuntimeAnswer<unknown>; text: string } {
   const { workspaceRoot, filePath } = input;
+  const relative = (file: string) => path.relative(workspaceRoot, file).split(path.sep).join('/');
+  if (input.view) {
+    const answer = context.runtime.buildProfile({ projectKey, command: input.view, inquiryProfile: 'mcp-orientation' });
+    return { answer, text: buildText(answer.value, relative) };
+  }
   const answer = pageFrameworkReport(context.runtime.frameworkReport({
     projectKey, inquiryProfile: 'mcp-orientation',
   }), input.page, { maxSize: 50, maxRowsJsonBytes: 12 * 1024 }, 'sites-first');
@@ -42,7 +81,6 @@ export function frameworkTask(
   };
   const guidance = 'Rules shown: cited or unresolved. Check each importer. Unknown or absent observations do not verify compatibility. '
     + 'After saving, repeat without page.cursor. aurelia_check uses the active profile.';
-  const relative = (file: string) => path.relative(workspaceRoot, file).split(path.sep).join('/');
   const site = (row: Pick<SemanticFrameworkObservation, 'filePath' | 'start' | 'end' | 'rule'>) =>
     `${relative(row.filePath)}@${row.start}..${row.end} [${row.rule}]`;
   const pin = (selection: SemanticFrameworkSelection) =>
