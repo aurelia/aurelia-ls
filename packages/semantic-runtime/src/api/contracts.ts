@@ -179,6 +179,7 @@ import { ResourceDefinitionKind } from '../resources/resource-kind.js';
 import type { ResourceDependencyReferenceKind } from '../resources/resource-reference.js';
 import type {
   BindableBindingMode,
+  BindableNameOrigin,
   BindableSetterKind,
 } from '../resources/bindable-definition.js';
 import type {
@@ -2309,7 +2310,9 @@ export interface SemanticEvaluationIssuesResult {
 
 export interface SemanticBindableDefinitionRow {
   readonly name: string;
+  /** When attributeOrigin is open, this spelling is a fallback, not a proved public name. */
   readonly attribute: string;
+  readonly attributeOrigin: BindableNameOrigin;
   readonly callback: string;
   readonly mode: BindableBindingMode | `${BindableBindingMode}`;
   readonly setterKind: BindableSetterKind | `${BindableSetterKind}`;

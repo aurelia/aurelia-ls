@@ -12,7 +12,7 @@ import {
 import type { SemanticRuntimeSessionRegistry } from '../session-registry.js';
 import { defineAureliaOperation as operation, projectAureliaMcpToolResult, type AureliaToolOperation } from '../tools.js';
 import { createCheckTask, validateCheck } from './check.js';
-import { explainTask, renameTask, validatePoint, validateRename } from './source.js';
+import { explainTask, renameTask, validateExplain, validateRename } from './source.js';
 import { frameworkTask } from './framework.js';
 import { migrationTask, validateMigration } from './migration.js';
 import { guidanceTasks } from './guidance.js';
@@ -81,8 +81,10 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
         expectedText: z.string().min(1).optional().describe('With newName, require this exact spelling under the cursor. Recheck the plan before editing.') },
       run('aurelia_rename', renameTask, validateRename)),
     operation('aurelia_explain', 'Explain a template token',
-      'Inspect a binding, event, member, custom element, attribute or route at a template cursor.',
-      position, run('aurelia_explain', explainTask, validatePoint)),
+      'Inspect a binding, event, member, custom element, attribute or route at a template cursor. Use view=bindables on a component name for its public attributes.',
+      { ...position, view: z.literal('bindables').optional().describe('Read bindable names, types and modes for the selected resource.'),
+        page: page.describe('Only for view=bindables. Follow nextCall; restart after edits.') },
+      run('aurelia_explain', explainTask, validateExplain)),
     operation('aurelia_check', 'Check saved sources',
       'Check a project or file for Aurelia and TypeScript diagnostics. Omit filePath to include other files affected by an edit. Group results or compare saved checks in this session.',
       { ...project, filePath: file.optional().describe('Workspace-relative or absolute. This file only, not its consumers.'),

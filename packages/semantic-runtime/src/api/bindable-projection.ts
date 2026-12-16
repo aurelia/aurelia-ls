@@ -23,6 +23,7 @@ export interface SemanticBindableTypeSurfaceProjection {
 }
 
 export interface SemanticBindableDefinitionSurfaceProjection extends SemanticBindableTypeSurfaceProjection {
+  readonly attributeOrigin: BindableDefinition['attributeOrigin'];
   readonly setterKind: BindableDefinition['set']['kind'];
   readonly setterTargetName: string | null;
   readonly nullable: boolean | null;
@@ -56,6 +57,7 @@ export function projectBindableDefinitionSurface(
   options: SemanticBindableDefinitionSurfaceOptions = {},
 ): SemanticBindableDefinitionSurfaceProjection {
   return {
+    attributeOrigin: bindable.attributeOrigin,
     setterKind: bindable.set.kind,
     setterTargetName: bindable.set.target?.localName ?? null,
     nullable: bindable.set.nullable,

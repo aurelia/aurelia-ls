@@ -19,6 +19,7 @@ import {
 } from '@aurelia-ls/semantic-runtime';
 import { referenceLines, renameLines, sourceLocation } from '../edit-text.js';
 import { diagnosticMessage } from '../result-text.js';
+import { bindableTarget, inspectBindables } from './bindables.js';
 import { oneLine } from '../router-migration.js';
 
 interface SourceTask {
@@ -204,12 +205,29 @@ function adjacentAttributeValue(answer: SemanticRuntimeAnswer<SemanticTemplateCu
     && attributeValueSource.start < attributeValueSource.end ? attributeValueSource : null;
 }
 
-export async function explainTask(context: Context, projectKey: string, input: PointTask) {
+interface ExplainInput extends PointTask {
+  readonly view?: 'bindables';
+}
+
+export function validateExplain(input: ExplainInput) {
+  validatePoint(input);
+  if (input.page && !input.view) throw new TypeError('Only view=bindables accepts a page.');
+}
+
+export async function explainTask(context: Context, projectKey: string, input: ExplainInput) {
   const { filePath } = input;
+  const cursor = point(context, input);
   const answer = await context.runtime.answerAppQuery({
-    ...defaults, projectKey, kind: Query.TemplateCursorInfo, cursor: point(context, input),
+    ...defaults, projectKey, kind: Query.TemplateCursorInfo, cursor,
   }) as SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>;
   if (answer.result !== Result.Answered) return finishSourceTask('aurelia_explain', input, projectKey, answer, {}, []);
+  if (input.view === 'bindables') {
+    const detail = await inspectBindables(context, projectKey, cursor, answer, input.page);
+    return finishSourceTask('aurelia_explain', input, projectKey, detail.answer, detail.value, detail.lines);
+  }
+  const bindablesCall = bindableTarget(answer) && {
+    name: 'aurelia_explain', arguments: { ...input, projectKey, view: 'bindables' },
+  };
   const { displayText, activeSource, selectedDefinition, selectedBindable, selectedRouteTarget,
     selectedMember, missingInputs, sharedOwnerContexts, siteKind, uncertainty, diagnostics } = answer.value;
   const details = displayText.split('\n');
@@ -233,6 +251,7 @@ export async function explainTask(context: Context, projectKey: string, input: P
   if (selectedMember?.source) details.push('Member: ' + sourceLocation(selectedMember.source));
   if (selectedRouteTarget?.source) details.push('Route: ' + sourceLocation(selectedRouteTarget.source));
   if (sharedOwnerContexts?.length) details.push(`Multiple template owners: ${sharedOwnerContexts.length}. Check each context.`);
+  if (bindablesCall) details.push('Bindables call: ' + JSON.stringify(bindablesCall));
   const shown = diagnostics.slice(0, 5);
   for (const row of shown) {
     details.push(`${sourceLocation(row.source)} [${row.severity}] ${diagnosticMessage(row.summary)}`);
@@ -241,6 +260,7 @@ export async function explainTask(context: Context, projectKey: string, input: P
   return finishSourceTask('aurelia_explain', input, projectKey, answer, {
     activeSource, selectedDefinition, selectedBindable, selectedRouteTarget, selectedMember,
     ...(attributeValueSource ? { attributeValueSource, checkCall } : {}),
+    ...(bindablesCall ? { bindablesCall } : {}),
     missingInputs, siteKind, uncertainty, sharedOwnerContexts: sharedOwnerContexts?.slice(0, 8),
     diagnostics: shown, diagnosticCount: diagnostics.length,
     ownerCount: sharedOwnerContexts?.length,
