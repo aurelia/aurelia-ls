@@ -451,7 +451,7 @@
           "enumDescriptions": [
             "Start a candidate server from cheap Aurelia evidence, then require semantic-runtime project-shape confirmation.",
             "Enable Aurelia tooling for this workspace folder without requiring automatic project-shape confirmation; an excluded parent subtree still wins.",
-            "Exclude this workspace folder and its complete subtree from Aurelia tooling."
+            "Exclude this folder and its subtree from analysis by this VS Code extension. This does not exclude them from separately launched agents or MCP servers."
           ],
           "default": "auto",
           "scope": "resource",
