@@ -2,10 +2,12 @@ import { semanticSourceReferenceHostPath } from '../boot/source-ownership.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import type { AddressHandle, ProductHandle } from '../kernel/handles.js';
 import type { KernelStore } from '../kernel/store.js';
+import { CustomAttributeDefinition } from '../resources/custom-attribute-definition.js';
 import { CustomElementDefinition } from '../resources/custom-element-definition.js';
 import { createLoadReceiverReader, RouterResourceInstructionKind, selectedRouterAttribute } from '../router/resource-selection.js';
 import { routeConfigIndex } from '../router/route-topology-index.js';
 import { routerViewModelHookKindForName, RouterViewModelHookKind } from '../router/route-view-model-hook.js';
+import { componentLifecycleHookName, ComponentLifecycleHookName } from '../template/component-lifecycle-source.js';
 import { bindingExpressionAstForProduct } from '../template/expression-parse-product.js';
 import {
   HydrateAttributeInstruction, InterpolationInstruction, MultiAttrInstruction,
@@ -99,9 +101,9 @@ function routerHookUses(
   return uses;
 }
 
-/** Router hook reads and load writes both target the actual view-model
+/** Controller hooks and router load writes both target the actual view-model
  * member, including inherited members and related declarations. */
-export function routerRenameConflict(
+export function controllerRenameConflict(
   store: KernelStore,
   emission: AureliaAppWorldProjectEmission,
   oldName: string,
@@ -111,6 +113,11 @@ export function routerRenameConflict(
 ): { message: string; uncertain: boolean } | null {
   if (newName === oldName) return null;
   const hooks = routerHookUses(emission, oldName, newName);
+  const lifecycle = [componentLifecycleHookName(oldName), newName == null ? null : componentLifecycleHookName(newName)];
+  const elementHook = lifecycle[0] ?? lifecycle[1];
+  // Only custom elements have the pre/post node-creation hydration phases.
+  const attributeHook = lifecycle.find(name => name != null
+    && name !== ComponentLifecycleHookName.Hydrating && name !== ComponentLifecycleHookName.Hydrated);
   // Disabling the click listener on an external link doesn't remove the URL write.
   type Writer = { key: string | null; load: HydrateAttributeInstruction };
   const writers = new Map<ProductHandle, Writer>();
@@ -129,7 +136,7 @@ export function routerRenameConflict(
       }
     }
   }
-  if (!writers.size && !hooks.size) return null;
+  if (!writers.size && !hooks.size && !elementHook) return null;
 
   const span = (file: string, start: number, end: number) => `${canonicalTypeSystemPath(file)}@${start}..${end}`;
   const sourceKey = (source: SemanticSourceReference | null) => {
@@ -144,16 +151,27 @@ export function routerRenameConflict(
   const access = new CheckerTypeShapeAccess(store, emission.templates.expressionWorld.projector);
   let uncertain: string | null = null;
   for (const definition of emission.resources.readDefinitions()) {
-    if (!(definition instanceof CustomElementDefinition) || definition.productHandle == null
-      || definition.target.targetType == null) continue;
+    if (!(definition instanceof CustomElementDefinition || definition instanceof CustomAttributeDefinition)
+      || definition.productHandle == null || definition.target.targetType == null) continue;
+    const componentHook = definition instanceof CustomElementDefinition ? elementHook : attributeHook;
     const writer = writers.get(definition.productHandle);
     const hook = hooks.get(definition.productHandle);
-    if (!writer && !hook) continue;
+    if (!writer && !hook && !componentHook) continue;
     const owner = access.resolveReference(definition.target.targetType);
     if (!owner) continue;
     const member = access.memberValueAccess(owner, oldName, `router-rename:${owner.productHandle}:${oldName}`);
     const key = sourceKey(describeAddress(store, member.memberSourceAddressHandle));
     if (key == null || !declarations.has(key)) continue;
+    if (componentHook) {
+      const owner = definition instanceof CustomElementDefinition ? 'element' : 'attribute';
+      const action = componentHook === oldName
+        ? 'Keep an intended hook and delegate to a helper, or manually rename conflicting data and verify the component.'
+        : `Renaming '${oldName}' to '${componentHook}' would capture this hook, even for a non-function property. Choose a different name.`;
+      return {
+        uncertain: false,
+        message: `Aurelia looks up the '${componentHook}' lifecycle hook on custom ${owner} '${definition.name}' by name. ${action}`,
+      };
+    }
     if (hook) {
       const site = describeAddress(store, hook.source)?.label;
       const selection = `The ${hook.role}${site ? ` at ${site}` : ''}`;

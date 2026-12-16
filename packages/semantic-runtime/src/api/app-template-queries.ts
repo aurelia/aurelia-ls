@@ -3,7 +3,7 @@ import { templateBindingCounts } from './binding-projections.js';
 import { templateRenameDestinationConflict } from './template-rename-destination.js';
 import { notificationRename } from './notification-rename.js';
 import { watcherRenameEvidence } from './watcher-rename.js';
-import { routerRenameConflict } from './router-rename-conflict.js';
+import { controllerRenameConflict } from './controller-rename-conflict.js';
 import ts from 'typescript';
 import type { ProjectBootFrame } from '../boot/frames.js';
 import { bindingContextSlotTargetTypeSourceMember } from '../configuration/binding-scope-slot-projector.js';
@@ -642,8 +642,8 @@ export class SemanticAppTemplateQueries {
       ),
       callbacks: [], edits: [], participates: true,
     });
-    const writer = routerRenameConflict(this.store, this.emission, name, newName, targetSource, read.family);
-    if (writer) return refuse(writer.message, writer.uncertain);
+    const controller = controllerRenameConflict(this.store, this.emission, name, newName, targetSource, read.family);
+    if (controller) return refuse(controller.message, controller.uncertain);
     const notifications = notificationRename(this.store, this.emission, targetSource, read.family, name, newName);
     if (notifications.conflict) return refuse(notifications.conflict);
     if (notifications.uncertain) return refuse(notifications.uncertain, true);
@@ -663,8 +663,8 @@ export class SemanticAppTemplateQueries {
       const next = newName == null ? null : `${newName}Changed`;
       const method = typeScriptRelatedMemberFamilyRead(this.emission, source, next ?? undefined);
       callbacks.push(method);
-      const writer = routerRenameConflict(this.store, this.emission, callback, next, source, method.family);
-      if (writer) return refuse(writer.message, writer.uncertain);
+      const controller = controllerRenameConflict(this.store, this.emission, callback, next, source, method.family);
+      if (controller) return refuse(controller.message, controller.uncertain);
       if (notifications.callbacks.some(item => sourceReferencesMatchExactSpan(item, source))) {
         const pinned = this.bindablePropertyReferenceEvidence(callback, null, source, false).blocker;
         if (pinned) return refuse(pinned.summary, pinned.coverage === SemanticRuntimeAnswerCoverage.Open);

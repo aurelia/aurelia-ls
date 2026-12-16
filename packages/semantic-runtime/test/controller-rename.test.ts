@@ -125,3 +125,39 @@ test('resolves lazy route components by owner and keeps a dynamic selection open
     expect(rename(dynamic, 'board.html', view, 'busy', 'isLoading')).toMatchObject(allowed);
   } finally { fixture.close(); }
 }, 60_000);
+
+test('controller hooks follow the member on a custom element or attribute, not coincidental spellings', async () => {
+  const { root, save, dispose } = routerReviewApp();
+  const script = `import { Aurelia, StandardConfiguration, customElement, customAttribute } from '@aurelia/runtime-html';
+    import template from './app.html';
+    @customAttribute('badge') class Badge { pending = false; created() {} }
+    @customElement({ name: 'station-app', dependencies: [Badge], template })
+    class Station {
+      busy = false;
+      details = { busy: false };
+      attached() {}
+    }
+    new Aurelia().register(StandardConfiguration).app({host:document.body, component:Station}).start();`;
+  const html = '<p badge>${busy} ${details.busy}</p><button click.trigger="attached()">Refresh</button>';
+  save('app.ts', script);
+  save('app.html', html);
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  try {
+    const app = await runtime.openApp({ analysisDepth: 'binding-observation' });
+    for (const name of ['binding', 'hydrating', 'attached']) {
+      expect(rename(app, 'app.ts', script, 'busy', name)).toMatchObject({
+        ...refused, displayText: expect.stringContaining(`'${name}' lifecycle hook`),
+      });
+      expect(rename(app, 'app.html', html, 'busy', name)).toMatchObject(refused);
+    }
+    expect(rename(app, 'app.html', html, 'attached', 'refresh')).toMatchObject(refused);
+    expect(rename(app, 'app.html', html, 'busy}</p>', 'binding')).toMatchObject(allowed);
+    expect(rename(app, 'app.ts', script, 'busy', 'loading')).toMatchObject(allowed);
+    expect(rename(app, 'app.ts', script, 'pending', 'bound')).toMatchObject({
+      ...refused, displayText: expect.stringContaining("attribute 'badge'"),
+    });
+    expect(rename(app, 'app.ts', script, 'created', 'refresh')).toMatchObject(refused);
+    // Not a hydration hook for an attribute; no template consumer to claim this script rename.
+    expect(rename(app, 'app.ts', script, 'pending', 'hydrating').reason).toBe('no-aurelia-references');
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 60_000);
