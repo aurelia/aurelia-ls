@@ -1,4 +1,5 @@
 /* global window, document, HTMLElement, HTMLButtonElement, HTMLInputElement, requestAnimationFrame */
+import { browserLane, type WrittenBuild } from './lane.js';
 import assert from 'node:assert/strict';
 import type { Browser, Page } from 'playwright';
 import type { AotBuildEvidence, AssuranceLane, CheckpointTranscript, LaneTranscript, LiveElementTranscript } from './contract.js';
@@ -37,14 +38,8 @@ export interface ComponentLifetimeObservation {
   } | null;
 }
 
-export async function runComponentLifetimeLane(browser: Browser, lane: AssuranceLane, url: string): Promise<LaneTranscript> {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  const consoleMessages: string[] = [];
-  const pageErrors: string[] = [];
-  page.on('console', message => consoleMessages.push(`${message.type()}:${message.text()}`));
-  page.on('pageerror', error => pageErrors.push(error.message));
-  try {
+export async function runComponentLifetimeLane(browser: Browser, lane: AssuranceLane, url: string, written?: WrittenBuild): Promise<LaneTranscript> {
+  return browserLane(browser, url, written, async (page, consoleMessages, pageErrors) => {
     await page.goto(url, { waitUntil: 'load' });
     try {
       await page.waitForFunction(() => window.__orderAssurance != null, undefined, { timeout: 15_000 });
@@ -103,7 +98,7 @@ export async function runComponentLifetimeLane(browser: Browser, lane: Assurance
     }), true, `${lane} teardown must clear refs and detach the rebound listener`);
     await original.dispose();
     return { lane, semantic: { checkpoints, teardownEvents: null, console: consoleMessages, pageErrors }, probes: null };
-  } finally { await context.close(); }
+  });
 }
 
 async function capture(page: Page): Promise<ComponentLifetimeObservation> {

@@ -1,4 +1,5 @@
 /* global window, document, Element, HTMLElement, HTMLButtonElement, HTMLInputElement, HTMLSelectElement, HTMLTemplateElement, HTMLFormElement, customElements, requestAnimationFrame */
+import { browserLane, type WrittenBuild } from './lane.js';
 import assert from 'node:assert/strict';
 import type { Browser, Page } from 'playwright';
 import type { AotBuildEvidence, AssuranceLane, CheckpointTranscript, LaneTranscript, LiveElementTranscript } from './contract.js';
@@ -81,14 +82,8 @@ declare global {
   }
 }
 
-export async function runContentAttributesLane(browser: Browser, lane: AssuranceLane, url: string): Promise<LaneTranscript> {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  const consoleMessages: string[] = [];
-  const pageErrors: string[] = [];
-  page.on('console', (message) => consoleMessages.push(`${message.type()}:${message.text()}`));
-  page.on('pageerror', (error) => pageErrors.push(error.message));
-  try {
+export async function runContentAttributesLane(browser: Browser, lane: AssuranceLane, url: string, written?: WrittenBuild): Promise<LaneTranscript> {
+  return browserLane(browser, url, written, async (page, consoleMessages, pageErrors) => {
     await page.addInitScript(() => {
       const probe: NativeConstructionProbe = { beforeApp: null, constructors: [] };
       window.contentNativeProbe = probe;
@@ -142,9 +137,7 @@ export async function runContentAttributesLane(browser: Browser, lane: Assurance
     await page.evaluate(() => window.contentAttributesFixture!.stop());
     assert.equal(await page.locator('content-attributes-app').evaluate((host) => host.childNodes.length), 0);
     return { lane, semantic: { checkpoints, teardownEvents: null, console: consoleMessages, pageErrors }, probes: null };
-  } finally {
-    await context.close();
-  }
+  });
 }
 
 async function settle(page: Page): Promise<void> {

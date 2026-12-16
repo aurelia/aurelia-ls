@@ -1,5 +1,6 @@
 /* global window, document, Node, Element, HTMLElement, HTMLAnchorElement, HTMLButtonElement, HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, ParentNode, SVGElement, SVGCircleElement, requestAnimationFrame */
 
+import { browserLane, type WrittenBuild } from './lane.js';
 import { chromium, type Browser, type Page } from 'playwright';
 
 import type {
@@ -177,7 +178,11 @@ export async function runBrowserBatch(
   jitUrl: string,
   aotUrl: string,
   scenario: AssuranceScenario,
-  launch: { readonly executablePath?: string; readonly args?: readonly string[] } = {},
+  launch: {
+    readonly executablePath?: string;
+    readonly args?: readonly string[];
+    readonly written?: Readonly<Record<AssuranceLane, WrittenBuild>>;
+  } = {},
 ): Promise<BrowserBatchResult> {
   const { run } = scenarioPlan(scenario);
   const browser = await chromium.launch({
@@ -186,8 +191,8 @@ export async function runBrowserBatch(
     ...(launch.args == null ? {} : { args: [...launch.args] }),
   });
   try {
-    const jit = await run(browser, 'jit', jitUrl);
-    const aot = await run(browser, 'aot', aotUrl);
+    const jit = await run(browser, 'jit', jitUrl, launch.written?.jit);
+    const aot = await run(browser, 'aot', aotUrl, launch.written?.aot);
     return { browser, jit, aot };
   } catch (error) {
     await browser.close();
@@ -195,15 +200,8 @@ export async function runBrowserBatch(
   }
 }
 
-async function runG0Lane(browser: Browser, lane: AssuranceLane, url: string): Promise<LaneTranscript> {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  const consoleMessages: string[] = [];
-  const pageErrors: string[] = [];
-  page.on('console', message => consoleMessages.push(`${message.type()}:${message.text()}`));
-  page.on('pageerror', error => pageErrors.push(error.message));
-
-  try {
+async function runG0Lane(browser: Browser, lane: AssuranceLane, url: string, written?: WrittenBuild): Promise<LaneTranscript> {
+  return browserLane(browser, url, written, async (page, consoleMessages, pageErrors) => {
     await page.goto(url, { waitUntil: 'load' });
     try {
       await page.waitForFunction(() => window.__aotAssurance?.ready === true, undefined, { timeout: 15_000 });
@@ -254,23 +252,16 @@ async function runG0Lane(browser: Browser, lane: AssuranceLane, url: string): Pr
       },
       probes,
     };
-  } finally {
-    await context.close();
-  }
+  });
 }
 
 async function runLocalTemplatesLane(
   browser: Browser,
   lane: AssuranceLane,
   url: string,
+  written?: WrittenBuild,
 ): Promise<LaneTranscript> {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  const consoleMessages: string[] = [];
-  const pageErrors: string[] = [];
-  page.on('console', message => consoleMessages.push(`${message.type()}:${message.text()}`));
-  page.on('pageerror', error => pageErrors.push(error.message));
-  try {
+  return browserLane(browser, url, written, async (page, consoleMessages, pageErrors) => {
     await page.goto(url, { waitUntil: 'load' });
     try {
       await page.waitForFunction(() =>
@@ -322,9 +313,7 @@ async function runLocalTemplatesLane(
       },
       probes: null,
     };
-  } finally {
-    await context.close();
-  }
+  });
 }
 
 async function captureLocalTemplates(page: Page): Promise<ApplicationObservation> {
@@ -358,15 +347,9 @@ async function runStateBackedFormLane(
   browser: Browser,
   lane: AssuranceLane,
   url: string,
+  written?: WrittenBuild,
 ): Promise<LaneTranscript> {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  const consoleMessages: string[] = [];
-  const pageErrors: string[] = [];
-  page.on('console', message => consoleMessages.push(`${message.type()}:${message.text()}`));
-  page.on('pageerror', error => pageErrors.push(error.message));
-
-  try {
+  return browserLane(browser, url, written, async (page, consoleMessages, pageErrors) => {
     await page.goto(url, { waitUntil: 'load' });
     try {
       await waitForStateBackedForm(page, 'request-1', 'Ada Lovelace', 'ada.lovelace@example.test', 'form-ready', 0);
@@ -442,9 +425,7 @@ async function runStateBackedFormLane(
       },
       probes: null,
     };
-  } finally {
-    await context.close();
-  }
+  });
 }
 
 async function waitForSelectedOptions(
@@ -570,15 +551,9 @@ async function runRoutedStorefrontLane(
   browser: Browser,
   lane: AssuranceLane,
   url: string,
+  written?: WrittenBuild,
 ): Promise<LaneTranscript> {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  const consoleMessages: string[] = [];
-  const pageErrors: string[] = [];
-  page.on('console', message => consoleMessages.push(`${message.type()}:${message.text()}`));
-  page.on('pageerror', error => pageErrors.push(error.message));
-
-  try {
+  return browserLane(browser, url, written, async (page, consoleMessages, pageErrors) => {
     await page.goto(url, { waitUntil: 'load' });
     try {
       await waitForStorefrontCards(page, ['Title 1', 'Title 2', 'Title 3']);
@@ -642,9 +617,7 @@ async function runRoutedStorefrontLane(
       },
       probes: null,
     };
-  } finally {
-    await context.close();
-  }
+  });
 }
 
 async function waitForStorefrontCards(page: Page, expected: readonly string[]): Promise<void> {
@@ -776,15 +749,8 @@ async function captureRoutedStorefront(page: Page): Promise<ApplicationObservati
   });
 }
 
-async function runHelloWorldLane(browser: Browser, lane: AssuranceLane, url: string): Promise<LaneTranscript> {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  const consoleMessages: string[] = [];
-  const pageErrors: string[] = [];
-  page.on('console', message => consoleMessages.push(`${message.type()}:${message.text()}`));
-  page.on('pageerror', error => pageErrors.push(error.message));
-
-  try {
+async function runHelloWorldLane(browser: Browser, lane: AssuranceLane, url: string, written?: WrittenBuild): Promise<LaneTranscript> {
+  return browserLane(browser, url, written, async (page, consoleMessages, pageErrors) => {
     await page.goto(url, { waitUntil: 'load' });
     try {
       await waitForCardLabels(page, ['Blue kettle', 'Morning mug', 'Travel roaster']);
@@ -837,9 +803,7 @@ async function runHelloWorldLane(browser: Browser, lane: AssuranceLane, url: str
       },
       probes: null,
     };
-  } finally {
-    await context.close();
-  }
+  });
 }
 
 async function waitForCardLabels(page: Page, expected: readonly string[]): Promise<void> {

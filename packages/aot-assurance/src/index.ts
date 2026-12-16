@@ -25,5 +25,9 @@ export {
 } from './run.js';
 export { runBrowserBatch, type BrowserBatchResult } from './browser.js';
 export { StaticBuildServer } from './server.js';
+export {
+  assertWrittenBuild, verifyBuildOutput, verifyPageDelivery,
+  type PageDelivery, type WrittenBuild,
+} from './delivery.js';
 export { assertAotBuildEvidence } from './evidence.js';
 export { createAotAssuranceAdapter } from './aot-adapter.js';

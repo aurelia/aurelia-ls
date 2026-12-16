@@ -1,5 +1,6 @@
 /* global window, document, Node, Element, HTMLElement, HTMLInputElement, HTMLSlotElement, requestAnimationFrame */
 
+import { browserLane, type WrittenBuild } from './lane.js';
 import assert from 'node:assert/strict';
 import type { Browser, Page } from 'playwright';
 import type { AotBuildEvidence, AssuranceLane, CheckpointTranscript, LaneTranscript, LiveElementTranscript } from './contract.js';
@@ -42,14 +43,8 @@ declare global {
   }
 }
 
-export async function runExplicitShadowLane(browser: Browser, lane: AssuranceLane, url: string): Promise<LaneTranscript> {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  const consoleMessages: string[] = [];
-  const pageErrors: string[] = [];
-  page.on('console', message => consoleMessages.push(`${message.type()}:${message.text()}`));
-  page.on('pageerror', error => pageErrors.push(error.message));
-  try {
+export async function runExplicitShadowLane(browser: Browser, lane: AssuranceLane, url: string, written?: WrittenBuild): Promise<LaneTranscript> {
+  return browserLane(browser, url, written, async (page, consoleMessages, pageErrors) => {
     await page.goto(url, { waitUntil: 'load' });
     try {
       await page.waitForFunction(() => window.__explicitShadowAssurance?.ready === true, undefined, { timeout: 15_000 });
@@ -108,7 +103,7 @@ export async function runExplicitShadowLane(browser: Browser, lane: AssuranceLan
     assert.equal(await firstCard.evaluate(host => host.isConnected), false);
     await Promise.all([firstCard.dispose(), secondCard.dispose(), firstShadow.dispose(), secondShadow.dispose()]);
     return { lane, semantic: { checkpoints, teardownEvents: null, console: consoleMessages, pageErrors }, probes: null };
-  } finally { await context.close(); }
+  });
 }
 
 async function settle(page: Page): Promise<void> {

@@ -1,5 +1,6 @@
 /* global window, document, Element, HTMLElement, HTMLAnchorElement, HTMLInputElement, HTMLSelectElement, ParentNode, requestAnimationFrame */
 
+import { browserLane, type WrittenBuild } from './lane.js';
 import type { Browser, Page } from 'playwright';
 
 import type {
@@ -14,15 +15,9 @@ export async function runProjectsAndMilestonesLane(
   browser: Browser,
   lane: AssuranceLane,
   url: string,
+  written?: WrittenBuild,
 ): Promise<LaneTranscript> {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  const consoleMessages: string[] = [];
-  const pageErrors: string[] = [];
-  page.on('console', message => consoleMessages.push(`${message.type()}:${message.text()}`));
-  page.on('pageerror', error => pageErrors.push(error.message));
-
-  try {
+  return browserLane(browser, url, written, async (page, consoleMessages, pageErrors) => {
     await page.goto(url, { waitUntil: 'load' });
     try {
       await waitForProjectRows(page, ['Platform refresh', 'Docs cleanup']);
@@ -106,9 +101,7 @@ export async function runProjectsAndMilestonesLane(
       },
       probes: null,
     };
-  } finally {
-    await context.close();
-  }
+  });
 }
 
 function rootNavigation(page: Page) {

@@ -1,5 +1,6 @@
 /* global window, document, Element, HTMLElement, requestAnimationFrame */
 
+import { browserLane, type WrittenBuild } from './lane.js';
 import assert from 'node:assert/strict';
 import type { Browser, Page } from 'playwright';
 
@@ -38,15 +39,9 @@ export async function runBuiltInControllersLane(
   browser: Browser,
   lane: AssuranceLane,
   url: string,
+  written?: WrittenBuild,
 ): Promise<LaneTranscript> {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  const consoleMessages: string[] = [];
-  const pageErrors: string[] = [];
-  page.on('console', message => consoleMessages.push(`${message.type()}:${message.text()}`));
-  page.on('pageerror', error => pageErrors.push(error.message));
-
-  try {
+  return browserLane(browser, url, written, async (page, consoleMessages, pageErrors) => {
     await page.goto(url, { waitUntil: 'load' });
     try {
       await page.waitForFunction(() => window.__controllerAssurance?.ready === true, undefined, { timeout: 15_000 });
@@ -98,9 +93,7 @@ export async function runBuiltInControllersLane(
       semantic: { checkpoints, teardownEvents: null, console: consoleMessages, pageErrors },
       probes: null,
     };
-  } finally {
-    await context.close();
-  }
+  });
 }
 
 async function settle(page: Page): Promise<void> {

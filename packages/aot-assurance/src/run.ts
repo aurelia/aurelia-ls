@@ -4,6 +4,7 @@ import { basename, dirname, resolve } from 'node:path';
 import type { AssuranceReceipt, AssuranceScenario, EmissionFalsifier } from './contract.js';
 import { runBrowserBatch, scenarioPlan, type BrowserBatchResult } from './browser.js';
 import { ProductionBuildBatch } from './build.js';
+import { assertWrittenBuild } from './delivery.js';
 import {
   assertAotBuildEvidence,
   assertProbePolicy,
@@ -40,10 +41,13 @@ export async function runAssurance(options: RunAssuranceOptions): Promise<Assura
     assertAotBuildEvidence(builds.aotEvidence);
     const jitUrl = await jitServer.start();
     const aotUrl = await aotServer.start();
-    browserBatch = await runBrowserBatch(jitUrl, aotUrl, scenario);
+    const written = { jit: builds.jitReceipt.written, aot: builds.aotReceipt.written };
+    browserBatch = await runBrowserBatch(jitUrl, aotUrl, scenario, { written });
 
     assertScenarioBuildEvidence(scenario, builds.aotEvidence);
     assertScenarioBrowserEvidence(scenario, browserBatch);
+    await assertWrittenBuild(builds.jitOutDir, written.jit);
+    await assertWrittenBuild(builds.aotOutDir, written.aot);
 
     const receipt: AssuranceReceipt = {
       scenario,

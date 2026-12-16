@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
@@ -7,6 +8,7 @@ import * as aureliaPluginModule from '@aurelia/vite-plugin';
 import { build, type Plugin, type PluginOption } from 'vite';
 import { frameworkEsmAliases } from './framework-esm.js';
 import { createG0RuntimeProbePlugin } from './g0-runtime-probe.js';
+import { outputFiles, verifyBuildOutput } from './delivery.js';
 
 import type {
   AotAssuranceAdapter,
@@ -16,21 +18,6 @@ import type {
   LaneBuildReceipt,
   RenderedModuleEvidence,
 } from './contract.js';
-
-interface OutputModule {
-  readonly renderedLength: number;
-  readonly renderedExports: readonly string[];
-}
-
-interface OutputChunk {
-  readonly type: 'chunk';
-  readonly fileName: string;
-  readonly modules: Readonly<Record<string, OutputModule>>;
-}
-
-interface BuildOutput {
-  readonly output: readonly ({ readonly type: string } | OutputChunk)[];
-}
 
 type CreateAureliaPlugin = (options: {
   include: string;
@@ -146,6 +133,8 @@ async function buildLane(
   outDir: string,
   plugins: PluginOption,
 ): Promise<LaneBuildReceipt> {
+  const publicDir = resolve(fixtureRoot, 'public');
+  const copyPublicDir = existsSync(publicDir);
   const started = performance.now();
   const output = await build({
     root: fixtureRoot,
@@ -162,7 +151,7 @@ async function buildLane(
     build: {
       outDir,
       emptyOutDir: true,
-      copyPublicDir: false,
+      copyPublicDir,
       sourcemap: true,
       minify: false,
       rolldownOptions: {
@@ -174,6 +163,7 @@ async function buildLane(
     lane,
     durationMs: performance.now() - started,
     moduleGraph: readModuleGraph(output),
+    written: await verifyBuildOutput(output, outDir, copyPublicDir ? publicDir : undefined),
   };
 }
 
@@ -192,37 +182,20 @@ function laneDefinitionPlugin(lane: 'jit' | 'aot'): Plugin {
   };
 }
 
-function readModuleGraph(output: unknown): readonly RenderedModuleEvidence[] {
-  const builds = Array.isArray(output) ? output : [output];
+function readModuleGraph(output: Awaited<ReturnType<typeof build>>): readonly RenderedModuleEvidence[] {
   const modules: RenderedModuleEvidence[] = [];
-  for (const candidate of builds) {
-    if (!isBuildOutput(candidate)) {
-      throw new Error('Vite returned a watcher or an unrecognized production build result');
-    }
-    for (const item of candidate.output) {
-      if (!isOutputChunk(item)) continue;
-      for (const [moduleId, detail] of Object.entries(item.modules)) {
-        modules.push({
-          chunkFile: item.fileName,
-          moduleId,
-          renderedLength: detail.renderedLength,
-          renderedExports: detail.renderedExports,
-        });
-      }
+  for (const item of outputFiles(output)) {
+    if (item.type !== 'chunk') continue;
+    for (const [moduleId, detail] of Object.entries(item.modules)) {
+      modules.push({
+        chunkFile: item.fileName,
+        moduleId,
+        renderedLength: detail.renderedLength,
+        renderedExports: detail.renderedExports,
+      });
     }
   }
   modules.sort((left, right) => left.moduleId.localeCompare(right.moduleId)
     || left.chunkFile.localeCompare(right.chunkFile));
   return modules;
-}
-
-function isBuildOutput(value: unknown): value is BuildOutput {
-  return typeof value === 'object' && value !== null && Array.isArray((value as { output?: unknown }).output);
-}
-
-function isOutputChunk(value: { readonly type: string }): value is OutputChunk {
-  return value.type === 'chunk'
-    && 'modules' in value
-    && typeof value.modules === 'object'
-    && value.modules !== null;
 }

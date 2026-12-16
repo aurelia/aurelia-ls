@@ -11,6 +11,7 @@ import type { StateStoreListApplicationObservation } from './state-store-list-sc
 import type { LocalizedFormApplicationObservation } from './localized-form-scenario.js';
 import type { CeCompositionApplicationObservation } from './ce-composition-scenario.js';
 import type { ComponentLifetimeObservation } from './component-lifetime-scenario.js';
+import type { PageDelivery, WrittenBuild } from './delivery.js';
 
 export type AssuranceLane = 'jit' | 'aot';
 export const assuranceScenarios = [
@@ -218,12 +219,15 @@ export interface LaneTranscript {
   readonly lane: AssuranceLane;
   readonly semantic: SemanticTranscript;
   readonly probes: RuntimeProbeSnapshot | null;
+  /** Present when the caller supplied a verified build for this page. */
+  readonly delivery?: PageDelivery;
 }
 
 export interface LaneBuildReceipt {
   readonly lane: AssuranceLane;
   readonly durationMs: number;
   readonly moduleGraph: readonly RenderedModuleEvidence[];
+  readonly written: WrittenBuild;
 }
 
 export interface AssuranceReceipt {
