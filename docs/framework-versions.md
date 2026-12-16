@@ -12,7 +12,7 @@ configuration file or a second framework installation to ask what would change.
    resolved by its importers.
 2. Choose a target. Check the direction, coverage and counts first. Select a
    finding to compare the two readings, see why it matters and open its
-   source. A router-only proposal opens the read-only
+   source. A router-only snapshot opens the read-only
    [navigation inventory](router-migration.md) for that exact pin. Choose
    **Review Router Rules** there to inspect route configuration as well.
 3. After an edit or dependency change, run the review again. Save before
@@ -123,7 +123,7 @@ a particular file, and a router dependency is not a router registration.
 | Preparing an RC.1 app for RC.2 | Installed | `2.0.0-rc.2` |
 | Checking an RC.2 app against a development snapshot | Installed | `master-af62886741` |
 | Editing against that snapshot while it still advertises RC.2 | `master-af62886741` | `installed` to see the difference in reverse |
-| Investigating the separate router proposal on that snapshot | `master-af62886741` | `redesign-2595-a46dfd2565` (router only) |
+| Investigating the router redesign on that snapshot | `master-af62886741` | `redesign-2595-a46dfd2565` (router only) |
 
 Only the last two rows need an override. In the app's own
 [`aurelia.project.json`](project-configuration.md#framework-profile):
@@ -144,12 +144,31 @@ configuration. Don't apply that advice indiscriminately to excluded files.
 Remove `frameworkProfile` or set it to `"installed"` to return to automatic
 selection. A pin identifies a reviewed revision, not a moving branch. It
 doesn't change the installed package facts, run the application, switch the
-Vite compiler target or grant AOT support. The router proposal is not part
-of the master profile. The original `redesign-2595` selector still points to
-`1f1641b78b`; it does not include the later `useHref: false` fix. None of
-these profiles is a prediction of the final 2.0 release.
+Vite compiler target or grant AOT support. If an older host also reads this
+project, keep configuration version 1 without `frameworkProfile` until
+both hosts support version 2. Older readers can ignore the entire file,
+including exclusions.
 
-RC.0 is a historical control with limited coverage. Missing, mixed or
+The [#2595 merge](https://github.com/aurelia/aurelia/pull/2595) came **after**
+`master-af62886741`. Both router snapshots also predate the merge:
+`redesign-2595` means `1f1641b78b`, before the `useHref: false` fix;
+`redesign-2595-a46dfd2565` includes that fix. Neither represents the final
+PR tip, tracks current master or predicts a 2.0 release. As an active
+profile, each changes router rules only; other rules still use installed
+packages. As a comparison, each keeps the active non-router interpretation.
+
+An explicit `pkg.pr.new` dependency can advertise RC.2 but behave differently.
+For example, the #2595 preview at `95ee0f2` parses `[item]of pairs` as
+array destructuring, unlike the published RC.2 parser. When the importing
+manifest identifies such a preview request, automatic review leaves the
+affected release rules unresolved. It doesn't select a snapshot for you.
+Check the installed revision and test the app. A request doesn't prove
+what ran, and a lockfile override, a linked checkout or repackaged build
+can differ without such a request.
+
+Published comparisons cover `2.0.0-rc.1`, `2.0.0-rc.2` and the limited
+historical control `2.0.0-rc.0`. These numbers are comparison targets, not
+valid overrides in `aurelia.project.json`. Missing, mixed or
 unrecognized versions can leave individual rules unresolved. A review only
 covers the behavior it identifies; zero confirmed changes is not a clean
 bill of health. Check dynamic routes and existing bookmarked URLs in a real

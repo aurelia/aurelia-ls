@@ -376,7 +376,7 @@ export function assessFrameworkMigration(
   const limitations = ['Only observed rule sites are compared. Missing observations do not prove compatibility or authorize edits.'];
   if (routerOnly) {
     limitations.push(
-      'This router-only proposal is not master or a final release. Route identity and factory timing can change without a navigation site.',
+      'This router-only snapshot predates the #2595 merge. It does not track master or a final release. Route identity and factory timing can change without a navigation site.',
       'A link may appear in both views. Do not add rule counts to navigation sites or placements.',
     );
     if (answer.coverage === SemanticRuntimeAnswerCoverage.Open) {
@@ -392,6 +392,9 @@ export function assessFrameworkMigration(
   if (openRules) limitations.push('Unresolved project rules: ' + openRules + '. Individual sites may have stronger evidence.');
   if (installed.versions.length > 1) limitations.push('Mixed installed versions: check the owning importer for each rule.');
   if (installed.linked) limitations.push('Linked packages advertise versions; this does not establish the running revision.');
+  if (active.packages.some(edge => edge.kind !== 'type' && edge.previewRequest)) {
+    limitations.push('A dependency requests a PR build. Verify the installed revision before relying on a release or snapshot comparison.');
+  }
   if (installed.unresolved) limitations.push('Missing, unsupported or unresolved package references: ' + installed.unresolved + '.');
   if (answer.coverage === SemanticRuntimeAnswerCoverage.Truncated) limitations.push('The underlying analysis was truncated.');
   const open = answer.coverage !== SemanticRuntimeAnswerCoverage.Complete || !observed.size || total.gap > 0 || total.unknown > 0

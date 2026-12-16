@@ -5,7 +5,7 @@ import type { StaticProjectEvaluationResult } from '../evaluation/project-evalua
 import { ProjectModuleResolutionOpeningKind, type ProjectPackageEdge } from '../project-analysis/project-module-resolution.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
-import { publishedFrameworkTarget, type SemanticFrameworkPackage } from './versions.js';
+import { isFrameworkPreviewRequest, publishedFrameworkTarget, type SemanticFrameworkPackage } from './versions.js';
 
 type Role = SemanticFrameworkPackage['role'];
 type Kind = SemanticFrameworkPackage['kind'];
@@ -62,6 +62,7 @@ function packageRow(edge: ProjectPackageEdge, role: Role, kind: Kind): SemanticF
   return Object.freeze({
     importer, specifier, name, version, role, kind, mode, linked, manifest, resolvedFile,
     runtimeFile, status, requested: safeRequest(edge.requested),
+    ...(isFrameworkPreviewRequest(edge.requested) ? { previewRequest: true as const } : {}),
   });
 }
 
@@ -237,6 +238,6 @@ function sameConventionProvider(
     const other = right[index]!;
     return row === other || (row.runtimeFile != null && row.runtimeFile === other.runtimeFile
       && row.manifest === other.manifest && row.mode === other.mode
-      && row.status === other.status && row.version === other.version);
+      && row.status === other.status && row.version === other.version && row.previewRequest === other.previewRequest);
   });
 }

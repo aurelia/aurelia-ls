@@ -37,7 +37,7 @@ const rules = {
   'i18n-text': [translation, 'Render text translations literally instead of parsing HTML (#2424).'],
   'router.convention-id': [router, 'Apply the revised convention route identity.'],
   'router.lazy-factory': [router, 'Recognize lazy route factories (#2556).'],
-  'router.link': [router, 'Separate path and identity in the router proposal (#2595).'],
+  'router.link': [router, 'Separate path and identity in the router redesign (#2595).'],
   'router.disabled-href-literal': [router, 'Leave href values as written when useHref is false (#2595, 00469d984e).'],
 } as const;
 type RuleId = keyof typeof rules;
@@ -158,15 +158,19 @@ function selectRule(
   } else {
     const rows = packages.filter(row => row.role === role && row.kind !== 'type');
     const matched = owners.flatMap(name => rows.filter(row => row.name === name || row.specifier === name));
+    // At the implementing import only: an explicit PR build may advertise
+    // a published version without implementing that release's behavior.
+    const preview = matched.some(row => row.previewRequest);
     const versions = new Set(matched.map(row => row.version));
     const version = matched[0]?.version;
     const complete = owners.every(name => matched.some(row => row.name === name))
       && (role !== 'tooling' || matched.every(row => row.runtimeFile != null))
       && matched.every(row => row.status === 'resolved' || row.status === 'unsupported');
-    if (complete && versions.size === 1 && version != null) {
+    if (!preview && complete && versions.size === 1 && version != null) {
       enabled = published.get(version)?.[id];
     }
-    basis = !complete ? 'missing or unresolved package evidence'
+    basis = preview ? 'preview dependency requested; the advertised version does not establish release behavior'
+      : !complete ? 'missing or unresolved package evidence'
       : versions.size !== 1 ? 'mixed installed versions'
       : enabled == null ? 'unverified installed version' : 'installed ' + version;
   }
@@ -222,6 +226,7 @@ function summarize(
 ): SemanticFrameworkSelection {
   const unknown = selected.filter(row => row.state === 'unknown').length;
   const label = semanticFrameworkProfileLabel(profile);
+  const preview = packages.some(row => row.kind !== 'type' && row.previewRequest);
   const versions = new Set<string>();
   const manifests = new Map<string, string>();
   let duplicate: string | null = null;
@@ -236,11 +241,12 @@ function summarize(
     }
   }
   const installed = versions.size > 1 ? 'Mixed installed versions' : versions.size === 0
-    ? 'No established installed version' : 'Installed ' + [...versions][0];
+    ? 'No established installed version' : (preview ? 'Advertised version ' : 'Installed ') + [...versions][0];
   return Object.freeze({
     profile, label, revision: frameworkRevision(profile), packages, rules: Object.freeze(selected),
     observations: Object.freeze([]),
     summary: label + '. ' + installed + '; ' + unknown + ' of ' + selected.length + ' rules unresolved.'
+      + (preview ? ' A dependency requests a PR build. Check the actual revision; the manifest version may describe an older release.' : '')
       + (duplicate == null ? '' : ' Found multiple physical copies of ' + duplicate + '. Check which modules the build loads.')
       + (profile === 'installed' ? '' : ' Explicit interpretation; installation unchanged.')
       + ' Resolution alone does not prove registration or runtime module identity.',

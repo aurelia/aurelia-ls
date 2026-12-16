@@ -8,6 +8,7 @@ import {
   type SemanticTemplateCursorInfoResult,
   type SemanticTemplateDiagnosticsResult,
 } from '../src/api/contracts.js';
+import { assessFrameworkMigration } from '../src/api/migration-assessment.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { ExpressionParser } from '../src/expression/expression-parser.js';
 import { ExpressionParseResultKind } from '../src/expression/parse-result-algebra.js';
@@ -103,6 +104,61 @@ test('a mixed runtime tuple cannot establish a Repeat change; independent parser
     runtime.retireWorkspaceIncarnation();
   }
 });
+
+test('a same-version PR parser request reopens compact repeat without changing unrelated rules or inferring a pin', async () => {
+  const parser = '@aurelia/expression-parser';
+  const rule = 'repeat-array-adjacent-of';
+  class ParserInstall extends ReleaseInstall {
+    request = '2.0.0-rc.2';
+    override readFile(file: string): string | undefined {
+      const text = super.readFile(file);
+      if (text == null || path.basename(file) !== 'package.json') return text;
+      const manifest = JSON.parse(text);
+      if (manifest.name !== '@aurelia/runtime-html') return text;
+      manifest.dependencies[parser] = this.request;
+      return JSON.stringify(manifest);
+    }
+  }
+  const host = new ParserInstall('2.0.0-rc.2', false, '<p repeat.for="[compact]of pairs">${compact}</p>');
+  const open = () => createSemanticRuntime({
+    workspaceRoot, projectInputAuthority: new SemanticRuntimeProjectInputAuthority(host),
+  });
+  const runtime = await open();
+  try {
+    const request = { projectKey: runtime.workspace.projects[0]!.projectKey, compareTo: 'master-af62886741' as const };
+    const original = runtime.frameworkReport(request).value;
+    expect(original.changes.some(row => row.rule === rule)).toBe(true);
+    // Both the public RC.2 and the PR build advertise RC.2. Only the latter
+    // parses [compact]of pairs as ArrayDestructuring, not ArrayBindingPattern.
+    host.request = 'https://user:secret@pkg.pr.new/aurelia/aurelia/@aurelia/expression-parser@95ee0f2';
+    const answer = runtime.frameworkReport(request);
+    const { active, proposed, changes, unchanged } = answer.value;
+    expect(active.profile).toBe('installed');
+    expect(active.summary).toContain('Advertised version 2.0.0-rc.2');
+    expect(active.summary).toContain('PR build');
+    expect(active.packages.filter(edge => edge.previewRequest)).toMatchObject([
+      { name: parser, status: 'resolved', version: '2.0.0-rc.2', requested: null },
+    ]);
+    expect(JSON.stringify(answer.value)).not.toContain('secret');
+    expect(active.rules.find(row => row.id === rule)).toMatchObject({
+      state: 'unknown', explanation: expect.stringContaining('preview dependency'),
+    });
+    expect(active.rules.find(row => row.id === 'let-underscores')?.state).toBe('enabled');
+    expect(active.observations.find(row => row.rule === rule)).toMatchObject({ state: 'unknown', value: 'unknown' });
+    expect(proposed?.observations.find(row => row.rule === rule)).toMatchObject({
+      state: 'known', value: 'array-destructuring',
+    });
+    expect([...changes, ...unchanged].some(row => row.rule === rule)).toBe(false);
+    const assessment = assessFrameworkMigration(answer);
+    expect(assessment.rows.find(row => row.rule === rule)?.status).toBe('unknown');
+    expect(assessment.limitations.join(' ')).toContain('PR build');
+    const cold = await open();
+    try { expect(cold.frameworkReport(request).value).toEqual(answer.value); }
+    finally { cold.retireWorkspaceIncarnation(); }
+    host.request = '2.0.0-rc.2';
+    expect(runtime.frameworkReport(request).value).toEqual(original);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
 
 test.each(['rc2', 'post-rc2-preview'] as const)('compact repeat handoff under explicit %s build', async target => {
   const projectInputAuthority = new SemanticRuntimeProjectInputAuthority(new ReleaseInstall(

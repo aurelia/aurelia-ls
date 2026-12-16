@@ -10,6 +10,9 @@ This note describes which claims the runtime can make. It is not a minimum-versi
    can be a range or an npm alias. A matching request, lockfile, type-only edge or JS candidate is not an
    admitted registration. Specifiers are not identity. A linked checkout's package version is still its
    advertised version, not evidence that its code matches a development revision.
+   A manifest request for a `pkg.pr.new` build is retained as a flag, not a URL. Its version
+   can still resolve to RC.2, but automatic rules using that edge stay open. This signal is
+   not a revision detector: undeclared replacements and lockfile-only overrides can be invisible.
 2. **Select the owner.** [Installed packages](src/framework/installed-packages.ts) reads ordinary imports
    and re-exports from the captured app and tooling graphs. The registrar can live in another package.
    [StandardConfiguration provenance](src/framework/standard-configuration.ts) follows admitted values,
@@ -46,9 +49,11 @@ an editor profile does not make an RC.0 or RC.1 application a supported AOT inpu
 These are **behavior boundaries for the tested releases**, not open-ended semver ranges. The published
 controls are 2.0.0-rc.0, .1 and .2. The development column denotes only `af62886741`. See the exact
 [revision catalog](src/framework/versions.ts), [native fixtures](../../fixtures/release-versions/README.md)
-and [router rules](src/router/README.md). The separate router design at `1f1641b78b` and its
-successor `a46dfd2565` are not master. The latter changes how a disabled `href` handler
-writes attributes (#2595, `00469d984e`). Neither pin changes non-router behavior.
+and [router rules](src/router/README.md). The development snapshot predates the
+[#2595 merge](https://github.com/aurelia/aurelia/pull/2595). The two router snapshots
+(`1f1641b78b`, then `a46dfd2565`) are earlier PR revisions, not the merged result.
+The latter changes how a disabled `href` handler writes attributes (`00469d984e`).
+Neither pin changes non-router behavior.
 
 | Boundary | Author-visible behavior and proof |
 | --- | --- |

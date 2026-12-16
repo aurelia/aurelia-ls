@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 import { targetsNativeTextContent } from '../src/template/template-compiler-text-instruction-staging.js';
 import { frameworkRules, selectFramework } from '../src/framework/release-rules.js';
 import {
-  frameworkRuleEnabled, isRouterRedesignProfile, SEMANTIC_FRAMEWORK_TARGETS, selectRouterTarget,
+  frameworkRuleEnabled, isFrameworkPreviewRequest, isRouterRedesignProfile, SEMANTIC_FRAMEWORK_TARGETS, selectRouterTarget,
   type SemanticFrameworkPackage,
 } from '../src/framework/versions.js';
 
@@ -16,6 +16,26 @@ function edge(name: string, version: string): SemanticFrameworkPackage {
 }
 const compiler = '@aurelia/template-compiler';
 const html = '@aurelia/runtime-html';
+
+test('only an explicit preview host contradicts the advertised release, not URLs in general or aliases', () => {
+  for (const request of [
+    'https://pkg.pr.new/@aurelia/router@2595',
+    'https://user:token@PKG.PR.NEW/aurelia/aurelia/@aurelia/runtime-html@95ee0f2',
+    'http://pkg.pr.new./aurelia@branch',
+  ]) expect(isFrameworkPreviewRequest(request)).toBe(true);
+  for (const request of [
+    null, '2.0.0-rc.2', 'npm:@aurelia/router@2.0.0-rc.2', 'workspace:*', 'file:../pkg.pr.new',
+    'https://registry.npmjs.org/aurelia/-/aurelia-2.0.0-rc.2.tgz',
+    'https://pkg.pr.new.invalid/aurelia', 'https://pkg.pr.new@example.org/foo', 'https://',
+  ]) expect(isFrameworkPreviewRequest(request)).toBe(false);
+  const resolved = edge(compiler, '2.0.0-rc.2');
+  const preview = { ...resolved, previewRequest: true as const };
+  const selection = selectFramework('installed', [resolved, { ...preview, kind: 'type' }]);
+  expect(selection.rules.find(rule => rule.id === 'let-underscores')?.state).toBe('enabled');
+  expect(selection.summary).not.toContain('PR build');
+  expect(selectFramework('redesign-2595', [preview]).rules.find(rule => rule.id === 'let-underscores')?.state)
+    .toBe('unknown');
+});
 
 test('equal versions do not prove one installation; aliases and conditional entries need not mean two', () => {
   const esm = {

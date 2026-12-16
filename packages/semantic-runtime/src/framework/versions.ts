@@ -21,8 +21,8 @@ const profiles = {
   '2.0.0-rc.1': { label: 'Aurelia 2.0.0-rc.1', revision: 'df25c70f86355288b0ba1da7da5112bd30b25d1a' },
   '2.0.0-rc.2': { label: 'Aurelia 2.0.0-rc.2', revision: '4ff60906593bdedc9f9dc6003606ba138df87f0e' },
   'master-af62886741': { label: 'Development: master at af62886741', revision: 'af62886741e5f4fbf6a7ca386565c163cd03e374' },
-  'redesign-2595': { label: 'Router proposal #2595 at 1f1641b78b (router only)', revision: '1f1641b78b8b0eb275c96f7ff66f57f2c8d1e423' },
-  'redesign-2595-a46dfd2565': { label: 'Router proposal #2595 at a46dfd2565 (router only)', revision: 'a46dfd25650105672933a1769d71f0c33fce3a5c' },
+  'redesign-2595': { label: 'Router snapshot #2595 at 1f1641b78b (router only)', revision: '1f1641b78b8b0eb275c96f7ff66f57f2c8d1e423' },
+  'redesign-2595-a46dfd2565': { label: 'Router snapshot #2595 at a46dfd2565 (router only)', revision: 'a46dfd25650105672933a1769d71f0c33fce3a5c' },
 } as const;
 
 export function semanticFrameworkProfileLabel(profile: SemanticFrameworkProfile): string {
@@ -35,6 +35,18 @@ export function frameworkRevision(profile: SemanticFrameworkProfile): string | n
 
 export function publishedFrameworkTarget(version: string | null): SemanticFrameworkTarget | null {
   return published.find(release => release === version) ?? null;
+}
+
+/** A PR build can advertise the previous release. The request contradicts
+ * release selection but cannot establish which revision actually runs. */
+export function isFrameworkPreviewRequest(requested: string | null | undefined): boolean {
+  if (requested == null || !/^\s*https?:/iu.test(requested)) return false;
+  try {
+    const host = new URL(requested).hostname;
+    return host === 'pkg.pr.new' || host === 'pkg.pr.new.';
+  } catch {
+    return false;
+  }
 }
 
 /** Call only at an admitted registration. An implicit target must come from *that* package edge. */
@@ -51,6 +63,8 @@ export interface SemanticFrameworkPackage {
   readonly kind: 'value' | 'type' | 'dependency';
   /** Range or npm alias from the importing package, not the installed version. */
   readonly requested: string | null;
+  /** The importing manifest explicitly requests a PR build. The URL itself is private. */
+  readonly previewRequest?: true;
   readonly name: string | null;
   readonly version: string | null;
   readonly manifest: string | null;
