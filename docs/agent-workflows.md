@@ -7,22 +7,28 @@ Use the analyzer for those questions. For a change to an isolated TypeScript
 helper, ordinary search and tests may be enough.
 
 The [development build](getting-started.md#building-from-source) has two
-ways to try the same eight read-only operations:
+entry points for the same eight tasks:
 
-- **MCP**: start `node packages/mcp/out/task-server.js` from the LS checkout
+- **MCP**: start `node packages/mcp/out/server.js` from the LS checkout
   as a local stdio server. Use an absolute script path if the client starts
   elsewhere. Pass the app's absolute `workspaceRoot` on project requests.
-- **CLI**: run `node packages/mcp/out/query.js --tasks --help` from the LS
+- **CLI**: run `node packages/mcp/out/query.js --help` from the LS
   checkout. From an application directory, use the absolute path to
   `query.js`. The workspace then defaults to that directory. Use `--json`
-  for structured results or `--tasks --jsonl` for repeated requests in one
+  for structured results or `--jsonl` for repeated requests in one
   process.
 
-These are opt-in experiments. They aren't present in the published 0.3.4
-tarball. The existing MCP entry point and its detailed queries remain the
-default. See [launch instructions and selectors](../packages/mcp/docs/task-comparison.md).
+When using the published 0.3.4 package, follow the
+[expert reference](../packages/mcp/docs/reference-v0.3.0.md) instead.
+The [new default](../packages/mcp/docs/task-comparison.md) replaces the
+old tool names. On a new build, start the server or CLI with `--expert`
+to keep using them. Don't configure both menus under the same server name.
+
 The tools read **saved** sources. They don't execute the app, apply a patch,
-or verify a completed browser interaction.
+or verify a completed browser interaction. Disabling a VS Code workspace
+folder doesn't exclude it from a separately launched server. Check the
+selected roots before acting. Supply [project hints and exclusions](../packages/mcp/docs/task-comparison.md#workspace-boundaries)
+explicitly when clients need the same workspace boundary.
 
 ## What to ask for
 
@@ -48,7 +54,7 @@ then `map --projectKey <key> --query dispatch`. Follow the paths back
 to the source. Two uses of the same tag can select different declarations.
 A path is relative to the workspace root, even after selecting a project.
 
-Before editing, ask for a project check with `view: "baseline"` on the task
+Before editing, ask for a project check with `view: "baseline"` on the MCP
 server or [retained CLI](../packages/mcp/docs/task-comparison.md#compare-saved-checks).
 Save the change, then follow the returned `compareCall` in the same session.
 Two new reports at one binding can describe one problem. Conversely, when a
@@ -62,14 +68,17 @@ From the LS checkout after building, try a read-only rename preview on
 the [ProductCard fixture](../packages/semantic-runtime/fixtures/pressure/aliased-bindable-surfaces/src/product-card.ts):
 
 ```sh
-node packages/mcp/out/query.js --tasks rename --workspaceRoot packages/semantic-runtime/fixtures/pressure/aliased-bindable-surfaces --filePath src/product-card.ts --line 9 --character 45 --newName headlineText
+node packages/mcp/out/query.js rename --workspaceRoot packages/semantic-runtime/fixtures/pressure/aliased-bindable-surfaces --filePath src/product-card.ts --line 9 --character 45 --expectedText labelText --newName headlineText
 ```
 
-The position is zero-based. The field and a template read need changing.
+The position is zero-based. `expectedText` checks the saved token,
+not the identity of the declaration. The field and a template read need changing.
 The consumer's `display-label.bind` is a reference through an explicit
-public alias, **not** a third edit. In a real app, inspect all pages, let
-the agent make the edits with its normal file tools, then check the
-binding and the unchanged caller.
+public alias, **not** a third edit. In a real app, inspect the target
+and every page of the plan. Follow `recheckCall` in the same session
+immediately before editing. A fresh response isn't a lock: make sure the
+old text still matches when applying the changes. Check the saved project
+and test the unchanged caller.
 
 ## A short project instruction to try
 

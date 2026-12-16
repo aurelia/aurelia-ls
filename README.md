@@ -35,8 +35,14 @@ clients. It includes diagnostics, resource and route analysis, curated Aurelia
 Patterns, and bundled Aurelia docs. The MCP server makes no project-file writes;
 cache management changes only in-memory analysis state.
 
-The latest hosted tarball is MCP 0.3.4. Its
-[package README](packages/mcp/README.md) links the versioned protocol reference.
+**Building from this checkout?** The [eight task tools](packages/mcp/docs/task-comparison.md)
+are now the default. Start with `aurelia_map` to find an app or feature;
+use `aurelia_check` to inspect saved changes. Clients that still request the
+old tools can launch the new server with `--expert`.
+
+**Installing the published release?** MCP 0.3.4 still uses the
+[19-tool interface](packages/mcp/docs/reference-v0.3.0.md). The commands
+below install that release, not the new tools.
 
 For TypeScript 7 apps, use [separate tools with a TypeScript 6 checker](packages/mcp/README.md#if-the-app-uses-typescript-7).
 For TypeScript `>=5.9 <7`, install the hosted release inside the Aurelia app:

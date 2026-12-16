@@ -31,7 +31,9 @@ Set `aurelia.activationMode` per workspace folder for unusual layouts:
 
 - `auto` uses candidate evidence followed by semantic project confirmation;
 - `on` explicitly keeps tooling active;
-- `off` excludes the folder and its complete subtree from Aurelia tooling.
+- `off` excludes the folder and its complete subtree from analysis by this
+  VS Code extension. It does not configure separately launched MCP servers,
+  CLI processes or agents.
 
 Version 0.5.5 of the extension supports VS Code 1.91+ and filesystem-backed local workspaces.
 Virtual workspaces are unsupported; remote development is outside the
@@ -82,8 +84,9 @@ once the project is active again.
 ### Reviewing a framework upgrade in a source build
 
 Leave your configuration alone for a comparison. Open an application template
-and run **Aurelia: Review Framework Version**, or request the `framework` view
-of `aurelia_project_configurations` in MCP. If you are actually developing
+and run **Aurelia: Review Framework Version**. In MCP, inspect the active
+rules with `aurelia_framework`, then use `aurelia_migration` with an
+explicit target. If you are actually developing
 against an unpublished framework revision, you can instead select a pinned
 interpretation for ordinary editing. See [Framework versions](./framework-versions.md)
 for an example, the difference between those operations and how to switch back.
@@ -110,8 +113,14 @@ the full policy are described in the [extension's diagnostic reference](../packa
 curated Patterns, and bundled Aurelia docs. The MCP server makes no project-file
 writes; cache management changes only in-memory analysis state.
 
-The latest hosted release is 0.3.4. See the
-[MCP package README](../packages/mcp/README.md) for the versioned protocol reference.
+If you [build from source](#building-from-source), use the
+[agent workflows](./agent-workflows.md) and [task reference](../packages/mcp/docs/task-comparison.md).
+From this checkout, `node packages/mcp/out/query.js list` shows the default
+menu. Pass `--expert` before `list` for the older query interface.
+
+The following commands install **MCP 0.3.4**, the latest hosted release.
+It has the [older interface](../packages/mcp/docs/reference-v0.3.0.md)
+and no separate CLI.
 
 For TypeScript 7 apps, use [separate tools with a TypeScript 6 checker](../packages/mcp/README.md#if-the-app-uses-typescript-7).
 For TypeScript `>=5.9 <7`, install the hosted release inside the Aurelia app:
@@ -129,11 +138,7 @@ node --max-old-space-size=8192 ./node_modules/@aurelia-ls/mcp/au-mcp.js
 Provider-specific examples are in the
 [MCP provider setup guides](../packages/mcp/docs/providers/README.md).
 
-For source builds, [Agent workflows](./agent-workflows.md) shows how to
-try the separate task server or its CLI counterpart. Neither changes the
-default published server.
-
-After restarting the client, call `aurelia_app_query` with
+After restarting the client with the hosted release, call `aurelia_app_query` with
 `queryKind=typescript-diagnostic-summary`. Project-local installation should
 report `relation=same-package`. A separate TypeScript 6 checker alongside
 TypeScript 7 reports `different-version` by design. Verify version-sensitive

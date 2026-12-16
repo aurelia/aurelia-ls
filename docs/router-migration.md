@@ -93,26 +93,37 @@ It can also identify an unrelated local `load` method. A declared router
 type is a contract, not proof of what the caller supplies. Check the
 assumptions on the individual finding.
 
-MCP remains read-only. Save first. Get the exact project key for the app root from
-`aurelia_workspace_overview`. Call `aurelia_project_configurations` with
-that key and the same workspace, for example:
+The [MCP tools](../packages/mcp/docs/task-comparison.md) make no project
+writes. Save first. Match the app root in `aurelia_map` with
+`view: "projects"`, then call `aurelia_migration` with the returned key
+and the same workspace, for example:
 
 ```json
 {
   "workspaceRoot": "/work/shop",
   "projectKey": "storefront",
-  "view": "router-migration",
+  "view": "navigation",
   "compareTo": "redesign-2595-a46dfd2565",
   "page": { "size": 10 }
 }
 ```
 
-Keep the selectors when following a page cursor. Start a new request without
+Follow `nextCall` without changing the selectors. Also inspect the
+[router rules](framework-versions.md#two-views-of-a-router-proposal) for
+the same pin, even with no navigation sites. The counts can overlap.
+
+Start a new request without
 the cursor to filter, for instance with `"kind": "imperative"` or
 `"status": "changed"`. To see **every observed placement** of one authored operation,
-remove other filters and pass its `siteId`. Use `rowId` for one placement.
+follow `siteCall` if offered, or keep the project, target and navigation
+view and replace filters and paging with `siteId`. Use `rowId` for one
+placement.
 After a change, start again without old identifiers. The editor can include
 unsaved text; the MCP server can't.
+
+In `--expert` mode on the source server use `aurelia_project_configurations`
+with `view: "router-migration"` instead. A CLI using the short command
+`migration` has the same contract as the default MCP tool.
 
 The original MCP target `redesign-2595` is still pinned to `1f1641b78b`.
 The newer pin includes a [fix for disabled href handling](https://github.com/aurelia/aurelia/commit/00469d984e).

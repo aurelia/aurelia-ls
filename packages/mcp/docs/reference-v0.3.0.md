@@ -145,7 +145,12 @@ Project Configuration V1 is documented in
 
 ### Review framework versions (development preview)
 
-Use the **unreleased** server. Check `tools/list` for `view: "framework"`
+On a **development build**, launch the server with `--expert` for the
+tools in this reference, including the development previews below. The
+[new default tasks](task-comparison.md) use different names and selectors.
+The published 0.3.4 server already uses the 19-tool menu, without a flag.
+
+Check `tools/list` for `view: "framework"`
 on `aurelia_project_configurations`; this is not in the published 0.3.4 archive.
 Unlike the native inventory and Vite settings, a review analyzes an app.
 It reads saved files, not editor buffers. It never runs project configuration,
@@ -257,8 +262,8 @@ It does not run the project or apply edits. See the [migration guide](../../../d
 for the scope of the modeled behavior.
 
 1. Check `tools/list` for `view=router-migration` on
-   `aurelia_project_configurations`. Use the development build, not the
-   published 0.3.4 archive. Call `aurelia_workspace_overview` with
+   `aurelia_project_configurations`. Use the development build in `--expert`
+   mode, not the published 0.3.4 archive. Call `aurelia_workspace_overview` with
    `projectPage: {"size": 10}`, match the intended root, and preserve the
    workspace descriptor inputs. For installed package evidence first use
    [`view=framework`](#review-framework-versions-development-preview).
@@ -280,7 +285,7 @@ for the scope of the modeled behavior.
    client the same workflow is available from the source checkout:
 
    ```sh
-   node packages/mcp/out/dev/invoke.js project-configurations --workspaceRoot /work/shop --projectKey review-beta --view router-migration --compareTo redesign-2595-a46dfd2565 --pageSize 0 --text
+   node packages/mcp/out/dev/invoke.js --expert project-configurations --workspaceRoot /work/shop --projectKey review-beta --view router-migration --compareTo redesign-2595-a46dfd2565 --pageSize 0 --text
    ```
 
 3. Check `answer = structuredContent.value` for `result`, `coverage` and
@@ -401,7 +406,7 @@ real activation, Back, reloads and the previously recorded URLs in the app.
 
 ### Inspect Vite build and development settings (development preview)
 
-In the unreleased MCP build, `aurelia_project_configurations` also accepts
+In the unreleased build with `--expert`, `aurelia_project_configurations` also accepts
 two **single-project** Vite views. This is separate from the native
 file inventory above. Use `aurelia_workspace_overview` with
 `"projectPage": {"size": 10}` to find the intended root and copy its

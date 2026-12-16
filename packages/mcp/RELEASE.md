@@ -1,214 +1,109 @@
-Requires Node >=22.13 <25.
+# Package and verify Aurelia MCP
 
-# GitHub Tarball Release
+The repository builds GitHub Release tarballs. The workspace package
+stays private. **The current source version is 0.4.0-dev.0, not a hosted
+release.** For the existing hosted build and provider setup, see
+[Install the published release](README.md#install-the-published-release).
 
-MCP releases are distributed as GitHub Release tarballs until npm
-publishing is available. The tarball contains bundled `au-mcp.js`, a generated
-`package.json`, and an offline Aurelia docs corpus snapshot under `docs/`; the
-workspace package stays private and keeps its workspace dependencies on
-semantic-runtime and patterns.
+## Build a local candidate
 
-## Build The Tarball
-
-```powershell
-pnpm --filter @aurelia-ls/mcp release:pack
-```
-
-The command builds the patterns, semantic-runtime, and MCP projects, bundles
-`packages/mcp/out/server.js`, leaves public dependencies external, copies
-`aurelia/docs/user-docs` into
-`packages/mcp/.release/package/docs/aurelia-user-docs`, writes
-`docs/aurelia-user-docs.manifest.json`, and creates a tarball under
-`packages/mcp/.release`.
-
-Set `AURELIA_DOCS_USER_DOCS_ROOT` to package a different checked-out docs root,
-or `AURELIA_DOCS_SOURCE_REVISION` to override the revision recorded in the
-manifest. Packaging fails if the docs root is missing.
-
-Run the packaged install smoke before uploading the artifact:
+From a [prepared checkout](README.md#develop-from-source), run:
 
 ```powershell
+pnpm --filter @aurelia-ls/mcp test
+pnpm --filter @aurelia-ls/mcp typecheck:test
+pnpm --filter @aurelia-ls/mcp probe:stdio
 pnpm --filter @aurelia-ls/mcp contract:release
 pnpm --filter @aurelia-ls/mcp release:pack
-pnpm --filter @aurelia-ls/mcp probe:release-tarball
-pnpm --filter @aurelia-ls/mcp probe:project-local-install
 ```
 
-The release contract checks release documentation, adversarial MCP transport
-behavior, continuation pass-through, and every curated pattern example through
-semantic-runtime app diagnostics.
+Record the exact `tarballPath` printed by the pack step. The default
+destination is `packages/mcp/.release`. A successful source build alone
+doesn't establish that either executable in that archive works.
 
-The main CI workflow runs the same MCP release contract, packages the tarball,
-probes the packaged tarball, probes the project-local install path, and uploads
-the generated `.tgz` as the `aurelia-ls-mcp-release` workflow artifact. CI does
-not create the GitHub Release; the tag and release upload remain an explicit
-maintainer step.
+- `au-mcp.js` remains the only npm bin (`au-mcp`). `au-query.js` is a
+  separate Node entry point. Both launchers use shared bundled code.
+  Install and test the **whole archive**, not a copy of one entry file.
+- The package contains an offline docs snapshot from `aurelia/docs/user-docs`
+  and a manifest at `docs/aurelia-user-docs.manifest.json`. Check the
+  source revision and hashes. To package another checkout, supply
+  `AURELIA_DOCS_USER_DOCS_ROOT`. Set `AURELIA_DOCS_SOURCE_REVISION` only
+  to identify the actual docs source used.
+- `AURELIA_MCP_RELEASE_DIR` selects another staging directory.
+  `AURELIA_MCP_RELEASE_VERSION` overrides the packaged version for rehearsals.
+  Neither changes the published install links.
 
-The release probe installs the tarball into a temporary project, verifies the
-bundled docs manifest, lists the pattern/docs tools and resources, fetches a
-pattern example with `support.followUp` semantic-runtime hints, and calls
-`aurelia_docs_search` plus `aurelia_docs_fetch` against the installed package.
-It also checks the current guarded catalog size of 49 patterns and catalog
-sentinels such as `template.dom-ref`, `resource.custom-attribute`,
-`router.active-navigation`, `service.fetch-interceptor`,
-`router.relative-context-navigation`, `component.dynamic-composition`,
-`service.fetch-cache-policy`, `collection.pagination`,
-`collection.server-query`, `collection.virtual-repeat`,
-`collection.batch-selection`, `form.file-upload`, `form.validation-submit`,
-`form.server-validation-errors`, `router.auth-session-guard`,
-`localization.i18n-locale-service`, `dialog.confirm-edit`,
-`resource.template-controller`, and `template.portal-overlay`
-through natural menu searches and example fetches.
+## Verify the archived bytes
 
-The same tools-directory server reads a separate app before and after its dependencies are
-installed. The probe checks the missing-module diagnostic and TypeScript package relation
-on both sides of the install, along with an independently verifiable template error.
-
-The project-local install probe installs the tarball with npm in a disposable workspace containing
-a Vite convention app, an explicit app with an inline template, and a local resource package. It
-compares the archive's integrity with the installed lockfile and confirms both apps use the same
-TypeScript package as the analyzer. Through stdio it checks sibling and library resolution,
-project-scoped retention, paging, and rejected cursors. In each app it saves a typo at the
-template's member token, checks the exact finding in the same process and a fresh process,
-checks the unaffected app, and restores the original source.
-
-The retention check first issues an unpaged one-off query. It then requests
-an explicit page, follows its cursor and checks that disposing the selected
-app leaves its retained neighbor intact. A page request is not a one-off
-control, even if the answer fits on a single page.
-
-For a comparison with an installed extension, use the
-[release host rehearsal](../../scripts/release-hosts/README.md). Keep
-TypeScript 7 coexistence results separate from the supported checker cases.
-
-The default checker is TypeScript 5.9.3. Set `AURELIA_MCP_PROJECT_LOCAL_TYPESCRIPT_VERSION` to
-select another supported checker, such as `6.0.3`. To save a JSON receipt for specific release
-bytes, run the script from the repository root and pass the tarball and receipt paths.
+Pass that exact path rather than relying on a directory's newest file.
+Use an absolute path because pnpm runs the scripts in the package directory.
 
 ```powershell
-node packages/mcp/scripts/probe-project-local-install.mjs <tarball.tgz> <receipt.json>
+$archive = (Resolve-Path 'packages/mcp/.release/aurelia-ls-mcp-0.4.0-dev.0.tgz').Path
+pnpm --filter @aurelia-ls/mcp probe:release-tarball $archive
+pnpm --filter @aurelia-ls/mcp probe:project-local-install $archive
 ```
 
-The receipt includes the archive and installed executable hashes, resolved dependency versions,
-diagnostic locations, query timings, and one final process-memory sample. The timings include the
-tool call after connection. The sample describes this workload on the recorded host.
+For the project-local probe, the optional second argument records a receipt.
+The checker defaults to TypeScript 5.9.3; set
+`AURELIA_MCP_PROJECT_LOCAL_TYPESCRIPT_VERSION` for another supported
+version, e.g. 6.0.3. Keep TypeScript 7 [separate-checker tests](README.md#if-the-app-uses-typescript-7)
+distinct from that path. The [release host rehearsal](../../scripts/release-hosts/README.md)
+can compare the same saved changes across an installed extension and MCP.
+Do not infer analyzer compatibility from an editor's checker or vice versa.
 
-## Promote Published Documentation
+Check these boundaries:
 
-Source documentation can target the next MCP protocol while install guidance
-continues to identify the last hosted tarball. Before creating the 0.3.4 tag:
+1. **Discovery**: unflagged stdio and CLI expose the
+   [task reference](docs/task-comparison.md) menu. With `--expert`, the
+   same entries expose the [specialist menu](docs/reference-v0.3.0.md).
+   No default call should silently negotiate a different interface.
+2. **Saved applications**: check project selection, workspace-relative
+   source locations and template representation. Change a binding, recheck
+   in the same process, compare a fresh process, verify the sibling app and
+   restore. Confirm that a baseline reflects the original save, not the
+   previous page. Verify the app's compiler separately.
+3. **Transport**: inspect structured content as well as text. Exercise
+   rejected inputs, paging and follow-ups on the issuing connection.
+   Cache and low-level continuation controls belong to expert mode.
+4. **Bundled guidance**: verify docs search and retrieval and the curated
+   [Pattern sentinels](scripts/pattern-sentinels.mjs). The [Pattern contract](scripts/contract-pattern-semantic-diagnostics.mjs)
+   checks examples delivered by the default server. Confirm every supplied
+   HTML template was represented, not just that no diagnostics were returned.
+   Its missing-member control must fail as intended. This is not a browser
+   test of every example. Keep the [agent guidance](docs/ai-authoring.md)
+   aligned with the actual tools.
 
-1. Set `publishedReleaseVersion` to `0.3.4` and `previousPublishedReleaseVersion`
-   to `0.3.3` in `scripts/contract-release-docs.mjs`.
-2. Promote the MCP release/status/install links in the root README,
-   `docs/getting-started.md`, the package README, and every provider guide from
-   0.3.3 to 0.3.4, and remove the package README's source-versus-published
-   transition wording.
-3. Run `pnpm --filter @aurelia-ls/mcp contract:release` again.
+The [CI workflow](../../.github/workflows/ci.yml) runs the release
+checks and uploads the `aurelia-ls-mcp-release` workflow artifact. That
+is not a GitHub Release. Check the probe outcomes, not just artifact
+availability.
 
-Do not create the tag while any current install surface still identifies
-0.3.3 as the published release. Historical release notes and the current
-protocol reference are excluded from that promotion.
+## When preparing a release
 
-## GitHub Release Flow
-
-```powershell
-git tag mcp-v0.3.4
-git push origin mcp-v0.3.4
-gh release create mcp-v0.3.4 packages/mcp/.release/aurelia-ls-mcp-0.3.4.tgz --title "Aurelia MCP 0.3.4" --notes-file packages/mcp/release-notes/mcp-v0.3.4.md
-```
-
-Do not add npm publish steps to this flow yet.
-
-## Recommended Project-Local Install
-
-For an app with TypeScript `>=5.9 <7`, install the tarball as a dev
-dependency in the Aurelia app being analyzed. For TypeScript 7, use
-[separate tools](README.md#if-the-app-uses-typescript-7) instead.
-
-```powershell
-npm i -D https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.3.4/aurelia-ls-mcp-0.3.4.tgz
-```
-
-Then configure the MCP server from that project:
-
-```json
-{
-  "mcpServers": {
-    "aurelia": {
-      "command": "node",
-      "args": ["./node_modules/@aurelia-ls/mcp/au-mcp.js"]
-    }
-  }
-}
-```
-
-If the MCP client does not launch servers with the project as its working
-directory, use the absolute path to `node_modules/@aurelia-ls/mcp/au-mcp.js`
-instead. This local install path is preferred because `au-mcp` statically
-imports TypeScript, and Node resolves that import from the package install
-context. Installing inside the app makes the analyzer TypeScript package line up
-with the app's own TypeScript package when the peer dependency is satisfied.
-
-Provider-specific config snippets live in
-[docs/providers](./docs/providers/README.md).
-
-Persistent AI authoring rules live in
-[docs/ai-authoring.md](./docs/ai-authoring.md). Release verification should
-confirm this file remains linked from README/release notes and continues to
-teach the Patterns/docs/`support.followUp` workflow, semantic-runtime
-diagnostics, DI-owned shared state, router transactions, app-builder exclusion,
-and router-direct exclusion.
-
-When asking an AI to set this up, the useful instruction is:
-
-```text
-Check the app's TypeScript version before installing Aurelia MCP. Use the project-local setup for a supported peer or the separate tools setup for TypeScript 7. Configure my client using packages/mcp/docs/providers. Call aurelia_app_query with queryKind=typescript-diagnostic-summary and report the analyzer and workspace versions separately from the app's build compiler.
-```
-
-Run the local-install smoke before treating this path as release-ready:
-
-```powershell
-pnpm --filter @aurelia-ls/mcp probe:project-local-install
-```
-
-## Quick Trial Install
-
-Use the release asset URL directly in an MCP client config:
-
-```json
-{
-  "mcpServers": {
-    "aurelia": {
-      "command": "npx",
-      "args": ["-y", "https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.3.4/aurelia-ls-mcp-0.3.4.tgz"]
-    }
-  }
-}
-```
-
-Direct URL `npx` is convenient for smoke testing, but it installs the server in
-a temporary package-manager context. TypeScript diagnostics may therefore
-reflect that temporary install context unless the MCP-reported TypeScript
-environment says `relation=same-package`. Use a project-local install for
-supported peers. Check version-sensitive findings against the actual build
-even when the versions match, particularly with aliases.
-
-Do not recommend global installs for ordinary users. A global install
-can be useful for maintainers, but it is easy to mistake global TypeScript
-resolution for project-local `tsc` behavior.
-
-Each release uses a new tag and asset URL. Update configs to the new URL
-after each release so npx caches cannot serve a stale build.
-
-## Post-Upload Smoke
-
-After uploading the release asset, run a real hosted-URL smoke before sharing
-the docs:
-
-```powershell
-npx -y https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.3.4/aurelia-ls-mcp-0.3.4.tgz
-```
-
-For a full check, point an MCP client at the same URL and run
-`aurelia_workspace_overview` on a small Aurelia project.
+- Choose the release version separately from these development builds.
+  Update the source package version and server identity together. Write
+  `release-notes/mcp-v<VERSION>.md` with the exact install artifact,
+  changed tool names, CLI entry, the compatibility mode and links to
+  the matching reference and provider guides. Leave historical notes
+  intact. Include instructions for resetting a client's cached tool
+  schemas and updating persistent rules.
+- Rebuild from the intended commit. Run the package checks above and
+  record the bytes that passed. Keep the tag, archive name,
+  `package.json` version and MCP handshake consistent.
+- For an approved release, tag the verified commit `mcp-v<VERSION>`.
+  Attach `aurelia-ls-mcp-<VERSION>.tgz` with its matching release notes
+  to that GitHub Release. There is no npm publish step.
+- Verify the **hosted** asset against the local archive. In a clean app
+  with a supported TypeScript peer, install from the new URL and run
+  `node ./node_modules/@aurelia-ls/mcp/au-query.js list`. Check
+  `tools/list` through a real MCP client and try a project lookup. Also
+  test the single-bin `npx` path. A temporary package-manager context
+  can resolve a different checker from the project-local install.
+- Promote the published version in
+  [the docs contract](scripts/contract-release-docs.mjs),
+  [root README](../../README.md), [Getting Started](../../docs/getting-started.md),
+  the [package README](README.md) and [provider guides](docs/providers/README.md).
+  Update the interface descriptions and examples too, not just the URLs.
+  Re-run `pnpm --filter @aurelia-ls/mcp contract:release-docs`.
+  Preserve the instructions for users still on the previous release.

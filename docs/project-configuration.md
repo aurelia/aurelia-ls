@@ -167,9 +167,18 @@ root fields reject the file's semantic contents.
 The accepted version is the authored `1` or `2` whenever the version field is unique and supported,
 even if an unrelated root error rejects the file. Otherwise it is unknown.
 
-The default view of the MCP `aurelia_project_configurations` tool lists existing
-files only. It reports the accepted version, effective framework profile, application state, applied
-exclusions, and diagnostic count. Each effective finding policy says whether it
+In the [new default MCP](../packages/mcp/docs/task-comparison.md), pass
+the exact path of `aurelia.project.json` as `filePath` to `aurelia_check`.
+This checks the configuration, **not** the app's templates. Follow
+`configurationCall` when a project check or current framework report
+flags configuration diagnostics. Save and check the file again after a
+repair. Recheck the project separately.
+
+For the configuration inventory itself, start the source server with
+`--expert` and call `aurelia_project_configurations`. Its default view
+lists existing files only. It reports the accepted version, effective
+framework profile, application state, applied exclusions and diagnostic
+count. Each effective finding policy says whether it
 came from the project or a default. Use `view=diagnostics` for exact messages
 and source spans. A project without a configuration still uses defaults
 internally, but has no inventory row.

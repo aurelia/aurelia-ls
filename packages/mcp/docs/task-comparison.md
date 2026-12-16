@@ -1,33 +1,102 @@
-# Comparing Aurelia tasks over stdio and the command line
+# Aurelia tasks: MCP and CLI reference
 
-This is a **private development experiment**. The public 0.3.4 archive does
-not include these entry points. The existing [expert protocol](./reference-v0.3.0.md)
-is still the default, with the original 19 tools, 91 app queries, resources
-and prompts. None of the commands installs a service or changes editor settings.
+This is the default interface in the **unreleased source build**. If your
+server advertises `aurelia_workspace_overview` instead of `aurelia_map`,
+you're on the [specialist menu](reference-v0.3.0.md), used by the
+published 0.3.4 release and by the new server's `--expert` mode.
+
+[Tool index](#calls) · [Switching clients](#switching-clients) · [Workspace boundaries](#workspace-boundaries) · [Diagnostic baselines](#compare-saved-checks) · [Migration](#assess-migration)
 
 ## Launch
 
-From the repository root, with dependencies, linked framework packages,
-Patterns and semantic-runtime already built:
+[Build locally](../README.md#develop-from-source) or install a
+[locally built tarball](../RELEASE.md). The paths in the last column are
+relative to the installed package, usually `node_modules/@aurelia-ls/mcp`.
+Run the server from an MCP client and the CLI from a terminal.
 
-```sh
-node node_modules/typescript/bin/tsc -p packages/mcp
-node packages/mcp/out/query.js --tasks --help
+| Use | From the LS checkout | From the installed package |
+|---|---|---|
+| MCP | `node packages/mcp/out/server.js` | `node au-mcp.js` |
+| CLI | `node packages/mcp/out/query.js` | `node au-query.js` |
+| Expert MCP | `node packages/mcp/out/server.js --expert` | `node au-mcp.js --expert` |
+| Expert CLI | `node packages/mcp/out/query.js --expert list` | `node au-query.js --expert list` |
+
+For example, point your client at the new server and call `aurelia_map`:
+
+```json
+{"workspaceRoot":"/work/shop","view":"projects"}
 ```
 
-| Use | Built entry | Private package entry |
-|---|---|---|
-| Expert MCP | `node packages/mcp/out/server.js` | `node au-mcp.js` |
-| Task MCP | `node packages/mcp/out/task-server.js` | `node au-tasks.js` |
-| Direct task CLI | `node packages/mcp/out/query.js --tasks` | `node au-query.js --tasks` |
-| Direct expert CLI | `node packages/mcp/out/query.js` | `node au-query.js` |
+Replace the example path with an absolute workspace path. Inspect the
+project key and root in `structuredContent.value.value.choices`, or follow
+the corresponding `mapCall`. To try the same operation from the terminal:
 
-For a private kit, set `AURELIA_MCP_RELEASE_DIR` to an empty scratch location
-and run `node packages/mcp/esbuild.mjs --with-tasks`. This adds two sibling
-JS entries, not extra npm bins. The default pack does not include either
-experimental entry. Launch the desired file by absolute path inside the
-installed package. For comparisons use the same installed archive,
-TypeScript package, saved inputs and project boundary for each arm.
+```sh
+node /path/to/au-query.js map --workspaceRoot /work/shop --view projects
+```
+
+## Switching clients
+
+The server name and executable do not distinguish menus. Check
+`tools/list` after restarting the client. Update cached schemas,
+allowlists, saved prompts and project instructions together. A partial
+allowlist may hide a follow-up tool. Don't replay old IDs or cursors on
+a new connection.
+
+| Previous call or goal | Default task to try |
+|---|---|
+| Workspace, app or router overview | `aurelia_map` for ownership, source paths and feature links |
+| Template cursor information | `aurelia_explain` |
+| References or rename via an app query | `aurelia_rename` (omit `newName` to list references) |
+| App, file or template diagnostics | `aurelia_check` for rows, or `view: "summary"` for groups |
+| Installed versions and active compiler rules | `aurelia_framework` |
+| Framework comparison or router migration | `aurelia_migration` with an explicit target |
+| Pattern menu or docs search | `aurelia_find_guidance` |
+| Pattern example or docs fetch | `aurelia_read_guidance` |
+
+These are routes to the same **questions**, not drop-in argument or
+response conversions. For example, a file in a nested project needs a
+workspace-relative path, not a path relative to the selected project.
+For the full query catalog, batches, completions, configuration inventory
+or cache controls, launch with `--expert` as the first argument after the
+script path. That mode also exposes the earlier prompts and resources.
+A failed task does not switch modes.
+
+If you tried the earlier task prototype, replace `au-tasks.js` with
+`au-mcp.js` (`out/task-server.js` → `out/server.js` from source). The CLI
+no longer requires its old `--tasks` prefix. See [Assess migration](#assess-migration)
+for how to move the earlier router-specific call.
+
+## Workspace boundaries
+
+The server does not read a VS Code session. An editor folder switched
+off with `aurelia.activationMode` is **not automatically excluded** from
+a separately launched server. When several clients must inspect the same
+saved scope, supply the same root, project hints and exclusions. For
+example, give `aurelia_map` these arguments:
+
+```json
+{
+  "workspaceRoot": "/work/shop",
+  "projectRootHints": ["apps/storefront", "libs/ui"],
+  "excludedWorkspaceRoots": ["apps/legacy"],
+  "view": "projects"
+}
+```
+
+A hint adds a known project root to discovery. An exclusion leaves a
+subtree out of workspace discovery and authored ownership. These are
+analysis boundaries, not a filesystem sandbox or a guarantee of
+identical diagnostics. Use absolute paths or paths relative to
+`workspaceRoot` inside the arrays. The CLI flags are repeatable:
+
+```sh
+node /path/to/au-query.js map --workspaceRoot /work/shop --projectRootHint apps/storefront --projectRootHint libs/ui --excludedWorkspaceRoot apps/legacy --view projects
+```
+
+Keep these selectors on subsequent project requests. Reuse each full
+returned call, including its workspace arguments. Do not copy offsets
+from an unsaved editor buffer.
 
 ## Calls
 
@@ -39,36 +108,47 @@ assuming the first app. File positions are **zero-based** UTF-16 line and
 character. Returned source intervals are half-open UTF-16 offsets. For
 `explain` and `rename`, pass `offset` (for example the start of a finding)
 **instead of** the line and character pair, on the same saved source.
+Keep the original BOM and line endings when computing a position. A
+normalized copy can select a different occurrence of the very same word:
+a repeat local and a view-model member can both be called `message`. Check
+the selected declaration and scope, not just the spelling.
 
 | MCP name | CLI command | Main inputs |
 |---|---|---|
 | `aurelia_map` | `map` | Optional `projectKey`, `filePath`, feature `query` or `view: projects\|features\|files` |
-| `aurelia_explain` | `explain` | Template `filePath` and `offset` or `line`, `character` on a token |
-| `aurelia_rename` | `rename` | Same position in TypeScript or a template; references unless `newName` requests an edit plan |
-| `aurelia_check` | `check` | Project or file diagnostics; optional `view: summary` or retained baseline comparison |
-| `aurelia_framework` | `framework` | Installed packages, active rules, available targets; `filePath` can select the project |
+| `aurelia_explain` | `explain` | Template `filePath` and `offset` or `line`, `character`; `view: "bindables"` for public inputs |
+| `aurelia_rename` | `rename` | TypeScript or template position; references unless `newName` requests a plan. Optional `expectedText` with `newName` |
+| `aurelia_check` | `check` | Project or file diagnostics; `view: "summary"` or retained baseline comparison. Check `aurelia.project.json` separately. |
+| `aurelia_framework` | `framework` | Installed packages, active rules and targets; `view: "build"` or `"serve"` for Vite settings |
 | `aurelia_migration` | `migration` | Required `compareTo`, optional `area`, `status`, `filePath`, `rowId` and target-specific selectors |
-| `aurelia_find_guidance` | `find-guidance` | Offline `query`; optional docs `documentPathPrefix` |
-| `aurelia_read_guidance` | `read-guidance` | Offline `patternId` or `documentPath` and optional returned `sectionAnchor` |
+| `aurelia_find_guidance` | `find-guidance` | Offline `query`; optional docs `documentPathPrefix`. Use `view: "patterns"` to browse examples. |
+| `aurelia_read_guidance` | `read-guidance` | Offline `patternId` or `documentPath` with optional returned `sectionAnchor`; `view: "outline"` for headings |
 
-The CLI accepts both names. Use `--tasks list` and `--tasks <command> --help`
-for discovery, `--help --json` for the exact schema, `--json` for structured
-answers or the default for human text. For example, from the app directory:
+The CLI accepts both names. Use `list` and `<command> --help` for discovery,
+`--help --json` for the exact schema, `--json` for structured
+answers or the default for human text. From your app directory, substitute
+the actual script path and saved locations. The source positions below
+match the repo's [ProductCard example](../../semantic-runtime/fixtures/pressure/aliased-bindable-surfaces/src/).
 
 ```sh
-node /path/to/au-query.js --tasks map --view projects
-node /path/to/au-query.js --tasks explain --filePath src/app.html --line 2 --character 12
-node /path/to/au-query.js --tasks rename --filePath src/item.ts --line 5 --character 4 --newName title
-node /path/to/au-query.js --tasks check --json
-node /path/to/au-query.js --tasks framework
-node /path/to/au-query.js --tasks migration --compareTo 2.0.0-rc.2 --area templates
-node /path/to/au-query.js --tasks migration --compareTo redesign-2595-a46dfd2565 --kind imperative --status changed
-node /path/to/au-query.js --tasks find-guidance --query "custom element"
+node /path/to/au-query.js map --view projects
+node /path/to/au-query.js explain --filePath src/product-card.html --line 2 --character 10
+node /path/to/au-query.js explain --filePath src/app.html --line 1 --character 4 --view bindables
+node /path/to/au-query.js rename --filePath src/product-card.ts --line 9 --character 45 --expectedText labelText --newName headlineText
+node /path/to/au-query.js check --json
+node /path/to/au-query.js framework
+node /path/to/au-query.js framework --view build
+node /path/to/au-query.js framework --view serve
+node /path/to/au-query.js migration --compareTo 2.0.0-rc.2 --area templates
+node /path/to/au-query.js migration --compareTo redesign-2595-a46dfd2565 --kind imperative --status changed
+node /path/to/au-query.js find-guidance --query "custom element"
+node /path/to/au-query.js find-guidance --view patterns
+node /path/to/au-query.js read-guidance --patternId template.dom-ref
 ```
 
 To avoid shell quoting, pass a JSON **arguments object** to `--input -` on
 stdin. A one-shot command closes its session at exit. For retained queries use
-`node /path/to/au-query.js --tasks --jsonl`: one complete command per line,
+`node /path/to/au-query.js --jsonl`: one complete command per line,
 one JSON response per nonblank line, in order. A line can be the returned
 `nextCall` object. An invalid command yields an error on that line; later
 requests still run and the process reports a nonzero exit. Ordinary semantic
@@ -77,6 +157,12 @@ refusals are answers: inspect their status and coverage, not just exit code.
 ```json
 {"name":"aurelia_check","arguments":{"page":{"size":0}}}
 ```
+
+The optional orientation resource is `aurelia://semantic-runtime/orientation`.
+Clients with prompt support can use `aurelia_trace_feature` (supply a
+`query`) or `aurelia_review_migration` (optionally specify `compareTo`).
+Both take an absolute `workspaceRoot` and optional `projectKey`. They
+suggest how to begin; asking for a prompt does not analyze a project.
 
 ## Find the right project and file
 
@@ -96,22 +182,59 @@ being editable or independently checkable there. An empty feature search
 doesn't prove absence from source. Use `view: "files"` for admitted files,
 or ordinary search for arbitrary text.
 
+## Explain and rename a token
+
+A binding target and its expression can have different diagnostics. In
+`aurelia_explain`, “none at this cursor” applies only to that token.
+When available, inspect `attributeValueSource` and follow `checkCall`
+on the same file.
+
+For a component, attribute or template controller, follow `bindablesCall`
+when offered, or use `view: "bindables"` at the resource name. This view
+shows the public inputs of the selected declaration. A public attribute
+can differ from its TypeScript property (for example `display-label` →
+`labelText`). An unresolved attribute is not a default spelling, a weak
+type is not a guarantee, and the declared mode isn't necessarily the
+effective mode at a particular use. Check selection and coverage before
+interpreting the rows. Matching tag names alone don't identify the owner.
+
+To list references, call `aurelia_rename` without `newName`. To preview a
+rename, add `newName` and optionally `expectedText`, the exact selected
+spelling. The latter is not necessarily the property name. Check
+`selectedText`, the target, preserved alias uses, any unresolved candidates
+and the actual edits. A reference is not necessarily an edit.
+
+Inspect all pages. Immediately before making changes outside the tool,
+follow the returned `recheckCall` when available. It rechecks the plan
+and returns its **first page**; it does not lock or edit any files. On
+stale or invalid evidence, restart at the intended location and review the
+new plan. Verify the old text at application time. After saving, check the
+project without a file filter to include consumers.
+
 ## Compare saved checks
 
 A check without `filePath` covers the selected project. A file check
 filters findings to that file; it does not follow all of its consumers.
 Follow `projectCheckCall` to recheck the selected project after editing
-a script a template uses.
-Read `templateScope` independently of diagnostic row coverage. For example,
-zero rows with an unrepresented template does **not** certify the bindings.
-Inspect `unrepresentedExamples` for up to three unmatched candidates.
-These are not necessarily errors or intended Aurelia templates.
-Use `view: "summary"` for groups and sample locations. The totals cover
-the selected scope, not just this page. Its `rowsCall` requests all scoped
-findings, not only the sample or the selected group.
+a script a template uses. Use `view: "summary"` for groups and sample
+locations. The totals cover the selected scope, not just this page.
+The returned `rowsCall` requests all scoped findings, not only the sample
+or the selected group.
 
-To distinguish regressions from existing noise, use one task-server
-connection or start `node /path/to/au-query.js --tasks --jsonl` in the
+Read `templateScope` independently of diagnostic row coverage. Zero rows
+with an unrepresented template do **not** certify the bindings. Inspect
+`templateScope.unrepresentedExamples` for up to three unmatched candidates.
+These are not necessarily errors or intended Aurelia templates.
+
+A file check of [`aurelia.project.json`](../../../docs/project-configuration.md)
+reports configuration state and problems only. Follow `configurationCall`
+on a project check or framework report if there is a separate configuration
+problem. Don't add these counts to app diagnostics. After editing a
+configuration, save and check both the file and the project. The configuration
+file itself cannot be used for a diagnostic baseline.
+
+To distinguish regressions from existing noise, use one server
+connection or start `node /path/to/au-query.js --jsonl` in the
 workspace and send:
 
 ```json
@@ -140,11 +263,22 @@ baseline if you want to measure a repair from the broken state.
   ordinary check, narrow the scope or take a new baseline. A stable subset
   of represented files in a project is still only that subset.
 
+## Inspect Vite configuration
+
+`aurelia_framework` without a view shows the active interpretation and
+package evidence. To inspect the selected project's saved Vite config,
+compare `view: "build"` and `view: "serve"` with the same project key.
+Omit paging for these two views. A config can request AOT on build and
+JIT on serve. Check unresolved settings and conflicts alongside the
+reported status; unknown is not JIT. Neither view runs the config,
+verifies emitted assets or describes what `vite preview` is serving.
+
 ## Assess migration
 
-The private task `aurelia_migration` replaces `aurelia_router_migration`.
+`aurelia_migration` replaces the prototype `aurelia_router_migration`.
 Use `framework` for current facts and supported targets; move `compareTo`
-to `migration`. This does not change the default expert protocol.
+to `migration`. In expert mode the equivalent detailed views remain on
+`aurelia_project_configurations`.
 
 - Compare a supported release, `installed`, or a named development snapshot
   without changing the project's active profile. The default rule view
@@ -163,6 +297,20 @@ to `migration`. This does not change the default expert protocol.
   the inventory. Neither proposal is part of the pinned master snapshot.
   See [version selection](../../../docs/framework-versions.md).
 
+## Look up offline guidance
+
+`aurelia_find_guidance` with a query searches the bundled docs and
+includes a separate preview of matching Patterns on the first page.
+Use `nextCall` for further docs and `patternCall` for more examples.
+Don't exchange the two cursors. A `documentPathPrefix` restricts the
+search to docs. To browse only Patterns, use `view: "patterns"` and
+follow `nextCall`. Only this view allows an omitted query.
+
+Use `aurelia_read_guidance` with **either** a returned `patternId`
+**or** a `documentPath` and optional `sectionAnchor`. Neither tool needs
+your app's workspace. After adapting a Pattern, use `aurelia_check` on
+the actual project; `support.followUp` is guidance, not an autofix.
+
 ## Interpretation and limits
 
 - Tasks use the same saved-source authority, validation, answer projection
@@ -172,21 +320,18 @@ to `migration`. This does not change the default expert protocol.
   envelope has the same `value`). Check `result`, `selection`, `coverage`,
   `page`, and the focused payload under its `value`. Follow `nextCall`
   with unchanged selectors in the same session. After saving, restart
-  without old result IDs or cursors. An explicit check baseline is the exception. Use the expert interface for additional
-  selector, retention, diagnostic, and analysis controls.
-- A reference is not necessarily an edit. Read the plan's exact edits,
-  preserved alias uses, refusal reason and unproven candidates separately.
-  Never apply one slice of a paged plan in isolation. Recheck after edits.
-- In `aurelia_explain`, “none at this cursor” applies only to the selected
-  token. A binding target can have warnings on its expression. When present,
-  inspect `attributeValueSource` (UTF-16 offsets) and follow `checkCall` to
-  check the same saved file. Read the finding locations and any `nextCall`;
-  a file check is not a verdict about one binding or the running app.
+  without old result IDs or cursors. An explicit check baseline is the
+  exception. The server can retire inactive analysis for a workspace
+  or one of its projects. A cursor can expire even if the files haven't
+  changed. Restart the query instead of stitching older pages to newer
+  ones. A baseline compares reported findings; it doesn't keep an old
+  project or its cursors alive.
 - In the [router inventory](../../../docs/router-migration.md), placement
   counts are not site counts. Summary rows are grouped only within a page;
   related placements outside a filter or page are labeled separately and
-  do not consume its cursor. Drop other filters and use `siteId` to inspect
-  every placement or `rowId` for the individual outcome evidence. For an
+  do not consume its cursor. Keep the workspace, project and target.
+  Replace filters and paging with `siteId` to inspect all placements or
+  `rowId` for one placement. For an
   imported file, provide the consuming app's `projectKey`; reading a dependency
   does not grant edit scope. Follow `siteCall` when offered to request the
   [read-only change review](reference-v0.3.0.md#review-one-source-change-without-writing).
@@ -212,6 +357,10 @@ to `migration`. This does not change the default expert protocol.
   fragment. Re-read from the saved source and check every placement.
   Before any external change record both the rendered link and written URL.
   A fresh comparison can't recover old bookmarks. Neither proposal pin is GA.
+- If a document excerpt is truncated, follow `outlineCall` when available.
+  Use `documentPath`, `view: "outline"` and `nextCall` to browse headings,
+  then fetch with just the document path and exact `sectionAnchor`.
+  Outline pages contain headings, not the document body.
 - Offline examples are not checked against the selected app. Documentation
   is labeled by its bundled source revision when known. A returned section
   selector may distinguish repeated headings; pass it unchanged, not as a URL.

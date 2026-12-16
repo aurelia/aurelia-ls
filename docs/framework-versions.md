@@ -19,15 +19,10 @@ configuration file or a second framework installation to ask what would change.
    comparing the result with MCP: the editor sees unsaved text, MCP reads
    saved files. Neither a comparison nor a navigation applies a fix.
 
-In [MCP](../packages/mcp/README.md), take the matching project key from
-`aurelia_workspace_overview`. Call `aurelia_project_configurations` with that
-key, the same `workspaceRoot` and `view: "framework"`. Omit `compareTo` for
-the current behavior or use a target returned by the tool. Follow the
-returned page cursor without changing the request. Start again without the
-cursor if the inputs change.
-
-The **private task server** has a shorter path. Use `aurelia_framework` to
-check the active profile and available targets. Then call
+In [MCP](../packages/mcp/docs/task-comparison.md), select the app by
+matching its root in `aurelia_map` with `view: "projects"`. Use the returned
+`projectKey` and absolute `workspaceRoot` with `aurelia_framework` to
+inspect installed packages, active rules and comparison targets. Then call
 `aurelia_migration` with the same project and an explicit `compareTo`.
 For example, to focus on changed template sites:
 
@@ -46,7 +41,11 @@ whole assessment. Project totals describe the review, not just this page.
 Follow the returned next call to continue. To inspect one finding, supply
 its `rowId` with the same workspace, project, target and view instead of
 filters or a page. After a save or dependency change, restart without IDs or cursors.
-This task server is not the default MCP tool set.
+
+If you use the source server's `--expert` mode, select the project with
+`aurelia_workspace_overview` instead. Use `aurelia_project_configurations`
+with `view: "framework"` for rule observations, optionally with `compareTo`.
+The corresponding view for navigation placements is `"router-migration"`.
 
 ## What the counts mean
 

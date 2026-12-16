@@ -8,6 +8,14 @@ preserve the repository's earlier package line.
 
 ---
 
+## Unreleased
+
+- MCP now starts with [eight task tools](packages/mcp/docs/task-comparison.md).
+  Use the same server command, or add `--expert` for clients that rely on
+  the previous tool names. Update saved prompts and allowlists when switching.
+- The same task operations are available through `au-query.js` in a local
+  package build. Both interfaces inspect saved files, without applying edits.
+
 ## VS Code 0.5.5 and MCP 0.3.4
 
 - Fixed template navigation, unsafe renames, and duplicate Problems in VS Code.

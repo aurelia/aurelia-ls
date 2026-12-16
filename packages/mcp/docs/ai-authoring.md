@@ -1,53 +1,77 @@
-# Aurelia AI Authoring Guidance
+# Aurelia AI authoring guidance
 
-This file is the compact static guidance for AI agents using the Aurelia MCP.
-It is intentionally smaller than the bundled docs corpus and should stay
-copyable into project rule files such as `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`,
-or editor-specific AI instructions.
+Pick **one** instruction block for the tools the client actually lists.
+These examples are optional project rules, not a requirement to use an
+analyzer for every edit. Put the relevant lines in a workspace rule file
+such as `AGENTS.md` or `CLAUDE.md`. Don't give an agent both sets of tool
+names or ask it to configure a second server automatically.
 
-The MCP server remains the source for details. Use this file to keep the
-authoring posture stable before an agent starts guessing from stale framework
-priors.
+## Default tasks: new source build
 
-## Aurelia Agent Instructions
-
-Copy this section into an AI rule file when working in an Aurelia app:
+Use this block if the client lists `aurelia_map`. See the [task reference](task-comparison.md).
 
 ```markdown
 # Aurelia Agent Instructions
 
-When authoring new Aurelia code:
+- For Aurelia questions, pass the absolute workspaceRoot. Use `aurelia_map`
+  to locate the app, route or component if ownership is unclear. Match
+  projectKey by root; filePath is relative to the workspace, not that app.
+  Preserve projectRootHints and excludedWorkspaceRoots when supplied.
+  VS Code folder settings and unsaved buffers are not shared automatically.
+- Use `aurelia_explain` on a template token. Use `aurelia_rename` for
+  references or, with newName, an edit preview. Use exact saved positions
+  and check the intended declaration, not just the spelling. Preserve
+  public aliases. Never apply a partial or refused plan; follow the
+  returned recheckCall before editing.
+- For examples, use `aurelia_find_guidance` then `aurelia_read_guidance`
+  with a returned patternId or document selector. Check that the example
+  applies to this project's installed version and registration.
+- Use `aurelia_framework` with view=build or view=serve for saved Vite
+  settings. Static configuration is not proof of what actually ran.
+- For upgrades, inspect `aurelia_framework` first. Compare only the intended
+  target with `aurelia_migration`. For router proposals inspect both the
+  navigation sites and rule changes. Check all placements before editing
+  one shared site. Record current links and addresses before replacing them.
+- Use `aurelia_check` on saved files. Check the project after editing code
+  that templates use. To compare against existing findings in one session,
+  request view=baseline before editing and send compareCall after saving.
+- Distinguish tool success, exact selection, coverage and true template
+  representation. Follow relevant pages. Restart after changes without
+  stale IDs or cursors. Test the actual behavior before claiming a fix.
+```
 
-- Use `aurelia_pattern_menu` to find a compact curated starting point before
-  inventing Aurelia-specific syntax.
-- Fetch the selected pattern with `aurelia_pattern_example` by stable
-  `patternId`.
-- Use `aurelia_docs_search` and `aurelia_docs_fetch` for official docs context.
-  The docs are bundled with the MCP package, so runtime web requests are not
-  required for framework grounding.
-- Adapt pattern source into the target app, then run relevant
-  `support.followUp` hints from the pattern. Treat those hints as
-  semantic-runtime verification steps, not autofixes.
-- Run semantic-runtime diagnostics, template diagnostics, router overview, or
-  compact app queries before declaring adapted code clean.
-- If `aurelia_project_configurations` lists `view=framework`, use the matching
-  project key from `aurelia_workspace_overview` with `projectPage: {"size": 10}`.
-  Check resolved package versions and the active profile before relying on
-  examples or bundled docs. Optional `compareTo` reviews a target without
-  changing the app. Distinguish changed, unchanged and unknown sites; after
-  saving, recheck without a cursor.
-- If asked to evaluate the router redesign and `aurelia_project_configurations`
-  offers `view=router-migration`, pass `compareTo: "redesign-2595-a46dfd2565"` and the
-  selected `projectKey`. Start with `page: {"size": 0}`, follow `nextCall`
-  and check all placements with `siteId` before proposing an edit. Compare
-  navigation, generated/copied URLs and reloads separately. Recheck saved
-  files without old IDs or cursors. The proposal is not master or GA.
-- For Vite integration, if `aurelia_project_configurations` lists `build` and
-  `serve` views, compare both for the same `projectKey` and check their
-  diagnostics after saving. Do not infer compilation or fallback from
-  imports, a configured mode, or an empty app diagnostic list.
+## Published 0.3.4 or explicit expert mode
 
-Default Aurelia design posture:
+Use this block if the client lists `aurelia_workspace_overview`. The
+[expert reference](reference-v0.3.0.md) also marks newer development
+features, which aren't necessarily present on 0.3.4.
+
+```markdown
+# Aurelia Agent Instructions
+
+- Start with `aurelia_workspace_overview` for the absolute workspaceRoot.
+  Match the project root and preserve workspace hints and exclusions.
+  Use `aurelia_app_overview` for context and `aurelia_app_query_catalog`
+  before choosing app query kinds.
+- Use `aurelia_pattern_menu` and `aurelia_pattern_example` by patternId for
+  curated examples; `aurelia_docs_search` and `aurelia_docs_fetch` for
+  bundled documentation. Treat `support.followUp` as verification hints
+  after adapting the code, not autofixes.
+- Check saved changes with `aurelia_diagnostic_overview`, then inspect
+  `aurelia_app_diagnostics` for affected files, including consumers.
+  Read selection and coverage and follow relevant pages. These results
+  cannot establish what ran in a browser.
+- If `aurelia_project_configurations` lists view=framework, use it for the
+  selected project before comparing an explicit target. For a router-only
+  comparison use view=router-migration if available. If checking Vite
+  settings, compare the build and serve views when supported. Static
+  configuration doesn't establish execution.
+```
+
+## Authoring choices for either interface
+
+Apply the conventions of the app you are editing. The following defaults
+are useful when there isn't already a project decision:
 
 - Prefer platform HTML/browser semantics and native controls.
 - Keep local state on view-models. Put shared or longer-lived feature state and
@@ -90,9 +114,9 @@ Supported but narrow choices:
   interceptors, fetch cache policy, and portal-backed notification overlays are
   deliberate tools, not default answers.
 
-Deferred or docs-first lanes:
+When examples are not enough:
 
-- Use docs search/fetch and semantic-runtime diagnostics carefully for
+- Verify against the bundled docs and the app’s actual setup for
   state/store plugins, validation localization, lazy i18n namespaces, external
   auth SDK flows, persistence/offline queues, design-system governance, and
   broad migration/modernization.
@@ -102,54 +126,3 @@ Deferred or docs-first lanes:
   use Patterns, bundled docs, and semantic-runtime verification instead.
 - Do not revive Aurelia 1 `.delegate` or `.call`; semantic-runtime reports
   those removed binding commands as `AUR0713`.
-```
-
-## How This Relates To The MCP
-
-- `aurelia_pattern_menu` returns compact menu rows only.
-- `aurelia_pattern_example` returns source, assumptions, handoff notes, stable
-  docs refs where available, and compact `support.followUp` hints.
-- `aurelia_docs_search` and `aurelia_docs_fetch` read the bundled Aurelia docs
-  snapshot.
-- Semantic-runtime tools inspect the real target app after adaptation. They are
-  the verification substrate for Patterns.
-
-## Release Taxonomy
-
-Endorsed defaults:
-
-- native/platform HTML;
-- template bindings and local view-model state;
-- injected DI services for shared state and commands;
-- typed fetch/data service boundaries;
-- router transactions, route-context parameter reads, and shell progress;
-- ordinary component inputs and light-DOM composition.
-
-Supported exceptional or narrow lanes:
-
-- child `CustomEvent` output for visible parent-child UI events;
-- DOM refs for narrow browser APIs;
-- attribute transfer for native wrappers;
-- validation-plugin forms and server validation error merging;
-- i18n locale service and stable translation keys;
-- dialog/modal confirm or edit flows;
-- virtual-repeat for client-owned large lists;
-- server-owned filtering, sorting, pagination, and URL query-state;
-- auth/session route guard UX with server-side authorization enforcement;
-- custom attributes and template controllers for reusable resource behavior;
-- dynamic composition for bounded known component choices;
-- fetch interceptors/cache policies with explicit lifetime and policy;
-- portal-backed notification overlays.
-
-Deferred gaps:
-
-- state/store plugins;
-- validation localization and generated/schema-driven validation;
-- lazy i18n namespace loading and route-title localization;
-- external auth SDK token refresh and permission policy;
-- persistence, browser storage, and offline queues;
-- advanced accessibility such as focus traps and roving tabindex;
-- design-system or component-library governance;
-- broad migration and fixer/edit-planning flows;
-- `@aurelia/router-direct`;
-- old public `app-builder` or `source-lowering` grammar.
