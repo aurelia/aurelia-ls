@@ -201,10 +201,11 @@ export function checkerParameterForArgumentIndex(
   argumentIndex: number,
 ): ts.Symbol | null {
   const parameters = signature.getParameters();
-  if (parameters.length === 0) {
-    return null;
-  }
-  return parameters[argumentIndex] ?? parameters[parameters.length - 1] ?? null;
+  if (argumentIndex < parameters.length) return parameters[argumentIndex] ?? null;
+  // An overload fallback can keep a shorter JS signature. It supplies no
+  // contextual type for excess arguments unless the last parameter is rest.
+  const last = parameters.at(-1);
+  return last && checkerSymbolIsRestParameter(last) ? last : null;
 }
 
 /** Returns whether the signature ends in a rest parameter. */
