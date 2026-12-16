@@ -258,6 +258,59 @@ test('diagnoses invalid option values, incompatible guarantees and duplicate nor
   expect(await options(hybrid + '["src/a.html","./src/b.html"]')).toEqual([]);
 }, 30_000);
 
+test('callback-only receipts require a callable handler, not receipt emission or a callback invocation', async () => {
+  const root = await files({ 'vite.config.ts': config(preset) });
+  const file = path.join(root, 'vite.config.ts');
+  const overlay = new MutableProjectSourceOverlay();
+  const session = workspace(root, ['.'], overlay);
+  const inspect = async (receipt: string, command: 'build' | 'serve' = 'build') => {
+    const text = config('aot({provider:new Provider(),receipt:{' + receipt + '}})');
+    overlay.write(file, text);
+    const result = await session.run(context => read(context, command));
+    expect(result.status).toBe('aot');
+    return result.diagnostics.map(({ code, severity, source }) => [code, severity, text.slice(source!.start, source!.end)]);
+  };
+  for (const command of ['build', 'serve'] as const) {
+    expect(await inspect('fileName:false', command)).toEqual([['AOT_RECEIPT_CALLBACK_REQUIRED', 'error', 'fileName:false']]);
+    expect(await inspect('fileName:false, onReceipt:null', command))
+      .toEqual([['AOT_RECEIPT_CALLBACK_REQUIRED', 'error', 'onReceipt:null']]);
+  }
+  expect(await inspect('fileName:false, onReceipt:globalThis.report'))
+    .toEqual([['AOT_RECEIPT_CALLBACK_UNRESOLVED', 'warning', 'onReceipt:globalThis.report']]);
+  expect(await inspect('fileName:false, onReceipt:()=>{}')).toEqual([]);
+  expect(await inspect('fileName:false, async onReceipt(receipt, decision) { throw Error("not called"); }')).toEqual([]);
+  expect(await inspect('fileName:"report.json"')).toEqual([]);
+  expect(await inspect('')).toEqual([]);
+}, 30_000);
+
+test('distinguishes known invalid preset inputs from unresolved runtime values', async () => {
+  const root = await files({ 'vite.config.ts': config(preset) });
+  const overlay = new MutableProjectSourceOverlay();
+  const session = workspace(root, ['.'], overlay);
+  const inspect = async (fields: string) => {
+    const text = config('aot({' + fields + '})');
+    overlay.write(path.join(root, 'vite.config.ts'), text);
+    const result = await session.run(context => read(context));
+    return result.diagnostics.map(({ code, severity, source }) => [code, severity, text.slice(source!.start, source!.end)]);
+  };
+  expect(await inspect('provider:{}')).toEqual([['AOT_PROVIDER_REQUIRED', 'error', 'provider:{}']]);
+  expect(await inspect('provider:{openBuild:42}')).toEqual([['AOT_PROVIDER_REQUIRED', 'error', 'openBuild:42']]);
+  expect(await inspect('provider:{openBuild:globalThis.build}')).toMatchObject([['AOT_PROVIDER_UNRESOLVED', 'warning', expect.any(String)]]);
+  const provider = 'provider:new Provider(),';
+  expect(await inspect(provider + 'runtimeTemplates:null')).toEqual([['AOT_RUNTIME_TEMPLATES_MODE', 'error', 'runtimeTemplates:null']]);
+  expect(await inspect(provider + 'frameworkLinks:false')).toEqual([['AOT_INVALID_OPTION', 'error', 'frameworkLinks:false']]);
+  expect(await inspect(provider + 'frameworkLinks:{protocol:2}')).toEqual([['AOT_INVALID_OPTION', 'error', 'protocol:2']]);
+  expect(await inspect(provider + 'frameworkLinks:globalThis.recipe')).toEqual([['AOT_LINKS_UNRESOLVED', 'warning', 'frameworkLinks:globalThis.recipe']]);
+  const hybrid = provider + 'compilationMode:"hybrid",runtimeTemplates:';
+  expect(await inspect(hybrid + '["src/root.html",3]')).toEqual([['AOT_HYBRID_TEMPLATES', 'error', '3']]);
+  expect(await inspect(hybrid + '[{}]')).toEqual([['AOT_HYBRID_TEMPLATES', 'error', '{}']]);
+  for (const selectors of ['[, "src/app.html"]', '"src/app.html"']) {
+    expect(await inspect(hybrid + selectors)).toEqual([['AOT_HYBRID_TEMPLATES', 'error', 'runtimeTemplates:' + selectors]]);
+  }
+  expect(await inspect(hybrid + '[globalThis.html]'))
+    .toEqual([['AOT_RUNTIME_TEMPLATES_UNRESOLVED', 'warning', 'runtimeTemplates:[globalThis.html]']]);
+}, 30_000);
+
 test('command-independent ownership is common per-file reach, never union of the two plugin lists', async () => {
   const workspaceRoot = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern-convention-minimal-app');
   const overlay = new MutableProjectSourceOverlay();

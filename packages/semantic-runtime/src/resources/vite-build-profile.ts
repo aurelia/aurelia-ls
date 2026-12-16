@@ -7,7 +7,10 @@ import type {
 import type { StaticProjectEvaluationGeneration } from '../evaluation/project-evaluation.js';
 import { ComputationReadValidationScope } from '../kernel/computation-lifecycle.js';
 import { closedStaticValueMemberValue, readStaticValueProperty } from '../evaluation/property-access.js';
-import { EvaluationUndefined, EvaluationValueKind, type EvaluationObjectValue, type EvaluationValue } from '../evaluation/values.js';
+import {
+  EvaluationUndefined, EvaluationValueKind, isEvaluationPrimitiveValue, readEvaluationCallability,
+  type EvaluationObjectValue, type EvaluationValue,
+} from '../evaluation/values.js';
 import { isExactRuntimeTemplatePath } from './runtime-template-path.js';
 import {
   ConventionPluginOptionsState,
@@ -151,14 +154,20 @@ function readAotOptions(
     : member(object, key);
   const at = (key: string) => object?.properties.get(key)?.node ?? call;
   const provider = read('provider');
-  if (present(provider) === false) {
-    report('AOT_PROVIDER_REQUIRED', 'error',
-      'Pass provider: new SemanticAotArtifactProvider() from @aurelia-ls/aot to aureliaAot.', at('provider'));
-  } else if (provider == null || !host.isSemanticArtifactProvider(provider)) {
-    report('AOT_PROVIDER_UNRESOLVED', 'warning',
-      'Cannot establish the artifact provider. Verify its implementation or use SemanticAotArtifactProvider from @aurelia-ls/aot.',
-      at('provider'));
+  if (provider == null || !host.isSemanticArtifactProvider(provider)) {
+    const custom = provider?.kind === EvaluationValueKind.Object ? provider : null;
+    const openBuild = custom == null ? null : member(custom, 'openBuild');
+    if (present(provider) === false || (openBuild != null && readEvaluationCallability(openBuild) === false)) {
+      report('AOT_PROVIDER_REQUIRED', 'error',
+        'Pass a provider implementing openBuild(), such as new SemanticAotArtifactProvider() from @aurelia-ls/aot.',
+        custom?.properties.get('openBuild')?.node ?? at('provider'));
+    } else {
+      report('AOT_PROVIDER_UNRESOLVED', 'warning',
+        'Cannot establish the artifact provider. Verify its implementation or use SemanticAotArtifactProvider from @aurelia-ls/aot.',
+        at('provider'));
+    }
   }
+  checkReceipt(read('receipt'), at('receipt'), report);
   function option<T extends string>(key: string, choices: readonly T[]): T | null {
     const value = read(key);
     if (value?.kind === EvaluationValueKind.Undefined) return choices[0]!;
@@ -174,9 +183,7 @@ function readAotOptions(
   const compilationMode = option('compilationMode', ['strict', 'compatible', 'hybrid']);
   const runtimeConfiguration = option('runtimeConfiguration', ['preserve', 'replace-explicit', 'require-replaceable']);
   const compilerTarget = option('compilerTarget', ['rc2', 'post-rc2-preview']);
-  const frameworkLinks = present(read('frameworkLinks'));
-  if (frameworkLinks == null) report('AOT_LINKS_UNRESOLVED', 'warning',
-    'Verify frameworkLinks. Rewriting needs an exact production package recipe.', at('frameworkLinks'));
+  const frameworkLinks = readFrameworkLinks(read('frameworkLinks'), at('frameworkLinks'), report);
   const templates = read('runtimeTemplates');
   const target = at('runtimeTemplates');
   const hybrid = compilationMode === 'hybrid';
@@ -186,7 +193,7 @@ function readAotOptions(
       'Remove conventions.defaultShadowOptions for hybrid compilation. It can change light DOM projection across a runtime template boundary.',
       plugin.options.value.properties.get('defaultShadowOptions')?.node ?? call);
   }
-  if (!hybrid && compilationMode != null && templates != null && templates.kind !== EvaluationValueKind.Undefined) {
+  if (!hybrid && compilationMode != null && present(templates) != null && templates?.kind !== EvaluationValueKind.Undefined) {
     report('AOT_RUNTIME_TEMPLATES_MODE', 'error', 'Remove runtimeTemplates or set compilationMode to hybrid.', target);
   }
   if (hybrid && (runtimeConfiguration != null && runtimeConfiguration !== 'preserve' || frameworkLinks)) {
@@ -206,6 +213,41 @@ function readAotOptions(
     runtimeTemplateCount: runtimeTemplates?.length ?? null,
     runtimeTemplates: runtimeTemplates?.slice(0, 8) ?? null,
   };
+}
+
+/** A callback-only receipt is a request, never evidence the callback ran. */
+function checkReceipt(receipt: EvaluationValue | null, node: ts.Node, report: Report): void {
+  if (receipt?.kind !== EvaluationValueKind.Object) return;
+  const name = member(receipt, 'fileName');
+  if (name?.kind !== EvaluationValueKind.Boolean || name.value) return;
+  const callback = member(receipt, 'onReceipt');
+  const callable = callback == null ? null : readEvaluationCallability(callback);
+  const at = receipt.properties.get('onReceipt')?.node ?? receipt.properties.get('fileName')?.node ?? node;
+  if (callable === false) {
+    report('AOT_RECEIPT_CALLBACK_REQUIRED', 'error',
+      'With receipt.fileName: false, provide a receipt.onReceipt callback or omit receipt.', at);
+  } else if (callable == null) {
+    report('AOT_RECEIPT_CALLBACK_UNRESOLVED', 'warning',
+      'Verify that receipt.onReceipt is a function when receipt.fileName is false.', at);
+  }
+}
+
+/** Only establish the request and its protocol. Graph and byte validation belong to the adapter. */
+function readFrameworkLinks(value: EvaluationValue | null, node: ts.Node, report: Report): boolean | null {
+  if (present(value) === false) return false;
+  const recipe = value?.kind === EvaluationValueKind.Object ? value : null;
+  const protocol = recipe == null ? null : member(recipe, 'protocol');
+  if (protocol?.kind === EvaluationValueKind.Number && protocol.value === 1) return true;
+  if ((value != null && isEvaluationPrimitiveValue(value)) || (protocol != null && isEvaluationPrimitiveValue(protocol))) {
+    report('AOT_INVALID_OPTION', 'error',
+      'Pass a frameworkLinks recipe with protocol: 1, or omit frameworkLinks. It is not a boolean switch.',
+      recipe?.properties.get('protocol')?.node ?? node);
+    return null;
+  }
+  report('AOT_LINKS_UNRESOLVED', 'warning',
+    'Verify frameworkLinks. Rewriting needs an exact production package recipe.', node);
+  // An opaque recipe object still requests links; the other command guards apply.
+  return present(value);
 }
 
 /** Match the selected preset's Vite guard, not a general validation of Vite options. */
@@ -255,12 +297,22 @@ function readTemplates(value: EvaluationValue | null, hybrid: boolean, node: ts.
     if (hybrid) report('AOT_HYBRID_TEMPLATES', 'error', 'Specify at least one exact root-relative .html path in runtimeTemplates.', node);
     return [];
   }
-  if (value?.kind === EvaluationValueKind.Null) {
-    report('AOT_HYBRID_TEMPLATES', 'error', 'runtimeTemplates must be an array of exact root-relative .html paths, not null.', node);
+  if (value?.kind !== EvaluationValueKind.Array && present(value) != null && value?.kind !== EvaluationValueKind.BoundaryObject) {
+    if (hybrid) report('AOT_HYBRID_TEMPLATES', 'error', 'runtimeTemplates must be an array of exact root-relative .html paths.', node);
     return null;
   }
-  if (value?.kind !== EvaluationValueKind.Array || !value.isDense || value.mayHaveUnknownOrder
-    || value.elements.some(e => e.value.kind !== EvaluationValueKind.String)) {
+  if (hybrid && value?.kind === EvaluationValueKind.Array && value.hasExactElementPositions) {
+    const invalid = value.elements.find(e => !e.openSeams.length && present(e.value) != null
+      && e.value.kind !== EvaluationValueKind.String && e.value.kind !== EvaluationValueKind.StringPattern
+      && e.value.kind !== EvaluationValueKind.BoundaryObject);
+    if (invalid != null || !value.isDense) {
+      report('AOT_HYBRID_TEMPLATES', 'error', 'Use an array of exact .html paths without holes or non-string entries.',
+        invalid?.expression ?? node);
+      return null;
+    }
+  }
+  if (value?.kind !== EvaluationValueKind.Array || !value.isDense
+    || value.elements.some(e => e.openSeams.length || e.value.kind !== EvaluationValueKind.String)) {
     report('AOT_RUNTIME_TEMPLATES_UNRESOLVED', 'warning', 'Use a static list of exact .html paths for runtimeTemplates.', node);
     return null;
   }
