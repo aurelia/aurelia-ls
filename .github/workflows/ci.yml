@@ -283,6 +283,9 @@ jobs:
         continue-on-error: true
         run: pnpm --filter @aurelia-ls/mcp contract:continuation-pass-through
 
+      - name: Pin the docs manifest timestamp to the release source
+        run: git log -1 --format='SOURCE_DATE_EPOCH=%ct' >> "$GITHUB_ENV"
+
       - name: Pack MCP release tarball
         id: mcp_pack
         continue-on-error: true

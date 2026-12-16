@@ -72,7 +72,8 @@ export function createAureliaUserDocsSnapshot(options: DocsSnapshotOptions): Doc
     fs.rmSync(manifestPath, { force: true });
   }
 
-  const relativePaths = discoverCorpusFiles(sourceRootDir);
+  // The aggregate digest must not depend on the machine's directory collation.
+  const relativePaths = discoverCorpusFiles(sourceRootDir).sort();
   const files: DocsSnapshotFile[] = [];
   let totalBytes = 0;
   let markdownFileCount = 0;
@@ -119,7 +120,8 @@ export function createAureliaUserDocsSnapshot(options: DocsSnapshotOptions): Doc
     corpusId: AURELIA_USER_DOCS_CORPUS_ID,
     generatedAt: options.generatedAt ?? new Date().toISOString(),
     source: {
-      sourceRootDir,
+      // File paths are relative to the supplied corpus, not the packer's checkout.
+      sourceRootDir: '.',
       ...(options.sourceRevision !== undefined ? { sourceRevision: options.sourceRevision } : {})
     },
     snapshot: {

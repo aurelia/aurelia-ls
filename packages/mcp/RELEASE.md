@@ -28,7 +28,13 @@ doesn't establish that either executable in that archive works.
   and a manifest at `docs/aurelia-user-docs.manifest.json`. Check the
   source revision and hashes. To package another checkout, supply
   `AURELIA_DOCS_USER_DOCS_ROOT`. Set `AURELIA_DOCS_SOURCE_REVISION` only
-  to identify the actual docs source used.
+  to identify the actual docs source used. The local pack log shows the
+  actual path; the archive identifies the corpus root as `.`.
+- CI sets `SOURCE_DATE_EPOCH` to the release commit time (Unix seconds).
+  To repeat that locally with the same inputs and tooling, set
+  `$env:SOURCE_DATE_EPOCH = git log -1 --format=%ct` before packing.
+  Otherwise the manifest uses the current time. Always compare actual
+  archive hashes, even for builds from the same commit.
 - `AURELIA_MCP_RELEASE_DIR` selects another staging directory.
   `AURELIA_MCP_RELEASE_VERSION` overrides the packaged version for rehearsals.
   Neither changes the published install links.

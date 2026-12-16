@@ -35,12 +35,39 @@ void test('snapshot and live docs keep regular reparse files without following l
     const manifest = createAureliaUserDocsSnapshot({ sourceRootDir: source, outputRootDir: output });
     assert.deepEqual(manifest.files.map(file => file.relativePath).sort(), ['TOC.md', 'guide.md']);
     for (const corpus of [readDocsCorpusFromFileSystem(source), readBundledAureliaUserDocsCorpus(output)]) {
-      assert.deepEqual(corpus.files, manifest.files);
+      assert.deepEqual(new Set(corpus.files), new Set(manifest.files));
       assert.deepEqual(corpus.navigation.targetPaths, ['guide.md']);
     }
   } finally {
     t.mock.restoreAll();
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+void test('the same docs produce an identical manifest across checkout roots in ordinal path order', () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'patterns-portable-'));
+  try {
+    const build = (name: string) => {
+      const sourceRootDir = path.join(temp, name, 'docs');
+      const outputRootDir = path.join(temp, name, 'out');
+      fs.mkdirSync(path.join(sourceRootDir, 'a'), { recursive: true });
+      // A depth-first walk emits a/page.md before a.md on many machines.
+      for (const file of ['a/page.md', 'a.md', 'TOC.md']) {
+        fs.writeFileSync(path.join(sourceRootDir, file), file);
+      }
+      const manifest = createAureliaUserDocsSnapshot({
+        sourceRootDir,
+        outputRootDir,
+        generatedAt: '2026-06-15T00:00:00.000Z',
+        sourceRevision: 'same-source'
+      });
+      assert.deepEqual(manifest.source, { sourceRootDir: '.', sourceRevision: 'same-source' });
+      assert.deepEqual(manifest.files.map(file => file.relativePath), ['TOC.md', 'a.md', 'a/page.md']);
+      return fs.readFileSync(path.join(outputRootDir, AURELIA_USER_DOCS_MANIFEST_FILE), 'utf8');
+    };
+    assert.equal(build('checkout'), build('another directory'));
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
   }
 });
 

@@ -73,6 +73,7 @@ export function verifyDocs(root) {
   const manifest = readJson(path.join(root, snapshotRoot + '.manifest.json'));
   const { snapshot, files } = manifest;
   assert.equal(manifest.corpusId, 'aurelia-user-docs');
+  assert.equal(manifest.source.sourceRootDir, '.', 'The release must not include the build machine path');
   assert.equal(snapshot.rootRelativePath, snapshotRoot);
   const dir = path.join(root, snapshotRoot);
   const installed = readdirSync(dir, { recursive: true, withFileTypes: true })
@@ -81,7 +82,7 @@ export function verifyDocs(root) {
       assert(lstatSync(path.join(entry.parentPath, entry.name)).isFile());
       return path.relative(dir, path.join(entry.parentPath, entry.name)).split(path.sep).join('/');
     }).sort();
-  assert.deepEqual(files.map(f => f.relativePath).sort(), installed, 'Bundled doc list differs from manifest');
+  assert.deepEqual(files.map(f => f.relativePath), installed, 'Expected every bundled doc in ordinal path order');
   assert(installed.includes('TOC.md'));
   assert.equal(files.length, snapshot.fileCount);
   assert.equal(installed.filter(name => name.endsWith('.md')).length, snapshot.markdownFileCount);

@@ -45,9 +45,15 @@ const docsSourceRoot = path.resolve(
   process.env.AURELIA_DOCS_USER_DOCS_ROOT ?? path.join(workspaceRoot, 'aurelia/docs/user-docs'),
 );
 const docsSourceRevision = process.env.AURELIA_DOCS_SOURCE_REVISION ?? readGitRevisionForPath(docsSourceRoot);
+const epoch = process.env.SOURCE_DATE_EPOCH;
+const timestamp = epoch === undefined ? undefined : new Date(Number(epoch) * 1000);
+if (timestamp && (!/^\d+$/u.test(epoch) || !Number.isFinite(timestamp.getTime()))) {
+  throw new Error('SOURCE_DATE_EPOCH must be a nonnegative Unix timestamp in seconds within the Date range.');
+}
 const docsManifest = createAureliaUserDocsSnapshot({
   sourceRootDir: docsSourceRoot,
   outputRootDir: stageDir,
+  ...(timestamp ? { generatedAt: timestamp.toISOString() } : {}),
   ...(docsSourceRevision !== undefined ? { sourceRevision: docsSourceRevision } : {}),
 });
 
