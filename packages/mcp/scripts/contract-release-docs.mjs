@@ -27,13 +27,23 @@ const providerFiles = ['README', 'claude-code', 'claude-desktop', 'codex', 'curs
 
 assert.equal(AURELIA_MCP_SERVER_VERSION, packageJson.version, 'Source package and built server versions differ');
 assert.deepEqual(packageJson.bin, { 'au-mcp': './out/server.js' });
-assert.ok(readme.includes(packageJson.version), 'Identify the current source version');
+const versions = [...readme.matchAll(/\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?/g)].map(match => match[0]);
+assert.ok(versions.includes(packageJson.version), 'Identify the exact source version, including any prerelease suffix');
 assert.ok(release.includes(`aurelia-ls-mcp-${packageJson.version}.tgz`), 'Local probe path must match the source build');
 assert.ok(readme.includes('docs/task-comparison.md') && readme.includes('docs/ai-authoring.md'));
 assert.ok((await read('docs/providers/README.md')).includes('../ai-authoring.md'));
 assert.ok(readme.includes(`release-notes/mcp-v${publishedReleaseVersion}.md`));
 await fs.access(file(`release-notes/mcp-v${publishedReleaseVersion}.md`));
-if (!packageJson.version.includes('-')) await fs.access(file(`release-notes/mcp-v${packageJson.version}.md`));
+if (!packageJson.version.includes('-')) {
+  const notes = await read(`release-notes/mcp-v${packageJson.version}.md`);
+  assert.ok(notes.includes(`aurelia-ls-mcp-${packageJson.version}.tgz`), 'Identify the exact install artifact in release notes');
+  if (packageJson.version === '0.4.0') {
+    for (const cue of ['--expert', 'aurelia_workspace_overview', 'aurelia_map', 'au-query.js',
+      'docs/task-comparison.md', 'docs/providers/README.md']) {
+      assert.ok(notes.includes(cue), `Missing release transition cue: ${cue}`);
+    }
+  }
+}
 
 for (const name of ['../../README.md', '../../docs/getting-started.md', 'README.md', ...providerFiles]) {
   const text = await read(name);
@@ -42,6 +52,15 @@ for (const name of ['../../README.md', '../../docs/getting-started.md', 'README.
   for (const [, target] of links) assert.equal(target, hostedPath, `${name}: wrong MCP install URL`);
   if (packageJson.version !== publishedReleaseVersion) {
     assert.ok(!text.includes(`releases/tag/mcp-v${packageJson.version}`), `${name}: source tag is not published`);
+  }
+  // The guidance immediately following an install must work with *that*
+  // unflagged server. A new menu mentioned above the URL doesn't count.
+  if (['../../docs/getting-started.md', 'README.md', 'docs/providers/README.md'].includes(name)) {
+    const firstCall = text.slice(links[0].index + links[0][0].length).match(/`(aurelia_\w+)`/)?.[1];
+    const expected = publishedReleaseVersion === '0.3.4'
+      ? ['aurelia_app_query', 'aurelia_workspace_overview']
+      : ['aurelia_map', 'aurelia_check'];
+    assert.ok(expected.includes(firstCall), `${name}: ${firstCall} is not a starting call for hosted MCP ${publishedReleaseVersion}`);
   }
 }
 
@@ -144,9 +163,10 @@ for (const kind of previousKinds) {
 // Verify the operational release path, not display names of CI jobs.
 assert.equal(workspacePackage.scripts['bootstrap:aurelia'], 'npm --prefix aurelia ci --ignore-scripts && npm --prefix aurelia run build');
 const ci = await read('../../.github/workflows/ci.yml');
+const commands = new Set(ci.split(/\r?\n/).map(line => line.trim()));
 for (const command of ['contract:release-docs', 'contract:adversarial-surface', 'contract:patterns-semantic',
   'contract:continuation-pass-through', 'probe:stdio', 'release:pack', 'probe:release-tarball', 'probe:project-local-install']) {
-  assert.ok(packageJson.scripts[command] && ci.includes(`pnpm --filter @aurelia-ls/mcp ${command}`), `Missing CI check: ${command}`);
+  assert.ok(packageJson.scripts[command] && commands.has(`run: pnpm --filter @aurelia-ls/mcp ${command}`), `Missing CI check: ${command}`);
   if (!command.startsWith('contract:')) assert.ok(release.includes(command), `Missing release step: ${command}`);
 }
 assert.ok(release.includes('contract:release') && ci.includes('aurelia-ls-mcp-release'));

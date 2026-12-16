@@ -17,7 +17,7 @@ pnpm --filter @aurelia-ls/mcp contract:release
 pnpm --filter @aurelia-ls/mcp release:pack
 ```
 
-Record the exact `tarballPath` printed by the pack step. The default
+Record the exact `tarballPath` and `tarballSha256` printed by the pack step. The default
 destination is `packages/mcp/.release`. A successful source build alone
 doesn't establish that either executable in that archive works.
 
@@ -35,8 +35,11 @@ doesn't establish that either executable in that archive works.
 
 ## Verify the archived bytes
 
-Pass that exact path rather than relying on a directory's newest file.
-Use an absolute path because pnpm runs the scripts in the package directory.
+Pass that exact path. Use an absolute path because pnpm runs the scripts
+in the package directory. If no path is supplied, the probes look for
+the configured release version in the configured release directory.
+They never pick the newest file. Compare both reported hashes against
+the pack result, even if the filename and version have not changed.
 
 ```powershell
 $archive = (Resolve-Path 'packages/mcp/.release/aurelia-ls-mcp-0.4.0-dev.0.tgz').Path
@@ -74,15 +77,19 @@ Check these boundaries:
    test of every example. Keep the [agent guidance](docs/ai-authoring.md)
    aligned with the actual tools.
 
-The [CI workflow](../../.github/workflows/ci.yml) runs the release
-checks and uploads the `aurelia-ls-mcp-release` workflow artifact. That
-is not a GitHub Release. Check the probe outcomes, not just artifact
-availability.
+The [CI workflow](../../.github/workflows/ci.yml) passes the packer's archive
+path and SHA-256 to both probes. After both pass, it uploads only that
+file as the `aurelia-ls-mcp-release` workflow artifact. That is not a
+GitHub Release. Check the overall job outcome too: a separate source
+or documentation check can still fail.
 
 ## When preparing a release
 
 - Choose the release version separately from these development builds.
-  Update the source package version and server identity together. Write
+  Update the source package version and the server identity in
+  `src/tool-contracts.ts` together. Update the source version in the
+  package README and this guide's local tarball example. Keep the
+  hosted version and active install URLs unchanged at this stage. Write
   `release-notes/mcp-v<VERSION>.md` with the exact install artifact,
   changed tool names, CLI entry, the compatibility mode and links to
   the matching reference and provider guides. Leave historical notes
@@ -105,5 +112,9 @@ availability.
   [root README](../../README.md), [Getting Started](../../docs/getting-started.md),
   the [package README](README.md) and [provider guides](docs/providers/README.md).
   Update the interface descriptions and examples too, not just the URLs.
+  For the 0.4.0 transition, verify that the first tool call after installing
+  the hosted build is `aurelia_map` or `aurelia_check`, not a query that
+  now needs `--expert`. Review the agent workflow and authoring instructions,
+  the task reference and the current release summary together.
   Re-run `pnpm --filter @aurelia-ls/mcp contract:release-docs`.
   Preserve the instructions for users still on the previous release.
