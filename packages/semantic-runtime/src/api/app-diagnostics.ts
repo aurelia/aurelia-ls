@@ -229,6 +229,7 @@ export function appDiagnosticSummaryRows(
       cluster.sourceRoles.set(row.sourceRole, (cluster.sourceRoles.get(row.sourceRole) ?? 0) + 1);
     }
     if (row.source != null && cluster.sampleSources.length < 3 && !cluster.sampleSources.some((source) => source.label === row.source?.label)) {
+      if (cluster.sampleSources.length === 0) cluster.sampleSummary = row.summary;
       cluster.sampleSources.push(row.source);
     }
   }
@@ -265,7 +266,7 @@ interface DiagnosticSummaryCluster {
   count: number;
   readonly sourceFiles: Set<string>;
   readonly sourceRoles: Map<string, number>;
-  readonly sampleSummary: string;
+  sampleSummary: string;
   readonly sampleSources: SemanticSourceReference[];
 }
 
