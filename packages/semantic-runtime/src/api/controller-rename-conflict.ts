@@ -113,10 +113,11 @@ export function controllerRenameConflict(
 ): { message: string; uncertain: boolean } | null {
   if (newName === oldName) return null;
   const hooks = routerHookUses(emission, oldName, newName);
-  const lifecycle = [componentLifecycleHookName(oldName), newName == null ? null : componentLifecycleHookName(newName)];
-  const elementHook = lifecycle[0] ?? lifecycle[1];
+  const oldHook = componentLifecycleHookName(oldName);
+  const newHook = newName == null ? null : componentLifecycleHookName(newName);
+  const elementHook = oldHook ?? newHook;
   // Only custom elements have the pre/post node-creation hydration phases.
-  const attributeHook = lifecycle.find(name => name != null
+  const attributeHook = [oldHook, newHook].find(name => name != null
     && name !== ComponentLifecycleHookName.Hydrating && name !== ComponentLifecycleHookName.Hydrated);
   // Disabling the click listener on an external link doesn't remove the URL write.
   type Writer = { key: string | null; load: HydrateAttributeInstruction };
@@ -163,13 +164,13 @@ export function controllerRenameConflict(
     const key = sourceKey(describeAddress(store, member.memberSourceAddressHandle));
     if (key == null || !declarations.has(key)) continue;
     if (componentHook) {
-      const owner = definition instanceof CustomElementDefinition ? 'element' : 'attribute';
-      const action = componentHook === oldName
+      const kind = definition instanceof CustomElementDefinition ? 'element' : 'attribute';
+      const action = componentHook === oldHook
         ? 'Keep an intended hook and delegate to a helper, or manually rename conflicting data and verify the component.'
         : `Renaming '${oldName}' to '${componentHook}' would capture this hook, even for a non-function property. Choose a different name.`;
       return {
         uncertain: false,
-        message: `Aurelia looks up the '${componentHook}' lifecycle hook on custom ${owner} '${definition.name}' by name. ${action}`,
+        message: `Aurelia looks up the '${componentHook}' lifecycle hook on custom ${kind} '${definition.name}' by name. ${action}`,
       };
     }
     if (hook) {
