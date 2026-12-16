@@ -149,3 +149,41 @@ test('a possible wrapped watch leaves ordinary element lookup closed but require
     }));
   } finally { dispose(); }
 }, 60_000);
+
+test('uses the computed static key at class creation, including inherited shadowing and disjoint symbols', async () => {
+  const { root, save, dispose } = routerReviewApp();
+  save('app.html', '<p>Ready</p>');
+  const app = (field: string) => `${start}
+    class Base { static watches = [{ expression: 'baseName', callback: 'changed' }]; changed() {} }
+    let slot = 'watches';
+    declare function unknown(): string;
+    @customElement({ name: 'app-root', template })
+    class App extends Base { ${field} }
+    slot = 'other';
+    ${mount}`;
+  try {
+    for (const [field, expected] of [
+      ["static ['watches'] = [{ expression: 'station', callback: 'changed' }];", 'station'],
+      ["static [slot] = [{ expression: 'atCreation', callback: 'changed' }];", 'atCreation'],
+    ]) {
+      save('app.ts', app(field));
+      const batch = await handoff(root);
+      expect(batch.runtimeRegistrationRequirements.resources.reasons, field).toEqual([]);
+      expect([...new Set(batch.watcherExpressions.map(entry => entry.source))], field).toEqual([expected]);
+    }
+    // Other definition fields can still have their own open seams. Only the
+    // string watch slot is known to be disjoint from this library symbol.
+    save('app.ts', app("static [Symbol.toStringTag] = 'watches';"));
+    const disjoint = await handoff(root);
+    expect([...new Set(disjoint.watcherExpressions.map(entry => entry.source))]).toEqual(['baseName']);
+    expect(disjoint.runtimeRegistrationRequirements.resources.reasons).not.toContainEqual(expect.objectContaining({
+      summary: expect.stringContaining("controller watch for 'app-root'"),
+    }));
+    save('app.ts', app('static [unknown()] = [];'));
+    const uncertain = await handoff(root);
+    expect(uncertain.watcherExpressions).toEqual([]);
+    expect(uncertain.runtimeRegistrationRequirements.resources.reasons).toContainEqual(expect.objectContaining({
+      reasonKind: 'compiler-handoff-unavailable', summary: expect.stringContaining('watch metadata is unresolved'),
+    }));
+  } finally { dispose(); }
+}, 60_000);

@@ -16,8 +16,10 @@ import {
   readStaticOwnProperty,
   readStaticValueProperty,
 } from '../evaluation/property-access.js';
-import { hasStaticModifier } from '../evaluation/ts-syntax.js';
+import { hasStaticModifier, unwrapExpression } from '../evaluation/ts-syntax.js';
 import {
+  EvaluationObjectPropertyPresence,
+  EvaluationObjectPropertyState,
   EvaluationValueKind,
   type EvaluationValue,
 } from '../evaluation/values.js';
@@ -716,6 +718,38 @@ function watchMethodNameExpression(methodName: string, addressHandle: AddressHan
   );
 }
 
+/** A computed key was evaluated when the class was created. Replaying a mutable
+ * identifier against the end-of-module environment can select the wrong key. */
+function computedWatchSlot(
+  context: ResourceRecognitionContext,
+  owner: ts.ClassLikeDeclarationBase,
+  member: ts.ClassElement,
+  name: ts.ComputedPropertyName,
+): boolean | null {
+  const key = unwrapExpression(name.expression);
+  if (ts.isStringLiteralLike(key)) return key.text === 'watches';
+  if (ts.isNumericLiteral(key)) return false;
+  const value = owner.name && context.evaluation.environment.readValue(owner.name.text);
+  if (value?.kind === EvaluationValueKind.Class && value.declaration === owner) {
+    for (const slot of value.properties.values()) {
+      if (slot.node === member && slot.state === EvaluationObjectPropertyState.Closed
+        && slot.presence === EvaluationObjectPropertyPresence.Present) return slot.name === 'watches';
+    }
+  }
+  // Symbol.toStringTag and friends are disjoint from string keys. Require
+  // the actual global and library property, not a local object named Symbol.
+  const types = context.typeSystem;
+  if (types && ts.isPropertyAccessExpression(key) && ts.isIdentifier(key.expression) && key.expression.text === 'Symbol') {
+    const global = types.readProgramSymbolAtLocation(key.expression)?.valueDeclaration;
+    const property = types.readProgramSymbolAtLocation(key.name)?.valueDeclaration;
+    const type = types.readProgramTypeAtLocation(key);
+    if (global && property && type && (type.flags & ts.TypeFlags.ESSymbolLike) !== 0
+      && types.program.isSourceFileDefaultLibrary(global.getSourceFile())
+      && types.program.isSourceFileDefaultLibrary(property.getSourceFile())) return false;
+  }
+  return null;
+}
+
 function readStaticWatches(
   store: KernelStore,
   context: ResourceRecognitionContext,
@@ -726,7 +760,17 @@ function readStaticWatches(
   provenanceHandle: ProvenanceHandle,
 ): readonly WatchEntryRead[] {
   for (const owner of chain) {
-    const member = owner.members.find(candidate => hasStaticModifier(candidate) && memberName(candidate) === 'watches');
+    let member: ts.ClassElement | undefined;
+    for (const candidate of owner.members) {
+      if (!hasStaticModifier(candidate) || !candidate.name) continue;
+      const selected = ts.isComputedPropertyName(candidate.name)
+        ? computedWatchSlot(context.readNodeContext(owner), owner, candidate, candidate.name)
+        : memberName(candidate) === 'watches';
+      if (selected == null) return [openWatchEntry('A computed static key can shadow the watch list.', candidate)];
+      if (!selected) continue;
+      if (member) return [openWatchEntry('Multiple declarations can supply the static watch list.', candidate)];
+      member = candidate;
+    }
     if (!member) continue;
     if (!ts.isPropertyDeclaration(member) || !member.initializer) {
       return [openWatchEntry('Static watches are not an initialized field.', member)];
