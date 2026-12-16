@@ -59,6 +59,11 @@ export async function probeDefault(client, workspaceRoot) {
   const { tools, nextCursor } = await client.listTools();
   assert.equal(nextCursor, undefined);
   assert.deepEqual(tools.map(t => t.name).sort(), [...tasks].sort(), 'Unexpected default tool surface');
+  const instructions = client.getInstructions();
+  assert.match(instructions, /\baurelia_map\b/);
+  for (const name of instructions.match(/\baurelia_\w+/g)) {
+    assert(tasks.includes(name), 'Startup directs the client to an unavailable tool: ' + name);
+  }
   for (const tool of tools) {
     assert.equal(tool.annotations?.readOnlyHint, true, tool.name);
     if (!tool.name.endsWith('_guidance')) assert(tool.inputSchema.required.includes('workspaceRoot'), tool.name);

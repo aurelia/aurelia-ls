@@ -70,13 +70,25 @@ export async function probeDependencyInstall(client, expert, launch, typescriptV
     const installed = await checkBothSurfaces();
     assert.equal(installed.typeScript.versionRelation, 'same-version-different-package');
     assert.equal(installed.typeScript.workspace.version, typescriptVersion);
+    const analyzer = await realpath(path.join(launch.cwd, 'node_modules/typescript/package.json'));
+    const application = await realpath(path.join(workspaceRoot, 'node_modules/typescript/package.json'));
+    assert.notEqual(analyzer, application);
+    assert.equal(await realpath(installed.typeScript.analyzer.packageJsonPath), analyzer);
+    assert.equal(await realpath(installed.typeScript.workspace.packageJsonPath), application);
     assert.deepEqual(installed.rows, [], 'The task check must withdraw the missing import too');
     const cli = cliCheck(launch, workspaceRoot, templatePath);
     expectMissingMember(cli.value);
-    assert.equal(cli.value.typeScript.versionRelation, 'same-version-different-package');
+    assert.deepEqual(cli.value.typeScript, installed.typeScript);
 
     await writeFile(path.join(workspaceRoot, templatePath), original);
     await probeMember(client, await templateFile(workspaceRoot, templatePath), 'src/app.ts');
+    return {
+      typescript: typescriptVersion,
+      before: missing.typeScript.versionRelation,
+      after: installed.typeScript.versionRelation,
+      withdrawn: 'TS2307',
+      retained: { member: 'missingMessage', path: templatePath, start, end: start + 'missingMessage'.length },
+    };
   } finally {
     await rm(workspaceRoot, { recursive: true, force: true });
   }

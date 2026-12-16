@@ -47,14 +47,55 @@ export async function probeMember(client, file, declaration) {
   assert.deepEqual(span(answer.value.activeSource), usage);
   assert.deepEqual(span(member.source), target);
 
-  const plan = await task(client, 'aurelia_rename', { ...location, newName: 'headline' });
+  const plan = await task(client, 'aurelia_rename', { ...location, newName: 'headline', expectedText: 'message' });
   assert.equal(plan.value.status, 'available');
+  assert.equal(plan.value.selectedText, 'message');
   assert.equal(plan.value.editCount, 2);
   assert.deepEqual(plan.value.edits.map(e => [...span(e.source), e.oldText, e.newText]).sort(),
     [usage, target].map(s => [...s, 'message', 'headline']).sort());
   assert.equal(await readFile(source, 'utf8'), model);
   assert.equal(await readFile(file.hostPath, 'utf8'), file.original);
-  return { projectKey, usage, target, typeScript: clean.value.typeScript };
+  return { projectKey, usage, target, typeScript: clean.value.typeScript, recheckCall: plan.value.recheckCall };
+}
+
+// Neither the selected text nor its location moved. Only the set of consumers changed.
+async function recheckRename(client, file, call) {
+  assert.equal(call.name, 'aurelia_rename');
+  assert.equal((await task(client, call.name, call.arguments)).value.editCount, 2);
+  const extra = file.original + '<p>${message}</p>\n';
+  return withSavedText(file, extra, async () => {
+    const { answer } = await invoke(client, call.name, call.arguments);
+    assert.equal(answer.result, 'invalid');
+    assert(!answer.value.edits?.length, 'Never offer a partial stale edit');
+    const { page, ...again } = call.arguments;
+    assert(page.cursor);
+    const { edits } = (await task(client, call.name, again)).value;
+    assert.equal(edits.length, 3);
+    assert(edits.some(edit => edit.source.path === file.filePath && edit.source.start === extra.lastIndexOf('message')));
+  });
+}
+
+// Hold the workspace unchanged across processes. Application generations
+// are local to the issuer; a continuation over the fixed catalog is portable.
+async function checkContinuations(client, fresh, workspaceRoot) {
+  const start = { workspaceRoot, view: 'projects', page: { size: 1 } };
+  const next = async server => (await task(server, 'aurelia_map', start)).value.nextCall;
+  const choice = async (server, call) => (await task(server, call.name, call.arguments)).value.choices[0];
+  const call = await next(client);
+  const expected = await choice(client, call);
+  const { answer } = await invoke(fresh, call.name, call.arguments);
+  assert.equal(answer.result, 'invalid');
+  assert.equal(answer.page.cursorProblem.kind, 'stale');
+  const recovered = await choice(fresh, await next(fresh));
+  assert.equal(recovered.projectKey, expected.projectKey);
+  assert.equal(recovered.rootDir, expected.rootDir);
+
+  const { nextCall } = (await invoke(client, 'aurelia_find_guidance', { view: 'patterns', page: { size: 1 } })).answer;
+  const patterns = async server => (await invoke(server, nextCall.name, nextCall.arguments)).answer.patterns;
+  const portable = await patterns(client);
+  assert.equal(portable.length, 1);
+  assert.deepEqual(await patterns(fresh), portable);
+  return { workspace: answer.page.cursorProblem.kind, recovered: recovered.projectKey, pattern: portable[0].patternId };
 }
 
 async function projects(client, workspaceRoot, roots) {
@@ -107,8 +148,10 @@ export async function probePublicWorkspace(client, launch, roots, checker) {
   const inline = await templateFile(workspaceRoot, relative(roots.inlineRoot, 'src/app.ts'));
   const comparison = await probeComparison(client, html);
   const saved = [];
+  let continuations;
   for (const [file, other, app] of [[html, inline, roots.conventionRoot], [inline, html, roots.inlineRoot]]) {
-    const member = await probeMember(client, file, file.filePath.replace(/\.html$/, '.ts'));
+    const { recheckCall, ...member } = await probeMember(client, file, file.filePath.replace(/\.html$/, '.ts'));
+    if (file === html) await recheckRename(client, file, recheckCall);
     assert.equal(member.projectKey, discovered.get(app));
     assert.equal(member.typeScript.versionRelation, 'same-package');
     assert.equal(await realpath(member.typeScript.workspace.packageJsonPath), checker);
@@ -131,6 +174,7 @@ export async function probePublicWorkspace(client, launch, roots, checker) {
       assertFileCheck(peer, other, discovered.get(file === html ? roots.inlineRoot : roots.conventionRoot), []);
       assertFileCheck(cliCheck(launch, workspaceRoot, file.filePath), file, member.projectKey, [expected]);
       await withServer(launch, 'default', async fresh => {
+        if (file === html) continuations = await checkContinuations(client, fresh, workspaceRoot);
         const lost = await followCheck(fresh, compareCall);
         assert.equal(lost.value.comparison, 'unavailable', 'Baselines must not cross process boundaries');
         assertFileCheck(await followCheck(fresh, lost.value.checkCall), file, member.projectKey, [expected]);
@@ -142,5 +186,5 @@ export async function probePublicWorkspace(client, launch, roots, checker) {
     assertFileCheck(await task(client, 'aurelia_check', scope), file, member.projectKey, []);
     saved.push({ ...member, added: expected });
   }
-  return { comparison, saved };
+  return { comparison, continuations, saved };
 }

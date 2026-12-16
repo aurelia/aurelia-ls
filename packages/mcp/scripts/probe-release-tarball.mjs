@@ -25,15 +25,15 @@ try {
     await probeGuidance(client, docs);
     // Keep the original and the new surface attached to the same evolving
     // external application. No server restart between dependency states.
-    await withServer(launch, 'expert', expert =>
+    const dependencyInstall = await withServer(launch, 'expert', expert =>
       probeDependencyInstall(client, expert, launch, typescriptVersion, npmInstall));
-    return menu;
+    return { menu, dependencyInstall };
   });
   probeCli(launch);
   const expert = await withServer(launch, 'expert', client => probeExpert(client, form));
   console.log('MCP release tarball probe passed.\n' + JSON.stringify({
     tarball: archive.file, tarballSha256: archive.sha256, version: launch.version,
-    installed: cwd, scripts: launch.scripts, docs, primary, expert,
+    installed: cwd, node: process.version, scripts: launch.scripts, docs, primary, expert,
   }, null, 2));
 } catch (error) {
   console.error('Release tarball probe temp dir: ' + cwd);
