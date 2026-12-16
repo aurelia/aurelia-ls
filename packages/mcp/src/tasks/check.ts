@@ -123,13 +123,16 @@ interface Baseline {
   readonly rows: readonly CheckedFinding[];
 }
 
+export function validateCheck({ view, since, page }: CheckInput) {
+  if (view && since) throw new TypeError('Use since alone with the original project and file scope.');
+  if (view === 'baseline' && page) throw new TypeError('A baseline covers all findings, not a page. Omit page.');
+}
+
 export function createCheckTask() {
   const baselines = new Map<string, string>();
 
   return async (context: Context, projectKey: string, input: CheckInput) => {
     const { workspaceRoot, filePath, view, since, page } = input;
-    if (view && since) throw new TypeError('Use since alone with the original project and file scope.');
-    if (view === 'baseline' && page) throw new TypeError('A baseline covers all findings, not a page. Omit page.');
     const selector = { workspaceRoot, projectKey, filePath };
     const comparing = view === 'baseline' || since != null;
     const query = {

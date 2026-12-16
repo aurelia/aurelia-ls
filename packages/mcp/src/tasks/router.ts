@@ -92,6 +92,17 @@ function counts(label: string, c: SemanticRouterMigrationCounts): string {
     + `${c.unknown} unknown, ${c.notOurs} not ours, ${count(c.gap, 'gap')}).`;
 }
 
+function isWholeSite({ siteId, filePath, kind, status, rowId }: RouterTaskInput) {
+  return siteId != null && filePath == null && kind == null && status == null && rowId == null;
+}
+
+export function validateNavigation(input: RouterTaskInput) {
+  if (input.offset != null && input.filePath == null) throw new TypeError('An offset requires filePath.');
+  if (input.detail && (!isWholeSite(input) || input.page?.cursor != null)) {
+    throw new TypeError('Use detail=full with siteId on an unfiltered first page.');
+  }
+}
+
 /** Present SR's placement page as authored decisions. Context rows are never
  * counted as selected rows, or consumed from the caller's continuation. */
 export function routerTask(
@@ -100,11 +111,7 @@ export function routerTask(
   input: RouterTaskInput,
 ): { answer: SemanticRuntimeAnswer<unknown>; text: string } {
   const { workspaceRoot, compareTo, filePath, offset, kind, status, siteId, rowId, page } = input;
-  if (offset != null && filePath == null) throw new TypeError('An offset requires filePath.');
-  const wholeSite = siteId != null && filePath == null && kind == null && status == null && rowId == null;
-  if (input.detail && (!wholeSite || page?.cursor != null)) {
-    throw new TypeError('Use detail=full with siteId on an unfiltered first page.');
-  }
+  const wholeSite = isWholeSite(input);
   const scope = { projectKey, target: compareTo, inquiryProfile: 'mcp-orientation' } as const;
   const { answer, editReview, site, next, guidance: advice } = readRouterMigration(context, {
     ...scope, kind, status, siteId, rowId, page,

@@ -30,11 +30,14 @@ interface PointTask extends SourceTask {
   readonly offset?: number;
 }
 
-function point(context: Context, { filePath, line, character, offset }: PointTask): SemanticRuntimeSourceCursorInput {
-  if (offset == null && line != null && character != null) return { filePath, line, character };
-  if (offset == null || line != null || character != null) {
+export function validatePoint({ line, character, offset }: PointTask) {
+  if (offset == null ? line == null || character == null : line != null || character != null) {
     throw new TypeError('Give either a UTF-16 offset or both line and character, not both forms.');
   }
+}
+
+function point(context: Context, { filePath, line, character, offset }: PointTask): SemanticRuntimeSourceCursorInput {
+  if (offset == null) return { filePath, line: line!, character: character! };
   const text = context.readSourceText(filePath);
   if (text == null) throw new Error('Cannot read the selected source. Refresh the location.');
   return semanticSourceCursorAtOffset(filePath, text, offset);

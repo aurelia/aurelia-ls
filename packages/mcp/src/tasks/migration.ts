@@ -18,7 +18,7 @@ import {
   type SemanticRuntimePageInput,
 } from '@aurelia-ls/semantic-runtime';
 import { oneLine } from '../router-migration.js';
-import { routerTask, type RouterTaskInput } from './router.js';
+import { routerTask, validateNavigation, type RouterTaskInput } from './router.js';
 
 interface MigrationInput extends Pick<RouterTaskInput, 'offset' | 'kind' | 'siteId' | 'detail'> {
   readonly workspaceRoot: string;
@@ -35,16 +35,11 @@ function totals(counts: SemanticMigrationCounts): string {
   return `${counts.changed} changed, ${counts.unknown} unknown, ${counts.unchanged} unchanged; ${counts.gap} rule gaps`;
 }
 
-/** One interpretation of a target, never a sum of rule observations and router placements. */
-export function migrationTask(
-  context: ManagedSemanticWorkspaceOperationContext,
-  projectKey: string,
-  input: MigrationInput,
-): { answer: SemanticRuntimeAnswer<unknown>; text: string } {
-  const { workspaceRoot, compareTo, area, status, filePath, rowId, page } = input;
+export function validateMigration(input: MigrationInput) {
+  const { compareTo, area, status, filePath, rowId, page } = input;
   if (isRouterRedesignProfile(compareTo)) {
     if (area != null && area !== 'routing') throw new TypeError('This proposal covers routing only. Use aurelia_framework for other targets.');
-    if (input.view !== 'rules') return routerTask(context, projectKey, { ...input, compareTo });
+    if (input.view !== 'rules') return validateNavigation({ ...input, compareTo });
   } else if (input.view === 'navigation') {
     throw new TypeError('Navigation placements require an exact router proposal. Omit view for this target.');
   }
@@ -54,6 +49,18 @@ export function migrationTask(
   }
   if (rowId && (area || status || filePath || page)) {
     throw new TypeError('Keep projectKey, compareTo and view. Replace the filters and page with rowId.');
+  }
+}
+
+/** One interpretation of a target, never a sum of rule observations and router placements. */
+export function migrationTask(
+  context: ManagedSemanticWorkspaceOperationContext,
+  projectKey: string,
+  input: MigrationInput,
+): { answer: SemanticRuntimeAnswer<unknown>; text: string } {
+  const { workspaceRoot, compareTo, area, status, filePath, rowId, page } = input;
+  if (isRouterRedesignProfile(compareTo) && input.view !== 'rules') {
+    return routerTask(context, projectKey, { ...input, compareTo });
   }
   const answer = context.runtime.frameworkReport({ projectKey, compareTo, inquiryProfile: 'mcp-orientation' });
   if (answer.result !== Result.Answered) return { answer: { ...answer, value: {} }, text: answer.summary };

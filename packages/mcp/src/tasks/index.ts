@@ -11,13 +11,13 @@ import {
 } from '@aurelia-ls/semantic-runtime';
 import type { SemanticRuntimeSessionRegistry } from '../session-registry.js';
 import { defineAureliaOperation as operation, projectAureliaMcpToolResult, type AureliaToolOperation } from '../tools.js';
-import { createCheckTask } from './check.js';
-import { explainTask, renameTask } from './source.js';
+import { createCheckTask, validateCheck } from './check.js';
+import { explainTask, renameTask, validatePoint } from './source.js';
 import { frameworkTask } from './framework.js';
-import { migrationTask } from './migration.js';
+import { migrationTask, validateMigration } from './migration.js';
 import { guidanceTasks } from './guidance.js';
 import { mapTask } from './map.js';
-import { selectProject, type ProjectInput, type TaskResult } from './selection.js';
+import { selectProject, validateMap, type ProjectInput, type TaskResult } from './selection.js';
 
 type Prepared = TaskResult & { readonly validated?: () => void };
 type Task<T> = (context: Context, key: string, input: T, owner?: SemanticAuthoredSourceOwner) => Prepared | Promise<Prepared>;
@@ -40,8 +40,10 @@ const page = z.object({
 }).strict().optional().describe('Optional page. Follow nextCall; restart after edits.');
 
 export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry): readonly AureliaToolOperation[] {
-  function run<T extends ProjectInput>(name: string, task: Task<T>) {
+  function run<T extends ProjectInput>(name: string, task: Task<T>, validate?: (input: T) => void) {
     return async (input: T) => {
+      // Validate combinations before a missing or ambiguous project can mask a bad request.
+      validate?.(input);
       const filePath = input.filePath ? path.resolve(input.workspaceRoot, input.filePath) : undefined;
       const response = await sessions.run({ workspaceRoot: input.workspaceRoot }, async (context, workspaceDescriptor) => {
         const scope = { ...input, workspaceRoot: workspaceDescriptor.workspaceRoot, filePath };
@@ -72,21 +74,21 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
           .describe('Omit to orient. Browse all projects (or file owners), project features or admitted files.'),
         query: z.string().trim().min(1).max(160).optional().describe('Filter features by name, route or source path.'),
         page },
-      run('aurelia_map', mapTask)),
+      run('aurelia_map', mapTask, validateMap)),
     operation('aurelia_rename', 'Find references or plan a rename',
       'Find Aurelia references across TypeScript and HTML, or preview rename edits and explicit public aliases. No writes.',
       { ...position, page, newName: z.string().min(1).optional().describe('Proposed name. Omit for references.') },
-      run('aurelia_rename', renameTask)),
+      run('aurelia_rename', renameTask, validatePoint)),
     operation('aurelia_explain', 'Explain a template token',
       'Inspect a binding, event, member, custom element, attribute or route at a template cursor.',
-      position, run('aurelia_explain', explainTask)),
+      position, run('aurelia_explain', explainTask, validatePoint)),
     operation('aurelia_check', 'Check saved sources',
       'Check a project or file for Aurelia and TypeScript diagnostics. Omit filePath to include other files affected by an edit. Group results or compare saved checks in this session.',
       { ...project, filePath: file.optional().describe('Workspace-relative or absolute. This file only, not its consumers.'),
         view: z.enum(['summary', 'baseline']).optional().describe('Omit for rows. Group with summary or take a baseline before edits (no page).'),
         since: z.string().min(1).max(128).optional().describe('Baseline ID from this session and scope. Omit view.'),
         page },
-      run('aurelia_check', createCheckTask())),
+      run('aurelia_check', createCheckTask(), validateCheck)),
     operation('aurelia_framework', 'Identify the active framework',
       'Inspect installed packages, active rules and available comparison targets. Use aurelia_migration to assess changes.',
       { ...project, filePath: file.optional().describe('Workspace-relative or absolute. Selects a project, not a row filter.'), page },
@@ -106,7 +108,7 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
         siteId: z.string().min(1).max(128).optional().describe('Router proposal: keep compareTo and projectKey, drop filters. Review across all mounts.'),
         detail: z.literal('full').optional().describe('Router proposal: follow proofCall with siteId for full destinations and declarations.'),
         page },
-      run('aurelia_migration', migrationTask)),
+      run('aurelia_migration', migrationTask, validateMigration)),
     ...guidanceTasks(),
   ];
 }

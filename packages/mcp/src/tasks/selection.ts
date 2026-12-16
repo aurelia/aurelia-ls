@@ -57,15 +57,16 @@ export function invalidPage(basis: SemanticRuntimeAnswer<unknown>, page: Semanti
 
 const choicePolicy = { maxSize: 12, maxRowsJsonBytes: 32 * 1024 };
 
+export function validateMap({ view, projectKey, query, filePath }: MapInput) {
+  if (view === 'projects' && (projectKey || query)) throw new TypeError('Omit projectKey and query when browsing projects.');
+  if (view === 'files' && (filePath || query)) throw new TypeError('Use view=features to select a filePath or filter by query.');
+}
+
 /** A task page belongs to its own operation, never to the project picker. */
 export function selectProject(context: Context, input: ProjectInput, task: string): Selected | TaskResult {
   const { projectKey, filePath, workspaceRoot } = input;
   const map: MapInput | undefined = task === 'aurelia_map' ? input : undefined;
   const browse = map?.view === 'projects';
-  if (browse && (projectKey || map.query)) throw new TypeError('Omit projectKey and query when browsing projects.');
-  if (map?.view === 'files' && (filePath || map.query)) {
-    throw new TypeError('Use view=features to select a filePath or filter by query.');
-  }
   if (projectKey && !filePath) return { projectKey };
 
   const pageInput = { size: map?.page?.size ?? choicePolicy.maxSize, cursor: map?.page?.cursor };
