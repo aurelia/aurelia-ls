@@ -258,6 +258,54 @@ test('diagnoses invalid option values, incompatible guarantees and duplicate nor
   expect(await options(hybrid + '["src/a.html","./src/b.html"]')).toEqual([]);
 }, 30_000);
 
+test('presets capture their own invocation inputs while a later server setting remains live', async () => {
+  const text = imports + [
+    'const conventions = {enableConventions:false};',
+    'const options = {provider:new Provider(), compilationMode:"strict", conventions};',
+    'const dev = aot(options);',
+    'options.compilationMode = "hybrid";',
+    'options.runtimeTemplates = ["src/queue.html"];',
+    'conventions.enableConventions = true;',
+    'const prod = aot(options);',
+    'options.runtimeTemplates.push(2);',
+    'options.provider = null;',
+    'const server = {watch:{}};',
+    'export default defineConfig(({command}) => ({plugins:command==="build" ? prod : dev, server}));',
+    'server.watch = null;',
+  ].join('\n');
+  const session = workspace(await files({ 'vite.config.ts': text }));
+  const build = await session.run(context => read(context));
+  expect(build).toMatchObject({
+    status: 'aot', diagnostics: [], options: {
+      compilationMode: 'hybrid', runtimeTemplates: ['src/queue.html'], conventions: true,
+    },
+  });
+  const serve = await session.run(context => read(context, 'serve'));
+  expect(serve).toMatchObject({
+    status: 'aot', diagnostics: [{ code: 'AOT_SERVE_WATCH_DISABLED' }],
+    options: { compilationMode: 'strict', runtimeTemplates: [], conventions: false },
+  });
+  const at = serve.diagnostics[0]!.source!;
+  expect(text.slice(at.start, at.end)).toContain('server.watch');
+  expect(await session.run(context => read(context))).toEqual(build);
+}, 30_000);
+
+test('a late edit to a supplied object cannot retroactively repair a preset guard or enable JIT conventions', async () => {
+  const root = await files({ 'vite.config.ts': config(preset) });
+  const overlay = new MutableProjectSourceOverlay();
+  const session = workspace(root, ['.'], overlay);
+  const inspect = (body: string) => {
+    overlay.write(path.join(root, 'vite.config.ts'), imports + body + 'export default {plugins};');
+    return session.run(context => read(context));
+  };
+  expect(await inspect('const receipt={fileName:false}; const plugins=aot({provider:new Provider(),receipt}); '
+    + 'receipt.onReceipt=()=>{};')).toMatchObject({ diagnostics: [{ code: 'AOT_RECEIPT_CALLBACK_REQUIRED' }] });
+  expect(await inspect('const options={provider:new Provider(),compilationMode:"hybrid"}; const plugins=aot(options); '
+    + 'options.compilationMode="strict";')).toMatchObject({ diagnostics: [{ code: 'AOT_HYBRID_TEMPLATES' }] });
+  expect(await inspect('const options={enableConventions:false}; const plugins=jit(options); options.enableConventions=true;'))
+    .toMatchObject({ status: 'jit', options: { conventions: false } });
+}, 30_000);
+
 test('callback-only receipts require a callable handler, not receipt emission or a callback invocation', async () => {
   const root = await files({ 'vite.config.ts': config(preset) });
   const file = path.join(root, 'vite.config.ts');
@@ -332,6 +380,15 @@ test('command-independent ownership is common per-file reach, never union of the
     expect(await check(build, '[jit({' + exclude + '})]')).toBe(false);
     expect(await check(build, '[]')).toBe(false);
     expect(await check(build, '[jit()]')).toBe(true);
+    // Editor reach uses the include filter captured by the factory.
+    for (const [first, later, paired] of [['**/src/**', '**/other/**', true], ['**/other/**', '**/src/**', false]] as const) {
+      overlay.write(path.join(workspaceRoot, 'vite.config.ts'), imports
+        + 'const include = ["' + first + '"]; const plugins = jit({include}); '
+        + 'include[0] = "' + later + '"; export default {plugins};');
+      const app = await runtime.openApp();
+      expect(app.emission.resources.definitionSelections.some(row =>
+        'name' in row.definition && row.definition.name === 'my-app')).toBe(paired);
+    }
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 60_000);
 

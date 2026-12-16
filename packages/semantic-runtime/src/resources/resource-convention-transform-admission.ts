@@ -17,6 +17,7 @@ import {
   type StaticEvaluationValueMetadataTransfer,
 } from '../evaluation/evaluator.js';
 import { readStaticCommonJsExportValue } from '../evaluation/commonjs.js';
+import { StaticEvaluationSessionFork } from '../evaluation/evaluation-session.js';
 import { EvaluationCompletionKind } from '../evaluation/completion.js';
 import type { StaticIntrinsicEvaluationHost } from '../evaluation/intrinsics/contracts.js';
 import {
@@ -444,13 +445,18 @@ export class ResourceConventionToolingEvaluationContext {
     const pluginFactory = this.aureliaPluginFactories.get(callee);
     if (pluginFactory != null) {
       this.executedAureliaPluginCalls.add(call);
+      // The preset validates options and selects conventions at this call.
+      // Later writes to a shared options object can affect the next invocation,
+      // not this one. Keep defineConfig and its server settings live below.
+      const inputs = new StaticEvaluationSessionFork(this.runtimeHost, 'referenced-bindings');
+      const argument = new EvaluationValueEvidence(inputs.forkValue(firstArgument.value), firstArgument.openSeams);
       const marker = new EvaluationObjectValue(new Map(), false, call);
       this.plugins.set(marker, new ConventionPluginEvaluation(
         call,
-        this.conventionOptionsEvidence(pluginFactory, firstArgument, call, frame, host),
+        this.conventionOptionsEvidence(pluginFactory, argument, call, frame, host),
         pluginFactory.moduleSpecifier,
         pluginFactory.importedAt,
-        firstArgument.value,
+        argument.value,
       ));
       // Both presets return lists. Keep an opaque group marker so direct, nested and
       // spread plugin lists all spend the same factory occurrence.
@@ -635,7 +641,7 @@ export const enum ResourceConventionToolingEvaluationProfileKind {
 /** Static-evaluation profile for project tooling that controls convention-derived resource admission. */
 export const resourceConventionToolingEvaluationProfile = new StaticProjectEvaluationComputationProfile(
   ResourceConventionToolingEvaluationProfileKind.Vite,
-  '4',
+  '5',
   'Build configuration evaluation with Aurelia Vite plugin and webpack rule evidence.',
   () => {
     const context = new ResourceConventionToolingEvaluationContext();
