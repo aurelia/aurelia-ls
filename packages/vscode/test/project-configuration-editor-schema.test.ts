@@ -33,7 +33,7 @@ function createLanguageService() {
   return service;
 }
 
-async function completionLabels(markedText: string): Promise<readonly string[]> {
+function cursor(markedText: string) {
   const cursorOffset = markedText.indexOf("|");
   expect(cursorOffset).toBeGreaterThanOrEqual(0);
   const text = markedText.replace("|", "");
@@ -45,12 +45,16 @@ async function completionLabels(markedText: string): Promise<readonly string[]> 
   );
   const service = createLanguageService();
   const jsonDocument = service.parseJSONDocument(document);
-  const completion = await service.doComplete(
-    document,
-    document.positionAt(cursorOffset),
-    jsonDocument,
-  );
-  return (completion?.items ?? []).map((item) => item.label.replace(/^"|"$/g, ""));
+  return { service, document, position: document.positionAt(cursorOffset), jsonDocument };
+}
+
+async function completions(markedText: string) {
+  const { service, document, position, jsonDocument } = cursor(markedText);
+  return (await service.doComplete(document, position, jsonDocument))?.items ?? [];
+}
+
+async function completionLabels(markedText: string): Promise<readonly string[]> {
+  return (await completions(markedText)).map((item) => item.label.replace(/^"|"$/g, ""));
 }
 
 async function diagnostics(text: string) {
@@ -75,13 +79,40 @@ describe("Aurelia project editor schema", () => {
       .not.toThrow();
   });
 
-  test("suggests supported versions, V2 profiles, nested exclusions and known findings", async () => {
-    await expect(completionLabels("{|}"))
-      .resolves.toEqual(expect.arrayContaining(["version", "frameworkProfile", "authoredSources", "findings"]));
-    await expect(completionLabels('{"version": |}'))
-      .resolves.toEqual(expect.arrayContaining(["1", "2"]));
-    await expect(completionLabels('{"version":2,"frameworkProfile": |}'))
-      .resolves.toEqual(expect.arrayContaining(["installed", "master-af62886741", "redesign-2595", "redesign-2595-a46dfd2565"]));
+  test("leaves the format choice explicit and explains whole-file compatibility before inserting a version", async () => {
+    const version = (await completions("{|}")).find(item => item.label === "version");
+    expect(version?.textEdit?.newText).toBe('"version": $1');
+    expect(version?.documentation).toContain("exclusions");
+    const formats = await completions('{"version": |}');
+    expect(formats.map(item => item.textEdit?.newText)).toEqual(["1", "2"]);
+    expect(formats[0]?.documentation).toContain("older");
+    expect(formats[1]?.documentation).toContain("whole file");
+  });
+
+  test.each([
+    "{|}", '{"version": 1, |}', '{|, "version":1}',
+    '{"version": "2", |}', '{"version": 3, |}',
+  ])("omits profile completion without an explicit supported profile version: %s", async text => {
+    const labels = await completionLabels(text);
+    expect(labels).toEqual(expect.arrayContaining(["authoredSources", "findings"]));
+    expect(labels).not.toContain("frameworkProfile");
+  });
+
+  test("explains rather than completing a profile left in a V1 configuration", async () => {
+    await expect(completionLabels('{"version":1,"frameworkProfile": |}')).resolves.toEqual([]);
+    const { service, document, position, jsonDocument } = cursor('{"version":1,"framework|Profile":"installed"}');
+    const hover = await service.doHover(document, position, jsonDocument);
+    expect(hover?.contents).toContainEqual(expect.stringContaining("whole file"));
+  });
+
+  test("suggests V2 profiles, nested exclusions and known findings", async () => {
+    const profile = (await completions('{// comment\n"version":2, |}')).find(item => item.label === "frameworkProfile");
+    expect(profile?.textEdit?.newText).toBe('"frameworkProfile": $1');
+    expect(profile?.documentation).toContain("older");
+    const profiles = await completions('{"version":2,"frameworkProfile": |}');
+    expect(profiles.map(item => item.textEdit?.newText)).toEqual(expect.arrayContaining([
+      '"installed"', '"master-af62886741"', '"redesign-2595"', '"redesign-2595-a46dfd2565"',
+    ]));
     await expect(completionLabels('{"authoredSources": {|}}'))
       .resolves.toContain("excludedRoots");
     await expect(completionLabels('{"findings": {|}}'))

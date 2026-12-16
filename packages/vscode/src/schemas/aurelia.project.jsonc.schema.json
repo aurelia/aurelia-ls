@@ -5,23 +5,53 @@
   "description": "Offline, non-validating completion hints for aurelia.project.json. Semantic-runtime owns semantic project-configuration validation.",
   "allowComments": true,
   "allowTrailingCommas": true,
+  "if": {
+    "required": [
+      "version"
+    ],
+    "properties": {
+      "version": {
+        "type": "integer",
+        "minimum": 2,
+        "maximum": 2,
+        "doNotSuggest": true
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "frameworkProfile": {
+        "description": "If older tools read this project, omit this field and use version 1. Version 2 only. Use installed packages (default), pinned master, or a router proposal. redesign-2595 keeps the original 1f1641b78b behavior; redesign-2595-a46dfd2565 includes the useHref fix. This does not change installed packages or build settings.",
+        "default": "installed",
+        "examples": [
+          "installed",
+          "master-af62886741",
+          "redesign-2595",
+          "redesign-2595-a46dfd2565"
+        ]
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "frameworkProfile": {
+        "doNotSuggest": true,
+        "description": "Requires version 2. Remove this field for version 1, which rejects the whole file even if this is set to \"installed\"."
+      }
+    }
+  },
   "properties": {
     "version": {
-      "description": "Required configuration format version. Version 2 adds frameworkProfile; version 1 remains supported without it.",
-      "default": 2,
-      "examples": [
-        1,
-        2
-      ]
-    },
-    "frameworkProfile": {
-      "description": "Version 2 only. Use installed packages (default), pinned master, or a router proposal. redesign-2595 keeps the original 1f1641b78b behavior; redesign-2595-a46dfd2565 includes the useHref fix. This does not change installed packages or build settings.",
-      "default": "installed",
-      "examples": [
-        "installed",
-        "master-af62886741",
-        "redesign-2595",
-        "redesign-2595-a46dfd2565"
+      "description": "Use version 1 unless you need frameworkProfile in version 2. Older readers (VS Code extension 0.5.5 or MCP 0.3.4) reject the whole file, including exclusions and finding settings.",
+      "defaultSnippets": [
+        {
+          "body": 1,
+          "description": "Use with older tools. Supports exclusions and finding settings without frameworkProfile."
+        },
+        {
+          "body": 2,
+          "description": "Adds frameworkProfile. Older readers (VS Code extension 0.5.5 or MCP 0.3.4) reject the whole file, including exclusions and finding settings."
+        }
       ]
     },
     "authoredSources": {

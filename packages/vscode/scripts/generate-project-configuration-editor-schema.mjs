@@ -55,8 +55,8 @@ function compareCodeUnits(left, right) {
 /**
  * Project the strict canonical contract into completion annotations only.
  *
- * Deliberately do not copy assertion or branching keywords. JSONC owns syntax,
- * while semantic-runtime remains the sole authority for project meaning.
+ * Conditions only select annotations. JSONC owns syntax; semantic-runtime
+ * remains the sole authority for project meaning.
  */
 export function generateProjectConfigurationEditorSchema(strictSchema) {
   const strict = requiredObject(strictSchema, "$strict");
@@ -66,8 +66,13 @@ export function generateProjectConfigurationEditorSchema(strictSchema) {
     ["$schema", "version", "frameworkProfile", "authoredSources", "findings"],
     "$strict.properties",
   );
-  const version = requiredObject(rootProperties.version, "$strict.properties.version");
-  const frameworkProfile = requiredObject(rootProperties.frameworkProfile, "$strict.properties.frameworkProfile");
+  const version = choiceHints(rootProperties.version, "$strict.properties.version");
+  const frameworkProfile = choiceHints(rootProperties.frameworkProfile, "$strict.properties.frameworkProfile");
+  const profileVersion = strict.dependentSchemas?.frameworkProfile?.properties?.version?.const;
+  if (!Number.isInteger(profileVersion) || !version.examples.includes(profileVersion)) {
+    throw new Error("Expected frameworkProfile to require a supported configuration version.");
+  }
+  const compatibility = "Older readers (VS Code extension 0.5.5 or MCP 0.3.4) reject the whole file, including exclusions and finding settings.";
   const authoredSources = requiredObject(
     rootProperties.authoredSources,
     "$strict.properties.authoredSources",
@@ -136,9 +141,40 @@ export function generateProjectConfigurationEditorSchema(strictSchema) {
       "Offline, non-validating completion hints for aurelia.project.json. Semantic-runtime owns semantic project-configuration validation.",
     allowComments: strict.allowComments === true,
     allowTrailingCommas: strict.allowTrailingCommas === true,
+    // The JSON language service also uses a predicate's const as an insertion
+    // suggestion. Match the exact number without injecting it as a default.
+    if: {
+      required: ["version"],
+      properties: {
+        version: { type: "integer", minimum: profileVersion, maximum: profileVersion, doNotSuggest: true },
+      },
+    },
+    then: {
+      properties: {
+        frameworkProfile: {
+          ...frameworkProfile,
+          description: `If older tools read this project, omit this field and use version 1. ${frameworkProfile.description ?? ""}`.trim(),
+        },
+      },
+    },
+    else: {
+      properties: {
+        frameworkProfile: {
+          doNotSuggest: true,
+          description: `Requires version ${profileVersion}. Remove this field for version 1, which rejects the whole file even if this is set to "installed".`,
+        },
+      },
+    },
     properties: {
-      version: choiceHints(version, "$strict.properties.version"),
-      frameworkProfile: choiceHints(frameworkProfile, "$strict.properties.frameworkProfile"),
+      version: {
+        description: `Use version 1 unless you need frameworkProfile in version ${profileVersion}. ${compatibility}`,
+        defaultSnippets: version.examples.map(body => ({
+          body,
+          description: body === profileVersion
+            ? `Adds frameworkProfile. ${compatibility}`
+            : "Use with older tools. Supports exclusions and finding settings without frameworkProfile.",
+        })),
+      },
       authoredSources: {
         description: optionalDescription(authoredSources) ?? "Authored-source membership settings.",
         properties: {
@@ -165,7 +201,8 @@ export function generateProjectConfigurationEditorSchema(strictSchema) {
   };
 }
 
-function choiceHints(schema, path) {
+function choiceHints(value, path) {
+  const schema = requiredObject(value, path);
   const examples = requiredArray(schema.enum, `${path}.enum`);
   if (!examples.includes(schema.default)) {
     throw new Error(`Expected ${path}.default to be one of its choices.`);

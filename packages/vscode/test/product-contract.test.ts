@@ -80,6 +80,8 @@ const PROJECT_EDITOR_SCHEMA_ALLOWED_KEYWORDS = new Set([
   "title",
   "description",
   "default",
+  "defaultSnippets",
+  "doNotSuggest",
   "examples",
   "properties",
   "items",
@@ -290,19 +292,33 @@ describe("VS Code product contract", () => {
       allowComments: true,
       allowTrailingCommas: true,
     }));
-    assertProjectEditorSchemaVocabulary(projectDialectSchema);
+    // The only predicate selects hints. Neither branch may add validation.
+    const { if: condition, then: enabled, else: hidden, ...common } = projectDialectSchema;
+    assertProjectEditorSchemaVocabulary(common);
+    assertProjectEditorSchemaVocabulary(enabled, "$editor.then");
+    assertProjectEditorSchemaVocabulary(hidden, "$editor.else");
     const strictRootProperties = objectRecord(projectSchema.properties, "$strict.properties");
-    const editorRootProperties = objectRecord(projectDialectSchema.properties, "$editor.properties");
-    expect(Object.keys(editorRootProperties).sort()).toEqual(
+    const editorRootProperties = objectRecord(common.properties, "$editor.properties");
+    expect([...Object.keys(editorRootProperties), "frameworkProfile"].sort()).toEqual(
       Object.keys(strictRootProperties).filter((name) => name !== "$schema").sort(),
     );
 
-    for (const field of ["version", "frameworkProfile"]) {
-      const strictChoice = objectRecord(strictRootProperties[field], `$strict.properties.${field}`);
-      const editorChoice = objectRecord(editorRootProperties[field], `$editor.properties.${field}`);
-      expect(editorChoice.default).toEqual(strictChoice.default);
-      expect(editorChoice.examples).toEqual(strictChoice.enum);
-    }
+    const version = objectRecord(strictRootProperties.version, "$strict.properties.version");
+    const profile = objectRecord(strictRootProperties.frameworkProfile, "$strict.properties.frameworkProfile");
+    expect(version.default).toBe(2);
+    expect(condition).toEqual({
+      required: ["version"],
+      properties: { version: { type: "integer", minimum: 2, maximum: 2, doNotSuggest: true } },
+    });
+    expect(enabled).toMatchObject({
+      properties: { frameworkProfile: { default: profile.default, examples: profile.enum } },
+    });
+    expect(hidden).toMatchObject({ properties: { frameworkProfile: { doNotSuggest: true } } });
+    const hints = objectRecord(editorRootProperties.version, "$editor.properties.version");
+    expect(hints.default).toBeUndefined();
+    expect(hints.defaultSnippets).toEqual(
+      (version.enum as number[]).map(body => ({ body, description: expect.any(String) })),
+    );
 
     const strictAuthoredSources = objectRecord(
       strictRootProperties.authoredSources,
