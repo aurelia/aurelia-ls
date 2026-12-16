@@ -1,5 +1,10 @@
 export const AOT_TEMPLATE_QUERY = "aurelia-aot";
 
+/** The module returned to the official loader for an admitted runtime HTML file. */
+export function runtimeModuleId(file: string): string {
+  return file.slice(0, -".html".length) + ".$au.ts";
+}
+
 export function toAotTemplateSpecifier(specifier: string): string {
   const hashIndex = specifier.indexOf("#");
   const beforeHash = hashIndex < 0 ? specifier : specifier.slice(0, hashIndex);

@@ -309,6 +309,8 @@ export interface AotResourceImportPlan {
 }
 
 export interface AotBuildSession {
+  /** Optional, session-local semantic selections. Never taken from a provider's latest build. */
+  describeCompilation?(): AotCompilationPlan;
   hotTemplateFor?(request: AotTemplateRequest): AotHotTemplate | undefined;
   ownsSource?(request: AotTemplateRequest): boolean;
   packageImportsFor?(request: AotTemplateRequest): AotResourceImportPlan | null;
@@ -347,7 +349,53 @@ export interface AotArtifactProvider {
 export interface AotReceiptOptions {
   /** Output-relative asset name. Defaults to `aurelia-aot-receipt.json`. Use false with onReceipt to emit no asset. */
   readonly fileName?: string | false;
-  readonly onReceipt?: (receipt: AotBuildReceipt) => void | Promise<void>;
+  /** The second argument is private to the callback, never added to the v1 JSON asset. */
+  readonly onReceipt?: (receipt: AotBuildReceipt, decision: AotBuildDecision) => void | Promise<void>;
+}
+
+export interface AotCompilationPlan {
+  readonly generation: string;
+  readonly fallbackScope: "none" | "template" | "application";
+  readonly runtimeConfiguration: AotRuntimeConfigurationMode;
+  readonly occurrences: readonly {
+    readonly sourcePath: string | null;
+    readonly start: number | null;
+    readonly end: number | null;
+    readonly disposition: "preserved" | "replaced" | "non-replaceable";
+    readonly reason: string | null;
+  }[];
+  /** One row per semantic variant. Equivalent variants may share a single emitted payload. */
+  readonly resources: readonly {
+    readonly disposition: "compile" | "explicit-runtime" | "unsupported-hook" | "application-fallback";
+    readonly definitionName: string;
+    readonly sourcePath: string | null;
+    readonly start: number | null;
+    readonly end: number | null;
+    readonly carrierSourcePath: string | null;
+    readonly resourceKey: string | null;
+    readonly compilerVariantKey: string | null;
+    readonly digest: string | null;
+  }[];
+}
+
+/** Selection and module contribution at generateBundle, not a write or execution receipt. */
+export interface AotBuildDecision {
+  readonly requested: {
+    readonly root: string;
+    readonly mode: string;
+    readonly compilerTarget: NonNullable<AotBuildRequest["compilerTarget"]>;
+    readonly compilationMode: AotCompilationMode;
+    readonly runtimeConfiguration: AotRuntimeConfigurationMode;
+  };
+  readonly advisories: readonly AotBuildAdvisory[];
+  /** Null when this provider does not describe its compilation. */
+  readonly compilation: (Omit<AotCompilationPlan, "resources"> & {
+    readonly resources: readonly (AotCompilationPlan["resources"][number] & {
+      readonly moduleId: string | null;
+      readonly output: "retained" | "not-rendered" | "unobserved" | "mismatch";
+      readonly chunks: readonly string[];
+    })[];
+  }) | null;
 }
 
 type ReservedConventionOption =

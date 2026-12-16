@@ -706,6 +706,42 @@ export class SemanticAotBuildSession {
     });
   }
 
+  /** Detached selections for a bundler. Unlike evidence(), this includes
+   * unrequested variants, not source text, operation maps or expression ASTs. */
+  public describeCompilation() {
+    const compiled = Array.from(this.#pendingByVariant.values(), pending => ({
+      disposition: 'compile' as const,
+      definitionName: pending.handoff.resourceName,
+      sourcePath: pending.templateSourcePath,
+      start: pending.handoff.source.source?.start ?? null,
+      end: pending.handoff.source.source?.end ?? null,
+      carrierSourcePath: pending.carrierSourcePath,
+      resourceKey: pending.resourceKey,
+      compilerVariantKey: pending.compilerVariantKey,
+      digest: this.#evidenceByVariant.get(pending.compilerVariantKey)?.digest ?? null,
+    }));
+    const preserved = this.#compilationEvidence.preserved.map(resource => ({
+      disposition: resource.disposition,
+      definitionName: resource.resourceName,
+      sourcePath: resource.source?.path ?? null,
+      start: resource.source?.start ?? null,
+      end: resource.source?.end ?? null,
+      carrierSourcePath: resource.address?.sourceAttachment?.carrier.sourceFilePath ?? null,
+      resourceKey: resource.address?.definitionProductHandle.toString() ?? null,
+      compilerVariantKey: null,
+      digest: null,
+    }));
+    return {
+      generation: this.generation,
+      fallbackScope: this.#compilationEvidence.fallbackScope,
+      resources: [...compiled, ...preserved],
+      runtimeConfiguration: this.#runtimeConfigurationEvidence.mode,
+      occurrences: this.#runtimeConfigurationEvidence.occurrences.map(
+        ({ sourcePath, start, end, disposition, reason }) => ({ sourcePath, start, end, disposition, reason }),
+      ),
+    };
+  }
+
   public evidence(): SemanticAotArtifactEvidence {
     return {
       generation: this.generation,

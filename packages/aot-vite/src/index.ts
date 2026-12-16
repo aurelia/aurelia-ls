@@ -14,10 +14,12 @@ import { WatchInputs, runtimeStyleInputs } from "./watch-inputs.js";
 import { ResourceImports } from "./resource-imports.js";
 import {
   isAotTemplateId,
+  runtimeModuleId,
   sourcePathFromAotTemplateId,
   toAotTemplateSpecifier,
 } from "./aot-template-query.js";
 import { createAotBuildReceipt, type ReceiptChunkInput } from "./build-receipt.js";
+import { buildDecision } from "./build-decision.js";
 import {
   FrameworkLinkCoordinator,
   normalizeFrameworkLinksOptions,
@@ -48,11 +50,14 @@ export {
   toAotTemplateSpecifier,
 } from "./aot-template-query.js";
 export { createAotBuildReceipt } from "./build-receipt.js";
+export { formatAotBuildDecision } from "./build-decision.js";
 export type {
   AotHotTemplate,
   AotArtifactProvider,
   AotTemplateAssetResolver,
   AotBuildAdvisory,
+  AotBuildDecision,
+  AotCompilationPlan,
   AotBuildReceipt,
   AotBuildRequest,
   AotCompilationMode,
@@ -591,7 +596,7 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
           for (const file of runtimeStyleInputs(resolved.id, effectiveOptions.conventions)) state.watchFile(file);
         }
         return {
-          id: resolved.id.slice(0, -'.html'.length) + '.$au.ts',
+          id: runtimeModuleId(resolved.id),
           moduleSideEffects: resolved.moduleSideEffects,
         };
       }
@@ -749,7 +754,16 @@ function createReceiptPlugin(
             source: `${JSON.stringify(receipt, null, 2)}\n`,
           });
         }
-        await options.receipt?.onReceipt?.(receipt);
+        if (options.receipt?.onReceipt) {
+          const session = await state.sessionPromise;
+          await options.receipt.onReceipt(receipt, buildDecision(receipt, {
+            root: this.environment.config.root,
+            mode: this.environment.config.mode,
+            compilerTarget: options.compilerTarget ?? "rc2",
+            compilationMode: options.compilationMode ?? "strict",
+            runtimeConfiguration: options.runtimeConfiguration ?? "preserve",
+          }, session));
+        }
       } catch (error) {
         registry.discard(this.environment);
         throw error;

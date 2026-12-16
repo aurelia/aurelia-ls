@@ -12,6 +12,45 @@ paired compiler/parser/runtime and conventions preview at Aurelia `af62886741`, 
 `compilerTarget: 'post-rc2-preview'` on `aureliaAot` explicitly. The packages still report RC.2.
 This is not automatic branch detection or a claim about a future published 2.0 build.
 
+### What happened in this build?
+
+To see why a build kept a particular view or the runtime compiler, add a callback to
+the [usual preset](PRIVATE-INSTALL.md). Use one per Vite host. No evidence is requested by default.
+
+```js
+import { aureliaAot, formatAotBuildDecision } from '@aurelia-ls/aot-vite';
+
+const plugins = aureliaAot({
+  provider,
+  receipt: {
+    fileName: false,
+    onReceipt(graph, decision) {
+      console.log(formatAotBuildDecision(decision));
+    },
+  },
+});
+```
+
+The first argument is the existing v1 graph. **Use `fileName: false` for private reporting**:
+otherwise Vite also emits the graph (default `aurelia-aot-receipt.json`), including local paths.
+Do not deploy diagnostics, private logs, or source maps unintentionally.
+
+The second argument describes **this invocation**, not the provider's most recently opened
+session. Compare `requested` with `compilation` (null if a custom provider gives no plan).
+For example, an unconfined hook in compatible mode can force application-wide JIT and keep
+the original configuration even if replacement was requested. `advisories` give the compiler's
+reasons and locations. Configuration occurrences describe the plan, not calls observed in a browser.
+Framework linking and its independent fallback are recorded in `graph.frameworkLinks`.
+
+Each resource row pairs one semantic variant and its authored site (UTF-16, end exclusive)
+with a module in this output. `compile` is a selection, not proof of use. `retained` means the
+matching module contributed code to the listed chunks; `not-rendered` means Vite knows the module
+but it contributed no code here. `unobserved` means no verified module (e.g. inline JIT, an
+unrequested variant, or equivalent worlds sharing one payload). `mismatch` means a claim conflicts
+with the provider's evidence. Inspect the variant, carrier and digest before attributing any code.
+For runtime HTML, the module is the official loader, not a precompiled payload. A later plugin
+can still change or reject the output. Verify the completed files and the browser action separately.
+
 ### Production module identity
 
 The version check does not establish a shared runtime instance. Within each output entry and

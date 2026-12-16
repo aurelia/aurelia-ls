@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import test from 'node:test';
 
 import { SemanticAotArtifactProvider } from '@aurelia-ls/aot';
-import { aureliaAot } from '@aurelia-ls/aot-vite';
+import { aureliaAot, formatAotBuildDecision } from '@aurelia-ls/aot-vite';
 import official from '@aurelia/vite-plugin';
 import { chromium } from 'playwright';
 import { build } from 'vite';
@@ -58,6 +58,7 @@ function compilerProbe(root) {
 
 async function deliver(root, mode, { runtimeConfiguration = 'preserve', afterOpen, beforeLoader, extraConventions } = {}) {
   let receipt;
+  let decision;
   const provider = new SemanticAotArtifactProvider();
   let advisories;
   const conventions = {
@@ -76,7 +77,7 @@ async function deliver(root, mode, { runtimeConfiguration = 'preserve', afterOpe
     },
     conventions, compilationMode: mode, runtimeConfiguration,
     ...(mode === 'hybrid' ? { runtimeTemplates: [panel] } : {}),
-    receipt: { onReceipt(value) { receipt = value; } },
+    receipt: { fileName: false, onReceipt(value, report) { receipt = value; decision = report; } },
   });
   const outDir = resolve(root, 'dist');
   const { output } = await build({
@@ -88,10 +89,35 @@ async function deliver(root, mode, { runtimeConfiguration = 'preserve', afterOpe
     build: { outDir, minify: true },
   });
   const entry = output.find(asset => asset.type === 'chunk' && asset.isEntry);
-  return { root, mode, outDir, entry: entry.fileName, receipt, evidence: provider.evidence(), advisories };
+  assert.ok(!output.some(asset => asset.fileName === 'aurelia-aot-receipt.json'));
+  return { root, mode, outDir, entry: entry.fileName, receipt, decision, evidence: provider.evidence(), advisories };
 }
 
-function assertDelivery({ root, mode, entry, evidence, receipt, advisories }, scope, compiled, bridges = []) {
+function assertDelivery({ root, mode, entry, evidence, receipt, decision, advisories }, scope, compiled, bridges = []) {
+  const { compilation } = decision;
+  assert.equal(decision.requested.compilationMode, mode);
+  assert.equal(compilation.generation, evidence.generation);
+  assert.equal(compilation.fallbackScope, scope);
+  assert.equal(compilation.runtimeConfiguration, 'preserve');
+  assert.deepEqual(decision.advisories, advisories);
+  assert.deepEqual(compilation.resources.filter(r => r.disposition === 'compile').map(r => r.definitionName).sort(), compiled);
+  const report = formatAotBuildDecision(decision);
+  assert.match(report, /Vite output hook only/);
+  for (const resource of compilation.resources) {
+    if (resource.disposition === 'compile' || resource.definitionName === 'runtime-panel') {
+      assert.equal(resource.output, 'retained');
+      assert.deepEqual(resource.chunks, [entry]);
+    } else {
+      // Application-wide JIT includes inline templates with no individual loader module.
+      assert.equal(scope, 'application');
+      assert.equal(resource.output, 'unobserved');
+      assert.equal(resource.moduleId, null);
+    }
+  }
+  for (const preserved of evidence.compilation.preserved) {
+    assert.ok(compilation.resources.some(r => r.definitionName === preserved.resourceName
+      && r.disposition === preserved.disposition && r.sourcePath === preserved.source.path));
+  }
   assert.equal(evidence.compilation.mode, mode);
   assert.equal(evidence.compilation.fallbackScope, scope);
   assert.equal(evidence.runtimeConfiguration.mode, 'preserve');
@@ -298,8 +324,10 @@ test('one explicit runtime panel keeps its setter and dynamic templates, not an 
       node.setAttribute('data-width', String(node.getBoundingClientRect().width));
     }`));
   await assert.rejects(deliver(root, 'hybrid'), /processContent|getBoundingClientRect|process-content/u);
-  const compatible = await deliver(root, 'compatible');
+  // The request is deliberately different from the effective setup on application fallback.
+  const compatible = await deliver(root, 'compatible', { runtimeConfiguration: 'require-replaceable' });
   assertDelivery(compatible, 'application', []);
+  assert.equal(compatible.decision.requested.runtimeConfiguration, 'require-replaceable');
   const fallback = await observe(browser, compatible);
   assert.deepEqual(fallback.transcript, jit.transcript);
   t.diagnostic(`served SHA-256: strict without setter ${plain.digest}, compatible with hook ${fallback.digest}`);
