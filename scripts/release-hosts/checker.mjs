@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { verifyCorpus } from './corpus.mjs';
-import { archive, connectMcp, inspect, install, npm, read, sha, verifyRuntime, write } from './install.mjs';
+import { archive, checkerInputs, connectMcp, inspect, install, npm, read, sha, verifyRuntime, write } from './install.mjs';
 
 const { values, positionals: [file, hash, version, output] } = parseArgs({
   allowPositionals: true, options: {
@@ -56,7 +56,7 @@ function negative() {
   install(app, offline, ['--omit=peer']);
   assert.equal(read(path.join(app, 'package-lock.json')).packages['node_modules/@aurelia-ls/mcp'].integrity, artifact.integrity);
   assert.ok(existsSync(entry) && !existsSync(path.join(app, 'node_modules/typescript')));
-  verifyRuntime(path.dirname(entry), artifact);
+  receipt.runtime = verifyRuntime(path.dirname(entry), artifact);
   const omitted = run([entry]);
   assert.match(omitted.stderr, /Cannot find (?:package|module) 'typescript'/);
   assert.notEqual(omitted.status, 0);
@@ -289,6 +289,8 @@ async function supported() {
           record('setup-summary', setup.displayText);
         }
         await diagnostics(phase + '-view', html, phase === 'ascii' ? [] : ['nativeOnly']);
+        if (phase === 'unicode') receipt.inputs = checkerInputs(app, layout);
+        if (phase === 'reverted') assert.deepEqual(checkerInputs(app, layout), receipt.inputs);
       }
     }
   } finally { await hosts.close(); }

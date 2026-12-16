@@ -4,15 +4,18 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { read, sha } from './install.mjs';
+import { checkerInputs, read, sha } from './install.mjs';
 import { connectEditor, inspectEditor, text } from './lsp.mjs';
 import { offset } from './review.mjs';
 
 const [installation, receipt] = process.argv.slice(2);
-const { app, layout, checks, verified, version, host } = read(receipt);
+const { app, layout, checks, verified, version, host, inputs } = read(receipt);
 assert.ok(verified && ['7.0.2', '7.1.1-rc'].includes(version) && ['dual', 'sidecar'].includes(layout));
 assert.equal(host.platform, process.platform);
 assert.deepEqual(checks.unicode, { native: 0, analyzer: [2322] });
+const verifyInputs = () => assert.deepEqual(checkerInputs(app, layout), inputs,
+  'Missing or changed checker inputs: rerun checker.mjs and use its intact fixture');
+verifyInputs();
 const ts = path.join(app, 'src/app.ts');
 const view = path.join(app, 'src/app.html');
 const source = text(ts);
@@ -56,7 +59,7 @@ try {
   assert.equal(tsInfo.workspaceVersion, checks.identity.typeScript.workspace.version);
   assert.equal(tsInfo.versionRelation, 'different-version');
   result.checker = tsInfo;
-  assert.equal(text(ts), source);
-  assert.equal(text(view), html);
 } finally { await lsp.close(); }
+verifyInputs();
+result.verified = true;
 console.log(JSON.stringify(result, null, 2));

@@ -11,6 +11,35 @@ export const write = (file, value) => writeFileSync(file, JSON.stringify(value, 
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 export const sha = file => digest(readFileSync(file));
 
+// Use the actual directory, not just the list of expected files: an added
+// declaration or a nearer mapped source can change which program was checked.
+export function filesUnder(root, skipPackages = false) {
+  const files = [];
+  function collect(dir, prefix) {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (skipPackages && entry.name === 'node_modules') continue;
+      const file = prefix + entry.name;
+      if (entry.isDirectory()) collect(path.join(dir, entry.name), file + '/');
+      else {
+        assert.ok(entry.isFile(), 'Unexpected link or non-file: ' + file);
+        files.push(file);
+      }
+    }
+  }
+  collect(root, '');
+  return files.sort();
+}
+
+export function fixtureInputs(root) {
+  return Object.fromEntries(filesUnder(root, true).map(file => [file, sha(path.join(root, file))]));
+}
+
+export function checkerInputs(app, layout) {
+  const cli = layout === 'dual' ? 'node_modules/@typescript/native/bin/tsc' : 'node_modules/typescript/bin/tsc';
+  const manifest = 'node_modules/typescript/package.json';
+  return { ...fixtureInputs(app), [manifest]: sha(path.join(app, manifest)), [cli]: sha(path.join(app, cli)) };
+}
+
 export function archive(file, expected) {
   const resolved = realpathSync(file);
   const bytes = readFileSync(resolved);
@@ -42,16 +71,20 @@ export function install(cwd, offline, flags = []) {
 // A launcher may be only a few lines importing a much larger shared chunk.
 // Check the complete flat runtime from the reviewed archive, not just its bin.
 export function verifyRuntime(pkg, artifact) {
+  assert.equal(sha(artifact.file), artifact.sha256, 'Changed MCP archive');
   const tar = (...args) => execFileSync('tar', args, { maxBuffer: 32 * 1024 * 1024, windowsHide: true });
   const members = tar('-tf', artifact.file).toString().split(/\r?\n/)
     .filter(name => /^package\/[^/]+\.js$/.test(name)).map(name => name.slice('package/'.length)).sort();
   assert.ok(members.includes('au-mcp.js'));
   assert.deepEqual(readdirSync(pkg).filter(name => name.endsWith('.js')).sort(), members);
+  const runtime = {};
   for (const name of ['package.json', ...members]) {
     const file = path.join(pkg, name);
     assert.equal(realpathSync(file), file);
-    assert.equal(sha(file), digest(tar('-xOf', artifact.file, 'package/' + name)), 'Installed bytes differ: ' + name);
+    runtime[name] = sha(file);
+    assert.equal(runtime[name], digest(tar('-xOf', artifact.file, 'package/' + name)), 'Installed bytes differ: ' + name);
   }
+  return runtime;
 }
 
 export function inspect(root, artifact) {
@@ -65,7 +98,7 @@ export function inspect(root, artifact) {
   assert.equal(installed.peerDependencies.typescript, '>=5.9 <7');
   assert.equal(installed.engines.node, '>=22.13 <25');
   const entry = path.join(pkg, 'au-mcp.js');
-  verifyRuntime(pkg, artifact);
+  const runtime = verifyRuntime(pkg, artifact);
   const local = createRequire(entry);
   const analyzer = local('typescript').version;
   const checker = realpathSync(local.resolve('typescript/package.json'));
@@ -73,7 +106,7 @@ export function inspect(root, artifact) {
   const shim = path.join(root, 'node_modules/.bin/au-mcp' + (process.platform === 'win32' ? '.cmd' : ''));
   assert.ok(existsSync(shim));
   return {
-    entry, pkg, version: installed.version, sha256: sha(entry), analyzer, checker,
+    entry, pkg, version: installed.version, archive: artifact.sha256, runtime, sha256: runtime['au-mcp.js'], analyzer, checker,
     sdk: read(path.join(root, 'node_modules/@modelcontextprotocol/sdk/package.json')).version,
     engines: installed.engines, peer: installed.peerDependencies.typescript,
   };
@@ -93,7 +126,7 @@ export function verifyMenu(tools, mode) {
     assert.deepEqual(names, taskNames, 'Unexpected default MCP tools');
   } else {
     assert.ok(mode === 'expert' || mode === 'published');
-    assert.ok(names.includes('aurelia_app_query'), 'Missing expert queries');
+    assert.ok(names.includes('aurelia_app_query') && names.includes('aurelia_workspace_overview'), 'Missing expert queries');
     assert.ok(!names.some(name => taskNames.includes(name)), 'Mixed MCP menus');
   }
   return names;
@@ -114,6 +147,14 @@ export function taskResult(name, args, reply) {
   if (name === 'aurelia_check') {
     assert.ok(value.projectKey && value.templateScope && value.typeScript, answer.summary);
     assert.equal(value.filePath, args.filePath && path.resolve(args.workspaceRoot, args.filePath));
+    if (args.filePath?.endsWith('.html') && !args.view) {
+      // These probes select specific known templates. An unrepresented file
+      // with zero rows would otherwise pass both the initial and repair checks.
+      assert.equal(value.templateScope.request, 'template-file');
+      assert.equal(value.templateScope.representation, 'represented');
+      assert.equal(value.templateScope.representedFiles, 1);
+      assert.equal(answer.coverage, 'complete');
+    }
   }
   return { text, answer, value };
 }
@@ -149,6 +190,7 @@ async function connectSurface(tool, cwd, mode) {
 }
 
 export async function connectMcp(tool, cwd, artifact) {
+  assert.equal(tool.archive, artifact.sha256, 'MCP installation does not match the requested archive');
   const published = artifact.sha256 === publishedMcp;
   const tasks = published ? null : await connectSurface(tool, cwd, 'tasks');
   try {

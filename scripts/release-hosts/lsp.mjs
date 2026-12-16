@@ -5,7 +5,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { digest, read, sha } from './install.mjs';
+import { digest, filesUnder, read, sha } from './install.mjs';
 
 // Only the protocol client comes from the source checkout. Never start out/
 // or a source-built server in place of the requested installation.
@@ -22,24 +22,42 @@ export async function inspectEditor(receipt) {
   assert.equal(digest(archive), inspection.artifactSha256);
   const jszip = createRequire(new URL('../../packages/vscode/package.json', import.meta.url))('jszip');
   const zip = await jszip.loadAsync(archive, { checkCRC32: true });
+  // An intact server can be paired with an old extension client, schema,
+  // checker library or activation policy, even at the same package version.
+  const entries = Object.values(zip.files).filter(file => !file.dir);
+  const hashes = new Map(inspection.entries.map(row => [row.path, row.sha256]));
+  assert.equal(hashes.size, inspection.entries.length);
+  assert.deepEqual([...hashes.keys()].sort(), entries.map(file => file.name).sort());
+  for (const file of entries) {
+    assert.equal(digest(await file.async('nodebuffer')), hashes.get(file.name), file.name);
+  }
+  const payload = new Map(entries.filter(file => file.name.startsWith('extension/'))
+    .map(file => [file.name.slice('extension/'.length), hashes.get(file.name)]));
+  const files = filesUnder(extension);
+  if (files.includes('.vsixmanifest')) payload.set('.vsixmanifest', hashes.get('extension.vsixmanifest'));
+  assert.deepEqual(files, [...payload.keys()].sort(), 'Unexpected installed VSIX file set');
+  for (const file of files) {
+    if (file !== 'package.json') assert.equal(sha(path.join(extension, file)), payload.get(file), file);
+  }
   const manifest = JSON.parse(await zip.file('extension/package.json').async('string'));
   const installed = read(path.join(extension, 'package.json'));
+  // VS Code reformats the JSON and writes private installer metadata.
+  delete installed.__metadata;
+  assert.deepEqual(installed, manifest, 'Installed extension manifest differs');
   for (const key of ['publisher', 'name', 'version', 'main']) {
     assert.equal(manifest[key], inspection.identity[key]);
-    assert.equal(installed[key], manifest[key]);
   }
-  const check = async relative => {
-    const entry = inspection.entries.find(row => row.path === 'extension/' + relative);
-    const file = realpathSync(path.join(extension, relative));
-    assert.equal(digest(await zip.file(entry.path).async('nodebuffer')), entry.sha256, relative);
-    assert.equal(sha(file), entry.sha256, relative);
-    return file;
+  const required = relative => {
+    assert.ok(payload.has(relative), 'Absent from VSIX: ' + relative);
+    return realpathSync(path.join(extension, relative));
   };
-  const server = await check('dist/server/main.cjs');
+  const client = required(path.posix.normalize(manifest.main));
+  const server = required('dist/server/main.cjs');
   const local = createRequire(server);
-  assert.equal(realpathSync(local.resolve('typescript/package.json')), await check('dist/node_modules/typescript/package.json'));
-  assert.equal(realpathSync(local.resolve('typescript')), await check('dist/node_modules/typescript/lib/typescript.js'));
+  assert.equal(realpathSync(local.resolve('typescript/package.json')), required('dist/node_modules/typescript/package.json'));
+  assert.equal(realpathSync(local.resolve('typescript')), required('dist/node_modules/typescript/lib/typescript.js'));
   return { server, extensionVersion: inspection.identity.version, editor: version, rev,
+    installedFiles: files.length, clientSha256: sha(client),
     archive: inspection.artifactSha256, sha256: sha(server), analyzer: local('typescript').version };
 }
 
