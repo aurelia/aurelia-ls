@@ -1,9 +1,11 @@
 import { semanticSourceReferenceHostPath } from '../boot/source-ownership.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
-import type { ProductHandle } from '../kernel/handles.js';
+import type { AddressHandle, ProductHandle } from '../kernel/handles.js';
 import type { KernelStore } from '../kernel/store.js';
 import { CustomElementDefinition } from '../resources/custom-element-definition.js';
 import { createLoadReceiverReader, RouterResourceInstructionKind, selectedRouterAttribute } from '../router/resource-selection.js';
+import { routeConfigIndex } from '../router/route-topology-index.js';
+import { routerViewModelHookKindForName, RouterViewModelHookKind } from '../router/route-view-model-hook.js';
 import { bindingExpressionAstForProduct } from '../template/expression-parse-product.js';
 import {
   HydrateAttributeInstruction, InterpolationInstruction, MultiAttrInstruction,
@@ -43,9 +45,62 @@ function outputProperty(store: KernelStore, load: HydrateAttributeInstruction): 
   return key ?? 'href';
 }
 
-/** The router writes the URL to the host custom element's view model,
- * not a DOM attribute. This is a runtime write even for an external link:
- * disabling the click listener does not remove the property assignment. */
+interface HookUse {
+  readonly name: string;
+  readonly source: AddressHandle | null;
+  readonly role: 'route' | 'fallback';
+  readonly uncertain: boolean;
+}
+
+/** Route definitions alone include unrouted components. Only an installed
+ * router's child placements and fallback edges can create a ComponentAgent.
+ * The application root can supply configuration but isn't its own viewport. */
+function routerHookUses(
+  emission: AureliaAppWorldProjectEmission, oldName: string, newName: string | null,
+): ReadonlyMap<ProductHandle, HookUse> {
+  const uses = new Map<ProductHandle, HookUse>();
+  const hooks = [oldName, newName].filter((key): key is string => key != null && routerViewModelHookKindForName(key) != null);
+  if (!hooks.length) return uses;
+  const configurationHook = hooks.find(key => routerViewModelHookKindForName(key) === RouterViewModelHookKind.Configuration);
+  const configs = routeConfigIndex(emission.routeContexts);
+  const open = new Map<ProductHandle, HookUse>();
+  for (const context of emission.routeContexts.readRouteConfigContexts()) {
+    const root = context.appRoot?.productHandle;
+    const config = context.config.identityHandle == null ? null : configs.get(context.config.identityHandle);
+    if (!root || !config) continue;
+    for (const role of ['route', 'fallback'] as const) {
+      const reference = role === 'route' ? config.component : config.fallback;
+      if (!reference) continue;
+      const hook = role === 'route' && context.depth === 0 ? configurationHook : hooks[0];
+      if (!hook) continue;
+      const definition = emission.resourceIndex.lookupByProduct(reference.resolvedProductHandle)
+        ?? emission.resourceIndex.lookupByTargetIdentity(reference.resolvedIdentityHandle);
+      const source = reference.sourceAddressHandle ?? config.sourceAddressHandle;
+      if (definition?.productHandle == null) {
+        open.set(root, { name: hook, source, role, uncertain: true });
+      } else {
+        uses.set(definition.productHandle, { name: hook, source, role, uncertain: false });
+      }
+    }
+  }
+  // An opaque factory or strategy cannot certify that an admitted component
+  // is embedded only. Don't transfer that uncertainty to a sibling app root.
+  if (open.size) {
+    for (const { definition, cohorts } of emission.templates.cohortPlan.ownerPlans) {
+      const handle = definition.productHandle;
+      if (handle == null || uses.has(handle)) continue;
+      for (const cohort of cohorts) {
+        const root = cohort.parentCompilerWorld.world.appRoot?.productHandle;
+        const possible = root && open.get(root);
+        if (possible) uses.set(handle, possible);
+      }
+    }
+  }
+  return uses;
+}
+
+/** Router hook reads and load writes both target the actual view-model
+ * member, including inherited members and related declarations. */
 export function routerRenameConflict(
   store: KernelStore,
   emission: AureliaAppWorldProjectEmission,
@@ -55,6 +110,8 @@ export function routerRenameConflict(
   family?: TypeSystemRelatedMemberFamily | null,
 ): { message: string; uncertain: boolean } | null {
   if (newName === oldName) return null;
+  const hooks = routerHookUses(emission, oldName, newName);
+  // Disabling the click listener on an external link doesn't remove the URL write.
   type Writer = { key: string | null; load: HydrateAttributeInstruction };
   const writers = new Map<ProductHandle, Writer>();
   for (const resource of [...emission.templates.resources, ...emission.templates.authoringResources]) {
@@ -72,7 +129,7 @@ export function routerRenameConflict(
       }
     }
   }
-  if (!writers.size) return null;
+  if (!writers.size && !hooks.size) return null;
 
   const span = (file: string, start: number, end: number) => `${canonicalTypeSystemPath(file)}@${start}..${end}`;
   const sourceKey = (source: SemanticSourceReference | null) => {
@@ -90,12 +147,29 @@ export function routerRenameConflict(
     if (!(definition instanceof CustomElementDefinition) || definition.productHandle == null
       || definition.target.targetType == null) continue;
     const writer = writers.get(definition.productHandle);
-    if (!writer) continue;
+    const hook = hooks.get(definition.productHandle);
+    if (!writer && !hook) continue;
     const owner = access.resolveReference(definition.target.targetType);
     if (!owner) continue;
     const member = access.memberValueAccess(owner, oldName, `router-rename:${owner.productHandle}:${oldName}`);
     const key = sourceKey(describeAddress(store, member.memberSourceAddressHandle));
     if (key == null || !declarations.has(key)) continue;
+    if (hook) {
+      const site = describeAddress(store, hook.source)?.label;
+      const selection = `The ${hook.role}${site ? ` at ${site}` : ''}`;
+      if (!hook.uncertain) {
+        const message = `${selection} selects '${definition.name}'. `;
+        const effect = hook.name === oldName
+          ? `The router looks up '${oldName}' by name. Keep an intended hook and delegate to a helper, or manually rename conflicting data and verify route entry.`
+          : `Renaming '${oldName}' to '${hook.name}' would capture a router hook. Choose a different name.`;
+        const lookup = hook.name !== oldName && routerViewModelHookKindForName(hook.name) === RouterViewModelHookKind.Lifecycle
+          ? ' Even a non-function property can be called.' : '';
+        return { uncertain: false, message: message + effect + lookup };
+      }
+      uncertain ??= `${selection} has an unresolved component. `
+        + `Cannot rule out '${hook.name}' as a router hook on '${definition.name}'.`;
+    }
+    if (!writer) continue;
     const site = describeAddress(store, writer.load.sourceAddressHandle)?.label;
     const location = site ? ` at ${site}` : '';
     const output = writer.key == null ? 'a dynamic property' : `'${writer.key}'`;
