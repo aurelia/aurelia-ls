@@ -21,8 +21,11 @@ import type { TypeSystemProject } from '../type-system/project.js';
 import { RuntimeHtmlBuiltInSyntaxCatalogs } from './built-in-syntax.js';
 import {
   TemplateCompilerWorldKind,
+  TemplateResourceScopeExclusion,
+  TemplateResourceScopeExclusionReason,
   TemplateResourceScopeLane,
   TemplateResourceScopeLookup,
+  TemplateResourceScopeResolution,
 } from './compiler-world.js';
 import {
   TemplateResourceVisibilityKind,
@@ -237,6 +240,35 @@ export class TemplateAuthoringCompilerWorldMaterializer {
       ),
     ];
   }
+}
+
+/** The synthetic root has no resource slots. Fall back only to its configured
+ * defaults, never the project-wide discovery surface. Spend exact keys: a
+ * blocked key or a local alias must not fall through to a built-in. */
+export function withAuthoringRootDefaults(
+  leaf: TemplateResourceScopeResolution,
+  defaults: readonly TemplateResourceScopeLookup[],
+): TemplateResourceScopeResolution {
+  const winners = new Map(leaf.lookups.map(row => [row.lookupKey, row]));
+  const blocked = new Set(leaf.blockedLookups.map(row => row.lookupKey));
+  const resources = new Set(leaf.resources);
+  const lookups = [...leaf.lookups];
+  const exclusions = [...leaf.exclusions];
+  for (const { lookupKey, winner, sourceAddressHandle } of defaults) {
+    if (blocked.has(lookupKey)) continue;
+    const nearer = winners.get(lookupKey);
+    if (nearer == null) {
+      resources.add(winner);
+      lookups.push(new TemplateResourceScopeLookup(lookupKey, winner, TemplateResourceScopeLane.Inherited, sourceAddressHandle));
+    } else if (nearer.winner.resourceProductHandle !== winner.resourceProductHandle) {
+      exclusions.push(new TemplateResourceScopeExclusion(
+        TemplateResourceScopeExclusionReason.LookupKeyConflict,
+        nearer.lane, TemplateResourceScopeLane.Inherited, [lookupKey], nearer.winner, winner,
+        nearer.sourceAddressHandle, sourceAddressHandle,
+      ));
+    }
+  }
+  return new TemplateResourceScopeResolution([...resources], exclusions, lookups, leaf.blockedLookups);
 }
 
 /** Authoring-only worlds have no runtime registration pass, so their intentionally broad resource policy supplies rows. */

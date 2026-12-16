@@ -18,8 +18,9 @@ import {
   TemplateCompilerWorldMaterializer,
   type TemplateCompilerWorldEmission,
 } from './compiler-world-materializer.js';
-import { TemplateCompilerWorldKind } from './compiler-world.js';
+import { TemplateCompilerWorldKind, type TemplateResourceScopeLookup } from './compiler-world.js';
 import { TemplateResourceVisibilityKind } from './compiler-world-reference.js';
+import { withAuthoringRootDefaults } from './template-authoring-world.js';
 import { RegisteredSyntaxResourceMaterializer } from './registered-syntax-resource-materializer.js';
 import type { TemplateResourceCompilationEmission } from './template-compilation-project-pass.js';
 import { TemplateProductDetails } from './product-details.js';
@@ -38,6 +39,7 @@ export class TemplateRuntimeAnalysisProjectContext {
   private readonly resourcesByInstruction = new Map<ProductHandle, TemplateRuntimeAnalysisResource>();
   private readonly resourcesByCompiledTemplate = new Map<ProductHandle, TemplateRuntimeAnalysisResource>();
   private readonly requiredResourcesByLocalKey = new Map<string, TemplateRuntimeAnalysisResource>();
+  private authoringDefaults?: readonly TemplateResourceScopeLookup[];
 
   constructor(
     private readonly publication: ComputationRun,
@@ -45,6 +47,8 @@ export class TemplateRuntimeAnalysisProjectContext {
     readonly resources: readonly TemplateRuntimeAnalysisResource[],
     private readonly appWorld: AureliaAppWorldEmission,
     private readonly resourceDefinitions: ResourceDefinitionIndex | null,
+    /** Only the standalone cohort owns a synthetic root with no DI registration pass. */
+    private readonly authoringRoot: TemplateCompilerWorldEmission | null = null,
   ) {
     for (const resource of resources) {
       const definitionProductHandle = resource.definitionProductHandle;
@@ -79,7 +83,7 @@ export class TemplateRuntimeAnalysisProjectContext {
     localKey: string,
     sourceAddressHandle: AddressHandle | null,
   ): TemplateCompilerWorldEmission {
-    const scope = new AppWorldResourceVisibilityComposer().construct(
+    const leaf = new AppWorldResourceVisibilityComposer().construct(
       container,
       this.appWorld.diWorld,
       this.appWorld.configuredResources,
@@ -92,7 +96,11 @@ export class TemplateRuntimeAnalysisProjectContext {
     }
     const chainFacts = this.appWorld.containerChainFacts.withContainers(this.publication, runtimeChain);
     const operations = registrationOperationsVisibleToContainer(container, this.appWorld.diWorld, chainFacts);
-    const syntax = configuredSyntaxForOperations(operations, this.appWorld.configuredSyntax);
+    // RuntimeHtml defaults are supplied directly by the authoring root, not
+    // by an app registration. Never inherit a component's own local syntax.
+    const authoring = this.authoringRoot?.container === container.root ? this.authoringRoot : null;
+    const syntax = authoring ?? configuredSyntaxForOperations(operations, this.appWorld.configuredSyntax);
+    const scope = authoring == null ? leaf : withAuthoringRootDefaults(leaf, this.readAuthoringDefaults(authoring));
     const registeredSyntax = new RegisteredSyntaxResourceMaterializer(this.publication).materialize({
       localKey,
       admissions: resourceRegistrationAdmissionsForOperations(operations),
@@ -123,6 +131,16 @@ export class TemplateRuntimeAnalysisProjectContext {
       inheritedServices.compilerTarget,
       inheritedServices.frameworkRules,
     ), inheritedServices.rendering);
+  }
+
+  private readAuthoringDefaults(root: TemplateCompilerWorldEmission): readonly TemplateResourceScopeLookup[] {
+    if (this.authoringDefaults == null) {
+      this.requireInput(TemplateProductDetails.BindingCommandResolver, root.bindingCommandResolver.productHandle);
+      this.requireInput(TemplateProductDetails.AttributeParserService, root.attributeParser.productHandle);
+      const scope = this.requireInput(TemplateProductDetails.ResourceScope, root.resourceScope.productHandle);
+      this.authoringDefaults = scope.lookups.filter(row => row.winner.visibilityKind === TemplateResourceVisibilityKind.Configured);
+    }
+    return this.authoringDefaults;
   }
 
   /** Spend every exact compiler product required before analyzing one resource. */

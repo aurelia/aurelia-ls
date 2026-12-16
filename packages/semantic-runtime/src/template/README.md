@@ -812,6 +812,12 @@ products; target JavaScript emission remains outside this substrate.
   consumers can use an exact static handoff when spread closure is open, while generated-compiler consumers must
   require exact closure. Recursive pass-through whose ultimate target belongs to a descendant resource family remains
   typed Open until target-family ownership is indexed independently from requestor ownership.
+- Standalone authoring supplies RuntimeHtml defaults directly, without running a DI registration pass. When
+  `compileSpread` changes the consulting container, `template-runtime-analysis-context.ts` retains those syntax
+  services only for the corresponding authoring cohort and its synthetic root. The receiver's exact local keys
+  and blocked keys precede the root's configured defaults. This lets a transferred `value.bind` target an input
+  and `show.bind` hydrate the built-in attribute without promoting unrelated library classes to registrations.
+  Real app cohorts continue to use their container registrations. See the [transfer and composition controls](../../test/authoring-spread-compiler.test.ts).
 - `runtime-composition-spread-compilation.ts` invokes that same compiler host for each reachable named CE of an
   `AuCompose` site. It partitions original captures by the selected CE's bindable property keys and capture policy,
   and creates an addressless host owned by the composition context. AuCompose is the compiler requestor; its own

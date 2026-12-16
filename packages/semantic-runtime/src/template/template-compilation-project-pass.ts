@@ -925,7 +925,7 @@ export class TemplateCompilationProjectPass {
     );
     const resources = this.analyzeCompiledResources(
       frontDoor.appCompilations,
-      frontDoor.plan.appWorld,
+      frontDoor.plan,
       options.projectKey ?? null,
       evaluation,
       typeSystem,
@@ -939,7 +939,7 @@ export class TemplateCompilationProjectPass {
     );
     const authoringResources = this.analyzeCompiledResources(
       frontDoor.authoringCompilations,
-      frontDoor.plan.appWorld,
+      frontDoor.plan,
       options.projectKey ?? null,
       evaluation,
       typeSystem,
@@ -1205,7 +1205,7 @@ export class TemplateCompilationProjectPass {
 
   private analyzeCompiledResources(
     compilations: readonly TemplateResourceCompilationEmission[],
-    appWorld: AureliaAppWorldEmission,
+    plan: TemplateCompilationProjectPlan,
     projectKey: string | null,
     evaluation: StaticProjectEvaluationResult | null,
     typeSystem: TypeSystemProject | null,
@@ -1219,7 +1219,7 @@ export class TemplateCompilationProjectPass {
   ): readonly TemplateResourceRuntimeAnalysisEmission[] {
     const resources: TemplateResourceRuntimeAnalysisEmission[] = [];
     for (const cohort of runtimeAnalysisCohorts(compilations)) {
-      const projectContext = templateRuntimeAnalysisProjectContext(this.publication, cohort, appWorld, resourceDefinitions);
+      const projectContext = templateRuntimeAnalysisProjectContext(this.publication, cohort, plan, resourceDefinitions);
       // Current definition details own both scheduling and analysis. The project context spends every exact compiler
       // product at this boundary and serves the same registered resource to recursive runtime consumers.
       const currentCohort = cohort.map((compilation) => projectContext.requireCompilation(compilation));
@@ -2129,14 +2129,16 @@ function originalIndexForKey(
 function templateRuntimeAnalysisProjectContext(
   publication: ComputationRun,
   compilations: readonly TemplateResourceCompilationEmission[],
-  appWorld: AureliaAppWorldEmission,
+  plan: TemplateCompilationProjectPlan,
   resourceDefinitions: ResourceDefinitionIndex | null,
 ): TemplateRuntimeAnalysisProjectContext {
+  const authoring = plan.cohortPlan.authoringCompilerWorld;
   return new TemplateRuntimeAnalysisProjectContext(
     publication,
     compilations.map((compilation) => new TemplateRuntimeAnalysisResource(compilation)),
-    appWorld,
+    plan.appWorld,
     resourceDefinitions,
+    authoring?.world.productHandle === compilations[0]?.analysisContextProductHandle ? authoring : null,
   );
 }
 
