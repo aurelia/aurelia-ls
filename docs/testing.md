@@ -1,6 +1,6 @@
 # Choosing a test
 
-Start with [the build prerequisites](getting-started.md#building-from-source). Run commands from the repository root.
+Start with [the build prerequisites](development.md#build-from-source). Run commands from the repository root.
 Use the smallest check that can fail for the right reason. Add a second layer when it can **lose, reshape or fail to
 deliver** a correct answer from the first. A passing build is not evidence that a template rendered correctly.
 
