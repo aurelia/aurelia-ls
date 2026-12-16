@@ -1,0 +1,7 @@
+<h2>Parts · ${order.device}</h2>
+<p if.bind="!order.parts.length">No parts requested</p>
+<ul>
+  <li repeat.for="part of order.parts">
+    <strong>${part.sku}</strong> · <span class="needed">${part.amount}</span>
+  </li>
+</ul>

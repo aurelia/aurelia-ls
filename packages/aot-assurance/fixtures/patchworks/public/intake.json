@@ -1,0 +1,7 @@
+{
+  "items": [
+    {"code":"R45","device":"Radio","customer":{"display":"Leona"},"notes":"No power","parts":[{"sku":"AA","amount":2}]},
+    {"code":"R49","device":"Flat iron","contact_name":"Sam","notes":"Loose cable","parts":[{"sku":"L13","amount":1}]},
+    {"code":"R52","device":"Radio","customer":{"display":"Dev"},"notes":"Loose dial","parts":[]}
+  ]
+}

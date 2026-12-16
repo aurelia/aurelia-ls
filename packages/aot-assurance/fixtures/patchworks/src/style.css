@@ -1,0 +1,9 @@
+body { background:#eee; color:#1e333d; font:16px/1.5 system-ui; margin:0; }
+main { margin:auto; padding:24px; max-width:860px; }
+aside, article { background:white; padding:16px; border-left:5px solid #34706e; margin:12px 0; }
+nav { display:flex; gap:12px; }
+label { display:inline-block; margin:0 12px 12px 0; }
+input,select,button { padding:5px 8px; font:inherit; }
+button { color:white; background:#184b51; border-radius:4px; cursor:pointer; }
+small { color:#516b81; }
+h1,h2 { margin:8px 0; }

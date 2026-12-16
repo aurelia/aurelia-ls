@@ -1,0 +1,14 @@
+<import from="./queue/ticket-queue"></import>
+<import from="./legacy/repair-slip"></import>
+<import from="./handoff/parts-list"></import>
+
+<main>
+  <h1>Patchworks · Saturday repairs</h1>
+  <p repeat.for="problem of failures">${problem}</p>
+  <div if.bind="active">
+    <ticket-queue tickets.bind="jobs" pick.trigger="update($event)"></ticket-queue>
+    <p role="status">${message}</p>
+    <repair-slip job.bind="active"></repair-slip>
+    <parts-list order.bind="active"></parts-list>
+  </div>
+</main>

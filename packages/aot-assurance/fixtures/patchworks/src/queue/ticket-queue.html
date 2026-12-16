@@ -1,0 +1,13 @@
+<import from="./ticket-row"></import>
+
+<h2>Jobs</h2>
+<label>Search <input id="needle" value.bind="filter"></label>
+<label><input id="include-customers" type="checkbox" checked.bind="includeCustomers"> Include customer names</label>
+<label>Station
+  <select id="station" value.bind="station">
+    <option>West</option>
+    <option>North</option>
+  </select>
+</label>
+<p id="drop">Route to: ${dropPoint}</p>
+<ticket-row repeat.for="job of queue" record.bind="job"></ticket-row>
