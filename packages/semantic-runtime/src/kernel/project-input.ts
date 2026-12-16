@@ -1291,6 +1291,18 @@ function projectInputReadKey(descriptor: SemanticRuntimeProjectInputReadDescript
   }
 }
 
+/**
+ * Check one detached read against a fresh host, independently of its issuing
+ * generation. Retain only descriptor and observedRevision, not the live read.
+ * Matching a subset does not establish currentness of the entire project.
+ */
+export function matchesSemanticProjectInput(
+  host: SemanticRuntimeProjectInputHost,
+  expected: Pick<SemanticRuntimeProjectInputRead, 'descriptor' | 'observedRevision'>,
+): boolean {
+  return projectInputValueRevision(readProjectInputValue(host, expected.descriptor)) === expected.observedRevision;
+}
+
 function readProjectInputValue(
   host: SemanticRuntimeProjectInputHost,
   descriptor: SemanticRuntimeProjectInputReadDescriptor,

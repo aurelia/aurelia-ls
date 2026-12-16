@@ -110,6 +110,7 @@ export {
 } from '../configuration/framework-capability-configuration.js';
 export {
   NodeSemanticRuntimeProjectInputHost,
+  matchesSemanticProjectInput,
   SemanticRuntimeProjectInputAuthority,
   SemanticRuntimeProjectInputChange,
   SemanticRuntimeProjectInputChangeKind,
