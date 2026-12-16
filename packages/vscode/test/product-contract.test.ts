@@ -128,6 +128,7 @@ const manifest = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 ) as ExtensionManifest;
 const extensionReadme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+const extensionText = extensionReadme.replace(/\s+/gu, " ");
 const extensionChangelog = readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8");
 const rootReadme = readFileSync(new URL("../../../README.md", import.meta.url), "utf8");
 const projectSchema = JSON.parse(
@@ -199,25 +200,23 @@ describe("VS Code product contract", () => {
     expect(manifest.contributes?.commands).toContainEqual({
       command: AureliaCommand.ReviewBuildProfile, title: "Review Build Profile", category: "Aurelia",
     });
-    expect(manifest.contributes?.menus?.commandPalette).toContainEqual({
-      command: AureliaCommand.ReviewBuildProfile, when: expect.stringContaining("aurelia.active"),
-    });
-    expect(extensionReadme).toContain("Aurelia: Review Build Profile");
+    const palette = manifest.contributes?.menus?.commandPalette;
+    expect(palette?.find(row => row.command === AureliaCommand.ReviewBuildProfile)?.when)
+      .toContain("aurelia.active");
+    expect(extensionText).toContain("Aurelia: Review Build Profile");
     expect(manifest.contributes?.commands).toContainEqual({
       command: AureliaCommand.CheckActiveFile, title: "Check Active File", category: "Aurelia",
     });
-    const palette = manifest.contributes?.menus?.commandPalette;
     const check = palette?.find(row => row.command === AureliaCommand.CheckActiveFile);
     expect(check?.when).toContain("resourceScheme == file");
     expect(check?.when).not.toMatch(/aurelia\.|editorTextFocus/u);
-    expect(extensionReadme).toContain("Aurelia: Check Active File");
+    expect(extensionText).toContain("Aurelia: Check Active File");
     expect(manifest.contributes?.commands).toContainEqual({
       command: AureliaCommand.ReviewFramework, title: "Review Framework Version", category: "Aurelia",
     });
-    expect(manifest.contributes?.menus?.commandPalette).toContainEqual({
-      command: AureliaCommand.ReviewFramework, when: expect.stringContaining("resourceFilename == aurelia.project.json"),
-    });
-    expect(extensionReadme).toContain("Aurelia: Review Framework Version");
+    expect(palette?.find(row => row.command === AureliaCommand.ReviewFramework)?.when)
+      .toContain("resourceFilename == aurelia.project.json");
+    expect(extensionText).toContain("Aurelia: Review Framework Version");
     expect(manifest.activationEvents).toContain(`onCommand:${AureliaCommand.CreateSupportReport}`);
     expect(manifest.contributes?.menus?.commandPalette).toContainEqual({
       command: AureliaCommand.CreateSupportReport,
@@ -316,9 +315,12 @@ describe("VS Code product contract", () => {
     expect(hidden).toMatchObject({ properties: { frameworkProfile: { doNotSuggest: true } } });
     const hints = objectRecord(editorRootProperties.version, "$editor.properties.version");
     expect(hints.default).toBeUndefined();
-    expect(hints.defaultSnippets).toEqual(
-      (version.enum as number[]).map(body => ({ body, description: expect.any(String) })),
-    );
+    const snippets = hints.defaultSnippets as { body: number; description: string }[];
+    expect(snippets.map(snippet => snippet.body)).toEqual(version.enum);
+    for (const snippet of snippets) {
+      expect(Object.keys(snippet).sort()).toEqual(["body", "description"]);
+      expect(snippet.description).toBeTypeOf("string");
+    }
 
     const strictAuthoredSources = objectRecord(
       strictRootProperties.authoredSources,
@@ -634,7 +636,19 @@ describe("VS Code product contract", () => {
     }));
   });
 
-  test("documents every shipped Stage 6D job without exposing hidden commands as palette workflows", () => {
+  test("lists the actual palette commands separately from contextual explanations", () => {
+    const palette = manifest.contributes!.menus!.commandPalette!;
+    const titles = palette.filter(entry => entry.when !== "false").map(entry =>
+      manifest.contributes!.commands!.find(item => item.command === entry.command)?.title,
+    );
+    const commands = extensionReadme.split(/^## Commands\s*$/m)[1]?.split(/^## /m)[0] ?? "";
+    const listed = [...commands.matchAll(/^\| ([^|]+?) \|/gm)]
+      .slice(2).map(row => row[1]!.replace(/ \(`[^\n]+`\)$/u, ""));
+    expect(listed.sort()).toEqual(titles.sort());
+
+    const explanations = extensionReadme.split(/^### Explanations\s*$/m)[1]?.split(/^##+ /m)[0] ?? "";
+    expect(explanations).toContain("Quick Fix");
+    expect(explanations).toContain("Aurelia Resources");
     const shippedLabels = [
       "Review Analysis Limitations",
       "Explain this Aurelia diagnostic",
@@ -643,14 +657,9 @@ describe("VS Code product contract", () => {
       "Explain Availability in Active Template",
     ];
     for (const label of shippedLabels) {
-      expect(extensionReadme).toContain(label);
+      expect(label === "Review Analysis Limitations" ? extensionText : explanations).toContain(label);
       expect(extensionChangelog).toContain(label);
     }
-
-    expect(extensionReadme).toContain("source-context actions do not appear in the Command");
-    expect(extensionChangelog).toContain("source-context actions do not appear in the Command Palette");
-    expect(extensionReadme).toContain("`off` can suppress the projected finding and its review row");
-    expect(extensionChangelog).toContain("`off` suppresses eligible projection and may leave no review row");
     for (const command of [
       AureliaCommand.ExplainAttributeInterpretation,
       AureliaCommand.ExplainBindingUncertainty,
@@ -660,11 +669,20 @@ describe("VS Code product contract", () => {
       expect(extensionReadme).not.toContain(command);
       expect(extensionChangelog).not.toContain(command);
     }
+  });
 
-    expect(rootReadme).toContain("Contextual explanations");
-    expect(rootReadme).toContain("shared **Aurelia semantic runtime**");
-    expect(extensionReadme).toContain("Candidate evidence starts a provisional language-server session");
-    expect(extensionReadme).toContain("retains the session after admission");
+  test("links to the correct extension and documents its settings and project overrides", () => {
+    expect(rootReadme).toContain("https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2)");
+    expect(rootReadme).toContain("](packages/vscode/README.md)");
+    const settings = extensionReadme.split(/^## Settings\s*$/m)[1]?.split(/^## /m)[0] ?? "";
+    for (const [key, setting] of Object.entries(manifest.contributes!.configuration!.properties!)) {
+      expect(settings).toContain(`| \`${key}\` | \`${String(setting.default)}\` |`);
+    }
+    const limitations = extensionReadme.split(/^### Analysis limitations\s*$/m)[1]?.split(/^##+ /m)[0] ?? "";
+    expect(limitations).toContain("aurelia.analysis.dynamic-registration-spread");
+    for (const disposition of ["off", "information", "warning", "error"]) {
+      expect(limitations).toContain(`\`${disposition}\``);
+    }
     for (const staleClaim of [
       "confidence-based severity so you don't get false positives",
       "jump from template to source for any Aurelia construct",

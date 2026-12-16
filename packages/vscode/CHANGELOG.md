@@ -1,5 +1,64 @@
 # Changelog
 
+## Unreleased
+
+### Rename a property without losing its watcher
+
+**F2** could rename a property and its template binding but miss the
+watcher. In a dispatch form, selecting North left “Route to: West desk”
+on screen. The dropdown used the new name, but `@watch('station')` didn’t.
+
+Now, renaming the property in `<select id="station" value.bind="station">`
+to `locationName` also updates the decorator to `@watch('locationName')`.
+The HTML `id` stays `station`.
+
+**Aurelia: Preview Rename** shows the edits across files. When you choose
+**Apply Rename**, Aurelia checks again, even if a dependency outside the
+preview changed. If Aurelia refuses a rename, VS Code no longer changes
+just the script or just the HTML.
+
+- Renaming `@observable filter` to `searchText` now also renames
+  `filterChanged()` to `searchTextChanged()`.
+- You can rename an explicit bindable alias like `display-label` in its
+  TypeScript declaration without renaming the property it exposes.
+- Aurelia can block a rename that would create or disconnect a lifecycle
+  hook. On a routed component, renaming a boolean from `busy` to `loading`
+  could make the router try to call it. Try `isLoading` instead.
+
+### When Problems is empty
+
+Open the template or script and run **Aurelia: Check Active File**.
+You can see whether the check included the template, which project owns
+it and where to find any errors. This checks current editor text, including
+unsaved changes in other files. It doesn’t refresh the Problems panel.
+
+### Before you change dependencies
+
+- **Aurelia: Review Framework Version** shows which packages your app
+  resolves. Pick another version to see where it would interpret the same
+  code differently, without changing your editor diagnostics.
+- **Aurelia: Review Router Migration to #2595** can show you when a link
+  keeps its `href` but opens a different page. Check clicks, copied links
+  and old bookmarks separately. The comparison uses a snapshot
+  from before the router redesign merged. On RC.2, look for
+  **Review Change** to preview and apply one edit. To compare links on
+  hover, set `aurelia.routerComparison`.
+- **Aurelia: Review Build Profile** shows what your Vite configuration
+  selects for the default development server and production build,
+  without running either.
+
+**No project file change is required.** Keep `aurelia.project.json` at
+version 1 if anyone uses extension 0.5.5 or MCP 0.3.4. Those versions
+reject the whole version 2 file, including your exclusions.
+
+### Other fixes
+
+- Hover and **Go to Definition** (**F12**) now find custom elements from a
+  linked JavaScript package even when the only import is in the HTML template.
+- Fixed old diagnostics reappearing after edits to a template or its dependencies.
+- **Aurelia: Create Support Report** now summarizes failures instead of
+  copying log text. Look in **View → Output** for the original message.
+
 ## 0.5.5
 
 ### Fixes
