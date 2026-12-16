@@ -59,7 +59,10 @@ function frameworkSetup(context) {
   const { read, write } = context;
   // Both interpretations can resolve pickupCode, but only RC.1 creates
   // that local. A missing-member Problem is not a prerequisite for review.
-  write(app, read(app).replace("class App {}", "class App { pickupCode = 'Fallback'; }"));
+  write("later.ts", "export class Later {}");
+  write(app, read(app)
+    .replace("class App {}", "class App { pickupCode = 'Fallback'; }")
+    .replace("routes: [", "routes: [\n  { path: 'later', component: () => import('./later') },"));
   write(caller, read(caller) + `<let pickup_code.bind="'Desk'"></let><p>\${pickupCode}</p>\r\n`);
   return { file: app, anchor: "report-list" };
 }
@@ -75,6 +78,7 @@ async function frameworkReview({ page, read, snap }) {
   const binding = row("pickup_code", "templates");
   await binding.waitFor();
   assert.match(await picker.innerText(), /\b[1-9]\d* changed\b/u);
+  assert.ok((await binding.innerText()).includes("pickupCode"));
   await snap("assessment");
   await binding.click();
   const dialog = page.locator(".monaco-dialog-box:visible");
@@ -98,9 +102,29 @@ async function frameworkReview({ page, read, snap }) {
     await link.waitFor();
     assert.ok((await picker.innerText()).includes(`#2595 ${pin} · read-only`));
     await snap("inventory-" + pin);
+    await choice("Review Router Rules").click();
+    const navigation = choice("Back to navigation sites");
+    await navigation.waitFor();
+    assert.ok((await picker.innerText()).includes(pin));
+    await input.fill("router.lazy-factory");
+    const factory = row("router.lazy-factory", "later");
+    await factory.waitFor();
+    await snap("rules-" + pin);
+    await factory.click();
+    await open.waitFor();
+    assert.match(await dialog.innerText(), /router\.lazy-factory[\s\S]+setup[\s\S]+Comparison[\s\S]+factory deferred until/u);
+    assert.equal((await dialog.innerText()).split(pin).length - 1, 1);
+    await snap("factory-" + pin);
+    await dialog.getByText("Back", { exact: true }).click();
+    await navigation.click();
+    // The rules picker can itself contain an identically labelled link.
+    // Wait for the navigation actions, not just for that reused label.
+    await choice("Review Router Rules").waitFor();
+    await link.waitFor();
+    assert.ok((await picker.innerText()).includes(`#2595 ${pin} · read-only`));
     await link.click();
     await choice("Open Source").waitFor();
-    assert.ok((await picker.innerText()).includes(pin));
+    assert.ok((await picker.innerText()).includes(`#2595 ${pin} · read-only`));
     assert.equal(await choice("Review Change").count(), 0);
     await snap("site-" + pin);
     await page.keyboard.press("Escape");

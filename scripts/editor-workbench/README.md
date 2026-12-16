@@ -94,7 +94,7 @@ support for Aurelia templates.
 | `nested` | Open the parent of two projects with identical file and component names. A string argument is wrong in one but a number is correct in the other. Repair one, navigate in the other and undo in the first. |
 | `retire` | Disable and reactivate the extension's analysis in the disposable folder while HTML F2 is open. The old request must not fall through to a local tag edit, and the next valid F2 must change both tags and the declaration. |
 | `focus` | Type in a sibling editor, close an inactive rename diff and keep typing. The previous picker must not return or consume any of the new text. |
-| `framework-review` | From a script, compare the installed RC.2 compiler with RC.1, inspect a changed `<let>` binding and open its exact range in the template. Follow both #2595 targets into the read-only router inventory. Neither handoff should offer an edit. |
+| `framework-review` | From a script, compare the installed RC.2 compiler with RC.1, inspect a changed `<let>` binding and open its exact range in the template. Follow both #2595 targets into the read-only inventory, examine a lazy route factory under the same pin, then return to the navigation site. Neither handoff should offer an edit. |
 | `review` | Change a closed route declaration after the picker opens. Recheck instead of presenting the obsolete explanation, and verify the new destination. |
 | `review-search` | Check that 60 identical links share URL entry checks but remain 60 separate sites. Search for the last location, navigate to the correct line and resume there. |
 | `review-choice` | Compare the historical read-only router pin, then switch to an independently owned sibling app with the same file names and a different route table. |
