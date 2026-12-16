@@ -69,6 +69,8 @@ new Aurelia().register(StandardConfiguration,RouterConfiguration).app({host:docu
     expect(first.text).toContain('app.html@3..17');
     expect(first.text).toContain('Related (outside page) [unchanged] Second');
     expect(first.text).toContain('No shared alternative is proved');
+    expect(first.text).toContain('Keep projectKey and compareTo.');
+    expect(first.answer.value).toMatchObject({ guidance: expect.stringContaining('Replace filters and paging with siteId') });
     const next = JSON.parse(first.text.match(/^Next call: (.+)$/m)![1]!);
     expect(next).toMatchObject({
       name: taskName, arguments: { workspaceRoot, projectKey, compareTo, area: 'routing', ...byStatus },
@@ -331,7 +333,7 @@ test('a project can inspect an observed dependency but cannot borrow its edit sc
     app.save('alpha/unrelated.ts', 'export const x = 1;');
     app.save('alpha/page.ts', `import { customElement } from '@aurelia/runtime-html';
 import { IRouter } from '@aurelia/router';
-@customElement({ name: 'demo-page', template: 'Demo' })
+@customElement({ name: 'demo-page', template: '<let review_name.bind="value"></let>' })
 export class Page { jump(r: IRouter) { return r.load('reports'); } }`);
     app.save('beta/app.html', '<au-viewport></au-viewport>');
     app.save('beta/app.ts', "import { Page } from '../alpha/page';\n"
@@ -345,6 +347,16 @@ export class Page { jump(r: IRouter) { return r.load('reports'); } }`);
       result: 'answered', value: { projectKey: 'beta', sites: [{ kind: 'imperative' }], editReview: null },
     });
     const next = issued(result, 'site');
+    const framework = { ...request, compareTo: '2.0.0-rc.1', area: 'templates' };
+    expect((await operation.invoke(framework)).structuredContent.value).toMatchObject({
+      result: 'answered', value: { projectKey: 'beta', rows: [{ rule: 'let-underscores', status: 'changed' }] },
+    });
+    expect((await operation.invoke({ ...framework, status: 'unchanged' })).structuredContent.value).toMatchObject({
+      value: { projectKey: 'beta', rows: [] },
+    });
+    expect((await operation.invoke({ ...framework, filePath: 'alpha/unrelated.ts' })).structuredContent.value).toMatchObject({
+      selection: 'absent', coverage: 'not-applicable',
+    });
     expect(next).toMatchObject({ projectKey: 'beta', compareTo: request.compareTo });
     expect(next).not.toHaveProperty('filePath');
     expect((await operation.invoke(next)).structuredContent.value).toMatchObject({

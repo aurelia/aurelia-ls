@@ -6,7 +6,6 @@ import {
   SEMANTIC_ROUTER_MIGRATION_KINDS,
   SEMANTIC_ROUTER_MIGRATION_STATUSES,
   SEMANTIC_MIGRATION_AREAS,
-  isRouterRedesignProfile,
   type ManagedSemanticWorkspaceOperationContext as Context,
   type SemanticAuthoredSourceOwner,
 } from '@aurelia-ls/semantic-runtime';
@@ -46,10 +45,9 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
       const response = await sessions.run({ workspaceRoot: input.workspaceRoot }, async (context, workspaceDescriptor) => {
         const scope = { ...input, workspaceRoot: workspaceDescriptor.workspaceRoot, filePath };
         // A selected app's migration may contain observed dependencies
-        // authored by another project. SR validates this filter against
-        // the inventory itself, not just the file's authoring scope.
+        // authored by another project. Each assessment validates this
+        // filter against the inventory, not just the file's authoring scope.
         const selected = name === 'aurelia_migration' && scope.projectKey
-          && 'compareTo' in scope && isRouterRedesignProfile(scope.compareTo)
           ? { projectKey: scope.projectKey } : selectProject(context, scope, name);
         const { answer, text, validated }: Prepared = 'answer' in selected ? selected
           : await task(context, selected.projectKey, scope, selected.owner);

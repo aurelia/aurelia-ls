@@ -171,7 +171,8 @@ function migrationGuidance(
   }
   let focus = '';
   if (review === 'inspect') {
-    focus = 'Use siteId alone to inspect every placement. A read-only change review requires all placements on one fresh page. '
+    focus = 'Keep projectKey and compareTo. Replace filters and paging with siteId to inspect every placement. '
+      + 'A read-only change review requires all placements on one fresh page. '
       + 'A rowId selects only one placement. Alternatives are not verified edits. ';
   } else if (review !== 'reviewed') {
     focus = review === 'continuation' ? 'No change review on a continuation. '

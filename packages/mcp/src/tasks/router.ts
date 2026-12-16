@@ -266,20 +266,21 @@ export function routerTask(
       : ' Roles omit declarations, secondary IDs, default viewport and empty parameters. Use proofCall for full structured details.';
     guidance += ' Recheck old text. Names alone do not prove identity.';
   } else if (summarizeRows) {
-    guidance += ' Direct navigation only in the structured rows. Use rowId alone for the full reading.';
+    guidance += ' Direct navigation only in the structured rows. Keep compareTo and projectKey, replace filters with rowId for the full reading.';
   }
   const header = [
     scopeLabel,
-    `Saved projectKey=${projectKey} · ${inventory.projectRoot} · coverage=${answer.coverage}`,
-    `Active: ${activeProfile} → proposal only: ${compareTo} at ${targetRevision}`,
+    `${projectKey} · ${activeProfile} → ${compareTo} · coverage=${answer.coverage}`,
+    ...(totals.sites === 0 ? ['No sites observed. Verify router registration and analysis scope.'] : []),
+    ...editReviewLines(editReview, location),
     counts('Project', totals),
     counts('Selected', selected) + ` Page: ${count(pageCounts.rows, 'placement')} / ${count(pageCounts.sites, 'site')}.`,
     'Workspace-relative paths @ UTF-16 start..end (exclusive). A site can span statuses and pages.',
     guidance,
     ...(siteCall ? ['Site call: ' + JSON.stringify(siteCall)] : []),
     ...(nextCall ? ['Next call: ' + JSON.stringify(nextCall)] : []),
-    ...editReviewLines(editReview, location),
     ...(proofCall ? ['Proof call: ' + JSON.stringify(proofCall)] : []),
+    `Project: ${inventory.projectRoot} · proposal revision: ${targetRevision}`,
   ];
   return {
     answer: { ...answer, summary, value: {

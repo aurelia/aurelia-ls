@@ -105,7 +105,7 @@ export function aureliaToolOperations(adapter: AureliaMcpSemanticRuntimeAdapter)
     defineAureliaOperation(aureliaMcpToolNames.projectConfigurations, 'Aurelia Project Configurations',
       'Inspect aurelia.project.json, Vite build/serve or installed and active versions (view=framework). '
         + `For template links, imperative navigation and guards use view=router-migration with compareTo=${LATEST_ROUTER_MIGRATION_TARGET}. `
-        + 'Use siteId alone to preview or rule out a change across mounts. No project execution or writes.',
+        + 'Keep projectKey, view and compareTo; replace filters with siteId for a change review across mounts. No project execution or writes.',
       projectConfigurationsInputSchema,
       input => adapter.projectConfigurations(input, renderDetachedResult)),
     defineAureliaOperation(aureliaMcpToolNames.clearAnalysisCache, 'Aurelia Clear Analysis Cache',

@@ -50,10 +50,22 @@ export function migrationTask(
   const { rows, analysisBasis, ...report } = assessFrameworkMigration(answer);
   const { active, target, counts, limitations, areas } = report;
   const file = filePath && canonicalTypeSystemPath(filePath);
-  const selected = rows.filter(row => (!rowId || row.id === rowId)
+  const inFile = file ? rows.filter(row => row.source && canonicalTypeSystemPath(row.source.filePath) === file) : rows;
+  // An external template can be observed through this app without being
+  // admitted as an authored file. Validate before applying status and area.
+  if (filePath && !inFile.length && !context.runtime.authoredSourceOwnership({
+    sourceFilePath: filePath, inquiryProfile: 'mcp-orientation',
+  }).value.owners.some(owner => owner.projectKey === projectKey)) {
+    const summary = 'No authored source or migration observation in this project. Check filePath and the consuming projectKey.';
+    return {
+      answer: { ...answer, selection: Selection.Absent, coverage: Coverage.NotApplicable, summary,
+        value: { projectKey, filePath, nextCall: null } },
+      text: summary,
+    };
+  }
+  const selected = inFile.filter(row => (!rowId || row.id === rowId)
     && (!area || row.area === area)
-    && (!status || row.status === status)
-    && (!file || (row.source && canonicalTypeSystemPath(row.source.filePath) === file)));
+    && (!status || row.status === status));
   const window = pageSemanticRuntimeRows(selected, bindSemanticRuntimePageInput({
     size: page?.size ?? 5, cursor: page?.cursor,
   }, {
@@ -74,32 +86,45 @@ export function migrationTask(
     arguments: { workspaceRoot, projectKey, compareTo, area, status, filePath,
       page: { size: window.page.size || 5, cursor: window.page.nextCursor } },
   };
+  const focused = !!(file || status || area || rowId);
   const scope = { area, status, filePath, rowId };
-  const guidance = 'Comparison only. Missing observations do not verify compatibility. After saving, restart without IDs or cursors. '
-    + 'aurelia_check uses the active rules.';
+  const guidance = 'After saving, restart without IDs or cursors. aurelia_check uses the active rules.';
   const location = ({ source }: SemanticMigrationRow) => source
     ? path.relative(workspaceRoot, source.filePath).split(path.sep).join('/') + `@${source.start}..${source.end}`
     : 'project rule';
+  const installed = report.installed.versions;
+  const from = active.profile === 'installed' && installed.length === 1
+    ? 'Installed ' + installed[0] : active.label;
+  const evidence = [];
+  const seen = new Set<string>();
+  for (const row of window.rows) {
+    evidence.push(`[${row.status}] ${location(row)} · ${row.area}/${row.rule} · ${row.title}`);
+    if (row.before != null || row.after != null) {
+      evidence.push(`  Active: ${row.before ?? 'unobserved'} → target: ${row.after ?? 'unobserved'}`);
+    }
+    const note = `${row.why} ${row.review}`;
+    const key = row.rule + ':' + note;
+    if (!seen.has(key)) evidence.push('  ' + note);
+    seen.add(key);
+    if (!rowId) evidence.push('  rowId=' + row.id);
+  }
+  const filters = [area, status, filePath && path.relative(workspaceRoot, filePath), rowId && 'finding'].filter(Boolean);
+  const selection = `${filters.join(' · ') || 'All areas'}: ${selected.length} evidence rows; ${window.rows.length} shown.`;
+  const overall = 'Project rule sites: ' + totals(counts) + '.';
   const lines = [
-    `Saved projectKey=${projectKey} · ${active.label} → ${target.label} · ${report.coverage}`,
-    'Project rule sites: ' + totals(counts) + '.',
-    ...areas.map(a => `  ${a.area}: ${totals(a.counts)}`),
+    `${projectKey} · ${from} → ${target.label} · comparison only · ${report.coverage}`,
+    focused ? selection : overall,
+    ...(focused ? evidence : areas.map(a => `  ${a.area}: ${totals(a.counts)}`)),
+    focused ? overall : selection,
     ...limitations,
-    `Selected: ${selected.length}. Showing ${window.rows.length}. Workspace-relative paths @ UTF-16 start..end (exclusive).`,
     ...(file && counts.gap ? ['File filter excludes project rule gaps. Remove filePath to inspect them.'] : []),
-    ...window.rows.flatMap(row => [
-      `[${row.status}] ${location(row)} · ${row.area}/${row.rule} · ${row.title}`,
-      ...(row.before != null || row.after != null
-        ? [`  Before: ${row.before ?? 'unobserved'} → after: ${row.after ?? 'unobserved'}`] : []),
-      `  ${row.why} ${row.review}`,
-      ...(rowId ? [] : ['  rowId=' + row.id]),
-    ]),
-    guidance,
+    ...(!focused ? evidence : []),
+    'Workspace-relative paths @ UTF-16 start..end (exclusive). ' + guidance,
     ...(nextCall ? ['Next call: ' + JSON.stringify(nextCall)] : []),
   ];
   return {
-    answer: { ...answer, summary: report.summary, page: window.page,
-      coverage: report.coverage === 'open' ? Coverage.Open : answer.coverage,
+    answer: { ...answer, summary: focused ? selection + ' ' + report.summary : report.summary, page: window.page,
+      coverage: answer.coverage === Coverage.Complete && report.coverage === 'open' ? Coverage.Open : answer.coverage,
       value: { ...report, filter: scope, rows: window.rows, guidance, nextCall } },
     text: lines.map(oneLine).join('\n'),
   };
