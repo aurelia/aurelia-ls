@@ -31,7 +31,7 @@ import {
   EvaluationImportKind,
   type EvaluationImportEntry,
 } from '../evaluation/module-graph.js';
-import { DefaultEvaluationModuleResolutionPolicy } from '../evaluation/module-host.js';
+import { AureliaBuildPackages, DefaultEvaluationModuleResolutionPolicy } from '../evaluation/module-host.js';
 import { DefaultStaticEvaluationPolicy } from '../evaluation/policy.js';
 import { EvaluationOpenSeamKind } from '../evaluation/seams.js';
 import { openSeamReasonKindsForEvaluationValue } from '../evaluation/boundary-open-reason.js';
@@ -110,8 +110,8 @@ const AURELIA_VITE_PLUGIN_FACTORIES = new Map<string, ConventionPluginFactoryDes
     exportNames: ['default'],
     optionsCarrier: ConventionPluginOptionsCarrier.Direct,
   }],
-  ['@aurelia-ls/aot-vite', {
-    moduleSpecifier: '@aurelia-ls/aot-vite',
+  [AureliaBuildPackages.preset, {
+    moduleSpecifier: AureliaBuildPackages.preset,
     exportNames: ['aureliaAot'],
     optionsCarrier: ConventionPluginOptionsCarrier.ConventionsProperty,
   }],
@@ -516,7 +516,7 @@ export class ResourceConventionToolingEvaluationContext {
   }
 
   private resolveExternalImport(entry: EvaluationImportEntry): EvaluationValue | null {
-    if (entry.moduleSpecifier === '@aurelia-ls/aot') {
+    if (entry.moduleSpecifier === AureliaBuildPackages.provider) {
       const name = 'SemanticAotArtifactProvider';
       const provider = new EvaluationBoundaryValue(EvaluationBoundaryKind.ExternalModule, entry.moduleSpecifier + '.' + name, entry.node);
       this.artifactProviderTypes.add(provider);
@@ -635,7 +635,7 @@ export const enum ResourceConventionToolingEvaluationProfileKind {
 /** Static-evaluation profile for project tooling that controls convention-derived resource admission. */
 export const resourceConventionToolingEvaluationProfile = new StaticProjectEvaluationComputationProfile(
   ResourceConventionToolingEvaluationProfileKind.Vite,
-  '3',
+  '4',
   'Build configuration evaluation with Aurelia Vite plugin and webpack rule evidence.',
   () => {
     const context = new ResourceConventionToolingEvaluationContext();
@@ -644,7 +644,7 @@ export const resourceConventionToolingEvaluationProfile = new StaticProjectEvalu
         DefaultStaticEvaluationPolicy,
         context.runtimeHost,
         context.externalValueResolver,
-        DefaultEvaluationModuleResolutionPolicy,
+        { ...DefaultEvaluationModuleResolutionPolicy, externalPackageEntrypoints: Object.values(AureliaBuildPackages) },
         [SourceFileRole.ToolingConfig],
       ),
       context,

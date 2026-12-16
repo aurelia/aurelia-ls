@@ -122,7 +122,17 @@ export interface EvaluationModuleResolutionPolicy {
    * generic static evaluation can remain conservative while product-facing app analysis can spend on real sources.
    */
   readonly admitSourceShippedPackageEntrypoints: boolean;
+  /** Resolved package roots whose implementation is outside this evaluation.
+   * Local modules and package subpaths are still ordinary graph edges. */
+  readonly externalPackageEntrypoints?: readonly string[];
 }
+
+// Build helpers can also be admitted as app sources. The public tooling
+// API is modeled by its own evaluator; its compiler is not application code.
+export const AureliaBuildPackages = Object.freeze({
+  preset: '@aurelia-ls/aot-vite',
+  provider: '@aurelia-ls/aot',
+} as const);
 
 export const DefaultEvaluationModuleResolutionPolicy: EvaluationModuleResolutionPolicy = {
   postTypeScriptRelativePathProbe: true,
@@ -346,6 +356,7 @@ export class FileSystemEvaluationModuleSourceHost implements EvaluationModuleSou
       this.moduleResolutionPolicy.admitSourceShippedPackageEntrypoints,
       this.authoredSources,
       (fileName) => this.projectModules.moduleIdentityPath(fileName),
+      this.moduleResolutionPolicy.externalPackageEntrypoints,
     );
   }
 

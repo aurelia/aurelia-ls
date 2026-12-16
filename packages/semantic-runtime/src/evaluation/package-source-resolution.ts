@@ -82,6 +82,7 @@ export class EvaluationPackageSourceResolver {
     private readonly authoredSources: AuthoredSourceBoundary | null,
     /** Keep source graph identity in the boot-selected project locator space while preserving external physical owners. */
     private readonly moduleIdentityPath: (fileName: string) => string,
+    private readonly externalPackageEntrypoints: readonly string[] = [],
   ) {
     this.originIndex = new EvaluationPackageOriginIndex(rootDir, preserveSymlinks);
     this.packageLocator = new ProjectPackageLocator(fileSystem);
@@ -126,6 +127,14 @@ export class EvaluationPackageSourceResolver {
         );
 
     if (expectsPackageIdentity && packageInstance == null) {
+      return packageBoundaryEvaluationModuleSourceResolution();
+    }
+
+    // Apply this boundary after resolving the actual import, before following
+    // linked declarations into the implementation. Local TS paths still win.
+    if (packageSourceScope === ResolvedEvaluationModuleSourceScope.ExternalDependency
+      && !authoredCompilerPathSource && packageInstance?.name === moduleSpecifier
+      && this.externalPackageEntrypoints.includes(moduleSpecifier)) {
       return packageBoundaryEvaluationModuleSourceResolution();
     }
 

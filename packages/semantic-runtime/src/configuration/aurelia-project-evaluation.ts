@@ -1,4 +1,4 @@
-import { DefaultEvaluationModuleResolutionPolicy } from '../evaluation/module-host.js';
+import { AureliaBuildPackages, DefaultEvaluationModuleResolutionPolicy } from '../evaluation/module-host.js';
 import {
   StaticProjectEvaluationComputationPreparation,
   StaticProjectEvaluationComputationProfile,
@@ -18,6 +18,7 @@ export function aureliaProjectEvaluationOptions(): StaticProjectEvaluationOption
     {
       ...DefaultEvaluationModuleResolutionPolicy,
       admitSourceShippedPackageEntrypoints: true,
+      externalPackageEntrypoints: Object.values(AureliaBuildPackages),
     },
   );
 }
@@ -29,7 +30,7 @@ export const enum AureliaProjectEvaluationProfileKind {
 
 export const aureliaAppProjectEvaluationProfile = new StaticProjectEvaluationComputationProfile(
   AureliaProjectEvaluationProfileKind.App,
-  '1',
+  '2',
   'Aurelia app-source static evaluation with configuration and DI intrinsics.',
   () => new StaticProjectEvaluationComputationPreparation(aureliaProjectEvaluationOptions(), null),
 );
