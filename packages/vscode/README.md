@@ -77,8 +77,9 @@ range. It shows the Aurelia Problem when native validation is disabled or the
 matching TypeScript Problem is absent. When Aurelia's semantic
 diagnosis and generated template checker evidence describe the same authored
 problem, the semantic diagnosis owns the squiggle and the checker fact appears
-as related information. The 0.5 release line has no severity overrides, inline
-suppression, or blanket strict mode.
+as related information. You can change how a supported
+[analysis limitation](#analysis-limitations) appears. There is no general
+severity override, inline suppression, or blanket strict mode.
 
 An owned HTML template switches to **Aurelia HTML** mode when its compiler identifies an
 interpolation in an enabled CSS or JavaScript region. For example, a style value such
@@ -138,6 +139,13 @@ Even complete coverage refers only to the reported evidence. RC.0
 coverage is limited. The review does not install dependencies, run project code,
 change the active interpretation, add preview Problems or apply edits. Escape closes
 the picker. Rerun after changing an input; navigation rechecks the reviewed evidence.
+
+**Sharing a project with older tools?** You can compare versions in this
+extension without changing the file. If the 0.5.5 extension or 0.3.4 MCP
+server also reads it, keep `"version": 1`. Those versions reject a version 2
+file in full, including its source exclusions and finding settings. To roll
+back, remove `frameworkProfile` and restore `"version": 1` before switching
+back to older tools.
 
 **Linked development checkout?** The pinned master build at `af62886741` can still
 report RC.2. To use its behavior for ordinary editing, set the following fields in
@@ -547,9 +555,9 @@ HTML and TypeScript workspaces stay inactive.
 offline editing assistance. VS Code reports local JSONC syntax and duplicate-key
 feedback. Semantic-runtime owns format acceptance, semantic diagnostics,
 filesystem checks, normalized exclusions, finding policy, and application state
-across consumers. The current V1 contract includes
-`authoredSources.excludedRoots` and stable finding IDs with `off`, `information`,
-`warning`, or `error` presentation. No public schema URL is currently published,
+across consumers. Versions 1 and 2 both support `authoredSources.excludedRoots`
+and finding settings. Only version 2 accepts
+[`frameworkProfile`](#review-the-framework-version). No public schema URL is currently published,
 and semantic configuration diagnostics require an admitted session. See
 [Project Configuration](https://github.com/aurelia/aurelia-ls/blob/main/docs/project-configuration.md) for the complete
 contract.
@@ -558,7 +566,8 @@ Set `aurelia.activationMode` per workspace folder when automatic admission is no
 
 - `auto` uses candidate evidence followed by semantic project-shape confirmation;
 - `on` keeps tooling active for dynamic, incomplete, or unusual project layouts;
-- `off` excludes that folder and its complete subtree from Aurelia tooling.
+- `off` excludes that folder and its subtree from the extension, not from
+  separately launched agents or MCP servers.
 
 `off` is a hard subtree boundary and a nested `on` cannot re-enable it. Normal
 imports may still read excluded files as dependencies, while authored document
@@ -569,8 +578,8 @@ nested folders become project-root hints; semantic-runtime decides the admitted
 project boundaries inside each root. Untitled and out-of-workspace documents
 stay unclaimed.
 
-Version 0.5 supports filesystem-backed local workspaces. Virtual workspaces are
-unsupported, and remote development is outside the release-tested host envelope.
+The extension supports local, filesystem-backed workspaces. Virtual workspaces
+are unsupported. The release checks do not cover remote development.
 
 ## Settings
 
