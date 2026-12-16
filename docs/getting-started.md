@@ -1,5 +1,7 @@
 # Getting Started
 
+Already using Aurelia tooling? See [upgrading one host at a time](#upgrading-one-host-at-a-time) before changing the project file.
+
 ## Using the VS Code Extension
 
 Install the Aurelia 2 extension from the Marketplace:
@@ -143,6 +145,28 @@ After restarting the client with the hosted release, call `aurelia_app_query` wi
 report `relation=same-package`. A separate TypeScript 6 checker alongside
 TypeScript 7 reports `different-version` by design. Verify version-sensitive
 findings with the compiler that actually builds your app.
+
+## Upgrading one host at a time
+
+The VS Code extension and MCP server are separate installations. Updating one does not update
+the other, and neither upgrades the Aurelia packages in your app.
+
+**Keep using `"version": 1` in `aurelia.project.json` while anyone uses
+the 0.5.5 extension or MCP 0.3.4.** Those versions reject the entire version 2
+file. A generated directory you excluded can reappear in analysis. You don't
+need a new file format to compare framework versions. See
+[sharing a configuration and rolling back](project-configuration.md#sharing-a-configuration-and-rolling-back).
+
+| If you updated… | What to check |
+|---|---|
+| Only VS Code | Open a template or script in the workspace. In the source build, use **Aurelia: Check Active File** to check its current project and analysis scope. MCP 0.3.4 still uses the [query interface](../packages/mcp/docs/reference-v0.3.0.md). |
+| Only MCP | Inspect the connected tool list. If it shows `aurelia_map`, use the new [task interface](../packages/mcp/docs/task-comparison.md). To retain the query menu on the new server, put `--expert` **after the script path**. An older extension won't gain new commands. |
+| Both | Reconnect the MCP client and review saved instructions and tool permissions for the chosen menu. Check the same file and project in both hosts. Remember the editor can see unsaved changes; MCP reads disk. |
+
+If you roll back MCP, restore its previous package, lockfile, launch command
+and matching client rules together. Restart the server. An already-running
+process can still be serving the old menu. See
+[switching clients](../packages/mcp/docs/task-comparison.md#switching-clients).
 
 ## Building From Source
 

@@ -10,6 +10,17 @@ preserve the repository's earlier package line.
 
 ## Unreleased
 
+- When the editor and MCP share a project with an older client, keep
+  [configuration version 1](docs/project-configuration.md#sharing-a-configuration-and-rolling-back).
+  Version 2 is optional. Older readers ignore the whole file, not just
+  the new profile setting.
+- **Aurelia: Check Active File** distinguishes a checked template from a file
+  with no project owner. **Preview Rename** reviews changes across scripts
+  and templates and rechecks them before applying them.
+- [Framework reviews](docs/framework-versions.md) distinguish installed
+  packages from explicit comparison targets. A
+  [router migration review](docs/router-migration.md) can surface affected
+  links and imperative navigation without changing the active profile.
 - MCP now starts with [eight task tools](packages/mcp/docs/task-comparison.md).
   Use the same server command, or add `--expert` for clients that rely on
   the previous tool names. Update saved prompts and allowlists when switching.

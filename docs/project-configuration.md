@@ -4,9 +4,27 @@
 root of the project it describes. In a workspace with nested projects, each project root may have its own file.
 
 **Version 1** sets authored-source boundaries and finding presentation.
-**Version 2** adds an optional framework profile. Keep version 1 for projects
-using older tooling that does not understand version 2. Both versions use the
+**Version 2** adds an optional framework profile. Both versions use the
 installed packages by default.
+
+## Sharing a configuration and rolling back
+
+Use version 1 if anyone working on the project still uses the 0.5.5 VS Code
+extension or MCP 0.3.4. Neither reads version 2: they reject the **whole
+file**, including otherwise valid exclusions and finding settings. A new
+client's `--expert` option changes its tool menu, not how it reads this file.
+
+For example, if version 1 excludes `generated/`, changing the version to 2
+can bring `generated/` back into an older reader's analysis, even with
+`"frameworkProfile": "installed"`. The two readers can then report different
+projects or diagnostics from the same saved files.
+
+You can upgrade either host without changing the file. Only opt in to
+version 2 when you need an active profile and every reader supports it.
+Before rolling back a reader, remove `frameworkProfile` and set `version`
+back to `1` **in the same save**, retaining `authoredSources` and `findings`.
+Check that a previously excluded file stays outside the project. Removing the
+whole configuration is not equivalent.
 
 ## Minimal and complete examples
 
@@ -76,14 +94,14 @@ you are developing against the specific master revision below, opt in explicitly
 | --- | --- |
 | `installed` | Use the resolved packages. Missing, unsupported or incompatible versions can leave specific rules unknown. |
 | `master-af62886741` | Use the modeled development changes at Aurelia revision `af62886741e5f4fbf6a7ca386565c163cd03e374`, even when packages still advertise RC.2. This does not track a moving branch. |
-| `redesign-2595` | Original router proposal at `1f1641b78b8b0eb275c96f7ff66f57f2c8d1e423`. This name does not follow the pull request. |
-| `redesign-2595-a46dfd2565` | Router proposal at `a46dfd25650105672933a1769d71f0c33fce3a5c`, including the fix that leaves `href` values alone when `useHref` is false. |
+| `redesign-2595` | Original router snapshot at `1f1641b78b8b0eb275c96f7ff66f57f2c8d1e423`. This name does not follow the pull request. |
+| `redesign-2595-a46dfd2565` | Router snapshot at `a46dfd25650105672933a1769d71f0c33fce3a5c`, including the fix that leaves `href` values alone when `useHref` is false. |
 
 This setting changes live analysis. To inspect an alternative without changing
 that analysis, [compare framework versions in VS Code or MCP](framework-versions.md).
 The editor sees unsaved changes; MCP reads saved files.
 
-Comparing to either router proposal keeps the active profile for non-router rules.
+Comparing to either router snapshot keeps the active profile for non-router rules.
 Selecting one in the file uses installed packages for those rules. A profile is
 not evidence that a package is installed, a plugin ran, or a resource is registered.
 It does not install dependencies, select a build target, or enable AOT features.

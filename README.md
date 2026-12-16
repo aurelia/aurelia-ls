@@ -120,7 +120,8 @@ for focused product setup, tests, and extension debugging.
 
 - [Getting Started](docs/getting-started.md)
 - [Choosing a test](docs/testing.md)
-- [Project Configuration V1](docs/project-configuration.md)
+- [Upgrading one host at a time](docs/getting-started.md#upgrading-one-host-at-a-time)
+- [Project configuration](docs/project-configuration.md)
 - [VS Code extension reference](packages/vscode/README.md)
 - [MCP package and protocol reference](packages/mcp/README.md)
 - [Architecture](docs/architecture.md)
