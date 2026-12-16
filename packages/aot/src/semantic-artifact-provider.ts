@@ -458,6 +458,19 @@ export class SemanticAotBuildSession {
     });
   }
 
+  /** Compare the captured, sorted inputs even after the earlier session closed.
+   * Rereading disk cannot tell which changes the new generation consumed. */
+  public sameInputsExceptTextOf(previous: unknown, request: SemanticAotTemplateRequest): boolean {
+    if (!(previous instanceof SemanticAotBuildSession) || previous.#inputs.length !== this.#inputs.length) return false;
+    const changed = canonicalPath(request.sourcePath);
+    return this.#inputs.every((input, i) => {
+      const old = previous.#inputs[i]!;
+      return input.fileName === old.fileName && input.exists === old.exists
+        && ('text' in input) === ('text' in old)
+        && (input.text === old.text || (input.text != null && old.text != null && canonicalPath(input.fileName) === changed));
+    });
+  }
+
   /** Release the provider's evidence reference without revoking another session or an in-flight reader. */
   public close(): void {
     this.#publication.session = null;

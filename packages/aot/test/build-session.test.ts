@@ -73,6 +73,17 @@ describe('repeated semantic AOT builds', () => {
       second.close();
       expect(provider.evidence()).toBeNull();
       expect(second.evidence().artifacts[0]?.digest).toBe(replacement.digest);
+      // The server may finish handling the first event of a burst after both
+      // snapshots closed and the author has already undone the change.
+      await writeFile(template, contents.get(template)!);
+      expect(second.sameInputsExceptTextOf(first, { sourcePath: template })).toBe(true);
+      expect(second.sameInputsExceptTextOf(first, { sourcePath: file('src/data.ts') })).toBe(false);
+      expect(first.sameInputsExceptTextOf({}, { sourcePath: template })).toBe(false);
+      await writeFile(missing, '{}');
+      const withConfiguration = await open();
+      expect(withConfiguration.sameInputsExceptTextOf(first, { sourcePath: missing })).toBe(false);
+      withConfiguration.close();
+      await rm(missing);
       observed.length = 0;
       await expect(open('views/missing.html')).rejects.toMatchObject({
         code: 'AOT_ARTIFACT_UNSUPPORTED_VALUE', sourcePath: file('views/missing.html'),

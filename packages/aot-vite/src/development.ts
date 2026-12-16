@@ -141,7 +141,11 @@ export class Development {
           this.#failed = false;
           return;
         }
-        if (normal && !session.ownsSource?.({ sourcePath: file })) return;
+        // A style or independent widget event can arrive first in a multi-file
+        // save. If this compile also consumed the template edit, its own event
+        // will see equal revisions, although the mounted client is still old.
+        if (normal && session.ownsSource?.({ sourcePath: file }) === false
+          && session.sameInputsExceptTextOf?.(before, { sourcePath: file })) return;
         if (!this.#failed && old && updated && old.key === updated.key && old.signature === updated.signature) {
           if (old.revision !== updated.revision) {
             this.environment.hot.send("aurelia-aot:text", {
