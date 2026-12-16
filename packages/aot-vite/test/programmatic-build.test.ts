@@ -148,7 +148,33 @@ describe("aureliaAot programmatic Vite 8 build", () => {
     })).rejects.toThrow(/artifact production failed.*app\.html.*admitted payload is stale/u);
   });
 
-  it("carries the official convention rewrite through the AOT provider and final output", async () => {
+  it("requires a callback when receipt file emission is disabled", () => {
+    expect(() => aureliaAot({
+      provider: { openBuild: vi.fn() },
+      receipt: { fileName: false },
+    })).toThrow(/receipt\.fileName.*false.*receipt\.onReceipt/u);
+  });
+
+  it("propagates a rejected private receipt and closes the session", async () => {
+    const root = fileURLToPath(new URL("./fixtures/programmatic", import.meta.url));
+    const close = vi.fn();
+    await expect(build({
+      root, configFile: false, logLevel: "silent",
+      plugins: aureliaAot({
+        conventions: { include: "**/*.{ts,js,html}" },
+        provider: { async openBuild() {
+          return { close, async artifactFor({ sourcePath }) {
+            return { sourcePath, code: "export default { name: 'compiled' };", digest: "proof", map: null };
+          } };
+        } },
+        receipt: { fileName: false, async onReceipt() { throw new Error("Private audit failed"); } },
+      }),
+      build: { write: false, rolldownOptions: { input: join(root, "src/main.js") } },
+    })).rejects.toThrow(/Private audit failed/u);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([undefined, "proof/build.json", false] as const)("builds the official convention rewrite with receipt fileName %s", async (fileName) => {
     const root = fileURLToPath(new URL("./fixtures/programmatic", import.meta.url));
     const transformSource = vi.fn(async ({ sourcePath, code }): Promise<AotSourceTransformArtifact | null> => {
       if (!/[\\/]main\.js$/u.test(sourcePath)) {
@@ -231,7 +257,7 @@ describe("aureliaAot programmatic Vite 8 build", () => {
       transformSource,
       virtualModuleFor,
     }));
-    let receipt: AotBuildReceipt | undefined;
+    const onReceipt = vi.fn<(value: AotBuildReceipt) => void>();
 
     const result = await build({
       root,
@@ -242,11 +268,7 @@ describe("aureliaAot programmatic Vite 8 build", () => {
         // therefore make their intended source set explicit.
         conventions: { include: "**/*.{ts,js,html}" },
         provider: { openBuild },
-        receipt: {
-          onReceipt(value) {
-            receipt = value;
-          },
-        },
+        receipt: { fileName, onReceipt },
       })],
       build: {
         write: false,
@@ -275,6 +297,14 @@ describe("aureliaAot programmatic Vite 8 build", () => {
       sourcePath: expect.stringMatching(/main\.js$/u),
     }));
     expect(virtualModuleFor).toHaveBeenCalledTimes(3);
+    expect(onReceipt).toHaveBeenCalledTimes(1);
+    const receipt = onReceipt.mock.calls[0]?.[0];
+    expect(receipt?.version).toBe(1);
+    const assets = output.filter(file => file.type === "asset" && !file.fileName.endsWith(".map"));
+    expect(assets).toMatchObject(fileName === false ? [] : [{
+      fileName: fileName ?? "aurelia-aot-receipt.json",
+      source: `${JSON.stringify(receipt, null, 2)}\n`,
+    }]);
     expect(receipt?.artifacts).toHaveLength(2);
     expect(receipt?.artifacts).toContainEqual(expect.objectContaining({
       digest: "programmatic-proof",

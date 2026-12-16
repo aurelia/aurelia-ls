@@ -343,8 +343,8 @@ export interface AotArtifactProvider {
 }
 
 export interface AotReceiptOptions {
-  /** Output-relative asset name. Defaults to `aurelia-aot-receipt.json`. */
-  readonly fileName?: string;
+  /** Output-relative asset name. Defaults to `aurelia-aot-receipt.json`. Use false with onReceipt to emit no asset. */
+  readonly fileName?: string | false;
   readonly onReceipt?: (receipt: AotBuildReceipt) => void | Promise<void>;
 }
 

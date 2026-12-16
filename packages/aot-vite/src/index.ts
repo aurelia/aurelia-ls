@@ -741,11 +741,14 @@ function createReceiptPlugin(
             ? {}
             : { frameworkLinks }),
         });
-        this.emitFile({
-          type: "asset",
-          fileName: options.receipt?.fileName ?? AOT_RECEIPT_FILE,
-          source: `${JSON.stringify(receipt, null, 2)}\n`,
-        });
+        const fileName = options.receipt?.fileName ?? AOT_RECEIPT_FILE;
+        if (fileName !== false) {
+          this.emitFile({
+            type: "asset",
+            fileName,
+            source: `${JSON.stringify(receipt, null, 2)}\n`,
+          });
+        }
         await options.receipt?.onReceipt?.(receipt);
       } catch (error) {
         registry.discard(this.environment);
@@ -1080,6 +1083,9 @@ function sameReceiptArtifact(left: AotReceiptArtifact, right: AotReceiptArtifact
 function assertPresetOptions(options: AureliaAotOptions): void {
   if (typeof options?.provider?.openBuild !== "function") {
     throw unsupported("Provide a SemanticAotArtifactProvider or an AOT provider implementing openBuild().");
+  }
+  if (options.receipt?.fileName === false && typeof options.receipt.onReceipt !== "function") {
+    throw unsupported("When receipt.fileName is false, provide a receipt.onReceipt callback or omit receipt.");
   }
   for (const [field, allowed] of [
     ["compilationMode", ["strict", "compatible", "hybrid"]],
