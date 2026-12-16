@@ -141,6 +141,27 @@ describe("installed VSIX release gate", () => {
     })).toThrow(/exactly one executable/u);
   });
 
+  test.runIf(process.platform === "win32")("the Windows installer delivers the exact profile and VSIX paths to Code", async () => {
+    const gate = await loadGate();
+    const root = contractRoot(gate, "Code path ");
+    const cli = path.join(root, "code.cmd");
+    // Like Code's launcher, forward arguments to the real process with %*.
+    writeFileSync(cli, `@echo off\r\n"${process.execPath}" -e "console.log(JSON.stringify(process.argv.slice(1)))" -- %*\r\n`);
+    const request = gate.buildInstallInvocation({
+      electron: { resolveCliArgsFromVSCodeExecutablePath: () => [cli] },
+      vscodeExecutablePath: process.execPath,
+      resolvedVersion: "1.151.0",
+      artifactPath: path.join(root, "Aurelia preview.vsix"),
+      layout: {
+        userDataDirectory: path.join(root, "user data"),
+        extensionsDirectory: path.join(root, "extensions %TEMP%"),
+      },
+    });
+    const result = await gate.runChildProcess(request);
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    expect(JSON.parse(result.stdout.toString())).toEqual(request.args);
+  });
+
   test("requires one error-free current-stable resolution report", async () => {
     const gate = await loadGate();
     const resolveWith = (events: Array<{ kind: "report" | "error"; value: any }>) => gate.resolveVSCodeCurrentStable({

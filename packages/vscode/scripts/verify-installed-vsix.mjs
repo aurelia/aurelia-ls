@@ -1068,15 +1068,29 @@ export function validateResolution(resolution) {
   assertRegularRealFile(resolution.vscodeExecutablePath, "Resolved VS Code executable");
 }
 
+function launchInstaller({ command, args, cwd }) {
+  const options = { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] };
+  if (process.platform !== "win32" || !/\.cmd$/iu.test(command)) {
+    return spawn(command, args, options);
+  }
+  // Keep the CLI selected by test-electron. Passing raw args with shell:true
+  // splits paths at spaces; cmd can then install to a different profile and
+  // still report success. Expand each path once, as one quoted argument.
+  const env = { ...process.env };
+  const words = [command, ...args].map((value, i) => {
+    if (/["\r\n]/u.test(value)) throw new Error("Invalid Windows installer path.");
+    const key = `AURELIA_INSTALL_ARG_${i}`;
+    env[key] = value;
+    return `"%${key}%"`;
+  });
+  return spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/v:off", "/s", "/c", `"${words.join(" ")}"`], {
+    ...options, env, windowsVerbatimArguments: true,
+  });
+}
+
 export async function runChildProcess(invocation) {
   return new Promise((resolve, reject) => {
-    const child = spawn(invocation.command, invocation.args, {
-      cwd: invocation.cwd,
-      env: process.env,
-      shell: process.platform === "win32" && /\.cmd$/iu.test(invocation.command),
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const child = launchInstaller(invocation);
     const stdout = [];
     const stderr = [];
     child.stdout.on("data", (chunk) => { stdout.push(Buffer.from(chunk)); });
