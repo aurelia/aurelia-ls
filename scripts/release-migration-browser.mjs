@@ -11,7 +11,7 @@ import { verifyMigration } from './release-migration-check.mjs';
 const digest = value => createHash('sha256').update(value).digest('hex');
 const origin = 'https://navigation.test';
 
-async function bundle({ root, workspace, packages, example }, scenario, legacy = false) {
+async function bundle({ root, workspace, packages, examples }, scenario, legacy = false) {
   const control = fileURLToPath(new URL('../fixtures/release-migration/pressure.ts', import.meta.url));
   const source = scenario ? 'const scenario = ' + JSON.stringify(scenario) + ';\n' +
     (legacy ? "import { LegacyUrlSyntax as compatibility } from '@aurelia/router';\n" : 'const compatibility = null;\n') +
@@ -21,12 +21,12 @@ async function bundle({ root, workspace, packages, example }, scenario, legacy =
       : null;
   const result = await build({
     absWorkingDir: root, bundle: true, write: false, metafile: true,
-    plugins: example ? [{
+    plugins: examples ? [{
       name: 'fixture-only-control',
       setup(builder) {
         builder.onLoad({ filter: /\.(ts|js|html)$/ }, args => {
-          if (args.path !== example.file) return;
-          return { contents: example.text, loader: args.path.endsWith('.html') ? 'text' : path.extname(args.path).slice(1) };
+          if (!examples.has(args.path)) return;
+          return { contents: examples.get(args.path), loader: args.path.endsWith('.html') ? 'text' : path.extname(args.path).slice(1) };
         });
       },
     }] : [],
@@ -39,7 +39,7 @@ async function bundle({ root, workspace, packages, example }, scenario, legacy =
   for (const id of Object.keys(result.metafile.inputs)) {
     if (id === '<stdin>') { inputs[id] = digest(source); continue; }
     const file = realpathSync(path.resolve(root, id));
-    const hash = digest(example?.file === file ? example.text : readFileSync(file));
+    const hash = digest(examples?.get(file) ?? readFileSync(file));
     if (id.startsWith('src/')) inputs[id] = hash;
     else {
       const key = path.relative(workspace, file).split(path.sep).join('/').split('/dist/')[0];
@@ -206,7 +206,10 @@ async function measure(browser, app, requests, scenario, legacy, historical) {
 // Only pre-authored controls. No selection text from the migration API is
 // ever compiled, executed or written to an app file.
 export function measureExample(browser, app, example, requests, { legacy, historical } = {}) {
-  return measure(browser, { ...app, example }, requests, null, legacy, historical);
+  const files = Array.isArray(example) ? example : [example];
+  const examples = new Map(files.map(({ file, text }) => [file, text]));
+  assert.equal(examples.size, files.length, 'Duplicate control for the same file');
+  return measure(browser, { ...app, examples }, requests, null, legacy, historical);
 }
 
 async function pressure(browser, app, run, historical) {
