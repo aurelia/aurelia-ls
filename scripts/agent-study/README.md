@@ -99,6 +99,25 @@ node scripts/agent-study/report.mjs <plan.json> <masked.json> --blind
 node scripts/agent-study/report.mjs <plan.json> <results.json> --decisions <decisions.json>
 ```
 
+The runner records a generated `work-XXXXXX` workspace ID. Absolute paths in
+the recorded command, input and definition describe the original invocation;
+never edit them when relocating the study. For older inputs the same ID comes
+from the matching recorded root and definition. Each workspace must be a real
+direct child of the **current** OS temporary directory, not a link to another
+trial. Move the complete workspaces without renaming them; restore any archived
+dependency copies before judging. The judge still verifies the actual installed
+dependencies, submission and kit.
+
+To recheck a moved kit or records directory, point to their new locations
+without changing the original plan:
+
+```sh
+node scripts/agent-study/assess.mjs <plan.json> --recheck --kit <kit> --records <records>
+```
+
+These overrides only apply to rechecks. A missing score is an error, not
+permission to create one. Rechecking does not invoke an agent.
+
 Assessments check the held-out answers and app contents, not a
 participant-supplied test result. `--recheck` compares existing verdicts
 rather than overwriting them. Hand the masked packet to independent

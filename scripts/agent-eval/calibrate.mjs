@@ -1,7 +1,7 @@
 // Reproduce the baseline and counterfactuals without any language-service
 // answers, model calls, participant workspaces, edited dependency or prompt.
 import assert from 'node:assert/strict';
-import path from 'node:path';
+import { realpathSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { chromium } from 'playwright';
 import { materialize } from './apps.mjs';
@@ -9,7 +9,7 @@ import { getTask } from './tasks.mjs';
 import { oracle } from './oracle.mjs';
 
 const { values } = parseArgs({ options: { kit: { type: 'string' } } });
-const kit = path.resolve(values.kit ?? process.env.AURELIA_EVAL_KIT ?? '');
+const kit = realpathSync(values.kit ?? process.env.AURELIA_EVAL_KIT);
 const browser = await chromium.launch();
 
 async function observe(id, variant, intervention, patch = {}) {

@@ -9,6 +9,7 @@ import { parseArgs } from 'node:util';
 import { advice, instructions, read, sha256, treeDigest } from './design.mjs';
 import { attempt, clientArgs, clientEnv } from './client.mjs';
 import { checkAssignment, checkPlan } from './screen.mjs';
+import { outside } from './workspace.mjs';
 
 const { positionals, values } = parseArgs({
   allowPositionals: true, options: { 'run-agent': { type: 'boolean' } },
@@ -31,11 +32,6 @@ checkPlan(plan, job);
 const authorized = Boolean(values['run-agent']);
 const output = path.join(dir, (authorized ? '' : 'stage-') + job);
 
-function outside(folder, parent) {
-  const relative = path.relative(parent, folder);
-  assert(path.isAbsolute(relative) || relative === '..' || relative.startsWith('..' + path.sep),
-    'Keep trial, kit, records and checkout separate');
-}
 outside(dir, here);
 outside(dir, kit);
 const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'work-')));
@@ -77,7 +73,7 @@ const protectedState = () => ({
 });
 const initial = protectedState();
 const data = {
-  job, name, rep: Number(rep), variant, task, root, definition, initial,
+  job, name, rep: Number(rep), variant, task, workspaceId: path.basename(root), root, definition, initial,
   prompt, toolHash, client: authorized ? execFileSync(client, ['--version'], { ...exec, env: clientEnv() }).trim() : null,
   planHash: sha256(JSON.stringify(plan)),
   stack: plan.stack, kitHash: sha256(readFileSync(path.join(kit, 'kit.json'))),
@@ -117,7 +113,9 @@ if (authorized) {
   function seed(directory) {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const file = path.join(directory, entry.name);
-      if (entry.isFile()) snapshot(file, true);
+      // snapshot checks the entry itself. Windows may list a regular
+      // deduplicated file as a link; never descend through a directory link.
+      if (entry.isFile() || entry.isSymbolicLink()) snapshot(file, true);
       else if (entry.isDirectory() && !['node_modules', 'docs', '.git', 'dist'].includes(entry.name)) seed(file);
     }
   }
