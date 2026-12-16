@@ -7,8 +7,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { archive, connectMcp, inspect, install, publishedMcp, sha, write } from './install.mjs';
+import { archive, connectMcp, fixtureInputs, inspect, install, publishedMcp, write } from './install.mjs';
 import { connectEditor, inspectEditor, text, uri } from './lsp.mjs';
+import { verifyPairs } from './pairing.mjs';
 import { cross, offset, plan, review, stale, target } from './review.mjs';
 import { installApps, stage } from './stage.mjs';
 
@@ -16,7 +17,7 @@ const str = { type: 'string' };
 const { values } = parseArgs({ options: {
   release: str, candidate: str, published: str, tarball: str, sha256: str,
   typescript: { ...str, default: '5.9.3' }, offline: { type: 'boolean' }, native: { type: 'boolean' }, out: str,
-  'template-import': { type: 'boolean' },
+  'template-import': { type: 'boolean' }, mixed: { type: 'boolean' },
 } });
 assert.ok(values.out && !existsSync(values.out), 'Provide a fresh output path');
 const shipped = {
@@ -34,14 +35,13 @@ assert.notEqual(artifacts.candidate.sha256, shipped.tarball);
 const roots = stage(values.typescript, values['template-import']);
 const { root, alphaRoot, betaRoot, neighbor } = roots;
 const installed = installApps(roots, values.offline);
-const result = { node: process.version, roots, installed };
+const result = { node: process.version, roots, installed, sources: fixtureInputs(root) };
 const record = () => write(values.out, result);
 const view = app => path.join(app, 'src/app.html');
 const app = view(betaRoot), alpha = view(alphaRoot);
 const router = path.join(betaRoot, 'src/app.ts');
 const html = path.join(betaRoot, 'src/voyage-card.html');
 const ts = path.join(betaRoot, 'src/voyage-card.ts');
-const baseline = [alpha, app, router, html, ts].map(sha);
 const select = projectKey => ({ workspaceRoot: root, projectKey });
 const query = (mcp, queryKind, extra = {}) => mcp.answer('aurelia_app_query', {
   ...select('review-beta'), queryKind, ...extra,
@@ -57,7 +57,7 @@ const position = (file, token) => {
 const locate = (file, token) => ({ textDocument: { uri: uri(file) }, position: position(file, token) });
 const span = (contents, range) => [offset(contents, range.start), offset(contents, range.end)];
 
-async function ownership({ lsp, mcp, tasks }, side) {
+async function ownership({ lsp, mcp, tasks }, report) {
   const summary = await mcp.answer('aurelia_workspace_overview', { workspaceRoot: root, projectPage: { size: 10 } });
   const projects = summary.value.appCandidates.map(row => [row.projectKey, row.rootDir]);
   assert.deepEqual(projects.sort(), [['review-alpha', alphaRoot], ['review-beta', betaRoot]]);
@@ -74,7 +74,7 @@ async function ownership({ lsp, mcp, tasks }, side) {
     assert.equal(mismatch.selection, 'absent');
     assert.equal(mismatch.value.rows, undefined);
     assert.deepEqual(mismatch.value.choices.map(row => row.projectKey), ['review-beta']);
-    result[side].wrongOwner = mismatch.selection;
+    report.wrongOwner = mismatch.selection;
   }
   const unsupported = await mcp.answer('aurelia_app_overview', { ...select('review-beta'), sourceFilePath: 'src/app.ts' });
   assert.equal(unsupported.result, 'unsupported');
@@ -92,7 +92,7 @@ async function ownership({ lsp, mcp, tasks }, side) {
     assert.equal(report.page.exhausted, true);
     return report.value.rows.filter(row => row.name === 'release-card').map(row => row.source.path);
   };
-  const card = result[side].linkedCard = {
+  const card = report.linkedCard = {
     definition: (def ?? []).map(row => relative(fileURLToPath(row.targetUri))),
     hover: hover?.contents.value ?? null,
     alpha: await lookup('review-alpha'), beta: await lookup('review-beta'),
@@ -100,15 +100,15 @@ async function ownership({ lsp, mcp, tasks }, side) {
   assert.deepEqual(card.beta, []);
   // The shipped server missed the HTML-only package import. Record its
   // behavior; absence is never the expected result for a new build.
-  if (side === 'candidate' || !roots.templateImport) {
+  if (report.editorSide === 'candidate' || !roots.templateImport) {
     assert.deepEqual(card.definition, [vendor]);
     assert.match(card.hover, /ReleaseCard/);
-    assert.deepEqual(card.alpha, [vendor]);
   }
+  if (report.mcpSide === 'candidate' || !roots.templateImport) assert.deepEqual(card.alpha, [vendor]);
   return { projects, unowned: relative(neighbor), unsupported: unsupported.value.unsupportedFields };
 }
 
-async function rename({ lsp, mcp, tasks }, candidate) {
+async function rename({ lsp, mcp, tasks }) {
   const reference = locate(html, 'labelText');
   const [definition] = await lsp.ask('textDocument/definition', reference);
   assert.equal(fileURLToPath(definition.targetUri), ts);
@@ -152,9 +152,11 @@ async function rename({ lsp, mcp, tasks }, candidate) {
     assert.equal(expected.length, 3);
     assert.deepEqual(edits.sort(), expected.sort());
     assert.deepEqual(agent.edits.map(edit => [edit.source.path, edit.source.start, edit.source.end, edit.newText]).sort(), edits);
-    if (candidate) assert.deepEqual(agent.preservedAliases.rows.map(row => row.name), ['display-label']);
+    if (tasks) assert.deepEqual(agent.preservedAliases.rows.map(row => row.name), ['display-label']);
   }
-  return { declaration, edits, conflict: 'item', preserved: 'display-label' };
+  // The aliases report is candidate-only. Both hosts must return the same
+  // exact edit set, which excludes the public display-label binding.
+  return { declaration, edits, conflict: 'item' };
 }
 
 async function diagnosticCycle({ lsp, mcp, tasks }, receipt) {
@@ -211,6 +213,8 @@ async function diagnosticCycle({ lsp, mcp, tasks }, receipt) {
       const { value } = await tasks.task(follow.name, follow.arguments);
       assert.equal(value.comparison, 'reported');
       assert.deepEqual([value.before, value.after, value.totals.added], [0, 1, 1]);
+      assert.deepEqual(value.rows.map(({ kind, finding }) => [kind, finding.source.path, finding.diagnosticKind,
+        finding.source.start, finding.source.end]), [['added', relative(html), ...typo[0]]]);
       receipt.savedDelta = value.totals;
     }
     const sibling = await query(mcp, 'app-diagnostics', {
@@ -223,6 +227,12 @@ async function diagnosticCycle({ lsp, mcp, tasks }, receipt) {
   await lsp.change(html, disk);
   await lsp.save(html);
   await compare('restored', disk, [], []);
+  if (tasks) {
+    const { value } = await tasks.task(follow.name, follow.arguments);
+    assert.equal(value.comparison, 'reported');
+    assert.deepEqual([value.before, value.after, value.rows], [0, 0, []]);
+    receipt.restoredDelta = value.totals;
+  }
   return { phases, follow };
 }
 
@@ -298,8 +308,7 @@ async function migrate({ lsp, mcp, tasks }, report) {
   }
 }
 
-async function paired(side) {
-  const editor = editors[side], artifact = artifacts[side];
+function installTool(artifact) {
   const dir = mkdtempSync(path.join(tmpdir(), 'paired MCP-'));
   write(path.join(dir, 'package.json'), { private: true, type: 'module', dependencies: {
     '@aurelia-ls/mcp': artifact.specifier, typescript: values.typescript,
@@ -307,7 +316,15 @@ async function paired(side) {
   install(dir, values.offline);
   const tool = inspect(dir, artifact);
   assert.equal(tool.analyzer, values.typescript);
-  const report = result[side] = { editor, artifact, tool };
+  return tool;
+}
+
+async function paired(side, editorSide, mcpSide) {
+  const editor = editors[editorSide], artifact = artifacts[mcpSide];
+  // Reuse the same installations for crossed pairs, never a previous session.
+  const tool = result[mcpSide]?.tool ?? installTool(artifact);
+  const report = result[side] = { editorSide, mcpSide, editor, artifact, tool };
+  assert.deepEqual(fixtureInputs(root), result.sources);
   record();
   const lsp = await connectEditor(editor, root);
   try {
@@ -317,10 +334,10 @@ async function paired(side) {
     const { expert: mcp, tasks } = hosts;
     let comparison;
     try {
-      assert.equal(Boolean(tasks), side === 'candidate');
+      assert.equal(Boolean(tasks), mcpSide === 'candidate');
       const ctx = { lsp, mcp, tasks };
-      report.ownership = await ownership(ctx, side);
-      report.rename = await rename(ctx, side === 'candidate');
+      report.ownership = await ownership(ctx, report);
+      report.rename = await rename(ctx);
       record();
       const { phases, follow } = await diagnosticCycle(ctx, report);
       report.cycle = phases;
@@ -337,27 +354,34 @@ async function paired(side) {
       assert.notEqual(replacement.expert.pid, mcp.pid);
       if (tasks) assert.notEqual(replacement.tasks.pid, tasks.pid);
       const ctx = { lsp, mcp: replacement.expert, tasks: replacement.tasks };
-      assert.deepEqual(await rename(ctx, side === 'candidate'), report.rename);
-      if (side === 'candidate') {
+      assert.deepEqual(await rename(ctx), report.rename);
+      if (tasks) {
         // A successful restart must not silently compare against a new baseline.
         const { value } = await ctx.tasks.task(comparison.name, comparison.arguments);
         assert.equal(value.comparison, 'unavailable');
         assert.match(value.reason, /expired baseline/i);
         report.expiredBaseline = value.reason;
+      }
+      if (side === 'candidate') {
         const fresh = await review({ ...ctx, app: betaRoot, projectKey: 'review-beta', root }, 4);
         assert.deepEqual(fresh.rows, report.beta.rows);
       }
       report.reconnected = true;
     } finally { await replacement.close(); }
   } finally { await lsp.close(); }
-  assert.deepEqual([alpha, app, router, html, ts].map(sha), baseline);
+  assert.deepEqual(fixtureInputs(root), result.sources);
   console.log(side + ' paired protocol checks passed');
 }
 
 try {
   if (values.native) result.native = await (await import('./board.mjs')).witness(roots);
-  await paired('release');
-  await paired('candidate');
-  for (const key of ['ownership', 'rename', 'cycle']) assert.deepEqual(result.release[key], result.candidate[key]);
+  await paired('release', 'release', 'release');
+  await paired('candidate', 'candidate', 'candidate');
+  verifyPairs(result, false);
+  if (values.mixed) {
+    await paired('editorOnly', 'candidate', 'release');
+    await paired('mcpOnly', 'release', 'candidate');
+    verifyPairs(result, true);
+  }
   result.verified = true;
 } finally { record(); }

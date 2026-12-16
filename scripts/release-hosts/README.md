@@ -20,6 +20,10 @@ with its matching npm, and tar. Use a disposable machine or private temp paths
 outside workspace resolution. npm uses `--ignore-scripts`. Add `--offline` to
 the install probes for a populated npm cache; this is **not** network denial
 for an application. Use only trusted artifacts: these checks execute code.
+On Windows, if esbuild reports a sharing violation reading an ancestor
+of a disposable app, set `TMP` and `TEMP` for the process to a fresh private
+directory **outside** that tree and any workspace. A subfolder under the
+same locked temp directory still makes Vite traverse it.
 Fresh JSON output paths are required; a partial file without `verified: true`
 is not a pass. Keep receipts private: they contain absolute paths, hashes and
 fixture text. Temporary installations remain for inspection and follow-ups.
@@ -60,6 +64,7 @@ on 24.14.0. This samples versions, not every platform or peer combination.
   bytes, shim, checker resolution, real stdio tools, section content,
   emoji/CRLF spans and repair. Compare task file checks with raw reports
   and verify the project summary's checker in both text and structured data.
+  Require a represented template even for **zero** diagnostic rows.
 - **Sidecar:** start supported tools with a missing app installation, then
   install without restarting. Compare TypeScript's actual module admission
   and template diagnostics through a nearer mapping and restoration.
@@ -92,11 +97,18 @@ node scripts/release-hosts/checker-editor.mjs "$out/candidate.json" "$out/alias.
 
 Repeat with `6.0.3` and with current and minimum editor installations.
 The host labels and commit come from the supplied inputs; the probes
-independently compare actual archive payloads to installed server and checker
-bytes. Only the protocol client comes from the source checkout. These are
+compare the entire installed extension to the VSIX, including client,
+server, schemas and checker libraries. VS Code may add `.vsixmanifest`
+(checked against the archive) and rewrite `package.json` (compared as
+JSON except installer `__metadata`). Only the protocol client comes from
+the source checkout. These are
 Node stdio sessions, **not** installer, Electron, extension, UI, native
 provider or Worker acceptance. The last two commands consume a local TS7
-receipt and its still-intact fixture, using in-memory changes only.
+receipt and its still-intact fixture, using in-memory changes only. They
+require `inputs` from the checker run: digests of the app outside
+`node_modules`, the workspace TypeScript manifest and compiler launcher.
+Re-run the checker for older receipts. This does not re-verify every
+transitive dependency or launch the native compiler again.
 
 `paired.mjs` always stages clean RC.1 and RC.2 Harbor Board apps together.
 Add `--template-import` to replace alpha's global JavaScript registration
@@ -109,17 +121,27 @@ importer-resolved package identities and lock evidence. The apps intentionally
 differ in registration and route IDs, so different outcomes do **not** by
 themselves establish a release regression.
 
+Use **`--mixed --template-import`** for the one-host-upgrade control.
+After both matching pairs, `editorOnly` uses the candidate VSIX with the
+published MCP; `mcpOnly` uses the published VSIX with the candidate MCP.
+Check `linkedCard.definition` and `hover` against the editor's own control,
+and `linkedCard.alpha` and `beta` against the MCP's. A working definition
+in the upgraded editor does **not** prove the old server saw the package.
+All pairs use the same staged files, verifying their hashes before and
+after each session. Fresh processes test coexistence, not an in-place
+upgrade or stale processes after replacing package files.
+
 1. Optional `--native` uses installed tsc, production Vite and Playwright's
    Chromium (already installed) with in-memory page responses to check the
    linked card and observed click, address, reload and nested imperative
    outcomes. It runs the published apps, **not** a proposed router.
-2. Both release and candidate compare ownership, definition, rename and
+2. All pairs compare ownership, definition, rename and
    capture refusal, and dirty editor vs saved disk diagnostics. Check the
    candidate's workspace-relative file against a wrong project as well as
    the intended one. Follow the task baseline through a save. A disconnected
    client must reject calls; a new process must recover without treating
    the old baseline as valid.
-3. Candidate-only: explicit [pinned comparison](../../docs/router-migration.md),
+3. Both products upgraded only: explicit [pinned comparison](../../docs/router-migration.md),
    no active upgrade. Check sibling scope, declarations, both placements and
    history across different page sizes, and the precise one-edit proposal.
    Follow the task's own site and proof calls. Compare historical link and
