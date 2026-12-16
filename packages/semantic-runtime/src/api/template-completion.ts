@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import ts from 'typescript';
+import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
 import { compareRouterLink } from './router-comparison.js';
 import type { SemanticRuntimeProjectInputRead } from '../kernel/project-input.js';
 import type { SemanticRouterMigrationTarget } from '../framework/versions.js';
@@ -28,6 +30,7 @@ import {
 } from '../kernel/source-address.js';
 import type { SourceSpanAddress } from '../kernel/address.js';
 import {
+  SourceFileRole,
   sourceSpanContains,
   sourceSpanContainsOffset,
 } from '../kernel/address.js';
@@ -164,6 +167,7 @@ import type {
   SemanticRuntimeSourceFileInput,
   SemanticRuntimeSourceCursorInput,
   SemanticAppDiagnosticRow,
+  SemanticDiagnosticTemplateScope,
   SemanticDiagnosticPresentationGroup,
   SemanticDiagnosticPresentationRow,
   SemanticDiagnosticPresentationWithheldRow,
@@ -265,6 +269,7 @@ import {
   type TemplateDiagnosticRelationOrigin,
 } from './template-diagnostic-relations.js';
 import {
+  diagnosticTemplateScopeText,
   diagnosticScope,
   type TemplateDiagnosticOmission,
   routerAppDiagnosticRow,
@@ -273,7 +278,7 @@ import {
 } from './app-diagnostics.js';
 import { appDiagnosticPresentation } from './diagnostic-presentation.js';
 import type { SemanticSourceReference } from './source-reference.js';
-import { canonicalTypeSystemSourcePath, sameTypeSystemSourcePath } from '../type-system/source-file-path.js';
+import { canonicalTypeSystemPath, canonicalTypeSystemSourcePath, sameTypeSystemSourcePath } from '../type-system/source-file-path.js';
 import { exactTemplateSourceTextForSourceSpan } from '../resources/template-source-text.js';
 
 type TemplateCompilationLane = SemanticTemplateCompilationRow['compilationLane'];
@@ -607,7 +612,7 @@ function readTemplateCursorInfoValue(
   );
   const diagnostics = cursorOffset == null
     ? []
-    : readTemplateDiagnosticRows(
+    : scanTemplateDiagnostics(
         store,
         workspaceRootDir,
         projectRootDir,
@@ -615,7 +620,7 @@ function readTemplateCursorInfoValue(
         { filePath: readContext.locus.cursor.filePath },
         includeHandles,
         diagnosticProjection,
-      );
+      ).rows;
   return {
     missingInputs,
     value: withCursorDiagnosticPresentation(
@@ -1058,7 +1063,7 @@ export function readSemanticTemplateDiagnostics(
   detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}`,
   diagnosticProjection: SemanticDiagnosticProjectionPolicy | `${SemanticDiagnosticProjectionPolicy}` | null | undefined = SemanticDiagnosticProjectionPolicy.TypeProjection,
 ): SemanticRuntimeAnswer<SemanticTemplateDiagnosticsResult> {
-  const rows = readTemplateDiagnosticRows(
+  const { rows, omission, templateScope } = readTemplateDiagnosticProjection(
     store,
     workspaceRootDir,
     projectRootDir,
@@ -1066,10 +1071,11 @@ export function readSemanticTemplateDiagnostics(
     sourceFile,
     detail === SemanticRuntimeDetail.Handles,
     diagnosticProjection,
+    'template',
   );
   const paged = pageRows(rows, page);
   const scopedToSourceFile = sourceFile != null;
-  const { coverage, diagnosticOmissions, notice } = diagnosticScope(readSemanticTemplateDiagnosticOmission(store, emission, sourceFile));
+  const { coverage, diagnosticOmissions, notice } = diagnosticScope(omission);
   return publicAnswer(
     SemanticRuntimeAnswerResult.Answered,
     !scopedToSourceFile
@@ -1077,18 +1083,115 @@ export function readSemanticTemplateDiagnostics(
       : `Returned ${paged.rows.length} of ${rows.length} template diagnostic row(s) for the requested source file.`,
     {
       displayText: paged.page.cursorProblem?.message
-        ?? semanticTemplateDiagnosticsDisplayText(paged.rows, rows.length, scopedToSourceFile, notice),
+        ?? semanticTemplateDiagnosticsDisplayText(paged.rows, rows.length, templateScope, notice),
+      templateScope,
       rows: paged.rows,
     },
     { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, coverage, diagnosticOmissions, page: paged.page },
   );
 }
 
+/** App checks may need a wider scan for diagnostics located on scripts or declarations.
+ * Only selections matching the requested file count as templates represented there. */
+export function readTemplateDiagnosticProjection(
+  store: KernelStore,
+  workspaceRootDir: string,
+  projectRootDir: string,
+  emission: AureliaAppWorldProjectEmission,
+  sourceFile: SemanticRuntimeSourceFileInput | null | undefined,
+  includeHandles: boolean,
+  diagnosticProjection: SemanticDiagnosticProjectionPolicy | `${SemanticDiagnosticProjectionPolicy}` | null | undefined,
+  kind: 'app' | 'template',
+) {
+  const admission = sourceFile == null ? null : emission.project.sourceOwnership.resolveWorkspacePath(sourceFile.filePath);
+  const role = admission?.kind === 'resolved' ? admission.source.admission.role : null;
+  const request = sourceFile == null ? 'project'
+    : role === SourceFileRole.Template ? 'template-file'
+    : role == null || role === SourceFileRole.Unknown ? 'unknown-file' : 'other-file';
+  const scanAll = kind === 'app' && sourceFile != null && request !== 'template-file';
+  const { rows, selections, sharedTemplates } = scanTemplateDiagnostics(
+    store, workspaceRootDir, projectRootDir, emission, scanAll ? null : sourceFile, includeHandles, diagnosticProjection,
+  );
+  const scoped = scanAll
+    ? selections.filter(selection => templateDiagnosticSelectionMatchesFile(store, selection, sourceFile))
+    : selections;
+  const omission = readSemanticTemplateDiagnosticOmission(store, emission, sourceFile, scoped);
+  const templateScope = diagnosticTemplateScope(store, emission, request, sourceFile, scoped, sharedTemplates, omission);
+  return { rows, omission, templateScope };
+}
+
+function diagnosticTemplateScope(
+  store: KernelStore,
+  { project }: AureliaAppWorldProjectEmission,
+  request: SemanticDiagnosticTemplateScope['request'],
+  sourceFile: SemanticRuntimeSourceFileInput | null | undefined,
+  selections: readonly TemplateResourceCursorSelection[],
+  sharedTemplates: TemplateDiagnosticsScanContext['sharedTemplates'],
+  omission: TemplateDiagnosticOmission | null,
+): SemanticDiagnosticTemplateScope {
+  const hostKey = (path: string) => canonicalTypeSystemPath(sourceFileAddressHostPath(project.workspaceRootDir, { path }));
+  const requestedFile = sourceFile == null ? null : hostKey(sourceFile.filePath);
+  const candidates: string[] = [];
+  if (requestedFile == null) {
+    for (const [path, source] of project.sourceOwnership.readAdmissionsByCanonicalHostPath()) {
+      if (source.role === SourceFileRole.Template) candidates.push(path);
+    }
+  } else if (request === 'template-file') {
+    candidates.push(requestedFile);
+  }
+  const files = new Map<string, { app: number; authoring: number; shared: boolean }>();
+  let appResources = 0;
+  let representedCandidates = 0;
+  let sharedFiles = 0;
+  let unattributedResources = 0;
+  for (const selection of selections) {
+    if (selection.lane === 'app-runtime') appResources++;
+    const span = sourceSpanForHandle(store, selection.sourceAddressHandle);
+    const file = span == null ? null : store.readAddress(span.fileHandle);
+    if (file == null || !isSourceFileAddress(file)) {
+      unattributedResources++;
+      continue;
+    }
+    const key = hostKey(file.path);
+    const counts = files.get(key) ?? { app: 0, authoring: 0, shared: false };
+    if (selection.lane === 'app-runtime') counts.app++;
+    else counts.authoring++;
+    counts.shared ||= sharedTemplates.has(canonicalTypeSystemSourcePath(file.path));
+    files.set(key, counts);
+  }
+  // Compare membership independently from analysis currentness. Neither source
+  // offsets nor compiler handles are stable across edits within the same files.
+  const hash = createHash('sha256').update(JSON.stringify([
+    canonicalTypeSystemPath(project.rootDir), request, requestedFile,
+  ]));
+  for (const path of candidates.sort()) {
+    if (files.has(path)) representedCandidates++;
+    hash.update(JSON.stringify(['candidate', path]));
+  }
+  for (const path of [...files.keys()].sort()) {
+    const counts = files.get(path)!;
+    if (counts.shared) sharedFiles++;
+    hash.update(JSON.stringify(['represented', path, counts.app, counts.authoring, counts.shared]));
+  }
+  const partial = omission != null || representedCandidates < candidates.length || unattributedResources > 0;
+  return {
+    request,
+    fileSetRevision: hash.digest('base64url'),
+    representation: files.size > 0
+      ? partial ? 'partial' : 'represented'
+      : candidates.length > 0 ? 'unrepresented' : 'unknown',
+    candidateFiles: candidates.length, representedCandidates, representedFiles: files.size, sharedFiles,
+    appResources, authoringResources: selections.length - appResources, unattributedResources,
+    discoveryTruncated: project.sourceDiscovery?.truncated === true,
+  };
+}
+
 /** Qualify the issuing graph, not the requested cap: a wider retained graph may already cover every owner. */
-export function readSemanticTemplateDiagnosticOmission(
+function readSemanticTemplateDiagnosticOmission(
   store: KernelStore,
   emission: AureliaAppWorldProjectEmission,
   sourceFile: SemanticRuntimeSourceFileInput | null | undefined,
+  selections: readonly TemplateResourceCursorSelection[],
 ): TemplateDiagnosticOmission | null {
   if (emission.project.sourceDiscovery?.truncated === true) {
     return 'source-discovery';
@@ -1101,7 +1204,7 @@ export function readSemanticTemplateDiagnosticOmission(
   })) {
     return 'authoring-template-limit';
   }
-  return templateDiagnosticSelectionsForSource(store, emission, sourceFile).some((selection) =>
+  return selections.some((selection) =>
     registrationHidingResourceSeamsForSelection(emission, selection, null).length > 0
   )
     ? 'unresolved-registration'
@@ -1111,11 +1214,12 @@ export function readSemanticTemplateDiagnosticOmission(
 function semanticTemplateDiagnosticsDisplayText(
   rows: readonly SemanticTemplateDiagnosticRow[],
   totalRows: number,
-  scopedToSourceFile: boolean,
+  templateScope: SemanticDiagnosticTemplateScope,
   notice: string | null,
 ): string {
   const lines = [
-    `Template diagnostics: returned ${rows.length} of ${totalRows} row(s) ${scopedToSourceFile ? 'for the requested source file' : 'from the opened app basis'}.`,
+    `Template diagnostics: returned ${rows.length} of ${totalRows} row(s) ${templateScope.request !== 'project' ? 'for the requested source file' : 'from the opened app basis'}.`,
+    diagnosticTemplateScopeText(templateScope),
   ];
   if (notice != null) lines.push(notice);
   if (totalRows === 0 && notice == null) {
@@ -1362,7 +1466,7 @@ function readContextForCursor(
   };
 }
 
-export function readTemplateDiagnosticRows(
+export function scanTemplateDiagnostics(
   store: KernelStore,
   workspaceRootDir: string,
   projectRootDir: string,
@@ -1370,7 +1474,7 @@ export function readTemplateDiagnosticRows(
   sourceFile: SemanticRuntimeSourceFileInput | null | undefined,
   includeHandles: boolean,
   diagnosticProjection: SemanticDiagnosticProjectionPolicy | `${SemanticDiagnosticProjectionPolicy}` | null | undefined = SemanticDiagnosticProjectionPolicy.TypeProjection,
-): readonly SemanticTemplateDiagnosticRow[] {
+) {
   const projectionPolicy = normalizeSemanticDiagnosticProjectionPolicy(diagnosticProjection);
   const selections = templateDiagnosticSelectionsForSource(store, emission, sourceFile);
   const context = templateDiagnosticsScanContext(store, workspaceRootDir, emission, includeHandles, selections);
@@ -1428,7 +1532,11 @@ export function readTemplateDiagnosticRows(
     || (left.frameworkErrorCode ?? '').localeCompare(right.frameworkErrorCode ?? '')
     || left.diagnosticKind.localeCompare(right.diagnosticKind)
   );
-  return relateScopeProducerFailures(admitted, context.scopeProducerByRow);
+  return {
+    rows: relateScopeProducerFailures(admitted, context.scopeProducerByRow),
+    selections,
+    sharedTemplates: context.sharedTemplates,
+  };
 }
 
 function templateDiagnosticSelectionsForSource(

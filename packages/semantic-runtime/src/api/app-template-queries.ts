@@ -50,10 +50,10 @@ import {
 import {
   readSemanticTemplateCursorInfo,
   readSemanticTemplateCompletions,
-  readSemanticTemplateDiagnosticOmission,
   readSemanticTemplateDiagnostics,
-  readTemplateDiagnosticRows,
+  readTemplateDiagnosticProjection,
   readTemplateCursorOwnerContext,
+  scanTemplateDiagnostics,
   sharedTemplateSources,
 } from './template-completion.js';
 import { SourceTextCursor } from '../inquiry/locus.js';
@@ -84,7 +84,6 @@ import {
   type SemanticAppQuery,
   type SemanticRuntimeAnswer,
   type SemanticRuntimePageInput,
-  type SemanticRuntimeSourceFileInput,
   type SemanticTemplateCompilationResult,
   type SemanticTemplateCompilationRow,
   type SemanticTemplateCompletionResult,
@@ -921,7 +920,7 @@ export class SemanticAppTemplateQueries {
     }
     const cursor = query.cursor;
 
-    const diagnostics = readTemplateDiagnosticRows(
+    const { rows: diagnostics } = scanTemplateDiagnostics(
       this.store,
       this.workspaceRootDir,
       this.projectRootDir,
@@ -1044,11 +1043,9 @@ export class SemanticAppTemplateQueries {
     );
   }
 
-  templateDiagnosticRows(
-    query: SemanticAppQuery,
-  ): readonly SemanticTemplateDiagnosticRow[] {
+  templateDiagnosticProjection(query: SemanticAppQuery) {
     this.requireCurrentGeneration();
-    return readTemplateDiagnosticRows(
+    return readTemplateDiagnosticProjection(
       this.store,
       this.workspaceRootDir,
       this.projectRootDir,
@@ -1056,12 +1053,8 @@ export class SemanticAppTemplateQueries {
       query.sourceFile,
       (query.detail ?? SemanticRuntimeDetail.Compact) === SemanticRuntimeDetail.Handles,
       query.diagnosticProjection,
+      'app',
     );
-  }
-
-  templateDiagnosticOmission(sourceFile: SemanticRuntimeSourceFileInput | null | undefined) {
-    this.requireCurrentGeneration();
-    return readSemanticTemplateDiagnosticOmission(this.store, this.emission, sourceFile);
   }
 
   private requireCurrentGeneration(): void {

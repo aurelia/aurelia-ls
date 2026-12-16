@@ -3286,7 +3286,36 @@ export interface SemanticDiagnosticPresentationResult {
   readonly withheld: readonly SemanticDiagnosticPresentationWithheldRow[];
 }
 
+/**
+ * Which compiled template resources the issuing diagnostic scan could place
+ * in this file or project. Independent of row paging and diagnostic policy.
+ * A represented file is not proof of all owners, rules or expressions being checked.
+ */
+export interface SemanticDiagnosticTemplateScope {
+  /** Source role at boot. An other-file (e.g. TypeScript) may contain inline templates. */
+  readonly request: 'project' | 'template-file' | 'other-file' | 'unknown-file';
+  /** Opaque membership key: requested scope, candidate and represented files, per-file
+   * resource counts and sharing. Not an input revision or a cross-edit owner identity. */
+  readonly fileSetRevision: string;
+  /** Partial means positive evidence with known gaps; unknown has no positive evidence or template candidate. */
+  readonly representation: 'represented' | 'partial' | 'unrepresented' | 'unknown';
+  /** Distinct admissions with the template role, not a count of intended Aurelia templates. */
+  readonly candidateFiles: number;
+  readonly representedCandidates: number;
+  /** Distinct exact file matches, including inline and linked sources outside the candidate set. */
+  readonly representedFiles: number;
+  /** Represented files with at least one source range shared across compiler owner contexts. */
+  readonly sharedFiles: number;
+  /** Resource selections, not distinct definitions or files. */
+  readonly appResources: number;
+  readonly authoringResources: number;
+  /** Selections without an exact source file (only attributable at project scope). */
+  readonly unattributedResources: number;
+  readonly discoveryTruncated: boolean;
+}
+
 export interface SemanticAppDiagnosticsResult {
+  readonly templateScope: SemanticDiagnosticTemplateScope;
   readonly displayText: string;
   readonly typeScript: SemanticRuntimeTypeSystemTypeScriptEnvironmentSummary | null;
   readonly rows: readonly SemanticAppDiagnosticRow[];
@@ -3308,6 +3337,7 @@ export interface SemanticAppDiagnosticSummaryRow {
 }
 
 export interface SemanticAppDiagnosticSummaryResult {
+  readonly templateScope: SemanticDiagnosticTemplateScope;
   readonly totalDiagnosticRows: number;
   readonly displayText: string;
   readonly typeScript: SemanticRuntimeTypeSystemTypeScriptEnvironmentSummary | null;
@@ -5194,6 +5224,7 @@ export interface SemanticTemplateDiagnosticRow extends SemanticTemplateCursorDia
 }
 
 export interface SemanticTemplateDiagnosticsResult {
+  readonly templateScope: SemanticDiagnosticTemplateScope;
   readonly displayText: string;
   readonly rows: readonly SemanticTemplateDiagnosticRow[];
 }

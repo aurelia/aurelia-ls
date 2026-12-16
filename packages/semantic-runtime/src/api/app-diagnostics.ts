@@ -15,6 +15,7 @@ import type {
   SemanticConfigurationIssueRow,
   SemanticDiIssueRow,
   SemanticDiagnosticOmission,
+  SemanticDiagnosticTemplateScope,
   SemanticDialogIssueRow,
   SemanticEvaluationIssueRow,
   SemanticFetchClientIssueRow,
@@ -34,6 +35,26 @@ import {
 } from './source-reference.js';
 
 export type TemplateDiagnosticOmission = Exclude<SemanticDiagnosticOmission, 'binding-observation'>;
+
+export function diagnosticTemplateScopeText(scope: SemanticDiagnosticTemplateScope): string {
+  const { candidateFiles, representedCandidates, representedFiles, sharedFiles } = scope;
+  const resources = `${scope.appResources} app, ${scope.authoringResources} authoring`;
+  const shared = sharedFiles ? ` ${sharedFiles} file(s) have shared template owners.` : '';
+  if (scope.request !== 'project') {
+    if (representedFiles === 0) {
+      return scope.request === 'template-file'
+        ? 'Templates: no compiled template resource matched this file. Template checking is not established.'
+        : 'Templates: unknown. No compiled template resource matched this file. Other diagnostics may still apply.';
+    }
+    const qualifier = scope.representation === 'partial' ? 'partial. ' : '';
+    return `Templates: ${qualifier}Compiled resources for this file: ${resources}.${shared}`;
+  }
+  const unmapped = scope.unattributedResources ? ` ${scope.unattributedResources} resource(s) lack an exact file.` : '';
+  const matched = representedFiles === 0
+    ? 'no file matched a compiled resource'
+    : `${representedFiles} file(s) matched compiled resources`;
+  return `Templates: ${scope.representation}; ${matched} (${resources}); ${representedCandidates}/${candidateFiles} template candidates represented.${shared}${unmapped}`;
+}
 
 const completeDiagnostics = {
   coverage: SemanticRuntimeAnswerCoverage.Complete, diagnosticOmissions: undefined, notice: null,

@@ -294,6 +294,7 @@ import {
   appDiagnosticSummaryRows,
   diagnosticOmissionNotice,
   diagnosticScope,
+  diagnosticTemplateScopeText,
 } from './app-diagnostics.js';
 import {
   appDiagnosticPresentation,
@@ -4028,11 +4029,13 @@ function semanticSourceReferenceRangeDisplay(
 function appDiagnosticsDisplayText(
   rows: readonly SemanticAppDiagnosticRow[],
   allRows: readonly SemanticAppDiagnosticRow[],
+  templateScope: SemanticAppDiagnosticsResult['templateScope'],
   typeScript: SemanticAppDiagnosticsResult['typeScript'],
   notice: string | null,
 ): string {
   const lines = [
     `Diagnostics: returned ${rows.length} of ${allRows.length} row(s).`,
+    diagnosticTemplateScopeText(templateScope),
     ...appDiagnosticTotalsText(allRows, typeScript, notice),
   ];
   if (rows.length > 0) {
@@ -4073,12 +4076,14 @@ function includeTypeScriptDiagnostics(query: Pick<SemanticAppQuery, 'diagnosticP
 function appDiagnosticSummaryDisplayText(
   rows: readonly SemanticAppDiagnosticSummaryRow[],
   diagnostics: readonly SemanticAppDiagnosticRow[],
+  templateScope: SemanticAppDiagnosticSummaryResult['templateScope'],
   typeScript: SemanticAppDiagnosticSummaryResult['typeScript'],
   notice: string | null,
 ): string {
   const covered = rows.reduce((count, row) => count + row.count, 0);
   const lines = [
     `Diagnostic clusters: ${rows.length} on this page, covering ${covered} of ${diagnostics.length} diagnostic row(s).`,
+    diagnosticTemplateScopeText(templateScope),
     ...appDiagnosticTotalsText(diagnostics, typeScript, notice),
   ];
   if (rows.length > 0) {
@@ -5474,9 +5479,8 @@ export class SemanticApp {
       return claimed;
     }
     const detail = appQuery.detail ?? SemanticRuntimeDetail.Compact;
-    const rows = this.appDiagnosticRowsForQuery(appQuery, detail);
+    const { rows, templateScope, coverage, diagnosticOmissions, notice } = this.appDiagnosticProjection(appQuery, detail);
     const paged = pageRows(rows, appQuery.page);
-    const { coverage, diagnosticOmissions, notice } = this.appDiagnosticScope(appQuery);
     const typeScript = includeTypeScriptDiagnostics(appQuery)
       ? semanticTypeScriptEnvironmentSummary(this.emission.typeSystem)
       : null;
@@ -5484,7 +5488,8 @@ export class SemanticApp {
       SemanticRuntimeAnswerResult.Answered,
       `Returned ${paged.rows.length} of ${rows.length} app diagnostic row(s).`,
       {
-        displayText: paged.page.cursorProblem?.message ?? appDiagnosticsDisplayText(paged.rows, rows, typeScript, notice),
+        displayText: paged.page.cursorProblem?.message ?? appDiagnosticsDisplayText(paged.rows, rows, templateScope, typeScript, notice),
+        templateScope,
         typeScript,
         rows: paged.rows,
         presentation: appDiagnosticPresentation(paged.rows, paged.rows.length === rows.length),
@@ -5505,10 +5510,9 @@ export class SemanticApp {
       return claimed;
     }
     const detail = appQuery.detail ?? SemanticRuntimeDetail.Compact;
-    const diagnosticRows = this.appDiagnosticRowsForQuery(appQuery, detail);
+    const { rows: diagnosticRows, templateScope, coverage, diagnosticOmissions, notice } = this.appDiagnosticProjection(appQuery, detail);
     const rows = appDiagnosticSummaryRows(diagnosticRows);
     const paged = pageRows(rows, appQuery.page);
-    const { coverage, diagnosticOmissions, notice } = this.appDiagnosticScope(appQuery);
     const typeScript = includeTypeScriptDiagnostics(appQuery)
       ? semanticTypeScriptEnvironmentSummary(this.emission.typeSystem)
       : null;
@@ -5517,7 +5521,8 @@ export class SemanticApp {
       `Returned ${paged.rows.length} of ${rows.length} app diagnostic cluster(s); ${diagnosticRows.length} diagnostic row(s) in total.`,
       {
         totalDiagnosticRows: diagnosticRows.length,
-        displayText: paged.page.cursorProblem?.message ?? appDiagnosticSummaryDisplayText(paged.rows, diagnosticRows, typeScript, notice),
+        displayText: paged.page.cursorProblem?.message ?? appDiagnosticSummaryDisplayText(paged.rows, diagnosticRows, templateScope, typeScript, notice),
+        templateScope,
         typeScript,
         rows: paged.rows,
       },
@@ -5565,7 +5570,7 @@ export class SemanticApp {
     );
   }
 
-  private appDiagnosticRowsForQuery(
+  private appDiagnosticProjection(
     query: SemanticAppQuery,
     detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}`,
   ) {
@@ -5576,13 +5581,7 @@ export class SemanticApp {
     const configurationRows = readConfigurationIssueRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
     const diRows = readDiIssueRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
     const observationRows = readObservationIssueRows(this.emission, this.runtime.workspace.store, includeHandles(detail));
-    const templateRows = this.templateQueries.templateDiagnosticRows({
-      ...query,
-      detail,
-      sourceFile: sourceFileIsProjectTemplate(this.project, query.sourceFile)
-        ? query.sourceFile
-        : null,
-    });
+    const { rows: templateRows, omission, templateScope } = this.templateQueries.templateDiagnosticProjection(query);
     const frameworkRows = readFrameworkCapabilityDemandDiagnosticRows(
       this.emission,
       this.runtime.workspace.store,
@@ -5596,7 +5595,7 @@ export class SemanticApp {
     const routerRows = this.routeQueries.routerIssueRows(detail);
     const routeRows = this.routeQueries.routeRecognizerIssueRows(detail);
     const analysisLimitationRows = this.projectAnalysisLimitations(query.sourceFile).rows;
-    return appDiagnosticRows(
+    const rows = appDiagnosticRows(
       this.project,
       query,
       typeScriptRows,
@@ -5615,15 +5614,10 @@ export class SemanticApp {
       routeRows,
       analysisLimitationRows,
     );
-  }
-
-  private appDiagnosticScope(query: SemanticAppQuery) {
     // Available-products explicitly asks only for the current tier. Ordinary diagnostics
     // also promise binding observations, even if a caller forced a shallower app.
-    return diagnosticScope(
-      this.templateQueries.templateDiagnosticOmission(query.sourceFile),
-      query.diagnosticProjection === 'available-products' ? undefined : this.emission.analysisDepth,
-    );
+    const depth = query.diagnosticProjection === 'available-products' ? undefined : this.emission.analysisDepth;
+    return { rows, templateScope, ...diagnosticScope(omission, depth) };
   }
 
   /**
@@ -7506,16 +7500,6 @@ function canonicalizeSourceFileInput(
     ...sourceFile,
     filePath: canonicalProjectSourceFilePath(project, sourceFile.filePath),
   };
-}
-
-function sourceFileIsProjectTemplate(
-  project: ProjectBootFrame,
-  sourceFile: SemanticRuntimeSourceFileInput | null | undefined,
-): boolean {
-  const filePath = sourceFile?.filePath;
-  if (filePath == null) return false;
-  const resolution = project.sourceOwnership.resolveWorkspacePath(filePath);
-  return resolution.kind === 'resolved' && resolution.source.admission.role === SourceFileRole.Template;
 }
 
 function canonicalProjectSourceFilePaths(
