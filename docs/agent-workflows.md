@@ -75,12 +75,18 @@ tabs. The analyzer reads from disk. Give `aurelia_map` the absolute
 to `workspaceRoot`. A separate server doesn't inherit
 [VS Code's folder exclusions](../packages/mcp/docs/task-comparison.md#workspace-boundaries).
 
-If your client lists `aurelia_workspace_overview` instead, use the
-[query reference](../packages/mcp/docs/reference-v0.3.0.md).
+**Using the 0.3.4 download?** It doesn't have `aurelia_map`. If you already
+know where a tag occurs, ask for [a cursor lookup](../packages/mcp/README.md#ask-about-a-binding)
+on each use. In the example above, try `aurelia_app_query` with
+`queryKind: "template-cursor-info"` and the cursor at line 1, character 4
+(both zero-based) in each of the three HTML files. Compare
+`selectedDefinition.targetName`: the path alone is the same for all three.
+That checks the uses you found; it won't find the others for you.
 
 ## Which references should the agent leave alone?
 
-Try a second example. You want to rename a field in
+This example uses a different project from the
+[sample catalog](getting-started.md). You want to rename a field in
 [ProductCard](../packages/semantic-runtime/fixtures/pressure/aliased-bindable-surfaces/src/product-card.ts)
 from `labelText` to `headlineText`. The component gives it a public name:
 

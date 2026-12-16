@@ -1,16 +1,13 @@
 # Codex MCP setup
 
-Use **one** `[mcp_servers.au-mcp]` entry, not both examples. Review the
-executable and any existing filters before [upgrading](README.md#upgrade-an-existing-connection).
-Replace the sample `cwd` with the directory containing the installation.
-For a [source build](../../README.md#develop-from-source), replace the script
-with its absolute `packages/mcp/out/server.js` path. For a TypeScript 7 app,
-use the [separate tools install](../../README.md#if-the-app-uses-typescript-7).
-In either case, give project calls the app's own absolute `workspaceRoot`.
+Choose **one** example. Use the directory containing the installation
+as `cwd`. If you've installed [separate tools for a TypeScript 7 app](../../README.md#if-the-app-uses-typescript-7),
+that's the tools directory. Give project calls the absolute `workspaceRoot`
+of the app itself.
 
-## Keep a query integration
+## Connect the published server
 
-This example is for the [published 0.3.4 server](https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.3.4/aurelia-ls-mcp-0.3.4.tgz).
+This example is for the [published release](../../README.md#install-the-published-release).
 It exposes three tools for discovery, configuration and queries.
 `aurelia_app_query` supports many operations; this is **not** a
 diagnostics-only permission. Keep a narrower existing list if you have one.
@@ -33,15 +30,16 @@ tools, even if the server connects. Remove the flag if returning to 0.3.4.
 
 ## Use tasks to find and check saved files
 
-For a task build, this example exposes only the two tools used by the
-[checker walkthrough](README.md#verify-the-checker). It won't work on 0.3.4.
-Review any additional operations individually.
+This example runs the [server built from source](../../README.md#develop-from-source)
+and enables just the two tools used by the [checker walkthrough](README.md#verify-the-checker).
+Set `cwd` to your language tools checkout. To use a local 0.4 archive,
+point `node` at that installation's `au-mcp.js` instead.
 
 ```toml
 [mcp_servers.au-mcp]
 command = "node"
-args = ["--max-old-space-size=8192", "./node_modules/@aurelia-ls/mcp/au-mcp.js"]
-cwd = "C:/absolute/path/to/your/aurelia-app"
+args = ["--max-old-space-size=8192", "./packages/mcp/out/server.js"]
+cwd = "C:/absolute/path/to/aurelia-ls"
 startup_timeout_sec = 30
 tool_timeout_sec = 120
 enabled = true

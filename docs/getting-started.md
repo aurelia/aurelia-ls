@@ -1,282 +1,154 @@
-# Getting Started
+# Getting started
 
-Already using Aurelia tooling? See [upgrading one host at a time](#upgrading-one-host-at-a-time) before changing the project file.
+A teammate renamed a field in a product card and left all the HTML alone.
+Here's the whole change:
 
-## Using the VS Code Extension
-
-Install the Aurelia 2 extension from the Marketplace:
-
-```text
-ext install AureliaEffect.aurelia-2
+```diff
+- @bindable({ attribute: 'display-label' }) labelText = '';
++ @bindable({ attribute: 'display-label' }) headingText = '';
 ```
 
-Open a filesystem-backed Aurelia 2 project. In the default `auto` activation
-mode, dependency manifests, an exact `aurelia.project.json`, or an already-open
-Aurelia entry source provide candidate evidence. Semantic-runtime confirms the
-project shape before the extension retains the language-server session.
+Would you approve it? Search the sample catalog for `display-label` and you'll
+find two bindings in the same template. Search for `labelText` and you'll
+find two different classes.
 
-Use these quick checks after activation:
+When you try this, type the new name by hand. **Rename Symbol** (F2)
+can change more than the line we're reviewing.
 
-- Hover a custom-element tag to see its resource identity and Aurelia kind.
-- Ctrl+click a supported tag, attribute, member, or route token to navigate to
-  source.
-- Type `<` inside a template to request element completions.
-- Open **Aurelia Resources** in Explorer to browse the admitted workspace roots'
-  resource inventory.
-- Run **Aurelia: Go to Resource...** to search admitted resource rows.
+## Set up VS Code or MCP
 
-If discovery fails, use **Open Aurelia Output** from the view or affected
-project row. The client channel is **Aurelia LS (Client)**; each active root has
-an **Aurelia Language Server (`<workspace-folder-name>`)** channel.
+If you don't have this repository locally,
+[download the ZIP](https://github.com/aurelia/aurelia-ls/archive/refs/heads/main.zip)
+and extract it. Copy the whole [`fixtures/hello-world`](../fixtures/hello-world)
+folder outside the repository. That's your project for this review.
+You can use either tool or both.
 
-Set `aurelia.activationMode` per workspace folder for unusual layouts:
+- **VS Code:** Install [Aurelia 2](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2)
+  (`AureliaEffect.aurelia-2`, version 0.5.5) in VS Code 1.91 or later.
+  Open the copied folder. The sample includes type declarations, so you
+  can [follow the bindings](#follow-the-bindings-in-vs-code) without
+  installing dependencies.
+- **Coding agent:** From the copied folder, [install Aurelia MCP 0.3.4](../packages/mcp/README.md#install-the-published-release)
+  and [connect your client](../packages/mcp/docs/providers/README.md).
+  Check that the client offers `aurelia_app_query`. If you're using just
+  the agent, skip to [the one-line change](#make-the-one-line-change).
 
-- `auto` uses candidate evidence followed by semantic project confirmation;
-- `on` explicitly keeps tooling active;
-- `off` excludes the folder and its complete subtree from analysis by this
-  VS Code extension. It does not configure separately launched MCP servers,
-  CLI processes or agents.
+## Follow the bindings in VS Code
 
-Version 0.5.5 of the extension supports VS Code 1.91+ and filesystem-backed local workspaces.
-Virtual workspaces are unsupported; remote development is outside the
-release-tested host envelope.
+Before editing, open [`src/my-app.html`](../fixtures/hello-world/src/my-app.html).
+Find these two lines. Hover over **`display-label`** in each one, just
+before the dot.
 
-### Optional project configuration
-
-Add `aurelia.project.json` at an exact project root when the project needs a
-durable authored-source exclusion or semantic finding presentation shared by
-the editor and MCP:
-
-```jsonc
-{
-  "version": 1,
-  "authoredSources": {
-    "excludedRoots": ["generated"]
-  },
-  "findings": {
-    "aurelia.analysis.dynamic-registration-spread": "warning"
-  }
-}
+```html
+display-hint="display-label.bind: preview.name; tone.bind: preview.tone"
 ```
 
-The file is optional. See [Project Configuration](./project-configuration.md)
-for both supported formats.
-
-### Trying a cross-file rename in a source build
-
-Open an app with a bindable such as
-`@bindable({ attribute: 'display-label' }) labelText`. Place the cursor on
-`labelText` in the class and run **Aurelia: Preview Rename**. Enter a new
-member name. The class and template read should change, but a consumer's
-`display-label.bind` is a public name, not another spelling to replace.
-
-Select a replacement to compare the file. Close the active diff tab to return,
-then choose **Apply All Changes** and **Apply Rename**, or cancel. If you
-changed a dependency during review, the command can refuse the old plan.
-Start a fresh preview rather than applying the old edits by hand.
-For immediate editing, use F2. See [Rename](../packages/vscode/README.md#rename)
-for the distinction from VS Code's built-in Refactor Preview.
-
-If you switch to another file and close the preview in the background,
-the picker stays closed so you can keep typing. Starting another Aurelia
-project review also cancels the previous one. If the language service
-restarts while F2 is open, dismiss the old input and start a fresh rename
-once the project is active again.
-
-### Reviewing a framework upgrade in a source build
-
-Leave your configuration alone for a comparison. Open an application template
-and run **Aurelia: Review Framework Version**. In MCP, inspect the active
-rules with `aurelia_framework`, then use `aurelia_migration` with an
-explicit target. If you are actually developing
-against an unpublished framework revision, you can instead select a pinned
-interpretation for ordinary editing. See [Framework versions](./framework-versions.md)
-for an example, the difference between those operations and how to switch back.
-
-### Embedded CSS and JavaScript diagnostics
-
-A proved template with Aurelia interpolation in an enabled embedded CSS or
-JavaScript region uses **Aurelia HTML** mode. You can write expressions such
-as `style="width: ${progress}%"` while keeping Problems for malformed CSS and
-JavaScript at their authored locations. Removing the last such interpolation
-returns the template to normal HTML mode. Unowned HTML uses VS Code's normal
-validators.
-
-To turn off embedded CSS and JavaScript Problems throughout a workspace
-folder's owned templates, set `aurelia.templateDiagnostics.suppressNative`
-to `true`. This also suppresses genuine embedded findings. **Aurelia HTML**
-participates in HTML editing features, but language-scoped settings, snippets
-and formatter selection can differ. The per-language validation settings and
-the full policy are described in the [extension's diagnostic reference](../packages/vscode/README.md#diagnostics).
-
-## Using the MCP Release
-
-`@aurelia-ls/mcp` is a local MCP server for source-grounded Aurelia analysis,
-curated Patterns, and bundled Aurelia docs. The MCP server makes no project-file
-writes; cache management changes only in-memory analysis state.
-
-If you [build from source](#building-from-source), use the
-[agent workflows](./agent-workflows.md) and [task reference](../packages/mcp/docs/task-comparison.md).
-From this checkout, `node packages/mcp/out/query.js list` shows the default
-menu. Pass `--expert` before `list` for the older query interface.
-
-The following commands install **MCP 0.3.4**, the latest hosted release.
-It has the [older interface](../packages/mcp/docs/reference-v0.3.0.md)
-and no separate CLI.
-
-For TypeScript 7 apps, use [separate tools with a TypeScript 6 checker](../packages/mcp/README.md#if-the-app-uses-typescript-7).
-For TypeScript `>=5.9 <7`, install the hosted release inside the Aurelia app:
-
-```bash
-npm i -D https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.3.4/aurelia-ls-mcp-0.3.4.tgz
+```html
+display-label.bind="item.name"
 ```
 
-Configure the MCP client to launch the app-local package:
+The first maps to `DisplayHint.labelText`. The
+[`display-hint` attribute](../fixtures/hello-world/src/attributes/display-hint.ts)
+uses that value to set the preview's `title`, such as `Blue kettle (fresh)`.
 
-```bash
-node --max-old-space-size=8192 ./node_modules/@aurelia-ls/mcp/au-mcp.js
+The second maps to `ProductCard.labelText`. Put the cursor on the
+`product-card` tag just above it and press **F12**. You should land on
+the class your teammate edited.
+
+## Make the one-line change
+
+In [`src/components/product-card.ts`](../fixtures/hello-world/src/components/product-card.ts),
+type `headingText` over `labelText` and save. Leave `'display-label'` alone.
+
+**In VS Code**, hover over `display-label` on `<product-card>` again.
+It already maps to `ProductCard.headingText`, even though you haven't
+touched the caller. Now open the [card's own template](../fixtures/hello-world/src/components/product-card.html)
+and look in **View → Problems**. Which word is underlined?
+
+**With MCP**, open the copied folder in your coding client and ask:
+
+> I changed a field in ProductCard. Check the card's saved template with
+> `aurelia_app_query`. Use the absolute path to this folder as `workspaceRoot`,
+> `queryKind: "app-diagnostics"` and `sourceFilePath: "src/components/product-card.html"`.
+> Show me what the tool reports. Then read the class. Can we fix the
+> problem without changing how other components use the card?
+> Don't edit any files.
+
+## Finish the rename
+
+Look for `missing-expression-member` in `src/components/product-card.html`:
+
+> Template expression root "labelText" is not available on the current binding scope.
+
+The card's heading still reads the old field. Change that line and save:
+
+```diff
+- <h3>${labelText}</h3>
++ <h3>${headingText}</h3>
 ```
 
-Provider-specific examples are in the
-[MCP provider setup guides](../packages/mcp/docs/providers/README.md).
+Check the same template again. That finding should disappear. If you're
+using an agent, compare the file paths in the two tool calls. A check
+limited to the TypeScript file would have missed the error all along.
 
-After restarting the client with the hosted release, call `aurelia_app_query` with
-`queryKind=typescript-diagnostic-summary`. Project-local installation should
-report `relation=same-package`. A separate TypeScript 6 checker alongside
-TypeScript 7 reports `different-version` by design. Verify version-sensitive
-findings with the compiler that actually builds your app.
+That's the line to ask for in the review. Leave both bindings in
+[`my-app.html`](../fixtures/hello-world/src/my-app.html) alone, for
+different reasons:
+
+- The one inside `display-hint` belongs to a different class.
+- The one on `<product-card>` really does refer to the field you renamed.
+  But `attribute: 'display-label'` gives callers an explicit name for it.
+  That's why the caller could find the new field before the card itself could.
+
+## Could a clean template hide a broken callback?
+
+For a separate review, look at [`DisplayHint`](../fixtures/hello-world/src/attributes/display-hint.ts).
+If a teammate renamed **its** `labelText` field to `caption` and updated
+`this.labelText` to `this.caption`, what else would you look for?
+
+Here Aurelia calls `labelTextChanged()` by convention. With the new field
+name it would look for `captionChanged()`. If the author forgot that
+method, the title could still look right when the page opens: `binding()`
+sets it. Even switching products could hide the mistake, because
+`toneChanged()` sets it too.
+
+Ask for a test that changes the product name **without changing the
+tone** on the same preview. When we changed “Blue kettle” to “Blue teapot”
+without renaming the callback, the heading updated but the title stayed
+`Blue kettle (fresh)`. Changing the tone then made the title catch up.
+
+## If you didn't see the error
+
+- **Nothing on hover?** Open the project folder rather than a loose HTML
+  file. In **View → Output**, select **Aurelia LS (Client)** for startup problems.
+  See [workspace activation](../packages/vscode/README.md#workspace-activation).
+- **No finding from MCP?** Check that `workspaceRoot` points to the copy
+  you edited, not the original in `fixtures`. Look for
+  `src/components/product-card.html` in the request, not `src/my-app.html`.
+- **The agent and the editor disagree?** A saved HTML tab can depend on
+  an unsaved class. VS Code can see that draft; the MCP server reads disk.
+  Save just the change you meant to make, or undo it, then check again.
 
 ## Upgrading one host at a time
 
-The VS Code extension and MCP server are separate installations. Updating one does not update
-the other, and neither upgrades the Aurelia packages in your app.
+The extension and MCP install separately. If you have an
+[`aurelia.project.json`](project-configuration.md#sharing-a-configuration-and-rolling-back), keep it
+at version 1 while anyone uses extension 0.5.5 or MCP 0.3.4. Both reject
+the whole version 2 file, including its exclusions.
 
-**Keep using `"version": 1` in `aurelia.project.json` while anyone uses
-the 0.5.5 extension or MCP 0.3.4.** Those versions reject the entire version 2
-file. A generated directory you excluded can reappear in analysis. You don't
-need a new file format to compare framework versions. See
-[sharing a configuration and rolling back](project-configuration.md#sharing-a-configuration-and-rolling-back).
+If you built MCP from source and your client offers `aurelia_check`,
+give it the same `workspaceRoot` and set `filePath` to `src/components/product-card.html`.
+Omit `queryKind` and `sourceFilePath`.
+See [switching clients](../packages/mcp/docs/task-comparison.md#switching-clients)
+to keep an existing integration.
 
-| If you updated… | What to check |
-|---|---|
-| Only VS Code | Open a template or script in the workspace. In the source build, use **Aurelia: Check Active File** to check its current project and analysis scope. MCP 0.3.4 still uses the [query interface](../packages/mcp/docs/reference-v0.3.0.md). |
-| Only MCP | Inspect the connected tool list. If it shows `aurelia_map`, use the new [task interface](../packages/mcp/docs/task-comparison.md). To retain the query menu on the new server, put `--expert` **after the script path**. An older extension won't gain new commands. |
-| Both | Reconnect the MCP client and review saved instructions and tool permissions for the chosen menu. Check the same file and project in both hosts. Remember the editor can see unsaved changes; MCP reads disk. |
+## Building from source
 
-If you roll back MCP, restore its previous package, lockfile, launch command
-and matching client rules together. Restart the server. An already-running
-process can still be serving the old menu. See
-[switching clients](../packages/mcp/docs/task-comparison.md#switching-clients).
+To try the same change with **Aurelia: Preview Rename**, follow
+[the development guide](development.md#try-an-edit-in-vs-code).
+Start with the unmodified sample. Look for the two edits you made by hand,
+then press Escape to leave the files alone.
 
-## Building From Source
-
-Requirements:
-
-- Node >=22.13 <25
-- pnpm 11.5.2
-- Git submodules
-
-```bash
-git clone --recurse-submodules https://github.com/aurelia/aurelia-ls.git
-cd aurelia-ls
-pnpm install
-pnpm bootstrap:aurelia
-pnpm build
-```
-
-Workspace overrides link Aurelia framework packages from the `aurelia/`
-submodule. `pnpm bootstrap:aurelia` installs that linked workspace's dependency
-closure without running lifecycle scripts.
-
-## Running Tests
-
-See [Choosing a test](testing.md) for what each suite can establish and how
-to exercise a workspace that changes while a file is open.
-
-Run the fast product check after changing diagnostics or either product adapter.
-
-```bash
-pnpm test:product:fast
-```
-
-This compiles the product TypeScript incrementally, starts the language server
-and MCP server over stdio, and exercises the VS Code support-report service with
-a simulated host. It checks diagnostic reuse and invalidation after an unsaved
-edit, distinguishes cancellation from server failure, and verifies the redacted
-first-failure and recovery evidence. MCP checks cover resource lookup and the
-exact range of a missing template member. Release qualification also exercises
-the installed artifacts and native editor.
-
-Run the root build and workspace Vitest suite:
-
-```bash
-pnpm test
-```
-
-The current IDE release gates are separated by responsibility:
-
-```bash
-# Semantic-runtime, conformance, and cross-surface assurance
-pnpm test:ide:assurance
-
-# Language-server and VS Code suites
-pnpm test:language-server
-pnpm test:vscode
-
-# Support and packaging contracts
-pnpm test:ide:support
-```
-
-`pnpm test:ide` builds the IDE packages and runs the language-server and VS Code
-suites. `test:ide:assurance` covers semantic-runtime, conformance, and lanes.
-
-Real Extension Host acceptance is available through:
-
-```bash
-pnpm test:vscode:extension-host:release
-```
-
-The command runs current stable and VS Code 1.91 sequentially for local use.
-CI runs the two lanes in parallel. The release workflow additionally installs
-the single packaged VSIX into isolated current/minimum hosts and publishes that
-same artifact after both lanes pass.
-
-To check the actual F2 input, picker, diff and confirmation dialogs on a
-local build, see the [installed workbench journeys](../scripts/editor-workbench/README.md).
-For a worked example with an upgrade target, a shared link and a change to
-one router call, see [reviewing a router migration](router-migration.md).
-
-For a bundled server stack location, download the private
-`<vsix-name>-server-source-map` artifact from that release's packaging run
-(retained for 90 days). Use the manifest and map from that same artifact.
-For a local candidate use its own `.manifest.json` and
-`packages/vscode/dist/server/main.cjs.map`. Maps are not in the VSIX.
-
-From the checkout root, pass the report's `serverBundleSha256` and one-based
-line and column. The command checks the bundle hash against the receipt and
-the map bytes against `toolsAndInputs.serverSourceMap` before looking up the
-frame. An older receipt without a map fingerprint can still identify the
-bundle but cannot verify that pairing. Do not substitute a newer build's map.
-
-```sh
-node packages/vscode/scripts/vsix-artifact.mjs resolve-frame "$manifest" "$map" "$serverBundleSha256" 803 12345
-```
-
-## Developing the Extension Locally
-
-1. Open the repository in VS Code.
-2. Press F5 or choose **Run → Start Debugging**.
-3. Select **Run Extension (with Hello World workspace)**.
-
-The pre-launch task builds and bundles the extension, then opens
-`fixtures/hello-world` in a new Extension Development Host. Change the launch
-arguments in `.vscode/launch.json` to use another project.
-
-## Next Steps
-
-- Read the [VS Code extension reference](../packages/vscode/README.md).
-- Read the [MCP package and protocol reference](../packages/mcp/README.md).
-- Review [Project Configuration V1](./project-configuration.md) before adding
-  `aurelia.project.json`.
-- Read the [Architecture](./architecture.md) overview for contributor-facing
-  ownership and data flow.
+For a different catalog and a similar decision in a terminal, try
+[Which references should the agent leave alone?](agent-workflows.md#which-references-should-the-agent-leave-alone)
+The two samples use different file paths and line numbers.

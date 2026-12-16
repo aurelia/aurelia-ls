@@ -46,18 +46,38 @@ if (!packageJson.version.includes('-')) {
   }
 }
 
-for (const name of ['../../README.md', '../../docs/getting-started.md', 'README.md', ...providerFiles]) {
+// The install section owns the changing URL. Each entry point should take
+// the reader there, rather than maintaining another copy of the command.
+const installAnchor = '#install-the-published-release';
+const installSection = readme.split(/^## Install the published release\s*$/im)[1]?.split(/^##+ /m)[0];
+const download = 'https://github.com/aurelia/aurelia-ls/releases/download/' + hostedPath;
+const installCommand = installSection?.match(/^npm (?:i|install) .+$/m)?.[0];
+assert.ok(installCommand?.split(/\s+/).includes(download), 'Missing GitHub download URL in the install command');
+const start = '../../docs/getting-started.md';
+for (const name of ['../../README.md', start, 'README.md', ...providerFiles]) {
   const text = await read(name);
-  const links = [...text.matchAll(/github\.com\/aurelia\/aurelia-ls\/releases\/download\/(mcp-v[^/\s)]+\/[^\s)"'`]+\.tgz)/g)];
-  assert.ok(links.length, `${name}: no hosted MCP install URL`);
-  for (const [, target] of links) assert.equal(target, hostedPath, `${name}: wrong MCP install URL`);
+  for (const [url] of text.matchAll(/https?:\/\/[^\s)"'`]+\/aurelia-ls-mcp-[^\s)"'`]+\.tgz/g)) {
+    assert.equal(url, download, `${name}: wrong MCP install URL`);
+  }
+  const relative = path.relative(path.dirname(file(name)), file('README.md')).split(path.sep).join('/');
+  const install = name === 'README.md' ? download : `](${relative}${installAnchor})`;
+  const pos = text.indexOf(install);
+  assert.notEqual(pos, -1, `${name}: missing link to the published installation`);
+  // Only test version labels on links to today's installation, not historical
+  // examples or rollback advice elsewhere on the page.
+  for (const [, label, target] of text.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)) {
+    if (target !== relative + installAnchor) continue;
+    for (const [version] of label.matchAll(/\d+\.\d+\.\d+(?:-[\w.-]+)?/g)) {
+      assert.equal(version, publishedReleaseVersion, `${name}: wrong version on install link`);
+    }
+  }
   if (packageJson.version !== publishedReleaseVersion) {
     assert.ok(!text.includes(`releases/tag/mcp-v${packageJson.version}`), `${name}: source tag is not published`);
   }
   // The guidance immediately following an install must work with *that*
   // unflagged server. A new menu mentioned above the URL doesn't count.
-  if (['../../docs/getting-started.md', 'README.md', 'docs/providers/README.md'].includes(name)) {
-    const firstCall = text.slice(links[0].index + links[0][0].length).match(/`(aurelia_\w+)`/)?.[1];
+  if ([start, 'README.md', 'docs/providers/README.md'].includes(name)) {
+    const firstCall = text.slice(pos + install.length).match(/`(aurelia_\w+)`/)?.[1];
     const expected = hostedQueryDefault
       ? ['aurelia_app_query', 'aurelia_workspace_overview']
       : ['aurelia_map', 'aurelia_check'];
@@ -91,7 +111,7 @@ for (const section of codex.split(/^## /m)) {
     const allowed = entry.match(/^enabled_tools\s*=\s*(.+)$/m);
     if (!allowed) continue;
     const args = JSON.parse(entry.match(/^args\s*=\s*(.+)$/m)?.[1] ?? '[]');
-    const legacy = hostedQueryDefault && section.includes(hostedPath);
+    const legacy = hostedQueryDefault && section.includes(installAnchor);
     const expertMode = legacy || args.at(-1) === '--expert';
     const names = expertMode ? documentedExpert : documentedTasks.map(([name]) => name);
     const tools = JSON.parse(allowed[1]);
@@ -121,7 +141,8 @@ for (const notice of ['--expert', 'aurelia_map', 'aurelia_workspace_overview']) 
 // This checks field shapes; release probes and tests own relational and behavioral checks.
 const session = createAureliaToolSession();
 const operations = new Map(session.operations.map(operation => [operation.name, operation]));
-const examples = [readme, tasks, await read('../../docs/agent-workflows.md')];
+const workflows = await read('../../docs/agent-workflows.md');
+const examples = [readme, tasks, workflows];
 const illustrated = new Set();
 const migrationExamples = [await read('../../docs/framework-versions.md'), await read('../../docs/router-migration.md')];
 let checked = 0;
@@ -129,7 +150,7 @@ try {
   assert.deepEqual([...operations.keys()].sort(), documentedTasks.map(([name]) => name));
   for (const text of examples) {
     for (const [, command, tail = ''] of text.matchAll(/^node (?:packages\/mcp\/out\/query|\/path\/to\/au-query)\.js (\S+)(?: (.+))?\r?$/gm)) {
-      if (command === 'list' || command === '--help') continue;
+      if (command === 'list' || command === '--help' || (command === '--jsonl' && !tail)) continue;
       const match = documentedTasks.find(([, alias]) => command === alias);
       assert.ok(match, `Unknown default command in example: ${command}`);
       const op = operations.get(match[0]);
@@ -144,6 +165,20 @@ try {
     }
   }
   assert.deepEqual([...illustrated].sort(), [...operations.keys()].sort(), 'Give a CLI example for each task');
+  // The walkthrough sends one JSON object per line to a retained CLI.
+  for (const [, block] of workflows.matchAll(/```json\r?\n([\s\S]*?)```/g)) {
+    for (const row of block.trim().split(/\r?\n/)) {
+      const request = JSON.parse(row);
+      assert.deepEqual(Object.keys(request).sort(), ['arguments', 'name']);
+      const task = documentedTasks.find(([tool, alias]) => [tool, alias].includes(request.name));
+      assert.ok(task, 'Unknown task in walkthrough: ' + request.name);
+      const op = operations.get(task[0]);
+      const { input } = parseInvocation(op, [JSON.stringify(request.arguments)], 'text', true);
+      if ('workspaceRoot' in op.inputSchema.shape) input.workspaceRoot = path.resolve(root, input.workspaceRoot ?? '.');
+      op.inputSchema.parse(input);
+      checked++;
+    }
+  }
   for (const [, block] of tasks.matchAll(/```json\r?\n([\s\S]*?)```/g)) {
     const example = JSON.parse(block);
     const op = operations.get(example.name ?? 'aurelia_map');

@@ -1,135 +1,78 @@
-# Aurelia Language Tooling
+# Aurelia 2 language tools
 
-Aurelia 2 language intelligence is available through a VS Code extension and a
-local MCP server. Both use the shared **Aurelia semantic runtime** and work from
-the same project model.
+Follow a binding from HTML to the JavaScript or TypeScript behind it.
+In VS Code you can find references, rename a member across scripts and
+templates, and see binding errors as you edit. Your coding agent can
+query the same analyzer through a local MCP server.
 
-## VS Code Extension
+[Install the VS Code extension (0.5.5)](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2) · [Set up MCP (0.3.4)](packages/mcp/README.md#install-the-published-release) · [Getting started](docs/getting-started.md)
 
-Install [Aurelia 2](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2)
-from the Marketplace:
+## What does `display-label` refer to?
 
-```text
-ext install AureliaEffect.aurelia-2
+In [the catalog template](fixtures/hello-world/src/my-app.html), two
+bindings called `display-label` point to properties named `labelText`
+in different classes.
+
+```html
+<section
+  display-hint="display-label.bind: preview.name; tone.bind: preview.tone">
+  …
+</section>
+<product-card display-label.bind="item.name"></product-card>
 ```
 
-The extension provides:
+[Review a one-line change to the card](docs/getting-started.md). In VS Code, hover
+over each `display-label` in `src/my-app.html`. Or [ask your agent](packages/mcp/README.md#ask-about-a-binding)
+to find the declaration behind each binding with Aurelia MCP.
 
-- Template completions and enriched hover.
-- Definitions, references, highlights, and safety-checked rename.
-- Aurelia findings and Quick Fixes that re-check the current document.
-- Semantic coloring and source-backed document structure, with optional
-  binding-mode hints.
-- Resource inventory and availability, with origin, alias, and bindable context.
-- Contextual explanations for supported diagnostics, binding uncertainty,
-  attribute interpretation, resource availability, and configured limitations.
+| In the template | Maps to | In the app |
+| --- | --- | --- |
+| Inside `display-hint` | [`DisplayHint.labelText`](fixtures/hello-world/src/attributes/display-hint.ts) | The preview's tooltip: **Blue kettle (fresh)** |
+| On `<product-card>` | [`ProductCard.labelText`](fixtures/hello-world/src/components/product-card.ts) | The [card heading](fixtures/hello-world/src/components/product-card.html): **Blue kettle** |
 
-See the [extension README](packages/vscode/README.md) for the full reference and
-troubleshooting. Version-specific changes and the complete 0.4-to-0.5 migration
-are in the [extension changelog](packages/vscode/CHANGELOG.md).
+On `<product-card>`, the hover also shows **Effective mode: to view**.
+`item.name` supplies `labelText`. If the card assigns a new string to
+`labelText`, the change stops there. The same `.bind` can work both ways
+on a component that declares a two-way default.
 
-## MCP Release
+## Ask your coding agent
 
-`@aurelia-ls/mcp` exposes a source-grounded Aurelia app model to AI coding
-clients. It includes diagnostics, resource and route analysis, curated Aurelia
-Patterns, and bundled Aurelia docs. The MCP server makes no project-file writes;
-cache management changes only in-memory analysis state.
+[Connect your MCP client](packages/mcp/docs/providers/README.md)
+and try a question like this with a file and field from your app:
 
-**Building from this checkout?** The [eight task tools](packages/mcp/docs/task-comparison.md)
-are now the default. Start with `aurelia_map` to find an app or feature;
-use `aurelia_check` to inspect saved changes. Clients that still request the
-old tools can launch the new server with `--expert`.
+> The account picker in `src/invoice.html` shows the new account, but
+> saving the invoice still uses the old one. Use the Aurelia MCP server
+> to inspect `selected.bind="billedTo"` on `<account-picker>`. Can the
+> picker update `billedTo` through this binding? Show me the declaration
+> and the effective mode before suggesting a fix.
 
-**Installing the published release?** MCP 0.3.4 still uses the
-[19-tool interface](packages/mcp/docs/reference-v0.3.0.md). The commands
-below install that release, not the new tools.
+The [MCP server](packages/mcp/README.md) reads saved files without editing
+them or running the app. VS Code sees unsaved edits too. If the two disagree
+about a saved template, check for unsaved changes in its component class.
 
-For TypeScript 7 apps, use [separate tools with a TypeScript 6 checker](packages/mcp/README.md#if-the-app-uses-typescript-7).
-For TypeScript `>=5.9 <7`, install the hosted release inside the Aurelia app:
+## Find a component in VS Code
 
-```bash
-npm i -D https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.3.4/aurelia-ls-mcp-0.3.4.tgz
-```
+Open your app folder and type `<` in a template to see element completions.
+If a component you use elsewhere is missing, keep the template active
+and open **Aurelia Resources** in Explorer. If you see the component
+there, right-click it and choose **Explain Availability in Active Template**.
 
-Then configure the MCP client to run:
+[VS Code reference](packages/vscode/README.md) · [Extension changelog](packages/vscode/CHANGELOG.md) · [Project configuration](docs/project-configuration.md)
 
-```bash
-node --max-old-space-size=8192 ./node_modules/@aurelia-ls/mcp/au-mcp.js
-```
+## Working from source
 
-See the [provider setup guides](packages/mcp/docs/providers/README.md) and the
-published [MCP 0.3.4 release notes](packages/mcp/release-notes/mcp-v0.3.4.md).
+[Build the tools](docs/development.md) to try changes that aren't in the
+downloads above:
 
-## Shared Semantic Runtime
+- In VS Code, [preview a rename](packages/vscode/README.md#rename) before
+  applying it. If an error disappears, **Aurelia: Check Active File**
+  tells you whether the editor still checks the template.
+- [Trace a component across screens](docs/agent-workflows.md) with
+  `aurelia_map` in an MCP client or `map` in the [new CLI](packages/mcp/docs/task-comparison.md#launch).
+- [Review a framework upgrade](docs/framework-versions.md) without
+  changing your app's dependencies.
 
-`@aurelia-ls/semantic-runtime` is the internal model shared by the language
-server, MCP and the private AOT compiler. It
-models the project and produces semantic answers with the evidence needed to
-judge their scope and freshness.
-
-Responsibilities around the shared model are divided as follows:
-
-- The language server keeps documents synchronized and maps semantic answers to
-  LSP.
-- The VS Code extension manages workspace activation, processes, and native
-  editor presentation.
-- MCP adapts the model for AI clients and adds Aurelia Patterns plus bundled
-  Aurelia docs.
-- AOT consumes generation-safe semantic products and owns target guarantees,
-  residual policy, artifact serialization, generated source maps, and build
-  integration. Consumer-neutral Aurelia/compiler facts remain in
-  semantic-runtime.
-
-Analysis is bounded to static, source-resolvable behavior. Dynamic boundaries
-stay visible in answer coverage and explanations; runtime execution is outside
-the model.
-
-## Repository Map
-
-| Package | Role | Status |
-|---|---|---|
-| `aurelia-2` | VS Code extension | Current product |
-| `@aurelia-ls/mcp` | Local MCP server | Current product; GitHub tarball distribution |
-| `@aurelia-ls/semantic-runtime` | Shared semantic authority | Current internal substrate |
-| [`@aurelia-ls/aot`](packages/aot/README.md) | Compile detached semantic input into template artifacts | Private compiler |
-| [`@aurelia-ls/aot-vite`](packages/aot-vite/README.md) | Vite 8 production builds, watch and development | [Private installation](packages/aot-vite/PRIVATE-INSTALL.md) |
-| [`@aurelia-ls/aot-assurance`](packages/aot-assurance/README.md) | Verify delivered files and compare JIT/AOT behavior in Chromium | Internal assurance tooling |
-| `@aurelia-ls/language-server` | LSP lifecycle and protocol adapter | Current internal VS Code path |
-| `@aurelia-ls/patterns` | Curated Patterns and Aurelia docs snapshot support | Current internal MCP content |
-| `@aurelia-ls/atlas` | Repository/framework navigation and architecture memory | Internal maintainer tooling |
-| `@aurelia-ls/lane-harness` | Cross-surface language-server acceptance | Internal assurance tooling |
-
-## Build From Source
-
-Requires Node >=22.13 <25 and pnpm 11.5.2. The repository links Aurelia framework
-packages from the `aurelia/` submodule.
-
-```bash
-git clone --recurse-submodules https://github.com/aurelia/aurelia-ls.git
-cd aurelia-ls
-pnpm install
-pnpm bootstrap:aurelia
-pnpm build
-```
-
-`pnpm bootstrap:aurelia` installs the linked framework workspace's dependency
-closure without running lifecycle scripts. See [Getting Started](docs/getting-started.md)
-for focused product setup, tests, and extension debugging.
-
-## Documentation
-
-- [Getting Started](docs/getting-started.md)
-- [Choosing a test](docs/testing.md)
-- [Upgrading one host at a time](docs/getting-started.md#upgrading-one-host-at-a-time)
-- [Project configuration](docs/project-configuration.md)
-- [VS Code extension reference](packages/vscode/README.md)
-- [MCP package and protocol reference](packages/mcp/README.md)
-- [Architecture](docs/architecture.md)
-- [Cross-consumer changelog](CHANGELOG.md)
-
-## Status
-
-The current product releases are VS Code 0.5.5 and MCP 0.3.4.
+[Architecture](docs/architecture.md) · [Choosing a test](docs/testing.md) · [Changelog](CHANGELOG.md)
 
 ## License
 
