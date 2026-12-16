@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import type { BootProjectInput, ProjectBootFrame, WorkspaceBootFrame } from '../boot/frames.js';
@@ -667,6 +668,9 @@ function answerSemanticAppQuerySelectorProblem(
 
 /** Booted workspace facade. It owns source admission and app-world opening. */
 export class SemanticRuntime {
+  // Input ordinals and computation runs can repeat after reopening the exact
+  // same descriptor. Live row cursors need an issuer, unlike portable bases.
+  private readonly pageIncarnation = randomUUID();
   private readonly migrationCache = new RouterMigrationCache<RouterMigrationInventory | RouterMigrationSiteIndex>();
   private readonly migrationEditCache = new RouterMigrationCache<{
     projectKey: string; bytes: number; value: SemanticRouterMigrationEditResult;
@@ -1215,7 +1219,7 @@ export class SemanticRuntime {
       request.page,
     );
     const pageScopeKey = semanticNativeProjectConfigurationsKey(projectKey, requestedSourceFilePaths, null);
-    const epochKey = projectConfigurationPageEpochKey(this.workspace.workspaceKey, projects);
+    const epochKey = projectConfigurationPageEpochKey(this.pageIncarnation, projects);
     return this.answerRuntimeQuery(
       {
         inquiryProfile: normalizeSemanticRuntimeInquiryProfile(request.inquiryProfile),
@@ -1283,7 +1287,7 @@ export class SemanticRuntime {
     const projectKey = request.projectKey ?? null;
     const queryKey = semanticProjectConfigurationDiagnosticsKey(projectKey, requestedSourceFilePaths, request.page);
     const pageScopeKey = semanticProjectConfigurationDiagnosticsKey(projectKey, requestedSourceFilePaths, null);
-    const epochKey = projectConfigurationPageEpochKey(this.workspace.workspaceKey, projects);
+    const epochKey = projectConfigurationPageEpochKey(this.pageIncarnation, projects);
     return this.answerRuntimeQuery(
       {
         inquiryProfile: normalizeSemanticRuntimeInquiryProfile(request.inquiryProfile),
@@ -1379,7 +1383,7 @@ export class SemanticRuntime {
         summaryPage,
         {
           queryKey: semanticRuntimeSummaryKey({ projectPage: { size: undefined, cursor: null } }),
-          epochKey: `${this.workspace.workspaceKey}|${summaryEpoch}`,
+          epochKey: `${this.pageIncarnation}|${summaryEpoch}`,
           orderingKey: 'runtime-summary-projects',
         },
         request.pagePolicy,
@@ -1797,6 +1801,7 @@ export class SemanticRuntime {
       },
     }, undefined, appQuerySourceFilePaths(request));
     const canonicalRequest = bindProjectQueryPage(
+      this.pageIncarnation,
       plan.project,
       canonicalizeRuntimeAppQueryRequest(plan.project, request),
       request.pagePolicy,
@@ -1889,6 +1894,7 @@ export class SemanticRuntime {
     const disposeApp = shouldDisposeAppAfterRoutedQuery(request, inquiryProfile)
       && (cachedBefore == null || request.appRetention === 'dispose-app');
     const canonicalRequest = bindProjectQueryPage(
+      this.pageIncarnation,
       plan.project,
       canonicalizeRuntimeAppQueryRequest(plan.project, request),
       request.pagePolicy,
@@ -1993,6 +1999,7 @@ export class SemanticRuntime {
     }, cachePreflightValidationScope, appQueryBatchSourceFilePaths(request), queries.some(appQueryNeedsReferenceFamily));
     const canonicalQueries = queries.map((query) =>
       bindProjectQueryPage(
+        this.pageIncarnation,
         plan.project,
         canonicalizeAppQueryForProject(plan.project, query),
         request.pagePolicy,
@@ -2945,6 +2952,7 @@ export class SemanticRuntime {
       result.committedGeneration,
       committedEmission,
       {
+        pageEpoch: `${this.pageIncarnation}|${result.committedGeneration.key}`,
         frameworkProfile: plan.frameworkProfile ?? project.projectConfiguration.frameworkProfile,
         analysisDepth,
         applicationEntrypointPolicy,
@@ -4602,7 +4610,7 @@ export class SemanticApp {
           query.page,
           semanticAppQueryPageScope(
             this.project.projectKey,
-            this.appGeneration.key,
+            this.cacheRequest.pageEpoch,
             query,
           ),
           pagePolicy,
@@ -6447,6 +6455,7 @@ function appAnswerInputs(
 }
 
 interface SemanticAppCacheRequest {
+  readonly pageEpoch: string;
   readonly frameworkProfile: SemanticFrameworkProfile;
   readonly analysisDepth: SemanticAppAnalysisDepth;
   readonly applicationEntrypointPolicy: SemanticApplicationEntrypointPolicy;
@@ -7365,6 +7374,7 @@ function routedPagePolicyReuseKey(
 }
 
 function bindProjectQueryPage(
+  pageIncarnation: string,
   project: ProjectBootFrame,
   query: SemanticAppQuery,
   policy?: SemanticRuntimePagePolicy | null,
@@ -7378,7 +7388,7 @@ function bindProjectQueryPage(
       query.page,
       semanticAppQueryPageScope(
         project.projectKey,
-        semanticAppProjectInputEpochKey(project.projectKey, project.inputGeneration.revision),
+        `${pageIncarnation}|${semanticAppProjectInputEpochKey(project.projectKey, project.inputGeneration.revision)}`,
         query,
       ),
       policy,
