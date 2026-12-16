@@ -92,6 +92,9 @@ interface VsixArtifactModule {
   };
   readonly packVsix: (dependencies?: Record<string, any>) => Promise<Record<string, any>>;
   readonly verifyVsix: (dependencies?: Record<string, any>) => Promise<Record<string, any>>;
+  readonly serverFrameOrigin: (
+    receipt: Record<string, any>, mapBytes: Buffer, serverBundleSha256: string, line: number, column: number,
+  ) => { readonly fileName?: string; readonly lineNumber?: number; readonly columnNumber?: number };
   readonly sha256: (value: Buffer | string) => string;
 }
 
@@ -521,6 +524,36 @@ describe("VSIX package-once lifecycle", () => {
     expect(harness.vsceCalls).toHaveLength(1);
   });
 
+  test("binds the private server map to the packaged server before resolving support frames", async () => {
+    const artifact = await loadArtifactModule();
+    const harness = await lifecycleHarness(artifact, "support-map");
+    const receipt = await artifact.packVsix(harness.dependencies);
+    const map = readFileSync(harness.mapPath);
+    const server = artifact.sha256(defaultPayloads["extension/dist/server/main.cjs"]);
+    expect(receipt.toolsAndInputs.serverSourceMap).toEqual({
+      path: "packages/vscode/dist/server/main.cjs.map", bytes: map.length, sha256: artifact.sha256(map),
+    });
+    expect(receipt.entries.some((entry: { path: string }) => entry.path.endsWith(".map"))).toBe(false);
+    expect(artifact.serverFrameOrigin(receipt, map, server, 1, 1)).toMatchObject({
+      fileName: "main.ts", lineNumber: 1, columnNumber: 1,
+    });
+    expect(() => artifact.serverFrameOrigin(receipt, map, artifact.sha256("other"), 1, 1)).toThrow(/bundle/iu);
+    expect(() => artifact.serverFrameOrigin(receipt, map, server, 0, 1)).toThrow(/one-based/iu);
+    const other = Buffer.from(map.toString().replace("main.ts", "else.ts"));
+    expect(() => artifact.serverFrameOrigin(receipt, other, server, 1, 1)).toThrow(/map/iu);
+    writeFileSync(harness.mapPath, other);
+    await expect(artifact.verifyVsix(harness.dependencies)).rejects.toThrow(/receipt/iu);
+    writeFileSync(harness.mapPath, map);
+    await expect(artifact.verifyVsix(harness.dependencies)).resolves.toEqual(receipt);
+
+    // Historical receipts still identify the VSIX but cannot prove a map pairing.
+    const earlier = JSON.parse(readFileSync(harness.paths.receipt, "utf8"));
+    delete earlier.toolsAndInputs.serverSourceMap;
+    expect(() => artifact.serverFrameOrigin(earlier, map, server, 1, 1)).toThrow(/no.*map/iu);
+    writeFileSync(harness.paths.receipt, `${JSON.stringify(earlier, null, 2)}\n`);
+    await expect(artifact.verifyVsix(harness.dependencies)).rejects.toThrow(/receipt/iu);
+  });
+
   test("rejects whitespace-only receipt byte drift", async () => {
     const artifact = await loadArtifactModule();
     const harness = await lifecycleHarness(artifact, "receipt-whitespace");
@@ -649,9 +682,9 @@ describe("VSIX package-once lifecycle", () => {
       .rejects.toThrow(/checksum/u);
   });
 
-  test("seals staged, artifact, receipt, and checksum bytes across repository-state reads", async () => {
+  test("seals the package, support map and sidecars across repository-state reads", async () => {
     const artifact = await loadArtifactModule();
-    for (const target of ["staged", "artifact", "receipt", "checksum"] as const) {
+    for (const target of ["staged", "artifact", "map", "receipt", "checksum"] as const) {
       const harness = await lifecycleHarness(artifact, `state-drift-${target}`);
       const repository = harness.dependencies.gitState();
       let reads = 0;
@@ -663,7 +696,8 @@ describe("VSIX package-once lifecycle", () => {
             appendFileSync(harness.vsceCalls[0]!.packagePath, "drift\n");
           }
           if (target !== "staged" && reads === 4) {
-            appendFileSync(harness.paths[target === "artifact" ? "vsix" : target], "drift\n");
+            const file = target === "map" ? harness.mapPath : harness.paths[target === "artifact" ? "vsix" : target];
+            appendFileSync(file, "drift\n");
           }
           return repository;
         },
@@ -999,6 +1033,7 @@ async function lifecycleHarness(artifact: VsixArtifactModule, label: string) {
   mkdirSync(extensionRoot, { recursive: true });
   const fixture = syntheticFixture();
   const archive = await archiveForFixture(fixture);
+  const mapPath = path.join(extensionRoot, "dist/server/main.cjs.map");
   const paths = artifact.artifactPaths(
     fixture.packageJson,
     releaseRoot,
@@ -1038,11 +1073,14 @@ async function lifecycleHarness(artifact: VsixArtifactModule, label: string) {
     },
     createVSIX: async (options: Record<string, any>) => {
       vsceCalls.push(options);
+      mkdirSync(path.dirname(mapPath), { recursive: true });
+      writeFileSync(mapPath, JSON.stringify({ version: 3, sources: ["main.ts"], names: [], mappings: "AAAA" }));
       writeFileSync(options.packagePath, archive, { flag: "wx" });
     },
   };
   return Object.freeze({
     dependencies,
+    mapPath,
     extensionRoot,
     releaseRoot,
     repoRoot,

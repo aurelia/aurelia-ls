@@ -14,7 +14,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { createRequire } from "node:module";
+import { createRequire, SourceMap } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { TextDecoder } from "node:util";
@@ -46,11 +46,12 @@ const fixedLocalFiles = Object.freeze([
   ["extension/syntaxes/aurelia-html.tmLanguage.json", "syntaxes/aurelia-html.tmLanguage.json", "local"],
 ]);
 const controlEntries = Object.freeze(["[Content_Types].xml", "extension.vsixmanifest"]);
+const supportMapPath = "dist/server/main.cjs.map";
 const bundleOutputs = Object.freeze([
   "dist/extension.cjs",
   "dist/extension.cjs.map",
   "dist/server/main.cjs",
-  "dist/server/main.cjs.map",
+  supportMapPath,
 ]);
 const projectSchemaRelativePath = "dist/schemas/aurelia.project.schema.json";
 const projectDialectSchemaRelativePath = "dist/schemas/aurelia.project.jsonc.schema.json";
@@ -733,6 +734,43 @@ function inputEvidence(context, dependencies = {}) {
   });
 }
 
+// VSCE's prepublish step produces this alongside the server. It belongs to
+// the private support packet, never the extension archive or installed payload.
+function captureServerSourceMap(context, toolsAndInputs) {
+  const file = path.join(context.extensionRoot, supportMapPath);
+  const label = "Language server source map";
+  assertRegularUnlinkedFile(file, label);
+  assertCanonicalDescendant(context.extensionRoot, file, label);
+  const bytes = readFileSync(file);
+  const serverSourceMap = Object.freeze({
+    path: canonicalEvidencePath(context.repoRoot, file),
+    bytes: bytes.length,
+    sha256: sha256(bytes),
+  });
+  return {
+    inputs: Object.freeze({ ...toolsAndInputs, serverSourceMap }),
+    verify: () => assertExactTrustedFile(context.extensionRoot, file, label, bytes),
+  };
+}
+
+export function serverFrameOrigin(receipt, mapBytes, serverBundleSha256, line, column) {
+  const server = receipt.entries?.find(entry => entry.path === "extension/dist/server/main.cjs");
+  if (receipt.schemaVersion !== artifactSchemaVersion || !/^[a-f0-9]{64}$/u.test(serverBundleSha256)
+    || server?.sha256 !== serverBundleSha256) {
+    throw new Error("The reported server bundle SHA-256 does not match the VSIX receipt.");
+  }
+  const expected = receipt.toolsAndInputs?.serverSourceMap;
+  if (!expected) throw new Error("This receipt has no server source map fingerprint.");
+  if (expected.path !== `packages/vscode/${supportMapPath}` || expected.bytes !== mapBytes.length
+    || expected.sha256 !== sha256(mapBytes)) {
+    throw new Error("Server source map does not match the VSIX receipt.");
+  }
+  if (![line, column].every(value => Number.isSafeInteger(value) && value > 0)) {
+    throw new Error("Expected one-based line and column numbers.");
+  }
+  return new SourceMap(JSON.parse(utf8Decoder.decode(mapBytes))).findOrigin(line, column);
+}
+
 export function receiptFor(inspection, repository, paths, context, toolsAndInputs) {
   return Object.freeze({
     schemaVersion: artifactSchemaVersion,
@@ -861,6 +899,7 @@ export async function packVsix(dependencies = {}) {
     assertRegularUnlinkedFile(stagingVsix, "Staged VSIX artifact");
     const expectedEntries = dependencies.expectedEntries
       ?? expectedArchiveEntries(context.extensionRoot, { repoRoot: context.repoRoot });
+    const support = captureServerSourceMap(context, toolsAndInputs);
     const inspect = dependencies.inspectVsixBuffer ?? inspectVsixBuffer;
     const stagedBytes = readFileSync(stagingVsix);
     const stagedInspection = await inspect(stagedBytes, {
@@ -905,7 +944,7 @@ export async function packVsix(dependencies = {}) {
       requireUnchangedRepository(before, afterPromotion, "while promoting the VSIX");
       assertReleaseRoots(context, roots);
       assertExactTrustedFile(paths.releaseRoot, paths.vsix, "Promoted VSIX artifact", finalBytes);
-      const receipt = receiptFor(inspection, Object.freeze({ before, after: afterPromotion }), paths, context, toolsAndInputs);
+      const receipt = receiptFor(inspection, Object.freeze({ before, after: afterPromotion }), paths, context, support.inputs);
       const receiptText = `${JSON.stringify(receipt, null, 2)}\n`;
       const checksumText = `${inspection.artifactSha256}  ${path.basename(paths.vsix)}\n`;
       assertReleaseRoots(context, roots);
@@ -922,6 +961,7 @@ export async function packVsix(dependencies = {}) {
       assertExactTrustedFile(paths.releaseRoot, paths.vsix, "Promoted VSIX artifact", finalBytes);
       assertExactTrustedFile(paths.releaseRoot, paths.receipt, "Promoted VSIX receipt", receiptText);
       assertExactTrustedFile(paths.releaseRoot, paths.checksum, "Promoted VSIX checksum", checksumText);
+      support.verify();
       return receipt;
     } catch (error) {
       removePromotedFilesSafely(promoted, paths, context, roots);
@@ -946,6 +986,7 @@ export async function verifyVsix(dependencies = {}) {
   }
   const expectedEntries = dependencies.expectedEntries
     ?? expectedArchiveEntries(context.extensionRoot, { repoRoot: context.repoRoot });
+  const support = captureServerSourceMap(context, toolsAndInputs);
   const inspect = dependencies.inspectVsixBuffer ?? inspectVsixBuffer;
   const artifactBytes = readFileSync(paths.vsix);
   const inspection = await inspect(artifactBytes, {
@@ -966,7 +1007,7 @@ export async function verifyVsix(dependencies = {}) {
     Object.freeze({ before, after }),
     paths,
     context,
-    toolsAndInputs,
+    support.inputs,
   );
   const receiptText = readFileSync(paths.receipt, "utf8");
   const expectedReceiptText = `${JSON.stringify(expectedReceipt, null, 2)}\n`;
@@ -983,6 +1024,7 @@ export async function verifyVsix(dependencies = {}) {
   assertExactTrustedFile(paths.releaseRoot, paths.vsix, "VSIX artifact", artifactBytes);
   assertExactTrustedFile(paths.releaseRoot, paths.receipt, "VSIX receipt", receiptText);
   assertExactTrustedFile(paths.releaseRoot, paths.checksum, "VSIX checksum", checksumText);
+  support.verify();
   return receipt;
 }
 
@@ -996,7 +1038,13 @@ async function main() {
     console.log(JSON.stringify(await verifyVsix(), null, 2));
     return;
   }
-  throw new Error("Usage: node scripts/vsix-artifact.mjs <pack|verify>");
+  if (command === "resolve-frame" && process.argv.length === 8) {
+    const [receipt, map, serverHash, line, column] = process.argv.slice(3);
+    console.log(serverFrameOrigin(JSON.parse(readFileSync(receipt, "utf8")), readFileSync(map),
+      serverHash, Number(line), Number(column)));
+    return;
+  }
+  throw new Error("Usage: node scripts/vsix-artifact.mjs <pack|verify> or resolve-frame <receipt> <map> <server-sha256> <line> <column>");
 }
 
 if (isCliEntry(import.meta)) {
