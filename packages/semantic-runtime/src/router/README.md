@@ -58,6 +58,13 @@ a concrete saved-address reading. Neither pin runs a second cursor-specific reso
 - The [imperative walk](imperative.ts) proves TS/JS receivers, calls and guard return sites without
   executing them. One physical site may occur in multiple [placements](migration-context.ts);
   these are distinct even when owners, friendly labels or source text are identical.
+  With an installed and active RC.2 router, a scalar string `load` may include an explicit
+  `queryParams` object of literal strings. The router appends these to any existing query
+  (including repeated keys) before the fragment. This is URL evidence, not substitution
+  for a route parameter. Dynamic bags, mixed history or fragment options, instruction
+  objects or arrays with query options, and query-to-parameter merging stay open.
+  A site with query options has no automatic alternative or edit preview, even for an
+  empty query object. The source span still identifies the navigation argument.
 - [Resolution](migration-resolution.ts) reuses the actual route tables, recognizer, eager generator
   and viewport selection. [Effects](migration-effect.ts) distinguish dispatch, generation and
   browser entry. A one-element instruction array need not behave like its contained scalar.

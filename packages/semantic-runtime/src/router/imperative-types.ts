@@ -69,6 +69,8 @@ export interface ImperativeNavigationInput extends ImperativeOwner {
   readonly receiver: ImperativeReceiver['receiver'] | 'guard' | null;
   readonly context: 'root' | 'owner' | 'parent' | 'unknown';
   readonly value: ImperativeNavigationValue;
+  /** A closed load option, separate from instruction parameters. An empty bag is still present. */
+  readonly queryParams?: Readonly<Record<string, string>>;
   readonly routerManifest: string | null;
   readonly kernelManifest?: string;
 }

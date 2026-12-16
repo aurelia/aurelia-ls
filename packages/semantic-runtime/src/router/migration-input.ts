@@ -16,6 +16,7 @@ export interface MigrationInput {
   readonly placement: Placement | null;
   readonly options: RouterOptionsModel | null;
   readonly context: ImperativeNavigationInput['context'];
+  readonly queryParams?: ImperativeNavigationInput['queryParams'];
   readonly slot: RouterLinkSlot | null;
   readonly value: ImperativeNavigationValue;
   readonly excluded?: 'not-ours' | 'gap' | 'unknown';

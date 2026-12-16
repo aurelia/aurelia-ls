@@ -214,9 +214,10 @@ function structured(
 
 function scalar(
   resolver: NavigationResolver, scope: Placement, text: string, preview: boolean, viewport: string | null = null,
-  browserLegacy = false, fallback = true,
+  options: { browserLegacy?: boolean; fallback?: boolean; queryParams?: MigrationInput['queryParams'] } = {},
 ): Intent {
   let path = text;
+  const { browserLegacy = false, fallback = true, queryParams } = options;
   const old = !preview || browserLegacy;
   const query = text.search(/[?#]/u);
   const tail = query < 0 ? '' : text.slice(query);
@@ -229,10 +230,16 @@ function scalar(
     if (scope.parent || !/^[\w-]+(?:\/[\w-]+)*$/u.test(path)) {
       return failed(scope, open('In hash mode an embedded # can change the path and its routing context.'));
     }
-    return scalar(resolver, scope, path, preview, viewport, browserLegacy, fallback);
+    return scalar(resolver, scope, path, preview, viewport, options);
   }
   const hash = fragment < 0 ? '' : decodeURIComponent(tail.slice(fragment + 1));
-  const suffix = querySuffix(new URLSearchParams(search).toString(), hash ? encodeURIComponent(hash) : null);
+  // Both URL parsers remove the delimiter *before* URLSearchParams parses
+  // the remainder (including a second '?'). Options append, never replace.
+  const parameters = new URLSearchParams(search.slice(1));
+  if (queryParams) {
+    for (const [key, value] of Object.entries(queryParams)) parameters.append(key, value);
+  }
+  const suffix = querySuffix(parameters.toString(), hash ? encodeURIComponent(hash) : null);
   let rendered = query < 0 ? text : text.slice(0, query);
   if (/[^\x21-\x7e]|[\\{}<>"`]/u.test(rendered)) return failed(scope,
     open('Check browser path encoding and normalization of the authored URL.'));
@@ -315,10 +322,19 @@ function resolveInput(resolver: NavigationResolver, input: MigrationInput, scope
     return failed(selected.scope, open('This instruction depends on the displayed page and default child. Check which child remains mounted.'));
   }
   if (input.kind === 'guard' && selected.text !== raw) return failed(scope, open('Check guard prefix handling separately from an ordinary router call.'));
-  if (selected.text.split('/').some(part => part === '.' || part === '..')) {
+  const path = selected.text.split(/[?#]/u, 1)[0]!;
+  if (path.split('/').some(part => part === '.' || part === '..')) {
     return failed(selected.scope, open('Check interior dot traversal and context rebasing.'));
   }
-  return scalar(resolver, selected.scope, selected.text, preview);
+  if (input.kind === 'imperative' && input.operation === 'load' && scope.options.treatQueryAsParameters !== false
+    && (input.queryParams != null || selected.text[path.length] === '?')) {
+    return failed(selected.scope, open('Check treatQueryAsParameters: loading can receive query values as route parameters.'));
+  }
+  if (input.queryParams != null && (!/^[\w.-]+(?:\/[\w.-]+)*$/u.test(path)
+    || (scope.options.useUrlFragmentHash && raw.includes('#')))) {
+    return failed(selected.scope, open('Check queryParams with viewport, instruction syntax, or a hash that could change the path.'));
+  }
+  return scalar(resolver, selected.scope, selected.text, preview, null, { queryParams: input.queryParams });
 }
 
 export function generator(input: MigrationInput): boolean {
@@ -373,7 +389,7 @@ function readAddress(resolver: NavigationResolver, root: Placement, value: strin
   if (!value.startsWith(prefix)) return null;
   const raw = value.slice(prefix.length);
   try {
-    let pick = scalar(resolver, root, raw, preview, null, legacy, !legacy).attempt;
+    let pick = scalar(resolver, root, raw, preview, null, { browserLegacy: legacy, fallback: !legacy }).attempt;
     if (legacy && pick.kind === 'no-path') pick = scalar(resolver, root, raw, true).attempt;
     return pick.kind === 'match' && !resolver.guarded(pick) && !resolver.implicitChild(pick) ? pick : null;
   } catch (error) {
@@ -538,6 +554,10 @@ export function evaluate(
   if (options.registrationProblem != null) return unknown(options.registrationProblem);
   if (!options.linkOptionsClosed || options.useEagerLoading || options.useUrlFragmentHash == null) {
     return unknown('Check dynamic router options or the application-wide eager recognizer.');
+  }
+  if (input.queryParams != null && (input.contract || input.value.kind !== 'string'
+    || options.activeProfile !== '2.0.0-rc.2' || options.installedRouterVersion !== '2.0.0-rc.2')) {
+    return unknown('Review queryParams separately. Only a registered RC.2 router loading a string is supported.');
   }
   if (input.operation === 'isActive') return unknown(preview
     ? 'Check the proposed active match against the displayed page, including its parameters and nested children. A planned destination is not proof of an active link.'

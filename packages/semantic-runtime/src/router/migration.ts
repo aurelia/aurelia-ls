@@ -22,7 +22,8 @@ function* imperativeInputs(index: MigrationContexts): Iterable<MigrationInput> {
     const base = {
       kind: input.kind, operation: input.operation, text: input.text, source: input.source,
       owner: input.ownerName, ownerSource: input.ownerSource, ownerIdentity: input.ownerIdentity, value: input.value, slot: null,
-      context: input.context, contract: input.contract,
+      context: input.context, contract: input.contract, queryParams: input.queryParams,
+      editProblem: input.queryParams == null ? undefined : 'This review does not verify edits to calls with queryParams. Check the full call and written URL.',
     };
     if (input.ownership !== 'router') {
       yield { ...base, options: null, placement: null, excluded: input.ownership, reason: input.reason };
@@ -262,7 +263,8 @@ interface Proposal {
 function proposal(review: MigrationReview): Proposal | null {
   const { input, before } = review;
   if (review.row.status !== 'changed' || before?.attempt.kind !== 'match' || input.value.kind !== 'string'
-    || input.native != null || input.bound || input.companionParams || input.compound || generator(input)) return null;
+    || input.native != null || input.bound || input.companionParams || input.compound || generator(input)
+    || input.queryParams != null) return null;
   const token = input.value.value;
   if (!/^[\w-]+(?:\/[\w-]+)*(?:@[\w-]+)?$/u.test(token)) return null;
   if (before.attempt.destination.match === 'id' && input.slot !== 'route' && input.slot !== 'href') {

@@ -1,14 +1,43 @@
 import ts from 'typescript';
 
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
+import { DefaultStaticEvaluationGuardrails } from '../evaluation/policy.js';
 import { hasStaticModifier, readPropertyName, unwrapExpression } from '../evaluation/ts-syntax.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import type { ImperativeNavigationInput, ImperativeOwner, ImperativeReceiver } from './imperative-types.js';
 import { constantExpression } from './imperative-values.js';
 
 type Context = ImperativeNavigationInput['context'];
-type ContextProof = Pick<ImperativeNavigationInput, 'context' | 'reason' | 'needsHydratedContext' | 'kernelManifest'>;
+type ContextProof = Pick<ImperativeNavigationInput, 'context' | 'reason' | 'needsHydratedContext' | 'kernelManifest' | 'queryParams'>;
 type ReadReceiver = (receiver: ts.Expression) => ImperativeReceiver | null;
+
+/** The parser can recover a perfectly shaped options bag from a missing
+ * comma. Error flags on its children need not have reached the parent.
+ * Use existing parse locations only, not diagnostics for the program. */
+function completeCall(call: ts.CallExpression): boolean {
+  const file: ts.SourceFile & { readonly parseDiagnostics?: readonly ts.DiagnosticWithLocation[] } = call.getSourceFile();
+  if (file.parseDiagnostics == null) return false;
+  const start = call.getStart(file);
+  return !file.parseDiagnostics.some(error => error.start >= start && error.start <= call.end);
+}
+
+/** Only direct data properties. Do not evaluate getters or guess the
+ * runtime contents of an alias from a type or initializer. */
+function literalQueryParams(expression: ts.Expression): Readonly<Record<string, string>> | null {
+  const node = unwrapExpression(expression);
+  if (!ts.isObjectLiteralExpression(node) || node.properties.length > DefaultStaticEvaluationGuardrails.maxStatements
+    || node.flags & (ts.NodeFlags.ThisNodeHasError | ts.NodeFlags.ThisNodeOrAnySubNodesHasError)) return null;
+  const fields = new Map<string, string>();
+  for (const field of node.properties) {
+    if (!ts.isPropertyAssignment(field)) return null;
+    const name = readPropertyName(field.name);
+    const value = unwrapExpression(field.initializer);
+    if (name == null || name === '__proto__' || fields.has(name) || !ts.isStringLiteralLike(value) || value.isUnterminated) return null;
+    fields.set(name, value.text);
+  }
+  // The router enumerates an object, not the source: integer keys come first.
+  return Object.fromEntries(fields);
+}
 
 /** Router.load and ContextRouter.load do not agree on an omitted context.
  * ContextRouter spreads options AFTER the injected context, so an own null or
@@ -50,16 +79,28 @@ export function navigationContext(
       return unknown('Navigation options can supply a different context, query, fragment or history policy.');
     }
     let explicit: ts.Expression | null = null;
+    let queryParams: ImperativeNavigationInput['queryParams'];
     for (const property of options.properties) {
-      if ((!ts.isPropertyAssignment(property) && !ts.isShorthandPropertyAssignment(property))
-        || readPropertyName(property.name) !== 'context' || explicit != null) {
-        return unknown('Check additional, computed or spread navigation options and their effects on the address and history.');
+      if (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) {
+        const name = readPropertyName(property.name);
+        if (name === 'context' && explicit == null) {
+          explicit = ts.isPropertyAssignment(property) ? property.initializer : property.name;
+          continue;
+        }
+        if (name === 'queryParams' && operation === 'load') {
+          if (!completeCall(call)) return unknown('Finish the load call and queryParams syntax before reviewing its URL.');
+          const values = queryParams == null && options === unwrapExpression(second) && ts.isPropertyAssignment(property)
+            ? literalQueryParams(property.initializer) : null;
+          if (!values) return unknown('Check queryParams at runtime. Only one direct object of literal string values is reviewed.');
+          queryParams = values;
+          continue;
+        }
       }
-      explicit = ts.isPropertyAssignment(property) ? property.initializer : property.name;
+      return unknown('Check additional, computed or spread navigation options and their effects on the address and history.');
     }
-    if (explicit == null) return known(base);
-    if (isNullish(app, explicit)) return known(receiver.receiver === 'IRouteContext' ? base : 'root');
-    return contextArgument(explicit);
+    const proof = explicit == null ? known(base)
+      : isNullish(app, explicit) ? known(receiver.receiver === 'IRouteContext' ? base : 'root') : contextArgument(explicit);
+    return queryParams == null ? proof : { ...proof, queryParams };
   }
   // IRouter.generatePath and IRouter.isActive take a context directly, not an options bag.
   return isNullish(app, second) ? known('root') : contextArgument(second);
