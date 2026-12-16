@@ -7,7 +7,9 @@ import {
   FrameworkCapabilityConfigurationState,
   FrameworkDiEffectCoverageState,
   NodeSemanticRuntimeProjectInputHost,
+  matchesSemanticProjectInput,
   SemanticRuntimeProjectInputReadKind,
+  type SemanticRuntimeProjectInputReadDescriptor,
   type SemanticApp,
   type SemanticAppNominatedEntry,
   type ResourceConventionTransformAdmissionInput,
@@ -287,11 +289,11 @@ export interface WatchedInput {
 }
 
 /** Project input reads own their paths and values. Do not retain their live generation or validation callbacks. */
-function watchedInputs(project: SemanticApp['project']): readonly WatchedInput[] {
+function watchedInputs(project: SemanticApp['project'], reads = project.inputGeneration.readRegisteredInputs()): readonly WatchedInput[] {
   const authored = new Set(project.sourceFiles.map(source => canonicalPath(path.resolve(project.rootDir, source.path))));
   const configuration = new Set(project.compilerOptions.readRegisteredInputs().map(read => read.readKey));
   const files = new Map<string, WatchedInput>();
-  for (const { descriptor, readKey, value } of project.inputGeneration.readRegisteredInputs()) {
+  for (const { descriptor, readKey, value } of reads) {
     if (descriptor.kind !== SemanticRuntimeProjectInputReadKind.FileContent
       && descriptor.kind !== SemanticRuntimeProjectInputReadKind.FileExistence) continue;
     const fileName = descriptor.fileName;
@@ -313,6 +315,40 @@ function watchedInputs(project: SemanticApp['project']): readonly WatchedInput[]
   return [...files.values()].sort((a, b) => a.fileName.localeCompare(b.fileName));
 }
 
+interface PackageResolutionRead {
+  readonly descriptor: SemanticRuntimeProjectInputReadDescriptor;
+  readonly observedRevision: string;
+}
+
+/** Recheck consumed package boundaries, not all of node_modules. In particular,
+ * a new nested installation can supersede an entry without touching a watched
+ * source or the previously selected manifest. Never watch whole directories. */
+function packageResolutionInputs(reads: ReturnType<SemanticApp['project']['inputGeneration']['readRegisteredInputs']>) {
+  const inputs: PackageResolutionRead[] = [];
+  for (const { descriptor, observedRevision, value } of reads) {
+    switch (descriptor.kind) {
+      case SemanticRuntimeProjectInputReadKind.Realpath:
+        break;
+      case SemanticRuntimeProjectInputReadKind.DirectoryExistence:
+        if (value !== false || !canonicalPath(descriptor.directoryName).split('/').includes('node_modules')) continue;
+        break;
+      case SemanticRuntimeProjectInputReadKind.FileContent:
+      case SemanticRuntimeProjectInputReadKind.FileExistence: {
+        const file = canonicalPath(descriptor.fileName);
+        if (!file.endsWith('/package.json') && !(descriptor.kind === SemanticRuntimeProjectInputReadKind.FileExistence
+          && file.includes('/node_modules/') && /\.[cm]?js$/u.test(file))) continue;
+        break;
+      }
+      default:
+        // A build can create its own cache and output entries.
+        continue;
+    }
+    inputs.push({ descriptor, observedRevision });
+  }
+  // The generation supplies these in read-key order. Capture no live authorities or host callbacks.
+  return { inputs, revision: createHash('sha256').update(JSON.stringify(inputs)).digest('hex') };
+}
+
 /** One publication slot per invocation, never reused by a later or overlapping build. */
 interface BuildPublication {
   session: SemanticAotBuildSession | null;
@@ -321,6 +357,7 @@ interface BuildPublication {
 type CompilerResourceImport = ReturnType<typeof materializeSemanticAppTemplateCompilerHandoffs>['compilerResourceImports'][number];
 
 export class SemanticAotBuildSession {
+  readonly #resolution: ReturnType<typeof packageResolutionInputs>;
   readonly #inputs: readonly WatchedInput[];
   readonly #watchFiles: readonly string[];
   readonly #packageImports = new Map<string, CompilerResourceImport[]>();
@@ -362,7 +399,9 @@ export class SemanticAotBuildSession {
     inputs: readonly WatchedInput[] = [],
     publication: BuildPublication = { session: null },
     scriptImports: readonly CompilerResourceImport[] = [],
+    resolution = packageResolutionInputs([]),
   ) {
+    this.#resolution = resolution;
     this.#inputs = inputs;
     this.#watchFiles = Object.freeze(inputs.map(input => input.fileName));
     this.#publication = publication;
@@ -455,13 +494,14 @@ export class SemanticAotBuildSession {
       if (input.exists === false) return !host.fileExists(input.fileName);
       if ('text' in input && host.readFile(input.fileName) !== input.text) return false;
       return input.text != null || input.exists == null || host.fileExists(input.fileName);
-    });
+    }) && this.#resolution.inputs.every(input => matchesSemanticProjectInput(host, input));
   }
 
   /** Compare the captured, sorted inputs even after the earlier session closed.
    * Rereading disk cannot tell which changes the new generation consumed. */
   public sameInputsExceptTextOf(previous: unknown, request: SemanticAotTemplateRequest): boolean {
-    if (!(previous instanceof SemanticAotBuildSession) || previous.#inputs.length !== this.#inputs.length) return false;
+    if (!(previous instanceof SemanticAotBuildSession) || previous.#inputs.length !== this.#inputs.length
+      || previous.#resolution.revision !== this.#resolution.revision) return false;
     const changed = canonicalPath(request.sourcePath);
     return this.#inputs.every((input, i) => {
       const old = previous.#inputs[i]!;
@@ -951,12 +991,14 @@ export class SemanticAotArtifactProvider {
           handoff: resource.value,
         };
       });
-      const watch = watchedInputs(app.project);
+      const reads = app.project.inputGeneration.readRegisteredInputs();
+      const watch = watchedInputs(app.project, reads);
+      const resolution = packageResolutionInputs(reads);
       if (request.development && pending.length === 1 && compilation.fallbackScope === 'none'
         && request.frameworkLinks == null && request.nominatedEntry == null) {
         const resource = pending[0]!;
         const proof = hotTemplate(app, templateEmissionRequest(resource), batch.runtimeRegistrationRequirements,
-          runtimeConfiguration.evidence, watch);
+          runtimeConfiguration.evidence, watch, resolution.revision);
         if (proof != null) pending[0] = { ...resource, hotTemplate: proof };
       }
       app.requireCurrent();
@@ -989,6 +1031,7 @@ export class SemanticAotArtifactProvider {
         watch,
         publication,
         batch.compilerResourceImports,
+        resolution,
       );
     } catch (error) {
       // Earlier entrypoint refusals still have boot admissions and configuration reads to watch for repair.

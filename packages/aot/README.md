@@ -90,8 +90,11 @@ application graph; nomination does not select a page from a multi-entry project.
 For repeated builds, open a fresh session per revision. The server-side `watchFiles` list includes the project's
 file reads, missing-file probes, declarations and configuration dependencies. `onWatchFile` lets the adapter
 register inputs even when compilation is refused. Call `session.isCurrent()` at a publication boundary to
-recheck those file values; the adapter still owns new source membership and asset events. Restart after
-changing installed packages or the toolchain. Each `session.evidence()` identifies its own generation;
+recheck those file values and the package resolution evidence consumed during analysis: manifest reads,
+real paths, missing dependency directories and JS entry existence probes. The latter are checked without
+adding directory watches. This is not a scan of installed code or declaration contents; restart after
+changing packages or the toolchain. The adapter still owns new source membership and asset events.
+Each `session.evidence()` identifies its own generation;
 `provider.evidence()` refers only to the latest requested build, and is null while opening or after refusal.
 `session.close()` releases that provider reference without invalidating another build or an in-flight reader.
 

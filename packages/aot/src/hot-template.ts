@@ -44,6 +44,7 @@ export function hotTemplate(
   requirements: SemanticAppRuntimeRegistrationRequirements,
   configuration: SemanticAotRuntimeConfigurationEvidence,
   inputs: readonly WatchedInput[],
+  packageResolutionRevision: string,
 ): AotHotTemplate | undefined {
   const { handoff, sourceText, sourcePath } = request;
   const { sourceAttachment: attachment, definitionProductHandle } = handoff.address;
@@ -135,7 +136,7 @@ export function hotTemplate(
     sourcePath, attachment.carrier.sourceFilePath, attachment.templateModuleRole, handoff.resourceName,
   ])).digest('hex');
   const hash = createHash('sha256').update(JSON.stringify([
-    key, handoff.schemaVersion, handoff.compilerTarget, requirements, configuration, unchanged, [...writes], code,
+    key, handoff.schemaVersion, handoff.compilerTarget, requirements, configuration, packageResolutionRevision, unchanged, [...writes], code,
   ]));
   for (const input of inputs) {
     if (path.resolve(input.fileName) !== path.resolve(sourcePath)) hash.update(JSON.stringify(input));

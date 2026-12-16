@@ -1,4 +1,4 @@
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -45,6 +45,56 @@ async function application(decorator = false) {
 }
 
 describe('compiled root hot text', () => {
+  it('distinguishes package resolution from watcher subscriptions and unrelated output files', async () => {
+    const { open, source, sourcePath } = await application();
+    const root = path.resolve(path.dirname(sourcePath), '..');
+    const facade = path.join(root, 'node_modules/aurelia');
+    const manifest = path.join(facade, 'package.json');
+    const entry = path.join(facade, 'index.mjs');
+    const text = JSON.stringify({
+      name: 'aurelia', version: '2.0.0-rc.2', type: 'module',
+      exports: { '.': { types: './index.d.ts', import: './index.mjs' } },
+    });
+    await mkdir(facade, { recursive: true });
+    await writeFile(manifest, text);
+    await writeFile(entry, "export * from '@aurelia/runtime-html';");
+    await writeFile(path.join(facade, 'index.d.ts'), "export * from '@aurelia/runtime-html';");
+    const first = await open(source);
+    const hot = first.hotTemplateFor({ sourcePath })!;
+    expect(first.watchFiles.map(file => path.normalize(file))).not.toContain(manifest);
+    await mkdir(path.join(root, 'node_modules/.vite'));
+    await mkdir(path.join(root, 'dist'));
+    await writeFile(path.join(root, 'dist/app.js'), 'built');
+    expect(first.isCurrent()).toBe(true);
+
+    await writeFile(manifest, text.replace('rc.2', 'rc.1'));
+    expect(first.isCurrent()).toBe(false);
+    await writeFile(manifest, text);
+    expect(first.isCurrent()).toBe(true);
+    await rm(entry);
+    expect(first.isCurrent()).toBe(false);
+    await writeFile(entry, "export * from '@aurelia/runtime-html';");
+    expect(first.isCurrent()).toBe(true);
+    const nested = path.join(facade, 'node_modules');
+    await mkdir(path.join(nested, '@aurelia/runtime-html'), { recursive: true });
+    await writeFile(path.join(nested, '@aurelia/runtime-html/package.json'), '{"version":"2.0.0-rc.1"}');
+    expect(first.isCurrent()).toBe(false);
+    await rm(nested, { recursive: true });
+    expect(first.isCurrent()).toBe(true);
+
+    // The same version can select a different module with no change to the app or its template.
+    await cp(entry, path.join(facade, 'other.mjs'));
+    await writeFile(manifest, text.replace('index.mjs', 'other.mjs'));
+    const second = await open(source);
+    await writeFile(manifest, text);
+    expect(second.isCurrent()).toBe(false);
+    expect(first.isCurrent()).toBe(true);
+    expect(second.sameInputsExceptTextOf(first, { sourcePath })).toBe(false);
+    expect(second.hotTemplateFor({ sourcePath })!.signature).not.toBe(hot.signature);
+    first.close();
+    second.close();
+  }, 45_000);
+
   it.each([false, true])('attaches only to the actual DOM payload and proves multiple text writes (decorator: %s)', async decorator => {
     const { open, source, sourcePath, script } = await application(decorator);
     const html = source + '<span class="plain" id="status">Ready</span>';
