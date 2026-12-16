@@ -54,6 +54,62 @@ function migrationSetup(context) {
   return start;
 }
 
+function frameworkSetup(context) {
+  routeSetup(context);
+  const { read, write } = context;
+  // Both interpretations can resolve pickupCode, but only RC.1 creates
+  // that local. A missing-member Problem is not a prerequisite for review.
+  write(app, read(app).replace("class App {}", "class App { pickupCode = 'Fallback'; }"));
+  write(caller, read(caller) + `<let pickup_code.bind="'Desk'"></let><p>\${pickupCode}</p>\r\n`);
+  return { file: app, anchor: "report-list" };
+}
+
+async function frameworkReview({ page, read, snap }) {
+  const original = current(read);
+  const { picker, input, choice, row } = reviewUI(page);
+  const launch = () => command(page, "Aurelia: Review Framework Version");
+  await launch();
+  await choice("Compare with Aurelia 2.0.0-rc.1").waitFor();
+  await snap("targets");
+  await choice("Compare with Aurelia 2.0.0-rc.1").click();
+  const binding = row("pickup_code", "templates");
+  await binding.waitFor();
+  assert.match(await picker.innerText(), /\b[1-9]\d* changed\b/u);
+  await snap("assessment");
+  await binding.click();
+  const dialog = page.locator(".monaco-dialog-box:visible");
+  const open = dialog.getByText("Open Source", { exact: true });
+  await open.waitFor();
+  assert.match(await dialog.innerText(), /let-underscores[\s\S]+Targets 'pickup_code'[\s\S]+Targets 'pickupCode'/u);
+  await snap("finding");
+  await open.click();
+  await until("template opened at the let target", async () =>
+    (await page.title()).includes(caller) && (await page.locator(".part.statusbar").innerText()).includes("Ln 5, Col 17 (11 selected)"));
+  await snap("source");
+
+  // Both pins must survive the handoff. Even the corrected pin is
+  // inspection-only here, unlike the dedicated migration command.
+  for (const pin of ["1f1641b78b", "a46dfd2565"]) {
+    await launch();
+    await choice("Inspect active interpretation").waitFor();
+    await input.fill(pin);
+    await row("Compare with Router proposal #2595", pin).click();
+    const link = row('load="reports"', "app.html:2:");
+    await link.waitFor();
+    assert.ok((await picker.innerText()).includes(`#2595 ${pin} · read-only`));
+    await snap("inventory-" + pin);
+    await link.click();
+    await choice("Open Source").waitFor();
+    assert.ok((await picker.innerText()).includes(pin));
+    assert.equal(await choice("Review Change").count(), 0);
+    await snap("site-" + pin);
+    await page.keyboard.press("Escape");
+    await picker.waitFor({ state: "hidden" });
+  }
+  assert.equal(await page.locator(".tab.dirty").count(), 0);
+  assert.deepEqual(current(read), original);
+}
+
 async function migration(context, stale) {
   const { page, read, write, snap } = context;
   const disk = current(read);
@@ -418,6 +474,7 @@ async function publishedLink({ page, read, snap }) {
 }
 
 export const migrationJourneys = {
+  "framework-review": { setup: frameworkSetup, check: frameworkReview },
   review: { setup: routeSetup, check: checkRouteReview },
   "review-search": { setup: manyLinks, check: lastLink },
   "review-interrupt": {
