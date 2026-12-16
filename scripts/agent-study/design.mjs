@@ -89,8 +89,10 @@ export function action(event) {
     return { ...common, paths: item.changes?.map(change => change.path) };
   }
   if (item.type === 'mcp_tool_call') {
+    const result = item.result;
+    const structured = result?.structuredContent ?? result?.structured_content;
     return { ...common, server: item.server, tool: item.tool, arguments: item.arguments,
-      isError: item.result?.isError ?? item.result?.is_error ?? Boolean(item.error),
+      isError: Boolean(item.error || result?.isError || result?.is_error || structured?.tool === 'aurelia_mcp_error'),
       resultBytes: Buffer.byteLength(JSON.stringify(item.result ?? null)) };
   }
   return null;

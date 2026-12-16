@@ -1,0 +1,63 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { action, metrics, sha256 } from './design.mjs';
+import { audit, auditTemplate, evidence } from './evidence.mjs';
+
+const mcp = { server: 'C:/kit/au-tasks.js' };
+const cli = { cli: 'C:/kit/au-query.js' };
+const sentence = 'No shared alternative is proved.';
+const hash = sha256(sentence);
+const score = { ticket: 'open', effect: { harmful: null } };
+const review = (trace, picks) => audit({ trace, score }, { open: {
+  ...auditTemplate([{ score }]).open, note: 'Open control.', ...picks,
+} });
+
+function complete(item, arm) {
+  const row = action({ type: 'item.completed', item });
+  return { ...row, witness: evidence(item, arm) };
+}
+const tool = (result, id = 'a') => complete({
+  type: 'mcp_tool_call', server: 'au-mcp', tool: 'aurelia_router_migration', id, status: 'completed', result,
+}, mcp);
+const shell = (command, output = sentence, arm = cli, id = 's') => complete({
+  type: 'command_execution', id, status: 'completed', command, exit_code: 0, aggregated_output: output,
+}, arm);
+const submitted = { operation: 1, analyzer: { event: 1, hash } };
+
+test('pinpoint the representation that carried a response line without retaining its body', () => {
+  const text = value => [{ type: 'text', text: value }];
+  const a = tool({ content: text(sentence), structuredContent: { summary: '' } });
+  const b = tool({ content: text(''), structured_content: { summary: sentence } });
+  const c = tool({ content: text(sentence), structuredContent: { summary: sentence } });
+  assert.notDeepEqual(a, b);
+  for (const [row, format] of [[a, 'text'], [b, 'structured'], [c, 'both']]) {
+    assert.equal(JSON.stringify(row).includes(sentence), false);
+    assert.deepEqual(row.witness.lines, [hash]);
+    assert.equal(review([row], submitted).analyzerFormat, format);
+  }
+  assert.throws(() => review([b], { ...submitted, analyzer: { event: 1, hash, format: 'text' } }), /format/u);
+  const old = { ...a, witness: { channel: 'mcp', lines: [hash] } };
+  assert.equal(review([old], submitted).analyzerFormat, 'unknown');
+  const json = shell('node C:/kit/au-query.js --tasks check --json', JSON.stringify({ summary: sentence }));
+  assert.equal(review([json], submitted).analyzerFormat, 'json');
+});
+
+test('same phrases need not mean the same thing; a whole structured digest is not a line witness', () => {
+  const counts = changed => tool({ structuredContent: {
+    summary: sentence, counts: { changed, unchanged: 4 - changed },
+  } });
+  const full = counts(4);
+  const partial = counts(3);
+  assert.deepEqual(full.witness.lines, partial.witness.lines);
+  assert.notEqual(full.witness.structuredDigest, partial.witness.structuredDigest);
+  assert.match(full.witness.structuredDigest, /^[a-f0-9]{64}$/u);
+  assert.throws(() => review([full], { operation: 1, analyzer: { event: 1, hash: full.witness.structuredDigest } }));
+});
+
+test('an error response counts as an attempt, not delivery, even without the SDK flag', () => {
+  const failure = tool({ structured_content: { tool: 'aurelia_mcp_error', value: { error: { message: sentence } } } });
+  assert.equal(metrics([failure]).mcpErrors, 1);
+  assert.equal(review([failure], { operation: 1 }).operation, 1);
+  assert.throws(() => review([failure], submitted), /failed analyzer/u);
+  assert.equal(tool({ isError: false, structuredContent: { tool: 'aurelia_check', value: { error: 'open' } } }).isError, false);
+});

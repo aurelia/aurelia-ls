@@ -162,13 +162,24 @@ UTF-8 bytes. For example, with just that line on stdin:
 node -e "console.log(require('node:crypto').createHash('sha256').update(require('node:fs').readFileSync(0,'utf8').trim()).digest('hex'))"
 ```
 
-The digest must occur in that event's `witness.lines`. Only the first
-128 distinct lines of at least eight characters are retained per action,
-with bounded text and structured traversal. If a command pipes or clips
-output, a line contains a new root, or no comparable response can be
-reconstructed, leave it unproved. A hash match ties the line to a client
-event, not to the model's attention. These are private logs, not
-anonymization. Don't run arbitrary participant commands as a replay.
+The digest must occur in that event's `witness.lines`. The item at the same
+index of `formats` records **where that line was observed**: MCP `text`,
+`structured`, or `both`, or a command's `stdout` or parsed CLI `json`.
+The report derives `ordinaryFormat` and `analyzerFormat` from these records
+(`unknown` for older traces). An optional `format` in the fact requests an
+exact check. This says nothing about which representation the client
+displayed or a model attended to.
+
+Keep the line self-contained. A matching leaf string does not witness an
+adjacent owner, severity or number. The separate `structuredDigest` is the
+SHA-256 of JSON.stringify on the parsed structured result, for exact
+comparison only. Order, timestamps and paths may change it. It is not a
+line witness. The first 128 distinct lines of at least eight characters
+share one budget per event; if clipping occurred, a missing line or
+format proves no absence. If output is mixed, a line contains a new root
+or no comparable response can be reconstructed, leave it unproved.
+These are private logs, not anonymization. Don't run arbitrary participant
+commands as a replay.
 
 ## Stop, diagnose or expand
 

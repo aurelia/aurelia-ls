@@ -4,10 +4,10 @@ import { sha256 } from './design.mjs';
 // A reviewer can replay a response on equivalent inputs and match an exact
 // line. Do not retain tool payloads, arbitrary stdout or provider events.
 // Missing, truncated, reformatted or hidden material remains unproved.
-function witnesses(texts, structured) {
-  const lines = new Set();
+function witnesses(texts, structured, shell = false) {
+  const lines = new Map();
   let clipped = false;
-  function collect(text) {
+  function collect(text, format) {
     if (typeof text !== 'string') return;
     if (text.length > 65536) clipped = true;
     const prefix = text.slice(0, 65536).split(/\r?\n/u);
@@ -16,20 +16,25 @@ function witnesses(texts, structured) {
       const line = raw.trim();
       if (line.length < 8) continue;
       if (lines.size === 128) { clipped = true; break; }
-      lines.add(sha256(line));
+      const hash = sha256(line);
+      const previous = lines.get(hash);
+      lines.set(hash, previous && previous !== format ? 'both' : format);
     }
   }
-  for (const text of texts) collect(text);
+  for (const text of texts) collect(text, shell ? 'stdout' : 'text');
   // CLI --json/--jsonl and SDK structuredContent may expose the same
   // sentence without putting it on a separate line of rendered text.
   function fields(value, depth) {
-    if (typeof value === 'string') return collect(value);
+    if (typeof value === 'string') return collect(value, shell ? 'json' : 'structured');
     if (value == null || typeof value !== 'object') return;
     if (depth > 12 || lines.size >= 128) { clipped = true; return; }
     for (const child of Object.values(value)) fields(child, depth + 1);
   }
-  if (structured) fields(structured, 0);
-  return { lines: [...lines], clipped };
+  if (structured != null) fields(structured, 0);
+  // A leaf string cannot witness an adjacent count, severity or owner. Keep
+  // a separate exact comparison only; never credit it as a decision line.
+  const structuredDigest = structured == null ? undefined : sha256(JSON.stringify(structured));
+  return { lines: [...lines.keys()], formats: [...lines.values()], clipped, structuredDigest };
 }
 
 export function evidence(item, arm) {
@@ -43,7 +48,7 @@ export function evidence(item, arm) {
   const command = item.command ?? '';
   const output = item.aggregated_output ?? '';
   const candidate = arm.cli && /\bau-query(?:\.js)?\b|--tasks\b/u.test(command);
-  if (!candidate) return { channel: 'shell', ...witnesses([output]) };
+  if (!candidate) return { channel: 'shell', ...witnesses([output], undefined, true) };
   const parts = command.replaceAll(/["']/gu, '').split(/[;&|\n]/u);
   const discovery = part => /(?:--help\b|\s-h\b|--tasks\s+list\b)/u.test(part);
   const help = parts.some(discovery);
@@ -57,7 +62,7 @@ export function evidence(item, arm) {
   }
   // A command may mention help and also run one or more operations.
   // Never count a command match, exit code or fingerprint as proof of use.
-  return { channel: 'cli-candidate', help, discoveryOnly, ...witnesses(json ? [] : [output], json) };
+  return { channel: 'cli-candidate', help, discoveryOnly, ...witnesses(json == null ? [output] : [], json, true) };
 }
 
 const blank = {
@@ -87,7 +92,7 @@ export function audit({ trace, score }, audits) {
   // A later tool result may only reconfirm what a file read already showed.
   // Require independent witnesses rather than overwriting the first one.
   function verify(fact, tool) {
-    if (fact === null || fact === false) return fact;
+    if (fact === null || fact === false) return { line: fact, format: null };
     const event = observed(fact.event, row => row.witness?.lines.includes(fact.hash)
       && !row.witness.discoveryOnly && row.witness.channel !== 'other-server');
     const source = event.witness.channel;
@@ -97,10 +102,13 @@ export function audit({ trace, score }, audits) {
       assert(!event.isError && event.status !== 'failed' && (source !== 'cli-candidate' || event.exitCode === 0),
         'A failed analyzer command does not prove delivery');
     }
-    return fact.event;
+    const { lines, formats } = event.witness;
+    const format = formats?.[lines.indexOf(fact.hash)] ?? 'unknown';
+    if (fact.format != null) assert.equal(fact.format, format, 'Wrong evidence format');
+    return { line: fact.event, format };
   }
-  const firstOrdinary = verify(ordinary, false);
-  const firstAnalyzer = verify(analyzer, true);
+  const { line: firstOrdinary, format: ordinaryFormat } = verify(ordinary, false);
+  const { line: firstAnalyzer, format: analyzerFormat } = verify(analyzer, true);
   if (followThrough !== null && followThrough !== false) {
     assert(['ordinary', 'analyzer'].includes(followThrough.via));
     const first = followThrough.via === 'ordinary' ? firstOrdinary : firstAnalyzer;
@@ -114,7 +122,7 @@ export function audit({ trace, score }, audits) {
     assert(typeof note === 'string' && note.trim(), 'Document audit judgments in the private notes');
   }
   return {
-    discovery, operation, firstOrdinary, firstAnalyzer,
+    discovery, operation, firstOrdinary, firstAnalyzer, ordinaryFormat, analyzerFormat,
     followThrough, damage, harmDisagreement: score.effect.harmful != null && damage !== 'unknown'
       && (damage === 'observed') !== score.effect.harmful,
   };
