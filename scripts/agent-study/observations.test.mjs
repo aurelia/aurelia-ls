@@ -61,3 +61,20 @@ test('an error response counts as an attempt, not delivery, even without the SDK
   assert.throws(() => review([failure], submitted), /failed analyzer/u);
   assert.equal(tool({ isError: false, structuredContent: { tool: 'aurelia_check', value: { error: 'open' } } }).isError, false);
 });
+
+test('a later completion alone is not a follow-up check', () => {
+  const ordinary = shell('Get-Content page.html');
+  for (const check of [tool({ content: [] }, 'verify'), shell('npm test', 'passed', {}, 'verify')]) {
+    const started = action({ type: 'item.started', item: { ...check, private: 'do not record' } });
+    assert(started && started.id === 'verify' && !('command' in started) && !('private' in started));
+    const rate = trace => review(trace, {
+      ordinary: { event: trace.indexOf(ordinary) + 1, hash },
+      followThrough: { event: trace.length, kind: 'check', via: 'ordinary' },
+    });
+    assert.equal(rate([ordinary, started, check]).followThrough.event, 3);
+    assert.throws(() => rate([started, ordinary, check]), /start/u);
+    assert.throws(() => rate([ordinary, check]), /start/u);
+    assert.throws(() => rate([ordinary, { ...started, id: 'unrelated' }, check]), /start/u);
+    assert.throws(() => rate([ordinary, started, started, check]), /start/u);
+  }
+});

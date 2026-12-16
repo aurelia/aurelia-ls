@@ -73,6 +73,9 @@ export function action(event) {
   if (event.type === 'turn.failed' || event.type === 'error') {
     return { type: event.type, message: String(event.error?.message ?? event.message ?? '').slice(0, 500) };
   }
+  if (event.type === 'item.started' && event.item?.type === 'command_execution') {
+    return { type: 'command_started', id: event.item.id };
+  }
   if (event.type === 'item.started' && event.item?.type === 'mcp_tool_call') {
     const { id, server, tool } = event.item;
     return { type: 'mcp_started', id, server, tool };

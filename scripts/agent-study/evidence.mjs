@@ -21,7 +21,7 @@ function witnesses(texts, structured, shell = false) {
       lines.set(hash, previous && previous !== format ? 'both' : format);
     }
   }
-  for (const text of texts) collect(text, shell ? 'stdout' : 'text');
+  for (const text of texts) collect(text, shell ? 'output' : 'text');
   // CLI --json/--jsonl and SDK structuredContent may expose the same
   // sentence without putting it on a separate line of rendered text.
   function fields(value, depth) {
@@ -114,9 +114,19 @@ export function audit({ trace, score }, audits) {
     const first = followThrough.via === 'ordinary' ? firstOrdinary : firstAnalyzer;
     assert(first && first < followThrough.event, 'Follow-through requires earlier witnessed evidence');
     assert(['edit', 'check'].includes(followThrough.kind));
-    observed(followThrough.event, row => followThrough.kind === 'edit'
-      ? row.type === 'source' && row.before !== undefined && row.hash !== row.before
-      : (row.type === 'command_execution' || row.type === 'mcp_tool_call') && !row.witness?.discoveryOnly);
+    if (followThrough.kind === 'edit') {
+      observed(followThrough.event, row => row.type === 'source' && row.before !== undefined && row.hash !== row.before);
+    } else {
+      const check = observed(followThrough.event, row =>
+        (row.type === 'command_execution' || row.type === 'mcp_tool_call') && !row.witness?.discoveryOnly);
+      // A concurrent check may have finished later but started before
+      // the relevant evidence. Use event order, not elapsed time.
+      const start = check.type === 'command_execution' ? 'command_started' : 'mcp_started';
+      const matches = trace.flatMap((row, i) =>
+        row.type === start && row.id === check.id ? [i + 1] : []);
+      assert(check.id && matches.length === 1 && first < matches[0] && matches[0] < followThrough.event,
+        'A follow-up check must start after the evidence and before completion');
+    }
   }
   if (operation || ordinary || analyzer || discovery !== 'unknown' || damage !== 'unknown') {
     assert(typeof note === 'string' && note.trim(), 'Document audit judgments in the private notes');
