@@ -2,8 +2,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { isCliEntry } from '../../../scripts/is-cli-entry.mjs';
+import { probeCli, probeDefault, probeGuidance, withServer } from './probe-public.mjs';
+import { probeMember } from './probe-public-workspace.mjs';
+import { templateFile } from './probe-saved-template-diagnostics.mjs';
 import { probeWorkspaceQueries } from './probe-workspace-queries.mjs';
 import {
   expectedPatternCatalogCount,
@@ -15,37 +17,33 @@ const packageJson = JSON.parse(await fs.readFile(path.join(packageRoot, 'package
 const minimalFixtureWorkspaceRoot = path.resolve(packageRoot, '../semantic-runtime/fixtures/pressure/app-pattern-minimal-app');
 const routedFixtureWorkspaceRoot = path.resolve(packageRoot, '../semantic-runtime/fixtures/pressure/app-pattern-routed-state-backed-form');
 const formFixtureWorkspaceRoot = path.resolve(packageRoot, '../semantic-runtime/fixtures/pressure/app-pattern-state-backed-form');
-const { values } = parseArgs({ options: { 'workspace-only': { type: 'boolean' } } });
 
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: ['out/server.js'],
-  cwd: packageRoot,
-});
-const client = new Client({ name: 'au-mcp-probe', version: '0.0.0' });
+if (isCliEntry(import.meta)) {
+  const { values } = parseArgs({ options: {
+    'workspace-only': { type: 'boolean' },
+    out: { type: 'string', default: path.join(packageRoot, 'out') },
+  } });
+  const entry = path.resolve(values.out, 'server.js');
+  const launch = { entry, cli: path.resolve(values.out, 'query.js'), cwd: packageRoot, version: packageJson.version };
 
-try {
-  await client.connect(transport);
-
-  const serverVersion = client.getServerVersion();
-  assert(
-    serverVersion?.version === packageJson.version,
-    `source server announces package version ${packageJson.version}`,
-  );
-
-  if (values['workspace-only']) {
-    await probeWorkspaceQueries(client, minimalFixtureWorkspaceRoot);
-    console.log(`MCP stdio workspace checks passed (${serverVersion.name}@${serverVersion.version}).`);
-  } else {
-    await probeFullSurface(serverVersion);
-  }
-} finally {
-  await client.close();
+  const menu = await withServer(launch, 'default', async client => {
+    const discovery = await probeDefault(client, minimalFixtureWorkspaceRoot);
+    await probeMember(client, await templateFile(minimalFixtureWorkspaceRoot, 'src/app.html'), 'src/app.ts');
+    if (!values['workspace-only']) await probeGuidance(client);
+    return discovery;
+  });
+  if (!values['workspace-only']) probeCli(launch);
+  await withServer(launch, 'expert', client => values['workspace-only']
+    ? probeWorkspaceQueries(client, minimalFixtureWorkspaceRoot)
+    : probeExpert(client));
+  console.log('MCP stdio probe passed (au-mcp@' + launch.version + '). Default tools: ' + menu.tools.join(', '));
 }
 
-async function probeFullSurface(serverVersion) {
+/** The explicit compatibility lane. Its catalog and prompts must never stand in for the default. */
+export async function probeExpert(client, workspace = minimalFixtureWorkspaceRoot) {
   const tools = await client.listTools();
   const toolNames = new Set(tools.tools.map((tool) => tool.name));
+  assert(!toolNames.has('aurelia_map'), 'expert mode must not stack two menus');
   const prompts = await client.listPrompts();
   const promptNames = new Set(prompts.prompts.map((prompt) => prompt.name));
   const resources = await client.listResources();
@@ -129,6 +127,16 @@ async function probeFullSurface(serverVersion) {
       && patternExampleValue.support.followUp.some((row) => row.queryKind === 'binding-data-flow-summary'),
     'pattern example returned semantic-runtime follow-up hints',
   );
+  const conditional = await client.callTool({ name: 'aurelia_pattern_menu', arguments: { query: 'conditional' } });
+  assert(structuredValue(conditional)?.items.some(item => item.patternId === 'template.conditional-rendering'),
+    'conditional rendering is searchable');
+  const example = await client.callTool({
+    name: 'aurelia_pattern_example', arguments: { patternId: 'template.conditional-rendering' },
+  });
+  const followUp = structuredValue(example)?.support?.followUp;
+  for (const name of ['aurelia_template_diagnostics', 'aurelia_diagnostic_overview']) {
+    assert(followUp?.some(row => row.tool === name), 'conditional rendering points to ' + name);
+  }
   await verifyLatestPatternTranche(client);
 
   const docsSearch = await client.callTool({
@@ -158,7 +166,7 @@ async function probeFullSurface(serverVersion) {
   assert(Array.isArray(docsFetchValue?.sections) && docsFetchValue.sections.length >= 1, 'docs fetch returned at least one section');
   assert(Array.isArray(docsFetchValue?.availableSections) && docsFetchValue.availableSections.length >= 1, 'docs fetch returned section navigation summaries');
 
-  await probeWorkspaceQueries(client, minimalFixtureWorkspaceRoot);
+  await probeWorkspaceQueries(client, workspace);
 
   const projectConfigurations = await client.callTool({
     name: 'aurelia_project_configurations',
@@ -231,21 +239,16 @@ async function probeFullSurface(serverVersion) {
   assert(!buildPromptText.includes('aurelia_authoring'), 'build prompt avoids legacy authoring tools');
   assert(!buildPromptText.includes('aurelia_app_builder'), 'build prompt avoids legacy app-builder tools');
 
-  console.log([
-    'MCP stdio probe passed.',
-    `- server: ${serverVersion?.name}@${serverVersion?.version}`,
-    `- tools: ${tools.tools.length}`,
-    `- read-only tools: ${tools.tools.filter((tool) => tool.annotations?.readOnlyHint === true).length}`,
-    `- prompts: ${prompts.prompts.length}`,
-    `- resources: ${resources.resources.length}`,
-  ].join('\n'));
+  return { tools: tools.tools.length, prompts: prompts.prompts.length, resources: resources.resources.length };
 }
 
 function structuredValue(result) {
+  assert(!result.isError, result.content?.[0]?.text);
   return result?.structuredContent?.value?.value ?? result?.structuredContent?.value ?? null;
 }
 
 function structuredSummary(result) {
+  assert(!result.isError, result.content?.[0]?.text);
   const summary = result?.structuredContent?.value?.summary;
   return typeof summary === 'string' ? summary : '';
 }

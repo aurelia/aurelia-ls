@@ -13,7 +13,7 @@ async function answer(client, name, args) {
   return value;
 }
 
-async function templateFile(root, filePath) {
+export async function templateFile(root, filePath) {
   const hostPath = path.join(root, filePath);
   const original = await readFile(hostPath, 'utf8');
   const marker = '${message}';
@@ -27,6 +27,19 @@ async function templateFile(root, filePath) {
     root, filePath, hostPath, original, changed, wrong, start,
     cursor: { filePath, line: position.length - 1, character: position.at(-1).length },
   };
+}
+
+/** Only for the disposable install fixture. Do not repair a write made by a supposedly read-only call silently. */
+export async function withSavedText(file, text, operation) {
+  assert.equal(await readFile(file.hostPath, 'utf8'), file.original);
+  try {
+    await writeFile(file.hostPath, text, 'utf8');
+    const result = await operation();
+    assert.equal(await readFile(file.hostPath, 'utf8'), text, 'The server must not edit the application');
+    return result;
+  } finally {
+    await writeFile(file.hostPath, file.original, 'utf8');
+  }
 }
 
 async function checkCursor(client, file) {
@@ -66,17 +79,14 @@ export async function probeSavedTemplateDiagnostics(client, roots, withFreshClie
   for (const [file, other] of [[external, inline], [inline, external]]) {
     await checkCursor(client, file);
     const clean = await checkDiagnostics(client, file, false);
-    try {
-      await writeFile(file.hostPath, file.changed, 'utf8');
+    await withSavedText(file, file.changed, async () => {
       const changed = await checkDiagnostics(client, file, true, { summary: true });
       const warm = await checkDiagnostics(client, file, true);
       await checkDiagnostics(client, other, false);
       const cold = await withFreshClient(fresh => checkDiagnostics(fresh, file, true));
       assert.deepEqual(cold.rows, warm.rows);
       states.push({ file: file.filePath, clean, changed, warm, cold });
-    } finally {
-      await writeFile(file.hostPath, file.original, 'utf8');
-    }
+    });
     states.at(-1).restored = await checkDiagnostics(client, file, false, { summary: true });
     await checkCursor(client, file);
   }

@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cliCheck, task } from './probe-public.mjs';
+import { probeMember } from './probe-public-workspace.mjs';
+import { templateFile } from './probe-saved-template-diagnostics.mjs';
 
 const fixture = fileURLToPath(new URL('../../semantic-runtime/fixtures/pressure/app-pattern-minimal-app/', import.meta.url));
 
-/** Query an app before and after dependency installation using the same separate tools-directory server. */
-export async function probeDependencyInstall(client, typescriptVersion, installApplication) {
-  const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), 'au-mcp-dependency-install-'));
+/** Neither the tools install nor a previous call may supply the app's missing dependencies. */
+export async function probeDependencyInstall(client, expert, launch, typescriptVersion, installApplication) {
+  const workspaceRoot = await realpath(await mkdtemp(path.join(os.tmpdir(), 'au-mcp dependency ')));
   try {
     await cp(path.join(fixture, 'src'), path.join(workspaceRoot, 'src'), { recursive: true });
     await cp(path.join(fixture, 'tsconfig.json'), path.join(workspaceRoot, 'tsconfig.json'));
@@ -25,7 +28,7 @@ export async function probeDependencyInstall(client, typescriptVersion, installA
     const start = template.indexOf('missingMessage');
 
     async function query(queryKind, sourceFilePath) {
-      const reply = await client.callTool({
+      const reply = await expert.callTool({
         name: 'aurelia_app_query',
         arguments: { workspaceRoot, queryKind, sourceFilePath, page: { size: 50 } },
       });
@@ -35,11 +38,18 @@ export async function probeDependencyInstall(client, typescriptVersion, installA
       return answer.value;
     }
 
-    async function checkTemplate() {
-      const diagnostics = await query('app-diagnostics', templatePath);
+    function expectMissingMember(diagnostics) {
       assert(diagnostics.rows.some(row => row.diagnosticKind === 'missing-expression-member'
         && row.source?.path === templatePath && row.source.start === start && row.source.end === start + 'missingMessage'.length),
       'the source-local template member has an exact diagnostic independent of package installation');
+    }
+
+    async function checkBothSurfaces() {
+      expectMissingMember(await query('app-diagnostics', templatePath));
+      const template = await task(client, 'aurelia_check', { workspaceRoot, filePath: templatePath });
+      assert.equal(template.value.templateScope.representation, 'represented');
+      expectMissingMember(template.value);
+      return (await task(client, 'aurelia_check', { workspaceRoot, filePath: 'src/app.ts' })).value;
     }
 
     const before = await query('typescript-diagnostics', 'src/app.ts');
@@ -47,7 +57,9 @@ export async function probeDependencyInstall(client, typescriptVersion, installA
     assert.equal(before.typeScript.workspace, null);
     assert(before.rows.some(row => row.code === 2307 && row.message.includes("'aurelia'") && row.source?.path === 'src/app.ts'),
       'TypeScript reports the missing declared Aurelia package on its import');
-    await checkTemplate();
+    const missing = await checkBothSurfaces();
+    assert.equal(missing.typeScript.versionRelation, 'workspace-not-found');
+    assert(missing.rows.some(row => row.typeScriptDiagnosticCode === 2307 && row.summary.includes("'aurelia'")));
 
     await installApplication(workspaceRoot);
 
@@ -55,7 +67,16 @@ export async function probeDependencyInstall(client, typescriptVersion, installA
     assert.equal(after.typeScript.workspace?.version, typescriptVersion);
     assert.equal(after.typeScript.versionRelation, 'same-version-different-package');
     assert.deepEqual(after.rows, [], 'installing dependencies withdraws the missing-import diagnosis without a server restart');
-    await checkTemplate();
+    const installed = await checkBothSurfaces();
+    assert.equal(installed.typeScript.versionRelation, 'same-version-different-package');
+    assert.equal(installed.typeScript.workspace.version, typescriptVersion);
+    assert.deepEqual(installed.rows, [], 'The task check must withdraw the missing import too');
+    const cli = cliCheck(launch, workspaceRoot, templatePath);
+    expectMissingMember(cli.value);
+    assert.equal(cli.value.typeScript.versionRelation, 'same-version-different-package');
+
+    await writeFile(path.join(workspaceRoot, templatePath), original);
+    await probeMember(client, await templateFile(workspaceRoot, templatePath), 'src/app.ts');
   } finally {
     await rm(workspaceRoot, { recursive: true, force: true });
   }

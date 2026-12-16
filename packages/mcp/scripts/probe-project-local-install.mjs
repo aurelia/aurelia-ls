@@ -1,70 +1,54 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { stageReleaseWorkspace } from '../../../scripts/release-workspace.mjs';
+import { inspectInstall, npmInstall, readJson, releaseArchive } from './probe-install.mjs';
+import { probeDefault, withServer } from './probe-public.mjs';
+import { probePublicWorkspace } from './probe-public-workspace.mjs';
 import { probeSavedTemplateDiagnostics } from './probe-saved-template-diagnostics.mjs';
 import { probeWorkspaceTopology } from './probe-workspace-topology.mjs';
 
-const packageRoot = fileURLToPath(new URL('..', import.meta.url));
-const tarballPath = path.resolve(process.argv[2] ?? await latestReleaseTarball(path.join(packageRoot, '.release')));
+const archive = releaseArchive(process.argv[2]);
 const receiptPath = process.argv[3];
 const typescript = process.env.AURELIA_MCP_PROJECT_LOCAL_TYPESCRIPT_VERSION ?? '5.9.3';
-const tarball = await fs.readFile(tarballPath);
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'au-mcp-project-local-probe-'));
-const projectRoot = path.join(tempRoot, 'app');
+const projectRoot = await fs.realpath(tempRoot);
 const started = performance.now();
 
 try {
   const roots = stageReleaseWorkspace(projectRoot, { typeScriptVersion: typescript });
-  const inlineManifest = await readJson(path.join(roots.inlineRoot, 'package.json'));
+  const inlineManifest = readJson(path.join(roots.inlineRoot, 'package.json'));
   const frameworkVersion = inlineManifest.dependencies.aurelia;
 
   const rootManifestPath = path.join(projectRoot, 'package.json');
-  const manifest = await readJson(rootManifestPath);
-  manifest.devDependencies = { typescript, '@aurelia-ls/mcp': pathToFileURL(tarballPath).href };
+  const manifest = readJson(rootManifestPath);
+  manifest.devDependencies = { typescript, '@aurelia-ls/mcp': archive.specifier };
   await writeJson(rootManifestPath, manifest);
-  npmInstall(projectRoot);
+  npmInstall(projectRoot, { ignoreScripts: false });
 
-  const entry = path.join(projectRoot, 'node_modules/@aurelia-ls/mcp/au-mcp.js');
-  const require = createRequire(entry);
-  const lock = await readJson(path.join(projectRoot, 'package-lock.json'));
-  const installed = lock.packages['node_modules/@aurelia-ls/mcp'];
-  const integrity = 'sha512-' + createHash('sha512').update(tarball).digest('base64');
-  assert.equal(installed.integrity, integrity, 'npm installed the supplied release archive');
+  const launch = inspectInstall(projectRoot, archive);
+  const require = createRequire(launch.entry);
+  const lock = readJson(path.join(projectRoot, 'package-lock.json'));
   assert.equal(lock.packages['node_modules/aurelia'].version, frameworkVersion);
   assert.equal(lock.packages['node_modules/@aurelia/vite-plugin'].version, frameworkVersion);
-  const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
-  const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
+  const checker = await fs.realpath(path.join(projectRoot, 'node_modules/typescript/package.json'));
+  assert.equal(await fs.realpath(require.resolve('typescript/package.json')), checker);
+  const primary = await withServer(launch, 'bin', async client => ({
+    menu: await probeDefault(client, projectRoot),
+    ...await probePublicWorkspace(client, launch, roots, checker),
+  }));
 
-  async function withInstalledClient(operation) {
-    const client = new Client({ name: 'au-mcp-project-local-install-probe', version: '1' });
-    try {
-      await client.connect(new StdioClientTransport({
-        command: process.execPath,
-        args: ['--max-old-space-size=8192', entry],
-        cwd: projectRoot,
-      }));
-      assert.equal(client.getServerVersion()?.name, 'au-mcp');
-      assert.equal(client.getServerVersion()?.version, installed.version);
-      return await operation(client);
-    } finally {
-      await client.close();
-    }
-  }
-
-  const result = await withInstalledClient(async client => {
+  // Retention controls inspect the specialist adapter, not the public task menu.
+  const withExpert = operation => withServer(launch, 'expert', operation);
+  const result = await withExpert(async client => {
     for (const workspaceRoot of [roots.conventionRoot, roots.inlineRoot]) {
-      await checkProjectTypeScript(client, workspaceRoot, require.resolve('typescript/package.json'));
+      await checkProjectTypeScript(client, workspaceRoot, checker);
     }
     const topology = await probeWorkspaceTopology(client, projectRoot, roots);
-    const saved = await probeSavedTemplateDiagnostics(client, roots, withInstalledClient);
+    const saved = await probeSavedTemplateDiagnostics(client, roots, withExpert);
     const caches = await client.callTool({ name: 'aurelia_analysis_cache_overview', arguments: {} }, undefined, { timeout: 120_000 });
     assert(!caches.isError, caches.content?.[0]?.text);
     const { totalSessions, process: { processMemory } } = caches.structuredContent.value;
@@ -74,11 +58,13 @@ try {
     };
   });
   const receipt = {
-    tarball: tarballPath,
-    tarballSha256: sha256(tarball),
-    entrySha256: sha256(await fs.readFile(entry)),
-    version: installed.version,
-    artifactIntegrity: integrity,
+    tarball: archive.file,
+    tarballSha256: archive.sha256,
+    entrySha256: launch.scripts['au-mcp.js'],
+    scripts: launch.scripts,
+    primary,
+    version: launch.version,
+    artifactIntegrity: archive.integrity,
     project: projectRoot,
     host: { platform: process.platform, arch: process.arch, node: process.version },
     typescript,
@@ -115,36 +101,6 @@ async function checkProjectTypeScript(client, workspaceRoot, checkerManifest) {
   assert(value.displayText.includes('relation=same-package'));
 }
 
-async function readJson(file) {
-  return JSON.parse(await fs.readFile(file, 'utf8'));
-}
-
 async function writeJson(file, data) {
   await fs.writeFile(file, JSON.stringify(data, null, 2) + '\n');
-}
-
-function npmInstall(cwd) {
-  // Only a constant command reaches cmd.exe. The tarball URI lives in the manifest.
-  const options = { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] };
-  const result = process.platform === 'win32'
-    ? spawnSync(process.env.ComSpec ?? 'cmd.exe', ['/d', '/c', 'npm install --no-fund --no-audit'], options)
-    : spawnSync('npm', ['install', '--no-fund', '--no-audit'], options);
-  if (result.status !== 0) throw new Error(['npm install failed', result.error?.message, result.stdout, result.stderr].filter(Boolean).join('\n'));
-}
-
-async function latestReleaseTarball(root) {
-  const entries = await fs.readdir(root, { withFileTypes: true });
-  const tarballs = await Promise.all(entries
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.tgz'))
-    .map(async (entry) => {
-      const fullPath = path.join(root, entry.name);
-      const stat = await fs.stat(fullPath);
-      return { fullPath, mtimeMs: stat.mtimeMs };
-    }));
-  tarballs.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  const latest = tarballs[0]?.fullPath;
-  if (latest == null) {
-    throw new Error(`No release tarball found under ${root}. Run pnpm --filter @aurelia-ls/mcp release:pack first.`);
-  }
-  return latest;
 }
