@@ -38,15 +38,21 @@ test("framework locations require a unique app, physical project containment and
         value: { owners: uri.endsWith("/shared.html") ? [project, sibling] : uri.includes("/nested/") ? [sibling] : [project] },
       }),
       nativeProjectConfigurations: () => ({ value: { rows: [] } }),
-      frameworkReport: () => ({
+      frameworkReport: (_key: string, profile: string | null) => ({
         result: "answered",
+        coverage: "complete",
+        analysisBasis: { semanticWorkspaceKey: "test", revision: "one" },
         value: {
           projectKey: "app", projectRoot: project.projectRootDir,
           active: { profile: "installed", packages: [], rules: [], label: "Installed", observations: [
             site("app/view.html"), site("app/view.html", 10), site("app/alias/view.html"), site("other/view.html"),
             site("app/nested/view.html"), site("app/shared.html"), site("app/excluded/view.html"), site("app/hidden/view.html"),
           ] },
-          proposed: null, changes: [], unchanged: [], summary: "",
+          proposed: profile && {
+            profile, label: "Preview", rules: [{ id: "native-text", state: "unknown", explanation: "unavailable" }],
+            packages: [], observations: [],
+          },
+          changes: [], unchanged: [], summary: "",
         },
       }),
     });
@@ -56,6 +62,17 @@ test("framework locations require a unique app, physical project containment and
     expect(review.active.observations[0]).toMatchObject({ excerpt: "row", source: { uri: opened[0] } });
     expect(review.active.observations.slice(1)).toHaveLength(7);
     expect(review.active.observations.slice(1).every(row => row.source == null && row.excerpt == null)).toBe(true);
+    opened.length = 0;
+    const compared = await handleFrameworkReport(ctx, {
+      uri, documentVersion: 7, compareTo: "2.0.0-rc.2", presentation: "migration",
+    }, operation);
+    if (compared.status !== "assessment") throw new Error(compared.status);
+    expect(compared.activeKey).toBe(review.activeKey);
+    expect(compared.counts).toEqual({ changed: 0, unchanged: 0, unknown: 8, gap: 1 });
+    expect(compared.rows.filter(row => row.source).map(row => row.excerpt)).toEqual(["row"]);
+    expect(compared.rows.filter(row => !row.source).every(row => row.excerpt == null)).toBe(true);
+    expect(compared.rows.find(row => row.status === "gap")).toMatchObject({ rule: "native-text", source: null });
+    expect(opened).toEqual([fileUri(root, "app/view.html")]);
     expect(await handleFrameworkReport(ctx, { uri: fileUri(root, "app/shared.html"), documentVersion: 7 }, operation))
       .toEqual({ status: "ambiguous" });
   } finally {

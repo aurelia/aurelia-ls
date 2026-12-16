@@ -73,6 +73,13 @@ test("framework review follows the exact project, captured buffers and nested co
   const installed = path.join(root, "new", nested, "package.json");
   const request = (uri: string, compareTo?: string, documentVersion = 1) =>
     connection.sendRequest<FrameworkReportResponse>(AureliaProtocolRequest.FrameworkReport, { uri, documentVersion, compareTo });
+  const migration = async (uri: string, compareTo?: string, documentVersion = 1) => {
+    const result = await connection.sendRequest<FrameworkReportResponse>(AureliaProtocolRequest.FrameworkReport, {
+      presentation: "migration", uri, documentVersion, compareTo,
+    });
+    if (result.status !== "assessment") throw new Error(result.status);
+    return result;
+  };
   const review = async (uri: string, compareTo?: FrameworkReportParams["compareTo"], version = 1) => {
     const response = await request(uri, compareTo ?? undefined, version).catch(error => {
       throw new Error(`Framework review of ${uri}@${version} against ${compareTo ?? "active"} failed: ${error}\n${getStderr().slice(-6000)}`, { cause: error });
@@ -119,6 +126,24 @@ test("framework review follows the exact project, captured buffers and nested co
     expect(first.targets.map(target => target.profile)).toEqual(expect.arrayContaining([
       "installed", "2.0.0-rc.0", rc1, rc2, preview, "redesign-2595",
     ]));
+    expect(first.targets.filter(t => t.routerOnly).map(t => t.profile).sort())
+      .toEqual(["redesign-2595", "redesign-2595-a46dfd2565"]);
+    for (const invalid of [undefined, "redesign-2595", "redesign-2595-a46dfd2565"]) {
+      await expect(migration(old, invalid)).rejects.toMatchObject({ code: ErrorCodes.InvalidParams });
+    }
+    const forward = await migration(old, rc2);
+    expect(forward.activeKey).toBe(first.activeKey);
+    expect(forward.active).not.toHaveProperty("observations");
+    expect(forward.rows).toContainEqual(expect.objectContaining({
+      excerpt: "order_id", status: "changed", rule: "let-underscores", area: "templates",
+      before: expect.stringContaining("orderId"), after: expect.stringContaining("order_id"),
+      source: first.changes.find(row => row.rule === "let-underscores")?.source,
+    }));
+    expect(forward.rows).toContainEqual(expect.objectContaining({ excerpt: "plain-name", status: "unchanged" }));
+    expect(forward.counts.changed).toBeGreaterThan(0);
+    expect(forward.counts.unchanged).toBeGreaterThan(0);
+    expect(JSON.stringify(forward.rows)).not.toContain("filePath");
+    expect((await migration(old, rc2)).evidenceKey).toBe(forward.evidenceKey);
 
     const other = await review(script);
     expect(other.projectKey).toBe("new");
@@ -145,6 +170,8 @@ test("framework review follows the exact project, captured buffers and nested co
     expect(proposal.active.profile).toBe("installed");
     expect(proposal.proposed).toMatchObject({ profile: preview, revision: expect.stringMatching(/^af62886741/) });
     expect(proposal.changes.some(row => row.rule === "linked-else")).toBe(true);
+    const master = await migration(template, preview);
+    expect(master.rows.some(row => row.rule === "linked-else" && row.status === "changed")).toBe(true);
     expect((await review(template, preview)).evidenceKey).toBe(proposal.evidenceKey);
     expect(await diagnostics()).toEqual(before);
     expect(await hover()).toBe(ordinary);
@@ -152,6 +179,10 @@ test("framework review follows the exact project, captured buffers and nested co
     openDocument(connection, settings, "jsonc", config);
     changeDocument(connection, settings, development, 2);
     const back = await review(settings, "installed", 2);
+    const reverse = await migration(settings, "installed", 2);
+    expect(reverse.active.profile).toBe(preview);
+    expect(reverse.rows.find(row => row.rule === "linked-else")?.before)
+      .toEqual(master.rows.find(row => row.rule === "linked-else")?.after);
     expect(back.active).toMatchObject({ profile: preview, revision: proposal.proposed?.revision });
     expect(back.proposed?.profile).toBe("installed");
     expect(back.configuration?.source?.documentVersion).toBe(2);
@@ -177,11 +208,20 @@ test("framework review follows the exact project, captured buffers and nested co
       excerpt: "other_key", source: expect.objectContaining({ documentVersion: 2 }),
     }));
     expect(dirty.changes.every(row => row.excerpt !== "order_id")).toBe(true);
+    const draft = await migration(script, rc1);
+    expect(draft.rows).toContainEqual(expect.objectContaining({
+      excerpt: "other_key", status: "changed", source: expect.objectContaining({ documentVersion: 2 }),
+    }));
     await close(template);
     expect((await review(script)).active.observations).toContainEqual(site);
+    const restored = await migration(script, rc1);
+    expect(restored.evidenceKey).not.toBe(draft.evidenceKey);
+    expect(restored.rows.some(row => row.excerpt === "other_key")).toBe(false);
     // No watched-file notification and no authored edit. Re-read the exact nested edge, then reverse.
     writeFileSync(installed, manifest(compiler, rc1));
     const replacement = await review(script);
+    const replaced = await migration(script, rc1);
+    expect(replaced.evidenceKey).not.toBe(restored.evidenceKey);
     expect(replacement.evidenceKey).not.toBe(other.evidenceKey);
     expect(replacement.active.observations).toContainEqual(expect.objectContaining({ excerpt: "order_id", value: "orderId" }));
     openDocument(connection, template, "html", html);
@@ -190,6 +230,9 @@ test("framework review follows the exact project, captured buffers and nested co
       && row.range.start.character === html.split("\r\n")[1]!.indexOf("order_id"))).toBe(true);
     writeFileSync(installed, manifest(compiler, "9.0.0"));
     const unknown = await review(script, rc2);
+    const unresolved = await migration(script, rc2);
+    expect(unresolved.coverage).toBe("open");
+    expect(unresolved.rows).toContainEqual(expect.objectContaining({ excerpt: "order_id", status: "unknown" }));
     expect(unknown.active.observations).toContainEqual(expect.objectContaining({ excerpt: "order_id", state: "unknown" }));
     expect(unknown.changes.every(row => row.rule !== "let-underscores")).toBe(true);
     writeFileSync(installed, manifest(compiler, rc2));
@@ -206,6 +249,11 @@ test("framework review follows the exact project, captured buffers and nested co
     expect(saved.changes).toContainEqual(expect.objectContaining({
       excerpt: "other_key", source: expect.objectContaining({ documentVersion: null }),
     }));
+    writeFileSync(path.join(root, "new/src/app.html"), "<p>Static text</p>");
+    const empty = await migration(script, rc1);
+    expect(empty).toMatchObject({ coverage: "open", counts: { changed: 0, unchanged: 0, unknown: 0 } });
+    expect(empty.counts.gap).toBeGreaterThan(0);
+    expect(empty.rows.every(row => row.status === "gap" && row.source == null)).toBe(true);
   } finally {
     dispose();
     child.kill("SIGKILL");

@@ -20,6 +20,8 @@ import type {
   SemanticFrameworkCapabilityExplanationContender,
   SemanticFrameworkReport,
   SemanticFrameworkProfile,
+  SemanticMigrationAssessment,
+  SemanticMigrationRow,
   SemanticRouterMigrationRequest,
   SemanticRouterMigrationResult,
   SemanticRouterMigrationSite,
@@ -555,6 +557,8 @@ export interface FrameworkReportParams {
   readonly uri: string;
   readonly documentVersion: number;
   readonly compareTo?: SemanticFrameworkProfile | null;
+  /** Opt into one assessment row per rule and authored site, instead of raw observations. */
+  readonly presentation?: "migration";
 }
 
 type FrameworkSelection = SemanticFrameworkReport["active"];
@@ -575,7 +579,10 @@ export interface FrameworkReview {
   /** Active evidence shown before choosing a proposal, and the complete reviewed result respectively. */
   readonly activeKey: string;
   readonly evidenceKey: string;
-  readonly targets: readonly { readonly profile: SemanticFrameworkProfile; readonly label: string }[];
+  readonly targets: readonly (
+    | { readonly profile: SemanticFrameworkProfile; readonly label: string; readonly routerOnly?: false }
+    | { readonly profile: RouterMigrationParams["target"]; readonly label: string; readonly routerOnly: true }
+  )[];
   readonly configuration: {
     readonly source: ReviewLocation | null;
     readonly applicationState: string;
@@ -590,8 +597,18 @@ export interface FrameworkReview {
   readonly unchanged: readonly FrameworkObservation[];
   readonly summary: string;
 }
+/** Project only authorized editor locations. Raw observations are not a second assessment. */
+export interface FrameworkMigrationReview extends Pick<FrameworkReview,
+  "projectKey" | "projectRootUri" | "documentVersion" | "activeKey" | "evidenceKey" | "configuration">,
+  Pick<SemanticMigrationAssessment, "coverage" | "counts" | "areas" | "summary" | "limitations" | "installed"> {
+  readonly status: "assessment";
+  readonly active: Omit<FrameworkReview["active"], "observations">;
+  readonly proposed: Omit<FrameworkInterpretation, "observations">;
+  readonly rows: readonly ReviewSite<Omit<SemanticMigrationRow, "source">>[];
+}
 export type FrameworkReportResponse =
   | { readonly status: "unowned" | "ambiguous" | "stale" | "unavailable" }
+  | FrameworkMigrationReview
   | FrameworkReview;
 
 /** A deliberate project-wide what-if, never an editor setting or a source of Problems. */

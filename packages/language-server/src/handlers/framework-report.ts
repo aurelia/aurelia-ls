@@ -1,5 +1,7 @@
 import {
   SEMANTIC_FRAMEWORK_TARGETS,
+  assessFrameworkMigration,
+  isRouterRedesignProfile,
   semanticFrameworkProfileLabel,
   type SemanticFrameworkProfile,
   type SemanticFrameworkReport,
@@ -11,8 +13,14 @@ import type { SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-se
 import { stableDigest } from "../utils/stable-digest.js";
 import { selectReviewProject } from "./review-project.js";
 
-const targets = (["installed", ...SEMANTIC_FRAMEWORK_TARGETS] as const)
-  .map(profile => ({ profile, label: semanticFrameworkProfileLabel(profile) }));
+const targets = (["installed", ...SEMANTIC_FRAMEWORK_TARGETS] as const).map(profile => {
+  const label = semanticFrameworkProfileLabel(profile);
+  return isRouterRedesignProfile(profile) ? { profile, label, routerOnly: true as const } : { profile, label };
+});
+
+function interpretation({ profile, label, revision, rules, summary }: SemanticFrameworkReport["active"]) {
+  return { profile, label, revision, rules, summary };
+}
 
 /** Project, installed imports, both interpretations and all editor locations share one managed read. */
 export async function handleFrameworkReport(
@@ -23,6 +31,10 @@ export async function handleFrameworkReport(
   const compareTo: SemanticFrameworkProfile | null = params?.compareTo ?? null;
   if (compareTo != null && !targets.some(row => row.profile === compareTo)) {
     throw new ResponseError(ErrorCodes.InvalidParams, "Choose a supported Aurelia framework comparison target.");
+  }
+  if (params?.presentation !== undefined
+    && (params.presentation !== "migration" || compareTo == null || isRouterRedesignProfile(compareTo))) {
+    throw new ResponseError(ErrorCodes.InvalidParams, "Choose a framework comparison. Use router migration for router-only proposals.");
   }
   const selection = await selectReviewProject(ctx, params, operation);
   if (selection.status !== "ready") return selection;
@@ -35,25 +47,50 @@ export async function handleFrameworkReport(
     return { status: "unavailable" };
   }
 
+  if (params.presentation === "migration" && (answer.page || !answer.analysisBasis?.revision)) {
+    return { status: "unavailable" };
+  }
+  const assessment = params.presentation === "migration" ? assessFrameworkMigration(answer) : null;
   const location = await selection.locations([
-    ...report.active.observations, ...(report.proposed?.observations ?? []), ...report.changes,
-  ].map(row => row.filePath));
+    ...report.active.observations.map(row => row.filePath),
+    ...(assessment ? assessment.rows.flatMap(row => row.source ? [row.source.filePath] : [])
+      : [...(report.proposed?.observations ?? []), ...report.changes, ...report.unchanged].map(row => row.filePath)),
+  ]);
+  function at(span: { filePath: string; start: number; end: number } | null) {
+    const source = location(span);
+    if (!span || !source) return { source: null, excerpt: null };
+    const { start, end } = span;
+    const text = operation.documents.lookupDocumentSnapshot(source.uri)?.text;
+    const excerpt = text == null ? null : text.slice(start, Math.min(end, start + 96)) + (end - start > 96 ? "…" : "");
+    return { source, excerpt };
+  }
   function site<T extends { filePath: string; start: number; end: number }>(row: T) {
     const { filePath, start, end, ...details } = row;
-    const source = location(row);
-    const text = source == null ? null : operation.documents.lookupDocumentSnapshot(source.uri)?.text;
-    const excerpt = text == null ? null : text.slice(start, Math.min(end, start + 96)) + (end - start > 96 ? "…" : "");
-    return { ...details, source, excerpt };
+    return { ...details, ...at({ filePath, start, end }) };
   }
-  const interpretation = (selection: SemanticFrameworkReport["active"]): FrameworkInterpretation => ({
-    profile: selection.profile, label: selection.label, revision: selection.revision,
-    rules: selection.rules, summary: selection.summary, observations: selection.observations.map(site),
+  const observations = (side: SemanticFrameworkReport["active"]): FrameworkInterpretation => ({
+    ...interpretation(side), observations: side.observations.map(site),
   });
-  const active = { ...interpretation(report.active), packages: report.active.packages };
+  const active = { ...observations(report.active), packages: report.active.packages };
   const basis = { ...selection.project, active };
+  const activeKey = stableDigest(basis);
+  if (assessment) {
+    if (!report.proposed || assessment.scope !== "framework") return { status: "unavailable" };
+    const { coverage, counts, areas, summary, limitations, installed } = assessment;
+    const review = {
+      ...selection.project, activeKey, coverage, counts, areas, summary, limitations, installed,
+      active: { ...interpretation(report.active), packages: active.packages },
+      proposed: interpretation(report.proposed),
+      rows: assessment.rows.map(({ source, ...details }) => ({ ...details, ...at(source) })),
+    };
+    return {
+      status: "assessment", ...review,
+      evidenceKey: stableDigest({ review, revision: assessment.analysisBasis.revision }),
+    };
+  }
   const review = {
-    ...basis, targets, activeKey: stableDigest(basis),
-    proposed: report.proposed == null ? null : interpretation(report.proposed),
+    ...basis, targets, activeKey,
+    proposed: report.proposed == null ? null : observations(report.proposed),
     changes: report.changes.map(site), unchanged: report.unchanged.map(site), summary: report.summary,
   };
   return {
