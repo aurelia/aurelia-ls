@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { verifyCorpus } from './corpus.mjs';
-import { archive, connectMcp, inspect, install, npm, read, sha, write } from './install.mjs';
+import { archive, connectMcp, inspect, install, npm, read, sha, verifyRuntime, write } from './install.mjs';
 
 const { values, positionals: [file, hash, version, output] } = parseArgs({
   allowPositionals: true, options: {
@@ -56,6 +56,7 @@ function negative() {
   install(app, offline, ['--omit=peer']);
   assert.equal(read(path.join(app, 'package-lock.json')).packages['node_modules/@aurelia-ls/mcp'].integrity, artifact.integrity);
   assert.ok(existsSync(entry) && !existsSync(path.join(app, 'node_modules/typescript')));
+  verifyRuntime(path.dirname(entry), artifact);
   const omitted = run([entry]);
   assert.match(omitted.stderr, /Cannot find (?:package|module) 'typescript'/);
   assert.notEqual(omitted.status, 0);
@@ -70,16 +71,17 @@ function negative() {
     assert.equal(realpathSync(manifest), realpathSync(path.join(base, 'node_modules/typescript/package.json')));
     assert.equal(read(manifest).version, version);
     const refused = {};
-    for (const name of ['au-mcp.js', 'au-query.js', 'au-tasks.js']) {
+    for (const name of ['au-mcp.js', 'au-query.js']) {
       const bin = path.join(path.dirname(entry), name);
-      if (!existsSync(bin)) continue;
-      const result = run([bin]);
-      assert.equal(result.status, 1, result.stderr);
-      assert.equal(result.stdout, '');
-      assert.match(result.stderr, /TypeScript compiler API \(>=5\.9 <7\)/);
-      assert.match(result.stderr, /TypeScript 6 in a separate tools directory/);
-      assert.doesNotMatch(result.stderr, /TypeError|at file:|node_modules/);
-      refused[name] = { entry: sha(bin), message: result.stderr.trim() };
+      for (const flags of [[], ['--expert']]) {
+        const result = run([bin, ...flags]);
+        assert.equal(result.status, 1, result.stderr);
+        assert.equal(result.stdout, '');
+        assert.match(result.stderr, /TypeScript compiler API \(>=5\.9 <7\)/);
+        assert.match(result.stderr, /TypeScript 6 in a separate tools directory/);
+        assert.doesNotMatch(result.stderr, /TypeError|at file:|node_modules/);
+        refused[[name, ...flags].join(' ')] = { entry: sha(bin), message: result.stderr.trim() };
+      }
     }
     assert.ok(refused['au-mcp.js']);
     record('unsupported-api', refused);
@@ -119,7 +121,9 @@ async function supported() {
   install(tools, offline);
   const installed = receipt.installed = inspect(tools, artifact);
   if (values.reference) receipt.corpus = verifyCorpus(installed.pkg, read(values.reference));
-  const connection = await connectMcp(installed, tools);
+  const hosts = await connectMcp(installed, tools, artifact);
+  receipt.menus = hosts.menus;
+  const { expert: connection, tasks } = hosts;
   const query = async (queryKind, sourceFilePath, size = 50) => {
     const reply = await connection.call('aurelia_app_query', {
       workspaceRoot: app, queryKind, sourceFilePath, page: { size },
@@ -158,14 +162,24 @@ async function supported() {
     assert.deepEqual(rows, expected.flatMap(token => kinds.map(kind => ({
       kind, path: 'src/app.html', start: html.indexOf(token), end: html.indexOf(token) + token.length,
     }))));
+    if (tasks) {
+      const { answer, value } = await tasks.task('aurelia_check', { workspaceRoot: app, filePath: 'src/app.html' });
+      assert.equal(answer.page.exhausted, true);
+      assert.deepEqual(value.rows.map(row => ({ kind: row.diagnosticKind, path: row.source.path,
+        start: row.source.start, end: row.source.end })), rows);
+      assert.deepEqual(value.typeScript, result.typeScript);
+      assert.deepEqual(value.projectCheckCall, { name: 'aurelia_check',
+        arguments: { workspaceRoot: app, projectKey: value.projectKey } });
+    }
   }
   const cli = path.join(app, 'node_modules', layout === 'dual' ? '@typescript/native' : 'typescript', 'bin/tsc');
   const compile = (...extra) => run([cli, '--pretty', 'false', '--noEmit', ...extra]);
   try {
-    const docs = await connection.answer('aurelia_docs_search', { query: 'route parameters loading', page: { size: 5 } });
+    const docs = await (tasks ?? connection).answer(tasks ? 'aurelia_find_guidance' : 'aurelia_docs_search',
+      { query: 'route parameters loading', page: { size: 5 } });
     const item = docs.items.find(row => row.documentPath === 'router/route-parameters.md');
     assert.ok(item);
-    const section = await connection.answer('aurelia_docs_fetch', {
+    const section = await (tasks ?? connection).answer(tasks ? 'aurelia_read_guidance' : 'aurelia_docs_fetch', {
       documentPath: item.documentPath, sectionAnchor: item.sectionAnchor, maxChars: 4000,
     });
     assert.equal(section.mode, 'section');
@@ -174,7 +188,7 @@ async function supported() {
     assert.equal(body.sectionAnchor, item.sectionAnchor);
     assert.match(body.prose, /Nested routes.*parent and child IDs/);
     assert.ok(body.codeFences.some(fence => fence.code.includes('getRouteParameters')));
-    record('bundled-docs', { tools: connection.menu.length, document: item.documentPath, anchor: item.sectionAnchor,
+    record('bundled-docs', { tools: (tasks ?? connection).menu.length, document: item.documentPath, anchor: item.sectionAnchor,
       lines: [body.startLine, body.endLine] });
     if (tools !== app) {
       const missing = await query('typescript-diagnostics', 'src/app.ts');
@@ -198,6 +212,17 @@ async function supported() {
     assert.equal(env.workspace.version, layout === 'dual' ? '6.0.2' : version);
     assert.equal(env.versionRelation, layout === 'local' ? 'same-package'
       : installed.analyzer === env.workspace.version ? 'same-version-different-package' : 'different-version');
+    if (tasks) {
+      const { value, text } = await tasks.task('aurelia_check', { workspaceRoot: app, view: 'summary' });
+      assert.deepEqual(value.typeScript, env);
+      assert.ok(value.totalDiagnosticRows > 0 && value.groups.length > 0, 'Saved typo absent from project summary');
+      assert.deepEqual(value.rowsCall, { name: 'aurelia_check', arguments: { workspaceRoot: app, projectKey: value.projectKey } });
+      const line = text.split('\n').find(row => row.startsWith('TypeScript:'));
+      assert.ok(line?.includes('analyzer=' + env.analyzer.version) && line.includes('workspace=' + env.workspace.version)
+        && line.includes('relation=' + env.versionRelation), text);
+      if (values['check-guidance']) assert.equal(line, receipt.guidance['typescript-diagnostics']);
+      record('default-summary', { projectKey: value.projectKey, total: value.totalDiagnosticRows, checker: line });
+    }
     if (values['check-guidance']) await query('typescript-diagnostic-summary', 'src/app.ts');
     await diagnostics('installed-typo', typo, ['greting']);
     await diagnostics('repaired', valid, []);
@@ -231,6 +256,14 @@ async function supported() {
         [source.path, source.start, source.end, oldText, newText]);
       assert.deepEqual(edits, [['src/app.html', valid], ['src/app.ts', code]].map(([file, source]) =>
         [file, source.indexOf('greeting'), source.indexOf('greeting') + 8, 'greeting', 'welcome']));
+      if (tasks) {
+        const { value } = await tasks.task('aurelia_rename', {
+          workspaceRoot: app, filePath: 'src/app.ts', line: 5, character: 4, newName: 'welcome',
+        });
+        assert.equal(value.status, 'available');
+        assert.equal(value.editCount, edits.length);
+        assert.deepEqual(value.edits, rename.value.edits);
+      }
       record('rename', edits);
       const html = valid.replace('delivery.label', 'choice.nativeOnly');
       const source = code.replace('declare delivery: Delivery;', 'declare choice: Choice;') +
@@ -258,7 +291,7 @@ async function supported() {
         await diagnostics(phase + '-view', html, phase === 'ascii' ? [] : ['nativeOnly']);
       }
     }
-  } finally { await connection.close(); }
+  } finally { await hosts.close(); }
 }
 
 try {

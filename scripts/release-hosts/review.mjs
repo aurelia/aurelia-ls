@@ -39,7 +39,7 @@ function comparable(row, app, lsp) {
   for (const phase of ['before', 'after', 'legacy']) {
     if (!row[phase]) continue;
     const effect = result[phase] = { ...row[phase] };
-    for (const key of ['destination', 'reload', 'copied', 'saved']) {
+    for (const key of ['destination', 'reload', 'copied', 'saved', 'previousHref', 'previousAddress']) {
       const destination = effect[key];
       if (destination) effect[key] = { ...destination, declaration: location(destination.declaration) };
     }
@@ -129,7 +129,7 @@ export async function review({ lsp, mcp, root, app, projectKey }, changed) {
   };
 }
 
-export async function plan({ lsp }, { selection }) {
+export async function plan({ lsp, tasks, root, projectKey }, { selection }) {
   const proposed = await lsp.ask('aurelia/routerMigrationEdit', selection);
   assert.equal(proposed.status, 'proposed');
   assert.ok(proposed.planKey);
@@ -150,7 +150,39 @@ export async function plan({ lsp }, { selection }) {
   assert.equal(proposed.placements[0].editedAfter.destination.component, 'Archive');
   const replay = { ...selection, planKey: proposed.planKey };
   assert.deepEqual(await lsp.ask('aurelia/routerMigrationEdit', replay), proposed);
-  return { replay, edit: change.edits[0], oldText: proposed.oldText };
+
+  // Follow the public task's own selectors, never the editor or expert IDs.
+  const scope = { workspaceRoot: root, projectKey };
+  const framework = await tasks.task('aurelia_framework', scope);
+  const pin = framework.value.targets.find(row => row.profile === target);
+  assert.ok(pin, 'The default menu did not offer the reviewed target');
+  const tool = 'aurelia_migration';
+  const filePath = path.relative(root, fileURLToPath(selection.uri)).split(path.sep).join('/');
+  const located = await tasks.task(tool, { ...scope, filePath, offset: offset(source, range.start), compareTo: pin.profile });
+  assert.equal(located.value.targetRevision, revision);
+  const site = located.value.siteCall;
+  assert.equal(site.name, tool);
+  assert.equal(site.arguments.projectKey, projectKey);
+  assert.equal(site.arguments.workspaceRoot, root);
+  assert.equal(site.arguments.compareTo, target);
+  assert.equal(site.arguments.siteId, located.value.sites[0].siteId);
+  const { value: decision, text: message } = await tasks.task(site.name, site.arguments);
+  assert.equal(decision.editReview.status, proposed.status);
+  const edit = decision.editReview.edit;
+  assert.equal(edit.oldText, proposed.oldText);
+  assert.equal(edit.newText, newText);
+  assert.equal(edit.source.filePath, fileURLToPath(selection.uri));
+  assert.equal(edit.source.start, offset(source, range.start));
+  assert.equal(edit.source.end, offset(source, range.end));
+  assert.ok(message.includes(JSON.stringify(edit.oldText)) && message.includes(JSON.stringify(edit.newText)));
+  assert.ok(decision.editReview.tradeoffs.length && decision.editReview.tradeoffs.every(note => message.includes(note)));
+  assert.deepEqual(decision.proofCall, { name: tool, arguments: { ...site.arguments, detail: 'full' } });
+  const proof = await tasks.task(tool, decision.proofCall.arguments);
+  const [placement] = proof.value.editReview.placements;
+  assert.equal(placement.editedAfter.destination.component, 'Archive');
+  assert.equal(placement.editedAfter.previousHref.component, 'Report');
+  assert.equal(placement.editedAfter.previousAddress.component, 'Archive');
+  return { replay, edit: change.edits[0], oldText: proposed.oldText, taskSite: site };
 }
 
 async function invalid(mcp, args) {
@@ -170,7 +202,7 @@ export async function cross({ mcp }, { resume }) {
   return results;
 }
 
-export async function stale({ lsp, mcp }, previous, { replay }) {
+export async function stale({ lsp, mcp, tasks }, previous, { replay, taskSite }) {
   const response = await lsp.ask(method, previous.selection);
   assert.equal(response.status, 'stale');
   const proposed = await lsp.ask('aurelia/routerMigrationEdit', replay);
@@ -179,5 +211,9 @@ export async function stale({ lsp, mcp }, previous, { replay }) {
   assert.equal(cursor, 'stale');
   const site = await invalid(mcp, { ...previous.resume, page: { size: 3 }, siteId: previous.agentSite });
   assert.equal(site, 'site-not-found');
-  return { editor: response.status, edit: proposed.status, cursor, site };
+  const expired = await tasks.answer(taskSite.name, taskSite.arguments);
+  assert.equal(expired.result, 'invalid');
+  assert.equal(expired.value.editReview, null);
+  assert.equal(expired.value.proofCall, null);
+  return { editor: response.status, edit: proposed.status, cursor, site, taskSite: expired.result };
 }

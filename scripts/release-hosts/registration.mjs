@@ -91,10 +91,23 @@ function requests(lsp, mcp, file, token) {
   const projectKey = 'review-' + path.basename(path.dirname(path.dirname(file)));
   return {
     editor: (method, extra) => lsp.ask('textDocument/' + method, { textDocument: { uri: uri(file) }, position, ...extra }),
-    agent: (queryKind, extra) => mcp.answer('aurelia_app_query', {
-      workspaceRoot: root, projectKey, appRetention: 'retain-app',
-      queryKind, cursor: { filePath: 'src/' + path.basename(file), ...position }, ...extra,
-    }),
+    agent: async (queryKind, extra) => {
+      const scope = { workspaceRoot: root, projectKey };
+      const explaining = queryKind === 'template-cursor-info';
+      const { answer, value } = await mcp.tasks.task(explaining ? 'aurelia_explain' : 'aurelia_rename',
+        { ...scope, filePath: relative(file), ...position, ...extra });
+      // The task reports the selected definition, but not the compilation
+      // lane. Prove the mounted context separately with the expert server.
+      const raw = await mcp.expert.answer('aurelia_app_query', {
+        ...scope, appRetention: 'retain-app', queryKind,
+        cursor: { filePath: 'src/' + path.basename(file), ...position }, ...extra,
+      });
+      assert.equal(answer.selection, raw.selection);
+      for (const key of explaining ? ['siteKind', 'selectedDefinition'] : ['status', 'reason', 'targetSource', 'edits']) {
+        assert.deepEqual(value[key], raw.value[key], queryKind + ': ' + key);
+      }
+      return raw;
+    },
   };
 }
 
@@ -196,8 +209,10 @@ async function compare() {
   const lsp = await connectEditor(editor, root);
   try {
     for (const file of [view, child, peer]) await lsp.open(file);
-    const mcp = await connectMcp(tool, root);
+    const mcp = await connectMcp(tool, root, artifact);
     try {
+      assert.ok(mcp.tasks, 'Use a task candidate for registration');
+      result.menus = mcp.menus;
       for (const [i, row] of cases.entries()) {
         const phase = result.phases[i];
         if (set(row)) {

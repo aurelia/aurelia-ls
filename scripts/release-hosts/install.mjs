@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -39,6 +39,21 @@ export function install(cwd, offline, flags = []) {
   assert.equal(result.status, 0, result.stderr);
 }
 
+// A launcher may be only a few lines importing a much larger shared chunk.
+// Check the complete flat runtime from the reviewed archive, not just its bin.
+export function verifyRuntime(pkg, artifact) {
+  const tar = (...args) => execFileSync('tar', args, { maxBuffer: 32 * 1024 * 1024, windowsHide: true });
+  const members = tar('-tf', artifact.file).toString().split(/\r?\n/)
+    .filter(name => /^package\/[^/]+\.js$/.test(name)).map(name => name.slice('package/'.length)).sort();
+  assert.ok(members.includes('au-mcp.js'));
+  assert.deepEqual(readdirSync(pkg).filter(name => name.endsWith('.js')).sort(), members);
+  for (const name of ['package.json', ...members]) {
+    const file = path.join(pkg, name);
+    assert.equal(realpathSync(file), file);
+    assert.equal(sha(file), digest(tar('-xOf', artifact.file, 'package/' + name)), 'Installed bytes differ: ' + name);
+  }
+}
+
 export function inspect(root, artifact) {
   const pkg = path.join(root, 'node_modules/@aurelia-ls/mcp');
   const installed = read(path.join(pkg, 'package.json'));
@@ -50,9 +65,7 @@ export function inspect(root, artifact) {
   assert.equal(installed.peerDependencies.typescript, '>=5.9 <7');
   assert.equal(installed.engines.node, '>=22.13 <25');
   const entry = path.join(pkg, 'au-mcp.js');
-  assert.equal(realpathSync(entry), entry);
-  const js = execFileSync('tar', ['-xOf', artifact.file, 'package/au-mcp.js'], { maxBuffer: 32 * 1024 * 1024, windowsHide: true });
-  assert.equal(sha(entry), digest(js), 'Installed entry differs from supplied tarball');
+  verifyRuntime(pkg, artifact);
   const local = createRequire(entry);
   const analyzer = local('typescript').version;
   const checker = realpathSync(local.resolve('typescript/package.json'));
@@ -66,12 +79,52 @@ export function inspect(root, artifact) {
   };
 }
 
-export async function connectMcp(tool, cwd) {
+// The published default predates the tasks. Never infer the interface from
+// the package version or retry a failed candidate as a legacy installation.
+export const publishedMcp = '5c46e61dc5a84f2e361500d747bb85c03c2cd341c6ac4599640230359b329416';
+const taskNames = [
+  'aurelia_check', 'aurelia_explain', 'aurelia_find_guidance', 'aurelia_framework',
+  'aurelia_map', 'aurelia_migration', 'aurelia_read_guidance', 'aurelia_rename',
+];
+
+export function verifyMenu(tools, mode) {
+  const names = tools.map(item => item.name).sort();
+  if (mode === 'tasks') {
+    assert.deepEqual(names, taskNames, 'Unexpected default MCP tools');
+  } else {
+    assert.ok(mode === 'expert' || mode === 'published');
+    assert.ok(names.includes('aurelia_app_query'), 'Missing expert queries');
+    assert.ok(!names.some(name => taskNames.includes(name)), 'Mixed MCP menus');
+  }
+  return names;
+}
+
+// A query can finish successfully but return a project picker, an unsupported
+// scope or no owner. None of those is evidence of a clean saved file.
+export function taskResult(name, args, reply) {
+  const text = reply.content.filter(item => item.type === 'text').map(item => item.text).join('\n');
+  assert.ok(!reply.isError && text.trim(), text || 'Missing MCP text');
+  const data = reply.structuredContent;
+  assert.equal(data?.tool, name, 'Missing or foreign task result');
+  assert.equal(data.workspaceRoot, args.workspaceRoot);
+  const answer = data.value;
+  assert.equal(answer.result, 'answered', answer.summary);
+  const { value } = answer;
+  if (args.projectKey != null) assert.equal(value.projectKey, args.projectKey, answer.summary);
+  if (name === 'aurelia_check') {
+    assert.ok(value.projectKey && value.templateScope && value.typeScript, answer.summary);
+    assert.equal(value.filePath, args.filePath && path.resolve(args.workspaceRoot, args.filePath));
+  }
+  return { text, answer, value };
+}
+
+async function connectSurface(tool, cwd, mode) {
   const local = createRequire(tool.entry);
   const { Client } = local('@modelcontextprotocol/sdk/client/index.js');
   const { StdioClientTransport } = local('@modelcontextprotocol/sdk/client/stdio.js');
   const client = new Client({ name: 'release-hosts', version: '1' });
-  const transport = new StdioClientTransport({ command: process.execPath, args: [tool.entry], cwd, stderr: 'pipe' });
+  const args = mode === 'expert' ? [tool.entry, '--expert'] : [tool.entry];
+  const transport = new StdioClientTransport({ command: process.execPath, args, cwd, stderr: 'pipe' });
   transport.stderr?.resume();
   const close = () => client.close();
   const call = (name, args) => client.callTool({ name, arguments: args }, undefined, { timeout: 120_000 });
@@ -86,10 +139,26 @@ export async function connectMcp(tool, cwd) {
     assert.equal(client.getServerVersion()?.name, 'au-mcp');
     assert.equal(client.getServerVersion()?.version, tool.version);
     const menu = await client.listTools();
-    assert.ok(menu.tools.some(item => item.name === 'aurelia_app_query'));
-    return { client, call, answer, close, menu: menu.tools, pid: transport.pid };
+    const names = verifyMenu(menu.tools, mode);
+    const task = async (name, args) => taskResult(name, args, await call(name, args));
+    return { client, call, answer, task, close, menu: names, pid: transport.pid };
   } catch (error) {
     await close();
+    throw error;
+  }
+}
+
+export async function connectMcp(tool, cwd, artifact) {
+  const published = artifact.sha256 === publishedMcp;
+  const tasks = published ? null : await connectSurface(tool, cwd, 'tasks');
+  try {
+    const expert = await connectSurface(tool, cwd, published ? 'published' : 'expert');
+    return {
+      tasks, expert, menus: tasks ? { default: tasks.menu, expert: expert.menu } : { published: expert.menu },
+      close: () => Promise.all([tasks?.close(), expert.close()]),
+    };
+  } catch (error) {
+    await tasks?.close();
     throw error;
   }
 }

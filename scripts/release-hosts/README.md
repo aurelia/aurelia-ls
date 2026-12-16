@@ -4,8 +4,16 @@ These are opt-in functional probes, not a build, publish step or performance
 suite. Keep the existing VSIX artifact, installed extension, MCP release and
 project-local probes. The controls here use the **published 0.5.5 VSIX and
 0.3.4 MCP bytes**, not matching version strings. When advancing the baseline,
-change the two pinned digests in `paired.mjs` only after independently
-verifying both releases.
+check the editor pin in `paired.mjs` and the historical server pin and
+launch contract in `install.mjs` against independently verified releases.
+
+Exactly the pinned 0.3.4 server starts with the query menu by default.
+For candidates the probes require **two separate stdio connections** to
+the same installed `au-mcp.js`: the default task menu and explicit
+`--expert` for raw evidence. No retry in another mode. Check `menus` in
+the receipts. The SDK can check returned text and structured data, **not**
+downstream tool filters, client clipping or model behavior. For real client
+setup see [verify the checker](../../packages/mcp/docs/providers/README.md#verify-the-checker).
 
 Run from the repository root with installed development dependencies, Node
 with its matching npm, and tar. Use a disposable machine or private temp paths
@@ -48,8 +56,10 @@ directory. A useful x64 Windows/Linux sample of the advertised range:
 24.14.0 × 6.0.3, 24.22.3 × 6.0.2. Repeat sidecar and experimental probes
 on 24.14.0. This samples versions, not every platform or peer combination.
 
-- **Local:** verify actual lock integrity and entry bytes, shim, checker
-  resolution, real stdio tools, section content, emoji/CRLF spans and repair.
+- **Local:** verify lock integrity, manifest, launcher and shared chunk
+  bytes, shim, checker resolution, real stdio tools, section content,
+  emoji/CRLF spans and repair. Compare task file checks with raw reports
+  and verify the project summary's checker in both text and structured data.
 - **Sidecar:** start supported tools with a missing app installation, then
   install without restarting. Compare TypeScript's actual module admission
   and template diagnostics through a nearer mapping and restoration.
@@ -104,11 +114,16 @@ themselves establish a release regression.
    linked card and observed click, address, reload and nested imperative
    outcomes. It runs the published apps, **not** a proposed router.
 2. Both release and candidate compare ownership, definition, rename and
-   capture refusal, and dirty editor vs saved disk diagnostics. A disconnected
-   client must reject calls and a new process must recover.
+   capture refusal, and dirty editor vs saved disk diagnostics. Check the
+   candidate's workspace-relative file against a wrong project as well as
+   the intended one. Follow the task baseline through a save. A disconnected
+   client must reject calls; a new process must recover without treating
+   the old baseline as valid.
 3. Candidate-only: explicit [pinned comparison](../../docs/router-migration.md),
    no active upgrade. Check sibling scope, declarations, both placements and
    history across different page sizes, and the precise one-edit proposal.
+   Follow the task's own site and proof calls. Compare historical link and
+   address destinations separately; don't compare opaque IDs across hosts.
    Change a closed route table, restore, then withhold just beta's nested
    router to reveal the hoisted version. Both must invalidate old evidence
    without a watcher or source edit at the selected site. The probe does not

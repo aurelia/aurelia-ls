@@ -49,8 +49,11 @@ A connected indicator alone does not verify the project or the checker.
 
 1. **Task menu:** call `aurelia_map` with
    `{"workspaceRoot":"/absolute/path/to/workspace","view":"projects"}`.
-   Match the intended directory, following `nextCall` as needed. Use its
-   returned `projectKey` and the same absolute root with `aurelia_check`,
+   Match the intended directory, following `nextCall` as needed. Editor
+   activation settings are not inherited. For a narrower scope, supply
+   [workspace hints and exclusions](../task-comparison.md#workspace-boundaries)
+   explicitly and keep them on follow-up calls. Use the returned
+   `projectKey` and the same workspace arguments with `aurelia_check`,
    `view: "summary"`. Omit `filePath` for the whole project. For a file
    check, relative paths start at the **workspace**, not the selected app.
    After reconnecting, start fresh rather than reusing cursors or baselines.

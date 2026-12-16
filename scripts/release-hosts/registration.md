@@ -22,6 +22,10 @@ node scripts/release-hosts/registration.mjs --candidate "$installed" --tarball "
 negative control. The editor server runs over stdio in Node, **not** the
 VS Code UI. MCP uses a separate fresh npm install, not checkout output.
 The editor and MCP may use different analyzers; the receipt identifies each.
+Use a task-capable candidate. Compare the default `aurelia_explain` and
+`aurelia_rename` decisions with a separate `--expert` connection. The
+expert cursor query also distinguishes the mounted compilation lane from
+authoring suggestions; a matching tag name alone cannot establish that.
 
 To isolate a browser discrepancy, run just the published applications:
 
