@@ -332,7 +332,7 @@ export function docsFetch(input: AureliaMcpDocsFetchInput, searchTool: string = 
   });
 }
 
-function localToolResponse<TValue>(tool: string, value: TValue): AureliaMcpResponse<TValue> {
+export function localToolResponse<TValue>(tool: string, value: TValue): AureliaMcpResponse<TValue> {
   return {
     tool,
     generatedAt: new Date().toISOString(),
@@ -357,7 +357,7 @@ function docsSearchDisplayText(result: AureliaDocsSearchResult, fetchTool: strin
   ].join('\n');
 }
 
-function docsFetchDisplayText(result: AureliaDocsFetchResult): string {
+export function docsFetchDisplayText(result: AureliaDocsFetchResult): string {
   const sectionRows = result.sections
     .slice(0, 3)
     .map((section) => section.heading ?? result.title);
