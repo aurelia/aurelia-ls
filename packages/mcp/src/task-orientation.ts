@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod/v4';
 import { oneLine } from './router-migration.js';
 
@@ -8,7 +9,8 @@ const guideUri = 'aurelia://semantic-runtime/orientation';
 
 export const AURELIA_TASK_INSTRUCTIONS = [
   'Aurelia inspects saved files without running or editing the project.',
-  'Use an absolute workspaceRoot for project tools. filePath can be workspace-relative.',
+  'Use an absolute workspaceRoot for project tools. Keep any projectRootHints and excludedWorkspaceRoots on related calls.',
+  'For a known file, use filePath (absolute or workspace-relative), not a search query.',
   'Use aurelia_map when the project or feature is unclear. If several projects match, confirm the projectKey rather than picking the first.',
   'Positions are zero-based UTF-16. A file check reports that file only. Check scope and omissions before interpreting an empty result.',
   'For offline docs or examples, use aurelia_find_guidance without a workspace.',
@@ -17,11 +19,13 @@ export const AURELIA_TASK_INSTRUCTIONS = [
 const guide = [
   '# Working with saved Aurelia source',
   '## Which app owns this file?',
-  'Pass `filePath` relative to `workspaceRoot` to `aurelia_map`. If offered choices, retry the original task with the intended `projectKey`. '
+  'Use `aurelia_map` with `filePath` for an exact file. Its `query` filters feature names, routes and source paths, not file contents. '
+    + 'For a caption or handler name, locate the text in the source first.',
+  'If offered choices, retry the original task with the intended `projectKey`. Selecting a project does not exclude other roots. '
     + 'Follow returned calls in the same session using their `name` and `arguments` together. `nextCall` continues the current list.',
   '## Which name am I changing?',
   'In `display-label.bind="aliasLabel"`, the public attribute `display-label` can map to a property called `labelText`. '
-    + 'The expression `aliasLabel` is a different token. Ask `aurelia_explain` at the token you mean. '
+    + 'The expression `aliasLabel` is a different token. Ask `aurelia_explain` at the token you mean, or use `view="bindables"` on the component tag to inspect its public attributes. '
     + 'Use a zero-based UTF-16 `offset` or both `line` and `character` in the saved file. Source ranges exclude the end.',
   'Use `aurelia_rename` without `newName` for references. With `newName`, pass `expectedText` to guard the selected spelling. '
     + 'Inspect the declaration, all edits and preserved aliases. Use `recheckCall` before editing. A successful recheck verifies the whole plan but returns only its first page.',
@@ -34,14 +38,32 @@ const guide = [
   '## Is this advice for my version?',
   'Call `aurelia_find_guidance` with a query for offline docs or `view="patterns"` to browse examples. '
     + 'Pass a returned `patternId` alone or a `documentPath` and optional `sectionAnchor` to `aurelia_read_guidance`.',
-  'Examples are not evidence about the app. Inspect its active rules with `aurelia_framework`; '
-    + 'a comparison in `aurelia_migration` does not switch them.',
+  'Inspect active rules with `aurelia_framework`. A comparison in `aurelia_migration` does not switch them. '
+    + 'If an override seems missing, check the exact `aurelia.project.json` with `aurelia_check` for configuration issues and the effective profile.',
+  'For Vite, call `aurelia_framework` with `view="build"` or `view="serve"` and no page. This reads configuration, not actual output.',
   'The low-level query catalog is on the separate `--expert` menu. This is a server launch option, not a tool argument.',
 ].join('\n\n');
 
 const workspaceRoot = z.string().refine(value => path.isAbsolute(value), 'Expected an absolute workspaceRoot.')
   .describe('Absolute path to the saved workspace.');
-const projectKey = z.string().min(1).optional().describe('A project key returned for this workspace. Omit if unknown.');
+
+// MCP prompt arguments are strings; tool arguments are typed. Never silently
+// drop a supplied exclusion or split a path at a comma.
+const nonemptyPath = z.string().refine(value => value.trim().length > 0, 'Expected a nonempty path.');
+const paths = z.string().transform((text, ctx) => {
+  try {
+    return z.array(nonemptyPath).parse(JSON.parse(text));
+  } catch {
+    ctx.addIssue({ code: 'custom', message: 'Expected a JSON array of nonempty paths.' });
+    return z.NEVER;
+  }
+}).optional();
+
+const scopeFields = {
+  projectKey: z.string().min(1).optional().describe('A project key returned for this workspace. Omit if unknown.'),
+  projectRootHints: paths.describe('Additional discovery roots as a JSON array of paths, e.g. ["apps/shop"].'),
+  excludedWorkspaceRoots: paths.describe('Excluded subtrees as a JSON array of paths, e.g. ["archive"].'),
+};
 
 function request(lines: string[]) {
   return { messages: [{ role: 'user' as const, content: { type: 'text' as const, text: lines.join('\n') } }] };
@@ -57,21 +79,27 @@ export function registerAureliaTaskOrientation(server: McpServer): void {
 
   server.registerPrompt('aurelia_trace_feature', {
     title: 'Trace an Aurelia feature',
-    description: 'Follow a name or route to its template and source. Distinguish same-named components in different scopes.',
+    description: 'Trace a component or route to its template and source. Give a query or an exact filePath.',
     argsSchema: {
       workspaceRoot,
-      query: z.string().trim().min(1).max(160).describe('Component name, route ID, path or source fragment (up to 160 characters).'),
-      projectKey,
+      filePath: nonemptyPath.optional().describe('Exact saved file, absolute or relative to workspaceRoot.'),
+      query: z.string().trim().min(1).max(160).optional().describe('Component name, route or source path fragment, not file contents.'),
+      ...scopeFields,
     },
-  }, args => request([
-    'Trace this feature in saved source without making changes. Start with:',
-    oneLine(JSON.stringify({ name: 'aurelia_map', arguments: args })),
-    'If several projects match, ask which to use and repeat the query with that projectKey.',
-    'If a project has no matches, follow filesCall when offered to check admitted sources rather than assuming the feature is absent.',
-    'Follow a returned templateCall when relevant. Distinguish where a component is declared from where it is used.',
-    'For competing definitions, use aurelia_explain at the actual template token. Do not select by spelling alone.',
-    'Show the source path for each confirmed link and identify any missing link. A route path is not a verified browser URL.',
-  ]));
+  }, args => {
+    if (!args.filePath && !args.query) {
+      throw new McpError(ErrorCode.InvalidParams, 'Supply a feature query or the exact filePath to trace.');
+    }
+    return request([
+      'Trace this feature in saved source without making changes. Start with:',
+      oneLine(JSON.stringify({ name: 'aurelia_map', arguments: args })),
+      'Keep the same workspace scope. If several projects match, ask which to use and repeat with that projectKey.',
+      ...(args.query ? ['For a known file use filePath instead of query. For a caption or handler, locate it in the source first.'] : []),
+      'Follow a returned templateCall when relevant. Distinguish where a component is declared from where it is used.',
+      'For competing definitions, use aurelia_explain at the actual template token. For public attributes, use view="bindables" on the component tag. Do not select by spelling alone.',
+      'Show the source path for each confirmed link and identify any missing link. A route path is not a verified browser URL.',
+    ]);
+  });
 
   server.registerPrompt('aurelia_review_migration', {
     title: 'Review an Aurelia migration',
@@ -79,7 +107,7 @@ export function registerAureliaTaskOrientation(server: McpServer): void {
     argsSchema: {
       workspaceRoot,
       compareTo: z.string().trim().min(1).optional().describe('Exact target profile if known. Omit to see the choices.'),
-      projectKey,
+      ...scopeFields,
     },
   }, ({ compareTo, ...scope }) => request([
     'Review a possible migration without changing packages or source. Identify the active interpretation first:',
@@ -88,7 +116,7 @@ export function registerAureliaTaskOrientation(server: McpServer): void {
     compareTo
       ? `Requested compareTo: ${oneLine(JSON.stringify(compareTo))}. If it is not listed, show the available targets and ask.`
       : 'Show the available targets and ask which to compare before proceeding.',
-    'Once a listed target is confirmed, use aurelia_migration with the selected projectKey, the same workspaceRoot and that exact compareTo.',
+    'Once a listed target is confirmed, use aurelia_migration with the selected projectKey, the same workspaceRoot, hints and exclusions, and that exact compareTo.',
     'For a router-only target, separate navigation placements from view="rules". Compare the old copied link and written address independently.',
     'Report changes with source locations, unchanged controls and unresolved evidence separately. Missing observations do not prove compatibility.',
   ]));

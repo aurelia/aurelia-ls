@@ -1,22 +1,17 @@
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolRequest, CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import { SemanticRuntimeSessionRegistry } from '../src/session-registry.js';
-import { AURELIA_TASK_INSTRUCTIONS, registerAureliaTaskOrientation } from '../src/task-orientation.js';
-import { aureliaTaskOperations } from '../src/tasks/index.js';
+import { createAureliaMcpServer } from '../src/surface.js';
 
 const workspaceRoot = fileURLToPath(new URL('../../semantic-runtime/fixtures/pressure/aliased-bindable-surfaces/', import.meta.url));
 const projectKey = 'aurelia-aliased-bindable-surfaces';
-const sessions = new SemanticRuntimeSessionRegistry();
-const server = new McpServer({ name: 'orientation-test', version: '0' }, { instructions: AURELIA_TASK_INSTRUCTIONS });
+const { server, dispose } = createAureliaMcpServer();
 const client = new Client({ name: 'orientation-reader', version: '0' });
 
 beforeAll(async () => {
-  registerAureliaTaskOrientation(server);
-  for (const task of aureliaTaskOperations(sessions)) task.register(server);
   const [reader, host] = InMemoryTransport.createLinkedPair();
   await server.connect(host);
   await client.connect(reader);
@@ -25,7 +20,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await client.close();
   await server.close();
-  await sessions.disposeAll();
+  await dispose();
 });
 
 async function prompt(name: string, args: Record<string, string>) {
@@ -44,6 +39,7 @@ test('discovery works without a project and recommends only tools on the connect
   expect(instructions).toContain('saved files');
   expect(instructions).toContain('absolute workspaceRoot');
   expect(instructions).toContain('zero-based UTF-16');
+  expect(instructions).toContain('excludedWorkspaceRoots');
   const { resources } = await client.listResources();
   const uri = 'aurelia://semantic-runtime/orientation';
   expect(resources).toEqual([expect.objectContaining({ uri, mimeType: 'text/markdown' })]);
@@ -53,13 +49,17 @@ test('discovery works without a project and recommends only tools on the connect
   expect(guide).toContain('compareCall');
   expect(guide).toContain('templateScope');
   expect(guide).toContain('display-label.bind');
+  expect(guide).toContain('view="bindables"');
+  expect(guide).toContain('view="serve"');
+  expect(guide).not.toContain('aurelia_app_query');
   const { prompts } = await client.listPrompts();
   expect(prompts.map(item => [item.name, item.arguments?.filter(arg => arg.required).map(arg => arg.name)])).toEqual([
-    ['aurelia_trace_feature', ['workspaceRoot', 'query']],
+    ['aurelia_trace_feature', ['workspaceRoot']],
     ['aurelia_review_migration', ['workspaceRoot']],
   ]);
   const { tools } = await client.listTools();
   const names = new Set(tools.map(tool => tool.name));
+  expect(names.has('aurelia_workspace_overview')).toBe(false);
   const trace = await prompt('aurelia_trace_feature', { workspaceRoot, query: 'product-card' });
   const review = await prompt('aurelia_review_migration', { workspaceRoot });
   const text = [instructions, guide, trace.text, review.text].join('\n');
@@ -82,6 +82,49 @@ test('the trace starts with an executable map request and follows the selected c
     result: 'answered', value: { projectKey, authored: true, role: 'template' },
   } });
 }, 60_000);
+
+test('a pasted absolute file reaches its owner without turning the path into a name filter', async () => {
+  const filePath = path.join(workspaceRoot, 'src', 'product-card.html');
+  const { first } = await prompt('aurelia_trace_feature', {
+    workspaceRoot, filePath, excludedWorkspaceRoots: '["archive"]',
+  });
+  expect(first).toEqual({
+    name: 'aurelia_map', arguments: { workspaceRoot, filePath, excludedWorkspaceRoots: ['archive'] },
+  });
+  const reply = await client.callTool(first);
+  expect(reply.structuredContent).toMatchObject({
+    workspaceDescriptor: { excludedWorkspaceRoots: [path.join(workspaceRoot, 'archive')] },
+    value: { result: 'answered', value: { projectKey, authored: true, role: 'template',
+      rows: expect.arrayContaining([expect.objectContaining({ kind: 'component', className: 'ProductCard' })]),
+    } },
+  });
+}, 60_000);
+
+test('exact paths and route filters remain distinct even when they look alike', async () => {
+  const filePath = 'src\\shell.html';
+  const args = { workspaceRoot, projectKey, filePath };
+  expect((await prompt('aurelia_trace_feature', args)).first.arguments).toEqual(args);
+  const query = '/accounts/profile';
+  expect((await prompt('aurelia_trace_feature', { workspaceRoot, query })).first.arguments)
+    .toEqual({ workspaceRoot, query });
+  await expect(prompt('aurelia_trace_feature', { workspaceRoot })).rejects.toThrow(/query or the exact filePath/u);
+});
+
+test.each(['aurelia_trace_feature', 'aurelia_review_migration'])('%s keeps discovery boundaries as tool arrays', async name => {
+  const projectRootHints = ['apps/desk', 'apps/a,b'];
+  const excludedWorkspaceRoots = [path.join(workspaceRoot, 'archive')];
+  const input = {
+    workspaceRoot, projectKey,
+    projectRootHints: JSON.stringify(projectRootHints),
+    excludedWorkspaceRoots: JSON.stringify(excludedWorkspaceRoots),
+    ...(name === 'aurelia_trace_feature' ? { query: 'product-card' } : {}),
+  };
+  const { first } = await prompt(name, input);
+  expect(first.arguments).toMatchObject({ workspaceRoot, projectKey, projectRootHints, excludedWorkspaceRoots });
+  for (const invalid of ['archive', '"archive"', '[""]', '[null]']) {
+    await expect(prompt(name, { ...input, excludedWorkspaceRoots: invalid })).rejects.toThrow(/JSON array/u);
+  }
+});
 
 test('migration asks for a target when none was requested and inspects active rules before comparing', async () => {
   const args = { workspaceRoot, projectKey };
