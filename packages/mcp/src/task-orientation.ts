@@ -1,8 +1,7 @@
-import path from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod/v4';
-import { oneLine } from './router-migration.js';
+import { nonemptyPath, request, scopeFields, workspaceRoot } from './prompt-scope.js';
 
 // Keep the published bookmark, not the expert server's workflow or catalog.
 const guideUri = 'aurelia://semantic-runtime/orientation';
@@ -44,31 +43,6 @@ const guide = [
   'The low-level query catalog is on the separate `--expert` menu. This is a server launch option, not a tool argument.',
 ].join('\n\n');
 
-const workspaceRoot = z.string().refine(value => path.isAbsolute(value), 'Expected an absolute workspaceRoot.')
-  .describe('Absolute path to the saved workspace.');
-
-// MCP prompt arguments are strings; tool arguments are typed. Never silently
-// drop a supplied exclusion or split a path at a comma.
-const nonemptyPath = z.string().refine(value => value.trim().length > 0, 'Expected a nonempty path.');
-const paths = z.string().transform((text, ctx) => {
-  try {
-    return z.array(nonemptyPath).parse(JSON.parse(text));
-  } catch {
-    ctx.addIssue({ code: 'custom', message: 'Expected a JSON array of nonempty paths.' });
-    return z.NEVER;
-  }
-}).optional();
-
-const scopeFields = {
-  projectKey: z.string().min(1).optional().describe('A project key returned for this workspace. Omit if unknown.'),
-  projectRootHints: paths.describe('Additional discovery roots as a JSON array of paths, e.g. ["apps/shop"].'),
-  excludedWorkspaceRoots: paths.describe('Excluded subtrees as a JSON array of paths, e.g. ["archive"].'),
-};
-
-function request(lines: string[]) {
-  return { messages: [{ role: 'user' as const, content: { type: 'text' as const, text: lines.join('\n') } }] };
-}
-
 /** Discovery is static. Only the client can choose to issue a suggested call. */
 export function registerAureliaTaskOrientation(server: McpServer): void {
   server.registerResource('aurelia_mcp_orientation', guideUri, {
@@ -92,7 +66,7 @@ export function registerAureliaTaskOrientation(server: McpServer): void {
     }
     return request([
       'Trace this feature in saved source without making changes. Start with:',
-      oneLine(JSON.stringify({ name: 'aurelia_map', arguments: args })),
+      JSON.stringify({ name: 'aurelia_map', arguments: args }),
       'Keep the same workspace scope. If several projects match, ask which to use and repeat with that projectKey.',
       ...(args.query ? ['For a known file use filePath instead of query. For a caption or handler, locate it in the source first.'] : []),
       'Follow a returned templateCall when relevant. Distinguish where a component is declared from where it is used.',
@@ -111,10 +85,10 @@ export function registerAureliaTaskOrientation(server: McpServer): void {
     },
   }, ({ compareTo, ...scope }) => request([
     'Review a possible migration without changing packages or source. Identify the active interpretation first:',
-    oneLine(JSON.stringify({ name: 'aurelia_framework', arguments: { ...scope, page: { size: 0 } } })),
+    JSON.stringify({ name: 'aurelia_framework', arguments: { ...scope, page: { size: 0 } } }),
     'Resolve any project ambiguity first. Distinguish installed versions from the active rules.',
     compareTo
-      ? `Requested compareTo: ${oneLine(JSON.stringify(compareTo))}. If it is not listed, show the available targets and ask.`
+      ? `Requested compareTo: ${JSON.stringify(compareTo)}. If it is not listed, show the available targets and ask.`
       : 'Show the available targets and ask which to compare before proceeding.',
     'Once a listed target is confirmed, use aurelia_migration with the selected projectKey, the same workspaceRoot, hints and exclusions, and that exact compareTo.',
     'For a router-only target, separate navigation placements from view="rules". Compare the old copied link and written address independently.',
