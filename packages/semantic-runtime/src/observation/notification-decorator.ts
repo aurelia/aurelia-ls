@@ -45,6 +45,25 @@ export function notificationDecorator(
       || !value.initializer || !ts.isVariableDeclarationList(value.parent)) return 'other';
     mutable ||= !(value.parent.flags & ts.NodeFlags.Const);
     node = unwrapExpression(value.initializer);
+    // A locally created no-op isn't a framework decorator just because its
+    // importer calls it "watch". A factory that calls another function,
+    // however, might wrap a real watch. Don't treat it as inert.
+    if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
+      if (mutable) return 'open';
+      return inertFunction(node) ? 'other' : null;
+    }
   }
   return null;
+}
+
+/** Empty decorator or factory returning an empty decorator. No evaluation. */
+function inertFunction(fn: ts.ArrowFunction | ts.FunctionExpression): boolean {
+  if (fn.parameters.some(parameter => parameter.initializer || !ts.isIdentifier(parameter.name))) return false;
+  const { body } = fn;
+  if (ts.isBlock(body) && body.statements.length === 0) return true;
+  const only = ts.isBlock(body) && body.statements.length === 1 ? body.statements[0] : null;
+  const value = !ts.isBlock(body) ? body : only && ts.isReturnStatement(only) ? only.expression : null;
+  if (!value) return false;
+  const returned = unwrapExpression(value);
+  return (ts.isArrowFunction(returned) || ts.isFunctionExpression(returned)) && inertFunction(returned);
 }

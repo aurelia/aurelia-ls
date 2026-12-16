@@ -44,6 +44,7 @@ async function setup(source: string, html = markup, tools?: string, js = false) 
   return {
     plan,
     replace(next: string) { app.save('app.ts', source = next); },
+    replaceProvider(next: string) { app.save(js ? 'tools.js' : 'tools.ts', next); },
     dispose() { runtime.retireWorkspaceIncarnation(); app.dispose(); },
   };
 }
@@ -245,6 +246,44 @@ test.each(['const', 'let', 'inert'])('decorator values forwarded by %s are not n
         expect(edits(field.value).filter(row => row[1] === 'filterChanged')).toHaveLength(mode === 'const' ? 2 : 0);
         expect(edits(watched.value).filter(row => row[3] === 'watch-expression')).toHaveLength(mode === 'const' ? 1 : 0);
       }
+    }
+  } finally { app.dispose(); }
+});
+
+test('a provider-only switch to inert arrow decorators named watch and observable drops only framework edits', async () => {
+  const members = component(`@observable filter = ''; station = 'West';
+    filterChanged() {}
+    @watch('station') assignDesk() {}`).replace(header,
+    `import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
+     import { live as observable, track as watch } from './tools.js';
+     import template from './app.html';`);
+  const real = "export { observable as live } from '@aurelia/runtime'; export { watch as track } from '@aurelia/runtime-html';";
+  const inert = `export const live = (value, context) => {};
+export const track = name => (method, context) => {};`;
+  const app = await setup(members, markup, real, true);
+  try {
+    for (const [provider, count] of [[real, 3], [inert, 2], [real, 3]] as const) {
+      app.replaceProvider(provider);
+      for (const kind of [script, template] as const) {
+        const station = edits((await app.plan(kind, 'station', 'locationName')).value);
+        const filter = edits((await app.plan(kind, 'filter', 'searchText')).value);
+        expect(station).toHaveLength(count);
+        expect(filter).toHaveLength(count);
+        expect(station.some(row => row[3] === 'watch-expression')).toBe(provider === real);
+        expect(filter.some(row => row[1] === 'filterChanged')).toBe(provider === real);
+      }
+    }
+    app.replaceProvider('export const live = function () {}; export const track = function () { return () => {}; };');
+    expect(edits((await app.plan(script, 'station', 'locationName')).value)).toHaveLength(2);
+    for (const track of [
+      'let track = name => () => {};',
+      'const track = chooseDecorator();',
+      'const track = key => frameworkWatch(key);',
+    ]) {
+      app.replaceProvider(`import { watch as frameworkWatch } from '@aurelia/runtime-html';
+        export const live = () => {}; export ${track}`);
+      expect((await app.plan(template, 'station', 'locationName')).value)
+        .toMatchObject({ status: 'not-available', reason: 'unresolved-candidates', edits: [] });
     }
   } finally { app.dispose(); }
 });
