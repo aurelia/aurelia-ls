@@ -159,10 +159,16 @@ refusals are answers: inspect their status and coverage, not just exit code.
 ```
 
 The optional orientation resource is `aurelia://semantic-runtime/orientation`.
-Clients with prompt support can use `aurelia_trace_feature` (supply a
-`query`) or `aurelia_review_migration` (optionally specify `compareTo`).
-Both take an absolute `workspaceRoot` and optional `projectKey`. They
-suggest how to begin; asking for a prompt does not analyze a project.
+Clients with prompt support can use `aurelia_trace_feature` (pass an exact
+`filePath` for a known file or a `query` for a component or route) or
+`aurelia_review_migration` (optionally specify `compareTo`). Both take an
+absolute `workspaceRoot` and optional `projectKey`. Asking for a prompt
+suggests how to begin; it does not analyze the project.
+
+Prompt arguments are strings. To preserve workspace boundaries, encode
+`projectRootHints` and `excludedWorkspaceRoots` as JSON arrays inside
+strings. For example, a **prompt** takes `"excludedWorkspaceRoots":"[\"archive\"]"`;
+the suggested **tool call** uses `"excludedWorkspaceRoots":["archive"]`.
 
 ## Find the right project and file
 
