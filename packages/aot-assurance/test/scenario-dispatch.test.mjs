@@ -60,3 +60,15 @@ test('compiler hook scenarios share a journey but not the build expectation', ()
   assert.throws(() => assertScenarioBuildEvidence('compiler-hooks', compiled), assert.AssertionError);
   assert.throws(() => assertScenarioBuildEvidence('strict-compiler-hooks', fallback), assert.AssertionError);
 });
+
+test('Patchworks requires the watched queue itself, not just its neighbors or a namesake', () => {
+  const check = (artifacts, mode = 'strict', fallbackScope = 'none') =>
+    assertScenarioBuildEvidence('patchworks', { compilation: { mode, fallbackScope }, artifacts });
+  const neighbors = ['repair-desk', 'legacy/repair-slip', 'handoff/parts-list', 'queue/ticket-row']
+    .map(name => ({ definitionName: basename(name), sourceId: name + '.html' }));
+  const queue = { definitionName: 'ticket-queue', sourceId: 'queue/ticket-queue.html' };
+  check([queue, ...neighbors]);
+  assert.throws(() => check(neighbors), assert.AssertionError);
+  assert.throws(() => check(neighbors, 'hybrid', 'template'), assert.AssertionError);
+  assert.throws(() => check([{ ...queue, sourceId: 'archive/ticket-queue.html' }, ...neighbors]), assert.AssertionError);
+});

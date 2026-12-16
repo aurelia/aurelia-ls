@@ -37,6 +37,7 @@ import * as localizedForm from './localized-form-scenario.js';
 import * as composition from './ce-composition-scenario.js';
 import * as milestones from './projects-and-milestones-expectations.js';
 import * as lifetime from './component-lifetime-scenario.js';
+import * as patchworks from './patchworks-scenario.js';
 
 interface ScenarioPlan {
   /** Package-relative override for fixtures outside fixtures/<scenario>. */
@@ -158,6 +159,11 @@ const scenarios: Record<AssuranceScenario, ScenarioPlan> = {
     run: lifetime.runComponentLifetimeLane,
     assertBuild: lifetime.assertComponentLifetimeBuildEvidence,
     assertLane: lifetime.assertComponentLifetimeExpectations,
+  },
+  patchworks: {
+    run: patchworks.runPatchworksLane,
+    assertBuild: patchworks.assertPatchworksBuildEvidence,
+    assertLane: patchworks.assertPatchworksExpectations,
   },
 };
 

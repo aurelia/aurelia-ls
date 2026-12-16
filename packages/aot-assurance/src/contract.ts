@@ -11,6 +11,7 @@ import type { StateStoreListApplicationObservation } from './state-store-list-sc
 import type { LocalizedFormApplicationObservation } from './localized-form-scenario.js';
 import type { CeCompositionApplicationObservation } from './ce-composition-scenario.js';
 import type { ComponentLifetimeObservation } from './component-lifetime-scenario.js';
+import type { PatchworksObservation } from './patchworks-scenario.js';
 import type { PageDelivery, WrittenBuild } from './delivery.js';
 
 export type AssuranceLane = 'jit' | 'aot';
@@ -18,7 +19,7 @@ export const assuranceScenarios = [
   'g0', 'hello-world', 'local-templates', 'built-in-controllers', 'browser-recovery', 'explicit-shadow',
   'compiler-hooks', 'strict-compiler-hooks', 'ordinary-hooks', 'compatible-hooks', 'content-attributes',
   'content-moves', 'routed-storefront', 'state-backed-form', 'state-store-list', 'localized-form',
-  'ce-composition', 'projects-and-milestones', 'component-lifetime',
+  'ce-composition', 'projects-and-milestones', 'component-lifetime', 'patchworks',
 ] as const;
 export type AssuranceScenario = typeof assuranceScenarios[number];
 
@@ -201,6 +202,7 @@ export type ApplicationObservation =
   | LocalizedFormApplicationObservation
   | CeCompositionApplicationObservation
   | ComponentLifetimeObservation
+  | PatchworksObservation
   | ProjectsAndMilestonesApplicationObservation;
 
 export interface CheckpointTranscript {
@@ -233,6 +235,8 @@ export interface LaneBuildReceipt {
 export interface AssuranceReceipt {
   readonly scenario: AssuranceScenario;
   readonly fixture: string;
+  /** Paired index.html, src/ and public/ bytes, not a build configuration or dependency digest. */
+  readonly sourceTree: string;
   readonly builds: readonly [LaneBuildReceipt, LaneBuildReceipt];
   readonly transcripts: readonly [LaneTranscript, LaneTranscript];
   readonly aot: AotBuildEvidence;
