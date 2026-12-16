@@ -29,7 +29,7 @@ test('the private task menu and CLI deliver the same selected facts and text', a
     const listed = await client.listTools();
     expect(listed.tools.map(t => t.name).sort()).toEqual([
       'aurelia_check', 'aurelia_explain', 'aurelia_find_guidance', 'aurelia_framework',
-      'aurelia_read_guidance', 'aurelia_rename', 'aurelia_router_migration',
+      'aurelia_map', 'aurelia_migration', 'aurelia_read_guidance', 'aurelia_rename',
     ]);
     const requests = [
       { name: 'aurelia_rename', arguments: { ...position, page: { size: 1 } } },
@@ -37,8 +37,11 @@ test('the private task menu and CLI deliver the same selected facts and text', a
       { name: 'aurelia_explain', arguments: { filePath: 'src/product-card.html', line: 2, character: 10 } },
       { name: 'aurelia_check', arguments: { page: { size: 0 } } },
       { name: 'aurelia_framework', arguments: { filePath: position.filePath } },
-      { name: 'aurelia_router_migration', arguments: { compareTo: 'redesign-2595-a46dfd2565' } },
+      { name: 'aurelia_migration', arguments: { compareTo: 'redesign-2595-a46dfd2565' } },
       { name: 'aurelia_rename', arguments: { ...position, character: 29, newName: 'public-label' } },
+      { name: 'aurelia_migration', arguments: { compareTo: '2.0.0-rc.1' } },
+      { name: 'aurelia_check', arguments: { view: 'summary' } },
+      { name: 'aurelia_map', arguments: { filePath: 'src/product-card.html' } },
     ].map(request => ({ ...request, arguments: { ...request.arguments, workspaceRoot: root } }));
     const replies = [];
     for (const request of requests) replies.push(await ask(client, request.name, request.arguments));
@@ -77,7 +80,7 @@ test('the private task menu and CLI deliver the same selected facts and text', a
     expect(alias.text).not.toContain('src/product-card.html');
     await ask(client, rename.name, rename.arguments, true);
     await ask(client, 'aurelia_check', { workspaceRoot: root, queryKind: 'routes' }, true);
-    const unsupported = spawnSync(process.execPath, [cli, '--tasks', 'router-migration',
+    const unsupported = spawnSync(process.execPath, [cli, '--tasks', 'migration',
       '--compareTo', 'redesign-2595', '--siteId', 'example', '--detail', 'compact'], { cwd: root, encoding: 'utf8' });
     expect(unsupported.status).toBe(1);
     expect(unsupported.stderr).toContain('detail: unsupported projection detail; use full.');

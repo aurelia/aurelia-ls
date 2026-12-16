@@ -6,7 +6,6 @@ import {
   bindSemanticRuntimePageInput,
   pageSemanticRuntimeRows,
   type ManagedSemanticWorkspaceOperationContext as Context,
-  type SemanticAppDiagnosticsResult,
   type SemanticRuntimeAnswer,
   type SemanticRuntimePageInput,
   type SemanticRuntimeSourceCursorInput,
@@ -28,7 +27,7 @@ type PointTask = SourceTask & Required<Pick<SemanticRuntimeSourceCursorInput, 'f
 const policy = { maxSize: 20, maxRowsJsonBytes: 16 * 1024 };
 const defaults = { inquiryProfile: 'mcp-orientation', appRetention: 'retain-app', pagePolicy: policy } as const;
 
-function finish(
+export function finishSourceTask(
   name: string, input: SourceTask, projectKey: string,
   answer: SemanticRuntimeAnswer<unknown>, value: object, lines: string[],
 ) {
@@ -60,9 +59,9 @@ export async function renameTask(
     page: newName == null ? { size: page?.size ?? 8, cursor: page?.cursor } : { size: 0 },
   }) as SemanticRuntimeAnswer<SemanticTemplateReferencesResult>;
   const name = 'aurelia_rename';
-  if (refs.result !== Result.Answered) return finish(name, input, projectKey, refs, {}, []);
+  if (refs.result !== Result.Answered) return finishSourceTask(name, input, projectKey, refs, {}, []);
   if (newName != null && page?.cursor != null && (refs.selection !== Selection.Exact || !refs.value.origin)) {
-    return finish(name, input, projectKey, {
+    return finishSourceTask(name, input, projectKey, {
       ...refs, result: Result.Invalid, selection: Selection.NotApplicable, coverage: Coverage.NotApplicable,
       summary: 'The original rename target is no longer selected. Restart without a cursor.', page: null,
     }, {}, []);
@@ -75,14 +74,14 @@ export async function renameTask(
       ...referenceLines(value),
       ...(newName == null && refs.selection === Selection.Exact ? ['Add newName to request a plan.'] : []),
     ];
-    return finish(name, input, projectKey, refs,
+    return finishSourceTask(name, input, projectKey, refs,
       { ...value, candidateRows: value.candidateRows.slice(0, 5), candidateCount: value.candidateRows.length }, lines);
   }
   const plan = await context.runtime.answerAppQuery({
     ...common, newName,
     kind: refs.value.origin === 'typescript-member' ? Query.TemplateRenameFromTypeScript : Query.TemplateRename,
   }) as SemanticRuntimeAnswer<SemanticTemplateRenameResult>;
-  if (plan.result !== Result.Answered) return finish(name, input, projectKey, plan, {}, []);
+  if (plan.result !== Result.Answered) return finishSourceTask(name, input, projectKey, plan, {}, []);
   if (!plan.analysisBasis) throw new Error('Rename plan is missing its source revision.');
   const { edits, candidateRows } = plan.value;
   const window = pageSemanticRuntimeRows(edits, bindSemanticRuntimePageInput({
@@ -93,7 +92,7 @@ export async function renameTask(
     orderingKey: 'task-rename-edits-v1',
   }, policy));
   if (window.page.cursorProblem) {
-    return finish(name, input, projectKey, {
+    return finishSourceTask(name, input, projectKey, {
       ...plan, result: Result.Invalid, selection: Selection.NotApplicable, coverage: Coverage.NotApplicable,
       summary: window.page.cursorProblem.message, page: window.page,
     }, {}, []);
@@ -108,22 +107,7 @@ export async function renameTask(
   if (plan.value.reason && plan.value.displayText !== plan.summary) lines.push(plan.value.displayText);
   if (edits.length > window.rows.length) lines.push('Partial page. Inspect all edits before changing source.');
   if (edits.length) lines.push('After saving, run aurelia_check for the active project.');
-  return finish(name, input, projectKey, { ...plan, page: window.page }, value, lines);
-}
-
-export async function checkTask(context: Context, projectKey: string, input: SourceTask) {
-  const { filePath, page } = input;
-  const result = await context.runtime.answerAppQuery({
-    ...defaults, projectKey, kind: Query.AppDiagnostics, sourceFile: filePath ? { filePath } : undefined,
-    page: { size: page?.size ?? 8, cursor: page?.cursor },
-  }) as SemanticRuntimeAnswer<SemanticAppDiagnosticsResult>;
-  if (result.result !== Result.Answered) return finish('aurelia_check', input, projectKey, result, {}, []);
-  const { rows, typeScript, displayText } = result.value;
-  const findings = rows.map(({ source, summary, severity, diagnosticKind, diagnosticDomain, typeScriptDiagnosticCode, frameworkErrorCode, missingInputs }) =>
-    ({ source, summary, severity, diagnosticKind, diagnosticDomain, typeScriptDiagnosticCode, frameworkErrorCode, missingInputs }));
-  const lines = [filePath ? 'File: ' + filePath : 'Scope: selected project.', ...displayText.split('\n'),
-    ...findings.map(row => `${sourceLocation(row.source)} [${row.severity} ${row.frameworkErrorCode ?? row.typeScriptDiagnosticCode ?? row.diagnosticKind}] ${row.summary}`)];
-  return finish('aurelia_check', input, projectKey, result, { filePath, typeScript, displayText, rows: findings }, lines);
+  return finishSourceTask(name, input, projectKey, { ...plan, page: window.page }, value, lines);
 }
 
 // At a command or its target the selected token and the authored value
@@ -149,7 +133,7 @@ export async function explainTask(context: Context, projectKey: string, input: P
   const answer = await context.runtime.answerAppQuery({
     ...defaults, projectKey, kind: Query.TemplateCursorInfo, cursor: { filePath, line, character },
   }) as SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>;
-  if (answer.result !== Result.Answered) return finish('aurelia_explain', input, projectKey, answer, {}, []);
+  if (answer.result !== Result.Answered) return finishSourceTask('aurelia_explain', input, projectKey, answer, {}, []);
   const { displayText, activeSource, selectedDefinition, selectedBindable, selectedRouteTarget,
     selectedMember, missingInputs, sharedOwnerContexts, siteKind, uncertainty, diagnostics } = answer.value;
   const details = displayText.split('\n');
@@ -178,7 +162,7 @@ export async function explainTask(context: Context, projectKey: string, input: P
     details.push(`${sourceLocation(row.source)} [${row.severity}] ${diagnosticMessage(row.summary)}`);
   }
   if (shown.length < diagnostics.length) details.push(`Showing ${shown.length} of ${diagnostics.length} cursor diagnostics.`);
-  return finish('aurelia_explain', input, projectKey, answer, {
+  return finishSourceTask('aurelia_explain', input, projectKey, answer, {
     activeSource, selectedDefinition, selectedBindable, selectedRouteTarget, selectedMember,
     ...(attributeValueSource ? { attributeValueSource, checkCall } : {}),
     missingInputs, siteKind, uncertainty, sharedOwnerContexts: sharedOwnerContexts?.slice(0, 8),

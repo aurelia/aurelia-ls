@@ -86,6 +86,9 @@ export async function runAureliaCli(args: readonly string[], defaultMode: Output
         return;
       }
       const { input, outputMode } = parseInvocation(operation, args.slice(1), defaultMode);
+      if (operation.name === 'aurelia_check' && (input.view === 'baseline' || input.since != null)) {
+        throw new Error('Diagnostic comparisons need one retained session. Use --tasks --jsonl for both the baseline and the check after saving.');
+      }
       normalizeInvocationPaths(input, cwd, tasks && 'workspaceRoot' in operation.inputSchema.shape);
       const result = await operation.invoke(input);
       const output = outputMode === 'text'
@@ -253,12 +256,18 @@ function taskUsage(operations: readonly AureliaToolOperation[]): string {
     'Saved files. Workspace defaults to the current directory. No project execution or writes.',
     ...operations.map(tool => commandName(tool.name) + ': ' + tool.description),
     'Examples (zero-based UTF-16 line and character):',
+    '  au-query --tasks map --view projects',
+    '  au-query --tasks map --query invoice',
+    '  au-query --tasks check --view summary',
     '  au-query --tasks check --filePath src/app.html',
+    '  au-query --tasks framework',
+    '  au-query --tasks migration --compareTo 2.0.0-rc.2',
     '  au-query --tasks explain --filePath src/app.html --line 2 --character 12',
     '  au-query --tasks rename --filePath src/item.ts --line 5 --character 4 --newName title',
     '  au-query --tasks find-guidance --query "custom element"',
     'Use <command> --help [--json] for its inputs. Pass --json for structured content or --input - for stdin.',
     'au-query --tasks --jsonl accepts one {"name":"…","arguments":{…}} per line in a retained session.',
+    'For a before/after check use view=baseline in that session, save your edits, then send its compareCall.',
   ].join('\n');
 }
 

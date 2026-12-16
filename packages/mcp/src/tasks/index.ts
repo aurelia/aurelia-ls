@@ -5,20 +5,23 @@ import {
   SEMANTIC_FRAMEWORK_TARGETS,
   SEMANTIC_ROUTER_MIGRATION_KINDS,
   SEMANTIC_ROUTER_MIGRATION_STATUSES,
-  SEMANTIC_ROUTER_MIGRATION_TARGETS,
+  SEMANTIC_MIGRATION_AREAS,
+  isRouterRedesignProfile,
   type ManagedSemanticWorkspaceOperationContext as Context,
   type SemanticAuthoredSourceOwner,
 } from '@aurelia-ls/semantic-runtime';
 import type { SemanticRuntimeSessionRegistry } from '../session-registry.js';
 import { defineAureliaOperation as operation, projectAureliaMcpToolResult, type AureliaToolOperation } from '../tools.js';
-import { checkTask, explainTask, renameTask } from './source.js';
+import { createCheckTask } from './check.js';
+import { explainTask, renameTask } from './source.js';
 import { frameworkTask } from './framework.js';
-import { routerTask } from './router.js';
+import { migrationTask } from './migration.js';
 import { guidanceTasks } from './guidance.js';
 import { mapTask } from './map.js';
 import { selectProject, type ProjectInput, type TaskResult } from './selection.js';
 
-type Task<T> = (context: Context, key: string, input: T, owner?: SemanticAuthoredSourceOwner) => TaskResult | Promise<TaskResult>;
+type Prepared = TaskResult & { readonly validated?: () => void };
+type Task<T> = (context: Context, key: string, input: T, owner?: SemanticAuthoredSourceOwner) => Prepared | Promise<Prepared>;
 
 const file = z.string().min(1).describe('File path relative to workspaceRoot, or absolute.');
 const project = {
@@ -40,22 +43,26 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
   function run<T extends ProjectInput>(name: string, task: Task<T>) {
     return async (input: T) => {
       const filePath = input.filePath ? path.resolve(input.workspaceRoot, input.filePath) : undefined;
-      return sessions.run({ workspaceRoot: input.workspaceRoot }, async (context, workspaceDescriptor) => {
+      const response = await sessions.run({ workspaceRoot: input.workspaceRoot }, async (context, workspaceDescriptor) => {
         const scope = { ...input, workspaceRoot: workspaceDescriptor.workspaceRoot, filePath };
         // A selected app's migration may contain observed dependencies
         // authored by another project. SR validates this filter against
         // the inventory itself, not just the file's authoring scope.
-        const selected = name === 'aurelia_router_migration' && scope.projectKey
+        const selected = name === 'aurelia_migration' && scope.projectKey
+          && 'compareTo' in scope && isRouterRedesignProfile(scope.compareTo)
           ? { projectKey: scope.projectKey } : selectProject(context, scope, name);
-        const { answer, text } = 'answer' in selected ? selected
+        const { answer, text, validated }: Prepared = 'answer' in selected ? selected
           : await task(context, selected.projectKey, scope, selected.owner);
         const { continuations: _expertOnly, value, ...envelope } = answer;
-        return projectAureliaMcpToolResult({
+        const reply = projectAureliaMcpToolResult({
           tool: name, workspaceRoot: workspaceDescriptor.workspaceRoot, workspaceDescriptor,
           generatedAt: new Date().toISOString(),
           value: { ...envelope, value: { ...('projectKey' in selected ? { projectKey: selected.projectKey } : {}), ...value as object } },
         }, text);
+        return { reply, validated };
       });
+      response.validated?.();
+      return response.reply;
     };
   }
   return [
@@ -75,26 +82,30 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
       'Inspect a binding, event, member, custom element, attribute or route at a template cursor.',
       position, run('aurelia_explain', explainTask)),
     operation('aurelia_check', 'Check saved sources',
-      'Check a project or file for Aurelia template and TypeScript diagnostics after edits.',
-      { ...project, filePath: file.optional().describe('Limit diagnostics to this file.'), page },
-      run('aurelia_check', checkTask)),
-    operation('aurelia_framework', 'Review framework versions',
-      'Identify installed packages and active compiler rules. Compare a release or development profile without switching.',
-      { ...project, filePath: file.optional().describe('Select the project owning this file. Reviews the entire project.'),
-        compareTo: z.enum(['installed', ...SEMANTIC_FRAMEWORK_TARGETS]).optional().describe('Optional comparison profile.'), page },
-      run('aurelia_framework', frameworkTask)),
-    operation('aurelia_router_migration', 'Review router migration',
-      'Compare template links, calls and guard redirects with an unpublished router proposal. Use siteId alone for a read-only change review across mounts and old URLs.',
-      { ...project, filePath: file.optional().describe('Filter to navigation in one file.'),
-        offset: z.number().int().nonnegative().optional().describe('UTF-16 offset in filePath.'),
-        compareTo: z.enum(SEMANTIC_ROUTER_MIGRATION_TARGETS).describe(`Pinned target; latest: ${LATEST_ROUTER_MIGRATION_TARGET}.`),
-        kind: z.enum(SEMANTIC_ROUTER_MIGRATION_KINDS).optional().describe('Filter by operation family.'),
-        status: z.enum(SEMANTIC_ROUTER_MIGRATION_STATUSES).optional().describe('Filter by placement outcome.'),
-        siteId: z.string().min(1).max(128).optional().describe('Use alone to inspect every placement and review a possible source change. No writes.'),
-        detail: z.literal('full').optional().describe('Use full with siteId only. Follow proofCall for detailed destinations and their declarations.'),
-        rowId: z.string().min(1).max(128).optional().describe('Inspect one placement with the returned rowId.'),
+      'Check a project or file for Aurelia and TypeScript diagnostics. Omit filePath to include other files affected by an edit. Group results or compare saved checks in this session.',
+      { ...project, filePath: file.optional().describe('Workspace-relative or absolute. This file only, not its consumers.'),
+        view: z.enum(['summary', 'baseline']).optional().describe('Omit for rows. Group with summary or take a baseline before edits (no page).'),
+        since: z.string().min(1).max(128).optional().describe('Baseline ID from this session and scope. Omit view.'),
         page },
-      run('aurelia_router_migration', routerTask)),
+      run('aurelia_check', createCheckTask())),
+    operation('aurelia_framework', 'Identify the active framework',
+      'Inspect installed packages, active rules and available comparison targets. Use aurelia_migration to assess changes.',
+      { ...project, filePath: file.optional().describe('Workspace-relative or absolute. Selects a project, not a row filter.'), page },
+      run('aurelia_framework', frameworkTask)),
+    operation('aurelia_migration', 'Assess migration to a framework target',
+      'Compare saved code with a release or development profile without switching. Start with compareTo from aurelia_framework. Router-only proposals include links, calls, guards and URL history. No writes.',
+      { ...project, compareTo: z.enum(['installed', ...SEMANTIC_FRAMEWORK_TARGETS])
+          .describe('Exact target, not a package range. Latest router-only proposal: ' + LATEST_ROUTER_MIGRATION_TARGET + '.'),
+        area: z.enum(SEMANTIC_MIGRATION_AREAS).optional().describe('Omit for all assessed areas. Router proposals cover routing only.'),
+        filePath: file.optional().describe('Workspace-relative or absolute. Filter to evidence in this file.'),
+        status: z.enum(SEMANTIC_ROUTER_MIGRATION_STATUSES).optional().describe('Rule site or placement outcome. not-ours is router-only.'),
+        rowId: z.string().min(1).max(128).optional().describe('Inspect one returned rule finding or placement. Drop other filters.'),
+        offset: z.number().int().nonnegative().optional().describe('Router proposal: UTF-16 offset in filePath.'),
+        kind: z.enum(SEMANTIC_ROUTER_MIGRATION_KINDS).optional().describe('Router proposal: filter by operation family.'),
+        siteId: z.string().min(1).max(128).optional().describe('Router proposal: keep compareTo and projectKey, drop filters. Review across all mounts.'),
+        detail: z.literal('full').optional().describe('Router proposal: follow proofCall with siteId for full destinations and declarations.'),
+        page },
+      run('aurelia_migration', migrationTask)),
     ...guidanceTasks(),
   ];
 }
