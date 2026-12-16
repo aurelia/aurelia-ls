@@ -16,7 +16,7 @@ import {
 } from '@aurelia-ls/semantic-runtime';
 import { editReviewLines, oneLine, outcomeLines, readRouterMigration } from '../router-migration.js';
 
-interface RouterTaskInput {
+export interface RouterTaskInput {
   readonly workspaceRoot: string;
   readonly compareTo: SemanticRouterMigrationTarget;
   readonly filePath?: string;
@@ -29,6 +29,7 @@ interface RouterTaskInput {
   readonly page?: SemanticRuntimePageInput;
 }
 
+const scopeLabel = 'Router-only preview (#2595), not GA or a full framework review.';
 const pagePolicy = { maxSize: 8, maxRowsJsonBytes: 32 * 1024 };
 
 // Leave room for scope, the decision and follow-up selectors on short
@@ -82,9 +83,13 @@ function preview(review: SemanticRouterMigrationEditResult, projection: 'roles' 
   };
 }
 
+function count(value: number, unit: string): string {
+  return `${value} ${unit}${value === 1 ? '' : 's'}`;
+}
+
 function counts(label: string, c: SemanticRouterMigrationCounts): string {
-  return `${label}: ${c.rows} placements / ${c.sites} sites; ${c.changed} changed, ${c.unchanged} unchanged, `
-    + `${c.unknown} unknown, ${c.notOurs} not ours, ${c.gap} gaps.`;
+  return `${label}: ${count(c.sites, 'site')}; ${count(c.rows, 'placement')} (${c.changed} changed, ${c.unchanged} unchanged, `
+    + `${c.unknown} unknown, ${c.notOurs} not ours, ${count(c.gap, 'gap')}).`;
 }
 
 /** Present SR's placement page as authored decisions. Context rows are never
@@ -106,15 +111,17 @@ export function routerTask(
     source: filePath == null ? undefined : { filePath, offset },
   }, pagePolicy);
   const { rows, ...inventory } = answer.value;
+  const summary = `${scopeLabel} ${advice == null ? '' : 'Status counts are by placement. '}${answer.summary}`;
+  const report = { area: 'routing', ...inventory, summary };
   const { totals, selected, pageCounts, revision, targetRevision, activeProfile, manualChecks } = inventory;
   if (advice == null) {
     return {
-      answer: { ...answer, value: { ...inventory, sites: [], guidance: null, nextCall: null, siteCall: null, proofCall: null, editReview: null } },
-      text: oneLine(`${answer.result}: ${answer.summary} Restart without IDs or a cursor.`),
+      answer: { ...answer, summary, value: { ...report, sites: [], guidance: null, nextCall: null, siteCall: null, proofCall: null, editReview: null } },
+      text: oneLine(`${answer.result}: ${summary} Restart without IDs or a cursor.`),
     };
   }
   const call = (selectors: Partial<RouterTaskInput>) => ({
-    name: 'aurelia_router_migration', arguments: { workspaceRoot, projectKey, compareTo, ...selectors },
+    name: 'aurelia_migration', arguments: { workspaceRoot, projectKey, compareTo, area: 'routing', ...selectors },
   });
   const nextCall = next && call({ filePath, offset, kind, status, siteId, rowId, page: next });
   const siteCall = site && call(site);
@@ -129,6 +136,7 @@ export function routerTask(
   const file = (name: string) => path.relative(workspaceRoot, name).split(path.sep).join('/');
   const location = (source: SemanticRouterMigrationSource) => `${file(source.filePath)}@${source.start}..${source.end}`;
   const lines: string[] = [];
+  const unpaired = new Map<string, SemanticRouterMigrationEntry>();
 
   function placement(row: SemanticRouterMigrationEntry, neighbor: boolean) {
     const full = detail && !neighbor && !summarizeRows;
@@ -169,8 +177,8 @@ export function routerTask(
     const identity = { id, status, owner, placement, installedVersion, activeProfile, reason, alternatives, manualChecks, omissions };
     if (decision) {
       // A refusal before a trial can have no corresponding proof rows.
-      return decision.placements.some(p => p.rowId === id) ? identity
-        : { ...identity, before: reading(before), after: reading(after), legacy: reading(legacy) };
+      if (!decision.placements.some(p => p.rowId === id)) unpaired.set(id, row);
+      return identity;
     }
     return {
       ...identity, ...(full ? { ownerSource, placementSource, registration } : {}),
@@ -184,6 +192,10 @@ export function routerTask(
     group.push(row);
     groups.set(row.siteId, group);
   }
+  // File, offset, kind and site select complete authored operations. Even a
+  // singleton result can hide dissent under a placement-level status or rowId.
+  const filteredPlacements = status != null || rowId != null;
+  const pagedSharedSites = selected.rows > selected.sites && selected.rows > rows.length;
   let contextBytes = 16 * 1024;
   const sites = [...groups].map(([key, group]) => {
     const { source, operation, kind, text } = group[0]!;
@@ -191,7 +203,7 @@ export function routerTask(
     const related: SemanticRouterMigrationEntry[] = [];
     // A status or exact-row filter can hide a counterexample. Read only the
     // first bounded page of each distinct site; never walk the inventory.
-    if (totals.rows > totals.sites && (status != null || rowId != null || selected.rows > rows.length)) {
+    if (totals.rows > totals.sites && (filteredPlacements || pagedSharedSites)) {
       if (siteId != null && rowId == null && status == null) {
         siteCounts = selected;
       } else {
@@ -228,10 +240,24 @@ export function routerTask(
     };
   });
   lines.push(...manualChecks);
-  if (nextCall) lines.push('Next call: ' + JSON.stringify(nextCall));
+  // A pre-trial refusal carries its unedited readings on the site instead.
+  // Keep those under the same display budget as the decision's paired rows.
+  function withUnpaired(project: typeof reading | typeof direct) {
+    if (!unpaired.size) return sites;
+    return sites.map(site => ({
+      ...site,
+      placements: site.placements.map(item => {
+        const row = unpaired.get(item.id);
+        return row == null ? item : {
+          ...item, before: project(row.before), after: project(row.after), legacy: project(row.legacy),
+        };
+      }),
+    }));
+  }
   // Never send just the first few mounts. Keep every trial arm and
   // the complete decision; defer URL detail together, not role by role.
-  const wide = decision && Buffer.byteLength(JSON.stringify([decision.placements, sites])) > inlinePlacementBytes;
+  const compact = withUnpaired(reading);
+  const wide = decision && Buffer.byteLength(JSON.stringify([decision.placements, compact])) > inlinePlacementBytes;
   const view = wide && review ? preview(review, 'direct') : decision ?? editReview;
   let guidance = advice;
   if (decision) {
@@ -243,19 +269,21 @@ export function routerTask(
     guidance += ' Direct navigation only in the structured rows. Use rowId alone for the full reading.';
   }
   const header = [
+    scopeLabel,
     `Saved projectKey=${projectKey} · ${inventory.projectRoot} · coverage=${answer.coverage}`,
     `Active: ${activeProfile} → proposal only: ${compareTo} at ${targetRevision}`,
     counts('Project', totals),
-    counts('Selected', selected) + ` Page: ${pageCounts.rows} placements / ${pageCounts.sites} sites.`,
+    counts('Selected', selected) + ` Page: ${count(pageCounts.rows, 'placement')} / ${count(pageCounts.sites, 'site')}.`,
     'Workspace-relative paths @ UTF-16 start..end (exclusive). A site can span statuses and pages.',
     guidance,
     ...(siteCall ? ['Site call: ' + JSON.stringify(siteCall)] : []),
+    ...(nextCall ? ['Next call: ' + JSON.stringify(nextCall)] : []),
     ...editReviewLines(editReview, location),
     ...(proofCall ? ['Proof call: ' + JSON.stringify(proofCall)] : []),
   ];
   return {
-    answer: { ...answer, value: {
-      ...inventory, guidance, nextCall, siteCall, proofCall, editReview: view, sites,
+    answer: { ...answer, summary, value: {
+      ...report, guidance, nextCall, siteCall, proofCall, editReview: view, sites: wide ? withUnpaired(direct) : compact,
     } },
     text: [...header, ...lines].map(oneLine).join('\n'),
   };
