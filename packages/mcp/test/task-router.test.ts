@@ -110,6 +110,22 @@ new Aurelia().register(StandardConfiguration,RouterConfiguration).app({host:docu
     }] }] });
     expect(row.text).toContain('app.ts@');
     expect(row.text).toContain('LegacyUrlSyntax');
+    // More mounts can fit the semantic proof budget but still overflow a
+    // short client response. Keep every placement, not a prefix of them.
+    const extra = Array.from({ length: 3 }, (_, i) => `
+@route({routes:[{id:'reports',path:'archive',component:Archive},{id:'other',path:'reports',component:Report}]})
+@customElement({name:'other-${i}-app',template}) export class Other${i} {}
+new Aurelia().register(StandardConfiguration,RouterConfiguration).app({host:document.body, component:Other${i}}).start();`).join('');
+    app.save('app.ts', script + extra);
+    const wide = await ask({ ...byStatus, offset: 5, page: { size: 1 } });
+    const five = await ask({ siteId: wide.text.match(/siteId=(\S+)/u)![1]! });
+    expect(five.answer.value).toMatchObject({
+      selected: { rows: 5 }, sites: [{ placements: expect.arrayContaining([expect.objectContaining({ owner: 'Second' })]) }],
+      editReview: { status: 'refused', edit: null },
+      proofCall: { arguments: { detail: 'full' } },
+      guidance: expect.stringContaining('Direct navigation only'),
+    });
+    expect(five.text).toContain('Proof call: ');
     app.save('app.ts', script.replace("id:'reports'", "id:'records'"));
     for (const selector of [{ rowId }, { siteId }, next.arguments]) {
       const stale = await ask(selector);

@@ -108,7 +108,11 @@ refusals are answers: inspect their status and coverage, not just exit code.
   (before, proposed and legacy, each with and without the edit). A refusal
   can precede any trial; never infer a recommendation from an alternative.
   The compact readings preserve URL roles separately but omit declarations,
-  secondary route IDs, empty parameter maps and default viewports. Equal
+  secondary route IDs, empty parameter maps and default viewports. If the
+  placement data would exceed 7 KiB, the structured preview labels its
+  readings **Direct navigation only**. All mounts remain, but the other
+  URL roles require the detailed response. This display allowance is not
+  an edit limit or a guarantee about a client's context window. Equal
   component names do **not** establish identity. Follow `proofCall` (same
   fresh, unfiltered site with `detail: "full"`, CLI `--detail full --json`)
   for verbose structured evidence, including declaration locations.

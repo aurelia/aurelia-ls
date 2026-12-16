@@ -31,6 +31,10 @@ interface RouterTaskInput {
 
 const pagePolicy = { maxSize: 8, maxRowsJsonBytes: 32 * 1024 };
 
+// Leave room for scope, the decision and follow-up selectors on short
+// clients. This only changes presentation, never admission or paging.
+const inlinePlacementBytes = 7 * 1024;
+
 // The site answer used to serialize the same declarations for every
 // URL role and then repeat all three unedited readings in the rows.
 // Keep each role distinct, even when two components have the same name.
@@ -59,14 +63,21 @@ function reading(value: SemanticRouterMigrationOutcome | null) {
   };
 }
 
-function preview(review: SemanticRouterMigrationEditResult) {
+function direct(value: SemanticRouterMigrationOutcome | null) {
+  if (!value) return null;
+  const { disposition, href, address, destination } = value;
+  return { disposition, href, address, destination: destination && { component: destination.component } };
+}
+
+function preview(review: SemanticRouterMigrationEditResult, projection: 'roles' | 'direct') {
+  const project = projection === 'roles' ? reading : direct;
   const { projectRoot: _root, totals: _totals, placements, ...decision } = review;
   return {
     ...decision,
     placements: placements.map(row => ({
       rowId: row.rowId, owner: row.owner, placement: row.placement,
-      before: reading(row.before), after: reading(row.after), legacy: reading(row.legacy),
-      editedBefore: reading(row.editedBefore), editedAfter: reading(row.editedAfter), editedLegacy: reading(row.editedLegacy),
+      before: project(row.before), after: project(row.after), legacy: project(row.legacy),
+      editedBefore: project(row.editedBefore), editedAfter: project(row.editedAfter), editedLegacy: project(row.editedLegacy),
     })),
   };
 }
@@ -109,28 +120,15 @@ export function routerTask(
   const siteCall = site && call(site);
   // Only project a decision the shared reader has already issued. A
   // proof request goes through the same inventory and whole-site checks.
-  const decision = !input.detail && editReview && editReview.status !== 'omitted' ? preview(editReview) : null;
+  const review = !input.detail && editReview && editReview.status !== 'omitted' ? editReview : null;
+  const decision = review && preview(review, 'roles');
   const proofCall = decision && call({ siteId: decision.siteId, detail: 'full', page: { size: pagePolicy.maxSize } });
   const summarizeRows = wholeSite && !input.detail && rows.length > 0 && (editReview?.status === 'omitted'
     || (!editReview && (page?.cursor != null || rows.length < selected.rows)));
-  const guidance = advice + (decision
-    ? ' Static preview. Recheck old text. Roles omit declarations, secondary IDs, default viewport and empty parameters.'
-      + ' Names alone do not prove identity. Use proofCall for full structured details.'
-    : summarizeRows ? ' Use rowId alone to inspect a placement in detail.' : '');
   const detail = siteId != null || rowId != null;
   const file = (name: string) => path.relative(workspaceRoot, name).split(path.sep).join('/');
   const location = (source: SemanticRouterMigrationSource) => `${file(source.filePath)}@${source.start}..${source.end}`;
-  const lines = [
-    `Saved projectKey=${projectKey} · ${inventory.projectRoot} · coverage=${answer.coverage}`,
-    `Active: ${activeProfile} → proposal only: ${compareTo} at ${targetRevision}`,
-    counts('Project', totals),
-    counts('Selected', selected) + ` Page: ${pageCounts.rows} placements / ${pageCounts.sites} sites.`,
-    'Workspace-relative paths @ UTF-16 start..end (exclusive). A site can span statuses and pages.',
-    guidance,
-    ...(siteCall ? ['Site call: ' + JSON.stringify(siteCall)] : []),
-    ...editReviewLines(editReview, location),
-    ...(proofCall ? ['Proof call: ' + JSON.stringify(proofCall)] : []),
-  ];
+  const lines: string[] = [];
 
   function placement(row: SemanticRouterMigrationEntry, neighbor: boolean) {
     const full = detail && !neighbor && !summarizeRows;
@@ -151,7 +149,7 @@ export function routerTask(
       if (!full) {
         lines.push(`  ${label} [${disposition}]: ${summary}`);
         const { href, address, previousHref, previousAddress } = value;
-        if (summarizeRows) return { disposition, summary };
+        if (summarizeRows) return direct(value);
         return { disposition, summary, href, address, previousHref, previousAddress };
       }
       lines.push(...outcomeLines(label, value, location).map(line => '  ' + line));
@@ -231,10 +229,34 @@ export function routerTask(
   });
   lines.push(...manualChecks);
   if (nextCall) lines.push('Next call: ' + JSON.stringify(nextCall));
+  // Never send just the first few mounts. Keep every trial arm and
+  // the complete decision; defer URL detail together, not role by role.
+  const wide = decision && Buffer.byteLength(JSON.stringify([decision.placements, sites])) > inlinePlacementBytes;
+  const view = wide && review ? preview(review, 'direct') : decision ?? editReview;
+  let guidance = advice;
+  if (decision) {
+    guidance += wide
+      ? ' Direct navigation only in the structured preview. Use proofCall for all URL roles and declarations before acting.'
+      : ' Roles omit declarations, secondary IDs, default viewport and empty parameters. Use proofCall for full structured details.';
+    guidance += ' Recheck old text. Names alone do not prove identity.';
+  } else if (summarizeRows) {
+    guidance += ' Direct navigation only in the structured rows. Use rowId alone for the full reading.';
+  }
+  const header = [
+    `Saved projectKey=${projectKey} · ${inventory.projectRoot} · coverage=${answer.coverage}`,
+    `Active: ${activeProfile} → proposal only: ${compareTo} at ${targetRevision}`,
+    counts('Project', totals),
+    counts('Selected', selected) + ` Page: ${pageCounts.rows} placements / ${pageCounts.sites} sites.`,
+    'Workspace-relative paths @ UTF-16 start..end (exclusive). A site can span statuses and pages.',
+    guidance,
+    ...(siteCall ? ['Site call: ' + JSON.stringify(siteCall)] : []),
+    ...editReviewLines(editReview, location),
+    ...(proofCall ? ['Proof call: ' + JSON.stringify(proofCall)] : []),
+  ];
   return {
     answer: { ...answer, value: {
-      ...inventory, sites, guidance, nextCall, siteCall, proofCall, editReview: decision ?? editReview,
+      ...inventory, guidance, nextCall, siteCall, proofCall, editReview: view, sites,
     } },
-    text: lines.map(oneLine).join('\n'),
+    text: [...header, ...lines].map(oneLine).join('\n'),
   };
 }
