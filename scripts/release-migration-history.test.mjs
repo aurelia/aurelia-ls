@@ -72,6 +72,42 @@ test('hold one placement change at identical leaf offsets and distinguish the in
   }
 });
 
+test('flip only the second mount id and reverse it independently of unrelated text', t => {
+  const { root, read } = workspace(t);
+  const h = migrationHistory(root);
+  const initial = h.inspect();
+  const menu = read('app.html');
+  assert.throws(() => h.save('dissent'), /exactly one/);
+  const matched = h.save('matched');
+  assert.deepEqual(matched.changed, ['apps/beta/src/branches.ts']);
+  const branches = read('branches.ts');
+  const archive = "{ id: 'reports', path: 'archive', component: BranchArchive }";
+  const leaf = "{ path: 'new', component: Leaf }";
+  assert.equal(branches.split(leaf + ',\n  ' + archive).length, 3);
+  assert(read('leaf.html').includes('id="parent" load="../reports"'));
+  assert(branches.includes("sibling() { return this.local.load('../reports'); }"));
+
+  const dissent = h.save('dissent');
+  const changed = read('branches.ts');
+  const south = changed.indexOf("id: 'records'");
+  assert(south > changed.indexOf('export class North') && south < changed.indexOf('export class South'));
+  assert.equal(changed.length, branches.length);
+  assert.equal(changed.replace("id: 'records'", "id: 'reports'"), branches);
+  const both = h.save('dissentLabel');
+  assert.equal(both.touched, 'apps/beta/src/app.html');
+  assert.equal(read('app.html').replace('>Offsite</a>', '>Outside</a>'), menu);
+  assert.equal(read('branches.ts'), changed);
+  const label = h.save('matchedLabel');
+  assert.equal(read('branches.ts'), branches);
+  assert.equal(label.files[both.touched], both.files[both.touched]);
+  assert.deepEqual(h.save('matched').files, matched.files);
+  h.save('matchedLabel');
+  assert.deepEqual(h.save('dissentLabel').files, both.files);
+  assert.deepEqual(h.save('dissent').files, dissent.files);
+  h.save('matched');
+  assert.deepEqual(h.save('base').files, initial.files);
+});
+
 test('reject a stale step or a changed neighbor without erasing any external edit', t => {
   const { root, alpha, file, read } = workspace(t);
   const h = migrationHistory(root);

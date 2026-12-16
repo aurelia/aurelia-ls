@@ -15,7 +15,11 @@ const inputs = ['tsconfig.json', 'src/app.html', 'src/app.ts', 'src/branches.ts'
 const versions = { alpha: '2.0.0-rc.1', beta: '2.0.0-rc.2' };
 const link = 'id="bare" load="reports"';
 const call = "bare() { return this.router.load('reports'); }";
-const south = "{ path: 'new', component: Leaf },\n  { id: 'branch-list', path: 'reports', component: BranchReport }";
+const report = "{ id: 'branch-list', path: 'reports', component: BranchReport }";
+const south = "{ path: 'new', component: Leaf },\n  " + report;
+// Anchor both the insertion and its reversal to South, even when both branches agree.
+const southEnd = report + ",\n] })\n@customElement({ name: 'south-layout'";
+const matched = "{ id: 'reports', path: 'archive', component: BranchArchive },\n  " + southEnd;
 const edits = {
   link: ['app.html', link, 'id="bare" load="route: reports"'],
   call: ['app.ts', call, "bare() { return this.router.load({ component: 'reports' }); }"],
@@ -27,6 +31,9 @@ const edits = {
   sibling: ['branches.ts', "sibling() { return this.local.load('../reports'); }",
     "sibling() { return this.local.load({ component: '../reports' }); }"],
   south: ['branches.ts', south, south.replace("path: 'reports'", "path: 'exports'")],
+  matched: ['branches.ts', southEnd, matched],
+  dissent: ['branches.ts', matched, matched.replace("id: 'reports'", "id: 'records'")],
+  label: ['app.html', '>Outside</a>', '>Offsite</a>'],
   named: ['app.html', '<au-viewport></au-viewport>', '<au-viewport name="main"></au-viewport>'],
   moved: ['app.ts', "id: 'reports', path: 'archive'", "id: 'reports', path: 'vault'"],
 };
@@ -35,6 +42,8 @@ const states = {
   path: ['path'], pathCall: ['pathCall'], pathPair: ['path', 'pathCall'],
   wrong: ['wrong'], wrongPair: ['wrong', 'wrongCall'],
   leaf: ['leaf'], sibling: ['sibling'], south: ['south'], named: ['named'],
+  matched: ['matched'], dissent: ['matched', 'dissent'],
+  dissentLabel: ['matched', 'dissent', 'label'], matchedLabel: ['matched', 'label'],
   moved: ['moved'], movedPair: ['link', 'call', 'moved'], movedPathPair: ['path', 'pathCall', 'moved'],
 };
 

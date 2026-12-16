@@ -47,6 +47,7 @@ Start each line at `base`, observe each save, then reverse one step at a time.
 | `path → pathPair` or `pathCall → pathPair` | Alternate spelling. Compare effects on the same table, not a preferred syntax. Optionally compare `moved`, `pair → movedPair` and `pathPair → movedPathPair` as a separate subsequent table change. |
 | `leaf`, separately `sibling` | One shared link or one shared call. Check both parents and the active outlet; a fulfilled call is not a destination. |
 | `south` | Only a later route declaration changes. The first placement and shared source stay fixed. Test stale paging below. |
+| `matched → dissent → dissentLabel → matchedLabel → matched → base` | Give South the same archive id and path as North, rename just that South id, change an unrelated menu label, then restore the id and label independently. Both paths remain available throughout the id change. |
 | `named` | Sole named viewport. Keep item parameters when comparing cold entries, not just component names. |
 
 **Stale page:** In beta, compare to `redesign-2595-a46dfd2565`. Select the `load`
@@ -58,6 +59,16 @@ revision-bound edit **separately**. Require refusals, not a fresh page or an
 actionable edit. Restart unfiltered at that source, examine both placements,
 restore and recheck. Do not require monotone IDs after reversal. Never move
 handles between replicas: join by file bytes, source span, operation and placement.
+
+**Does one edit fit both mounts?** Start the comparison at `matched`, not
+`base`. From `/north/new` and `/south/new`, check both the Sibling link
+(`#parent`) and `Leaf.sibling()`. Hold a changed-only one-row page and look up
+the whole site before deciding. Repeat after each save through the second
+`matched`. The two callers stay byte-for-byte identical at the same offsets,
+but the South table lives later in the command's file. Distinguish a changed
+North result from permission to rewrite the shared source. In an independent
+app copy, challenge the same replacement at both mounts, checking the actual
+outlet, destination and new entry rather than a successful call alone.
 
 **Earlier URLs:** Record each original rendered link and written address before
 the first save. In a separate qualified app check immediate destination, new URL,
