@@ -176,7 +176,7 @@ function assess(resolver: NavigationResolver, input: MigrationInput): MigrationR
   const base = common(input, resolver.index);
   const provider = input.options == null ? null : resolver.index.hasLocalRegistry(input.placement, input.ownerIdentity)
     ? 'A local dependency registry may override the router or context in this component tree. Check its DI provider.'
-    : resolver.index.providerProblem(input.options);
+    : input.options.registrationProblem ?? resolver.index.providerProblem(input.options);
   if (input.excluded != null || provider != null) {
     const status = input.excluded ?? 'unknown';
     const reason = input.reason ?? provider ?? 'This source is not proved to be a router instruction.';

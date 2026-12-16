@@ -549,7 +549,7 @@ export function evaluate(
       disposition: literal ? 'native-literal' : 'native-rewritten', summary }, attempt: open(summary), uncertain: null };
   }
   if (!rules || rules.splitPathAndIdentity) return unknown(rules?.splitPathAndIdentity
-    ? 'The redesign is already active. Select installed RC rules to establish the migration baseline.'
+    ? 'The redesign is already active. For a release baseline, review the original source with published RC packages and the installed profile.'
     : 'No supported router version is proved at this registration.');
   if (options.registrationProblem != null) return unknown(options.registrationProblem);
   if (!options.linkOptionsClosed || options.useEagerLoading || options.useUrlFragmentHash == null) {

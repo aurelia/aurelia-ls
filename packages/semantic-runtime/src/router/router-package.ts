@@ -1,5 +1,7 @@
 import ts from 'typescript';
-import type { SemanticFrameworkPackage } from '../framework/versions.js';
+import {
+  isFrameworkPreviewRequest, selectRouterTarget, type SemanticFrameworkPackage, type SemanticFrameworkProfile,
+} from '../framework/versions.js';
 import type { ProjectPackageEdge } from '../project-analysis/project-module-resolution.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import { NavigationImports } from './imperative-imports.js';
@@ -30,15 +32,36 @@ export function registeredRouterEdge(typeSystem: TypeSystemProject, valueSource:
  * keys even at equal semver. A registration proof must not borrow a sibling
  * app's package or a router import used only for a decorator.
  */
-export function routerRegistrationProblem(
+export function routerRegistration(
   edge: ProjectPackageEdge | null,
   packages: readonly SemanticFrameworkPackage[] | undefined,
-): string | null {
+  profile: SemanticFrameworkProfile,
+) {
   const importer = edge?.runtimeFile ?? edge?.resolvedFile;
-  if (packages == null || importer == null || edge == null) return null;
-  const key = canonicalTypeSystemPath(importer);
-  const dependencies = packages.filter(row => row.role === 'router' && row.kind === 'dependency'
-    && canonicalTypeSystemPath(row.importer) === key && (edge.runtimeFile != null || row.mode === edge.mode));
+  const key = importer == null ? null : canonicalTypeSystemPath(importer);
+  const dependencies = key == null || !packages ? [] : packages.filter(row => row.role === 'router' && row.kind === 'dependency'
+    && canonicalTypeSystemPath(row.importer) === key && (edge?.runtimeFile != null || row.mode === edge?.mode));
+  const conflict = edge != null && packages != null && key != null ? routerServiceProblem(edge, packages, dependencies) : null;
+
+  // PR tarballs can retain the published version. The request contradicts
+  // automatic release selection, but identifies neither a pin nor a running build.
+  const preview = profile === 'installed' && (isFrameworkPreviewRequest(edge?.requested)
+    || dependencies.some(row => row.previewRequest));
+  const version = edge?.version ?? null;
+  return {
+    installedRouterVersion: version,
+    activeProfile: version == null || preview ? null : selectRouterTarget(version, profile),
+    registrationProblem: conflict ?? (preview
+      ? 'Router registration uses a preview request. The package version does not prove released behavior. Verify the build before selecting a matching frameworkProfile.'
+      : null),
+  };
+}
+
+function routerServiceProblem(
+  edge: ProjectPackageEdge,
+  packages: readonly SemanticFrameworkPackage[],
+  dependencies: readonly SemanticFrameworkPackage[],
+): string | null {
   const runtime = '@aurelia/runtime-html';
   const app = packages.filter(row => row.role === 'compiler' && row.name === runtime);
   const peers = dependencies.filter(row => row.specifier === runtime);

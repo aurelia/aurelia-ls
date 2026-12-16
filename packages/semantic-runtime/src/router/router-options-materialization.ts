@@ -54,8 +54,8 @@ import {
 } from './model.js';
 import { RouterFrameworkErrorCode } from './framework-error-code.js';
 import type { TypeSystemProject } from '../type-system/project.js';
-import { registeredRouterEdge, routerRegistrationProblem, linkOptionKeys } from './router-package.js';
-import { selectRouterTarget, type SemanticFrameworkPackage, type SemanticFrameworkProfile, type SemanticFrameworkTarget } from '../framework/versions.js';
+import { registeredRouterEdge, routerRegistration, linkOptionKeys } from './router-package.js';
+import type { SemanticFrameworkPackage, SemanticFrameworkProfile, SemanticFrameworkTarget } from '../framework/versions.js';
 import { routerInterpretation } from './interpretation.js';
 import { routerIssueProductRecords } from './router-issue-publication.js';
 import { RouterProductDetails } from './product-details.js';
@@ -399,12 +399,9 @@ function routerOptionsSeeds(
     );
     const source = configuration.evaluationBindings.runtimeValueSourceNodeForProduct(use.operation.admission.productHandle);
     const edge = registeredRouterEdge(typeSystem, source);
-    const version = edge?.version ?? null;
     seeds.push({
       ...use,
-      installedRouterVersion: version,
-      activeProfile: version == null ? null : selectRouterTarget(version, profile),
-      registrationProblem: routerRegistrationProblem(edge, packagesByRoot?.get(use.appRoot)),
+      ...routerRegistration(edge, packagesByRoot?.get(use.appRoot), profile),
       linkOptionKeys: linkOptionKeys(source),
       contributions: configurationOptionContributionsForAdmission(configuration, use.operation.admission)
         .filter((contribution) =>

@@ -244,6 +244,67 @@ test('a nested runtime with identical version still cannot lend DI keys; mismatc
 }, 90_000);
 
 
+test('the registration can request a preview under a published manifest version without selecting its rules', async () => {
+  const app = fixture();
+  const projectKey = 'travel';
+  const save = (spec: string) => app.save('package.json', JSON.stringify({
+    name: projectKey, dependencies: { '@aurelia/router': spec },
+  }));
+  const release = 'npm:@aurelia/router@' + rc2;
+  save(release);
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root, projects: [{ rootDir: app.root, projectKey }] });
+  try {
+    const target = 'redesign-2595-a46dfd2565';
+    const review = { projectKey, target } as const;
+    const active = runtime.routerMigration(review).value;
+    const { siteId } = active.rows[0]!;
+    expect(active.rows[0]!.before?.destination?.component).toBe('Archive');
+    expect(runtime.routerMigrationEdit({ ...review, siteId, revision: active.revision }).value.status).toBe('proposed');
+
+    save('https://user:private-marker@pkg.pr.new/@aurelia/router@2595');
+    expect(runtime.routerMigration({ ...review, siteId }).result).toBe('invalid');
+    const changed = runtime.routerMigration(review).value;
+    expect(changed.revision).not.toBe(active.revision);
+    const row = changed.rows[0]!;
+    expect(row).toMatchObject({
+      installedVersion: rc2, activeProfile: null, before: null, after: null, alternatives: [],
+      reason: expect.stringMatching(/preview/i),
+    });
+    const blocked = runtime.routerMigrationEdit({ ...review, siteId: row.siteId, revision: changed.revision }).value;
+    expect(blocked).toMatchObject({ status: 'refused', edit: null, proposalId: null });
+    const report = runtime.frameworkReport({ projectKey, compareTo: target }).value;
+    expect(report.active.rules.find(r => r.id === 'router.link')?.state).toBe('unknown');
+    expect(JSON.stringify({ changed, blocked, report })).not.toContain('private-marker');
+
+    save(release);
+    expect(runtime.routerMigration(review).value).toEqual(active);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 90_000);
+
+test('the router’s own preview dependencies cannot prove released behavior or bypass a physical mismatch', async () => {
+  const app = fixture();
+  app.save('node_modules/@aurelia/router/package.json', JSON.stringify({
+    name: '@aurelia/router', version: rc2, types: 'index.d.ts',
+    dependencies: { '@aurelia/route-recognizer': 'https://pkg.pr.new/aurelia/aurelia/@aurelia/route-recognizer@95ee0f2' },
+  }));
+  const automatic = await app.open();
+  expect(automatic.options).toMatchObject({ installedRouterVersion: rc2, activeProfile: null });
+  expect(automatic.opened.emission.routeRecognition.readRecognizedRoutes()).toHaveLength(0);
+  expect(automatic.cursor(0).selectedRouteTarget).toBeNull();
+  expect(automatic.cursor(0).routerComparison).toMatchObject({
+    status: 'unknown', reason: expect.stringMatching(/preview/i), alternatives: [],
+  });
+
+  // This is a deliberate interpretation, not identification of the running build.
+  app.select('redesign-2595-a46dfd2565');
+  const explicit = await app.open();
+  expect(explicit.cursor(0).selectedRouteTarget?.routeConfigId).toBe('report-list');
+  app.dependency('runtime-html', rc2, 'node_modules/@aurelia/router/');
+  const split = await app.open();
+  expect(split.cursor(0).selectedRouteTarget).toBeNull();
+  expect(split.cursor(0).routerComparison?.reason).toContain('runtime-html');
+}, 90_000);
+
 test('only the registration with a nested conflicting runtime loses its plan; repair restores it', async () => {
   const app = fixture();
   const inner = 'inner/node_modules/@aurelia/router';
@@ -284,6 +345,24 @@ test('only the registration with a nested conflicting runtime loses its plan; re
     try {
       expect(repaired.value[0]).toEqual(bad.value[0]);
       expect(repaired.value[1]?.[0]).toBe('known');
+
+      // A preview request made by just this router's implementation
+      // does not change the root registration with the same version.
+      const manifest = inner + '/package.json';
+      const published = readFileSync(path.join(app.root, manifest), 'utf8');
+      app.save(manifest, JSON.stringify({
+        name: '@aurelia/router', version: rc2, types: 'index.d.ts',
+        dependencies: { '@aurelia/runtime-html': 'https://pkg.pr.new/@aurelia/runtime-html@2595' },
+      }));
+      const preview = await read();
+      try {
+        expect(preview.value).toEqual(bad.value);
+        app.save(manifest, published);
+        expect(await session.run(({ tryAbsorbReceipt }) => tryAbsorbReceipt(preview.receipt))).toBe(false);
+        const release = await read();
+        try { expect(release.value).toEqual(repaired.value); } finally { release.receipt.dispose(); }
+      } finally { preview.receipt.dispose(); }
+
       renameSync(away, nested);
       expect(await session.run(({ tryAbsorbReceipt }) => tryAbsorbReceipt(repaired.receipt))).toBe(false);
       const restored = await read();
