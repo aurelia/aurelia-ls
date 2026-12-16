@@ -325,8 +325,18 @@ describe("VS Code publish workflow contract", () => {
     expect(text(workflow)).not.toMatch(/\bnpx\b|(?:^|\s)npm version|vsce package|--skip-duplicate|git (?:commit|tag|push)\b/u);
   });
 
-  test("binds live 0.5.5 artifact commands and release contracts", () => {
-    expect(extensionPackage.version).toBe("0.5.5");
+  test("uses the extension's latest changelog version for the package, release tag and artifact", () => {
+    const changelog = readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8");
+    const latest = /^##[ \t]+(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?=[ \t]|$)/mu.exec(changelog)?.[1];
+    expect(latest, "Expected a version heading in the packaged changelog").toBeDefined();
+    expect(extensionPackage.version).toBe(latest);
+    const identity = step(candidate, "Validate the committed release identity");
+    expect(identity.run).toContain("$version = [string]$package.version");
+    expect(identity.run).toContain('$releaseTag = "refs/tags/vscode-v$version"');
+    expect(identity.run).toContain('$stem = "aurelia-2-$version-$shortHead"');
+  });
+
+  test("binds artifact commands and release contracts", () => {
     expect(rootPackage.scripts["package:ide:vsix"]).toBe("tsc -b --force packages/semantic-runtime packages/language-server packages/vscode && pnpm --filter aurelia-2 run release:pack");
     expect(rootPackage.scripts["verify:ide:vsix"]).toBe("pnpm --filter aurelia-2 run release:verify");
     expect(rootPackage.scripts["verify:ide:vsix:installed"]).toBe("pnpm --filter aurelia-2 run release:verify-installed");
