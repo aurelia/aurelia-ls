@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';
 import { createSemanticRuntime } from '../src/api/runtime.js';
@@ -21,11 +22,15 @@ const code = component(`@observable filter = ''; station = 'West';
 const script = 'template-rename-from-typescript';
 const template = 'template-rename';
 
-async function setup(source: string, html = markup, tools?: string) {
+async function setup(source: string, html = markup, tools?: string, js = false) {
   const app = routerReviewApp();
   app.save('app.ts', source);
   app.save('app.html', html);
-  if (tools) app.save('tools.ts', tools);
+  if (js) {
+    const config = JSON.parse(readFileSync(path.join(app.root, 'tsconfig.json'), 'utf8'));
+    app.save('tsconfig.json', JSON.stringify({ ...config, compilerOptions: { ...config.compilerOptions, allowJs: true } }));
+  }
+  if (tools) app.save(js ? 'tools.js' : 'tools.ts', tools);
   const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
   const plan = async (kind: typeof script | typeof template, token: string, newName?: string) => {
     const file = kind === script ? 'app.ts' : 'app.html';
@@ -166,6 +171,80 @@ test.each([true, false])('follow actual value re-exports, not decorator spelling
       expect(field.filter(edit => edit[1] === 'filterChanged')).toHaveLength(aurelia ? 2 : 0);
       const watched = edits((await app.plan(kind, 'station', 'place')).value);
       expect(watched.filter(edit => edit[3] === 'watch-expression')).toHaveLength(aurelia ? 1 : 0);
+    }
+  } finally { app.dispose(); }
+});
+
+test('watch expression authority follows the receiver including parameter properties and nested typed reads', async () => {
+  const box = "class Box { station = 'distant'; }";
+  const code = component("constructor(public station: string) {} @watch('station') apply() {}");
+  const app = await setup(code, '<p>${station}</p><p>${box.station}</p>');
+  try {
+    const field = "constructor(public station: string) {}";
+    app.replace(component(`${field} box = new Box(); @watch('station') apply() {}`, box));
+    for (const kind of [script, template] as const) {
+      const cursor = kind === script ? 'station: string' : 'station}';
+      const plan = await app.plan(kind, cursor, 'depot');
+      expect(edits(plan.value).map(edit => edit[3])).toEqual(['template-usage', 'typescript-reference', 'watch-expression']);
+    }
+    app.replace(component(`${field} box = new Box(); @watch('box.station') apply() {}`, box));
+    for (const kind of [script, template] as const) {
+      const inner = await app.plan(kind, kind === script ? "station = 'distant'" : '.station', 'depot');
+      expect(inner.value).toMatchObject({ status: 'not-available', reason: 'unresolved-candidates', edits: [] });
+      expect(inner.summary).toMatch(/watch/iu);
+      const other = await app.plan(kind, kind === script ? 'station: string' : 'station}', 'depot');
+      expect(edits(other.value).map(edit => edit[3])).toEqual(['template-usage', 'typescript-reference']);
+    }
+    app.replace(component(`${field} box = new Box(); @watch('box.depot') apply() {}`, box));
+    const capture = await app.plan(script, "station = 'distant'", 'depot');
+    expect(capture.value).toMatchObject({ status: 'not-available', reason: 'unresolved-candidates', edits: [] });
+  } finally { app.dispose(); }
+});
+
+test('reject callback cross-links, hidden subclasses and unresolved watch arrays', async () => {
+  const observable = "@observable station = ''; stationChanged() {}";
+  const app = await setup(component(observable));
+  try {
+    for (const [source, why] of [
+      [component(`${observable} @bindable({ callback: 'stationChanged' }) other = '';`)
+        .replace('customElement,', 'customElement, bindable,'), 'callback'],
+      [component(`${observable} @watch('stationChanged') watchMethod() {}`), 'watch'],
+      [component('', "class Base { @observable station = ''; } class Other extends Base { stationChanged() {} }", 'extends Base'), 'stationChanged'],
+      [component("station = ''; static watches = [{ expression: selectKey(), callback: 'update' }]; update() {}"), 'watch'],
+      [component("station = ''; static watches = [{ expression: (x: any) => x.station, callback: 'update' }]; update() {}"), 'watch'],
+    ] as const) {
+      app.replace(source);
+      for (const kind of [script, template] as const) {
+        const plan = await app.plan(kind, 'station', 'destination');
+        expect(plan.value, source).toMatchObject({ status: 'not-available', edits: [] });
+        expect(plan.summary.toLowerCase(), source).toContain(why.toLowerCase());
+      }
+    }
+  } finally { app.dispose(); }
+});
+
+test.each(['const', 'let', 'inert'])('decorator values forwarded by %s are not necessarily import aliases', async mode => {
+  const members = code.replace(header, `import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
+    import { live, observe } from './tools.js';
+    const track = observe;
+    import template from './app.html';`).replace('@observable filter', '@live filter').replace('@watch(', '@track(');
+  const tools = mode === 'inert'
+    ? 'function watch() {} function observable() {} export const live = observable; export const observe = watch;'
+    : `import { observable } from '@aurelia/runtime'; import { watch } from '@aurelia/runtime-html';
+       export ${mode} live = observable; export ${mode} observe = watch;`;
+  const app = await setup(members, markup, tools, true);
+  try {
+    for (const kind of [script, template] as const) {
+      const field = await app.plan(kind, 'filter', 'searchText');
+      const watched = await app.plan(kind, 'station', 'locationName');
+      if (mode === 'let') {
+        for (const item of [field, watched]) {
+          expect(item.value).toMatchObject({ status: 'not-available', reason: 'unresolved-candidates', edits: [] });
+        }
+      } else {
+        expect(edits(field.value).filter(row => row[1] === 'filterChanged')).toHaveLength(mode === 'const' ? 2 : 0);
+        expect(edits(watched.value).filter(row => row[3] === 'watch-expression')).toHaveLength(mode === 'const' ? 1 : 0);
+      }
     }
   } finally { app.dispose(); }
 });

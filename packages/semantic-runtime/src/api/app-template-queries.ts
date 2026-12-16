@@ -2,6 +2,7 @@ import path from 'node:path';
 import { templateBindingCounts } from './binding-projections.js';
 import { templateRenameDestinationConflict } from './template-rename-destination.js';
 import { notificationRename } from './notification-rename.js';
+import { watcherRenameEvidence } from './watcher-rename.js';
 import { routerRenameConflict } from './router-rename-conflict.js';
 import ts from 'typescript';
 import type { ProjectBootFrame } from '../boot/frames.js';
@@ -653,17 +654,28 @@ export class SemanticAppTemplateQueries {
       }
       if (newName != null) edits.push(templateRenameEditRow(SemanticTemplateRenameEditKind.WatchExpression, key, name, newName));
     }
-    for (const source of notifications.callbacks) {
+    // A companion method has its own consumers: moving its TS references
+    // alone must not strand a template, watcher, named callback or router write.
+    const targets = uniqueSourceReferences([...context.bindableConventionCallbackTargetSources, ...notifications.callbacks]);
+    const callbacks: TypeSystemRelatedMemberFamilyRead[] = [];
+    for (const source of targets) {
       const callback = `${name}Changed`;
+      const next = newName == null ? null : `${newName}Changed`;
+      const method = typeScriptRelatedMemberFamilyRead(this.emission, source, next ?? undefined);
+      callbacks.push(method);
+      const writer = routerRenameConflict(this.store, this.emission, callback, next, source, method.family);
+      if (writer) return refuse(writer.message, writer.uncertain);
+      if (notifications.callbacks.some(item => sourceReferencesMatchExactSpan(item, source))) {
+        const pinned = this.bindablePropertyReferenceEvidence(callback, null, source, false).blocker;
+        if (pinned) return refuse(pinned.summary, pinned.coverage === SemanticRuntimeAnswerCoverage.Open);
+      }
+      const observed = watcherRenameEvidence(this.store, this.emission, method.family, source, callback, next);
+      if (!observed.complete([])) return refuse(`The callback '${callback}' is itself watched outside its TypeScript references.`, true);
       const related = this.referenceRowsForTarget(callback, source, [source], null, null, false, this.templateRuntimeExpressionAccessSites());
       if (related.templateUsageRows.length || related.candidateRows.length) {
-        return refuse(`The @observable callback '${callback}' also participates in template expressions. Review those uses before renaming.`, true);
+        return refuse(`The callback '${callback}' also participates in template expressions. Review those uses before renaming.`, true);
       }
     }
-    const targets = uniqueSourceReferences([...context.bindableConventionCallbackTargetSources, ...notifications.callbacks]);
-    const callbacks = targets.map(source =>
-      typeScriptRelatedMemberFamilyRead(this.emission, source, newName == null ? undefined : `${newName}Changed`)
-    );
     return { refusal: null, callbacks, edits, participates: notifications.participates };
   }
 

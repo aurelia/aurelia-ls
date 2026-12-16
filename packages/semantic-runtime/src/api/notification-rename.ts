@@ -5,12 +5,14 @@ import { hasStaticModifier, readPropertyName, unwrapExpression } from '../evalua
 import { ExpressionParser } from '../expression/expression-parser.js';
 import { ExpressionParseResultKind } from '../expression/parse-result-algebra.js';
 import { visitExpressionAstNodes } from '../expression/parse-result-inspection.js';
+import { OpenSeamReasonKind } from '../kernel/open-seam.js';
 import type { KernelStore } from '../kernel/store.js';
 import { notificationDecorator } from '../observation/notification-decorator.js';
 import type { WatchDefinition } from '../resources/watch-definition.js';
 import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
 import type { TypeSystemRelatedMemberFamily } from '../type-system/related-member-symbols.js';
 import { describeAddress, semanticExactSourceReference, sourceReferenceForProjectTsNode, type SemanticSourceReference } from './source-reference.js';
+import { watcherRenameEvidence } from './watcher-rename.js';
 
 export interface NotificationRename {
   readonly callbacks: SemanticSourceReference[];
@@ -31,13 +33,15 @@ export function notificationRename(
 ): NotificationRename {
   const result: NotificationRename = { callbacks: [], keys: [], participates: false };
   const types = emission.typeSystem;
-  const declarations = new Set<ts.ClassLikeDeclaration>();
+  const declarations = new Set<ts.ClassLikeDeclarationBase>();
   const memberClass = (file: string, start: number, end: number) => {
     const source = types.readProgramSourceFileByHostPath(file);
     if (!source) return;
     const owner = enclosingClass(source, start, end);
-    if (owner?.members.some(member => member.name && member.name.getStart() === start && member.name.end === end
-      && !hasStaticModifier(member))) declarations.add(owner);
+    const matches = (node: ts.Node) => node.getStart() === start && node.end === end;
+    if (owner?.members.some(member => ts.isConstructorDeclaration(member)
+      ? member.parameters.some(p => ts.isParameterPropertyDeclaration(p, member) && matches(p.name))
+      : member.name && matches(member.name) && !hasStaticModifier(member))) declarations.add(owner);
   };
   const file = semanticSourceReferenceHostPath(emission.project.workspaceRootDir, target);
   if (file && target.start != null && target.end != null) memberClass(file, target.start, target.end);
@@ -46,8 +50,21 @@ export function notificationRename(
   }
   if (!declarations.size) return result;
 
+  const projected = watcherRenameEvidence(store, emission, family, target, oldName, newName);
   const owners = new Set(declarations);
-  const watches = new Map<ts.ClassLikeDeclaration, WatchDefinition[]>();
+  const watches = new Map<ts.ClassLikeDeclarationBase, WatchDefinition[]>();
+  const related = (owner: ts.ClassLikeDeclarationBase) =>
+    declarations.has(owner) || types.readClassPrototypeChain(owner).some(base => declarations.has(base));
+  // An inherited descriptor looks up its callback on the concrete instance,
+  // even when a subclass has no template or resource definition of its own.
+  if ([...declarations].some(owner => owner.members.some(member => ts.isPropertyDeclaration(member)
+    && readPropertyName(member.name) === oldName && ts.getDecorators(member)?.length))) {
+    const visit = (node: ts.Node) => {
+      if (ts.isClassLike(node) && node.heritageClauses?.length && related(node)) owners.add(node);
+      ts.forEachChild(node, visit);
+    };
+    for (const source of types.readProjectEditableProgramSourceFiles()) ts.forEachChild(source, visit);
+  }
   for (const resource of emission.resources.readDefinitions()) {
     if (!('watches' in resource)) continue;
     const site = semanticExactSourceReference(describeAddress(store,
@@ -56,9 +73,13 @@ export function notificationRename(
     if (file == null || site?.start == null || site.end == null) continue;
     const source = types.readProgramSourceFileByHostPath(file);
     const owner = source && enclosingClass(source, site.start, site.end);
-    if (!owner) continue;
-    if (!declarations.has(owner) && !types.readClassPrototypeChain(owner).some(base => declarations.has(base as ts.ClassLikeDeclaration))) {
-      continue;
+    if (!owner || !related(owner)) continue;
+    const anchor = resource.identityHandle ?? resource.sourceAddressHandle;
+    const product = resource.productHandle;
+    if (anchor && product && store.readMaterializationsByOwner(anchor).some(record =>
+      record.productHandles.includes(product) && record.openSeamHandles.some(handle =>
+        store.readOpenSeam(handle)?.reasonKinds.includes(OpenSeamReasonKind.ResourceWatchOpen)))) {
+      result.uncertain = `Cannot prove how open watch metadata on '${resource.name}' would observe '${oldName}'.`;
     }
     owners.add(owner);
     const rows = watches.get(owner) ?? [];
@@ -95,6 +116,7 @@ export function notificationRename(
       });
       if (watch) inspected.add(watch);
       const source = watch && semanticExactSourceReference(describeAddress(store, watch.expression.propertyKey?.target?.addressHandle ?? null));
+      if (match === 'open' && source && projected.unrelated(source)) return;
       if (match !== 'direct' || !source || !literal || literal.getText().slice(1, -1) !== oldName
         || !lookup(oldName) || (newName != null && watchAccess(newName, newName, null) !== 'direct')) {
         result.uncertain = message('this @watch expression');
@@ -112,11 +134,15 @@ export function notificationRename(
           const call = ts.isCallExpression(syntax) ? syntax : null;
           const kind = notificationDecorator(types, call?.expression ?? syntax);
           const arg = call?.arguments[0] && unwrapExpression(call.arguments[0]);
+          if (kind === 'open') result.uncertain = message('a mutable notification decorator');
           if (kind === 'watch') {
             if (arg && ts.isStringLiteralLike(arg)) {
               expression(arg.text, arg);
             } else if (arg && (ts.isArrowFunction(arg) || ts.isFunctionExpression(arg))) {
-              if (hasUnprovedWatchAccess(arg, family, oldName)) result.uncertain = message('a computed @watch dependency');
+              if (hasUnprovedWatchAccess(arg, family, oldName)
+                && !projected.unrelated(sourceReferenceForProjectTsNode(emission.project, arg))) {
+                result.uncertain = message('a computed @watch dependency');
+              }
             } else {
               result.uncertain = message('a computed @watch key');
             }
@@ -177,6 +203,9 @@ export function notificationRename(
         if (!token || !origin || origin.start !== token.getStart() || origin.end !== token.end) pinned.add(method.text);
       }
     }
+  }
+  if (!projected.complete(result.keys)) {
+    result.uncertain ??= `A watcher may be affected outside the verified references to '${oldName}'. Review its dependency before renaming.`;
   }
   if (pinned.has(oldName) || (newName != null && pinned.has(newName))) {
     result.conflict = `Renaming '${oldName}' would disconnect or capture a named notification callback.`;
