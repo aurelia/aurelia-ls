@@ -63,7 +63,7 @@ published [MCP 0.3.4 release notes](packages/mcp/release-notes/mcp-v0.3.4.md).
 ## Shared Semantic Runtime
 
 `@aurelia-ls/semantic-runtime` is the internal model shared by the language
-server and MCP, and the semantic substrate for the greenfield AOT compiler. It
+server, MCP and the private AOT compiler. It
 models the project and produces semantic answers with the evidence needed to
 judge their scope and freshness.
 
@@ -91,9 +91,9 @@ the model.
 | `aurelia-2` | VS Code extension | Current product |
 | `@aurelia-ls/mcp` | Local MCP server | Current product; GitHub tarball distribution |
 | `@aurelia-ls/semantic-runtime` | Shared semantic authority | Current internal substrate |
-| `@aurelia-ls/aot` | Semantic handoff and AOT artifact realization | Internal executable baseline |
-| `@aurelia-ls/aot-vite` | Strict build-only Vite 8 adapter | Internal experimental integration |
-| `@aurelia-ls/aot-assurance` | Same-source JIT/AOT production-build browser parity | Internal assurance tooling |
+| [`@aurelia-ls/aot`](packages/aot/README.md) | Compile detached semantic input into template artifacts | Private compiler |
+| [`@aurelia-ls/aot-vite`](packages/aot-vite/README.md) | Vite 8 production builds, watch and development | [Private installation](packages/aot-vite/PRIVATE-INSTALL.md) |
+| [`@aurelia-ls/aot-assurance`](packages/aot-assurance/README.md) | Verify delivered files and compare JIT/AOT behavior in Chromium | Internal assurance tooling |
 | `@aurelia-ls/language-server` | LSP lifecycle and protocol adapter | Current internal VS Code path |
 | `@aurelia-ls/patterns` | Curated Patterns and Aurelia docs snapshot support | Current internal MCP content |
 | `@aurelia-ls/atlas` | Repository/framework navigation and architecture memory | Internal maintainer tooling |

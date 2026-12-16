@@ -39,13 +39,31 @@ own host lifecycle and presentation.
 | `aurelia-2` | Workspace and process lifecycle, native VS Code presentation, and host-specific edit checks |
 | `@aurelia-ls/mcp` | AI transport plus MCP-only prompts, resources, Patterns, and bundled docs |
 | `@aurelia-ls/aot` | Target admission and realization of detached semantic compiler handoffs as AOT artifacts |
-| `@aurelia-ls/aot-vite` | Vite 8 build lifecycle, claimed template modules, maps, and module-graph receipts |
-| `@aurelia-ls/aot-assurance` | Batched same-source JIT/AOT production builds and browser-observable parity |
+| `@aurelia-ls/aot-vite` | Vite 8 build, watch and development lifecycle, template modules, maps and graph receipts |
+| `@aurelia-ls/aot-assurance` | Compare Vite output to disk and browser responses, then exercise the same behavior in JIT and AOT builds |
 | `@aurelia-ls/patterns` | Curated authoring examples and the packaged Aurelia documentation snapshot |
 | `@aurelia-ls/atlas` | Internal repository/framework navigation, queryable architecture memory, and maintenance lenses |
 
-The lane harness is cross-surface assurance infrastructure. AOT is an emerging
-consumer of semantic-runtime rather than a parallel semantic authority.
+The lane harness tests the language server across surfaces. The AOT compiler
+consumes semantic-runtime rather than maintaining a parallel model of the app.
+
+## From saved configuration to a running build
+
+The editor and MCP can inspect the Vite configuration without running it. That
+answers a different question from what a particular build produced. For example,
+a failed strict build can leave an earlier JIT build available to Vite preview.
+
+- [The provider](../packages/aot/README.md) consumes a snapshot of the app.
+  Compiling a template and replacing the runtime configuration are separate
+  decisions. Compiled templates can coexist with a runtime parser.
+- [The Vite adapter](../packages/aot-vite/README.md) connects artifacts to the
+  bundle. Its graph describes that stage, before later hooks or disk writes can
+  fail. A graph callback is not confirmation that the build succeeded.
+- [The assurance harness](../packages/aot-assurance/README.md) compares a
+  successful build with written files, including separately copied public
+  assets, then checks the responses and executing scripts in the same browser
+  session as the interactions. Matching JavaScript alone cannot establish
+  correct behavior: a missing data file can leave the page empty.
 
 ## How semantic rules are grounded
 
@@ -296,9 +314,9 @@ is Aurelia Patterns followed by semantic verification of the adapted project.
 See the [app-builder README](../packages/semantic-runtime/src/app-builder/README.md)
 for the internal boundary.
 
-Future AOT informs the architecture as a prospective consumer. No AOT adapter
-ships in this release. Semantic-runtime is an internal substrate, with no
-separately supported public core API in this release.
+The current [Vite adapter](../packages/aot-vite/PRIVATE-INSTALL.md) is a private
+integration, not a feature installed by the public VS Code or MCP packages.
+Semantic-runtime has no separately supported public core API.
 
 ## Working with the architecture
 
