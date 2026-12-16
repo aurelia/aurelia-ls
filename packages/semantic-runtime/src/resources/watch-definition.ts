@@ -72,12 +72,18 @@ export class WatchDefinition {
 
 /** Unresolved entries do not appear in watches. Consult the materialization
  * of this definition, not an unrelated product on the same carrier. */
-export function hasOpenWatchMetadata(store: KernelStore, resource: TemplateCompilableResourceDefinition): boolean {
+export function hasOpenWatchMetadata(
+  store: KernelStore,
+  resource: TemplateCompilableResourceDefinition,
+  relevant?: (seam: OpenSeam) => boolean,
+): boolean {
   const owner = resource.identityHandle ?? resource.sourceAddressHandle;
   const product = resource.productHandle;
   return owner != null && product != null && store.readMaterializationsByOwner(owner).some(record =>
-    record.productHandles.includes(product) && record.openSeamHandles.some(handle =>
-      store.readOpenSeam(handle)?.reasonKinds.includes(OpenSeamReasonKind.ResourceWatchOpen)));
+    record.productHandles.includes(product) && record.openSeamHandles.some(handle => {
+      const seam = store.readOpenSeam(handle);
+      return seam?.reasonKinds.includes(OpenSeamReasonKind.ResourceWatchOpen) && (!relevant || relevant(seam));
+    }));
 }
 
 /** Watch metadata stays on the controller type. It constrains parser

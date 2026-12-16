@@ -277,6 +277,18 @@ test('notification wrappers are neither exact aliases nor foreign decorators, re
       }
       expect((await app.plan(script, 'filterChanged', 'onFilter')).value).toMatchObject({ status: 'not-available', edits: [] });
     }
+    // An accounted-for forwarded literal must not clear an independent open
+    // watch on this class, and the proposed spelling can capture that literal.
+    app.replace(members.replace("@track('station')", "@track('heading')"));
+    for (const kind of [script, template] as const) {
+      const capture = await app.plan(kind, 'title', 'heading');
+      expect(capture.value).toMatchObject({ status: 'not-available', edits: [] });
+      expect(capture.summary).toMatch(/watch/iu);
+    }
+    app.replace(members.replace("title = '';", "title = ''; static get watches() { return makeWatches(); }"));
+    const open = await app.plan(template, 'title', 'heading');
+    expect(open.value).toMatchObject({ status: 'not-available', edits: [] });
+    expect(open.summary).toMatch(/watch/iu);
     // The call can ignore its argument. Do not equate 'other' with the actual key.
     app.replaceProvider(imports + "export function track(other) { return w('station'); } export function live(...args) {}");
     app.replace(members.replace("@track('station')", "@track('other')"));

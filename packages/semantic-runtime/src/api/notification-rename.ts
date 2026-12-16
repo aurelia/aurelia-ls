@@ -7,7 +7,8 @@ import { ExpressionParseResultKind } from '../expression/parse-result-algebra.js
 import { visitExpressionAstNodes } from '../expression/parse-result-inspection.js';
 import type { KernelStore } from '../kernel/store.js';
 import { notificationDecorator } from '../observation/notification-decorator.js';
-import { hasOpenWatchMetadata, type WatchDefinition } from '../resources/watch-definition.js';
+import type { TemplateCompilableResourceDefinition } from '../resources/resource-definition.js';
+import { hasOpenWatchMetadata, isWatchOnlyDefinitionSeam, type WatchDefinition } from '../resources/watch-definition.js';
 import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
 import type { TypeSystemRelatedMemberFamily } from '../type-system/related-member-symbols.js';
 import { describeAddress, semanticExactSourceReference, sourceReferenceForProjectTsNode, type SemanticSourceReference } from './source-reference.js';
@@ -51,7 +52,7 @@ export function notificationRename(
 
   const projected = watcherRenameEvidence(store, emission, family, target, oldName, newName);
   const owners = new Set(declarations);
-  const watches = new Map<ts.ClassLikeDeclarationBase, WatchDefinition[]>();
+  const resources = new Map<ts.ClassLikeDeclarationBase, TemplateCompilableResourceDefinition[]>();
   const related = (owner: ts.ClassLikeDeclarationBase) =>
     declarations.has(owner) || types.readClassPrototypeChain(owner).some(base => declarations.has(base));
   // An inherited descriptor looks up its callback on the concrete instance,
@@ -73,13 +74,10 @@ export function notificationRename(
     const source = types.readProgramSourceFileByHostPath(file);
     const owner = source && enclosingClass(source, site.start, site.end);
     if (!owner || !related(owner)) continue;
-    if (hasOpenWatchMetadata(store, resource)) {
-      result.uncertain = `Cannot prove how open watch metadata on '${resource.name}' would observe '${oldName}'.`;
-    }
     owners.add(owner);
-    const rows = watches.get(owner) ?? [];
-    rows.push(...resource.watches);
-    watches.set(owner, rows);
+    const rows = resources.get(owner) ?? [];
+    rows.push(resource);
+    resources.set(owner, rows);
   }
 
   const handlers = new Set<ts.MethodDeclaration>();
@@ -88,7 +86,9 @@ export function notificationRename(
     const checker = types.checker;
     const type = types.readRuntimeTargetType(owner);
     const lookup = (name: string) => type && checkerPropertySymbol(checker, type, name);
-    const metadata = watches.get(owner) ?? [];
+    const definitions = resources.get(owner) ?? [];
+    const metadata = definitions.flatMap(resource => resource.watches);
+    const forwarded: ts.Decorator[] = [];
     const inspected = new Set<WatchDefinition>();
     const message = (what: string) => `Cannot prove how ${what} would observe '${oldName}' after the rename.`;
 
@@ -135,6 +135,7 @@ export function notificationRename(
               // A forwarding function can veto an affected rename, but its
               // argument isn't a proved, editable Aurelia key.
               expression(arg.text, kind === 'watch' ? arg : undefined);
+              if (kind === 'wrapped-watch') forwarded.push(decorator);
             } else if (arg && (ts.isArrowFunction(arg) || ts.isFunctionExpression(arg))) {
               if (hasUnprovedWatchAccess(arg, family, oldName)
                 && !projected.unrelated(sourceReferenceForProjectTsNode(emission.project, arg))) {
@@ -195,6 +196,19 @@ export function notificationRename(
           handlers.add(declaration);
         }
       }
+    }
+    // Replacement of the parser needs a closed set of *all* watches. Rename
+    // can instead account for a literal key forwarded unchanged: expression()
+    // checked both spellings above, without authorizing an edit to that key.
+    // Never discharge another unknown (including one on the same class).
+    for (const resource of definitions) {
+      if (hasOpenWatchMetadata(store, resource, seam => {
+        if (!forwarded.length || !isWatchOnlyDefinitionSeam(seam)) return true;
+        const site = semanticExactSourceReference(describeAddress(store, seam.addressHandle));
+        const file = semanticSourceReferenceHostPath(emission.project.workspaceRootDir, site);
+        const source = file && types.readProgramSourceFileByHostPath(file);
+        return !forwarded.some(d => d.getSourceFile() === source && d.getStart() === site?.start && d.end === site.end);
+      })) result.uncertain ??= message(`open watch metadata on '${resource.name}'`);
     }
     for (const watch of metadata) {
       if (!inspected.has(watch) && watch.expression.propertyKey?.text != null) expression(watch.expression.propertyKey.text);
