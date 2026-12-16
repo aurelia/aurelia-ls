@@ -56,6 +56,17 @@ import { SemanticAotArtifactProvider } from '@aurelia-ls/aot';
     expect(split.slice(providerImport!.start, providerImport!.end)).toContain('aureliaAot');
     expect(before.text).toContain(`${filePath}@${source!.start}..${source!.end}`);
     expect(before.text).toContain('actual Vite run');
+    const check = await client.callTool({ name: 'aurelia_check', arguments: { workspaceRoot, filePath } }) as CallToolResult;
+    expect(check.content[0]).toMatchObject({ text: expect.stringContaining('view=build or serve') });
+    const calls = (check.structuredContent!.value as SemanticRuntimeAnswer<Record<string, {
+      name: string; arguments: Record<string, unknown>;
+    }>>).value;
+    for (const [view, status] of [['build', 'aot'], ['serve', 'jit']] as const) {
+      const call = calls[view + 'Call']!;
+      expect(call).toEqual({ name: 'aurelia_framework', arguments: { workspaceRoot, projectKey, view } });
+      const answer = await client.callTool(call) as CallToolResult;
+      expect(answer.structuredContent!.value).toMatchObject({ result: 'answered', value: { command: view, status } });
+    }
     expect((await read('serve', { projectKey })).profile.status).toBe('jit');
     const peer = await read('build', { filePath: 'two/vite.config.mjs' });
     expect(peer.profile.projectKey).not.toBe(projectKey);

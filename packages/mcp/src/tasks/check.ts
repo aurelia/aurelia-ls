@@ -5,6 +5,7 @@ import {
   canonicalTypeSystemPath,
   diagnosticOmissionNotice,
   diagnosticTemplateScopeText,
+  isSemanticBuildConfigurationFile,
   semanticSourceReferenceFileKey,
   semanticTypeScriptEnvironmentDisplayText,
   pageSemanticRuntimeRows,
@@ -141,8 +142,16 @@ export function createCheckTask() {
       pagePolicy: comparing ? collection : { maxSize: 20, maxRowsJsonBytes: 8 * 1024 },
     };
     const scope = filePath ? path.relative(workspaceRoot, filePath).split(path.sep).join('/') + ' only, not consumers' : 'project';
+    // A check of the configuration file is still a source check. Do not
+    // imply that Vite actually selected this file, command or provider.
+    const profileCall = (view: 'build' | 'serve') => ({
+      name: 'aurelia_framework', arguments: { ...taskWorkspace(input), projectKey, view },
+    });
+    const profiles = filePath && isSemanticBuildConfigurationFile(filePath)
+      ? { buildCall: profileCall('build'), serveCall: profileCall('serve') } : null;
     const finish = (answer: SemanticRuntimeAnswer<unknown>, value: object = {}, lines: string[] = []) =>
-      finishSourceTask('aurelia_check', input, projectKey, answer, value, lines,
+      finishSourceTask('aurelia_check', input, projectKey, answer, { ...value, ...profiles },
+        profiles ? ['Source diagnostics only. For the project’s saved Vite settings use aurelia_framework with view=build or serve.', ...lines] : lines,
         answer.result === Result.Answered ? `${projectKey} · ${scope} · row coverage: ${answer.coverage}` : undefined);
 
     if (view === 'summary') {
