@@ -61,6 +61,8 @@ test('same manifest and lock, but changed or partial files cannot qualify', t =>
   assert.throws(() => checkPublishedPackage(c, dir, { ...pkg, integrity: 'sha512-else' }), /Archive integrity/);
   write('package.json', JSON.stringify({ ...manifest, exports: { default: './dist/cjs/index.cjs', import: './dist/esm/index.mjs' } }));
   assert.throws(check, /Changed exports/);
+  write('package.json', JSON.stringify({ ...manifest, browser: './other.mjs' }));
+  assert.throws(check, /Changed browser/);
   write('package.json', JSON.stringify(manifest));
   rmSync(path.join(dir, 'dist/esm/index.dev.mjs'));
   assert.throws(check, /Different dist JavaScript set/);

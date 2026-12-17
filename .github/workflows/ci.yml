@@ -49,6 +49,11 @@ jobs:
       - name: Bootstrap linked Aurelia dependencies
         run: pnpm bootstrap:aurelia
 
+      - name: Check published release data and native matrix controls offline
+        run: |
+          node scripts/framework-build-catalog.mjs
+          node --test scripts/release-versions.test.mjs
+
       - name: Build semantic runtime
         id: semantic_build
         continue-on-error: true

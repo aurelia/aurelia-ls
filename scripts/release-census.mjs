@@ -47,8 +47,8 @@ function inspect(bytes, packageName, version, dist) {
     files[relative] = sha(contents(file));
   }
   assert.ok(Object.keys(files).some(file => /\.[cm]?js$/.test(file)), packageName + ': no dist JS');
-  const { main, module, types, exports, engines, dependencies, peerDependencies, optionalDependencies } = manifest;
-  return { files, manifest: { main, module, types, exports, engines, dependencies, peerDependencies, optionalDependencies } };
+  const { main, module, types, browser, exports, engines, dependencies, peerDependencies, optionalDependencies } = manifest;
+  return { files, manifest: { main, module, types, browser, exports, engines, dependencies, peerDependencies, optionalDependencies } };
 }
 
 // Use the union of public workspaces at all tagged endpoints. Query *each*
@@ -98,4 +98,6 @@ for (const name of [...names].sort(byName)) {
 const census = JSON.stringify({ schema: 1, releases: ordered(releases) }, null, 2) + '\n';
 if (values.details) writeFileSync(values.details, JSON.stringify(details, null, 2) + '\n');
 if (values.write) writeFileSync(ledger, census);
-else assert.deepEqual(JSON.parse(census), JSON.parse(readFileSync(ledger, 'utf8')), 'Release census changed; audit before updating.');
+// A condition moving ahead of another condition changes resolution. Object
+// equality would ignore key order, including nested export conditions.
+else assert.equal(census, readFileSync(ledger, 'utf8').replaceAll('\r\n', '\n'), 'Release census changed; audit before updating.');
