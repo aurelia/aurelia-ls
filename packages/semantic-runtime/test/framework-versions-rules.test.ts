@@ -48,7 +48,10 @@ test.each(['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2'] as const)('installed and pr
   for (const id of ['compose-flush-mode', 'router.load-receiver', 'computed-method', 'validation-typed-rules', 'vite-explicit-html']) {
     expect(state(id)).toBe(version === '2.0.0-rc.0' ? 'disabled' : 'enabled');
   }
-  for (const id of ['di-interface-error', 'virtual-repeat-gap', 'vite-command-html', 'router.path-normalization']) {
+  for (const id of [
+    'di-interface-error', 'virtual-repeat-gap', 'vite-command-html', 'router.path-normalization', 'router.encoded-residue',
+    'router.empty-parent', 'router.hash-root', 'router.cancel-context', 'router.node-title',
+  ]) {
     expect(state(id)).toBe(version === '2.0.0-rc.2' ? 'enabled' : 'disabled');
   }
 });
