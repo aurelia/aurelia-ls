@@ -1,6 +1,8 @@
 import ts from 'typescript';
 
 import type { ProjectBootFrame } from '../boot/frames.js';
+import type { SemanticFrameworkSelection } from '../framework/versions.js';
+import { observationImportVeto, type ObservationImportVeto } from './trackable-method-dependency-recognition.js';
 import {
   DiContainerApiMethodKind,
   isAureliaContainerReceiver,
@@ -179,9 +181,11 @@ export class RuntimeEffectMaterializer {
     typeSystem: TypeSystemProject,
     expressionWorld: CheckerExpressionTypeWorld,
     classDependencies: DiClassDependencyProjectView,
+    framework?: SemanticFrameworkSelection,
   ): RuntimeEffectProjectResult {
+    const veto = observationImportVeto(framework);
     const publications = readRuntimeEffectSourceSites(project, typeSystem, classDependencies)
-      .map((site, index) => this.publicationForSite(project, typeSystem, expressionWorld, site, index));
+      .map((site, index) => this.publicationForSite(project, typeSystem, expressionWorld, site, index, veto));
     const records = publications.flatMap((publication) => publication.records);
     this.publication.publish(new KernelPublicationPlan(
       new KernelStoreBatch(records, `runtime-effects:${project.projectKey}`),
@@ -210,6 +214,7 @@ export class RuntimeEffectMaterializer {
     expressionWorld: CheckerExpressionTypeWorld,
     site: RuntimeEffectSourceSite,
     index: number,
+    veto: ObservationImportVeto | undefined,
   ): RuntimeEffectPublication {
     const local = runtimeEffectLocalKey(project, site, index);
     const product = sourceObservationProductRecords({
@@ -234,6 +239,7 @@ export class RuntimeEffectMaterializer {
       this.publication,
       site,
       typeSystem,
+      veto,
     );
     const accessUses = runtimeEffectAccessUsesForSite(
       this.store,
@@ -592,6 +598,7 @@ function runtimeEffectOperationSourceForSite(
   publication: KernelPublicationContext,
   site: RuntimeEffectSourceSite,
   typeSystem: TypeSystemProject,
+  veto: ObservationImportVeto | undefined,
 ): RuntimeEffectOperationSource {
   if (site.expression != null) {
     const contentStart = site.expression.getStart(site.sourceFile) + 1;
@@ -629,7 +636,7 @@ function runtimeEffectOperationSourceForSite(
       rootSourceNode: null,
       observedEffects: ProxyObservable.collectObservedAccessEffectDrafts(
         site.getter,
-        ProxyObservable.typeContextForTypeSystem(typeSystem, store, publication),
+        ProxyObservable.typeContextForTypeSystem(typeSystem, store, publication, veto),
       ),
     };
   }

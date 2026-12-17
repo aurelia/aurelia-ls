@@ -2,7 +2,7 @@ import ts from 'typescript';
 
 import type { ProjectBootFrame } from '../boot/frames.js';
 import type { SemanticFrameworkSelection } from '../framework/versions.js';
-import { closedObservationOptions, legacyObservationApi } from './rc-observation-authority.js';
+import { closedObservationOptions, legacyObservationApi, untrustedObservationImport } from './rc-observation-authority.js';
 import type { AddressHandle } from '../kernel/handles.js';
 import {
   readImportedExportName,
@@ -67,7 +67,7 @@ export function readComputedObservationSites(
     if (sourceFile == null || sourceFile.isDeclarationFile) return [];
     return readSourceFileComputedObservationSites(
       source.path, source.addressHandle, sourceFile, typeSystem.forSourceFile(sourceFile.fileName).checker,
-      project.compilerOptions.optionsForFile(sourceFile.fileName).experimentalDecorators ? undefined : framework,
+      framework, !project.compilerOptions.optionsForFile(sourceFile.fileName).experimentalDecorators,
     );
   });
 }
@@ -77,7 +77,8 @@ function readSourceFileComputedObservationSites(
   sourceFileAddressHandle: AddressHandle,
   sourceFile: ts.SourceFile,
   checker: ts.TypeChecker,
-  framework?: SemanticFrameworkSelection,
+  framework: SemanticFrameworkSelection | undefined,
+  standardDecorators: boolean,
 ): readonly ComputedObservationSite[] {
   const bindings = readSourceImportBindings(
     sourceFile,
@@ -95,11 +96,12 @@ function readSourceFileComputedObservationSites(
         if (computed == null) {
           continue;
         }
-        if (memberKind === ComputedObservationMemberKind.Method && legacyObservationApi(
-          computed.call?.expression ?? decorator.expression, checker, framework, 'computed-method',
-        )) continue;
+        const api = computed.call?.expression ?? decorator.expression;
+        if (untrustedObservationImport(api, checker, framework)) continue;
+        if (standardDecorators && memberKind === ComputedObservationMemberKind.Method
+          && legacyObservationApi(api, checker, framework, 'computed-method')) continue;
         const dependency = memberKind === ComputedObservationMemberKind.Getter
-          ? computedGetterObservation(computed, checker, framework).dependency
+          ? computedGetterObservation(computed, checker, standardDecorators ? framework : undefined).dependency
           : readComputedDependency(computed, memberKind);
         sites.push({
           sourcePath,

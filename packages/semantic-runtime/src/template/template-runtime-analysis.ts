@@ -777,6 +777,7 @@ class TemplateRuntimeAnalysisFrame {
         this.request.compilerWorld.compilerTarget === 'post-rc2-preview',
       ),
       frameworkRuleEnabled(this.request.compilerWorld.frameworkRules, 'computed-method', true),
+      this.request.computedObserverSources?.observationImportVeto,
     ));
   }
 

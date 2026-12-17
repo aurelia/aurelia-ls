@@ -1,4 +1,5 @@
 import type { AddressHandle } from '../kernel/handles.js';
+import type { ObservationImportVeto } from '../observation/trackable-method-dependency-recognition.js';
 import type { KernelStore } from '../kernel/store.js';
 import type { KernelPublicationContext } from '../kernel/publication.js';
 import ts from 'typescript';
@@ -86,6 +87,7 @@ export function runtimeWatcherMaterializationsForDefinition(
   expressionWorld: CheckerExpressionTypeWorld,
   typeSystem: TypeSystemProject | null,
   reachability: RuntimeOperationReachability,
+  veto?: ObservationImportVeto,
 ): readonly RuntimeWatcherMaterialization[] {
   if (definition == null || definition.watches.length === 0) {
     return [];
@@ -102,6 +104,7 @@ export function runtimeWatcherMaterializationsForDefinition(
       expressionWorld,
       typeSystem,
       reachability,
+      veto,
     )
   );
 }
@@ -117,6 +120,7 @@ function runtimeWatcherForDefinitionWatch(
   expressionWorld: CheckerExpressionTypeWorld,
   typeSystem: TypeSystemProject | null,
   reachability: RuntimeOperationReachability,
+  veto: ObservationImportVeto | undefined,
 ): RuntimeWatcherMaterialization {
   const productHandle = store.handles.product(local);
   const identityHandle = store.handles.identity(local);
@@ -137,6 +141,7 @@ function runtimeWatcherForDefinitionWatch(
     expressionWorld,
     typeSystem,
     reachability,
+    veto,
   );
   const observedDependencies = runtimeWatcherObservedDependenciesForAccessUses(
     store,
@@ -210,6 +215,7 @@ function runtimeWatcherAccessUseEmissionForWatch(
   expressionWorld: CheckerExpressionTypeWorld,
   typeSystem: TypeSystemProject | null,
   reachability: RuntimeOperationReachability,
+  veto: ObservationImportVeto | undefined,
 ): RuntimeWatcherAccessUseEmission {
   return watch.expression.kind === WatchExpressionKind.DependencyCollectionFunction
     ? computedWatcherAccessUseEmission(
@@ -222,6 +228,7 @@ function runtimeWatcherAccessUseEmissionForWatch(
         provenanceHandle,
         typeSystem,
         reachability,
+        veto,
       )
     : expressionWatcherAccessUseEmission(
         store,
@@ -347,13 +354,14 @@ function computedWatcherAccessUseEmission(
   provenanceHandle: RuntimeControllerFrame['provenanceHandle'],
   typeSystem: TypeSystemProject | null,
   reachability: RuntimeOperationReachability,
+  veto: ObservationImportVeto | undefined,
 ): RuntimeWatcherAccessUseEmission {
   const declaration = dependencyCollectionFunctionForTarget(typeSystem, publication, watch.expression.target);
   const effects = declaration == null
     ? []
     : ProxyObservable.collectObservedAccessEffectDrafts(
         declaration,
-        ProxyObservable.typeContextForTypeSystem(typeSystem, store, publication),
+        ProxyObservable.typeContextForTypeSystem(typeSystem, store, publication, veto),
       );
   const collected = declaration == null || typeSystem == null
     ? { accessUses: [], observedEffects: [] }

@@ -1,4 +1,5 @@
 import type { Container } from '../di/container.js';
+import type { ObservationImportVeto } from '../observation/trackable-method-dependency-recognition.js';
 import {
   ContainerChildMaterializationRequest,
   ContainerChildMaterializer,
@@ -712,6 +713,7 @@ export class RuntimeControllerCreationMaterializer {
     expressionWorld: CheckerExpressionTypeWorld,
     typeSystem: TypeSystemProject | null,
     reachability: RuntimeOperationReachability,
+    veto?: ObservationImportVeto,
   ): void {
     for (const watcher of runtimeWatcherMaterializationsForDefinition(
       this.store,
@@ -722,6 +724,7 @@ export class RuntimeControllerCreationMaterializer {
       expressionWorld,
       typeSystem,
       reachability,
+      veto,
     )) {
       frame.addWatcher(watcher);
     }

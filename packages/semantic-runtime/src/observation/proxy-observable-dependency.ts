@@ -54,6 +54,7 @@ import {
 } from './observed-dependency-member-source.js';
 import {
   readTrackableMethodDependency,
+  type ObservationImportVeto,
   sourceObservedAccessEffectsForTrackableDependencyKey,
 } from './trackable-method-dependency-recognition.js';
 import type {
@@ -70,6 +71,7 @@ import {
 } from '../expression/source-span.js';
 
 export interface RuntimeProxyObservedDependencyTypeContext {
+  readonly observationImportVeto?: ObservationImportVeto;
   readonly checker: ts.TypeChecker;
   readonly store: KernelStore;
   readonly publication: KernelPublicationContext;
@@ -99,11 +101,13 @@ export class ProxyObservable {
     typeSystem: TypeSystemProject | null,
     store: KernelStore,
     publication: KernelPublicationContext,
+    observationImportVeto?: ObservationImportVeto,
   ): RuntimeProxyObservedDependencyTypeContext | null {
     return typeSystem == null
       ? null
       : {
         checker: typeSystem.checker,
+        observationImportVeto,
         store,
         publication,
         readProgramNode: (node) => typeSystem.readProgramNode(node),
@@ -114,9 +118,11 @@ export class ProxyObservable {
     checker: ts.TypeChecker,
     store: KernelStore,
     publication: KernelPublicationContext,
+    observationImportVeto?: ObservationImportVeto,
   ): RuntimeProxyObservedDependencyTypeContext {
     return {
       checker,
+      observationImportVeto,
       store,
       publication,
       readProgramNode: (node) => node,
@@ -624,8 +630,8 @@ class RuntimeProxyObservedDependencyDraftCollector {
     if (method == null || this.trackableMethodStack.has(method)) {
       return [];
     }
-    const dependency = readTrackableMethodDependency(method, this.typeContext.checker);
-    if (dependency == null || dependency.dependencyMode === ComputedObservationDependencyMode.Disabled) {
+    const dependency = readTrackableMethodDependency(method, this.typeContext.checker, this.typeContext.observationImportVeto);
+    if (dependency == null || dependency === 'unverified-provider' || dependency.dependencyMode === ComputedObservationDependencyMode.Disabled) {
       return [];
     }
     if (dependency.dependencyMode === ComputedObservationDependencyMode.ProxyAutoTrack) {
@@ -635,6 +641,7 @@ class RuntimeProxyObservedDependencyDraftCollector {
           this.typeContext.checker,
           this.typeContext.store,
           this.typeContext.publication,
+          this.typeContext.observationImportVeto,
         ),
         {
           rootNames: ['this'],
@@ -660,6 +667,7 @@ class RuntimeProxyObservedDependencyDraftCollector {
             this.typeContext!.checker,
             this.typeContext!.store,
             this.typeContext!.publication,
+            this.typeContext!.observationImportVeto,
           ),
         )
       ),

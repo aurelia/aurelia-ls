@@ -44,6 +44,7 @@ import type { RuntimeObservedDependencyDraft } from './runtime-observed-dependen
 import { ensureSourceFileAddressForCheckerNode } from '../type-system/declaration-source.js';
 import {
   readTrackableMethodDependency,
+  type ObservationImportVeto,
   sourceObservedAccessEffectsForTrackableDependencyKey,
 } from './trackable-method-dependency-recognition.js';
 import type { RuntimeTemplateArrayMethodPolicy } from '../runtime-expression/template-access-use-collector.js';
@@ -56,6 +57,7 @@ export interface RuntimeTrackableMethodObservedDependencyRequest {
   readonly publication: KernelPublicationContext;
   readonly evaluator: CheckerExpressionTypeEvaluator;
   readonly canUseRuntimeArrayMethod: RuntimeTemplateArrayMethodPolicy | null;
+  readonly observationImportVeto?: ObservationImportVeto;
 }
 
 /** One trackable method execution together with the exact template invocation that admits it. */
@@ -245,6 +247,7 @@ class RuntimeTrackableMethodObservedDependencyCollector {
       this.request.store,
       this.request.publication,
       member,
+      this.request.observationImportVeto,
     );
     if (trackableDependency != null) {
       this.add(trackableDependency, expression, expression.name.name);
@@ -277,6 +280,7 @@ class RuntimeTrackableMethodObservedDependencyCollector {
       this.request.store,
       this.request.publication,
       member,
+      this.request.observationImportVeto,
     );
     if (dependency != null) {
       this.add(dependency, invocation, methodName);
@@ -312,6 +316,7 @@ function trackableDependenciesForMember(
   store: KernelStore,
   publication: KernelPublicationContext,
   member: CheckerTypeMember,
+  veto: ObservationImportVeto | undefined,
 ): RuntimeTrackableMethodDependencyDraft | null {
   const carrier = member.carrier;
   if (carrier == null) {
@@ -321,14 +326,14 @@ function trackableDependenciesForMember(
   if (method == null) {
     return null;
   }
-  const dependency = readTrackableMethodDependency(method, carrier.checker);
-  if (dependency == null || dependency.dependencyMode === ComputedObservationDependencyMode.Disabled) {
+  const dependency = readTrackableMethodDependency(method, carrier.checker, veto);
+  if (dependency == null || dependency === 'unverified-provider' || dependency.dependencyMode === ComputedObservationDependencyMode.Disabled) {
     return null;
   }
   if (dependency.dependencyMode === ComputedObservationDependencyMode.ProxyAutoTrack) {
     return {
       declaration: method,
-      effects: methodBodyProxyEffects(store, publication, method, carrier.checker),
+      effects: methodBodyProxyEffects(store, publication, method, carrier.checker, veto),
     };
   }
   const sourceFileAddressHandle = ensureSourceFileAddressForCheckerNode(
@@ -353,7 +358,7 @@ function trackableDependenciesForMember(
       ...dependency.dependencyFunctions.flatMap((fn) =>
         ProxyObservable.collectObservedAccessEffectDrafts(
           fn,
-          ProxyObservable.typeContextForChecker(carrier.checker, store, publication),
+          ProxyObservable.typeContextForChecker(carrier.checker, store, publication, veto),
         )
       ),
     ],
@@ -365,10 +370,11 @@ function methodBodyProxyEffects(
   publication: KernelPublicationContext,
   method: ts.MethodDeclaration,
   checker: ts.TypeChecker,
+  veto: ObservationImportVeto | undefined,
 ): readonly RuntimeSourceObservedAccessSeedEffectDraft[] {
   return ProxyObservable.collectObservedAccessEffectDrafts(
     method,
-    ProxyObservable.typeContextForChecker(checker, store, publication),
+    ProxyObservable.typeContextForChecker(checker, store, publication, veto),
     {
       rootNames: ['this'],
       parameterRootNames: true,
