@@ -3,6 +3,8 @@ import ts from 'typescript';
 
 import type { StaticProjectEvaluationResult } from '../evaluation/project-evaluation.js';
 import { ProjectModuleResolutionOpeningKind, type ProjectPackageEdge } from '../project-analysis/project-module-resolution.js';
+import type { SemanticRuntimeInputReadScope } from '../kernel/project-input.js';
+import { frameworkBuild } from './build-identity.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import { isFrameworkPreviewRequest, publishedFrameworkTarget, type SemanticFrameworkPackage } from './versions.js';
@@ -14,10 +16,12 @@ type Kind = SemanticFrameworkPackage['kind'];
 // In particular 'aurelia' also exports parser/compiler APIs which need NOT be the copies
 // that the runtime's StandardConfiguration selects.
 const dependencies = new Map<string, readonly string[]>([
-  ['aurelia', ['@aurelia/runtime-html']],
-  ['@aurelia/runtime-html', ['@aurelia/template-compiler', '@aurelia/expression-parser', '@aurelia/runtime']],
-  ['@aurelia/runtime', ['@aurelia/expression-parser']],
-  ['@aurelia/template-compiler', ['@aurelia/expression-parser']],
+  ['aurelia', ['@aurelia/runtime-html', '@aurelia/kernel', '@aurelia/runtime']],
+  ['@aurelia/runtime-html', ['@aurelia/template-compiler', '@aurelia/expression-parser', '@aurelia/runtime', '@aurelia/kernel']],
+  ['@aurelia/runtime', ['@aurelia/expression-parser', '@aurelia/kernel']],
+  ['@aurelia/validation-html', ['@aurelia/validation']],
+  ['@aurelia/validation-i18n', ['@aurelia/validation', '@aurelia/validation-html']],
+  ['@aurelia/template-compiler', ['@aurelia/expression-parser', '@aurelia/kernel']],
   ['@aurelia/vite-plugin', ['@aurelia/plugin-conventions']],
   ['@aurelia/router', ['@aurelia/route-recognizer', '@aurelia/runtime-html']],
 ]);
@@ -49,7 +53,7 @@ function installedSemver(value: string | null): string | null {
   return match == null || match[4]?.split('.').some(id => /^0\d+$/u.test(id)) ? null : value;
 }
 
-function packageRow(edge: ProjectPackageEdge, role: Role, kind: Kind): SemanticFrameworkPackage {
+function packageRow(edge: ProjectPackageEdge, role: Role, kind: Kind, inputs: SemanticRuntimeInputReadScope): SemanticFrameworkPackage {
   const { importer, specifier, name, mode, linked, manifest, resolvedFile, runtimeFile } = edge;
   const version = installedSemver(edge.version);
   const expected = frameworkName(specifier);
@@ -62,6 +66,7 @@ function packageRow(edge: ProjectPackageEdge, role: Role, kind: Kind): SemanticF
   return Object.freeze({
     importer, specifier, name, version, role, kind, mode, linked, manifest, resolvedFile,
     runtimeFile, status, requested: safeRequest(edge.requested),
+    ...(kind === 'type' || status === 'mismatch' ? {} : { build: frameworkBuild(edge, version, inputs) }),
     ...(isFrameworkPreviewRequest(edge.requested) ? { previewRequest: true as const } : {}),
   });
 }
@@ -103,6 +108,7 @@ export class FrameworkPackageGraph {
     typeSystem: TypeSystemProject,
     app: StaticProjectEvaluationResult,
     tooling: StaticProjectEvaluationResult,
+    inputs: SemanticRuntimeInputReadScope,
     admittedViteFactories: readonly ts.Node[] = [],
   ) {
     const rows = new Map<string, SemanticFrameworkPackage>();
@@ -113,7 +119,7 @@ export class FrameworkPackageGraph {
       const key = JSON.stringify([owner.configFilePath, edge.importer, edge.specifier, edge.mode, kind, role]);
       const prior = rows.get(key);
       if (prior != null) return prior;
-      const row = packageRow(edge, role, kind);
+      const row = packageRow(edge, role, kind, inputs);
       rows.set(key, row);
       const importer = row.runtimeFile ?? row.resolvedFile;
       // The router's own runtime-html is a skew witness, never the app's compiler authority.
@@ -127,7 +133,10 @@ export class FrameworkPackageGraph {
             selected = owner.readImplementationPackageEdge(importer, name, mode);
             probes.set(input, selected);
           }
-          return visit(owner, selected, role, 'dependency');
+          // The facade may re-export runtime APIs from a different copy.
+          // That edge matters to services but cannot select the renderer.
+          const childRole = row.name === 'aurelia' && name === '@aurelia/runtime' ? 'other' : role;
+          return visit(owner, selected, childRole, 'dependency');
         }));
       }
       return row;
