@@ -214,6 +214,7 @@ export interface SelectedVitePreset {
   readonly config: EvaluationObjectValue;
   readonly command?: 'build' | 'serve';
   readonly scriptFilter: ((path: string) => boolean) | null;
+  readonly conventions: boolean;
 }
 
 /** Project-local convention-transform evidence indexed by the authored sources it actually reaches. */
@@ -956,7 +957,7 @@ function readConventionTransforms(
     if (list.closed && list.plugins.length === 1 && plugin.providerModuleSpecifier === '@aurelia/vite-plugin'
       && (plugin.argument.kind === EvaluationValueKind.Object || plugin.argument.kind === EvaluationValueKind.Undefined)
       && isProjectViteRoot(selection.config, projectRootDir)) {
-      vite = { plugin, config: selection.config, scriptFilter };
+      vite = { plugin, config: selection.config, scriptFilter, conventions: options.state === ConventionPluginOptionsState.Enabled };
     }
     switch (options.state) {
       case ConventionPluginOptionsState.Enabled:
@@ -1104,6 +1105,15 @@ export function readConventionPluginOptions(plugin: ConventionPluginEvaluation):
     ? new ConventionPluginOptionsRead(disabled ? ConventionPluginOptionsState.Disabled : ConventionPluginOptionsState.Open)
     : new ConventionPluginOptionsRead(disabled ? ConventionPluginOptionsState.Disabled : ConventionPluginOptionsState.Enabled,
       include, exclude);
+}
+
+/** The Vite decorator pass uses its own filters even for decorators added by conventions. */
+export function viteDecoratorFilter(root: string, include: EvaluationValue | null, exclude: EvaluationValue | null) {
+  if (include == null || exclude == null) return null;
+  const defaults = ['src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'];
+  const included = include.kind === EvaluationValueKind.Null ? defaults : readSourcePatterns(include, defaults);
+  const excluded = readSourcePatterns(exclude, []);
+  return included == null || excluded == null ? null : createFilter(included, excluded, { resolve: root });
 }
 
 function readSourcePatterns(

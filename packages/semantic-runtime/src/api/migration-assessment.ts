@@ -73,6 +73,18 @@ export interface SemanticMigrationAssessment {
 // release thresholds, package selection or source matching belong here.
 type Guide = readonly [area: SemanticMigrationArea, title: string, why: string, review: string];
 const guides = new Map<string, Guide>([
+  ['vite-convention-decorators', ['conventions', 'Decorators added by conventions',
+    'Even an undecorated component can acquire @customElement before Vite processes its source.',
+    'Check the Vite version, decorator filters and any replacement transform. Load the served and production builds in a browser.']],
+  ['vite-hmr-controllers', ['conventions', 'Consecutive hot updates',
+    'A second hot update can lose a bound draft even if the first edit preserved it.',
+    'Confirm hot replacement is active, edit a bound value, then change the module twice. Check the draft after both changes.']],
+  ['vite-drive-casing', ['conventions', 'Windows drive casing in filters',
+    'A difference in drive letter casing can change which modules match a transform filter.',
+    'Compare actual Vite module IDs to include and exclude patterns. A different drive or project root remains different.']],
+  ['collection-count-resubscribe', ['bindings', 'Collection count after resubscribing',
+    'After the last listener leaves, an in-place mutation can leave a stale comparison value. The next update back to the old count can be missed.',
+    'Remove the last listener at 2 items, add one, restore the binding, then remove one. Check that the view or callback reports 2, not 3.']],
   ['compat-computed-from-types', ['declarations', 'Compatibility decorator result',
     'The declaration for computedFrom can lose type checking without a change to the compatibility JavaScript.',
     'Type-check wrappers that use the returned decorator. Check the actual return value before reading its members.']],

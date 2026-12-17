@@ -328,7 +328,7 @@ export class ResourceRecognitionProjectPass {
       conventionTransforms,
       packages,
     );
-    const frameworkObservations = viteVersionObservations(project.rootDir, conventionTransforms, evaluation);
+    const frameworkObservations: SemanticFrameworkObservation[] = [];
     const recognize = (source: StaticProjectEvaluationResult['sources'][number],
       contexts: ReadonlyMap<string, ResourceRecognitionContext>) => {
       const sourceStarted = performance.now();
@@ -353,6 +353,7 @@ export class ResourceRecognitionProjectPass {
       return result;
     };
     const sources = evaluation.sources.map(source => recognize(source, contexts));
+    frameworkObservations.push(...viteVersionObservations(project.rootDir, conventionTransforms, evaluation, sources));
     const templatePackages = new Map<string, ResolvedEvaluationModuleOrigin>();
     const additional = [...packages.sources.values()].filter(source => !contexts.has(source.moduleKey));
     if (additional.length) {

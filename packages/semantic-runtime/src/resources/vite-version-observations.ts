@@ -6,9 +6,14 @@ import type { StaticProjectEvaluationResult } from '../evaluation/project-evalua
 import { EvaluationUndefined, EvaluationValueKind, type EvaluationValue } from '../evaluation/values.js';
 import type { SemanticFrameworkObservation } from '../framework/versions.js';
 import { SourceFileRole } from '../kernel/address.js';
-import type {
-  ConventionPluginEvaluation, ResourceConventionTransformAdmissionIndex, SelectedVitePreset,
+import { CustomElementTemplateModuleRole } from './custom-element-definition.js';
+import { ResourceCarrierKind, ResourceDefinitionKind } from './resource-kind.js';
+import type { ResourceRecognitionSourceResult } from './resource-recognition-project-pass.js';
+import {
+  viteDecoratorFilter, type ConventionPluginEvaluation, type ResourceConventionTransformAdmissionIndex, type SelectedVitePreset,
 } from './resource-convention-transform-admission.js';
+
+type Emit = (rule: string, node: ts.Node, value: string | null, message: string) => void;
 
 function option(plugin: ConventionPluginEvaluation, name: string) {
   const value = plugin.argument;
@@ -51,6 +56,7 @@ export function viteVersionObservations(
   projectRoot: string,
   transforms: ResourceConventionTransformAdmissionIndex,
   evaluation: StaticProjectEvaluationResult,
+  sources: readonly ResourceRecognitionSourceResult[],
 ): SemanticFrameworkObservation[] {
   const rows: SemanticFrameworkObservation[] = [];
   if (transforms.vite.length === 0 || !transforms.rules.length) return rows;
@@ -58,7 +64,7 @@ export function viteVersionObservations(
     const state = transforms.rules.find(rule => rule.id === id)?.state;
     return state === 'enabled' ? true : state === 'disabled' ? false : null;
   };
-  const emit = (rule: string, node: ts.Node, value: string | null, message: string) => {
+  const emit: Emit = (rule, node, value, message) => {
     const file = node.getSourceFile();
     rows.push({
       rule, filePath: path.resolve(projectRoot, file.fileName), start: node.getStart(file), end: node.end,
@@ -66,7 +72,9 @@ export function viteVersionObservations(
     });
   };
 
-  for (const { plugin, config, command, scriptFilter } of transforms.vite) {
+  const paired = sources.filter(conventionEmitsDecorator).map(source => path.resolve(projectRoot, source.admission.path)).sort();
+  for (const preset of transforms.vite) {
+    const { plugin, config, command, scriptFilter } = preset;
     const phase = command == null ? 'Vite' : 'Vite ' + command;
     const { production, custom, modeSite } = viteHtmlRequest(plugin, config);
     // The alias hook sees config.mode *before* resolved build defaults.
@@ -121,6 +129,26 @@ export function viteVersionObservations(
     // A rejected configResolved preempts transformation. A user-supplied
     // hook replaces the preset's callback. Never execute it to infer a path.
     const mayReject = supported !== false && (pre === false || pre === null) && transform !== false;
+    if (preset.conventions && scriptFilter != null && !mayReject) {
+      if (paired.length > 0) {
+        observeConventionDecorators(projectRoot, paired, plugin, phase, transform, enabled('vite-convention-decorators'), emit);
+        if (command !== 'build') {
+          observeHotUpdates(preset, paired[0]!, enabled('vite-hmr-controllers'), emit);
+        }
+      }
+      if (process.platform === 'win32' && /^[a-z]:/i.test(projectRoot)) {
+        const witness = driveCaseWitness(projectRoot, scriptFilter, paired, sources, plugin);
+        if (witness != null) {
+          const normalize = enabled('vite-drive-casing');
+          const label = phase + ': if the Vite ID for ' + path.basename(witness.file) + ' differs only in drive case, ';
+          emit('vite-drive-casing', site(plugin, witness.included ? 'include' : 'exclude'),
+            normalize == null ? null : normalize ? 'normalize' : 'case-sensitive',
+            label + (normalize == null ? 'filter matching is unverified.'
+              : normalize ? 'the plugin restores the working-directory drive case before filtering.'
+                : witness.included ? 'the file can miss the transform.' : 'the file can bypass exclusion.'));
+        }
+      }
+    }
     const byCommand = enabled('vite-command-html');
     // Without an explicit mode, the default CLI build and serve agree on both releases.
     if (production !== undefined && (command == null || production !== (command === 'build'))) {
@@ -141,12 +169,113 @@ export function viteVersionObservations(
   return rows;
 }
 
+/** Require both a recognized implicit class and its converged paired definition.
+ * A matching filename alone says nothing about a generated decorator. */
+function conventionEmitsDecorator(source: ResourceRecognitionSourceResult): boolean {
+  if (source.admission.role !== SourceFileRole.AppSource) return false;
+  return source.observations.some(observation => {
+    const node = observation.sourceNode;
+    if (observation.carrierKind !== ResourceCarrierKind.Convention
+      || observation.definition?.type !== ResourceDefinitionKind.CustomElement
+      || !ts.isClassDeclaration(node) || node.name == null || !ts.isSourceFile(node.parent)
+      || !ts.getModifiers(node)?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword)) return false;
+    const name = node.name.text;
+    return source.convergence.definitions.some(definition =>
+      definition.type === ResourceDefinitionKind.CustomElement && definition.target.localName === name
+      && definition.template?.moduleRole === CustomElementTemplateModuleRole.DefinitionModule);
+  });
+}
+
+/** One policy site per preset. Keep a witness on each side of the
+ * decorator filter: a covered component does not prove that all are covered. */
+function observeConventionDecorators(
+  root: string, paired: readonly string[], plugin: ConventionPluginEvaluation, phase: string,
+  transform: boolean | null | undefined, pass: boolean | null, emit: Emit,
+) {
+  const filter = viteDecoratorFilter(root, option(plugin, 'standardDecoratorInclude'), option(plugin, 'standardDecoratorExclude'));
+  const examples = new Map<boolean | null, string>();
+  for (const file of paired) {
+    const included = filter?.(file) ?? null;
+    if (!examples.has(included)) examples.set(included, file);
+    if (examples.size === 2) break;
+  }
+  const rule = 'vite-convention-decorators';
+  for (const [included, file] of examples) {
+    const label = phase + ': conventions generate @customElement for ' + path.basename(file) + '. ';
+    if (pass == null || transform === null || included == null) {
+      emit(rule, plugin.call, null, label + 'Check which compiler and decorator filters handle this emitted code.');
+    } else if (!pass || transform === false || !included) {
+      emit(rule, plugin.call, 'no-pass', label + 'No built-in decorator pass covers this file. On Vite 8, check for a replacement transform before Oxc.');
+    } else {
+      emit(rule, plugin.call, transform ? 'explicit' : 'oxc-default', label
+        + (transform ? 'Explicitly enables standard decorator transformation.' : 'With Vite 8 Oxc, the standard decorator pass defaults on.'));
+    }
+  }
+}
+
+function observeHotUpdates({ plugin, config }: SelectedVitePreset, file: string, keep: boolean | null, emit: Emit): void {
+  const rule = 'vite-hmr-controllers';
+  const hmr = flag(option(plugin, 'hmr'));
+  if (hmr === null || option(plugin, 'getHmrCode')?.kind !== EvaluationValueKind.Undefined
+    || (plugin.argument.kind === EvaluationValueKind.Object && plugin.argument.properties.has('getHmrCode'))) return;
+  if (hmr === false) {
+    emit(rule, site(plugin, 'hmr'), keep == null ? null : 'disabled', 'Vite serve: the preset requests no Aurelia hot-update hook.');
+    return;
+  }
+  const server = closedStaticValueMemberValue(readStaticValueProperty(config, 'server', config.node));
+  if (server?.kind === EvaluationValueKind.Object) {
+    const watch = closedStaticValueMemberValue(readStaticValueProperty(server, 'watch', server.node));
+    const hot = closedStaticValueMemberValue(readStaticValueProperty(server, 'hmr', server.node));
+    if (watch == null || watch.kind === EvaluationValueKind.Null) return;
+    if (flag(hot) === false) {
+      const source = server.properties.get('hmr')?.node;
+      if (source != null) emit(rule, source, keep == null ? null : 'disabled', 'Vite serve: server.hmr explicitly disables hot updates.');
+      return;
+    }
+    if (hot?.kind !== EvaluationValueKind.Object && flag(hot) === null) return;
+  } else if (server?.kind !== EvaluationValueKind.Undefined) return;
+  const label = 'Vite serve: if hot updates run for ' + path.basename(file) + ', ';
+  emit(rule, site(plugin, 'hmr'), keep == null ? null : keep ? 'retain' : 'drop',
+    label + (keep == null ? 'controller retention is unverified.'
+      : keep ? 'the hook retains existing controllers for another update.'
+        : 'the hook can lose controllers after the first update, risking a draft reset on the second.'));
+}
+
+/** Compare the actual filter on two spellings of a real script. This is
+ * not evidence that a different spelling was delivered to Vite. */
+function driveCaseWitness(
+  root: string, filter: NonNullable<SelectedVitePreset['scriptFilter']>, paired: readonly string[],
+  sources: readonly ResourceRecognitionSourceResult[], plugin: ConventionPluginEvaluation,
+) {
+  const drive = root[0]!;
+  const alternate = drive === drive.toLowerCase() ? drive.toUpperCase() : drive.toLowerCase();
+  const test = (file: string) => {
+    if (file.slice(0, 2).toLowerCase() !== root.slice(0, 2).toLowerCase()) return null;
+    const included = filter(drive + file.slice(1));
+    return included === filter(alternate + file.slice(1)) ? null : { file, included };
+  };
+  for (const file of paired) {
+    const witness = test(file);
+    if (witness) return witness;
+  }
+  // An excluded file cannot supply a paired definition. Still check a
+  // configured exclusion against concrete script IDs independently.
+  if (option(plugin, 'exclude')?.kind !== EvaluationValueKind.Undefined) {
+    for (const { admission } of sources) {
+      if (admission.role !== SourceFileRole.AppSource || !/\.[jt]sx?$/.test(admission.path)) continue;
+      const witness = test(path.resolve(root, admission.path));
+      if (witness && !witness.included) return witness;
+    }
+  }
+  return null;
+}
+
 function observeDefaultImports(
   projectRoot: string,
   evaluation: StaticProjectEvaluationResult,
   filter: NonNullable<SelectedVitePreset['scriptFilter']>,
   rewrite: boolean | null,
-  emit: (rule: string, node: ts.Node, value: string | null, message: string) => void,
+  emit: Emit,
 ): void {
   for (const { sourceFile, admission } of evaluation.readEvaluatedSources()) {
     if (admission.role !== SourceFileRole.AppSource || sourceFile.isDeclarationFile
