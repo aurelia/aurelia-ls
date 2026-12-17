@@ -1,7 +1,6 @@
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import { BuiltInTemplateControllerChildViewCardinality } from '../template/template-controller-semantics.js';
 import {
-  RouteConfigKind,
   RouterClosureKind,
   RouterIssueKind,
   RouterOptionsFieldStateKind,
@@ -13,7 +12,7 @@ import {
 import { routerInterpretation } from './interpretation.js';
 import { closedRouteTable } from './route-recognition-materialization.js';
 
-/** The ordinary framework report must still start at the actual planned
+/** The original cursor comparison requires the actual planned
  * controller and recognizer, independently of any hypothetical selection. */
 function rootLinkBasis(
   app: AureliaAppWorldProjectEmission,
@@ -107,40 +106,4 @@ export function historicalRootTarget(
     return 'This site comparison assumes a root base. Check the configured base in the framework report.';
   }
   return basis.installedConfig;
-}
-
-/** A single side of a framework comparison. Use the actual planned node of that
- * interpretation, not a cursor proposal or a comparison of diagnostic lists. */
-export function activeRootLink(
-  app: AureliaAppWorldProjectEmission,
-  tree: ViewportInstructionTreeModel,
-  text: string,
-): { value: string } | string {
-  const basis = rootLinkBasis(app, tree, text);
-  if (typeof basis === 'string') return basis;
-  if (basis.kind === 'missing-id') return { value: 'No matching route id; no generated href. Click not inferred.' };
-  if (basis.kind === 'miss') return { value: 'No matching route or fallback (AUR3401); check the active route table.' };
-  const { installedConfig: config, options, rules, recognized, suffix } = basis;
-  if (config.component?.localName == null || config.childRoutes.length !== 0 || config.openFields.length !== 0
-    || config.component.resolvedIdentityHandle == null || config.routeKind === RouteConfigKind.Redirect) {
-    return 'Destination needs a resolved leaf component. Check lazy routes, redirects and live placement.';
-  }
-  if (tree.authoredSlot === 'href' && options.useHref !== true) return 'This href has no proved router interception.';
-  if (options.basePath && !/^\/(?:[\w-]+\/)*[\w-]*$/u.test(options.basePath)) return 'Unsupported deployment base.';
-  const base = (options.basePath ?? '').replace(/\/$/u, '');
-  const hash = options.useUrlFragmentHash === true;
-  const prefix = hash ? '/#/' : '/';
-  // #2443: hash-mode load joins the base only from RC.2 onward. The
-  // separately registered href attribute started doing so in RC.1.
-  const includeBase = tree.authoredSlot === 'href' ? rules.managedHrefBase : !hash || rules.hashLoadBase;
-  const hrefPath = rules.splitPathAndIdentity && tree.authoredSlot === 'route' ? recognized.path : text;
-  const href = tree.authoredSlot === 'href' && !hash && !includeBase
-    ? hrefPath : (includeBase ? base : '') + prefix + hrefPath;
-  const parameters = recognized.parameters
-    .filter(parameter => !parameter.isResidue && parameter.value != null)
-    .map(parameter => `${parameter.name}=${parameter.value ?? ''}`);
-  const written = base + prefix + recognized.path + (rules.splitPathAndIdentity ? '' : suffix);
-  const component = [config.component.localName, ...parameters].join(' ');
-  const via = basis.delegated ? 'empty parent and ' : '';
-  return { value: `href ${href}; click ${component} via ${via}${recognized.targetKind}; writes ${written} if navigation succeeds.` };
 }

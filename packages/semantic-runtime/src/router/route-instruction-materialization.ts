@@ -103,6 +103,7 @@ import {
 } from './route-expression-parser.js';
 import {
   normalizeRouterStringNavigationInstructionPrefix,
+  routerLocationInput,
   RouterStringNavigationInstructionPrefixKind,
 } from './router-string-navigation-instruction.js';
 import type { RouteRecognizerMaterializationProjectResult } from './route-recognizer-materialization.js';
@@ -847,8 +848,12 @@ function materializeInstructionTree(
   const site = closed.site;
   const local = viewportInstructionTreeLocal(site, closed.value);
   const options = routerOptions.readRouterOptionsForReference(site.routeContext?.options ?? null);
-  const split = routerInterpretation(options?.activeProfile)?.splitPathAndIdentity === true;
-  const parsed = parseClosedRouteExpression(store, closed, routeContextsByIdentity, openSeams, openRecords, issues, issueRecords, split);
+  const rules = routerInterpretation(options?.activeProfile);
+  const split = rules?.splitPathAndIdentity === true;
+  const location = options && rules && !(split && site.authoredSlot === 'route')
+    ? routerLocationInput(closed.value, options.basePath, options.useUrlFragmentHash === true, rules.normalizedPaths)
+    : closed.value;
+  const parsed = parseClosedRouteExpression(store, closed, routeContextsByIdentity, openSeams, openRecords, issues, issueRecords, split, location);
   if (parsed == null) {
     return null;
   }
@@ -1314,9 +1319,10 @@ function parseClosedRouteExpression(
   issues: RouterIssueModel[],
   issueRecords: KernelStoreRecord[],
   split: boolean,
+  location: string,
 ): RouterResourceExpression | null {
   try {
-    const normalized = normalizeRouteExpressionInput(closed, routeContextsByIdentity);
+    const normalized = normalizeRouteExpressionInput(closed, routeContextsByIdentity, location);
     return {
       routeContext: normalized.routeContext,
       expression: split
@@ -1418,12 +1424,13 @@ function recordRouteExpressionParseIssue(
 function normalizeRouteExpressionInput(
   closed: ClosedRouteExpressionInstruction,
   routeContextsByIdentity: ReadonlyMap<RouteContextModel['identityHandle'], RouteContextModel>,
+  location: string,
 ): {
   readonly routeContext: RouteContextModel;
   readonly value: string;
 } {
   let routeContext = closed.site.routeContext!;
-  const prefix = normalizeRouterStringNavigationInstructionPrefix(closed.value);
+  const prefix = normalizeRouterStringNavigationInstructionPrefix(location);
   const value = prefix.routeExpressionInput;
 
   switch (prefix.prefixKind) {

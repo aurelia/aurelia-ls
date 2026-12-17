@@ -53,6 +53,12 @@ export type ImperativeNavigationValue =
   | { readonly kind: 'array'; readonly items: readonly ImperativeNavigationValue[] }
   | { readonly kind: 'unknown'; readonly reason: string };
 
+/** A call-shape observation, never evidence for evaluating or editing a navigation. */
+export type ImperativeCallContract =
+  | { readonly kind: 'tree'; readonly third: 'omitted' | 'true' | 'path' | 'null-or-empty'; readonly fourth: boolean }
+  | { readonly kind: 'override'; readonly plan: 'none' | 'replace' | 'invoke-lifecycles' }
+  | { readonly kind: 'open'; readonly reason: string };
+
 export interface ImperativeNavigationInput extends ImperativeOwner {
   readonly source: ImperativeNavigationSource;
   readonly text: string;
@@ -64,6 +70,7 @@ export interface ImperativeNavigationInput extends ImperativeOwner {
   /** Declared receiver contract (not a claim that the caller supplies the registered service). */
   readonly contract?: true;
   readonly operation: string;
+  readonly callContract?: ImperativeCallContract;
   readonly ownership: 'router' | 'not-ours' | 'gap';
   readonly reason: string | null;
   readonly receiver: ImperativeReceiver['receiver'] | 'guard' | null;

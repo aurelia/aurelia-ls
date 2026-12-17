@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,4 +54,19 @@ export function routerReviewApp(resolution: 'declarations' | 'installed' = 'decl
   save('app.ts', declarations);
   save('app.html', links);
   return { root, save, dispose: () => rmSync(root, { recursive: true, force: true }) };
+}
+
+/** Give an isolated temporary app the real router entry and service identities
+ * without overriding any advertised versions or using declaration aliases. */
+export function linkedRouterReviewApp() {
+  const app = routerReviewApp();
+  const packages = path.join(app.root, 'node_modules/@aurelia');
+  mkdirSync(packages, { recursive: true });
+  for (const name of ['router', 'runtime-html', 'kernel']) {
+    symlinkSync(realpathSync(path.resolve(import.meta.dirname, '../../node_modules/@aurelia', name)), path.join(packages, name), 'junction');
+  }
+  app.save('tsconfig.json', JSON.stringify({
+    compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', types: [], strict: true, skipLibCheck: true },
+  }));
+  return app;
 }

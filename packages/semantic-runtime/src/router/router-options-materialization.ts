@@ -320,7 +320,8 @@ function routerOptionsModel(
     sourceAddressHandle,
     routerOptionsFieldProvenance(store, seed, draft),
     seed.installedRouterVersion,
-    seed.linkOptionKeys != null && seed.linkOptionKeys.every(field => draft.winningContributions.has(field)),
+    seed.linkOptionKeys != null && seed.linkOptionKeys.every(field => draft.winningContributions.has(field)
+      || (field === 'useEagerLoading' && routerInterpretation(seed.activeProfile)?.eagerLoading === false)),
     seed.activeProfile,
     seed.registrationProblem,
   );
