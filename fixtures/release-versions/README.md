@@ -63,6 +63,7 @@ count as published endpoints. A failed or partial run cannot certify a matrix.
 |---|---|
 | Routed pair | Let target names, projected object locals vs outer scope, real two-way input and later mutation, private attribute attachment, generated link vs clicked destination and written address. |
 | Edit and revert | RC.2 typo while the RC.1 sibling stays intact, route id change with unchanged HTML, export repair on master. Restored source, bundle and behavior must match the initial capture. |
+| [Dispatch counter](dispatch/) | JavaScript app importing a local package on demand. Check the change badge, visible fields **and** submitted data, discard and reopen, fix each issue separately, restore and repeat. |
 | Convention controls | Plain, static, instance and incidental `$au` text. The explicit peer host stays rendered when its transform is excluded or conventions are disabled. |
 | Direct templates | RC.0 compose capture vs consumption, reserved repeat locals, adjacent `of`, bare constructors, linked branches, optional ancestor guard depth, native text instructions **and** visible content, same-array refresh. |
 | Router controls | Derived id and factory call counts before/after navigation; #2595 collision behavior is **not** master behavior. The full #2595 archive also contains master compiler changes; the editor's router-only comparison does not imply them. |
@@ -71,6 +72,39 @@ count as published endpoints. A failed or partial run cannot certify a matrix.
 These are specific input/output checks, not support promises. A mismatched router/runtime installation
 is a negative startup control, not a way to exercise a coherent older release. For profile selection
 and comparisons see [framework versions](../../docs/framework-versions.md).
+
+## Dispatch counter: when the edited field looks right
+
+The [linked editor](dispatch/vendor/shift/) uses explicit component metadata and no
+type declarations. In a temporary child of each published fixture, the [staging helper](../../scripts/release-versions-dispatch.mjs)
+links `@dispatch/shift` to `vendor/shift`. Its Aurelia imports resolve through that
+fixture's installation. The harness requires an actual split entry from the linked
+source, absent on page load and requested when the editor opens.
+
+Change the driver from Alex to Jordan and the **second** stop to West. Review the
+manifest. The driver changes on all three releases. These independent outcomes
+come from `runs.<label>.dispatch.original` in `browser.json`:
+
+| Published release | Driver badge | Visible stops after typing | Fallback in payload | Second trip in payload |
+|---|---|---|---|---|
+| RC.0 | Driver saved | West, West | West | South |
+| RC.1 | Driver changed | West, West | West | South |
+| RC.2 | Driver changed | North, West | Central | South |
+
+1. `tracking` changes only the [watch](dispatch/vendor/shift/index.js) to
+   `immediate: true`. The guard ignores the initial notification. Now all three
+   flag the edit. The trip is **still** wrong.
+2. `explicit` also changes the [template](dispatch/vendor/shift/shift.html) to
+   `repeat.for="trip of trips"` with `value.two-way="trip.destination"`.
+   The manifest must have North, West and preserve Central. On RC.2 the
+   displayed value alone would have passed **before** the repair.
+3. Each discard and reopen restores a new shift. `restored` undoes both source
+   edits; source, built assets and observed behavior must match the original.
+
+The payload is the app's actual JSON preview, not a server acknowledgement.
+When using a host to review this case, inspect both the app and linked package
+and check which templates were analyzed. An empty report is not evidence that
+the dynamic component was recognized.
 
 ## Checking the checks and adding a release
 

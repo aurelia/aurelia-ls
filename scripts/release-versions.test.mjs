@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { activeControls, assertRuns, checkPublishedPackage, nativeMatrix, nativePlan } from './release-versions-matrix.mjs';
+import { checkShift, stageDispatch } from './release-versions-dispatch.mjs';
 
 const versions = ['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2'];
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -69,6 +70,9 @@ test('direct comparison is not the union of adjacent changes and a missing readi
   const plan = nativePlan(census());
   const row = value => ({
     typecheck: { exit: 0 },
+    dispatch: Object.fromEntries(['original', 'tracking', 'explicit'].map(phase => [phase, {
+      edited: { badge: 'control' }, payload: { driver: 'Jordan' },
+    }])),
     active: Object.fromEntries(activeControls.map(key => [key, key === 'compose' ? value : 'control'])),
     disabled: { conventions: 1 }, excluded: { conventions: 2 },
     routed: { panel: 'peer', states: [1], links: { Bare: 'A', Explicit: 'A', Path: 'B' } },
@@ -81,4 +85,34 @@ test('direct comparison is not the union of adjacent changes and a missing readi
   }))));
   delete runs.rc0.active.compose;
   assert.throws(() => nativeMatrix(plan, runs), /Missing native observation: rc0 active.compose/);
+});
+
+test('a linked JS edit can be isolated from the row fix, and both can be undone', t => {
+  const dispatch = stageDispatch(realpathSync(tmpdir()));
+  t.after(() => dispatch.dispose());
+  const read = () => ({
+    script: readFileSync(dispatch.entry, 'utf8'),
+    template: readFileSync(path.join(dispatch.root, 'node_modules/@dispatch/shift/shift.html'), 'utf8'),
+  });
+  const before = read();
+  dispatch.save('tracking');
+  assert.deepEqual(read(), { ...before, script: before.script.replace('immediate: false', 'immediate: true') });
+  const tracking = read();
+  dispatch.save('explicit');
+  assert.equal(read().script, tracking.script);
+  assert.match(read().template, /value.two-way="trip\.destination"/);
+  dispatch.save('original');
+  assert.deepEqual(read(), before);
+});
+
+test('a plausible RC.2 display does not certify the write to the second trip', () => {
+  const screen = {
+    initial: { driver: 'Alex', badge: 'Driver saved', stops: ['North', 'South'] },
+    edited: { driver: 'Jordan', badge: 'Driver changed', stops: ['North', 'West'] },
+    payload: { driver: 'Jordan', fallback: 'Central', trips: [{ destination: 'North' }, { destination: 'South' }] },
+  };
+  checkShift('rc2', 'original', screen);
+  assert.throws(() => checkShift('rc2', 'explicit', screen), /destination/);
+  screen.payload.trips[1].destination = 'West';
+  checkShift('rc2', 'explicit', screen);
 });

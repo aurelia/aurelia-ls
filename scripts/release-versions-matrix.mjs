@@ -94,6 +94,8 @@ export function nativeMatrix(plan, runs) {
   assert.deepEqual(runs.shadow.active?.conventions, runs.rc1.active?.conventions, 'Shadow must follow its build owner');
   const observations = [
     'routed.panel', 'routed.states', 'routed.links.Bare', 'routed.links.Explicit', 'routed.links.Path',
+    ...['original', 'tracking', 'explicit'].flatMap(phase =>
+      ['edited.badge', 'payload'].map(value => 'dispatch.' + phase + '.' + value)),
     'disabled.conventions', 'excluded.conventions', ...activeControls.map(key => 'active.' + key),
   ];
   const endpoints = Object.entries(published).map(([label, version]) => {
