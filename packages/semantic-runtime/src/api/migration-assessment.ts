@@ -14,7 +14,7 @@ import {
 import { frameworkObservationKey, type SemanticFrameworkReport } from './framework-report.js';
 
 export const SEMANTIC_MIGRATION_AREAS = Object.freeze([
-  'templates', 'expressions', 'bindings', 'conventions', 'i18n', 'routing', 'other',
+  'templates', 'expressions', 'bindings', 'conventions', 'i18n', 'routing', 'declarations', 'services', 'other',
 ] as const);
 export type SemanticMigrationArea = typeof SEMANTIC_MIGRATION_AREAS[number];
 export type SemanticMigrationStatus = 'changed' | 'unknown' | 'unchanged' | 'gap';
@@ -73,7 +73,19 @@ export interface SemanticMigrationAssessment {
 // release thresholds, package selection or source matching belong here.
 type Guide = readonly [area: SemanticMigrationArea, title: string, why: string, review: string];
 const guides = new Map<string, Guide>([
-  ['element-define-types', ['other', 'Custom element define types',
+  ['compat-computed-from-types', ['declarations', 'Compatibility decorator result',
+    'The declaration for computedFrom can lose type checking without a change to the compatibility JavaScript.',
+    'Type-check wrappers that use the returned decorator. Check the actual return value before reading its members.']],
+  ['computed-decorator-types', ['declarations', 'Computed factory result',
+    'The factory can return any instead of a typed decorator, changing overload resolution and wrapper checks.',
+    'Check explicit type arguments and typed factory wrappers. Type changes do not establish which dependencies are tracked.']],
+  ['computed-universal-types', ['declarations', 'Computed method signature',
+    'A factory result can have explicit signatures for both getters and methods.',
+    'Type-check the decorated method and any code that passes the decorator to a wrapper.']],
+  ['watch-method-types', ['declarations', 'Watch callback parameters',
+    'Method decorator signatures can check new and previous values against the observed type.',
+    'Type-check the callback parameters and check how the method is called. The signature does not establish delivery timing.']],
+  ['element-define-types', ['declarations', 'Custom element define types',
     'The obsolete define member disappears from the view-model type. It was not a runtime lifecycle callback.',
     'Check indexed access types and view-model property reads with the target declarations.']],
   ['compose-flush-mode', ['templates', 'Composition scheduling',
@@ -100,10 +112,10 @@ const guides = new Map<string, Guide>([
   ['show-detach-guard', ['bindings', 'Pending visibility update',
     'The element can detach before the pending style write runs.',
     'Toggle visibility and remove the view in the same update. Inspect the element after queued work completes.']],
-  ['di-class-local', ['other', 'Inherited injection metadata',
+  ['di-class-local', ['services', 'Inherited injection metadata',
     'An inherited cache or annotation can let a base and subclass share the wrong dependencies.',
     'Resolve the base first and the subclass first in separate runs. Check each injected value, not just construction.']],
-  ['di-interface-error', ['other', 'Unregistered interface error',
+  ['di-interface-error', ['services', 'Unregistered interface error',
     'A failed lookup can report a different error code. This does not imply the interface is registered.',
     'Check the missing-provider path, including any code that catches specific Aurelia errors.']],
   ['vite-explicit-html', ['conventions', 'Explicit HTML import',
@@ -117,14 +129,14 @@ const guides = new Map<string, Guide>([
     'Check resolved Aurelia and third-party modules for both serve and build, including the default mode.']],
   ['vite-standard-decorators', ['conventions', 'Vite decorator transform',
     'Disabling the pre-transform can conflict with standard decorators and prevent startup.',
-    'Check the Vite version, pre-transform and decorator settings. Start the server and run a production build.']],
-  ['validation-typed-rules', ['other', 'Validation callback types',
+    'Check the Vite version and pre-transform. Verify decorator filters separately from conventions in serve and build.']],
+  ['validation-typed-rules', ['declarations', 'Validation callback types',
     'A callback can see a more specific type. This is a type-checking change, not a validation verdict.',
     'Type-check callback parameters against the actual property type.']],
-  ['validation-email-deprecated', ['other', 'Email rule deprecation',
+  ['validation-email-deprecated', ['services', 'Email rule deprecation',
     'The development build can warn without changing which addresses pass.',
     'Check development warnings and your own address requirements before changing the validation rule.']],
-  ['dialog-when-closed', ['other', 'Dialog close types',
+  ['dialog-when-closed', ['declarations', 'Dialog close types',
     'A different declared return type can affect callers even when the dialog behaves the same.',
     'Type-check result handlers and test close, cancellation and rejection.']],
   ['virtual-repeat-gap', ['templates', 'Virtual row spacing',
@@ -362,20 +374,22 @@ const checkEvidence: Record<SemanticMigrationArea, string> = {
   conventions: 'Check the active Vite plugin, its conventions dependency and file filters for both build and serve.',
   i18n: 'Check the registered translation provider, catalog and text targets.',
   routing: 'If this app uses routing, verify the router registration and its dependencies.',
+  declarations: 'Check the declarations resolved by the project checker and type-check the consuming code.',
+  services: 'Check the service import, registration and actual provider in the application container.',
   other: 'Check the package and registration evidence for this rule.',
 };
 
 function ruleGap(
   id: string, rule: string, active: SemanticFrameworkRule | undefined, target: SemanticFrameworkRule | undefined, open: boolean,
 ): SemanticMigrationRow {
-  const [area, title] = guide(rule);
+  const [area, title, , review] = guide(rule);
   const explain = (row: SemanticFrameworkRule | undefined) => row == null ? null : row.state + ': ' + row.explanation;
   return {
     id, rule, area, status: 'gap', source: null, title,
     before: explain(active), after: explain(target),
     why: open ? 'The rule could not be established for both interpretations. No authored site was observed.'
       : 'The rule changes, but no authored site was observed. This is not a confirmed change to the app.',
-    review: open ? checkEvidence[area] : 'Check whether this rule applies to any files or runtime paths outside this review.',
+    review: open ? checkEvidence[area] : 'If this applies outside the observed sites: ' + review,
   };
 }
 

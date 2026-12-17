@@ -24,10 +24,15 @@ const vite = ['@aurelia/vite-plugin'];
 const validation = ['@aurelia/validation'];
 const dialog = ['@aurelia/dialog'];
 const virtual = ['@aurelia/ui-virtualization'];
+const compatibility = ['@aurelia/compat-v1'];
 
 // Evidence cells, not a version ordering. Do not assign a change to an untested later release.
 // One package can select a spelling; an instruction consumed by another package needs the pair.
 const rules = {
+  'compat-computed-from-types': [compatibility, 'Declare the computedFrom getter decorator result as any instead of void.'],
+  'computed-decorator-types': [observation, 'Return any from the computed decorator factory (#2382).'],
+  'computed-universal-types': [observation, 'Declare both getter and method decorator signatures on the computed factory result (#2412).'],
+  'watch-method-types': [[html], 'Type the watch callback against observed values and the component (#2412).'],
   'element-define-types': [[html], 'Remove obsolete define from custom element view-model types (#2444).'],
   'compose-flush-mode': [[html], 'Consume flush-mode on au-compose instead of forwarding it (#2376).'],
   'self-reference-warning': [[compiler], 'Warn on a direct self-reference in the development compiler (#2361).'],
@@ -80,6 +85,10 @@ type RuleId = keyof typeof rules;
 type Release = Readonly<Partial<Record<RuleId, boolean>>>;
 
 const rc0 = {
+  'compat-computed-from-types': false,
+  'computed-decorator-types': false,
+  'computed-universal-types': false,
+  'watch-method-types': false,
   'element-define-types': false,
   'compose-flush-mode': false,
   'self-reference-warning': false,
@@ -130,6 +139,8 @@ const rc0 = {
 } satisfies Record<RuleId, boolean>;
 const rc1 = {
   ...rc0,
+  'compat-computed-from-types': true,
+  'computed-decorator-types': true,
   'compose-flush-mode': true,
   'self-reference-warning': true,
   'computed-method': true,
@@ -143,6 +154,10 @@ const rc1 = {
 };
 const rc2 = {
   ...rc1,
+  'compat-computed-from-types': false,
+  'computed-decorator-types': false,
+  'computed-universal-types': true,
+  'watch-method-types': true,
   'element-define-types': true,
   'computed-deep-cycle': true,
   'queue-configuration': true,
@@ -217,7 +232,8 @@ function toolingRule(id: RuleId): boolean {
 }
 
 function declarationRule(id: RuleId): boolean {
-  return id === 'element-define-types' || id === 'dialog-when-closed'
+  return id === 'compat-computed-from-types' || id === 'computed-decorator-types' || id === 'computed-universal-types'
+    || id === 'element-define-types' || id === 'watch-method-types' || id === 'dialog-when-closed'
     || id === 'validation-typed-rules' || id === 'validation-email-deprecated';
 }
 
@@ -225,7 +241,7 @@ function declarationRule(id: RuleId): boolean {
 // request is still evidence of demand, even if its owner cannot be proved.
 function relevantRule(id: RuleId, packages: readonly SemanticFrameworkPackage[]): boolean {
   const [owners] = rules[id];
-  if (owners !== translation && owners !== validation && owners !== dialog && owners !== virtual
+  if (owners !== translation && owners !== validation && owners !== dialog && owners !== virtual && owners !== compatibility
     && owners !== kernel && owners !== vite && id !== 'vite-explicit-html') return true;
   return owners.some(name => packages.some(row => (row.kind !== 'type' || declarationRule(id))
     && (row.name === name || row.specifier === name)));
@@ -270,8 +286,8 @@ function selectRule(
 ): SemanticFrameworkRule {
   const [owners] = rules[id];
   const role = owners === router ? 'router' : toolingRule(id) ? 'tooling'
-    : owners === translation || owners === validation || owners === dialog || owners === virtual ? 'other'
-    : owners === kernel || owners === observation || id === 'element-define-types' ? 'service' : 'compiler';
+    : owners === translation || owners === validation || owners === dialog || owners === virtual || owners === compatibility ? 'other'
+    : owners === kernel || owners === observation || declarationRule(id) ? 'service' : 'compiler';
   const effective = isRouterRedesignProfile(profile) && role !== 'router'
     ? isRouterRedesignProfile(base) ? 'installed' : base : profile;
   let enabled: boolean | undefined;
