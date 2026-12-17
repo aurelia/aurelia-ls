@@ -17,7 +17,8 @@ import {
 test("real stdio diagnostics prove full, unchanged, edit invalidation, and unchanged reuse", async () => {
   const initialHtml = "<template>${existing}</template>";
   const changedHtml = "<template>${missingAfterEdit}</template>";
-  const fixture = createAureliaAppFixture({
+  // This case expects one invalidation URI. The system temp directory can itself be a link.
+  const fixture = fs.realpathSync.native(createAureliaAppFixture({
     "src/app.ts": [
       "import { customElement } from 'aurelia';",
       "import template from './app.html';",
@@ -27,7 +28,7 @@ test("real stdio diagnostics prove full, unchanged, edit invalidation, and uncha
       "}",
     ].join("\n"),
     "src/app.html": initialHtml,
-  });
+  }));
   const uri = fileUri(fixture, "src/app.html");
   const coverage = process.env.AURELIA_LS_STDIO_COVERAGE_DIRECTORY;
   const { connection, child, dispose, getStderr, pullDiagnosticReport } = startServer(fixture, coverage);
@@ -65,7 +66,7 @@ test("real stdio diagnostics prove full, unchanged, edit invalidation, and uncha
     expect(pair[0]).toMatchObject({
       params: {
         fingerprint: expect.any(String), changeKind: "source-text",
-        changedSourceUris: [expect.stringContaining("/src/app.html")],
+        changedSourceUris: [uri],
       },
     });
     expect(pair[0]).not.toHaveProperty("params.uri");

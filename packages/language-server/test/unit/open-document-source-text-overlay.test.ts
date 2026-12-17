@@ -136,7 +136,8 @@ describe("OpenDocumentSourceTextOverlay", () => {
   });
 
   test("shares one live same-workspace dependency in either direction without granting URI or push authority", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "aurelia-linked-source-"));
+    // Only the dependency is linked here. A linked workspace adds another invalidation path.
+    const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "aurelia-linked-source-")));
     temporaryRoots.push(root);
     const uris = new WorkspaceDocumentUris();
     uris.configure(pathToFileURL(root).href);
@@ -248,9 +249,13 @@ describe("OpenDocumentSourceTextOverlay", () => {
     uris.configure(pathToFileURL(workspace).href);
     const store = new DirectDocumentStore();
     const overlay = new OpenDocumentSourceTextOverlay(store, uris);
-    const uri = pathToFileURL(path.join(workspace, "shared", "state.ts")).href;
-    store.add(TextDocument.create(uri, "typescript", 1, "unsaved"));
-    expect(overlay.readFile(fs.realpathSync.native(target("first")))).toBe("unsaved");
+    const logical = path.join(workspace, "shared", "state.ts");
+    const physical = fs.realpathSync.native(target("first"));
+    const uri = pathToFileURL(logical).href;
+    const document = TextDocument.create(uri, "typescript", 1, "unsaved");
+    store.add(document);
+    expect(overlay.synchronizedInputs(document, logical).paths).toEqual([logical, physical]);
+    expect(overlay.readFile(physical)).toBe("unsaved");
     fs.unlinkSync(workspace);
     link("replacement");
     overlay.reindexOpenDocuments();
