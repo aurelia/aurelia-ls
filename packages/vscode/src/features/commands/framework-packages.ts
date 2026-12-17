@@ -20,8 +20,13 @@ export function importWarnings(info: Installation): string {
   ].filter(Boolean).join(" · ");
 }
 
-export function packageSummary(info: Installation): string {
-  return [advertised(info), importWarnings(info)].filter(Boolean).join(" · ");
+export function packageSummary(info: Installation, packages: readonly Edge[]): string {
+  const issues = importWarnings(info);
+  if (issues) return `${advertised(info)} · ${issues}`;
+  const runtime = packages.filter(edge => edge.kind !== "type");
+  if (!runtime.length || !runtime.every(edge => edge.build?.state === "matched")) return advertised(info);
+  const shared = runtime.some(edge => (edge.build?.matches.length ?? 0) > 1);
+  return `${advertised(info)} · Selected JS entries match${shared ? " · some shared across releases" : ""}`;
 }
 
 function implementation({ kind, build }: Edge): string {
@@ -42,6 +47,9 @@ export function packageItem(edge: Edge, active: string): ReviewItem {
   const declared = edge.version ?? "version unavailable";
   const label = edge.name ?? edge.specifier;
   const basis = implementation(edge);
+  const parts = edge.importer.split(/[\\/]/u);
+  const lastPackage = parts.lastIndexOf("node_modules");
+  const from = lastPackage < 0 ? edge.importer : parts.slice(lastPackage + 1).join("/");
   const qualifiers = [
     edge.previewRequest && "PR request", edge.status !== "resolved" && edge.status,
     edge.linked && "linked", edge.mode, edge.role, edge.kind,
@@ -61,7 +69,7 @@ export function packageItem(edge: Edge, active: string): ReviewItem {
   ];
   return {
     label: `${label} · ${declared}`, description: qualifiers,
-    detail: `${basis} · ${edge.importer}`,
+    detail: `${basis} · from ${from}`,
     explanation: lines.filter(Boolean).join("\n\n"),
   };
 }
