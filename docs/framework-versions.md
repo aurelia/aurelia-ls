@@ -138,8 +138,10 @@ The `let-underscores` row shows the change from `recipientName` to
 disappears because you asked for changes. Remove `status` to find it again
 as `unchanged`. Remove `area` too to review the whole project.
 
-Follow `nextCall` for another page in the same session. To inspect one rule
-finding, keep the workspace, project and `compareTo`, set `view: "rules"`
+Follow `nextCall` for another page in the same session.
+[See how to do that in the CLI](../packages/mcp/docs/task-comparison.md#read-every-page-of-a-cli-comparison).
+
+To inspect one finding, keep the workspace, project and `compareTo`, set `view: "rules"`
 and replace the filters and page with its `rowId`. After saving a change or
 replacing a dependency, start again without IDs or cursors.
 
@@ -172,6 +174,38 @@ shortcut to the unresolved sites or gaps. Choose **Back to all results** to
 return. If the review found no sites, coverage stays open. Even a complete
 review covers only the rules and sites it reports. Build and test the app
 after the upgrade.
+
+### Can two fixes cancel each other out?
+
+The depot picker shows **North**, but the shipping request preview says
+**South**. Here's the binding:
+
+```html
+<let to-binding-context ship_to_id.bind="selected"></let>
+```
+
+Unlike the gift label's local, this binding writes to the view model.
+Both `shipToId` and `ship_to_id` start at South. When `selected` changes
+to North, RC.0 and RC.1 write `shipToId`. RC.2 writes `ship_to_id`.
+The form's `submit()` reads `this.shipToId`. Two developers fix the RC.2
+request independently. What happens when they merge?
+
+| Edit | Destination on RC.0 and RC.1 | Destination on RC.2 |
+| --- | --- | --- |
+| Neither | North | **South** |
+| Read `this.ship_to_id` in `submit()` | **South** | North |
+| Write with `ship-to-id.bind` | North | North |
+| Both | **South** | **South** |
+
+With both edits the compilers agree on the name. The form reads the
+other field. If you need to roll back by changing packages alone,
+keep just the hyphen edit. Change the depot and check the request on
+both versions.
+
+**Recheck** doesn't replay an earlier install. With **Installed packages**
+active, comparing this app with RC.2 after upgrading it to RC.2 shows
+even the **original** declaration as unchanged. Keep the earlier result
+alongside the source and lockfile that produced it.
 
 ### When a build fails but the import looks fine
 
