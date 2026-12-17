@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { activeControls, assertRuns, checkPublishedPackage, nativeMatrix, nativePlan } from './release-versions-matrix.mjs';
 import { checkShift, stageDispatch } from './release-versions-dispatch.mjs';
+import { checkComparison, checkDirections } from './release-versions-compare.mjs';
 
 const versions = ['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2'];
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -138,4 +139,33 @@ test('static linked and relative controls differ only in the import, not in acti
   writeFileSync(editor.main, '// user edit');
   assert.throws(() => editor.start('linked'), /Unexpected edits/);
   assert.equal(main(), '// user edit');
+});
+
+test('a count-preserving reversal, wrong location or missing self observation cannot certify a native site', () => {
+  const rule = 'observation-watch-immediate';
+  const source = { filePath: 'index.js', start: 5, end: 100 };
+  const active = { observations: [{ ...source, rule, value: 'disabled', state: 'known' }] };
+  const proposed = { observations: [{ ...source, rule, value: 'enabled', state: 'known' }] };
+  const before = { edited: { badge: 'Driver saved' } };
+  const after = { edited: { badge: 'Driver changed' } };
+  const row = { rule, source, status: 'changed', before: 'old', after: 'new' };
+  const compare = (left, right, result = row) => checkComparison(
+    rule, source, { active: left, proposed: right }, { rows: [result] }, before, after);
+  assert.equal(compare(active, proposed).status, 'changed');
+  assert.throws(() => compare(proposed, active), /observation-watch-immediate/);
+  assert.throws(() => compare(active, proposed, { ...row, source: { ...source, end: 101 } }), /observation-watch-immediate/);
+  const absent = { observations: [] };
+  assert.throws(() => checkComparison(rule, source, { active: absent, proposed: absent },
+    { rows: [{ ...row, status: 'unchanged' }] }, before, before), /Expected one/);
+});
+
+test('a plausible change can still describe a different target than the one installed', () => {
+  const pairs = ['a', 'b'].flatMap(from => ['a', 'b'].map(to => ({
+    from, to, watch: { active: from, proposed: to }, repeat: { active: from, proposed: to },
+  })));
+  const native = pairs.map(({ from, to }) => ({ from, to }));
+  checkDirections(pairs, native);
+  assert.throws(() => checkDirections(pairs.slice(1), native), /Missing or unexpected comparison/);
+  pairs[1].repeat.proposed = 'other';
+  assert.throws(() => checkDirections(pairs, native), /inconsistent target repeat/);
 });
