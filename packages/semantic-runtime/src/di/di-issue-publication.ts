@@ -40,6 +40,7 @@ import {
   DiRegistryApplicationFailureKind,
 } from './di-issue.js';
 import { DiFrameworkErrorCode } from './framework-error-code.js';
+import type { SemanticFrameworkRule } from '../framework/versions.js';
 import type { DiContainerApiCallSite } from './container-api-recognition.js';
 import {
   ContainerResolutionFailureKind,
@@ -327,16 +328,23 @@ export class DiIssuePublisher {
     failureKind: ContainerResolutionFailureKind,
     receiverDefaultResolverPolicy: string | null,
     sourceAddressHandle: AddressHandle | null,
+    interfaceError?: SemanticFrameworkRule['state'],
   ): DiIssuePublication {
     const keyText = site.keyExpressionText ?? '(unknown key)';
     const message = containerResolutionFailureMessage(site, failureKind, keyText);
+    // Keep the semantic failure distinct from the version-specific code:
+    // before #2438 this interface hit the non-constructable guard first.
+    const code = failureKind !== ContainerResolutionFailureKind.NoJitInterface
+      ? frameworkErrorCodeForContainerResolutionFailureKind(failureKind)
+      : interfaceError === 'unknown' ? null
+      : interfaceError === 'disabled' ? DiFrameworkErrorCode.UnableJitNonConstructor : DiFrameworkErrorCode.NoJitInterface;
     return this.publishContainerApiCallIssue(
       local,
       site,
       sourceAddressHandle,
       receiverDefaultResolverPolicy,
       diIssueKindForContainerResolutionFailureKind(failureKind),
-      frameworkErrorCodeForContainerResolutionFailureKind(failureKind)!,
+      code,
       message,
     );
   }
@@ -517,7 +525,7 @@ export class DiIssuePublisher {
     sourceAddressHandle: AddressHandle | null,
     receiverDefaultResolverPolicy: string | null,
     issueKind: DiIssueKind,
-    frameworkErrorCode: DiFrameworkErrorCode,
+    frameworkErrorCode: DiFrameworkErrorCode | null,
     message: string,
   ): DiIssuePublication {
     const source = recordsForDiIssueSource(

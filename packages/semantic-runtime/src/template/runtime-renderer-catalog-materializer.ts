@@ -10,7 +10,6 @@ import {
 } from '../kernel/evidence.js';
 import type {
   AddressHandle,
-  ClaimHandle,
   IdentityHandle,
   ProductHandle,
   ProvenanceHandle,
@@ -23,7 +22,7 @@ import {
   MaterializedProduct,
 } from '../kernel/materialization.js';
 import {
-  FieldProvenance,
+  type FieldProvenance,
   ProvenanceRecord,
 } from '../kernel/provenance.js';
 import {
@@ -405,8 +404,11 @@ export class ConfiguredBuiltInRuntimeRendererCatalogMaterializer {
     private readonly support: FrameworkSupportCatalogs,
   ) {}
 
-  materialize(configuration: ConfigurationKernelEmission): ConfiguredBuiltInRuntimeRendererCatalogEmission {
-    const selectionRequests = readConfiguredRuntimeRendererCatalogRequests(configuration);
+  materialize(
+    configuration: ConfigurationKernelEmission,
+    virtualIterator = true,
+  ): ConfiguredBuiltInRuntimeRendererCatalogEmission {
+    const selectionRequests = readConfiguredRuntimeRendererCatalogRequests(configuration, virtualIterator);
     const catalogEmission = this.catalogEmissionForRequests(selectionRequests);
     const selectionEmission = this.selectionEmissionForRequests(selectionRequests, catalogEmission);
     this.publication.publish(new KernelPublicationPlan(
@@ -481,7 +483,7 @@ export class ConfiguredBuiltInRuntimeRendererCatalogMaterializer {
     );
     const handles = this.configuredSelectionHandles(local);
     const claims = this.claimsForConfiguredSelection(local, handles.productHandle, catalogs, source);
-    const selection = this.createConfiguredSelection(admission, frameworkKind, catalogs, handles, source);
+    const selection = this.createConfiguredSelection(admission, frameworkKind, catalogs, handles);
     return new ConfiguredRuntimeRendererSelectionEmission(
       this.recordsForConfiguredSelectionProduct(local, admission, frameworkKind, source, handles, claims),
       selection,
@@ -515,7 +517,6 @@ export class ConfiguredBuiltInRuntimeRendererCatalogMaterializer {
     frameworkKind: FrameworkRegistrationKind,
     catalogs: readonly BuiltInRuntimeRendererCatalog[],
     handles: ConfiguredRuntimeRendererSelectionHandles,
-    source: ConfiguredRuntimeRendererSourceSet,
   ): ConfiguredBuiltInRuntimeRendererCatalogSelection {
     return new ConfiguredBuiltInRuntimeRendererCatalogSelection(
       handles.productHandle,
@@ -597,11 +598,12 @@ class ConfiguredRuntimeRendererCatalogRequest {
 
 function readConfiguredRuntimeRendererCatalogRequests(
   configuration: ConfigurationKernelEmission,
+  virtualIterator: boolean,
 ): readonly ConfiguredRuntimeRendererCatalogRequest[] {
   const requests: ConfiguredRuntimeRendererCatalogRequest[] = [];
   for (const admission of configuration.registrationAdmissions) {
     const frameworkKind = configuration.evaluationBindings.frameworkRegistrationKindForAdmissionEvidence(admission);
-    if (frameworkKind == null) {
+    if (frameworkKind == null || (!virtualIterator && frameworkKind === FrameworkRegistrationKind.UiVirtualizationDefaultConfiguration)) {
       continue;
     }
     const catalogInputs = runtimeRendererCatalogInputsForAdmission(frameworkKind);

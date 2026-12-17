@@ -932,8 +932,10 @@ export class SemanticRuntime {
     const inquiryProfile = normalizeSemanticRuntimeInquiryProfile(request.inquiryProfile);
     const plan = this.planOpenApp({
       projectKey,
+      applicationEntrypointPolicy: SemanticApplicationEntrypointPolicy.AggregateIndependentGraphs,
       analysisDepth: SemanticAppAnalysisDepth.BindingObservation,
       templateAnalysisBreadth: SemanticTemplateAnalysisBreadth.AppAggregate,
+      includeAuthoringTemplates: true,
       telemetry: { inquiryProfile },
     });
     const { project } = plan;

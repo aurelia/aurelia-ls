@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test } from 'vitest';
+import { DeclarationFrameworkHost } from './support/declaration-framework-host.js';
 
 import { semanticRuntimeAnalysisReceiptFor } from '../src/api/analysis-receipt.js';
 import {
@@ -17,7 +18,7 @@ import {
   SEMANTIC_FRAMEWORK_TARGETS, SEMANTIC_ROUTER_MIGRATION_TARGETS,
   type SemanticFrameworkObservation, type SemanticFrameworkProfile, type SemanticFrameworkSelection,
 } from '../src/framework/versions.js';
-import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
+import { SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
 import { LetBindingInstruction } from '../src/template/instruction-ir.js';
 import { declarations, routerReviewApp } from './support/router-review-app.js';
 
@@ -47,6 +48,26 @@ function comparison(active: SemanticFrameworkSelection, target: SemanticFramewor
     value,
   } satisfies SemanticRuntimeAnswer<SemanticFrameworkReport>;
 }
+
+test('an unresolved mount cannot hide a change on the same line at another mount', () => {
+  const placed = (key: string, value: string, label = 'Same title'): SemanticFrameworkObservation => ({
+    ...at(8, value, value === '?' ? 'unknown' : 'known'),
+    placement: { key, label, filePath: path.join(root, 'routes.ts'), start: 5, end: 9 },
+  });
+  const a = placed('east', 'old');
+  const b = placed('west', '?');
+  const review = (reversed: boolean) => comparison(selection(one, ...reversed ? [b, a] : [a, b]),
+    selection(two, placed('west', 'old'), placed('east', 'new', 'Updated label')));
+  const result = review(false);
+  expect(result.value.changes).toHaveLength(1);
+  expect(result.value.changes[0]?.placement).toEqual(a.placement);
+  const assessment = assessFrameworkMigration(result);
+  expect(assessment.rows.map(row => [row.status, row.placement?.key])).toEqual([
+    ['changed', 'east'], ['unknown', 'west'],
+  ]);
+  expect(new Set(assessment.rows.map(row => row.id)).size).toBe(2);
+  expect(assessFrameworkMigration(review(true)).rows).toEqual(assessment.rows);
+});
 
 test('one row per rule and UTF-16 range; context multiplicity, incomplete sides and wording are not edits', () => {
   const active = selection(one,
@@ -254,8 +275,8 @@ test('no navigation sites can coexist with changed factory timing and convention
   project.save('forecast.ts', 'throw Error("Never execute this factory"); export class Forecast {}');
   project.save('app.html', '<let order_id.bind="value"></let><au-viewport></au-viewport>');
   // RC.1 predates derived convention IDs. Keep the same declarations, source,
-  // registration and resolution graph, changing only the advertised versions.
-  class LegacyInstall extends NodeSemanticRuntimeProjectInputHost {
+  // registration and declaration-only graph, changing the advertised versions.
+  class LegacyInstall extends DeclarationFrameworkHost {
     override readFile(file: string) {
       const text = super.readFile(file);
       if (text == null || path.basename(file) !== 'package.json') return text;

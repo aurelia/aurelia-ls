@@ -20,7 +20,7 @@ import {
   MaterializedProduct,
 } from '../kernel/materialization.js';
 import {
-  FieldProvenance,
+  type FieldProvenance,
   ProvenanceRecord,
 } from '../kernel/provenance.js';
 import {
@@ -58,12 +58,12 @@ import { AttributePatternDefinition } from '../resources/attribute-pattern-defin
 import { BindingCommandDefinition } from '../resources/binding-command-definition.js';
 import { ResourceProductDetails } from '../resources/product-details.js';
 import {
-  AttributePatternExecutable,
+  type AttributePatternExecutable,
   AttributePatternExecutionKind,
-  CompiledAttributePattern,
+  type CompiledAttributePattern,
 } from './attribute-syntax.js';
 import {
-  BindingCommandExecutable,
+  type BindingCommandExecutable,
   BindingCommandExecutionKind,
 } from './binding-command-execution.js';
 import {
@@ -615,8 +615,12 @@ export class ConfiguredBuiltInSyntaxCatalogMaterializer {
     private readonly support: FrameworkSupportCatalogs,
   ) {}
 
-  materialize(configuration: ConfigurationKernelEmission, projectKey: string): ConfiguredBuiltInSyntaxCatalogEmission {
-    const selectionRequests = readConfiguredSyntaxCatalogRequests(configuration, this.publication);
+  materialize(
+    configuration: ConfigurationKernelEmission,
+    projectKey: string,
+    virtualIterator = true,
+  ): ConfiguredBuiltInSyntaxCatalogEmission {
+    const selectionRequests = readConfiguredSyntaxCatalogRequests(configuration, this.publication, virtualIterator);
     const catalogEmission = this.catalogEmissionForRequests(selectionRequests, projectKey);
     const selectionEmission = this.selectionEmissionForRequests(selectionRequests, catalogEmission);
     this.publication.publish(new KernelPublicationPlan(
@@ -705,7 +709,7 @@ export class ConfiguredBuiltInSyntaxCatalogMaterializer {
     );
     const handles = this.configuredSelectionHandles(local);
     const claims = this.claimsForConfiguredSelection(local, handles.productHandle, catalogs, source);
-    const selection = this.createConfiguredSelection(admission, frameworkKind, catalogs, handles, source);
+    const selection = this.createConfiguredSelection(admission, frameworkKind, catalogs, handles);
     return new ConfiguredSyntaxSelectionEmission(
       this.recordsForConfiguredSelectionProduct(local, admission, frameworkKind, source, handles, claims),
       selection,
@@ -739,7 +743,6 @@ export class ConfiguredBuiltInSyntaxCatalogMaterializer {
     frameworkKind: FrameworkRegistrationKind,
     catalogs: readonly BuiltInSyntaxCatalog[],
     handles: ConfiguredSyntaxSelectionHandles,
-    source: ConfiguredSyntaxSourceSet,
   ): ConfiguredBuiltInSyntaxCatalogSelection {
     return new ConfiguredBuiltInSyntaxCatalogSelection(
       handles.productHandle,
@@ -822,11 +825,12 @@ class ConfiguredSyntaxCatalogRequest {
 function readConfiguredSyntaxCatalogRequests(
   configuration: ConfigurationKernelEmission,
   store: KernelMaterializationReadView,
+  virtualIterator: boolean,
 ): readonly ConfiguredSyntaxCatalogRequest[] {
   const requests: ConfiguredSyntaxCatalogRequest[] = [];
   for (const admission of configuration.registrationAdmissions) {
     const frameworkKind = configuration.evaluationBindings.frameworkRegistrationKindForAdmissionEvidence(admission);
-    if (frameworkKind == null) {
+    if (frameworkKind == null || (!virtualIterator && frameworkKind === FrameworkRegistrationKind.UiVirtualizationDefaultConfiguration)) {
       continue;
     }
     const catalogInputs = syntaxCatalogInputsForAdmission(frameworkKind, admission, configuration, store);
