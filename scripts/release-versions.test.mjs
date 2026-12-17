@@ -33,6 +33,20 @@ test('the external census, not the set of runs, defines the published endpoints'
   assert.throws(() => nativePlan(c), /Missing package/);
 });
 
+test('the offline audit covers packages outside the browser fixture and their dependency pins', () => {
+  const name = '@aurelia/validation';
+  const corrupt = mutate => {
+    const data = census();
+    mutate(data.releases[versions[1]].packages);
+    return () => nativePlan(data);
+  };
+  assert.throws(corrupt(packages => { delete packages[name]; }), /Missing package/);
+  assert.throws(corrupt(packages => { packages[name].gitHead = '0'.repeat(40); }), /validation/);
+  assert.throws(corrupt(packages => {
+    packages['@aurelia/runtime'].manifest.dependencies['@aurelia/kernel'] = versions[0];
+  }), /Unexpected framework dependency/);
+});
+
 test('same manifest and lock, but changed or partial files cannot qualify', t => {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'version-pin-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -115,6 +129,7 @@ test('a plausible RC.2 display does not certify the write to the second trip', (
     payload: { driver: 'Jordan', fallback: 'Central', trips: [{ destination: 'North' }, { destination: 'South' }] },
   };
   checkShift('rc2', 'original', screen);
+  assert.throws(() => checkShift('unreviewed', 'original', screen), /Missing dispatch expectations/);
   assert.throws(() => checkShift('rc2', 'explicit', screen), /destination/);
   screen.payload.trips[1].destination = 'West';
   checkShift('rc2', 'explicit', screen);
