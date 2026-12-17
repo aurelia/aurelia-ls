@@ -868,6 +868,7 @@ export class RuntimeRenderingMaterializer {
         state.input.expressionWorld,
         state.input.typeSystem,
         controller.readBindReachability(),
+        state.input.computedObserverSources?.observationImportVeto,
       );
     }
   }

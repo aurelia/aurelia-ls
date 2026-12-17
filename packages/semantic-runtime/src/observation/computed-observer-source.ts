@@ -9,6 +9,7 @@ import {
 } from './computed-observation.js';
 import type { RuntimeExpressionAccessUse } from '../runtime-expression/runtime-expression-access-use.js';
 import type { RuntimeObservedDependencyOccurrence } from './runtime-observed-dependency.js';
+import type { ObservationImportVeto } from './trackable-method-dependency-recognition.js';
 
 export const enum ComputedObserverRuntimeKind {
   ComputedObserver = 'computed-observer',
@@ -87,6 +88,7 @@ export class ComputedObserverSourceProjectResult {
 
   constructor(
     readonly computedObservers: readonly ComputedObserverSource[],
+    readonly observationImportVeto?: ObservationImportVeto,
   ) {
     this.computedObserversByMemberDeclaration = new Map(
       computedObservers.flatMap((observer) =>

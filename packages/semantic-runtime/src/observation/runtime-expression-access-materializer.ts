@@ -197,6 +197,7 @@ import {
   collectRuntimeTrackableMethodObservedDependencyDrafts,
 } from './trackable-method-observed-dependency.js';
 import { bindingResultObservations } from './binding-result-observation.js';
+import type { ObservationImportVeto } from './trackable-method-dependency-recognition.js';
 
 export class RuntimeExpressionAccessMaterializationRequest {
   constructor(
@@ -212,6 +213,7 @@ export class RuntimeExpressionAccessMaterializationRequest {
     readonly expressionWorld: CheckerExpressionTypeWorld,
     readonly reconnectUnchangedArray: boolean,
     readonly observeDecoratedMethods: boolean = true,
+    readonly observationImportVeto?: ObservationImportVeto,
   ) {}
 }
 
@@ -826,6 +828,7 @@ export class RuntimeExpressionAccessMaterializer {
       publication: this.publication,
       evaluator,
       canUseRuntimeArrayMethod,
+      observationImportVeto: input.observationImportVeto,
     });
     for (const [methodIndex, method] of methods.entries()) {
       const invocationAccess = invocationAccesses.find((access) =>

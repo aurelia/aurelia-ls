@@ -1,5 +1,6 @@
 import ts from 'typescript';
 import type { SemanticFrameworkSelection } from '../framework/versions.js';
+import { observationImportVeto, type ObservationImportVeto } from './trackable-method-dependency-recognition.js';
 
 import type { ProjectBootFrame } from '../boot/frames.js';
 import { EvidenceRole } from '../kernel/evidence.js';
@@ -99,6 +100,7 @@ import {
   computedGetterObservation,
 } from './computed-observation-recognition.js';
 import {
+  computedDependencyRead,
   type ComputedDependencyRead,
   type ComputedDependencyKeyRead,
 } from './computed-dependency-config.js';
@@ -180,8 +182,9 @@ export class ComputedObserverSourceMaterializer {
     expressionWorld: CheckerExpressionTypeWorld,
     framework?: SemanticFrameworkSelection,
   ): ComputedObserverSourceProjectResult {
+    const veto = observationImportVeto(framework);
     const publications = readComputedObserverSourceSites(project, typeSystem, framework)
-      .map((site, index) => this.publicationForSite(project, typeSystem, expressionWorld, site, index));
+      .map((site, index) => this.publicationForSite(project, typeSystem, expressionWorld, site, index, veto));
 
     const records = publications.flatMap((publication) => publication.records);
     this.publication.publish(new KernelPublicationPlan(
@@ -202,7 +205,7 @@ export class ComputedObserverSourceMaterializer {
       ],
     ));
 
-    return new ComputedObserverSourceProjectResult(publications.map((publication) => publication.observer));
+    return new ComputedObserverSourceProjectResult(publications.map((publication) => publication.observer), veto);
   }
 
   private publicationForSite(
@@ -211,6 +214,7 @@ export class ComputedObserverSourceMaterializer {
     expressionWorld: CheckerExpressionTypeWorld,
     site: ComputedObserverSourceSite,
     index: number,
+    veto: ObservationImportVeto | undefined,
   ): ComputedObserverSourcePublication {
     const local = computedObserverSourceLocalKey(project, site, index);
     const product = sourceObservationProductRecords({
@@ -238,6 +242,7 @@ export class ComputedObserverSourceMaterializer {
       typeSystem,
       expressionWorld,
       product.provenanceHandle,
+      veto,
     );
     const dependencies = computedObserverObservedDependenciesForDrafts(
       this.store,
@@ -295,7 +300,7 @@ function readComputedObserverSourceSites(
     if (sourceFile == null || sourceFile.isDeclarationFile) return [];
     return readSourceFileComputedObserverSourceSites(
       source.path, source.addressHandle, sourceFile, typeSystem.forSourceFile(sourceFile.fileName).checker,
-      project.compilerOptions.optionsForFile(sourceFile.fileName).experimentalDecorators ? undefined : framework,
+      framework, !project.compilerOptions.optionsForFile(sourceFile.fileName).experimentalDecorators,
     );
   });
 }
@@ -305,7 +310,8 @@ function readSourceFileComputedObserverSourceSites(
   sourceFileAddressHandle: AddressHandle,
   sourceFile: ts.SourceFile,
   checker: ts.TypeChecker,
-  framework?: SemanticFrameworkSelection,
+  framework: SemanticFrameworkSelection | undefined,
+  standardDecorators: boolean,
 ): readonly ComputedObserverSourceSite[] {
   const bindings = readSourceImportBindings(
     sourceFile,
@@ -316,10 +322,13 @@ function readSourceFileComputedObserverSourceSites(
   const sites: ComputedObserverSourceSite[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isGetAccessorDeclaration(node)) {
-      const computed = observationDecorators(node, bindings)[0]?.computed;
-      const { dependency, accessor } = computed == null
-        ? { dependency: defaultAccessorDescriptorDependency(), accessor: true }
-        : computedGetterObservation(computed, checker, framework);
+      const selected = observationDecorators(node, bindings, checker, framework)[0];
+      // Omitting the getter altogether would incorrectly close the normal
+      // accessor fallback in ObserverLocator. Keep it open without any keys.
+      const { dependency, accessor } = selected?.unverified
+        ? { dependency: computedDependencyRead(ComputedObservationDependencyMode.Open), accessor: false }
+        : selected?.computed == null ? { dependency: defaultAccessorDescriptorDependency(), accessor: true }
+          : computedGetterObservation(selected.computed, checker, standardDecorators ? framework : undefined);
       sites.push({
         sourcePath,
         sourceFileAddressHandle,
@@ -419,11 +428,12 @@ function computedObserverOperationsForSite(
   typeSystem: TypeSystemProject,
   expressionWorld: CheckerExpressionTypeWorld,
   provenanceHandle: ProvenanceHandle,
+  veto: ObservationImportVeto | undefined,
 ): ComputedObserverOperationPublication {
   const accessUses: RuntimeExpressionAccessUse[] = [];
   const records: KernelStoreRecord[] = [];
   const observedDependencies: RuntimeObservedDependencyAccessUseDraft[] = [];
-  const typeContext = ProxyObservable.typeContextForTypeSystem(typeSystem, store, publication);
+  const typeContext = ProxyObservable.typeContextForTypeSystem(typeSystem, store, publication, veto);
   const getterEffects = site.dependency.dependencyMode === ComputedObservationDependencyMode.ProxyAutoTrack
     ? ProxyObservable.collectObservedAccessEffectDrafts(
         site.getter,
