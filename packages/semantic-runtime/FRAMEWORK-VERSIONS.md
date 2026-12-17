@@ -17,6 +17,10 @@ This note describes which claims the runtime can make. It is not a minimum-versi
    automatic release claims for that operation. Unavailable evidence can leave a metadata-only
    reading. A match can support **several** releases and says nothing about an unobserved bundler
    replacement, the rest of the package or what the browser actually loaded.
+   The [installation summary](src/framework/installation.ts) distinguishes a shared entry
+   (a file matching several releases) from multiple copies (separate installations). A divergent
+   alternate entry or export condition calls for checking both serve and build. It doesn't
+   automatically change which implementation the analyzer selected.
 2. **Select the owner.** [Installed packages](src/framework/installed-packages.ts) reads ordinary imports
    and re-exports from the captured app and tooling graphs. The registrar can live in another package.
    [StandardConfiguration provenance](src/framework/standard-configuration.ts) follows admitted values,
@@ -25,7 +29,10 @@ This note describes which claims the runtime can make. It is not a minimum-versi
    `aurelia → runtime-html → template-compiler`, including the runtime's own parser and evaluator dependencies;
    don't probe all three from the entry module. A shipped JS importer does not inherit TypeScript
    `paths` from its consumer. The application checker still uses its own paths. These are static
-   resolutions under captured conditions, not simulations of arbitrary bundler plugins.
+   resolutions under captured conditions, not simulations of arbitrary bundler plugins. If a
+   captured Vite remap can redirect a relevant owner, the affected automatic reading stays open.
+   Even if a let spelling is available, missing or contradictory alternate evidence need not
+   authorize a rename.
 3. **Choose rules, not a global era.** [Release cells](src/framework/release-rules.ts) require evidence for
    each operation's owners. A change to the compiler's own kernel implementation can affect let names
    even when the compiler entry did not change. A root gets its own [compiler context](src/framework/app-framework.ts); the project
@@ -39,8 +46,10 @@ This note describes which claims the runtime can make. It is not a minimum-versi
    even when no template or project file changed. [Framework reports](src/api/framework-report.ts)
    compare site values on one captured source world, not instruction handles, English text or a new disk
    snapshot. For a shared router site with verified placements, the authored placement is also part
-   of the comparison key. A proposal alone cannot replace live diagnostics. Keep unknown sites distinct from changes;
-   an absent site is not a universal proof that an app is unaffected.
+   of the comparison key. A proposal alone cannot replace live diagnostics. Rechecking after an
+   upgrade compares two interpretations of the **current** source, not a stored earlier installation.
+   Unchanged means agreement on that observation, not proof the upgrade is safe or that a prior
+   failure was fixed. Keep unknown sites distinct from changes.
 
 A plain version outside the verified set is unsupported. An invalid version or inconclusive implementation
 is unknown. A missing edge is not a failed registration. Conflicting package identities are mismatches.
@@ -74,7 +83,9 @@ set of TypeScript diagnostics on the proposed packages.
 | RC.0 → .1 | [Validation](test/framework-versions-plugins.test.ts) (#2389): stronger concrete rule property and callback types can expose type errors. Not a change to which values pass. |
 | RC.0 → .1 → .2 | [Decorator types](test/framework-versions-decorator-types.test.ts): computed factory result getter-only → `any` → typed getters and methods (#2382, #2412). The compatibility `computedFrom` decorator result goes `void` → `any` → `void` with identical compatibility JS. **Direct .0 → .2 is not a union of adjacent reports.** Check explicit type arguments and typed factory wrappers. |
 | RC.0 → .1 → .2 | [Vite](test/framework-versions-vite.test.ts) (#2386, #2417, #2419): explicit default HTML imports start using the template hook in .1. Mode, not command, selects virtual paths until .2. With Vite 7, staging builds and production-mode serve can disagree. Development conditions can affect unrelated packages before .2, including a build without explicit mode. Verify emitted module IDs in both commands. |
-| RC.0/.1 → RC.2 | [Vite decorators](src/resources/vite-version-observations.ts) (#2449): the new transform can run before Oxc. Check `pre: false`, explicit opt-out and the decorator-specific include/exclude filters independently of convention reach. The profile alone does not prove which Vite version launched. |
+| RC.0 → .1 | [Vite hot replacement](src/resources/vite-version-observations.ts) (#2378): when the preset generates a hot hook for a paired component, older code can lose controllers after the first edit. Enter a draft and exercise **two** consecutive updates. One successful edit is not evidence that the draft survives. |
+| RC.0/.1 → RC.2 | [Windows Vite filters](test/framework-versions-vite.test.ts) (#2420): a module ID differing only in drive case can be included or excluded differently. The review needs an applicable filter and a same-drive witness. It cannot determine which IDs the running host supplied. |
+| RC.0/.1 → RC.2 | [Vite decorators](src/resources/vite-version-observations.ts) (#2449): the .2 plugin declares Vite `^7.0.2 \|\| ^8.0.0` as a peer and can transform decorators before Oxc. Even an undecorated class can acquire `@customElement` through conventions. Check `pre: false`, explicit opt-out and decorator-specific filters independently of convention reach. Installing successfully does not prove the generated module runs. |
 | RC.0/.1 → RC.2 | [Kernel DI](test/framework-versions-di.test.ts) (#2438, #2440): an interface lookup with no provider changes from AUR0009 to AUR0012; a fresh request could throw TypeError before AUR0017 depending on earlier fresh activations. Before .2, reading base dependencies first can defeat a subclass's own static inject list. Standard decorator writes can modify inherited annotations. Compare both lookup orders in clean containers; a declaration is not proof of actual activation order. |
 | RC.0/.1 → RC.2 | [Virtual repeat](src/observation/rc-plugins.ts) (#2409, #2410): a registered virtual repeater can account for a static gap and refresh after an inner collection mutation through a converter. Check scroll position and mutate without replacing the collection. A renderer change alone does not prove a visual change. |
 | RC.0/.1 → RC.2 | [Service declarations](test/framework-versions-plugins.test.ts) (#2387, #2412): `PropertyRule.email()` is deprecated and can warn in development, not a new pattern. Dialog `whenClosed()` overloads preserve result types. Watch callback typing also changed; a named callback accepted by the checker need not expect the correct runtime value. |
@@ -89,6 +100,33 @@ set of TypeScript diagnostics on the proposed packages.
 | RC.2 → development | [Named ancestors](test/framework-versions-optional.test.ts) (#2471): a guard on the ancestor is not a guard on the call. The parser also changes [nested bare constructors](test/framework-versions-optional-constructor.test.ts) and compact array repeat declarations. Use explicit constructor parentheses or spaces around `of` for the older controls; not a bulk rewrite rule. |
 | RC.2 → development | [Content refresh](test/framework-versions-reactivity.test.ts) (#2469): array results reconnect even when unchanged. Don't remove the array guard or generalize this change to every interpolation. |
 | RC.2 → development | [Translation text](src/i18n/README.md) (#2424, #2562): static tag-like catalog values can appear literally. Only admitted text targets with tag-like content are checked. Entity-only strings can also differ but are not detected. Neither locale selection nor a switch to an HTML target is inferred. |
+
+### A resubscribed collection count can go stale in RC.2
+
+The runtime change in #2439 detaches the count observer when the last subscriber leaves.
+That fixes the subscription lifetime but introduces an observable risk on reattachment:
+
+```html
+<output if.bind="open">${orders.length}</output>
+```
+
+Start with two orders and only this binding listening to the count. Wait for
+`tasksSettled()` after each operation. Set `open = false`, push a third order, and set
+`open = true`. All three releases display 3. Pop one order: .0 and .1 display 2; **.2 can
+still display 3 even though the model has 2**. A further pop shows 1 in all three. Test
+`Map.size` and `Set.size` the same way, and callback delivery if a watch is stopped and
+recreated. Returning to the **old count** matters; if the next count is 4, the display
+can look correct even when the previous value delivered to a listener is stale.
+
+The [template review](test/framework-versions-collection-count.test.ts) uses tracked,
+checker-backed count reads in a built-in `if` view or conditional expression, including a
+plain getter with a single auto-tracked `this.field.length` or `this.field.size` path. A continuously
+listening sibling on the same receiver, `show.bind` alone, string length and event-only
+reads are controls. [Watch review](test/framework-watch-counts.test.ts) covers recognized
+service calls with eligible count reads. Neither proves that the application actually
+removes the last listener, keeps the same collection or mutates it during the gap. Test
+more complex getters, external subscribers and aliases separately. Do not change visibility semantics
+or add a permanent subscriber merely to silence a finding.
 
 ## Release audit and remaining manual checks
 
@@ -109,16 +147,16 @@ documentation, CI and test changes. Read emitted declarations and dependencies e
 package's own source tree is unchanged.
 
 Of the 40, 12 involve the router family and 28 involve other public packages. For the latter,
-**23 changes have at least one source-site rule**, not necessarily every affected site: 7 of
-8 changes leading to .1 and 16 of 20 leading to .2. The four manual-only changes are #2378,
-#2420, #2439 and #2447. The remaining commit (`24c50ef00b`) is an unchanged public control.
+**26 changes have at least one source-site rule**, not necessarily every affected site: 8 of
+8 changes leading to .1 and 18 of 20 leading to .2. The toolchain compatibility change #2447
+is manual-only. The remaining commit (`24c50ef00b`) is an unchanged public control.
 For example, the #2421 review finds specific queue APIs and pending visibility updates; it
 doesn't establish whether a user's task sequence would have tripped the previous deadlock guard.
 
 | Area | Disposition |
 | --- | --- |
-| Build and HMR | #2378 changed hot replacement in the Vite plugin and webpack loader. Exercise two consecutive component edits and verify state, controller retention and invalidation under the actual transport. #2420 depends on Windows drive spelling and the IDs passed by Vite. #2447 changes the conventions compiler dependency from `typescript` to `@typescript/typescript6`; it does not extend checker-host support to TS7. The .2 Vite plugin declares Vite `^7.0.2 \|\| ^8.0.0` as a peer. Check the installed peer and build. |
-| Runtime-only | #2439 final array-length and Map/Set-size unsubscription, #2442 consecutive setters and dirty resets, #2377 stop/restart sequences, #2421 yielding, cancellation and pending layout writes require an actual sequence. Test two subscribers, removal of the last one and resubscription. No memory, timing or universal teardown claim follows. |
+| Build and HMR | #2378 also changed the webpack loader. Verify state and invalidation under the actual transport; do not infer webpack behavior from a Vite finding. #2447 changes the internal conventions compiler dependency from `typescript` to `@typescript/typescript6`; it does not extend checker-host support to TS7. Check the application compiler, loader and installed peers independently. |
+| Runtime-only | #2439 subscriber lifetime, #2442 consecutive setters and dirty resets, #2377 stop/restart sequences, #2421 yielding, cancellation and pending layout writes require an actual sequence. Test queued input or title writes while detaching, not just text interpolation. No memory, timing or universal teardown claim follows. |
 | Public type scope | `isInstruction` lost an internal annotation at `24c50ef00b`, but was already present in all three packages' runtime and declarations. No new availability finding. Check custom connectables and testing mocks implementing `observeExpression` after #2382. Check overloads, custom decorators, legacy emit and wrappers with the actual application compiler. |
 | Mixed and dynamic apps | Manually verify duplicate DI keys, independent virtual-repeat plugin/runtime installations, inherited defaults, dynamic mode selection, computed names, wrappers, and registration or configuration that cannot be established statically. Recovery semantics or zero observed sites are not evidence of compatibility. |
 
