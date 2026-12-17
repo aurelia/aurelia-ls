@@ -1,7 +1,7 @@
 // Optional consumer of completed browser evidence. Never ask the analyzer to
 // identify the behavior that serves as its own oracle.
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -127,6 +127,67 @@ function sameSources(app, native) {
   assert.equal(actual, native.proof.sourceSha256, 'Rerun the browser matrix: dispatch sources changed');
 }
 
+// Exercise evidence changes only on the newly copied packages. The native
+// receipt and the installations it describes stay read-only. No modified
+// code is executed. Do not rely on mtime, a file notification or a restart.
+function checkEntryChanges(parent, runtime, sr, target, root) {
+  const request = { projectKey: sites[repeat].project, compareTo: target.version };
+  const entry = name => path.join(parent, 'node_modules', name, 'dist/esm/index.mjs');
+  const compiler = entry('@aurelia/template-compiler');
+  const alternate = path.join(path.dirname(compiler), 'index.dev.mjs');
+  const owner = entry('@aurelia/runtime');
+  const site = sourceSite(root, repeat);
+  function capture() {
+    const answer = runtime.frameworkReport(request);
+    assert.equal(answer.result, 'answered');
+    const { active } = answer.value;
+    const assessment = sr.assessFrameworkMigration(answer);
+    const selected = file => active.packages.find(row => row.runtimeFile === file).build;
+    return {
+      basis: assessment.analysisBasis.revision,
+      status: one(assessment.rows, repeat, site).status,
+      runtime: selected(owner).state,
+      compiler: selected(compiler).state,
+      variants: selected(compiler).variantIssues ?? [],
+      openSpelling: !!active.rules.find(row => row.id === 'let-underscores').unverifiedTarget,
+    };
+  }
+  const clean = capture();
+  assert.equal(clean.status, 'changed');
+  assert.equal(clean.runtime, 'matched');
+  assert.equal(clean.compiler, 'matched');
+  assert.deepEqual(clean.variants, []);
+  assert.equal(clean.openSpelling, false);
+  function patch(file) {
+    const stat = statSync(file);
+    assert.equal(realpathSync(file), file);
+    const original = readFileSync(file);
+    const changed = Buffer.from(original);
+    changed[0] = original[0] === 32 ? 9 : 32;
+    try {
+      writeFileSync(file, changed);
+      utimesSync(file, stat.atime, stat.mtime);
+      const after = capture();
+      assert.notEqual(after.basis, clean.basis, 'Stale analysis basis after a same-size replacement');
+      return after;
+    } finally {
+      writeFileSync(file, original);
+      utimesSync(file, stat.atime, stat.mtime);
+      assert.deepEqual(capture(), clean, 'Restoring the file must restore the evidence');
+    }
+  }
+  const dev = patch(alternate);
+  assert.equal(dev.compiler, 'matched');
+  assert.deepEqual(dev.variants, ['dist/esm/index.dev.mjs']);
+  assert.equal(dev.status, clean.status);
+  assert.equal(dev.openSpelling, true);
+  const selected = patch(owner);
+  assert.equal(selected.runtime, 'unrecognized');
+  assert.equal(selected.status, 'unknown');
+  assert.equal(selected.openSpelling, false);
+  return { clean, dev, selected };
+}
+
 async function compareEndpoint(endpoint, inputs, sr) {
   const { label, version } = endpoint;
   const { endpoints, apps, runs, census } = inputs;
@@ -217,6 +278,7 @@ async function compareEndpoint(endpoint, inputs, sr) {
       pairs,
       control: {
         from: version, repeatTarget: target.version, watchTarget: watchTarget.version, mutable, late,
+        entryChanges: checkEntryChanges(parent, runtime, sr, target, app.root),
         // The application, not the disappearance of a row, verifies the repair.
         original: snapshot(history.original), tracking: snapshot(history.tracking), repaired: snapshot(history.explicit),
       },

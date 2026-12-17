@@ -197,6 +197,13 @@ prediction must agree with the installed target's own reading and the
 independently observed outcome. Self and unchanged comparisons require
 positive evidence at the same locations. A changed count alone cannot pass.
 
+The `entryChanges` controls replace one byte at a time in the disposable
+package copies. Neither edit changes the version or size. A change to the
+compiler's development export must withdraw confidence in the binding name
+for edits, even when the selected production file still matches. A change
+to the selected runtime must reopen the repeat finding. Restoring the files
+must restore the original evidence without a restart.
+
 The late startup is separate. If the editor is not statically observed, the
 result must remain open and is recorded as **manual**, not as a match. Compare
 the submitted second trip before and after the explicit edit: a pair of empty
