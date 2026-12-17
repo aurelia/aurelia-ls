@@ -11,6 +11,7 @@ export function advertised({ versions }: Installation): string {
 
 export function importWarnings(info: Installation): string {
   return [
+    info.remapped?.length && "Vite may redirect imports",
     info.conflicts && `${info.conflicts} JS conflict${info.conflicts === 1 ? "" : "s"}`,
     info.preview && "PR build requested",
     info.variantIssues && `${info.variantIssues} other entry file${info.variantIssues === 1 ? "" : "s"} to check`,
@@ -26,8 +27,7 @@ export function packageSummary(info: Installation, packages: readonly Edge[]): s
   if (issues) return `${advertised(info)} · ${issues}`;
   const runtime = packages.filter(edge => edge.kind !== "type");
   if (!runtime.length || !runtime.every(edge => edge.build?.state === "matched")) return advertised(info);
-  const shared = runtime.some(edge => (edge.build?.matches.length ?? 0) > 1);
-  return `${advertised(info)} · Selected JS entries match${shared ? " · some shared across releases" : ""}`;
+  return `${advertised(info)} · Selected JS entries match${info.sharedEntries ? " · shared across releases: " + info.sharedEntries : ""}`;
 }
 
 function implementation({ kind, build }: Edge): string {
@@ -52,11 +52,15 @@ export function packageItem(edge: Edge, active: string): ReviewItem {
   const parts = edge.importer.split(/[\\/]/u);
   const lastPackage = parts.lastIndexOf("node_modules");
   const from = lastPackage < 0 ? edge.importer : parts.slice(lastPackage + 1).join("/");
+  const command = edge.viteRemap === "both" ? "build and serve" : edge.viteRemap;
+  const alias = command && `Vite alias (${command})`;
   const qualifiers = [
+    alias,
     edge.previewRequest && "PR request", variants?.length && "Check other entries", edge.status !== "resolved" && edge.status,
     edge.linked && "linked", edge.mode, edge.role, edge.kind,
   ].filter(Boolean).join(" · ");
   const lines = [
+    alias && `${alias} may redirect this import. The analyzer doesn't follow that alias. Check which file Vite actually loads.`,
     `Manifest: ${edge.name ?? "name unavailable"} · ${declared} · ${edge.status}`,
     `Requested: ${request}`,
     basis,
@@ -71,12 +75,12 @@ export function packageItem(edge: Edge, active: string): ReviewItem {
   ];
   return {
     label: `${label} · ${declared}`, description: qualifiers,
-    detail: [basis, variants?.join(", "), `from ${from}`].filter(Boolean).join(" · "),
+    detail: [alias && "Check Vite resolution", basis, variants?.join(", "), `from ${from}`].filter(Boolean).join(" · "),
     explanation: lines.filter(Boolean).join("\n\n"),
   };
 }
 
 export function needsReview(edge: Edge): boolean {
-  return edge.kind !== "type" && (edge.status !== "resolved" || !!edge.previewRequest || edge.linked || !!edge.build?.variantIssues?.length
+  return edge.kind !== "type" && (edge.status !== "resolved" || !!edge.previewRequest || !!edge.viteRemap || edge.linked || !!edge.build?.variantIssues?.length
     || edge.build?.state !== "matched");
 }

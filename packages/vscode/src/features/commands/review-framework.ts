@@ -125,7 +125,7 @@ async function reviewFramework(
   const observed = inputs.revision;
   const choice = remembered ?? await frameworkPick(ctx, session, inputs, token,
     `Aurelia · ${initial.projectKey} · Active: ${initial.active.label}`,
-    "Compare the same sources without changing your project or Problems", choices,
+    "Compare interpretations of current source, not previous installations", choices,
     () => initialGuard.ready() && observed === inputs.revision);
   if (!choice) return false;
   if (choice === "recheck") return choice;
@@ -195,7 +195,7 @@ async function showReview(
     const focus = { all: "App", packages: "Package imports", file: "Active file", uncertain: "Unresolved and gaps" }[view];
     const title = rules ? `${review.projectKey} · Router rules · ${review.proposed.label} · read-only` : `${review.projectKey} · ${focus} · ${subject}`;
     const placeholder = view === "packages" ? "Search by package, importer or issue · paths do not prove execution" : review.status === "assessment"
-      ? "Search by rule, area or file · not router placements · no changes to Problems"
+      ? "Search current source · unchanged means the two readings agree here"
       : "Select a row for details and source";
     const item = await frameworkPick(ctx, session, inputs, token, title, placeholder, items[view], ready);
     if (!item) return "done";

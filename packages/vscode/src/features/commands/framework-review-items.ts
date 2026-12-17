@@ -215,10 +215,11 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
   for (const side of sides) {
     if (!side.rules.length) continue;
     group(`${side === active ? "Active" : "Comparison"} · Rules`);
-    for (const { id, explanation, state } of side.rules) {
+    for (const { id, explanation, state, unverifiedTarget } of side.rules) {
       items.push({
-        label: id, description: state, detail: singleLine(explanation),
-        explanation: `${side.label}\n${id}: ${state}\n\n${explanation}`,
+        label: id, description: unverifiedTarget ? `${state} · not verified for rename` : state, detail: singleLine(explanation),
+        explanation: [side.label, `${id}: ${state}`, unverifiedTarget && "Check the compiler entry before renaming a dependent binding.", explanation]
+          .filter(Boolean).join("\n\n"),
       });
     }
   }
