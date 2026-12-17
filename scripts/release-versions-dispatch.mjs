@@ -8,6 +8,17 @@ import { fileURLToPath } from 'node:url';
 
 const fixture = fileURLToPath(new URL('../fixtures/release-versions/dispatch/', import.meta.url));
 
+// Hold startup constant while switching how the *same* JavaScript file is
+// reached. Calling app() in a click handler is a separate activation case.
+export function dispatchStartup(mode) {
+  assert.ok(mode === 'linked' || mode === 'relative', mode);
+  const specifier = mode === 'linked' ? '@dispatch/shift' : '../vendor/shift/index.js';
+  return `import { Shift } from '${specifier}';
+import { Aurelia, StandardConfiguration } from '@aurelia/runtime-html';
+await new Aurelia().register(StandardConfiguration).app({ host: document.querySelector('main'), component: Shift }).start();
+`;
+}
+
 export function stageDispatch(parent) {
   const root = mkdtempSync(path.join(parent, 'dispatch-'));
   cpSync(fixture, root, { recursive: true, filter: file => path.basename(file) !== 'node_modules' });
@@ -15,10 +26,12 @@ export function stageDispatch(parent) {
   const scope = path.join(root, 'node_modules/@dispatch');
   mkdirSync(scope, { recursive: true });
   symlinkSync(dir, path.join(scope, 'shift'), process.platform === 'win32' ? 'junction' : 'dir');
-  const resolve = createRequire(path.join(root, 'src/main.js')).resolve;
+  const main = path.join(root, 'src/main.js');
+  const resolve = createRequire(main).resolve;
   const entry = path.join(dir, 'index.js');
   const view = path.join(dir, 'shift.html');
   assert.equal(realpathSync(resolve('@dispatch/shift')), entry);
+  assert.equal(realpathSync(resolve('../vendor/shift/index.js')), entry);
 
   const read = file => readFileSync(file, 'utf8');
   function replace(source, old, value) {
@@ -29,10 +42,23 @@ export function stageDispatch(parent) {
   const watch = replace(original[0], 'immediate: false', 'immediate: true');
   const explicit = replace(replace(original[1], '{ destination: depot }', 'trip'), 'two-way="depot"', 'two-way="trip.destination"');
   const sources = { original, tracking: [watch, original[1]], explicit: [watch, explicit] };
+  const shell = path.join(root, 'index.html');
+  const lazy = [read(shell), read(main)];
+  const immediate = '<!doctype html><meta charset="utf-8"><main></main><script type="module" src="/src/main.js"></script>\n';
+  let startup = lazy;
   let current = original;
   return {
-    root, entry,
+    root, entry, main,
+    get onDemand() { return startup === lazy; },
+    start(mode) {
+      const next = mode === 'lazy' ? lazy : [immediate, dispatchStartup(mode)];
+      assert.deepEqual([read(shell), read(main)], startup, 'Unexpected edits in dispatch startup');
+      if (next[0] !== startup[0]) writeFileSync(shell, next[0]);
+      if (next[1] !== startup[1]) writeFileSync(main, next[1]);
+      startup = next;
+    },
     save(phase) {
+      assert.ok(Object.hasOwn(sources, phase), phase);
       const next = sources[phase];
       assert.deepEqual([read(entry), read(view)], current, 'Unexpected edits in linked package');
       if (next[0] !== current[0]) writeFileSync(entry, next[0]);
@@ -43,7 +69,7 @@ export function stageDispatch(parent) {
   };
 }
 
-export async function editShift(page) {
+export async function editShift(page, onDemand = true) {
   const driver = page.locator('#driver');
   const stops = page.locator('.stop');
   const snapshot = async () => ({
@@ -52,13 +78,14 @@ export async function editShift(page) {
     stops: await stops.evaluateAll(inputs => inputs.map(input => input.value)),
   });
   const open = page.locator('#open');
-  await open.click();
+  if (onDemand) await open.click();
   const initial = await snapshot();
   await driver.fill('Jordan');
   await stops.nth(1).fill('West');
   await page.locator('#review').click();
   const edited = await snapshot();
   const payload = JSON.parse(await page.locator('output').textContent());
+  if (!onDemand) return { initial, edited, payload };
   await page.locator('#close').click();
   await driver.waitFor({ state: 'detached' });
   await open.click();

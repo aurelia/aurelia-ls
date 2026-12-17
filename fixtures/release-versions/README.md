@@ -101,6 +101,31 @@ come from `runs.<label>.dispatch.original` in `browser.json`:
 3. Each discard and reopen restores a new shift. `restored` undoes both source
    edits; source, built assets and observed behavior must match the original.
 
+### Separate package recognition from activation
+
+The same browser run also exercises two **top-level** startups (`dispatch.linked`
+and `dispatch.relative`). Only the import changes: `@dispatch/shift` versus
+`../vendor/shift/index.js`. Require resolution to the same physical module, its
+presence in the entry chunk, identical emitted assets and the same edits and
+payload. Do not compare the two source hashes for equality; if those match,
+the test did not switch inputs. Neither startup depends on the click listener.
+
+To replay the inputs with an editor or MCP, import `stageDispatch` from the
+[helper](../../scripts/release-versions-dispatch.mjs) and call it in a fresh,
+disposable published app root containing the pinned packages. Use its `root`
+as the workspace. `start('linked')`, `start('relative')` and `start('linked')`
+switch and reverse startup on disk. `save('tracking')`, `save('explicit')` and
+`save('original')` change and restore the editor sources separately. Follow
+`start('lazy')` to test late registration independently. Call `dispose()` after
+closing clients; it removes only the generated child app.
+
+For RC.0 → RC.2 or the reverse, select `dispatch-counter` and compare the
+original repeat at `vendor/shift/shift.html` across **both** static imports.
+If the site disappears with only that import change, record a recognition gap,
+not two behaviorally different apps. Check the watch on the owning
+`@dispatch/shift` project too; it need not be reported under the consumer.
+An observed site in a review is not blanket permission to edit another project.
+
 The payload is the app's actual JSON preview, not a server acknowledgement.
 When using a host to review this case, inspect both the app and linked package
 and check which templates were analyzed. An empty report is not evidence that

@@ -116,3 +116,24 @@ test('a plausible RC.2 display does not certify the write to the second trip', (
   screen.payload.trips[1].destination = 'West';
   checkShift('rc2', 'explicit', screen);
 });
+
+test('static linked and relative controls differ only in the import, not in activation or the template', t => {
+  const editor = stageDispatch(realpathSync(tmpdir()));
+  t.after(() => editor.dispose());
+  const main = () => readFileSync(editor.main, 'utf8');
+  const lazy = main();
+  const view = path.join(editor.root, 'vendor/shift/shift.html');
+  const template = readFileSync(view, 'utf8');
+  editor.start('linked');
+  const linked = main();
+  assert.match(linked, /^import \{ Shift \} from '@dispatch\/shift';/);
+  assert.match(linked, /^await new Aurelia\(\).*component: Shift/m);
+  editor.start('relative');
+  assert.equal(main(), linked.replace('@dispatch/shift', '../vendor/shift/index.js'));
+  assert.equal(readFileSync(view, 'utf8'), template);
+  editor.start('lazy');
+  assert.equal(main(), lazy);
+  writeFileSync(editor.main, '// user edit');
+  assert.throws(() => editor.start('linked'), /Unexpected edits/);
+  assert.equal(main(), '// user edit');
+});
