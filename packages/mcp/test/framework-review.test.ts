@@ -218,6 +218,8 @@ test('stdio: discover versions, compare the selected root, reject stale evidence
     await read(projectTool, { ...next.arguments, packageName: 'aurelia' }, 'invalid');
     await read(projectTool, { ...next.arguments, projectKey: beta }, 'invalid');
     const summary = await review(alpha, upgrade, 0);
+    expect(summary.text).toContain('not a comparison with an earlier install or edit');
+    expect(summary.value.guidance).toContain('Unchanged means the observation agrees');
     expect(summary.value.nextCall?.arguments).toMatchObject({ workspaceRoot, view: 'framework', projectKey: alpha, compareTo: upgrade });
     expect(summary.answer.page).toMatchObject({ size: 0, returnedRows: 0, exhausted: false });
     expect(summary.value.totals.changes).toBeGreaterThan(0);

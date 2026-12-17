@@ -113,12 +113,32 @@ test('framework task leads with project-wide sites, keeps rule gaps and binds it
   expect(frameworkTask(source, 'app', { ...pin, page: call.arguments.page }).answer.result).toBe('invalid');
   expect(frameworkTask(source, 'app', { workspaceRoot, page: call.arguments.page }).answer.result).toBe('invalid');
   expect(frameworkTask(source, 'app', { ...pin, packageName: 'other' }).text).toContain('No matching edges');
+
+  // A match is still an observation about the analyzer's path. Do not
+  // promote it to a claim about what Vite will actually load or run.
+  for (const [viteRemap, hint] of [
+    ['serve', 'view=serve'], ['build', 'view=build'], ['both', 'view=build and view=serve'],
+  ] as const) {
+    const active = { ...selection, packages: [{ ...edge, runtimeFile, viteRemap, build: { ...build, variantIssues: [] } }] };
+    const remapped = {
+      runtime: { frameworkReport: () => ({ ...evidence, value: { ...evidence.value, active } }) },
+    } as unknown as ManagedSemanticWorkspaceOperationContext;
+    const result = frameworkTask(remapped, 'app', install);
+    expect(result.answer.value).toMatchObject({
+      installed: { remapped: ['aurelia'], sharedEntries: 1 },
+      active: { packages: [{ viteRemap, build: { state: 'matched' } }] },
+    });
+    expect(result.text).toContain('may redirect this import');
+    expect(result.text).toContain(hint);
+    expect(result.text).not.toContain('check other conditions');
+  }
 });
 
 test('a summary offers bounded examples and a separate active rule table, even with no observed sites', () => {
   const workspaceRoot = path.resolve('workspace');
   const rules = Array.from({ length: 60 }, (_, i) => ({
     id: 'rule-' + i, state: i % 3 ? 'unknown' as const : 'enabled' as const, explanation: 'Reason ' + i,
+    ...(i === 54 ? { unverifiedTarget: true } : {}),
   }));
   const runtime = {
     frameworkReport: () => ({
@@ -133,9 +153,10 @@ test('a summary offers bounded examples and a separate active rule table, even w
   const summary = frameworkTask(context, 'app', { workspaceRoot, excludedWorkspaceRoots: ['old'], page: { size: 0 } });
   expect(summary.answer.value).toMatchObject({
     totals: { activeRules: 60, activeUnknownRules: 40 },
-    active: { rules: [rules[1], rules[2]] },
+    active: { rules: [rules[1], rules[2], rules[54]] },
   });
-  expect(summary.text).toContain('Project rules shown: 2/60');
+  expect(summary.text).toContain('Project rules shown: 3/60');
+  expect(summary.text).toContain('cannot establish the target of an edit');
   expect(summary.text).not.toContain('Reason 59');
   const call = JSON.parse(summary.text.match(/^All project rules: (.+)$/m)![1]!);
   expect(call.arguments).toEqual({ workspaceRoot, projectKey: 'app', view: 'rules', excludedWorkspaceRoots: ['old'] });

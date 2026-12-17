@@ -17,7 +17,7 @@ import {
   type SemanticRuntimeAnswer,
   type SemanticRuntimePageInput,
 } from '@aurelia-ls/semantic-runtime';
-import { placementText } from '../framework-review.js';
+import { comparisonScope, placementText, ruleExplanation } from '../framework-review.js';
 import { oneLine } from '../router-migration.js';
 import { packageCall } from './framework.js';
 import { routerTask, validateNavigation, type RouterTaskInput } from './router.js';
@@ -157,7 +157,11 @@ export function migrationTask(
     active: answer.value.active.rules.find(rule => rule.id === only.rule) ?? null,
     target: answer.value.proposed?.rules.find(rule => rule.id === only.rule) ?? null,
   } : null;
+  const unverified = ruleContext ? [] : answer.value.active.rules
+    .filter(rule => rule.unverifiedTarget && selected.some(row => row.rule === rule.id))
+    .map(rule => rule.id);
   const guidance = [
+    ...(unverified.length ? [`The active reading for ${unverified.join(', ')} cannot establish the target of an edit.`] : []),
     ...(file && !inFile.length ? ['No rule sites observed in this file. Check the consuming project and whether this source is analyzed.']
       : offset != null && !atOffset.length ? ['No observed rule range covers this offset. Check the saved source and position.']
       : focused && !selected.length && inFile.length ? ['No rows match these filters. Other evidence remains outside this selection.'] : []),
@@ -188,15 +192,17 @@ export function migrationTask(
   if (ruleContext) {
     evidence.push('  Rule settings describe the project, not the outcome at this site.');
     for (const [side, rule] of Object.entries(ruleContext)) {
-      if (rule) evidence.push(`  Project rule (${side}, ${rule.state}): ${rule.explanation}`);
+      if (rule) evidence.push(`  Project rule (${side}, ${rule.state}): ${ruleExplanation(rule)}`);
     }
   }
   const filters = [area, status, filePath && relative(filePath) + (offset == null ? '' : '@' + offset), rowId && 'finding'].filter(Boolean);
   const selection = `${filters.join(' · ') || 'All areas'}: ${window.rows.length} of ${selected.length} evidence rows shown.`;
   const overall = 'Project rule findings (including distinct placements): ' + totals(counts) + '.';
   const lines = [
-    `${projectKey} · ${active.profile} → ${target.profile} · rule comparison only · ${report.coverage} for reported evidence`,
-    `Saved project: ${report.projectRoot}. ${report.installed.summary}`,
+    `${projectKey} · ${active.profile} → ${target.profile} · ${report.coverage} for reported rule evidence`,
+    'Installed now: ' + report.installed.summary,
+    comparisonScope,
+    `Saved project: ${report.projectRoot}`,
     ...(active.profile === 'installed' ? [] : ['Explicit active interpretation: ' + active.label + ' at ' + active.revision + '.']),
     `Target only: ${target.label}${target.revision ? ' at ' + target.revision : ''}.`,
     ...(focused ? [selection, 'Selected: ' + totals(selectedCounts) + '.'] : [overall]),
@@ -215,7 +221,7 @@ export function migrationTask(
     answer: { ...answer, summary: focused ? selection + ' ' + report.summary : report.summary, page: window.page,
       coverage: answer.coverage === Coverage.Complete && report.coverage === 'open' ? Coverage.Open : answer.coverage,
       value: { ...report, view: 'rules', filter: scope, selectedCounts, rows: visible, ruleContext,
-        guidance, rangeCall, projectCall, packagesCall, nextCall, navigationCall } },
+        guidance: comparisonScope + ' ' + guidance, rangeCall, projectCall, packagesCall, nextCall, navigationCall } },
     text: lines.map(oneLine).join('\n'),
   };
 }
