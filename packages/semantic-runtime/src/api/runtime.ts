@@ -46,7 +46,7 @@ import {
   type ComputationGenerationReference,
 } from '../kernel/computation-lifecycle.js';
 import { isSemanticRuntimeAnalysisCurrentnessError } from '../kernel/analysis-currentness.js';
-import { frameworkBuildReview } from '../framework/build-identity.js';
+import { frameworkBuildReview, frameworkEntryInspector } from '../framework/build-identity.js';
 import { FrameworkSupportAuthority } from '../framework/framework-support-authority.js';
 import {
   SEMANTIC_FRAMEWORK_TARGETS,
@@ -1119,11 +1119,14 @@ export class SemanticRuntime {
       if (cached != null) return answer(SemanticRuntimeAnswerResult.Answered, cached.value.reason, cached.value, {
         ...COMPLETE_COLLECTION_ANSWER_OPTIONS, coverage: review.coverage,
       });
-      const scope = project.inputGeneration.createReadScope(`router-edit:${this.nextAnalysisReadScopeOrdinal++}`);
+      // Conditional entry reads belong to this proof and its receipt only,
+      // not every future capture of the ordinary editor generation.
+      const scope = project.inputGeneration.createReadScope(`router-edit:${this.nextAnalysisReadScopeOrdinal++}`, 'operation');
+      const inspectEntry = frameworkEntryInspector(scope, signal);
       const rows = review.value.rows;
       const inspect = (edit?: SemanticRouterMigrationEdit, text?: string) => this.withInspectionApp(
         plan, receipt, signal, 'isolated',
-        (app, emission) => inspectMigrationSite(app.runtime.workspace.store, emission, rows, signal, edit),
+        (app, emission) => inspectMigrationSite(app.runtime.workspace.store, emission, rows, inspectEntry, signal, edit),
         edit && text != null ? { edit, text } : undefined,
       );
       const refuse = (reason: string) => migrationEditResult(review, siteId, revision, reason);
