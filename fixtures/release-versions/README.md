@@ -10,6 +10,15 @@ node scripts/release-versions.mjs
 Add `--offline` to require a populated npm cache. The command keeps a new OS temporary directory
 and prints its path. Run host tests on your own copy. See `installed.json` for the actual app roots,
 workspace-relative package instances, dependency edges, npm origins and integrity values.
+Staging alone is **not** a browser or migration pass.
+
+The denominator comes from the independently collected [release census](../../scripts/release-census.json),
+not from analyzer profiles, the nearest checkout, successful builds or the number of lockfile rows.
+For each published fixture package the runner verifies the lock against the recorded archive URL
+and SHA-512, checks entry conditions and dependency edges, and compares the installed distribution
+JS (including development and CommonJS) and top-level declaration entry to the census SHA-256s.
+This checks the controlled test inputs, not every file of an arbitrary install. A hash shared by
+several releases does not identify a version.
 
 - `mixed/apps/alpha` (RC.1) and `mixed/apps/beta` (RC.2) share an npm workspace and exactly the same sources.
   Hoisted and nested packages must not be interchanged. Pinning the entire framework closure avoids
@@ -35,11 +44,20 @@ Hashes are fixture checks, **not** release detection or a reason to activate an 
 
 ## Independent browser checks
 
-Add `--browser` with a Playwright Chromium installation available. This builds only the fixture sources
+Add `--browser` with a Playwright Chromium installation available. This runs the published apps'
+local TypeScript `--noEmit` checks, observes the Node-side Vite plugin → conventions import and
+loaded bytes, and checks compiler and runtime owners in the browser module graph separately.
+It builds only the fixture sources
 in the new temporary installations with the official Vite plugin. No LS build, alias, test renderer or
 AOT compilation supplies the expected result. The driver serves the actual output in memory to fresh
 Chromium pages with all network requests intercepted. `browser.json` records the source and JS entry
 digests, module paths, observations and a final `verified` flag. Keep it with `installed.json`.
+Its `matrix` lists each published endpoint once and compares every ordered pair, including
+self and reverse. Read `changed` as paths into the two `runs` entries. A direct comparison
+uses the original endpoint observations, not the union of adjacent steps. These are native
+observations on the same sources, **not** analyzer predictions, coverage of every census package,
+or a promise that an upgrade or downgrade is safe. Mixed and historical controls do not
+count as published endpoints. A failed or partial run cannot certify a matrix.
 
 | Input | What the check distinguishes |
 |---|---|
@@ -53,3 +71,20 @@ digests, module paths, observations and a final `verified` flag. Keep it with `i
 These are specific input/output checks, not support promises. A mismatched router/runtime installation
 is a negative startup control, not a way to exercise a coherent older release. For profile selection
 and comparisons see [framework versions](../../docs/framework-versions.md).
+
+## Checking the checks and adding a release
+
+Run `node --test scripts/release-versions.test.mjs` without npm installs, browser or analyzer
+builds. It checks the current ledger against the fixture set, missing cells, a reverting change
+and replacements that keep the same manifest and lock. It does not run the applications.
+
+1. Audit the published artifacts with [release-census.mjs](../../scripts/release-census.mjs)
+   before updating the ledger. An offline run uses that frozen ledger, not the live registry.
+   To try a separately reviewed candidate, pass `--census path/to/release-census.json`.
+2. Verify that a new endpoint initially fails the denominator check. Inspect that release's package
+   graph, exports, build inputs and behavior. Add its label in [the native matrix](../../scripts/release-versions-matrix.mjs),
+   stage the exact release, and add explicit control expectations and checks. Do not assign new
+   releases the last release's behavior by default. Keep old previews pinned.
+3. Rerun the cheap checks, then `node scripts/release-versions.mjs --browser` on clean inputs.
+   Confirm every new incoming/outgoing pair and its self check. Check the same sources through
+   the intended hosts before claiming analyzer or migration coverage.
