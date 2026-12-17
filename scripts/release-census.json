@@ -1,0 +1,3893 @@
+{
+  "schema": 1,
+  "releases": {
+    "2.0.0-rc.0": {
+      "revision": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+      "packages": {
+        "@aurelia/babel-jest": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-PbF7ly9aVf7gT2kLIUGaHP6eDSQcVaK4h7ejSOTS4rq8I9/XlMuanNWuJn5W87PtF+KlnUKYKn7B7+ObRPHNhQ==",
+          "tarball": "https://registry.npmjs.org/@aurelia/babel-jest/-/babel-jest-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "7f181fee1ecd73fef5b611482c4068fb6f07c7c7340c9db66a1945b5bc1c3abb",
+            "dist/esm/index.mjs": "05bc81b019f8e60cbd748604a5fc9e3ef408f15d94cececcdf60594b88ef2a23",
+            "dist/types/index.d.ts": "d6b1c3b409017db653ef09cd7bc428aeb8a6aad86f19011b27a2951ec16e0d6f"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              "types": "./dist/types/index.d.ts",
+              "require": "./dist/cjs/index.cjs",
+              "import": "./dist/esm/index.mjs"
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.0",
+              "@aurelia/metadata": "2.0.0-rc.0",
+              "@aurelia/platform": "2.0.0-rc.0",
+              "@aurelia/plugin-conventions": "2.0.0-rc.0",
+              "@aurelia/runtime": "2.0.0-rc.0",
+              "@babel/core": "^7.18.2",
+              "babel-jest": "^29.7.0"
+            }
+          }
+        },
+        "@aurelia/compat-v1": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-n9lp8rir7XuRD6gMHEmuhCvYd6fb422xtviYuYBawPwIFoZz00PGim3xeVulTVCXHBc01tSYU7U2NHDZkpQgWQ==",
+          "tarball": "https://registry.npmjs.org/@aurelia/compat-v1/-/compat-v1-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "2bd41e8b8353c4114c0a1769d00a430b6006459582c36785aee01d7dac296f9f",
+            "dist/cjs/index.dev.cjs": "52e04e929f7116f412655139bcafdf437f444dd0403c4c5994d808663755cd21",
+            "dist/esm/index.dev.mjs": "2fa6b0d68d8eacd8513711e7fc55becf764a416b906c6ec613c6f36824021213",
+            "dist/esm/index.mjs": "98354a66214df1c76dc1079199d5465ffeea9d14c1af733d84ff3987a56befd4",
+            "dist/types/index.d.ts": "2f172f173251440a1abbe9622cd5c2beaf05b5e814f0ad94ba3ed28518474e98"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.0",
+              "@aurelia/metadata": "2.0.0-rc.0",
+              "@aurelia/platform": "2.0.0-rc.0",
+              "@aurelia/platform-browser": "2.0.0-rc.0",
+              "@aurelia/expression-parser": "2.0.0-rc.0",
+              "@aurelia/runtime": "2.0.0-rc.0",
+              "@aurelia/template-compiler": "2.0.0-rc.0",
+              "@aurelia/runtime-html": "2.0.0-rc.0"
+            }
+          }
+        },
+        "@aurelia/dialog": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-HFj8anVHUi3d7m0ufe3IMgDujDwvM/wWrU6sJqGqgkJRUZk3Emyqya2zBQFM2T5BXQg3AmXRevLy8Ln/Kb+x9w==",
+          "tarball": "https://registry.npmjs.org/@aurelia/dialog/-/dialog-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "7e7e766fa558c76b777b936c4dbe9fd5652106fe38da2f02ccb405abafd1c219",
+            "dist/cjs/index.dev.cjs": "336c00454d56ffae3e77971855084d3deb7cdd1f53c4374c3cdfaad6061bd59a",
+            "dist/esm/index.dev.mjs": "7a587ce29c173ec8a45aef7e1582176ee13a1ec4b28a9d8abee8e571a376c18b",
+            "dist/esm/index.mjs": "1199a72b791efba6b1864daf5cead51324a025a6ecfbecf4b4919a612034ff7a",
+            "dist/types/index.d.ts": "989fb41c6909222440b62e08e5530bddd73639d0dd5e24e44bbc1840664b7209"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.0",
+              "@aurelia/metadata": "2.0.0-rc.0",
+              "@aurelia/platform-browser": "2.0.0-rc.0",
+              "@aurelia/runtime": "2.0.0-rc.0",
+              "@aurelia/runtime-html": "2.0.0-rc.0"
+            }
+          }
+        },
+        "@aurelia/expression-parser": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-gZdtSiKrFAqPMHvt7aX/pkJ+M6qWCp+fEjj/vUO+agqafCkUyZB3bteYCMQa8tO1JcKtNUMlBuk7ii/e8k5dcQ==",
+          "tarball": "https://registry.npmjs.org/@aurelia/expression-parser/-/expression-parser-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "5c958ed9cc299778e098d20e2d2baee8dd0ca3b3e69f078aab33f3a8d3af679d",
+            "dist/cjs/index.dev.cjs": "20cd23a2592ad7868faa53561d57915d037a2ad4de78fe2784296c70a0d711cf",
+            "dist/esm/index.dev.mjs": "0fdf2b36c49f489f3495d471acfed37ba017b7042a93ffe882013e46fb72409e",
+            "dist/esm/index.mjs": "8dd6e881e85077d2b0375424f8bdfb0864c74a5bfd8e0a10a86b9c2941d0b580",
+            "dist/types/index.d.ts": "22efb3348d87f62fb9060678e5301f0ab40ab8b3701b8d147e09c0381c72b621"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.0"
+            }
+          }
+        },
+        "@aurelia/fetch-client": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-RjmpbEMgQNf0KA9PUTcgFEGbrmQOt8To55cucVTq44Nh/a9TOhAWGXLc+11OtVCHRqSOUWRkcAoXrOeEzrIjFA==",
+          "tarball": "https://registry.npmjs.org/@aurelia/fetch-client/-/fetch-client-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "b234489ecd762c6a48078815993033d90e4b0c25d85911edf8caf71b6fc2652d",
+            "dist/cjs/index.dev.cjs": "d3700d80d7fb43e35ffa1c372d1ee5145957a7293cbd1634c1c95f3dcc4c4cdf",
+            "dist/esm/index.dev.mjs": "5eb67ac9eccddfbc2d69d04ad6eee4be20c6fac14fd9c811a7e7a7c32d1ebde9",
+            "dist/esm/index.mjs": "a9bb19d8128adf8426cadfe4c143bec68b6e8fb0e008e2e78c3331b3ff87a8d1",
+            "dist/types/index.d.ts": "9a05be369819b621443315ec059e280529409f5e763a8f045d755b919832708d"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.0",
+              "@aurelia/metadata": "2.0.0-rc.0"
+            }
+          }
+        },
+        "@aurelia/i18n": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-aOUDTnbvJ+199xldqWEgsnXHJW/kfKTlI/ojok1KSU2vvh7/PG/v/M+NyeuM2X6L1nbCt/4SYn3K9bYkBamDsA==",
+          "tarball": "https://registry.npmjs.org/@aurelia/i18n/-/i18n-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "6ee7fcd3eda369de5d9bd0f5500e0166a989293476d1b41c2cb569f830dcb17d",
+            "dist/cjs/index.dev.cjs": "dad83bf29060decba2a92a1418dde359c07cf47dbf1a8d37ed39bb7438e7b54d",
+            "dist/esm/index.dev.mjs": "2564fab2c20e0cb77aa418ad84d2ba20847cc05ad935a846433a28b07b7626e2",
+            "dist/esm/index.mjs": "2b5b15ac46ce789eac2c12c6b8b86a3bec27c5a1d3e6a156fe1a84477afc07be",
+            "dist/types/index.d.ts": "7ea975d3af538650ba046880b943efafdc97ffb95373381c8e2efcbb6fa3d33c"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.0",
+              "@aurelia/metadata": "2.0.0-rc.0",
+              "@aurelia/platform": "2.0.0-rc.0",
+              "@aurelia/expression-parser": "2.0.0-rc.0",
+              "@aurelia/runtime": "2.0.0-rc.0",
+              "@aurelia/template-compiler": "2.0.0-rc.0",
+              "@aurelia/runtime-html": "2.0.0-rc.0",
+              "i18next": ">= 17.3.1"
+            }
+          }
+        },
+        "@aurelia/kernel": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-B6ntHxLxp3gjiIauLsbN8D8FcRaQbm6xBPGLJobzJTdTG4oPfpHV7mL3naUV2NpIp2qjww6WtFxQRBQH4a9zZg==",
+          "tarball": "https://registry.npmjs.org/@aurelia/kernel/-/kernel-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "6694b689b80119cd844589e48ef7eb3544d8d6d9f3802a097adcc7dfc156a9b9",
+            "dist/cjs/index.dev.cjs": "c4c6708f7e2f746f4d48ddd650eaf4693981c977632a9e2023e4e901126d2ca0",
+            "dist/esm/index.dev.mjs": "9440e894468d0c95c719b19d224dedf07e8e83833b1a52dd8a4190f854d2f695",
+            "dist/esm/index.mjs": "60b006a931e7e043a6cb2e42d29b931d809b6cd024e7899e476c13f90aced248",
+            "dist/types/index.d.ts": "e7ffa186f86193c5937e23b65784bfb8b4cda831d796604de6938e989796bbd3"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/metadata": "2.0.0-rc.0",
+              "@aurelia/platform": "2.0.0-rc.0"
+            }
+          }
+        },
+        "@aurelia/metadata": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-jSTJoXYOSz1Howtgae2W1TnqMm4IVoXo+WQpmFHuGqj4lz6iorfIsEOaodlJAdhd1r6E1soAP4uKUQsjqJttWQ==",
+          "tarball": "https://registry.npmjs.org/@aurelia/metadata/-/metadata-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "c630cbd605ac045e22a98602108378bde3240e7533ec127340da2a014995260e",
+            "dist/cjs/index.dev.cjs": "fc92ec2206181b4c9a299d5e3d2ff34089dd651f2821ed4a093f139dc4833786",
+            "dist/esm/index.dev.mjs": "b212c18a7b9da5d1bf9cdcb9550b5441fa82a97230dc7de76f9ea63da897d03e",
+            "dist/esm/index.mjs": "006cfa4d2921686811f5629c3def3525877680706869bd6ce603ec4f43e15b5a",
+            "dist/types/index.d.ts": "5b743f71132af20e6e863ce20e444e8735134892e1ae0d55ddb4bc38a7e28e73"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {}
+          }
+        },
+        "@aurelia/parcel-transformer": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-Y0ROcrTWSmdxYeRsShscveeD+AsNYL1r/8jFFA2h1v0WZPvewHU4orMzsS0DJys4Kd5t6Yv1VCCmoMYIyRfwgA==",
+          "tarball": "https://registry.npmjs.org/@aurelia/parcel-transformer/-/parcel-transformer-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "f941ea54a238f52f4f998e95e3cc50a539d3057fb9bf537c8fe0ee40f175848d",
+            "dist/esm/index.mjs": "9d2dd9ed94edea459ffabf4dc39b70b9743d960e2b8c0a47fce977f8a6737ccd",
+            "dist/types/index.d.ts": "a0480c2981f1db2b0869d5484d739ecb09878bf4803a41e39c5c38465f8db108"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              "types": "./dist/types/index.d.ts",
+              "require": "./dist/cjs/index.cjs",
+              "import": "./dist/esm/index.mjs"
+            },
+            "engines": {
+              "node": ">=20.16.0",
+              "parcel": "2.x"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.0",
+              "@aurelia/metadata": "2.0.0-rc.0",
+              "@aurelia/platform": "2.0.0-rc.0",
+              "@aurelia/plugin-conventions": "2.0.0-rc.0",
+              "@aurelia/runtime": "2.0.0-rc.0",
+              "@parcel/plugin": "^2.11.0",
+              "@parcel/source-map": "^2.1.1"
+            }
+          }
+        },
+        "@aurelia/platform": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-S5xlBVMQfFT+v0jSIbo2ASzy6wIQTyDxoSTsFNmGMqr4YDTQbHXadgdtksTnzmnQOYRsCo4GcgZrbK/KFZogxA==",
+          "tarball": "https://registry.npmjs.org/@aurelia/platform/-/platform-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "dcb5053b6c74b58c5d64bd3e3a30de0fc6d6b5adbb83101c2036ecbc3d52c1f1",
+            "dist/cjs/index.dev.cjs": "58b4995d0020f34b08228b16b19c647ae4aeef06e92b22d278cc8efac40a1314",
+            "dist/esm/index.dev.mjs": "4d73579faa8cf29439aa1105369bdf987ac2ae8cf6aa03821b4eb09bf8e86948",
+            "dist/esm/index.mjs": "a0977b6e16cc42832073bb94f4067feeaa586f08e2a5c9c5716426bdcd139a87",
+            "dist/types/index.d.ts": "c2424b18e998f0b19308dbd06aa07b2cea0dac2c0aba6cfaae21959ab4bc341e"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {}
+          }
+        },
+        "@aurelia/platform-browser": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-slR2HtxAdGYySFA2uFGOv4tx9EYUZO2zbGFnlOFx0bSH13GucYGVwZMLBP2fCQNuUXKuxEOTX4qQq5fsvN/B/A==",
+          "tarball": "https://registry.npmjs.org/@aurelia/platform-browser/-/platform-browser-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "0fed3179bee294444c02d259d26ad4cb0407b3bdd4699693c3d08ee30ccad2ca",
+            "dist/cjs/index.dev.cjs": "b85b0f684fd6165c42f9b0a67b685efc8d166acaf92950db05fc8792738bb047",
+            "dist/esm/index.dev.mjs": "06a668cc905ff6215421fe55d3e675606a4b5da33ae5afc07602959ff065f7aa",
+            "dist/esm/index.mjs": "54e3af710b988edcdf6be37de8f728eac94813fddde469296695c2954b9984e2",
+            "dist/types/index.d.ts": "4046257ba942d407d9e84571f619162b5108472777033bb49b93d1107647a347"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/platform": "2.0.0-rc.0"
+            }
+          }
+        },
+        "@aurelia/plugin-conventions": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-unCx3PZQhaSbQxNLN92/6/5XndNv5gsV6ICxs9u96MQ0NgclQf1ktL9BgkbacLR5pm9P1qAjbOzniMjMn6pNSQ==",
+          "tarball": "https://registry.npmjs.org/@aurelia/plugin-conventions/-/plugin-conventions-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "ed93ba9ada2a2c3357f8f1c09a2a3a1d377d0da3573efac36160dc201b0392bc",
+            "dist/esm/index.mjs": "4847d50cc919ae6fa5d09133e20c4c002c3e7c3ef3c0a139f8d71a3983d6adf8",
+            "dist/types/index.d.ts": "d5dbfd4085174819ebd11b0fb348cd334b630d5d9e1f01a2a79ea62e111d6c07"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              "types": "./dist/types/index.d.ts",
+              "require": "./dist/cjs/index.cjs",
+              "import": "./dist/esm/index.mjs"
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/expression-parser": "2.0.0-rc.0",
+              "@aurelia/kernel": "2.0.0-rc.0",
+              "@aurelia/metadata": "2.0.0-rc.0",
+              "@aurelia/platform": "2.0.0-rc.0",
+              "@aurelia/runtime": "2.0.0-rc.0",
+              "@aurelia/runtime-html": "2.0.0-rc.0",
+              "@aurelia/template-compiler": "2.0.0-rc.0",
+              "modify-code": "^2.1.3",
+              "parse5": "^7.1.2",
+              "typescript": "^5.9.2"
+            }
+          }
+        },
+        "@aurelia/plugin-gulp": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-foG9LILsoyUDcaYz3twMxBJ2YYrNPgc4pjrcnK+CfZMzzPjkP0Ts4Db1C446nslUz0NxnBhNGNyBAs4zOLIUmw==",
+          "tarball": "https://registry.npmjs.org/@aurelia/plugin-gulp/-/plugin-gulp-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "5dc712b727bfe8a68acee1808552d2b09cd18a8dd58cf321538ce229dae51f51",
+            "dist/esm/index.mjs": "87eeef79dc8b280551491c3f11f4d0221af2b91f967e1a822f1e4b7da4784fd0",
+            "dist/types/index.d.ts": "529e9e5cb0c8424af899678450092a38ffd4ea42ad24bd8bf09cb313f63b8886"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              "types": "./dist/types/index.d.ts",
+              "require": "./dist/cjs/index.cjs",
+              "import": "./dist/esm/index.mjs"
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.0",
+              "@aurelia/metadata": "2.0.0-rc.0",
+              "@aurelia/platform": "2.0.0-rc.0",
+              "@aurelia/plugin-conventions": "2.0.0-rc.0",
+              "@aurelia/runtime": "2.0.0-rc.0",
+              "vinyl": "^2.2.0"
+            }
+          }
+        },
+        "@aurelia/route-recognizer": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-XWnd1Z+Ng0mlY55qHQkifCVOn8q79O7TRqvDc6V/bxUL6vtyTxnf9K/CaT3x83JN0u0rnMPBlmiMSQwQbEleqg==",
+          "tarball": "https://registry.npmjs.org/@aurelia/route-recognizer/-/route-recognizer-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "a988d7f225540b12c9b5e08726db52108afd577abc3a256e8d666ff5443c2c69",
+            "dist/cjs/index.dev.cjs": "9860b7f3aef085e9ce5aaec5bc56893b0b51420b88281f4ca599463c933f572b",
+            "dist/esm/index.dev.mjs": "fafae5a79a0fff70729fb248cb0b09cc943d0f2c5fd768366bab360593884dd7",
+            "dist/esm/index.mjs": "39b8ae8eb021e871f49e85c1602e1b00120ea6b8b58398001d74738be273692a",
+            "dist/types/index.d.ts": "e87d97dcb631d0881896f4d156f289fef452e38b1a79952365dc774e1f9bcfff"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {}
+          }
+        },
+        "@aurelia/router": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-qUNUu/PmPZ6R0KUdeEoeafiXPXNnwZp44hsqvq9wcSRXocOm6dz2rtAcR9t9w8PnfuAMUWPn12hw24WuMw8lwg==",
+          "tarball": "https://registry.npmjs.org/@aurelia/router/-/router-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "8e36536de8745a99225d50e9a1a2780a8c402664bd4c016a47dcdb4f1240f6a4",
+            "dist/cjs/index.dev.cjs": "157ebb2125d33b7bdc4c69fad43f80886704ce5b62d79029dce1ffa3df1d0369",
+            "dist/esm/index.dev.mjs": "8609ba71b279bd5b031b8ef90a34aa39eef41ca8ba988dda31d31f50923d8942",
+            "dist/esm/index.mjs": "db6e4dd57668d3fabcc1189a3a9994e37cce7d5e031249eee4e7c71c73a52bbc",
+            "dist/types/index.d.ts": "1574e3a28227cab89ff78cba00b9a57ee8fed021df21797e00598999b12bc1c0"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.0",
+              "@aurelia/metadata": "2.0.0-rc.0",
+              "@aurelia/platform": "2.0.0-rc.0",
+              "@aurelia/platform-browser": "2.0.0-rc.0",
+              "@aurelia/route-recognizer": "2.0.0-rc.0",
+              "@aurelia/runtime": "2.0.0-rc.0",
+              "@aurelia/runtime-html": "2.0.0-rc.0"
+            }
+          }
+        },
+        "@aurelia/router-direct": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-dMrilkssRQ4k6mT6I0YKn8utcQOQr/Ol6rs/0LPvZp/NQOwJklcldTRYEugzXy4Gh7GgAoTao2bneHIxmVLp6g==",
+          "tarball": "https://registry.npmjs.org/@aurelia/router-direct/-/router-direct-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "ebfa37d71e5e5e7660e8e8e114672083714354696aea734c09cc4b128c2d12c1",
+            "dist/cjs/index.dev.cjs": "96eeb56089d29a7666e0312b4c755f45fd1a72515c51a4f9233c30f606632900",
+            "dist/esm/index.dev.mjs": "b0ae3d19031453b409c81111966283d96b636dc9d22be21cbc4c36c1e7191e3a",
+            "dist/esm/index.mjs": "6ed4dce25aca9781a8e898db639ec6b5512d7d61748d2cb17ee78a13c59a9c5c",
+            "dist/types/index.d.ts": "212839808347af3e82f2c91ef32c3964c53ec83c032f597a5d6c7f827bdfe54b"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.0",
+              "@aurelia/metadata": "2.0.0-rc.0",
+              "@aurelia/platform": "2.0.0-rc.0",
+              "@aurelia/platform-browser": "2.0.0-rc.0",
+              "@aurelia/route-recognizer": "2.0.0-rc.0",
+              "@aurelia/runtime": "2.0.0-rc.0",
+              "@aurelia/template-compiler": "2.0.0-rc.0",
+              "@aurelia/runtime-html": "2.0.0-rc.0"
+            }
+          }
+        },
+        "@aurelia/runtime": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-+z2UquldYZwDgYUUxsVbUes0w3feRU07h56ZhgW0w/MI9qCxG8emtQCgaGAibtErQ+QtQCZ/80HcMwVGS8ttkQ==",
+          "tarball": "https://registry.npmjs.org/@aurelia/runtime/-/runtime-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "f94017a9f40504d1afcd3d1bc7188999047466eec278632f9acb7cc870fad12b",
+            "dist/cjs/index.dev.cjs": "cf0989adf9c438f6a31071037b4abdd637c3355db525fb6853b2f793d4e71912",
+            "dist/esm/index.dev.mjs": "21068d7fb1d90ac49ff3d38774e28bf2ec6c023c8e3a81be8021ff366daf5851",
+            "dist/esm/index.mjs": "93d1372558fbc67b26c0b75d0f9f8ff11a39ba6ce9bb362eef31a5c5e2478227",
+            "dist/types/index.d.ts": "64fd8e61ca69983749e902d51667bc519d177a739dcaaabb0e84790797b4cec6"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.0",
+              "@aurelia/expression-parser": "2.0.0-rc.0",
+              "@aurelia/metadata": "2.0.0-rc.0",
+              "@aurelia/platform": "2.0.0-rc.0"
+            }
+          }
+        },
+        "@aurelia/runtime-html": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-4NV6LGOhOD3lp+V3z8IlzX3sv8JrFUoZ6VoWtQLnY5xgRUrx17yz7eRnc9Cr9YTKT7XHslgDJb4Cqta835tGHA==",
+          "tarball": "https://registry.npmjs.org/@aurelia/runtime-html/-/runtime-html-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "3f0a93af50c1735060d9b35cf50bb2166c17e9978de8a2862d0414a6b667a383",
+            "dist/cjs/index.dev.cjs": "25609802a5f0af21cdd495536bce9114e97b066939a145106b14e03f0061fd6f",
+            "dist/esm/index.dev.mjs": "8846340e7b0159a20250803a5fd563807e340de920b5654e28b64bcbc8525207",
+            "dist/esm/index.mjs": "24867b26d4fe5bb5af7b6131a706d0ae6e66c0165e397543a8035f7e14542f01",
+            "dist/types/index.d.ts": "524435bb51ff638c064504155a09b8c52af5a0a26b3d4d15f7658d3a4a9f9e41"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.0",
+              "@aurelia/metadata": "2.0.0-rc.0",
+              "@aurelia/platform": "2.0.0-rc.0",
+              "@aurelia/platform-browser": "2.0.0-rc.0",
+              "@aurelia/runtime": "2.0.0-rc.0",
+              "@aurelia/expression-parser": "2.0.0-rc.0",
+              "@aurelia/template-compiler": "2.0.0-rc.0"
+            }
+          }
+        },
+        "@aurelia/state": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-uIk0seWbjff5qzfWrmAQ1bgPLkBrqY/PfnM8bSSD2jsvAJX4SBxBnhLtnWzNjXnOqrTKEwhCn4bRTKw2a5GsqA==",
+          "tarball": "https://registry.npmjs.org/@aurelia/state/-/state-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "83b849003a20a52f2156e98e5243d91c0ee52cf584599e0168623f824bb3761f",
+            "dist/cjs/index.dev.cjs": "9b92baef7e8de2dee5361d3ddabfb39451b04d503459e8c29797995726b2fe2f",
+            "dist/esm/index.dev.mjs": "83a9e7910502bcd76d298a63aa5d512b68348ce5a450d967cb5ab5e4d42fad2f",
+            "dist/esm/index.mjs": "84dfc81954808af9253bedb6e04ff51b67df5d6d06aa644d69cf2085833e79e2",
+            "dist/types/index.d.ts": "f990c4fbfc5e75860b9a4213021b1aa09906f15e823a45c7073f13c0315afa2c"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.0",
+              "@aurelia/metadata": "2.0.0-rc.0",
+              "@aurelia/platform": "2.0.0-rc.0",
+              "@aurelia/platform-browser": "2.0.0-rc.0",
+              "@aurelia/expression-parser": "2.0.0-rc.0",
+              "@aurelia/runtime": "2.0.0-rc.0",
+              "@aurelia/template-compiler": "2.0.0-rc.0",
+              "@aurelia/runtime-html": "2.0.0-rc.0"
+            }
+          }
+        },
+        "@aurelia/store-v1": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-1UP9hhihLN1fxZk22tRQX7JK8IBs2tu2rJuysbE3R6IVnKVNDYN67mHDKE5Hh2YdT5GZ1P9WqjrQy+71saZrTw==",
+          "tarball": "https://registry.npmjs.org/@aurelia/store-v1/-/store-v1-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "a1e9d82032d5eff3fa2870d03fa90b6a7492dfecc7670c77d1635b653c760a40",
+            "dist/cjs/index.dev.cjs": "d80c841a136169dd8552e50063a5ff40f575609a23a6ed149d4a78341ff9e62a",
+            "dist/esm/index.dev.mjs": "c4a54344b0900911ed2b2707dfd5cc0c3c6ff84abaa385f3601ad4323415f3c4",
+            "dist/esm/index.mjs": "cb928bd69dd3d6ba8f6b6f92dadc3b306a9eb9a45e5335369f45b495e8362783",
+            "dist/types/index.d.ts": "703f485b6c1abe8832f55ec411937939024042290833fcb7a9f2694d9e1bec40"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.0",
+              "@aurelia/metadata": "2.0.0-rc.0",
+              "@aurelia/platform": "2.0.0-rc.0",
+              "@aurelia/runtime-html": "2.0.0-rc.0",
+              "rxjs": "^7.8.1"
+            }
+          }
+        },
+        "@aurelia/template-compiler": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-STc9dAxY0AoDifv5Sb5A5PzjYmrfpeGclmddHT4cEhy+ahQTLCC+koYKCkpugCz75AVkrLpLuLgfwExKGL80KA==",
+          "tarball": "https://registry.npmjs.org/@aurelia/template-compiler/-/template-compiler-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "2a204dc848703cc45f4d09dcc2533910d3e28a48fae387bf1eb0b75947d56ba4",
+            "dist/cjs/index.dev.cjs": "139f0fe97302b40a0e197828b2e149ff9bddd4a4c2b17104ccd57ba306c4836a",
+            "dist/esm/index.dev.mjs": "fb83d56594fe97ab01e20c3d56367383021430e12f52a30def66d97634efeb9b",
+            "dist/esm/index.mjs": "7170a25f94bca472a1ce8cfe000ca64d2ee7bcaf598df9b27b589bcfc9363963",
+            "dist/types/index.d.ts": "2797604213de895e9716c050afc52a94507ea123afce88ddf175f3c137406843"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/metadata": "2.0.0-rc.0",
+              "@aurelia/kernel": "2.0.0-rc.0",
+              "@aurelia/expression-parser": "2.0.0-rc.0"
+            }
+          }
+        },
+        "@aurelia/testing": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-0Oo83a8urJHSi3NvJCxEGCiYj2Vk2qqWORm9PAfPuSa3ZYoAjfRiXNnBacaOUCoIocR9ysFb7jPVWOAy6OpOXw==",
+          "tarball": "https://registry.npmjs.org/@aurelia/testing/-/testing-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "76da986a2fcfe8c452d74a263b5e871a1d80e85c984c6fe6db7ae368f800aa51",
+            "dist/cjs/index.dev.cjs": "678bdb495a7afb5340a3adb515854312fab3197f5c4310e80d46beccc94bba59",
+            "dist/esm/index.dev.mjs": "2115136ed782a775a0d3e46340ed7b2d2cdcc76765bee786109186cb567fe45e",
+            "dist/esm/index.mjs": "a667d265682ffa034a7cd4e15fa4a48a4846d7af3b0ea45910c8dd325a1cfb8a",
+            "dist/types/index.d.ts": "5953dd3ba925c458abeca7bb424f1988cc5cdd46a89bf06a3ab3e5a5285e39ad"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.0",
+              "@aurelia/metadata": "2.0.0-rc.0",
+              "@aurelia/platform": "2.0.0-rc.0",
+              "@aurelia/platform-browser": "2.0.0-rc.0",
+              "@aurelia/runtime": "2.0.0-rc.0",
+              "@aurelia/template-compiler": "2.0.0-rc.0",
+              "@aurelia/runtime-html": "2.0.0-rc.0"
+            }
+          }
+        },
+        "@aurelia/ts-jest": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-q08mSv4sMhnVc6Ac2mLFdyEHLEefDbKfStOPt3A7fSMzt5kyJATbiTpbNT7Dt8I73Plcnivg8vFUjxW/eV08DA==",
+          "tarball": "https://registry.npmjs.org/@aurelia/ts-jest/-/ts-jest-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "c8c95a497fef1b0d34be52ce7b7dbcb73a4ea95665428a86eb454642c6426ee3",
+            "dist/esm/index.mjs": "30061cda6b25d1fa28221c71da55c90ba8f13548a5fb72aee06618526d9f68ab",
+            "dist/types/index.d.ts": "71d849261a5fe7a47b0707781f6fda35f207bc8d357ddf844202064cffb5c4d1"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              "types": "./dist/types/index.d.ts",
+              "require": "./dist/cjs/index.cjs",
+              "import": "./dist/esm/index.mjs"
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.0",
+              "@aurelia/metadata": "2.0.0-rc.0",
+              "@aurelia/platform": "2.0.0-rc.0",
+              "@aurelia/plugin-conventions": "2.0.0-rc.0",
+              "@aurelia/runtime": "2.0.0-rc.0",
+              "ts-jest": "^29.1.2"
+            }
+          }
+        },
+        "@aurelia/ui-virtualization": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-xHQ2Fk1LtRLR1bTsl62x0o0ACHUUAWzK83QmxGYbUiRez4OE2xOqKeEcmIAH9RMZYWQoaKlqqZ7HBvNDYIr3OA==",
+          "tarball": "https://registry.npmjs.org/@aurelia/ui-virtualization/-/ui-virtualization-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "37fd8e97c2d3bb355dfe1a93d36b8fbb6615a0723b2d0f12cc3793df14ae63b6",
+            "dist/cjs/index.dev.cjs": "5a123ada87f690310c127db983a1f6883917f330fa2365f5833e4b016431e1bb",
+            "dist/esm/index.dev.mjs": "997146bb2bca1342388a4ba1f40b28cd1ab81ef150508a7b63b612b9e8e63362",
+            "dist/esm/index.mjs": "e4695bbe4686a2e964a8860c6db887716b7a340f473ac066679ce0b376067388",
+            "dist/types/index.d.ts": "36d5441f22a2b89a3a6d882f5789a7ef7ea4b34aa0893a316cbad52b519fe3e7"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.0",
+              "@aurelia/metadata": "2.0.0-rc.0",
+              "@aurelia/platform": "2.0.0-rc.0",
+              "@aurelia/platform-browser": "2.0.0-rc.0",
+              "@aurelia/expression-parser": "2.0.0-rc.0",
+              "@aurelia/runtime": "2.0.0-rc.0",
+              "@aurelia/template-compiler": "2.0.0-rc.0",
+              "@aurelia/runtime-html": "2.0.0-rc.0"
+            }
+          }
+        },
+        "@aurelia/validation": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-DI4pRU+LuJ0TIWjJ4Rc+vBxn4Xha8mJHekVYzIeA8bfaeT0nr8pgc4c82HOhAZZbtNiyC04ohUNc5gPXefRnpw==",
+          "tarball": "https://registry.npmjs.org/@aurelia/validation/-/validation-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "fe6d8bf9cb6d93071a895bfc08496d7d4f63eb5f11fed46428403bdb3437fe99",
+            "dist/cjs/index.dev.cjs": "9978149cf2a2f53b89af43fcae2374774e33790efec7fede13e3b7ef144064ca",
+            "dist/esm/index.dev.mjs": "c2dc7d7a41d593e2527ecdb91e84707b90ce93df1ab08924a52400268266f5f4",
+            "dist/esm/index.mjs": "0a287fc952ebc9aaf3de05992e2e9d7867b1da6b0f39e3b57fe7a950e019669b",
+            "dist/types/index.d.ts": "7f2abd4091e3b3601231abda49c8f9f0cdf7346290f9f6ce6c0734d5646d495f"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.0",
+              "@aurelia/metadata": "2.0.0-rc.0",
+              "@aurelia/platform": "2.0.0-rc.0",
+              "@aurelia/expression-parser": "2.0.0-rc.0",
+              "@aurelia/runtime": "2.0.0-rc.0",
+              "@aurelia/runtime-html": "2.0.0-rc.0"
+            }
+          }
+        },
+        "@aurelia/validation-html": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-X/elbIPNFAzb4ZX0tPoUqOO/1eY3IfnLWrLExMH4GcV5pfEHWDxkIqzJc7wnsaRgmDDGcX/v0p8Q0UikFm5sow==",
+          "tarball": "https://registry.npmjs.org/@aurelia/validation-html/-/validation-html-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "1d391d162896fa4c76dfdfa4436779025ddb4850ecf2b9df519a5d2258503d97",
+            "dist/cjs/index.dev.cjs": "bb459d029f6806226c00a149692272b9dc573e8445e91a4eb8a657308c645aea",
+            "dist/esm/index.dev.mjs": "74922a35919086bc7fe29ca4dacce88a7c7e7e6a5b85133664d58774ab81e730",
+            "dist/esm/index.mjs": "1848521dcd52a7cf5733a3a1b2064cc1cbafb7ce1cd08863d2eaad15d0c1a087",
+            "dist/types/index.d.ts": "72f813964eafa6b8c1a92fed99ae99ff19bc2e9ba7b2c1cac661289631f19e5f"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.0",
+              "@aurelia/metadata": "2.0.0-rc.0",
+              "@aurelia/platform": "2.0.0-rc.0",
+              "@aurelia/platform-browser": "2.0.0-rc.0",
+              "@aurelia/expression-parser": "2.0.0-rc.0",
+              "@aurelia/runtime": "2.0.0-rc.0",
+              "@aurelia/runtime-html": "2.0.0-rc.0",
+              "@aurelia/validation": "2.0.0-rc.0"
+            }
+          }
+        },
+        "@aurelia/validation-i18n": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-H7dOjp3VmMvGawoDbR5TsX9bFq/hp1zpSyULmvQ7EXuftvj+GSaQjFB5+nm4c55zWg4Pt0/6ByPq35qvUENtBg==",
+          "tarball": "https://registry.npmjs.org/@aurelia/validation-i18n/-/validation-i18n-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "961bcd3d7c5a66882d02eb2aacd61a5055faba145ae231324b33eb396cfc6ec4",
+            "dist/cjs/index.dev.cjs": "c8176de3a0ed545ddf9debfe337da9c06532b166be820ca14ac51511933a00d8",
+            "dist/esm/index.dev.mjs": "35fbc8ed53610091ba6531d04f8c8eb816b227da0d5eaf1e9b8d0c2236216fa0",
+            "dist/esm/index.mjs": "6631639ec46e52d18376593a3d01abe99d5ca16c65b6251f895e7e048a2dc462",
+            "dist/types/index.d.ts": "a1a880a69f7198a6e2973f4ddda7daebfb77e34f868373ead0a0bcd2aae75ee6"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/i18n": "2.0.0-rc.0",
+              "@aurelia/kernel": "2.0.0-rc.0",
+              "@aurelia/metadata": "2.0.0-rc.0",
+              "@aurelia/platform": "2.0.0-rc.0",
+              "@aurelia/platform-browser": "2.0.0-rc.0",
+              "@aurelia/expression-parser": "2.0.0-rc.0",
+              "@aurelia/runtime": "2.0.0-rc.0",
+              "@aurelia/runtime-html": "2.0.0-rc.0",
+              "@aurelia/validation": "2.0.0-rc.0",
+              "@aurelia/validation-html": "2.0.0-rc.0",
+              "i18next": ">= 17.3.1"
+            }
+          }
+        },
+        "@aurelia/vite-plugin": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-jdwrA1L5KYCyiwvjW2+jg2rsuVZ5gWiDRfVQxY2716LPQcK8xVdMwQrNn2ozsz/5e39kE0C0Ycub/iqVc64iIQ==",
+          "tarball": "https://registry.npmjs.org/@aurelia/vite-plugin/-/vite-plugin-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "3f6b1a4550eb48adbfb944aae47ab6a848320f2cb835bf66b3b0845822870f5d",
+            "dist/esm/index.mjs": "a1a634a01ed9782709b6acdd3d0b2aafa4c5e41f681f446a241e59c33ecf9817",
+            "dist/types/index.d.ts": "5c61c0cc2d4b982762e22cc30643e0ba07fbef085810b416c6a31b7b484bffaa"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              "types": "./dist/types/index.d.ts",
+              "require": "./dist/cjs/index.cjs",
+              "import": "./dist/esm/index.mjs"
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.0",
+              "@aurelia/metadata": "2.0.0-rc.0",
+              "@aurelia/platform": "2.0.0-rc.0",
+              "@aurelia/plugin-conventions": "2.0.0-rc.0",
+              "@aurelia/runtime": "2.0.0-rc.0",
+              "@rollup/pluginutils": "5.0.2",
+              "vite": "^7.0.2",
+              "loader-utils": "^2.0.0"
+            }
+          }
+        },
+        "@aurelia/web-components": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-Pj766n4o5mn0UMCvlafywzgCdluh+vxQRwdREM60mVDMXxpKppdNf4y55RAaPP/EkTVxKUtxjEZyA9OEswtjkA==",
+          "tarball": "https://registry.npmjs.org/@aurelia/web-components/-/web-components-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "00472d04261e51404afb5081e7d406f6f741a99834624655217ac39aebd7d016",
+            "dist/cjs/index.dev.cjs": "88a70ed72a5d9db3322042b5302747119c2073db532c956dbe4727eeb94a1c6f",
+            "dist/esm/index.dev.mjs": "414f0f58c1ae756643dc8e6ea779c7397a46da5fc4f3198578227499465a6e93",
+            "dist/esm/index.mjs": "0bafc0dc7839d3790153d809523dfaa7b781289b0dd1f058bbc13773704e2257",
+            "dist/types/index.d.ts": "4024932f3e8d3345642e17e8b0400b1b16ca2a1eddeffcc6676dc09d0949c12b"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.0",
+              "@aurelia/metadata": "2.0.0-rc.0",
+              "@aurelia/runtime": "2.0.0-rc.0",
+              "@aurelia/runtime-html": "2.0.0-rc.0"
+            }
+          }
+        },
+        "@aurelia/webpack-loader": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-MNf7P9waY1VQqDDiHcW8U4LEHHrLNdC9XfB8uScBcp1V58TFlLw+NLaRraZtJlflJOPmX3IWOYZr8qG9GgUWWw==",
+          "tarball": "https://registry.npmjs.org/@aurelia/webpack-loader/-/webpack-loader-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "88e3ed421952a65a57dec138f3354d1d56f36d829e0503c1a8b58b21bcaab087",
+            "dist/esm/index.mjs": "a249c146d39f1ec147b57d427de6a92d309b68bcee051d3dd7739ee801998a37",
+            "dist/types/index.d.ts": "eef71bd21b224eead93059615725cff0c2353cd4c0b927cf289fe827b4a8eedf"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              "types": "./dist/types/index.d.ts",
+              "require": "./dist/cjs/index.cjs",
+              "import": "./dist/esm/index.mjs"
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.0",
+              "@aurelia/metadata": "2.0.0-rc.0",
+              "@aurelia/platform": "2.0.0-rc.0",
+              "@aurelia/plugin-conventions": "2.0.0-rc.0",
+              "@aurelia/runtime": "2.0.0-rc.0",
+              "loader-utils": "^2.0.0"
+            }
+          }
+        },
+        "aurelia": {
+          "version": "2.0.0-rc.0",
+          "integrity": "sha512-nHocABkxW3HOPAo/e5VR6PPJr7qjkUjFksFnEEVEV9r9tWPnBqyW3+x6xtep+U/Fdz9cBT24skgZ2qv50bqxgQ==",
+          "tarball": "https://registry.npmjs.org/aurelia/-/aurelia-2.0.0-rc.0.tgz",
+          "gitHead": "9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d",
+          "files": {
+            "dist/cjs/index.cjs": "491c038c8b3cf4392a8dec66c6b2faed0b1fb4aab083138ee0259f7523ae55e2",
+            "dist/cjs/index.dev.cjs": "3ed9c35daa9c5a7e8662b11dade37a655dcb2c79f693411f2f836ca63970fccc",
+            "dist/esm/index.dev.mjs": "e2b1cdc548a3d4924708457cc766c15318d2ebb65258c26de64a6a5484cf90e5",
+            "dist/esm/index.mjs": "78446d821c54589078e28cbc93d4a8968815db1b35d0dd5cb53f5fd776582cc8",
+            "dist/types/index.d.ts": "73c2e5a2c241471758f2f26984481ebda95b979a674b8e8bd33a9f7bb81699a6"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/fetch-client": "2.0.0-rc.0",
+              "@aurelia/kernel": "2.0.0-rc.0",
+              "@aurelia/metadata": "2.0.0-rc.0",
+              "@aurelia/expression-parser": "2.0.0-rc.0",
+              "@aurelia/platform": "2.0.0-rc.0",
+              "@aurelia/platform-browser": "2.0.0-rc.0",
+              "@aurelia/runtime": "2.0.0-rc.0",
+              "@aurelia/template-compiler": "2.0.0-rc.0",
+              "@aurelia/runtime-html": "2.0.0-rc.0"
+            }
+          }
+        }
+      }
+    },
+    "2.0.0-rc.1": {
+      "revision": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+      "packages": {
+        "@aurelia/babel-jest": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-nP0F2w8MhKJiu1S2Objir+nlPBl26RBnSshMeHTuAcAkgugGaIgwAJRYyTffUzY4aRJakOUumNmnnCnoZ0AmEQ==",
+          "tarball": "https://registry.npmjs.org/@aurelia/babel-jest/-/babel-jest-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "7f181fee1ecd73fef5b611482c4068fb6f07c7c7340c9db66a1945b5bc1c3abb",
+            "dist/esm/index.mjs": "05bc81b019f8e60cbd748604a5fc9e3ef408f15d94cececcdf60594b88ef2a23",
+            "dist/types/index.d.ts": "d6b1c3b409017db653ef09cd7bc428aeb8a6aad86f19011b27a2951ec16e0d6f"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              "types": "./dist/types/index.d.ts",
+              "require": "./dist/cjs/index.cjs",
+              "import": "./dist/esm/index.mjs"
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.1",
+              "@aurelia/metadata": "2.0.0-rc.1",
+              "@aurelia/platform": "2.0.0-rc.1",
+              "@aurelia/plugin-conventions": "2.0.0-rc.1",
+              "@aurelia/runtime": "2.0.0-rc.1",
+              "@babel/core": "^7.18.2",
+              "babel-jest": "^29.7.0"
+            }
+          }
+        },
+        "@aurelia/compat-v1": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-iMFgIU+x5ujMULDWLQNpBPFz9qH1WtuLb4vqfYW+1cREFfmOi9bfueiPVBe3PEFG8gX8lyyrq0T4N3JSqc1rEQ==",
+          "tarball": "https://registry.npmjs.org/@aurelia/compat-v1/-/compat-v1-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "2bd41e8b8353c4114c0a1769d00a430b6006459582c36785aee01d7dac296f9f",
+            "dist/cjs/index.dev.cjs": "52e04e929f7116f412655139bcafdf437f444dd0403c4c5994d808663755cd21",
+            "dist/esm/index.dev.mjs": "2fa6b0d68d8eacd8513711e7fc55becf764a416b906c6ec613c6f36824021213",
+            "dist/esm/index.mjs": "98354a66214df1c76dc1079199d5465ffeea9d14c1af733d84ff3987a56befd4",
+            "dist/types/index.d.ts": "2f172f173251440a1abbe9622cd5c2beaf05b5e814f0ad94ba3ed28518474e98"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.1",
+              "@aurelia/metadata": "2.0.0-rc.1",
+              "@aurelia/platform": "2.0.0-rc.1",
+              "@aurelia/platform-browser": "2.0.0-rc.1",
+              "@aurelia/expression-parser": "2.0.0-rc.1",
+              "@aurelia/runtime": "2.0.0-rc.1",
+              "@aurelia/template-compiler": "2.0.0-rc.1",
+              "@aurelia/runtime-html": "2.0.0-rc.1"
+            }
+          }
+        },
+        "@aurelia/dialog": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-VkOElHPVK1RSyayEGAOcFBIn6UYSkwk0utiILT8boBlWPCOpirTuiI6pYen1zg/Qd91ZDNHR2dNdHdis7p+09g==",
+          "tarball": "https://registry.npmjs.org/@aurelia/dialog/-/dialog-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "7e7e766fa558c76b777b936c4dbe9fd5652106fe38da2f02ccb405abafd1c219",
+            "dist/cjs/index.dev.cjs": "336c00454d56ffae3e77971855084d3deb7cdd1f53c4374c3cdfaad6061bd59a",
+            "dist/esm/index.dev.mjs": "7a587ce29c173ec8a45aef7e1582176ee13a1ec4b28a9d8abee8e571a376c18b",
+            "dist/esm/index.mjs": "1199a72b791efba6b1864daf5cead51324a025a6ecfbecf4b4919a612034ff7a",
+            "dist/types/index.d.ts": "989fb41c6909222440b62e08e5530bddd73639d0dd5e24e44bbc1840664b7209"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.1",
+              "@aurelia/metadata": "2.0.0-rc.1",
+              "@aurelia/platform-browser": "2.0.0-rc.1",
+              "@aurelia/runtime": "2.0.0-rc.1",
+              "@aurelia/runtime-html": "2.0.0-rc.1"
+            }
+          }
+        },
+        "@aurelia/expression-parser": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-Q3t9px0+e9foKN0XATSB70mCCNljPyhJ1B0n0yEeDIpq4o8WqmeTcneWr51pomsDeZJ8SqSjA4SCuAPc6AcblA==",
+          "tarball": "https://registry.npmjs.org/@aurelia/expression-parser/-/expression-parser-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "5c958ed9cc299778e098d20e2d2baee8dd0ca3b3e69f078aab33f3a8d3af679d",
+            "dist/cjs/index.dev.cjs": "20cd23a2592ad7868faa53561d57915d037a2ad4de78fe2784296c70a0d711cf",
+            "dist/esm/index.dev.mjs": "0fdf2b36c49f489f3495d471acfed37ba017b7042a93ffe882013e46fb72409e",
+            "dist/esm/index.mjs": "8dd6e881e85077d2b0375424f8bdfb0864c74a5bfd8e0a10a86b9c2941d0b580",
+            "dist/types/index.d.ts": "22efb3348d87f62fb9060678e5301f0ab40ab8b3701b8d147e09c0381c72b621"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.1"
+            }
+          }
+        },
+        "@aurelia/fetch-client": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-NrWo726OkaKzya661KyhA/1TjpTszfUI4UauCTDIIXYSgQK5U6YM55A9gnuj2Z1i/A4oWfg5XBmnpa5hBWlCvg==",
+          "tarball": "https://registry.npmjs.org/@aurelia/fetch-client/-/fetch-client-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "b234489ecd762c6a48078815993033d90e4b0c25d85911edf8caf71b6fc2652d",
+            "dist/cjs/index.dev.cjs": "d3700d80d7fb43e35ffa1c372d1ee5145957a7293cbd1634c1c95f3dcc4c4cdf",
+            "dist/esm/index.dev.mjs": "5eb67ac9eccddfbc2d69d04ad6eee4be20c6fac14fd9c811a7e7a7c32d1ebde9",
+            "dist/esm/index.mjs": "a9bb19d8128adf8426cadfe4c143bec68b6e8fb0e008e2e78c3331b3ff87a8d1",
+            "dist/types/index.d.ts": "9a05be369819b621443315ec059e280529409f5e763a8f045d755b919832708d"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.1",
+              "@aurelia/metadata": "2.0.0-rc.1"
+            }
+          }
+        },
+        "@aurelia/i18n": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-Fv3W8q3yh/7Yn29RHR2Jalt7jr8o+vKxr8bygbyUJiEqrHp+CKrq0PofvZ0feUBe7bvm93/SpjqO3OE1fC+hXg==",
+          "tarball": "https://registry.npmjs.org/@aurelia/i18n/-/i18n-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "6ee7fcd3eda369de5d9bd0f5500e0166a989293476d1b41c2cb569f830dcb17d",
+            "dist/cjs/index.dev.cjs": "dad83bf29060decba2a92a1418dde359c07cf47dbf1a8d37ed39bb7438e7b54d",
+            "dist/esm/index.dev.mjs": "2564fab2c20e0cb77aa418ad84d2ba20847cc05ad935a846433a28b07b7626e2",
+            "dist/esm/index.mjs": "2b5b15ac46ce789eac2c12c6b8b86a3bec27c5a1d3e6a156fe1a84477afc07be",
+            "dist/types/index.d.ts": "7ea975d3af538650ba046880b943efafdc97ffb95373381c8e2efcbb6fa3d33c"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.1",
+              "@aurelia/metadata": "2.0.0-rc.1",
+              "@aurelia/platform": "2.0.0-rc.1",
+              "@aurelia/expression-parser": "2.0.0-rc.1",
+              "@aurelia/runtime": "2.0.0-rc.1",
+              "@aurelia/template-compiler": "2.0.0-rc.1",
+              "@aurelia/runtime-html": "2.0.0-rc.1",
+              "i18next": ">= 17.3.1"
+            }
+          }
+        },
+        "@aurelia/kernel": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-cgrGCU8JO5Wh981EWqoVC2bt6n2Qk2j7NLuz+7BBG6H2hjJ4TJaaX2d1wtT53RD0IE1/VHnpAW5lrO67BoQFGA==",
+          "tarball": "https://registry.npmjs.org/@aurelia/kernel/-/kernel-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "6694b689b80119cd844589e48ef7eb3544d8d6d9f3802a097adcc7dfc156a9b9",
+            "dist/cjs/index.dev.cjs": "c4c6708f7e2f746f4d48ddd650eaf4693981c977632a9e2023e4e901126d2ca0",
+            "dist/esm/index.dev.mjs": "9440e894468d0c95c719b19d224dedf07e8e83833b1a52dd8a4190f854d2f695",
+            "dist/esm/index.mjs": "60b006a931e7e043a6cb2e42d29b931d809b6cd024e7899e476c13f90aced248",
+            "dist/types/index.d.ts": "e7ffa186f86193c5937e23b65784bfb8b4cda831d796604de6938e989796bbd3"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/metadata": "2.0.0-rc.1",
+              "@aurelia/platform": "2.0.0-rc.1"
+            }
+          }
+        },
+        "@aurelia/metadata": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-mxsBUayIhBmEmUAojNWNL6cfX3wh4HyHWZycR1huCsALgYZ8sXNUn6FjO/aeIEXFboUYuP7IyY55ZAvFzc5ZKw==",
+          "tarball": "https://registry.npmjs.org/@aurelia/metadata/-/metadata-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "c630cbd605ac045e22a98602108378bde3240e7533ec127340da2a014995260e",
+            "dist/cjs/index.dev.cjs": "fc92ec2206181b4c9a299d5e3d2ff34089dd651f2821ed4a093f139dc4833786",
+            "dist/esm/index.dev.mjs": "b212c18a7b9da5d1bf9cdcb9550b5441fa82a97230dc7de76f9ea63da897d03e",
+            "dist/esm/index.mjs": "006cfa4d2921686811f5629c3def3525877680706869bd6ce603ec4f43e15b5a",
+            "dist/types/index.d.ts": "5b743f71132af20e6e863ce20e444e8735134892e1ae0d55ddb4bc38a7e28e73"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {}
+          }
+        },
+        "@aurelia/parcel-transformer": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-DDIK0q+poVx4vPXAVBmll+1SUAXR1aQRZThEcdEHgLQXxLf5tMCUh3bsneq62N0/DLWXh8TiAtV+nLs8GF1+Qw==",
+          "tarball": "https://registry.npmjs.org/@aurelia/parcel-transformer/-/parcel-transformer-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "f941ea54a238f52f4f998e95e3cc50a539d3057fb9bf537c8fe0ee40f175848d",
+            "dist/esm/index.mjs": "9d2dd9ed94edea459ffabf4dc39b70b9743d960e2b8c0a47fce977f8a6737ccd",
+            "dist/types/index.d.ts": "a0480c2981f1db2b0869d5484d739ecb09878bf4803a41e39c5c38465f8db108"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              "types": "./dist/types/index.d.ts",
+              "require": "./dist/cjs/index.cjs",
+              "import": "./dist/esm/index.mjs"
+            },
+            "engines": {
+              "node": ">=20.16.0",
+              "parcel": "2.x"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.1",
+              "@aurelia/metadata": "2.0.0-rc.1",
+              "@aurelia/platform": "2.0.0-rc.1",
+              "@aurelia/plugin-conventions": "2.0.0-rc.1",
+              "@aurelia/runtime": "2.0.0-rc.1",
+              "@parcel/plugin": "^2.11.0",
+              "@parcel/source-map": "^2.1.1"
+            }
+          }
+        },
+        "@aurelia/platform": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-OOrgi4L/IvvrwKqPtyOzHPrJIinFQ/i8JFzpy9I9r67GTwbUT9KkizIQlyK7az1s70LUaYUF5S9xZHBdZLRNHg==",
+          "tarball": "https://registry.npmjs.org/@aurelia/platform/-/platform-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "dcb5053b6c74b58c5d64bd3e3a30de0fc6d6b5adbb83101c2036ecbc3d52c1f1",
+            "dist/cjs/index.dev.cjs": "58b4995d0020f34b08228b16b19c647ae4aeef06e92b22d278cc8efac40a1314",
+            "dist/esm/index.dev.mjs": "4d73579faa8cf29439aa1105369bdf987ac2ae8cf6aa03821b4eb09bf8e86948",
+            "dist/esm/index.mjs": "a0977b6e16cc42832073bb94f4067feeaa586f08e2a5c9c5716426bdcd139a87",
+            "dist/types/index.d.ts": "c2424b18e998f0b19308dbd06aa07b2cea0dac2c0aba6cfaae21959ab4bc341e"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {}
+          }
+        },
+        "@aurelia/platform-browser": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-goE4nUi4pmaV3hVDN59IDaIfEBd6HhiIIKqLXJbcMRswoWZgsGWOq4dVpBSUwMjXOCJO8Rb5+k02UmUFFZEiRA==",
+          "tarball": "https://registry.npmjs.org/@aurelia/platform-browser/-/platform-browser-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "0fed3179bee294444c02d259d26ad4cb0407b3bdd4699693c3d08ee30ccad2ca",
+            "dist/cjs/index.dev.cjs": "b85b0f684fd6165c42f9b0a67b685efc8d166acaf92950db05fc8792738bb047",
+            "dist/esm/index.dev.mjs": "06a668cc905ff6215421fe55d3e675606a4b5da33ae5afc07602959ff065f7aa",
+            "dist/esm/index.mjs": "54e3af710b988edcdf6be37de8f728eac94813fddde469296695c2954b9984e2",
+            "dist/types/index.d.ts": "4046257ba942d407d9e84571f619162b5108472777033bb49b93d1107647a347"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/platform": "2.0.0-rc.1"
+            }
+          }
+        },
+        "@aurelia/plugin-conventions": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-PMz07vLDB8aWGGK51HjQHghKj2iGpMqBOZnEXkNuO17Q4QVWosBIP43+fWZIIqsIi+0Xp7O2rVNO6dNIlCjAkw==",
+          "tarball": "https://registry.npmjs.org/@aurelia/plugin-conventions/-/plugin-conventions-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "cbce024e583ff9950d4f78e4b20d5427e78a8dbf136b403d537f331b047f26cc",
+            "dist/esm/index.mjs": "8f91fca4aebcbb70733b03940b87cbdca030dc209612838f3aa52670c90b1434",
+            "dist/types/index.d.ts": "d5dbfd4085174819ebd11b0fb348cd334b630d5d9e1f01a2a79ea62e111d6c07"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              "types": "./dist/types/index.d.ts",
+              "require": "./dist/cjs/index.cjs",
+              "import": "./dist/esm/index.mjs"
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/expression-parser": "2.0.0-rc.1",
+              "@aurelia/kernel": "2.0.0-rc.1",
+              "@aurelia/metadata": "2.0.0-rc.1",
+              "@aurelia/platform": "2.0.0-rc.1",
+              "@aurelia/runtime": "2.0.0-rc.1",
+              "@aurelia/runtime-html": "2.0.0-rc.1",
+              "@aurelia/template-compiler": "2.0.0-rc.1",
+              "modify-code": "^2.1.3",
+              "parse5": "^7.1.2",
+              "typescript": "^5.9.2"
+            }
+          }
+        },
+        "@aurelia/plugin-gulp": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-nDRBXq3fNZ5joE1IEICx+CHldHHCHR8kxwEmCmFNei7qRkpEvCyHcK1kogNG5tPdK5HIIBXtTjBVrEy1yUvK1Q==",
+          "tarball": "https://registry.npmjs.org/@aurelia/plugin-gulp/-/plugin-gulp-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "5dc712b727bfe8a68acee1808552d2b09cd18a8dd58cf321538ce229dae51f51",
+            "dist/esm/index.mjs": "87eeef79dc8b280551491c3f11f4d0221af2b91f967e1a822f1e4b7da4784fd0",
+            "dist/types/index.d.ts": "529e9e5cb0c8424af899678450092a38ffd4ea42ad24bd8bf09cb313f63b8886"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              "types": "./dist/types/index.d.ts",
+              "require": "./dist/cjs/index.cjs",
+              "import": "./dist/esm/index.mjs"
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.1",
+              "@aurelia/metadata": "2.0.0-rc.1",
+              "@aurelia/platform": "2.0.0-rc.1",
+              "@aurelia/plugin-conventions": "2.0.0-rc.1",
+              "@aurelia/runtime": "2.0.0-rc.1",
+              "vinyl": "^2.2.0"
+            }
+          }
+        },
+        "@aurelia/route-recognizer": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-xoAMxqWd8f8mawrKo1AxIDb9ljXKcd7GMfQhGfLvjgHOjlVMBSMAfFE0LxwEphFBbGTRfJJ2/U4feyESJkh2fg==",
+          "tarball": "https://registry.npmjs.org/@aurelia/route-recognizer/-/route-recognizer-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "04c1e200742c941b9058c711fcacdeedbe2b1deefee504ec862a675e58fda757",
+            "dist/cjs/index.dev.cjs": "4adf854173be50f91465d557d5ec9224105a5179e9b7964fa9a5a07d5a9e1d11",
+            "dist/esm/index.dev.mjs": "fd34eff4c082c27ccf1d8f7231133ba0b29c6e4ed7873db664077a8b0a0be5b2",
+            "dist/esm/index.mjs": "ab5e9847a1771e8502ead0565d022689477275b454ccab4a36e6672d820c3b83",
+            "dist/types/index.d.ts": "ba4af1e29be6f0dba0cae414fbdf29260938c13f03ba2ae8cbf8c67f2034adfe"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.1"
+            }
+          }
+        },
+        "@aurelia/router": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-UVunEslhos5NHGth0sZyD0eNe1rpeHmpj4NfaHv/tCBq0A8EqLgGOIqlwwj1aDm3c9nek/UXeozoM7jrRxZikQ==",
+          "tarball": "https://registry.npmjs.org/@aurelia/router/-/router-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "3a362c0790656d7335e2cf553bfa6d65744ed9e7f424d8893285e11d41642e5b",
+            "dist/cjs/index.dev.cjs": "77daec606eceea42f9169f28632bf5ae854738f66de66f471a9e0c6323b11c18",
+            "dist/esm/index.dev.mjs": "f7274dc05b82bd0cb51fa48ec711cc004449fe579a7e5793e287aaf2f736a9be",
+            "dist/esm/index.mjs": "18e654da2a66f9498576c0fa0ce2ea1d9fc686b1d3121c171a0098b01e1436c7",
+            "dist/types/index.d.ts": "feba52be17236534a94172d15a1f447a78f60f2cfc7e6eb3d9cba13280272c72"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.1",
+              "@aurelia/metadata": "2.0.0-rc.1",
+              "@aurelia/platform": "2.0.0-rc.1",
+              "@aurelia/platform-browser": "2.0.0-rc.1",
+              "@aurelia/route-recognizer": "2.0.0-rc.1",
+              "@aurelia/runtime": "2.0.0-rc.1",
+              "@aurelia/runtime-html": "2.0.0-rc.1"
+            }
+          }
+        },
+        "@aurelia/router-direct": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-T/cBKasGxAcLtdkYgCFXG/bBWhloj719jQslRYoBLJfTZLJM7/TPrxHZECbLTep1E2gaB0bWVjs241laGNF62g==",
+          "tarball": "https://registry.npmjs.org/@aurelia/router-direct/-/router-direct-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "99355bb6c903035177bced87149ceb6955e1410fa4a1e82bd627be4612594853",
+            "dist/cjs/index.dev.cjs": "f1e9cced45eb7b36164747a9610683d583d50b2fa348eb99e885115a690ee678",
+            "dist/esm/index.dev.mjs": "3822de769a1fbc352f4c725a0ebdfb8e9b65134428833478b3f60dbe80da647b",
+            "dist/esm/index.mjs": "f93bcf232eba65f567c662e34c5ad776006d003f403ec1d0fcfdcd1acdea0785",
+            "dist/types/index.d.ts": "212839808347af3e82f2c91ef32c3964c53ec83c032f597a5d6c7f827bdfe54b"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.1",
+              "@aurelia/metadata": "2.0.0-rc.1",
+              "@aurelia/platform": "2.0.0-rc.1",
+              "@aurelia/platform-browser": "2.0.0-rc.1",
+              "@aurelia/route-recognizer": "2.0.0-rc.1",
+              "@aurelia/runtime": "2.0.0-rc.1",
+              "@aurelia/template-compiler": "2.0.0-rc.1",
+              "@aurelia/runtime-html": "2.0.0-rc.1"
+            }
+          }
+        },
+        "@aurelia/runtime": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-KE2EfecnF9e0tLWGbk+hQK2e+gdTPj16o682G4Z4TFBaRjlq+3dsk+5WDBDLAiD5OQI5Mw00JklVBkAlYkxDnQ==",
+          "tarball": "https://registry.npmjs.org/@aurelia/runtime/-/runtime-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "ed620befee71ace6e55755cd8c21b8154ae704dfd318470f39284d35c061c7a0",
+            "dist/cjs/index.dev.cjs": "906217ec76a91cc37a5eca6857a0218b7797a06a4be8223259be81954aa43e07",
+            "dist/esm/index.dev.mjs": "8a9aec045614da161ec29366b0ef097b5430e192fbd9a11f2fb6bfd72b3f4f25",
+            "dist/esm/index.mjs": "65630c76245f062d2954838aa06decf835d4f9880fe62c9791b7d5955b91d519",
+            "dist/types/index.d.ts": "60939d88b919334e74cd9fb244edf03548c03f75b07b2ca0314991713d19589a"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.1",
+              "@aurelia/expression-parser": "2.0.0-rc.1",
+              "@aurelia/metadata": "2.0.0-rc.1",
+              "@aurelia/platform": "2.0.0-rc.1"
+            }
+          }
+        },
+        "@aurelia/runtime-html": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-9nYUcERtg2LKtdyvQsSRwBxr5p0tNMcLj8RYLjRm0HKOktLFu152dBRUDJpJYyKLAwKkLsWYLnng5EMKoZFa2w==",
+          "tarball": "https://registry.npmjs.org/@aurelia/runtime-html/-/runtime-html-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "5b0e9d4c0a4956ae6e01955d625c272572672150983c299ce961eb7fe7e14a08",
+            "dist/cjs/index.dev.cjs": "a8630509768187650912d2a7f2cd15e73d3e713fea382db1aa26d6374648eab7",
+            "dist/esm/index.dev.mjs": "119917476eb8ba07d4eb689b541db9e5e17534e63d5dbda8c5d08cf1e16b8de1",
+            "dist/esm/index.mjs": "21f6052fde04f97aeba96d4f3434044263968f6be645ca6fecf9cf91b00f3aa4",
+            "dist/types/index.d.ts": "524435bb51ff638c064504155a09b8c52af5a0a26b3d4d15f7658d3a4a9f9e41"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.1",
+              "@aurelia/metadata": "2.0.0-rc.1",
+              "@aurelia/platform": "2.0.0-rc.1",
+              "@aurelia/platform-browser": "2.0.0-rc.1",
+              "@aurelia/runtime": "2.0.0-rc.1",
+              "@aurelia/expression-parser": "2.0.0-rc.1",
+              "@aurelia/template-compiler": "2.0.0-rc.1"
+            }
+          }
+        },
+        "@aurelia/state": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-aiIFyGHIBoqgIp0CYk2s6oG/hRRWszAg0ulEW4+/5S6uvdC+tXZfkwEjpVacGn6MYD8qATRLIprITf1eH7pSfQ==",
+          "tarball": "https://registry.npmjs.org/@aurelia/state/-/state-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "83b849003a20a52f2156e98e5243d91c0ee52cf584599e0168623f824bb3761f",
+            "dist/cjs/index.dev.cjs": "9b92baef7e8de2dee5361d3ddabfb39451b04d503459e8c29797995726b2fe2f",
+            "dist/esm/index.dev.mjs": "83a9e7910502bcd76d298a63aa5d512b68348ce5a450d967cb5ab5e4d42fad2f",
+            "dist/esm/index.mjs": "84dfc81954808af9253bedb6e04ff51b67df5d6d06aa644d69cf2085833e79e2",
+            "dist/types/index.d.ts": "f990c4fbfc5e75860b9a4213021b1aa09906f15e823a45c7073f13c0315afa2c"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.1",
+              "@aurelia/metadata": "2.0.0-rc.1",
+              "@aurelia/platform": "2.0.0-rc.1",
+              "@aurelia/platform-browser": "2.0.0-rc.1",
+              "@aurelia/expression-parser": "2.0.0-rc.1",
+              "@aurelia/runtime": "2.0.0-rc.1",
+              "@aurelia/template-compiler": "2.0.0-rc.1",
+              "@aurelia/runtime-html": "2.0.0-rc.1"
+            }
+          }
+        },
+        "@aurelia/store-v1": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-YhQ2Owv+CZ/sbkuElXkTtwoC9NVwJM4nBpM/fj3rVWJOOu5Kl1QA8fw4VJJ7J1aGiy0HXNnm38G6olbVD0D00A==",
+          "tarball": "https://registry.npmjs.org/@aurelia/store-v1/-/store-v1-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "a1e9d82032d5eff3fa2870d03fa90b6a7492dfecc7670c77d1635b653c760a40",
+            "dist/cjs/index.dev.cjs": "d80c841a136169dd8552e50063a5ff40f575609a23a6ed149d4a78341ff9e62a",
+            "dist/esm/index.dev.mjs": "c4a54344b0900911ed2b2707dfd5cc0c3c6ff84abaa385f3601ad4323415f3c4",
+            "dist/esm/index.mjs": "cb928bd69dd3d6ba8f6b6f92dadc3b306a9eb9a45e5335369f45b495e8362783",
+            "dist/types/index.d.ts": "703f485b6c1abe8832f55ec411937939024042290833fcb7a9f2694d9e1bec40"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.1",
+              "@aurelia/metadata": "2.0.0-rc.1",
+              "@aurelia/platform": "2.0.0-rc.1",
+              "@aurelia/runtime-html": "2.0.0-rc.1",
+              "rxjs": "^7.8.1"
+            }
+          }
+        },
+        "@aurelia/template-compiler": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-6jrb5+RPAJged+eIiDn/KFDjd6kiUUwSu9bQSXrMFJqi3PyhMRH+6AoL8fBGBUZ41CV3sK4D8u7dLhwpDe80gA==",
+          "tarball": "https://registry.npmjs.org/@aurelia/template-compiler/-/template-compiler-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "2a204dc848703cc45f4d09dcc2533910d3e28a48fae387bf1eb0b75947d56ba4",
+            "dist/cjs/index.dev.cjs": "7f6a8eb4bec753efe58778b71d4aae456d3bfe5b5a785a992be6ef840acc5763",
+            "dist/esm/index.dev.mjs": "ae357d4f1ad511b8ff907d8b470b2169d739b5c6073b8937763d4734f9d85bfc",
+            "dist/esm/index.mjs": "7170a25f94bca472a1ce8cfe000ca64d2ee7bcaf598df9b27b589bcfc9363963",
+            "dist/types/index.d.ts": "2797604213de895e9716c050afc52a94507ea123afce88ddf175f3c137406843"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/metadata": "2.0.0-rc.1",
+              "@aurelia/kernel": "2.0.0-rc.1",
+              "@aurelia/expression-parser": "2.0.0-rc.1"
+            }
+          }
+        },
+        "@aurelia/testing": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-ShqCjlEuBDCZDM/yq9s9DK+RLCKSuYcPqgkir3Ii4zmq2w7uOec2lZOh4zQbp4m5I7B9EZ5ewADVOiITRGFRFg==",
+          "tarball": "https://registry.npmjs.org/@aurelia/testing/-/testing-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "c0255d9a053c3e7adc0436bb31cd2319b66264c122ba0697a5765dcde4b8a11a",
+            "dist/cjs/index.dev.cjs": "26eb596d3e63060b4eaa6245af75c833edcabbce7aa4e7cfd2e8532854901bfb",
+            "dist/esm/index.dev.mjs": "59a5663d02c350c8111adc86d0b4554d1d28768360f8512717efca4936d7eb78",
+            "dist/esm/index.mjs": "d3b4762b8db7ca54728f00712edcbcc59f504119e3533d9cea650f25cf07ce35",
+            "dist/types/index.d.ts": "5953dd3ba925c458abeca7bb424f1988cc5cdd46a89bf06a3ab3e5a5285e39ad"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.1",
+              "@aurelia/metadata": "2.0.0-rc.1",
+              "@aurelia/platform": "2.0.0-rc.1",
+              "@aurelia/platform-browser": "2.0.0-rc.1",
+              "@aurelia/runtime": "2.0.0-rc.1",
+              "@aurelia/template-compiler": "2.0.0-rc.1",
+              "@aurelia/runtime-html": "2.0.0-rc.1"
+            }
+          }
+        },
+        "@aurelia/ts-jest": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-a5BQAwz9HkKKKsgDqJ737XvUyyjJMPwXKUKRpINg1wS/+XXAKQfqHRADXQanC0dBR3oCpAxVByQhA8cnZU5IMw==",
+          "tarball": "https://registry.npmjs.org/@aurelia/ts-jest/-/ts-jest-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "c8c95a497fef1b0d34be52ce7b7dbcb73a4ea95665428a86eb454642c6426ee3",
+            "dist/esm/index.mjs": "30061cda6b25d1fa28221c71da55c90ba8f13548a5fb72aee06618526d9f68ab",
+            "dist/types/index.d.ts": "71d849261a5fe7a47b0707781f6fda35f207bc8d357ddf844202064cffb5c4d1"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              "types": "./dist/types/index.d.ts",
+              "require": "./dist/cjs/index.cjs",
+              "import": "./dist/esm/index.mjs"
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.1",
+              "@aurelia/metadata": "2.0.0-rc.1",
+              "@aurelia/platform": "2.0.0-rc.1",
+              "@aurelia/plugin-conventions": "2.0.0-rc.1",
+              "@aurelia/runtime": "2.0.0-rc.1",
+              "ts-jest": "^29.1.2"
+            }
+          }
+        },
+        "@aurelia/ui-virtualization": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-X4Bt5UtVwgR307PK1Qe+UsFjGRpBHM3afJIjWHl8EW/kXbJWClFchUeiXbRhO7KdjHe8OT8fz2iMWeLZSqnn4g==",
+          "tarball": "https://registry.npmjs.org/@aurelia/ui-virtualization/-/ui-virtualization-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "37fd8e97c2d3bb355dfe1a93d36b8fbb6615a0723b2d0f12cc3793df14ae63b6",
+            "dist/cjs/index.dev.cjs": "5a123ada87f690310c127db983a1f6883917f330fa2365f5833e4b016431e1bb",
+            "dist/esm/index.dev.mjs": "997146bb2bca1342388a4ba1f40b28cd1ab81ef150508a7b63b612b9e8e63362",
+            "dist/esm/index.mjs": "e4695bbe4686a2e964a8860c6db887716b7a340f473ac066679ce0b376067388",
+            "dist/types/index.d.ts": "36d5441f22a2b89a3a6d882f5789a7ef7ea4b34aa0893a316cbad52b519fe3e7"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.1",
+              "@aurelia/metadata": "2.0.0-rc.1",
+              "@aurelia/platform": "2.0.0-rc.1",
+              "@aurelia/platform-browser": "2.0.0-rc.1",
+              "@aurelia/expression-parser": "2.0.0-rc.1",
+              "@aurelia/runtime": "2.0.0-rc.1",
+              "@aurelia/template-compiler": "2.0.0-rc.1",
+              "@aurelia/runtime-html": "2.0.0-rc.1"
+            }
+          }
+        },
+        "@aurelia/validation": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-Y6xAseuELaFy4yUaYZaIFyaV+tPoebm+uYeqaLg5xrR6k0HMrS6dzRwx/at0NTREVcrr2XXNpMsRs6EVEVS9Ag==",
+          "tarball": "https://registry.npmjs.org/@aurelia/validation/-/validation-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "fe6d8bf9cb6d93071a895bfc08496d7d4f63eb5f11fed46428403bdb3437fe99",
+            "dist/cjs/index.dev.cjs": "cf568ced31ab3691178a1d3b49d92bd60bb7c3233e73efa3fdfef738c49bef23",
+            "dist/esm/index.dev.mjs": "04a32da3ca99193c9982c5b16031f782b0a9c44a02ba8ac17969d0dbf91f028a",
+            "dist/esm/index.mjs": "0a287fc952ebc9aaf3de05992e2e9d7867b1da6b0f39e3b57fe7a950e019669b",
+            "dist/types/index.d.ts": "7f2abd4091e3b3601231abda49c8f9f0cdf7346290f9f6ce6c0734d5646d495f"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.1",
+              "@aurelia/metadata": "2.0.0-rc.1",
+              "@aurelia/platform": "2.0.0-rc.1",
+              "@aurelia/expression-parser": "2.0.0-rc.1",
+              "@aurelia/runtime": "2.0.0-rc.1",
+              "@aurelia/runtime-html": "2.0.0-rc.1"
+            }
+          }
+        },
+        "@aurelia/validation-html": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-0CmUKKLCnDFkvFC1W9yJ6+2zoW+qacv23nwF5TIL7r63NP6bobY5xFhbygd8987CL0JeGA6/OBgEh0qNA4m2fg==",
+          "tarball": "https://registry.npmjs.org/@aurelia/validation-html/-/validation-html-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "1d391d162896fa4c76dfdfa4436779025ddb4850ecf2b9df519a5d2258503d97",
+            "dist/cjs/index.dev.cjs": "bb459d029f6806226c00a149692272b9dc573e8445e91a4eb8a657308c645aea",
+            "dist/esm/index.dev.mjs": "74922a35919086bc7fe29ca4dacce88a7c7e7e6a5b85133664d58774ab81e730",
+            "dist/esm/index.mjs": "1848521dcd52a7cf5733a3a1b2064cc1cbafb7ce1cd08863d2eaad15d0c1a087",
+            "dist/types/index.d.ts": "72f813964eafa6b8c1a92fed99ae99ff19bc2e9ba7b2c1cac661289631f19e5f"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.1",
+              "@aurelia/metadata": "2.0.0-rc.1",
+              "@aurelia/platform": "2.0.0-rc.1",
+              "@aurelia/platform-browser": "2.0.0-rc.1",
+              "@aurelia/expression-parser": "2.0.0-rc.1",
+              "@aurelia/runtime": "2.0.0-rc.1",
+              "@aurelia/runtime-html": "2.0.0-rc.1",
+              "@aurelia/validation": "2.0.0-rc.1"
+            }
+          }
+        },
+        "@aurelia/validation-i18n": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-OF22bmpf2URPk1Jt3OBZeoOwIUTDRnZawheqAd2xavWHugvg3PCuStoIPvorrn6mG3F7boiuRUJPQ02DQioptw==",
+          "tarball": "https://registry.npmjs.org/@aurelia/validation-i18n/-/validation-i18n-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "961bcd3d7c5a66882d02eb2aacd61a5055faba145ae231324b33eb396cfc6ec4",
+            "dist/cjs/index.dev.cjs": "c8176de3a0ed545ddf9debfe337da9c06532b166be820ca14ac51511933a00d8",
+            "dist/esm/index.dev.mjs": "35fbc8ed53610091ba6531d04f8c8eb816b227da0d5eaf1e9b8d0c2236216fa0",
+            "dist/esm/index.mjs": "6631639ec46e52d18376593a3d01abe99d5ca16c65b6251f895e7e048a2dc462",
+            "dist/types/index.d.ts": "a1a880a69f7198a6e2973f4ddda7daebfb77e34f868373ead0a0bcd2aae75ee6"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/i18n": "2.0.0-rc.1",
+              "@aurelia/kernel": "2.0.0-rc.1",
+              "@aurelia/metadata": "2.0.0-rc.1",
+              "@aurelia/platform": "2.0.0-rc.1",
+              "@aurelia/platform-browser": "2.0.0-rc.1",
+              "@aurelia/expression-parser": "2.0.0-rc.1",
+              "@aurelia/runtime": "2.0.0-rc.1",
+              "@aurelia/runtime-html": "2.0.0-rc.1",
+              "@aurelia/validation": "2.0.0-rc.1",
+              "@aurelia/validation-html": "2.0.0-rc.1",
+              "i18next": ">= 17.3.1"
+            }
+          }
+        },
+        "@aurelia/vite-plugin": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-SSeLtPyork4eKxrFc1j+GR30LVs0vejr9GbWr6hAT+ueELmObh7+Mdtv+BXIPlgxqZQcRT3NvSNuFAgBT8wx1g==",
+          "tarball": "https://registry.npmjs.org/@aurelia/vite-plugin/-/vite-plugin-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "b36b54a115b699aa5088e92cd1d49e702a45ced398a53bae51e610ba8a054ae2",
+            "dist/esm/index.mjs": "68f47bdd649f0506dd16c5246f259caf1450ef05b573b39cd0df2408490825dc",
+            "dist/types/index.d.ts": "5c61c0cc2d4b982762e22cc30643e0ba07fbef085810b416c6a31b7b484bffaa"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              "types": "./dist/types/index.d.ts",
+              "require": "./dist/cjs/index.cjs",
+              "import": "./dist/esm/index.mjs"
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.1",
+              "@aurelia/metadata": "2.0.0-rc.1",
+              "@aurelia/platform": "2.0.0-rc.1",
+              "@aurelia/plugin-conventions": "2.0.0-rc.1",
+              "@aurelia/runtime": "2.0.0-rc.1",
+              "@rollup/pluginutils": "5.0.2",
+              "vite": "^7.0.2",
+              "loader-utils": "^2.0.0"
+            }
+          }
+        },
+        "@aurelia/web-components": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-QCaQdNXUNEPnprYrS6b1M6626mTdVRNZaGTPL4RLzM+/aRcRSfiQz+vprUYV/0QPnUGQ6tjlRFRU3v1MYEWIlQ==",
+          "tarball": "https://registry.npmjs.org/@aurelia/web-components/-/web-components-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "00472d04261e51404afb5081e7d406f6f741a99834624655217ac39aebd7d016",
+            "dist/cjs/index.dev.cjs": "88a70ed72a5d9db3322042b5302747119c2073db532c956dbe4727eeb94a1c6f",
+            "dist/esm/index.dev.mjs": "414f0f58c1ae756643dc8e6ea779c7397a46da5fc4f3198578227499465a6e93",
+            "dist/esm/index.mjs": "0bafc0dc7839d3790153d809523dfaa7b781289b0dd1f058bbc13773704e2257",
+            "dist/types/index.d.ts": "4024932f3e8d3345642e17e8b0400b1b16ca2a1eddeffcc6676dc09d0949c12b"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.1",
+              "@aurelia/metadata": "2.0.0-rc.1",
+              "@aurelia/runtime": "2.0.0-rc.1",
+              "@aurelia/runtime-html": "2.0.0-rc.1"
+            }
+          }
+        },
+        "@aurelia/webpack-loader": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-g4ZxUxH4SdLd7I7qFScFrw8QA39p+/b1C+tHXTXioEK/6pRN47kaTnBKeJBfnYO3apDNHIWeXfG5w3vfmHB35w==",
+          "tarball": "https://registry.npmjs.org/@aurelia/webpack-loader/-/webpack-loader-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "1716e9801607e44ab7cb8b48c0a2e5d9229d28ca932b9355a1f4f602ac3df97d",
+            "dist/esm/index.mjs": "534c18d790195e7d4deb6619dbb4d8ae8dd540b355a0ba032073ecf0d38c6afb",
+            "dist/types/index.d.ts": "eef71bd21b224eead93059615725cff0c2353cd4c0b927cf289fe827b4a8eedf"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              "types": "./dist/types/index.d.ts",
+              "require": "./dist/cjs/index.cjs",
+              "import": "./dist/esm/index.mjs"
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.1",
+              "@aurelia/metadata": "2.0.0-rc.1",
+              "@aurelia/platform": "2.0.0-rc.1",
+              "@aurelia/plugin-conventions": "2.0.0-rc.1",
+              "@aurelia/runtime": "2.0.0-rc.1",
+              "loader-utils": "^2.0.0"
+            }
+          }
+        },
+        "aurelia": {
+          "version": "2.0.0-rc.1",
+          "integrity": "sha512-uljX+yBMAyHZwRgeSNxtzHVMoshGSUm83sCnRCbU2420KjTXm8l5shEBC8ZiPf2endha5ODLmIKIEFRXc/b82Q==",
+          "tarball": "https://registry.npmjs.org/aurelia/-/aurelia-2.0.0-rc.1.tgz",
+          "gitHead": "df25c70f86355288b0ba1da7da5112bd30b25d1a",
+          "files": {
+            "dist/cjs/index.cjs": "53c61f15fe93295423fcbdf2262267ed738d7ed2073e4f4dd426d93fa4c5692e",
+            "dist/cjs/index.dev.cjs": "e511be187dfdf3f146a788e4e1a7c940becba5f1e3edc9f1ba27cab13db535fb",
+            "dist/esm/index.dev.mjs": "216d47a015bf1a4b45757ab0527bebd66a7c153ae805757462d6b67710f1ed21",
+            "dist/esm/index.mjs": "0abe65b6419293e0ad24c6cb4fdae88e8b21cc277a8d8562d397435a5d9d4bd6",
+            "dist/types/index.d.ts": "4b64e358f25413add68a990519be323eb010006afdf61c27b5f38b80b919a2d2"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/fetch-client": "2.0.0-rc.1",
+              "@aurelia/kernel": "2.0.0-rc.1",
+              "@aurelia/metadata": "2.0.0-rc.1",
+              "@aurelia/expression-parser": "2.0.0-rc.1",
+              "@aurelia/platform": "2.0.0-rc.1",
+              "@aurelia/platform-browser": "2.0.0-rc.1",
+              "@aurelia/runtime": "2.0.0-rc.1",
+              "@aurelia/template-compiler": "2.0.0-rc.1",
+              "@aurelia/runtime-html": "2.0.0-rc.1"
+            }
+          }
+        }
+      }
+    },
+    "2.0.0-rc.2": {
+      "revision": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+      "packages": {
+        "@aurelia/babel-jest": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-tciAhRcZSCyV6nZ/PX0S41aBIp8Yluy5CmKdIl0ic4v2lktfGpOQMKtzq3nZQeGU1jRE3fhh+k/msaISOCOTtA==",
+          "tarball": "https://registry.npmjs.org/@aurelia/babel-jest/-/babel-jest-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "7f181fee1ecd73fef5b611482c4068fb6f07c7c7340c9db66a1945b5bc1c3abb",
+            "dist/esm/index.mjs": "05bc81b019f8e60cbd748604a5fc9e3ef408f15d94cececcdf60594b88ef2a23",
+            "dist/types/index.d.ts": "d6b1c3b409017db653ef09cd7bc428aeb8a6aad86f19011b27a2951ec16e0d6f"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              "types": "./dist/types/index.d.ts",
+              "require": "./dist/cjs/index.cjs",
+              "import": "./dist/esm/index.mjs"
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.2",
+              "@aurelia/metadata": "2.0.0-rc.2",
+              "@aurelia/platform": "2.0.0-rc.2",
+              "@aurelia/plugin-conventions": "2.0.0-rc.2",
+              "@aurelia/runtime": "2.0.0-rc.2",
+              "@babel/core": "^7.18.2",
+              "babel-jest": "^29.7.0"
+            }
+          }
+        },
+        "@aurelia/compat-v1": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-x/BHO47yF3C8frDAzn4Q6zVbmyP30Qqbbi3qyMekaOE5YSQf6NtKqS8UklHQ1RNnbJxwJaWGLJ52spM51Dgmyg==",
+          "tarball": "https://registry.npmjs.org/@aurelia/compat-v1/-/compat-v1-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "2bd41e8b8353c4114c0a1769d00a430b6006459582c36785aee01d7dac296f9f",
+            "dist/cjs/index.dev.cjs": "52e04e929f7116f412655139bcafdf437f444dd0403c4c5994d808663755cd21",
+            "dist/esm/index.dev.mjs": "2fa6b0d68d8eacd8513711e7fc55becf764a416b906c6ec613c6f36824021213",
+            "dist/esm/index.mjs": "98354a66214df1c76dc1079199d5465ffeea9d14c1af733d84ff3987a56befd4",
+            "dist/types/index.d.ts": "2f172f173251440a1abbe9622cd5c2beaf05b5e814f0ad94ba3ed28518474e98"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.2",
+              "@aurelia/metadata": "2.0.0-rc.2",
+              "@aurelia/platform": "2.0.0-rc.2",
+              "@aurelia/platform-browser": "2.0.0-rc.2",
+              "@aurelia/expression-parser": "2.0.0-rc.2",
+              "@aurelia/runtime": "2.0.0-rc.2",
+              "@aurelia/template-compiler": "2.0.0-rc.2",
+              "@aurelia/runtime-html": "2.0.0-rc.2"
+            }
+          }
+        },
+        "@aurelia/dialog": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-4kpf4yMwDe7tChRE4b2/qn2IeZlpjqSW2ZRvmZGdj/+4vlBjCLK1RWp7jyoyat7WVrhUqKDMALNT6EVJDet4hQ==",
+          "tarball": "https://registry.npmjs.org/@aurelia/dialog/-/dialog-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "7e7e766fa558c76b777b936c4dbe9fd5652106fe38da2f02ccb405abafd1c219",
+            "dist/cjs/index.dev.cjs": "336c00454d56ffae3e77971855084d3deb7cdd1f53c4374c3cdfaad6061bd59a",
+            "dist/esm/index.dev.mjs": "7a587ce29c173ec8a45aef7e1582176ee13a1ec4b28a9d8abee8e571a376c18b",
+            "dist/esm/index.mjs": "1199a72b791efba6b1864daf5cead51324a025a6ecfbecf4b4919a612034ff7a",
+            "dist/types/index.d.ts": "989fb41c6909222440b62e08e5530bddd73639d0dd5e24e44bbc1840664b7209"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.2",
+              "@aurelia/metadata": "2.0.0-rc.2",
+              "@aurelia/platform-browser": "2.0.0-rc.2",
+              "@aurelia/runtime": "2.0.0-rc.2",
+              "@aurelia/runtime-html": "2.0.0-rc.2"
+            }
+          }
+        },
+        "@aurelia/expression-parser": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-z3zKwDlnnkNwIcs4i/bRtfvnL2C6nlZBXf9Gt1JDDdeA+XYGXOC6b1+A7EzHM4GK54ZCiqwZMB9MYwnlLT0M9Q==",
+          "tarball": "https://registry.npmjs.org/@aurelia/expression-parser/-/expression-parser-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "8c3d0a966decdc8f44bdaaea5b8588110d53feec3d74bde1ebef344a1cfc7f15",
+            "dist/cjs/index.dev.cjs": "ca5d84a9faaae3a95c6da76bf03fc70a41407949a48c5323b7faec5cfda414a0",
+            "dist/esm/index.dev.mjs": "080da88f5807fbcb2a2c3e481888b2ead6f4ff177f02669cfb8218b51bc98195",
+            "dist/esm/index.mjs": "5d9589bd3696384f28ef93cc6087c1f0975fe04bcac46df93e9bede65b91a1e9",
+            "dist/types/index.d.ts": "22efb3348d87f62fb9060678e5301f0ab40ab8b3701b8d147e09c0381c72b621"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.2"
+            }
+          }
+        },
+        "@aurelia/fetch-client": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-ieiqMs7xs24geXNzTkZRt2x/dsYJUxTihnY+RpiZAZbxQrkOVPKDWncj6+h67nT2RH3CgozZrKbaig3tJ/HAGw==",
+          "tarball": "https://registry.npmjs.org/@aurelia/fetch-client/-/fetch-client-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "b234489ecd762c6a48078815993033d90e4b0c25d85911edf8caf71b6fc2652d",
+            "dist/cjs/index.dev.cjs": "d3700d80d7fb43e35ffa1c372d1ee5145957a7293cbd1634c1c95f3dcc4c4cdf",
+            "dist/esm/index.dev.mjs": "5eb67ac9eccddfbc2d69d04ad6eee4be20c6fac14fd9c811a7e7a7c32d1ebde9",
+            "dist/esm/index.mjs": "a9bb19d8128adf8426cadfe4c143bec68b6e8fb0e008e2e78c3331b3ff87a8d1",
+            "dist/types/index.d.ts": "9a05be369819b621443315ec059e280529409f5e763a8f045d755b919832708d"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.2",
+              "@aurelia/metadata": "2.0.0-rc.2"
+            }
+          }
+        },
+        "@aurelia/i18n": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-a1Oq/CAcurvqsKLCCjeKLVlvEtxVfdAu7W7fJjN5e3BChEXKAFwdwHW7CX9iEYAjUAUAU1HSCTnGYz0xZkQCJQ==",
+          "tarball": "https://registry.npmjs.org/@aurelia/i18n/-/i18n-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "6ee7fcd3eda369de5d9bd0f5500e0166a989293476d1b41c2cb569f830dcb17d",
+            "dist/cjs/index.dev.cjs": "dad83bf29060decba2a92a1418dde359c07cf47dbf1a8d37ed39bb7438e7b54d",
+            "dist/esm/index.dev.mjs": "2564fab2c20e0cb77aa418ad84d2ba20847cc05ad935a846433a28b07b7626e2",
+            "dist/esm/index.mjs": "2b5b15ac46ce789eac2c12c6b8b86a3bec27c5a1d3e6a156fe1a84477afc07be",
+            "dist/types/index.d.ts": "7ea975d3af538650ba046880b943efafdc97ffb95373381c8e2efcbb6fa3d33c"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.2",
+              "@aurelia/metadata": "2.0.0-rc.2",
+              "@aurelia/platform": "2.0.0-rc.2",
+              "@aurelia/expression-parser": "2.0.0-rc.2",
+              "@aurelia/runtime": "2.0.0-rc.2",
+              "@aurelia/template-compiler": "2.0.0-rc.2",
+              "@aurelia/runtime-html": "2.0.0-rc.2",
+              "i18next": ">= 17.3.1"
+            }
+          }
+        },
+        "@aurelia/kernel": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-2RHXI3RqjT4FBS+QdqqhOL4K1K9KiyBtpykKDJEPm2xjy54y8Ub93FK/RUHwWqZGHrH4yVS6dESlfhWKt3I5ow==",
+          "tarball": "https://registry.npmjs.org/@aurelia/kernel/-/kernel-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "8fa9ccb3ecc6e61e150f78f75d43aaa8e453dc9669f48b64a50fa7932150c85c",
+            "dist/cjs/index.dev.cjs": "21a4d042ed4014a5a29b5510a3bc72d1cb43a3c8ddaa9de31e3c855b47b37ad2",
+            "dist/esm/index.dev.mjs": "5869cb245d5fef423374710b04560eca28b94f5ff1e1b18f3a0db50a3bc094a9",
+            "dist/esm/index.mjs": "6e5a9925ce2b2b1efbbbee43607d67e83aae7b4e6e93938081006df5c1728b23",
+            "dist/types/index.d.ts": "e7ffa186f86193c5937e23b65784bfb8b4cda831d796604de6938e989796bbd3"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/metadata": "2.0.0-rc.2",
+              "@aurelia/platform": "2.0.0-rc.2"
+            }
+          }
+        },
+        "@aurelia/metadata": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-GUyjpzEO8tJcPsmygjB2MvjBR4Wl9eO8spVOwypYIDUI1d3MCoBy48dv+sT+Te/WL29bJPaIRkGI8bnnKI36cg==",
+          "tarball": "https://registry.npmjs.org/@aurelia/metadata/-/metadata-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "c630cbd605ac045e22a98602108378bde3240e7533ec127340da2a014995260e",
+            "dist/cjs/index.dev.cjs": "fc92ec2206181b4c9a299d5e3d2ff34089dd651f2821ed4a093f139dc4833786",
+            "dist/esm/index.dev.mjs": "b212c18a7b9da5d1bf9cdcb9550b5441fa82a97230dc7de76f9ea63da897d03e",
+            "dist/esm/index.mjs": "006cfa4d2921686811f5629c3def3525877680706869bd6ce603ec4f43e15b5a",
+            "dist/types/index.d.ts": "5b743f71132af20e6e863ce20e444e8735134892e1ae0d55ddb4bc38a7e28e73"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {}
+          }
+        },
+        "@aurelia/parcel-transformer": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-9l/EC/+8jdCZY4cmZ1Heo/ROUer8lqA4jgUttVr59gMqQix+YIJ2gK7lmFsS+Xa1irXalt0CjAYP9spaj6s9/w==",
+          "tarball": "https://registry.npmjs.org/@aurelia/parcel-transformer/-/parcel-transformer-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "f941ea54a238f52f4f998e95e3cc50a539d3057fb9bf537c8fe0ee40f175848d",
+            "dist/esm/index.mjs": "9d2dd9ed94edea459ffabf4dc39b70b9743d960e2b8c0a47fce977f8a6737ccd",
+            "dist/types/index.d.ts": "a0480c2981f1db2b0869d5484d739ecb09878bf4803a41e39c5c38465f8db108"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              "types": "./dist/types/index.d.ts",
+              "require": "./dist/cjs/index.cjs",
+              "import": "./dist/esm/index.mjs"
+            },
+            "engines": {
+              "node": ">=20.16.0",
+              "parcel": "2.x"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.2",
+              "@aurelia/metadata": "2.0.0-rc.2",
+              "@aurelia/platform": "2.0.0-rc.2",
+              "@aurelia/plugin-conventions": "2.0.0-rc.2",
+              "@aurelia/runtime": "2.0.0-rc.2",
+              "@parcel/plugin": "^2.11.0",
+              "@parcel/source-map": "^2.1.1"
+            }
+          }
+        },
+        "@aurelia/platform": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-FzZ48bBlu5XVP3Q83fi39svbDeigPOIJAcvq6fw/ZvvbCV183R0cmupJj5Pl/9mgYnMEQjp+2mOyQOY/xMW7Kg==",
+          "tarball": "https://registry.npmjs.org/@aurelia/platform/-/platform-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "dcb5053b6c74b58c5d64bd3e3a30de0fc6d6b5adbb83101c2036ecbc3d52c1f1",
+            "dist/cjs/index.dev.cjs": "58b4995d0020f34b08228b16b19c647ae4aeef06e92b22d278cc8efac40a1314",
+            "dist/esm/index.dev.mjs": "4d73579faa8cf29439aa1105369bdf987ac2ae8cf6aa03821b4eb09bf8e86948",
+            "dist/esm/index.mjs": "a0977b6e16cc42832073bb94f4067feeaa586f08e2a5c9c5716426bdcd139a87",
+            "dist/types/index.d.ts": "c2424b18e998f0b19308dbd06aa07b2cea0dac2c0aba6cfaae21959ab4bc341e"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {}
+          }
+        },
+        "@aurelia/platform-browser": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-Bb1HFBc3wRqSxT7NkoHEii8vfDuX4uofRejawNKadQ5UT7NCNq7ffw9vOeAbnIwNjXtyfsEZH1ix9hMqMOfUPA==",
+          "tarball": "https://registry.npmjs.org/@aurelia/platform-browser/-/platform-browser-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "0fed3179bee294444c02d259d26ad4cb0407b3bdd4699693c3d08ee30ccad2ca",
+            "dist/cjs/index.dev.cjs": "b85b0f684fd6165c42f9b0a67b685efc8d166acaf92950db05fc8792738bb047",
+            "dist/esm/index.dev.mjs": "06a668cc905ff6215421fe55d3e675606a4b5da33ae5afc07602959ff065f7aa",
+            "dist/esm/index.mjs": "54e3af710b988edcdf6be37de8f728eac94813fddde469296695c2954b9984e2",
+            "dist/types/index.d.ts": "4046257ba942d407d9e84571f619162b5108472777033bb49b93d1107647a347"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/platform": "2.0.0-rc.2"
+            }
+          }
+        },
+        "@aurelia/plugin-conventions": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-Pzc907LcRz52FTDCG12fdD/25K0i7RjPA+VxhOF331QWWME6afF59UMBqQknnOt3LmVw3OmoN3b0pv+SSOxPOw==",
+          "tarball": "https://registry.npmjs.org/@aurelia/plugin-conventions/-/plugin-conventions-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "3e86b544c4e0c9f7ab3507540a8fdb7bf4837f46df7e6b9b3e892ee5b7b29e7a",
+            "dist/esm/index.mjs": "8bb10309ec18b4685c073854060ff8b6c9452884d0a8128d277e674c04056a4c",
+            "dist/types/index.d.ts": "d5dbfd4085174819ebd11b0fb348cd334b630d5d9e1f01a2a79ea62e111d6c07"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              "types": "./dist/types/index.d.ts",
+              "require": "./dist/cjs/index.cjs",
+              "import": "./dist/esm/index.mjs"
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/expression-parser": "2.0.0-rc.2",
+              "@aurelia/kernel": "2.0.0-rc.2",
+              "@aurelia/metadata": "2.0.0-rc.2",
+              "@aurelia/platform": "2.0.0-rc.2",
+              "@aurelia/runtime": "2.0.0-rc.2",
+              "@aurelia/runtime-html": "2.0.0-rc.2",
+              "@aurelia/template-compiler": "2.0.0-rc.2",
+              "@typescript/typescript6": "^6.0.2",
+              "modify-code": "^2.1.3",
+              "parse5": "^7.1.2"
+            }
+          }
+        },
+        "@aurelia/plugin-gulp": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-BsdqnxUH8TgdV7+5ehFA4uIBW01NO1iM2fvNtQYlItei1pN+7u+J1B8HZX1nrv77mdekniE94cPXN1KCyMWGiA==",
+          "tarball": "https://registry.npmjs.org/@aurelia/plugin-gulp/-/plugin-gulp-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "5dc712b727bfe8a68acee1808552d2b09cd18a8dd58cf321538ce229dae51f51",
+            "dist/esm/index.mjs": "87eeef79dc8b280551491c3f11f4d0221af2b91f967e1a822f1e4b7da4784fd0",
+            "dist/types/index.d.ts": "529e9e5cb0c8424af899678450092a38ffd4ea42ad24bd8bf09cb313f63b8886"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              "types": "./dist/types/index.d.ts",
+              "require": "./dist/cjs/index.cjs",
+              "import": "./dist/esm/index.mjs"
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.2",
+              "@aurelia/metadata": "2.0.0-rc.2",
+              "@aurelia/platform": "2.0.0-rc.2",
+              "@aurelia/plugin-conventions": "2.0.0-rc.2",
+              "@aurelia/runtime": "2.0.0-rc.2",
+              "vinyl": "^2.2.0"
+            }
+          }
+        },
+        "@aurelia/route-recognizer": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-hr7gtR5D/sdNdDzIG0uGxSTitVIOIk/yASL4NN+q4aRz5OfDvalMJ1yRfL6i6N6w8afuxJ6FY/hznMLeuB9lCA==",
+          "tarball": "https://registry.npmjs.org/@aurelia/route-recognizer/-/route-recognizer-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "b0ce65d06ee03a65b950dfb18091dc88ff88bf154dd1ee738068b21e1db423dd",
+            "dist/cjs/index.dev.cjs": "570a6362ecbffae33273ba5e25db52c38df95877b85c05bc61a874750b100553",
+            "dist/esm/index.dev.mjs": "51f85c8fe6d139dac78d60ca33ca1c12c5140b9d5516baf0348ecb4ff27c1972",
+            "dist/esm/index.mjs": "d2cfb041232611df7666c67c4164020fc75fc43b78b21eb3c7b031e4f21c625d",
+            "dist/types/index.d.ts": "ba4af1e29be6f0dba0cae414fbdf29260938c13f03ba2ae8cbf8c67f2034adfe"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.2"
+            }
+          }
+        },
+        "@aurelia/router": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-J8rv4rYWY94EDq2+qa9vWDdRm9/0b4QlsCyJenk65/SWPJzwuT0KPwm0AiMJIxXFjkwapyBLqEDub8TxOxmPkg==",
+          "tarball": "https://registry.npmjs.org/@aurelia/router/-/router-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "6dbf49fac273e1a51b4607fb3aa6149470847be691812a95074f411990dceba0",
+            "dist/cjs/index.dev.cjs": "5d4b0204eff87c6def4862524115ce72741042c5f0b2d20add2099da1f7dd114",
+            "dist/esm/index.dev.mjs": "654f3e634acebf0f7508907430988145ae56a5b1ee01666ee69817678b9fa822",
+            "dist/esm/index.mjs": "2746105ba26681e5b3148bc687c2230138ca4937167107fbb5d7a601c29bc43c",
+            "dist/types/index.d.ts": "feba52be17236534a94172d15a1f447a78f60f2cfc7e6eb3d9cba13280272c72"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.2",
+              "@aurelia/metadata": "2.0.0-rc.2",
+              "@aurelia/platform": "2.0.0-rc.2",
+              "@aurelia/platform-browser": "2.0.0-rc.2",
+              "@aurelia/route-recognizer": "2.0.0-rc.2",
+              "@aurelia/runtime": "2.0.0-rc.2",
+              "@aurelia/runtime-html": "2.0.0-rc.2"
+            }
+          }
+        },
+        "@aurelia/router-direct": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-MlfID5ISV9zw2ye1WVKp63vlJRxBGi6RIVQVqG4MrXOl5O+nzNXTNjVbcDfJrvko1R4gblSCY2Ezm8whb1xSWw==",
+          "tarball": "https://registry.npmjs.org/@aurelia/router-direct/-/router-direct-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "99355bb6c903035177bced87149ceb6955e1410fa4a1e82bd627be4612594853",
+            "dist/cjs/index.dev.cjs": "f1e9cced45eb7b36164747a9610683d583d50b2fa348eb99e885115a690ee678",
+            "dist/esm/index.dev.mjs": "3822de769a1fbc352f4c725a0ebdfb8e9b65134428833478b3f60dbe80da647b",
+            "dist/esm/index.mjs": "f93bcf232eba65f567c662e34c5ad776006d003f403ec1d0fcfdcd1acdea0785",
+            "dist/types/index.d.ts": "212839808347af3e82f2c91ef32c3964c53ec83c032f597a5d6c7f827bdfe54b"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.2",
+              "@aurelia/metadata": "2.0.0-rc.2",
+              "@aurelia/platform": "2.0.0-rc.2",
+              "@aurelia/platform-browser": "2.0.0-rc.2",
+              "@aurelia/route-recognizer": "2.0.0-rc.2",
+              "@aurelia/runtime": "2.0.0-rc.2",
+              "@aurelia/template-compiler": "2.0.0-rc.2",
+              "@aurelia/runtime-html": "2.0.0-rc.2"
+            }
+          }
+        },
+        "@aurelia/runtime": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-StIZ8C1hNnV4WWQjm9rV4SgSwFb3A2J3PqCT1D/ksuDs9Hiy4BRicXy/E2yvfZXNtQR/miPiaPbC38VS8cStaA==",
+          "tarball": "https://registry.npmjs.org/@aurelia/runtime/-/runtime-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "4454d4044ffc57e645b253cc9e0295e6a4c0606c6ce012b6df9af2920999e904",
+            "dist/cjs/index.dev.cjs": "f3e5a18f84a01d410de0256cceb3dcb19191e73177cc4d62afc08da2aef7dda7",
+            "dist/esm/index.dev.mjs": "dc0510bfb6d57e1d58f470751410d1ac02e6182908fc58a79512b2a5f7482d1f",
+            "dist/esm/index.mjs": "ee9d1f96e3b2e7d22276f09a9b6f1a8661261d70cf8484ae91271f079f2fc998",
+            "dist/types/index.d.ts": "f214ec38d3124e3e63665692312cce6318f6b080a01a9d852adf503dfca209bb"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.2",
+              "@aurelia/expression-parser": "2.0.0-rc.2",
+              "@aurelia/metadata": "2.0.0-rc.2",
+              "@aurelia/platform": "2.0.0-rc.2"
+            }
+          }
+        },
+        "@aurelia/runtime-html": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-bk/N9Eli5/MbKRL3RsqmiPFQCvkChMzITfXZD7AgVjjvMidZWEenLdIoU19sjBku7Yvbw953VAsLDCqtMFL7ZA==",
+          "tarball": "https://registry.npmjs.org/@aurelia/runtime-html/-/runtime-html-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "27470cfe5ff9a965029b4abe160b969e7b4dec871687cbf2615e51003da2f52d",
+            "dist/cjs/index.dev.cjs": "9f16a88bebd9614d46e8e3aab05aac7579483755b43a82be5c19f20309620397",
+            "dist/esm/index.dev.mjs": "52afb14602d323f7858ce24fdf0306b5fd953f67d759e3a5c1a840ceece9518e",
+            "dist/esm/index.mjs": "9fac331a0cedfe167035f7a6b41cdf564704d25421ea5a9c8795510c683cb310",
+            "dist/types/index.d.ts": "524435bb51ff638c064504155a09b8c52af5a0a26b3d4d15f7658d3a4a9f9e41"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.2",
+              "@aurelia/metadata": "2.0.0-rc.2",
+              "@aurelia/platform": "2.0.0-rc.2",
+              "@aurelia/platform-browser": "2.0.0-rc.2",
+              "@aurelia/runtime": "2.0.0-rc.2",
+              "@aurelia/expression-parser": "2.0.0-rc.2",
+              "@aurelia/template-compiler": "2.0.0-rc.2"
+            }
+          }
+        },
+        "@aurelia/state": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-el/MifU0DjgN3ILeLvIvXL+Szyu/2LFplzmqBfsFAotpcyyO9MXEKHfczgMd1N+WEPNQrYOx21LtgfWoc5KJcQ==",
+          "tarball": "https://registry.npmjs.org/@aurelia/state/-/state-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "83b849003a20a52f2156e98e5243d91c0ee52cf584599e0168623f824bb3761f",
+            "dist/cjs/index.dev.cjs": "9b92baef7e8de2dee5361d3ddabfb39451b04d503459e8c29797995726b2fe2f",
+            "dist/esm/index.dev.mjs": "83a9e7910502bcd76d298a63aa5d512b68348ce5a450d967cb5ab5e4d42fad2f",
+            "dist/esm/index.mjs": "84dfc81954808af9253bedb6e04ff51b67df5d6d06aa644d69cf2085833e79e2",
+            "dist/types/index.d.ts": "f990c4fbfc5e75860b9a4213021b1aa09906f15e823a45c7073f13c0315afa2c"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.2",
+              "@aurelia/metadata": "2.0.0-rc.2",
+              "@aurelia/platform": "2.0.0-rc.2",
+              "@aurelia/platform-browser": "2.0.0-rc.2",
+              "@aurelia/expression-parser": "2.0.0-rc.2",
+              "@aurelia/runtime": "2.0.0-rc.2",
+              "@aurelia/template-compiler": "2.0.0-rc.2",
+              "@aurelia/runtime-html": "2.0.0-rc.2"
+            }
+          }
+        },
+        "@aurelia/store-v1": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-Cb8j+BG7tXaQpiQMnN6Pg/5LkbjmwTNp0w3v/h/+W3nxl+EPA6B5qs9qQEvWMrYggF2wKAQN7GL7ZDYcLQyeaw==",
+          "tarball": "https://registry.npmjs.org/@aurelia/store-v1/-/store-v1-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "a1e9d82032d5eff3fa2870d03fa90b6a7492dfecc7670c77d1635b653c760a40",
+            "dist/cjs/index.dev.cjs": "d80c841a136169dd8552e50063a5ff40f575609a23a6ed149d4a78341ff9e62a",
+            "dist/esm/index.dev.mjs": "c4a54344b0900911ed2b2707dfd5cc0c3c6ff84abaa385f3601ad4323415f3c4",
+            "dist/esm/index.mjs": "cb928bd69dd3d6ba8f6b6f92dadc3b306a9eb9a45e5335369f45b495e8362783",
+            "dist/types/index.d.ts": "703f485b6c1abe8832f55ec411937939024042290833fcb7a9f2694d9e1bec40"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.2",
+              "@aurelia/metadata": "2.0.0-rc.2",
+              "@aurelia/platform": "2.0.0-rc.2",
+              "@aurelia/runtime-html": "2.0.0-rc.2",
+              "rxjs": "^7.8.1"
+            }
+          }
+        },
+        "@aurelia/template-compiler": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-ukorCLxl/tm1f0i5atq32GHuqfr7zds4koyBucxw1thuq9GNjAJe4Qmq3GxM535h+FVsC3xD+DVfmOmgJ2eG0Q==",
+          "tarball": "https://registry.npmjs.org/@aurelia/template-compiler/-/template-compiler-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "a38ce18b92b00e3712a0db59f16a74155b5022cb702cca33e53645191858a06a",
+            "dist/cjs/index.dev.cjs": "be1541bc74177f8dedaf7b192490a12e2316096326ba1770dd0877ffe7fea900",
+            "dist/esm/index.dev.mjs": "4aa54f5b146a4deae498c14b17b4b4575b09bc4027677eab2abd3afeeead5c70",
+            "dist/esm/index.mjs": "dbdbb282410c4ae7d3a30b45ff32e21a440a769b125ce8e7de6ded7a4b88b81e",
+            "dist/types/index.d.ts": "2797604213de895e9716c050afc52a94507ea123afce88ddf175f3c137406843"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/metadata": "2.0.0-rc.2",
+              "@aurelia/kernel": "2.0.0-rc.2",
+              "@aurelia/expression-parser": "2.0.0-rc.2"
+            }
+          }
+        },
+        "@aurelia/testing": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-d2sYkhAuOKx+j9EjiZhJo8xgBxgxawugIG8HB5AboxUYIe2fD4OCYoNnXTKU8zLkInuuDXzmVLuDRZJe/Eu/mA==",
+          "tarball": "https://registry.npmjs.org/@aurelia/testing/-/testing-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "c0255d9a053c3e7adc0436bb31cd2319b66264c122ba0697a5765dcde4b8a11a",
+            "dist/cjs/index.dev.cjs": "26eb596d3e63060b4eaa6245af75c833edcabbce7aa4e7cfd2e8532854901bfb",
+            "dist/esm/index.dev.mjs": "59a5663d02c350c8111adc86d0b4554d1d28768360f8512717efca4936d7eb78",
+            "dist/esm/index.mjs": "d3b4762b8db7ca54728f00712edcbcc59f504119e3533d9cea650f25cf07ce35",
+            "dist/types/index.d.ts": "5953dd3ba925c458abeca7bb424f1988cc5cdd46a89bf06a3ab3e5a5285e39ad"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.2",
+              "@aurelia/metadata": "2.0.0-rc.2",
+              "@aurelia/platform": "2.0.0-rc.2",
+              "@aurelia/platform-browser": "2.0.0-rc.2",
+              "@aurelia/runtime": "2.0.0-rc.2",
+              "@aurelia/template-compiler": "2.0.0-rc.2",
+              "@aurelia/runtime-html": "2.0.0-rc.2"
+            }
+          }
+        },
+        "@aurelia/ts-jest": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-55xhfk5X73pWXioAe5cbjUFSwbuAbMUfNN1xZbT7meiscF0UJUFNeQePVQ3DJfKs3xPdBeN43TXlImOjtA4DUQ==",
+          "tarball": "https://registry.npmjs.org/@aurelia/ts-jest/-/ts-jest-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "c8c95a497fef1b0d34be52ce7b7dbcb73a4ea95665428a86eb454642c6426ee3",
+            "dist/esm/index.mjs": "30061cda6b25d1fa28221c71da55c90ba8f13548a5fb72aee06618526d9f68ab",
+            "dist/types/index.d.ts": "71d849261a5fe7a47b0707781f6fda35f207bc8d357ddf844202064cffb5c4d1"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              "types": "./dist/types/index.d.ts",
+              "require": "./dist/cjs/index.cjs",
+              "import": "./dist/esm/index.mjs"
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.2",
+              "@aurelia/metadata": "2.0.0-rc.2",
+              "@aurelia/platform": "2.0.0-rc.2",
+              "@aurelia/plugin-conventions": "2.0.0-rc.2",
+              "@aurelia/runtime": "2.0.0-rc.2",
+              "ts-jest": "^29.1.2"
+            }
+          }
+        },
+        "@aurelia/ui-virtualization": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-lskhOyf+b87dVt+b1nFFdu7etQ41GGyhGzvFO2hhzWnKd1r2qzyMIHo3oEuef6Q9BpWKKOy/QR1UqHPpwGja2A==",
+          "tarball": "https://registry.npmjs.org/@aurelia/ui-virtualization/-/ui-virtualization-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "92810b86a7ed444cfd1b4d63b47f13c75857fe30b05036e3f3f37d00040312bc",
+            "dist/cjs/index.dev.cjs": "a20b07273f52edaa57496c6e42a33d9cb72e6a6014b2102df505fd38a22bfac1",
+            "dist/esm/index.dev.mjs": "55516d1286a0fe92f93efaef8f8db2485afeb234aff4a5479ea95d2045bfed69",
+            "dist/esm/index.mjs": "0cb1caf0bd254819968554d054c30e0cb63946f01c19388ffe646d435a4e0111",
+            "dist/types/index.d.ts": "36d5441f22a2b89a3a6d882f5789a7ef7ea4b34aa0893a316cbad52b519fe3e7"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.2",
+              "@aurelia/metadata": "2.0.0-rc.2",
+              "@aurelia/platform": "2.0.0-rc.2",
+              "@aurelia/platform-browser": "2.0.0-rc.2",
+              "@aurelia/expression-parser": "2.0.0-rc.2",
+              "@aurelia/runtime": "2.0.0-rc.2",
+              "@aurelia/template-compiler": "2.0.0-rc.2",
+              "@aurelia/runtime-html": "2.0.0-rc.2"
+            }
+          }
+        },
+        "@aurelia/validation": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-eH79RsO6xodhLGe8MROxyAuYPOcjoWYzzlipTprwShZ3MnKxX3lr1FPwwFIeCB889Yzq9pZK8UM+zzhU5ESZmQ==",
+          "tarball": "https://registry.npmjs.org/@aurelia/validation/-/validation-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "fe6d8bf9cb6d93071a895bfc08496d7d4f63eb5f11fed46428403bdb3437fe99",
+            "dist/cjs/index.dev.cjs": "e91d2551a1db6d0dd6a79b4d2bc497e9d082c3525887b688fa5bbc7134d8aa07",
+            "dist/esm/index.dev.mjs": "3f2168899cc2ba310ec32d53d66d0515d923897d19a1e387fb2c6cc9bac71066",
+            "dist/esm/index.mjs": "0a287fc952ebc9aaf3de05992e2e9d7867b1da6b0f39e3b57fe7a950e019669b",
+            "dist/types/index.d.ts": "7f2abd4091e3b3601231abda49c8f9f0cdf7346290f9f6ce6c0734d5646d495f"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.2",
+              "@aurelia/metadata": "2.0.0-rc.2",
+              "@aurelia/platform": "2.0.0-rc.2",
+              "@aurelia/expression-parser": "2.0.0-rc.2",
+              "@aurelia/runtime": "2.0.0-rc.2",
+              "@aurelia/runtime-html": "2.0.0-rc.2"
+            }
+          }
+        },
+        "@aurelia/validation-html": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-7PVugjIKZv00CNs1LfKHrkq0lIiQPsPVkpDMRJERdmpx7jiDdT1cdH3zqvjBKKVboTJfwJDEKhVKGl0fu+OcVg==",
+          "tarball": "https://registry.npmjs.org/@aurelia/validation-html/-/validation-html-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "1d391d162896fa4c76dfdfa4436779025ddb4850ecf2b9df519a5d2258503d97",
+            "dist/cjs/index.dev.cjs": "bb459d029f6806226c00a149692272b9dc573e8445e91a4eb8a657308c645aea",
+            "dist/esm/index.dev.mjs": "74922a35919086bc7fe29ca4dacce88a7c7e7e6a5b85133664d58774ab81e730",
+            "dist/esm/index.mjs": "1848521dcd52a7cf5733a3a1b2064cc1cbafb7ce1cd08863d2eaad15d0c1a087",
+            "dist/types/index.d.ts": "72f813964eafa6b8c1a92fed99ae99ff19bc2e9ba7b2c1cac661289631f19e5f"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.2",
+              "@aurelia/metadata": "2.0.0-rc.2",
+              "@aurelia/platform": "2.0.0-rc.2",
+              "@aurelia/platform-browser": "2.0.0-rc.2",
+              "@aurelia/expression-parser": "2.0.0-rc.2",
+              "@aurelia/runtime": "2.0.0-rc.2",
+              "@aurelia/runtime-html": "2.0.0-rc.2",
+              "@aurelia/validation": "2.0.0-rc.2"
+            }
+          }
+        },
+        "@aurelia/validation-i18n": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-cj32eQdf75Z1mJyNukXhlyt4ieYTsF0KcYotPaXgT4nzARBOgMliBgGWY4I9wfuA0LDiY13KC4ngQb3QNsy0uA==",
+          "tarball": "https://registry.npmjs.org/@aurelia/validation-i18n/-/validation-i18n-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "961bcd3d7c5a66882d02eb2aacd61a5055faba145ae231324b33eb396cfc6ec4",
+            "dist/cjs/index.dev.cjs": "c8176de3a0ed545ddf9debfe337da9c06532b166be820ca14ac51511933a00d8",
+            "dist/esm/index.dev.mjs": "35fbc8ed53610091ba6531d04f8c8eb816b227da0d5eaf1e9b8d0c2236216fa0",
+            "dist/esm/index.mjs": "6631639ec46e52d18376593a3d01abe99d5ca16c65b6251f895e7e048a2dc462",
+            "dist/types/index.d.ts": "a1a880a69f7198a6e2973f4ddda7daebfb77e34f868373ead0a0bcd2aae75ee6"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/i18n": "2.0.0-rc.2",
+              "@aurelia/kernel": "2.0.0-rc.2",
+              "@aurelia/metadata": "2.0.0-rc.2",
+              "@aurelia/platform": "2.0.0-rc.2",
+              "@aurelia/platform-browser": "2.0.0-rc.2",
+              "@aurelia/expression-parser": "2.0.0-rc.2",
+              "@aurelia/runtime": "2.0.0-rc.2",
+              "@aurelia/runtime-html": "2.0.0-rc.2",
+              "@aurelia/validation": "2.0.0-rc.2",
+              "@aurelia/validation-html": "2.0.0-rc.2",
+              "i18next": ">= 17.3.1"
+            }
+          }
+        },
+        "@aurelia/vite-plugin": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-MCcqz5wwzEw0NSHw3U2UOUaqUEQXbmujgpunbPz+wlXuvfH+aLf4OLm9AOoo3kDTz0cdDlAgJJps468kVmZ/cQ==",
+          "tarball": "https://registry.npmjs.org/@aurelia/vite-plugin/-/vite-plugin-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "ae7357a2e7a61ff9508098b527af2543d503570cbe079a2e2a7518d0a367f5cf",
+            "dist/esm/index.mjs": "2c656c8fedd917332eba8a05b8b30e8351abf15e6da4eb93dd7b11ed0f962ff9",
+            "dist/types/index.d.ts": "fecf05f809e7874ac6512744bf7d969ea0e0e94f9475f14e5c95714fbf9fdf37"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              "types": "./dist/types/index.d.ts",
+              "require": "./dist/cjs/index.cjs",
+              "import": "./dist/esm/index.mjs"
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.2",
+              "@aurelia/metadata": "2.0.0-rc.2",
+              "@aurelia/platform": "2.0.0-rc.2",
+              "@aurelia/plugin-conventions": "2.0.0-rc.2",
+              "@aurelia/runtime": "2.0.0-rc.2",
+              "@rollup/pluginutils": "5.0.2",
+              "@swc/helpers": "0.5.23",
+              "@swc/wasm": "1.15.47",
+              "get-tsconfig": "4.14.0",
+              "loader-utils": "^2.0.0"
+            },
+            "peerDependencies": {
+              "vite": "^7.0.2 || ^8.0.0"
+            }
+          }
+        },
+        "@aurelia/web-components": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-j/HUQ3/2boUCdc6PW9RK7wWHLuhbu7c1ppcy7NR+6x3KnmnMYlFkdO0YlSc49xMX/mZDTYvzFOtEMcjTXkheZg==",
+          "tarball": "https://registry.npmjs.org/@aurelia/web-components/-/web-components-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "00472d04261e51404afb5081e7d406f6f741a99834624655217ac39aebd7d016",
+            "dist/cjs/index.dev.cjs": "88a70ed72a5d9db3322042b5302747119c2073db532c956dbe4727eeb94a1c6f",
+            "dist/esm/index.dev.mjs": "414f0f58c1ae756643dc8e6ea779c7397a46da5fc4f3198578227499465a6e93",
+            "dist/esm/index.mjs": "0bafc0dc7839d3790153d809523dfaa7b781289b0dd1f058bbc13773704e2257",
+            "dist/types/index.d.ts": "4024932f3e8d3345642e17e8b0400b1b16ca2a1eddeffcc6676dc09d0949c12b"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.2",
+              "@aurelia/metadata": "2.0.0-rc.2",
+              "@aurelia/runtime": "2.0.0-rc.2",
+              "@aurelia/runtime-html": "2.0.0-rc.2"
+            }
+          }
+        },
+        "@aurelia/webpack-loader": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-VY6CtkAEKoEDJBTX/Yn+rn7caDjVjvXJJ2f5PAB/XyS3QMH+sIRYSq8ORWdIRyjhA108ncBlcLLXefLoMtW/Ig==",
+          "tarball": "https://registry.npmjs.org/@aurelia/webpack-loader/-/webpack-loader-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "1716e9801607e44ab7cb8b48c0a2e5d9229d28ca932b9355a1f4f602ac3df97d",
+            "dist/esm/index.mjs": "534c18d790195e7d4deb6619dbb4d8ae8dd540b355a0ba032073ecf0d38c6afb",
+            "dist/types/index.d.ts": "eef71bd21b224eead93059615725cff0c2353cd4c0b927cf289fe827b4a8eedf"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              "types": "./dist/types/index.d.ts",
+              "require": "./dist/cjs/index.cjs",
+              "import": "./dist/esm/index.mjs"
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/kernel": "2.0.0-rc.2",
+              "@aurelia/metadata": "2.0.0-rc.2",
+              "@aurelia/platform": "2.0.0-rc.2",
+              "@aurelia/plugin-conventions": "2.0.0-rc.2",
+              "@aurelia/runtime": "2.0.0-rc.2",
+              "loader-utils": "^2.0.0"
+            }
+          }
+        },
+        "aurelia": {
+          "version": "2.0.0-rc.2",
+          "integrity": "sha512-jz6nFiF3RD2RKXpwFnkkv/eWGy/BEtpANNN4YJ/Lxgzo7kLOWrQ3wt1AyrVyMhwq9966NcbqCwwOnY9LCLJJcg==",
+          "tarball": "https://registry.npmjs.org/aurelia/-/aurelia-2.0.0-rc.2.tgz",
+          "gitHead": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+          "files": {
+            "dist/cjs/index.cjs": "53c61f15fe93295423fcbdf2262267ed738d7ed2073e4f4dd426d93fa4c5692e",
+            "dist/cjs/index.dev.cjs": "e511be187dfdf3f146a788e4e1a7c940becba5f1e3edc9f1ba27cab13db535fb",
+            "dist/esm/index.dev.mjs": "216d47a015bf1a4b45757ab0527bebd66a7c153ae805757462d6b67710f1ed21",
+            "dist/esm/index.mjs": "0abe65b6419293e0ad24c6cb4fdae88e8b21cc277a8d8562d397435a5d9d4bd6",
+            "dist/types/index.d.ts": "4b64e358f25413add68a990519be323eb010006afdf61c27b5f38b80b919a2d2"
+          },
+          "manifest": {
+            "main": "dist/cjs/index.cjs",
+            "module": "dist/esm/index.mjs",
+            "types": "dist/types/index.d.ts",
+            "exports": {
+              ".": {
+                "types": "./dist/types/index.d.ts",
+                "development": {
+                  "require": "./dist/cjs/index.dev.cjs",
+                  "import": "./dist/esm/index.dev.mjs"
+                },
+                "require": "./dist/cjs/index.cjs",
+                "import": "./dist/esm/index.mjs"
+              },
+              "./development": {
+                "types": "./dist/types/index.d.ts",
+                "require": "./dist/cjs/index.dev.cjs",
+                "import": "./dist/esm/index.dev.mjs"
+              }
+            },
+            "engines": {
+              "node": ">=20.16.0"
+            },
+            "dependencies": {
+              "@aurelia/fetch-client": "2.0.0-rc.2",
+              "@aurelia/kernel": "2.0.0-rc.2",
+              "@aurelia/metadata": "2.0.0-rc.2",
+              "@aurelia/expression-parser": "2.0.0-rc.2",
+              "@aurelia/platform": "2.0.0-rc.2",
+              "@aurelia/platform-browser": "2.0.0-rc.2",
+              "@aurelia/runtime": "2.0.0-rc.2",
+              "@aurelia/template-compiler": "2.0.0-rc.2",
+              "@aurelia/runtime-html": "2.0.0-rc.2"
+            }
+          }
+        }
+      }
+    }
+  }
+}
