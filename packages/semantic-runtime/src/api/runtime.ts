@@ -966,7 +966,7 @@ export class SemanticRuntime {
       const proposed = compareTo == null ? null : compareTo === active.profile ? active
         : this.readFrameworkSelection({ ...plan, frameworkProfile: compareTo }, receipt, signal,
           entries && { previous: entries.capture });
-      const files = project.inputGeneration.createReadScope('framework-report:variants');
+      const files = project.inputGeneration.createReadScope('framework-report:variants', 'operation');
       const inspect = frameworkBuildReview(files, signal);
       const current = inspect(active);
       const target = proposed == null ? null : proposed === active ? current : inspect(proposed);
