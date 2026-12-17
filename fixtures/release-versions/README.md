@@ -132,6 +132,38 @@ When using a host to review this case, inspect both the app and linked package
 and check which templates were analyzed. An empty report is not evidence that
 the dynamic component was recognized.
 
+## Can I trust the second save?
+
+These two opt-in checks use new npm installs, published framework packages, Node 24 and the repository's
+Playwright Chromium. They run code from the installed build tools and exercise the browser. The Vite
+probe starts a loopback server. Use `--offline` with a populated npm cache. Each prints a new temporary
+directory; keep its `result.json` to compare the actual tools, inputs and outcomes.
+
+```sh
+node scripts/release-versions-vite.mjs
+node scripts/release-versions-webpack.mjs
+```
+
+Type a draft, change a visible heading in the component class, then repeat with different text and
+a second heading. Check **both** the new heading and the latest draft. In these development fixtures:
+
+| Matching runtime and build integration | Second Vite 7.3.8 save | Second webpack 5.109.2 update |
+| --- | --- | --- |
+| RC.0 | Reloads the page. New heading, empty draft. | Aborts the update. Old heading, latest draft. |
+| RC.1 / RC.2 | New heading and latest draft. | New heading and latest draft. |
+
+The webpack control applies hot updates directly, without a dev server's fallback reload. RC.2
+runtime with the RC.0 loader still aborts. The Vite 7 control uses `esbuild.target: 'es2022'`.
+A `tsconfig` target alone leaves a raw decorator in this setup. Inspect the served module:
+conventions can add `@customElement` to a plain class that has a companion template.
+
+The Vite probe checks the first render separately on Vite 7 and 8. With Vite 8.2.2, npm accepts all
+three installs. RC.0 and RC.1 pull in a nested Vite 7 and fail to render this screen. RC.2 renders
+by default, but not with `transformStandardDecorators: false` and no replacement transform. The
+probe records which TypeScript API conventions used separately from the application's `tsc`.
+It also checks include **and** exclude filters under changed drive-letter case on Windows. The
+fix is in RC.2. None of these probes qualifies a different bundler, optimizer or production build.
+
 ## Checking the checks and adding a release
 
 Run `node --test scripts/release-versions.test.mjs` without npm installs, browser or analyzer
