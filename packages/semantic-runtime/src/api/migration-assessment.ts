@@ -11,7 +11,7 @@ import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import {
   SemanticRuntimeAnswerCoverage, SemanticRuntimeAnswerResult, type SemanticRuntimeAnalysisBasis, type SemanticRuntimeAnswer,
 } from './contracts.js';
-import type { SemanticFrameworkReport } from './framework-report.js';
+import { frameworkObservationKey, type SemanticFrameworkReport } from './framework-report.js';
 
 export const SEMANTIC_MIGRATION_AREAS = Object.freeze([
   'templates', 'expressions', 'bindings', 'conventions', 'i18n', 'routing', 'other',
@@ -40,6 +40,7 @@ export interface SemanticMigrationRow {
   readonly area: SemanticMigrationArea;
   readonly status: SemanticMigrationStatus;
   readonly rule: string;
+  readonly placement?: SemanticFrameworkObservation['placement'];
   /** Absolute path and half-open UTF-16 range; null for an unlocated rule gap. */
   readonly source: { readonly filePath: string; readonly start: number; readonly end: number } | null;
   readonly title: string;
@@ -213,6 +214,7 @@ type Source = NonNullable<SemanticMigrationRow['source']>;
 interface Site {
   readonly rule: string;
   readonly source: Source;
+  readonly placement?: SemanticFrameworkObservation['placement'];
   readonly active: SemanticFrameworkObservation[];
   readonly target: SemanticFrameworkObservation[];
   readonly equal: SemanticFrameworkObservation[];
@@ -227,18 +229,19 @@ function collectSites(
 ): Map<string, Site> {
   const sites = new Map<string, Site>();
   const files = new Map<string, string>();
-  function at({ rule, filePath, start, end }: Source & { readonly rule: string }): Site | undefined {
+  function at(observation: Source & Pick<SemanticFrameworkObservation, 'rule' | 'placement'>): Site | undefined {
+    const { rule, filePath, start, end, placement } = observation;
     if (!include(rule)) return undefined;
     let file = files.get(filePath);
     if (file == null) {
       file = canonicalTypeSystemPath(filePath);
       files.set(filePath, file);
     }
-    const key = JSON.stringify([rule, file, start, end]);
+    const key = frameworkObservationKey(observation, file);
     let site = sites.get(key);
     if (site == null) {
       site = {
-        rule, source: { filePath, start, end }, active: [], target: [], equal: [], beforeChanges: 0, afterChanges: 0,
+        rule, source: { filePath, start, end }, placement, active: [], target: [], equal: [], beforeChanges: 0, afterChanges: 0,
       };
       sites.set(key, site);
     }
@@ -331,7 +334,10 @@ function siteRow(id: string, site: Site): SemanticMigrationRow {
   const omit = status === 'changed' ? equal : [];
   if (multiple) why += ' Several readings share this range; individual contexts are not paired.';
   if (omit.length) why += ' Matching readings omitted: ' + omit.length + '.';
-  return { id, area, status, rule, source, title, before: readings(active, omit), after: readings(target, omit), why, review };
+  return {
+    id, area, status, rule, source, ...(site.placement ? { placement: site.placement } : {}),
+    title, before: readings(active, omit), after: readings(target, omit), why, review,
+  };
 }
 
 const checkEvidence: Record<SemanticMigrationArea, string> = {
@@ -372,7 +378,7 @@ function compareRows(a: SemanticMigrationRow, b: SemanticMigrationRow): number {
     || SEMANTIC_MIGRATION_AREAS.indexOf(a.area) - SEMANTIC_MIGRATION_AREAS.indexOf(b.area)
     || compare(a.source?.filePath ?? '', b.source?.filePath ?? '')
     || (a.source?.start ?? 0) - (b.source?.start ?? 0) || (a.source?.end ?? 0) - (b.source?.end ?? 0)
-    || compare(a.rule, b.rule);
+    || compare(a.rule, b.rule) || compare(a.placement?.key ?? '', b.placement?.key ?? '');
 }
 
 /** Pure projection of a single unpaged comparison. Callers retain the original

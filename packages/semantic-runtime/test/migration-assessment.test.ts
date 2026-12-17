@@ -48,6 +48,26 @@ function comparison(active: SemanticFrameworkSelection, target: SemanticFramewor
   } satisfies SemanticRuntimeAnswer<SemanticFrameworkReport>;
 }
 
+test('an unresolved mount cannot hide a change on the same line at another mount', () => {
+  const placed = (key: string, value: string, label = 'Same title'): SemanticFrameworkObservation => ({
+    ...at(8, value, value === '?' ? 'unknown' : 'known'),
+    placement: { key, label, filePath: path.join(root, 'routes.ts'), start: 5, end: 9 },
+  });
+  const a = placed('east', 'old');
+  const b = placed('west', '?');
+  const review = (reversed: boolean) => comparison(selection(one, ...reversed ? [b, a] : [a, b]),
+    selection(two, placed('west', 'old'), placed('east', 'new', 'Updated label')));
+  const result = review(false);
+  expect(result.value.changes).toHaveLength(1);
+  expect(result.value.changes[0]?.placement).toEqual(a.placement);
+  const assessment = assessFrameworkMigration(result);
+  expect(assessment.rows.map(row => [row.status, row.placement?.key])).toEqual([
+    ['changed', 'east'], ['unknown', 'west'],
+  ]);
+  expect(new Set(assessment.rows.map(row => row.id)).size).toBe(2);
+  expect(assessFrameworkMigration(review(true)).rows).toEqual(assessment.rows);
+});
+
 test('one row per rule and UTF-16 range; context multiplicity, incomplete sides and wording are not edits', () => {
   const active = selection(one,
     at(0, 'old'), at(0, 'same'), at(1, 'same'), at(1, 'same'), at(2, 'old'), at(2, '?', 'unknown'),
