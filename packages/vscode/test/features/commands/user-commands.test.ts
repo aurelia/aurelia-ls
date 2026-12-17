@@ -386,6 +386,7 @@ function createHarness(input: {
   const getFrameworkReport = vi.fn(async (_params: FrameworkReportParams, _token: CancellationToken): Promise<FrameworkReportResponse> =>
     ({ status: "unowned" }));
   const languageSession = {
+    folder: { uri: stubVscode.Uri.parse("file:///repo") },
     workspace: { key: "repo" }, client: {}, incarnation: 1, fileEvents: [stubVscode.workspace.createFileSystemWatcher("**/*")],
   };
   let changed: (() => void) | undefined;
