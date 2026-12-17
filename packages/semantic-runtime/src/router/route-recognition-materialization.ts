@@ -131,19 +131,22 @@ export class RouteRecognitionMaterializationProjectResult {
 
   /** One local endpoint including its remaining path, for contextual child resolution. */
   matchPrefix(context: RouteConfigContextModel, path: string) {
+    const matches = this.matchChain(context, path);
+    return matches?.length === 1 ? matches[0]! : null;
+  }
+
+  /** Eager registration can recognize the parent and child in one walk. */
+  matchChain(context: RouteConfigContextModel, path: string) {
     const key = context.recognizer.identityHandle;
     const graph = key == null ? null : this.graphs.get(key);
     if (graph == null) return null;
-    const routes = recognizePath(graph, path);
-    if (routes?.length !== 1) return null;
-    const route = routes[0]!;
-    return {
+    return recognizePath(graph, path)?.map(route => ({
       config: routeConfigIdentityForEndpoint(route.endpoint, graph),
       endpoint: route.endpoint,
       path: route.path,
       residue: route.residue,
       parameters: routeParameterValues(route.parameters),
-    };
+    })) ?? null;
   }
 
   readRecognizedRoutes(): readonly RecognizedRouteModel[] {
@@ -1099,7 +1102,12 @@ class EndpointRequirement {
         fulfilled: false,
       });
     }
-    for (const part of endpoint.path.split('/').filter((part) => part.length > 0 && !part.startsWith(':') && !part.startsWith('*'))) {
+    // The state graph indexes the complete deployment path. In the
+    // recognizer's backward walk each endpoint must satisfy only its own
+    // segments (EndpointRequirement uses endpoint.route.path). Requiring
+    // parent segments twice silently collapsed eager child matches.
+    const pattern = configurableRouteForEndpoint(endpoint, graph)?.path ?? endpoint.path;
+    for (const part of pattern.split('/').filter((part) => part.length > 0 && !part.startsWith(':') && !part.startsWith('*'))) {
       this.staticSegments.push({
         name: part,
         accumulated: '',

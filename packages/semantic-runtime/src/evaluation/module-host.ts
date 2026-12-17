@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import ts from 'typescript';
+import type { ProjectBootFrame } from '../boot/frames.js';
 import type { AuthoredSourceBoundary } from '../boot/source-boundary.js';
 import {
   type BootPackageManifest,
@@ -329,6 +330,18 @@ export class FileSystemEvaluationModuleSourceHost implements EvaluationModuleSou
   private unresolvedRelativeModules = 0;
   private unresolvedBareModules = 0;
 
+  static forProject(
+    project: ProjectBootFrame,
+    inputHost: SemanticRuntimeProjectInputHost,
+    policy?: EvaluationModuleResolutionPolicy,
+  ): FileSystemEvaluationModuleSourceHost {
+    return new FileSystemEvaluationModuleSourceHost(
+      project.rootDir, inputHost, project.compilerOptions.options, policy, project.authoredSources,
+      fileName => project.compilerOptions.optionsForFile(fileName),
+      (root, file) => project.workspacePackageSource(root, file),
+    );
+  }
+
   constructor(
     /** Root directory for relative module keys. */
     readonly rootDir: string,
@@ -341,6 +354,7 @@ export class FileSystemEvaluationModuleSourceHost implements EvaluationModuleSou
     /** Shared source-world membership authority; exact boot ownership/editability remains separate. */
     readonly authoredSources: AuthoredSourceBoundary | null = null,
     sourceOptions?: (fileName: string) => ts.CompilerOptions,
+    workspacePackageSource?: ProjectBootFrame['workspacePackageSource'],
   ) {
     this.fileSystem = new CachedEvaluationModuleHostFileSystem(inputHost);
     this.projectModules = new ProjectModuleResolver(
@@ -357,6 +371,7 @@ export class FileSystemEvaluationModuleSourceHost implements EvaluationModuleSou
       this.authoredSources,
       (fileName) => this.projectModules.moduleIdentityPath(fileName),
       this.moduleResolutionPolicy.externalPackageEntrypoints,
+      this.moduleResolutionPolicy.admitSourceShippedPackageEntrypoints ? workspacePackageSource : undefined,
     );
   }
 

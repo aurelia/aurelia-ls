@@ -66,6 +66,18 @@ test.each(["unavailable", "unrecognized"] as const)("does not promote a %s entry
   expect(item?.explanation).toContain("Check the selected file.");
 });
 
+test("the first screen distinguishes a selected-file match from a unique build", () => {
+  const importer = "/app/node_modules/@aurelia/runtime-html/dist/esm/index.mjs";
+  const active = { ...review, active: { ...review.active, packages: [{
+    ...edge, importer, kind: "dependency" as const, build: { state: "matched" as const, matches: [rc1, rc2], reason: "Shared file." },
+  }] } };
+  expect(frameworkChoices(active)[0]?.detail).toContain("Selected JS entries match · some shared across releases");
+  const entry = frameworkReviewItems(vscode, active, false, uri).packages.find(row => row.explanation);
+  expect(entry?.detail).toContain("from @aurelia/runtime-html/dist/esm/index.mjs");
+  expect(entry?.explanation).toContain(importer);
+  expect(frameworkChoices(review)[0]?.detail).not.toContain("entries match");
+});
+
 test("file focus keeps repeated sites, without moving project gaps or unavailable locations into the file", () => {
   const site = {
     id: "first", area: "templates", status: "changed", title: "Binding", rule: "let-underscores",

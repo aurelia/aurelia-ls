@@ -84,3 +84,99 @@ test('release reviews follow a contextual link and method per authored mount wit
     expect(review(rc2)).toEqual(before);
   } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
 }, 120_000);
+
+test('eager recognition ranks the entire chain instead of swallowing a child as a parameter', async () => {
+  const app = linkedRouterReviewApp();
+  const source = script.replace("{path:'sales',component:Section}", "{path:['sales','sales/:id'],component:Section}")
+    .replace("{basePath:'/'}", "{useEagerLoading:true}");
+  app.save('app.ts', source);
+  app.save('section.html', '<au-viewport></au-viewport>');
+  app.save('app.html', '<a load="sales/target">Child</a><au-viewport></au-viewport>');
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
+  try {
+    const projectKey = runtime.workspace.projects[0]!.projectKey;
+    const opened = await runtime.openApp({ projectKey, analysisDepth: 'binding-observation' });
+    expect(opened.emission.routeRecognition.readRecognizedRoutes().map(row => row.path)).toEqual(['sales','target']);
+    expect(opened.emission.routeTree.readRouteNodes().filter(row => row.parent).map(row => row.component?.localName))
+      .toEqual(['Section','Local']);
+    const review = (compareTo: typeof rc0 | typeof rc1) =>
+      assessFrameworkMigration(runtime.frameworkReport({ projectKey, compareTo })).rows;
+    const old = review(rc0);
+    expect(old.find(row => row.rule === 'router.eager-loading')).toMatchObject({
+      status: 'changed', after: expect.stringContaining('unsupported'),
+    });
+    expect(old.find(row => row.rule === 'router.link')).toMatchObject({
+      status: 'changed', before: expect.stringContaining('click Local'), after: expect.stringContaining('click Section id=target'),
+    });
+    expect(review(rc1).find(row => row.rule === 'router.link')?.status).toBe('unchanged');
+    app.save('app.ts', source.replace('useEagerLoading:true', 'useEagerLoading:false'));
+    expect(review(rc0).find(row => row.rule === 'router.link')).toMatchObject({
+      status: 'unchanged', before: expect.stringContaining('click Section id=target'),
+    });
+  } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
+}, 120_000);
+
+test('a named import can lose its API before any click; an unrelated service does not', async () => {
+  const app = linkedRouterReviewApp();
+  const source = script.replace('IRouter, IRouteContext', 'IRouter, IRouteContext, IContextRouter as Context')
+    .replace('go(){', "ctx = resolve(Context); scoped(){return this.ctx.load('target');} go(){")
+    + "\nimport { IContextRouter as Unrelated } from './mock';";
+  app.save('app.ts', source);
+  app.save('mock.ts', 'export const IContextRouter = 1;');
+  app.save('section.html', section);
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
+  try {
+    const projectKey = runtime.workspace.projects[0]!.projectKey;
+    const compare = (compareTo: typeof rc0 | typeof rc1) =>
+      assessFrameworkMigration(runtime.frameworkReport({ projectKey, compareTo })).rows.filter(r => r.rule === 'router.context');
+    const old = compare(rc0);
+    expect(old.find(row => row.source?.start === source.indexOf('IContextRouter'))).toMatchObject({
+      status: 'changed', after: expect.stringContaining('No IContextRouter export'),
+    });
+    expect(old.some(row => row.source?.start === source.lastIndexOf('IContextRouter'))).toBe(false);
+    expect(compare(rc1).some(row => row.status === 'changed')).toBe(false);
+  } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
+}, 90_000);
+
+test('a hash under a deployment base, disabled href and a custom receiver have independent consequences', async () => {
+  const app = linkedRouterReviewApp();
+  const source = script
+    .replace("{path:'sales',component:Section}", "{path:'',component:Section}")
+    .replace("{basePath:'/'}", "{basePath:'/book/', useUrlFragmentHash:true, useHref:false}")
+    .replace('@route({routes:[', "@customElement({name:'ticket-link',template:'Ticket'}) class Ticket {href='';}\n@route({routes:[")
+    .replace('StandardConfiguration,RouterConfiguration.customize', 'StandardConfiguration,Ticket,RouterConfiguration.customize')
+    .replace('class App {}', `class App {
+      router = resolve(IRouter);
+      go() { return this.router.load('/target?via=a%20b',{queryParams:{z:'q &r'}}); }
+    }`);
+  app.save('app.ts', source);
+  app.save('section.html', '<au-viewport></au-viewport>');
+  const markup = '<a as-element="ticket-link" load="target">Ticket</a>\n<a href="target">Native</a>\n<au-viewport></au-viewport>';
+  app.save('app.html', markup);
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
+  try {
+    const projectKey = runtime.workspace.projects[0]!.projectKey;
+    const compare = (compareTo: typeof rc0 | typeof rc1) =>
+      assessFrameworkMigration(runtime.frameworkReport({ projectKey, compareTo })).rows;
+    const old = compare(rc0);
+    expect(old.find(row => row.rule === 'router.hash-root')).toMatchObject({
+      status: 'changed', after: expect.stringContaining('AUR3500'),
+    });
+    expect(old.find(row => row.rule === 'router.empty-parent')?.status).toBe('changed');
+    expect(old.find(row => row.rule === 'router.load-receiver')).toMatchObject({
+      status: 'changed', after: expect.stringContaining('instruction tree'),
+    });
+    expect(old.find(row => row.rule === 'router.link' && row.source?.start === markup.indexOf('load='))?.status).toBe('unknown');
+    expect(old.find(row => row.rule === 'router.link' && row.source?.start === markup.indexOf('href='))).toMatchObject({
+      status: 'changed', before: expect.stringContaining('/book/#/target'), after: expect.stringContaining('writes /#/target'),
+    });
+    expect(old.find(row => row.source?.start === source.indexOf("'/target?via"))).toMatchObject({
+      status: 'unchanged', after: expect.stringContaining('/book/#/target?via=a+b&z=q+%26r'),
+    });
+    const middle = compare(rc1);
+    expect(middle.find(row => row.rule === 'router.load-receiver')?.status).toBe('unchanged');
+    expect(middle.find(row => row.rule === 'router.hash-root')?.status).toBe('changed');
+    app.save('app.ts', source.replace("'/book/'", "'/'"));
+    expect(compare(rc1).find(row => row.rule === 'router.hash-root')?.source).toBeNull();
+  } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
+}, 120_000);

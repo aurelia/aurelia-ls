@@ -1336,13 +1336,10 @@ class StaticProjectEvaluationFrame {
     private readonly ambientAccess: StaticEvaluationAmbientGlobalAccess | null,
     private readonly started: number,
   ) {
-    this.host = new FileSystemEvaluationModuleSourceHost(
-      this.project.rootDir,
+    this.host = FileSystemEvaluationModuleSourceHost.forProject(
+      this.project,
       this.inputReadScope.host,
-      this.project.compilerOptions.options,
       this.options.moduleResolutionPolicy,
-      this.project.authoredSources,
-      fileName => this.project.compilerOptions.optionsForFile(fileName),
     );
     const ambientGlobals = this.ambientAccess == null
       ? measureStaticProjectEvaluationPhase(

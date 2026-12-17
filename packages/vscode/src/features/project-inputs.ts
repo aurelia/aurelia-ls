@@ -139,7 +139,10 @@ export function projectInputScope(
       listeners.add(listener);
       return { dispose() { listeners.delete(listener); } };
     };
-    return { get revision() { return revision; }, dispose, editInputsCurrent, currentAfterOpen, onDidChange };
+    const monitor = (subscribe: (invalidate: () => void) => Disposable) => {
+      if (!retired && !token?.isCancellationRequested) subscriptions.push(subscribe(advance));
+    };
+    return { get revision() { return revision; }, dispose, editInputsCurrent, currentAfterOpen, onDidChange, monitor };
   };
 
   return { sameSession, watch };

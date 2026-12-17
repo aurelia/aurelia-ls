@@ -8,6 +8,7 @@ import type { OwnContribution } from "../../core/feature.js";
 import { unsynchronizedReviewInput } from "../project-inputs.js";
 import { frameworkChoices, frameworkReviewItems, type FrameworkView } from "./framework-review-items.js";
 import { frameworkPick } from "./framework-pick.js";
+import { watchFrameworkEntries } from "./framework-entry-watch.js";
 import { projectReviewCommand, projectReviewSession } from "./project-review.js";
 import type { createRouterMigrationReview } from "./review-router-migration.js";
 import { showRouterDetails } from "./router-details.js";
@@ -110,6 +111,14 @@ async function reviewFramework(
   intent.app = { projectKey: initial.projectKey, projectRootUri: initial.projectRootUri };
   const initialGuard = session.guard(initial, reviewLocations(initial));
   if (!initialGuard?.ready()) return notice(changed);
+  const owner = ctx.languageClient.sessionForUri(params.uri);
+  if (owner?.folder.uri.scheme === "file") {
+    const files = initial.active.packages.flatMap(edge => [edge.runtimeFile, edge.manifest]);
+    inputs.monitor(invalidate => watchFrameworkEntries(owner.folder.uri.fsPath, files, file => {
+      const session = ctx.languageClient.sessionForUri(vscode.Uri.file(file));
+      return session?.client === owner.client && session.incarnation === owner.incarnation;
+    }, invalidate));
+  }
 
   const choices = frameworkChoices(initial, initialGuard.unsaved);
   const remembered = intent.target === undefined ? undefined : choices.find(item => item.compareTo === intent.target);

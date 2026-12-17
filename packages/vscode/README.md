@@ -336,9 +336,20 @@ paired-tag editing and folding directly in templates.
 ### Review the framework version
 
 Open a template, script or `aurelia.project.json` and run **Aurelia: Review
-Framework Version**. **Inspect active interpretation** shows which packages
-the app imports and which rules the extension uses. Check the version the
-import actually resolved, especially if several apps share the workspace.
+Framework Version**. **Inspect active interpretation** shows which rules the
+editor uses. A development profile can change those rules without installing
+anything.
+
+**In this source build, after 0.6.0:** use **Choose App…** if you have several
+apps. Without an active source, start the command in an active workspace and
+choose an app. The editor opens a file it can associate with that app.
+
+Select **Inspect packages by importer**. If the manifest says RC.2 but a
+compiler entry matches RC.0 and RC.1, don't pick one of those two versions by
+guessing. Check the importing file and the selected JavaScript path. Look for
+a patch, link, preview request or stale install. A match concerns that entry,
+not the entire package or the file your build runs. A type-only import doesn't
+establish a runtime version.
 
 **Compare with** lets you ask about the same source under different rules.
 For example, compare RC.1 with RC.2 on this line:
@@ -362,13 +373,15 @@ For a [worked RC upgrade and rollback](https://github.com/aurelia/aurelia-ls/blo
 change the name on a shipping label. One release shows the right name
 but misses the correction. Another records the change but shows the buyer.
 
-**Using a [source build](https://github.com/aurelia/aurelia-ls/blob/main/docs/development.md#try-an-edit-in-vs-code)?**
-Compared with the published 0.6.0 extension, this checkout adds
-**Inspect packages by importer**. An entry can match several releases.
-Use **Choose App…** if the selected project is wrong, or **Show active
-file only** to narrow the results in that project. If a link has a
-separate result for each parent, **Open Placement** goes to that context;
-**Open Source** goes to the link. Use **Recheck** after a change.
+In the source build, **Show active file only** lists just the sites located
+in that file. Go **Back to whole app** to check other consumers and gaps.
+The same line can have different effects in two routes. **Open Placement**
+goes to the registration when its source is available.
+
+Choose **Recheck** after a dependency change. The editor withdraws results
+when it notices a change, but file events can be missed. Recheck reads the
+current inputs, including synchronized unsaved edits, and keeps your
+comparison for the same app. **Choose comparison** returns to the targets.
 
 If you're developing against an unpublished build that reports the version
 of an earlier release, see [Framework versions](https://github.com/aurelia/aurelia-ls/blob/main/docs/framework-versions.md)
