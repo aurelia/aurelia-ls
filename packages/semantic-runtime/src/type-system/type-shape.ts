@@ -327,7 +327,7 @@ export class CheckerTypeShape {
     readonly origin: CheckerTypeProjectionOrigin,
     /** Display string for traces and candidate labels. */
     readonly display: string,
-    /** Members visible on this type projection. */
+    /** String-keyed members visible on this type projection, not lexical private slots or symbol keys. */
     readonly members: readonly CheckerTypeMember[],
     /** Value type reached by dynamic keyed access, when the projection can prove one. */
     readonly indexedValueType: CheckerTypeReference | null,
