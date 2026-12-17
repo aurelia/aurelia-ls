@@ -4,7 +4,7 @@ import { templateRenameDestinationConflict } from './template-rename-destination
 import { notificationRename } from './notification-rename.js';
 import { watcherRenameEvidence } from './watcher-rename.js';
 import { controllerRenameConflict } from './controller-rename-conflict.js';
-import { letDeclarationRename, letMemberMayParticipate, uncertainLetAtCursor, uncertainLetDestination } from './let-authority.js';
+import { letAccessMayParticipate, letDeclarationRename, uncertainLetAtCursor, uncertainLetDestination } from './let-authority.js';
 import { uncertainLetAccess, uncertainLetMessage, uncertainLetTargets, type UncertainLetTarget } from '../template/let-target-authority.js';
 import { CheckerTypeShapeAccess } from '../type-system/checker-type-shape-access.js';
 import ts from 'typescript';
@@ -1036,10 +1036,16 @@ export class SemanticAppTemplateQueries {
       includeHandles(query.detail ?? SemanticRuntimeDetail.Compact),
       query.diagnosticProjection,
     );
+    const atCursor = diagnostics.filter(diagnostic => diagnosticContainsCursor(diagnostic, cursor));
+    const uncertain = atCursor.some(diagnosticHasViewModelMemberDeclarationPlan) && this.uncertainLetCursor(query);
+    if (uncertain) {
+      const message = uncertainLetMessage(uncertain.target);
+      return answer(SemanticRuntimeAnswerResult.Answered, message, { displayText: message, rows: [] }, {
+        selection: SemanticRuntimeAnswerSelection.Ambiguous, coverage: SemanticRuntimeAnswerCoverage.Open,
+      });
+    }
     const actions = uniqueTemplateCodeActionRows(
-      diagnostics
-        .filter((diagnostic) => diagnosticContainsCursor(diagnostic, cursor))
-        .map((diagnostic) => templateCodeActionForDiagnostic(this.store, this.emission, diagnostic))
+      atCursor.map((diagnostic) => templateCodeActionForDiagnostic(this.store, this.emission, diagnostic))
         .filter((row): row is SemanticTemplateCodeActionRow => row != null),
     );
 
@@ -1847,12 +1853,10 @@ export class SemanticAppTemplateQueries {
         targetSourceAddressHandle,
       );
       const risk = site.uncertainLet;
-      const node = site.resolution.occurrence.expression;
-      const hidden = risk && !targetLink && (node.$kind === 'AccessScope' || node.$kind === 'CallScope')
-        && node.name.name === selectedMemberName
-        && letMemberMayParticipate(this.store, new CheckerTypeShapeAccess(this.store, this.emission.templates.expressionWorld.projector),
-          risk, selectedMemberName, source => observedTargetSources.some(target => sourceReferencesMatchExactSpan(source, target)),
-          (site.resolution.authoredScopeAncestor ?? 0) > 0);
+      const hidden = risk && !targetLink
+        && letAccessMayParticipate(this.store, new CheckerTypeShapeAccess(this.store, this.emission.templates.expressionWorld.projector),
+          risk, site.resolution, selectedMemberName,
+          source => observedTargetSources.some(target => sourceReferencesMatchExactSpan(source, target)));
       if (risk && (targetLink || hidden)) {
         candidateRows.push(templateReferenceRowForRuntimeExpressionAccess(
           this.store, site, selectedMemberName, targetSource, null, handles, SemanticTemplateReferenceCandidateReason.TargetOpen,
