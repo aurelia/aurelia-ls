@@ -45,7 +45,7 @@ export function frameworkChoices(review: FrameworkReview, unsaved = false): Choi
     {
       label: "Inspect active interpretation",
       description: [activeCoverage(review), unsaved && "unsaved files", review.active.label].filter(Boolean).join(" · "),
-      detail: packageSummary(review.installed), compareTo: null,
+      detail: packageSummary(review.installed, review.active.packages), compareTo: null,
     },
     { ...packageLink(review), compareTo: null, packages: true },
     ...review.targets.filter(target => target.profile !== review.active.profile).map(target => ({
@@ -100,7 +100,7 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
       label: counts(review.counts),
       description: [coverage, draft].filter(Boolean).join(" · "),
       detail: routerOnly ? "Router rules only · may overlap navigation sites · do not add these counts"
-        : `${packageSummary(review.installed)} · Counted per rule and site`,
+        : `${packageSummary(review.installed, active.packages)} · Counted per rule and site`,
       explanation: [
         review.summary, ...(routerOnly ? [] : [review.installed.summary]), ...review.limitations,
         ...review.areas.map(row => `${row.area}: ${counts(row.counts)}`),
@@ -118,7 +118,7 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
   } else {
     items.push({
       label: "Active interpretation", description: [activeCoverage(review), draft].filter(Boolean).join(" · "),
-      detail: packageSummary(review.installed),
+      detail: packageSummary(review.installed, active.packages),
       explanation: [
         `Active: ${identity(active)}`, review.installed.summary,
         ...(review.coverage === "truncated" ? ["Source discovery was truncated. Some files may be missing."] : []),
