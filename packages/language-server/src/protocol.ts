@@ -1930,6 +1930,7 @@ export type RenameFromTsResponse = RenamePreparation & {
 } | {
   status: "refused";
   reason: string;
+  editBlocker?: SemanticTemplateRenameResult["editBlocker"];
   selectedMemberName?: string;
   message: string;
   templateReferenceCount: number;
@@ -1939,6 +1940,7 @@ export type RenameFromTsResponse = RenamePreparation & {
 } | {
   status: "blocked";
   reason: string;
+  editBlocker?: SemanticTemplateRenameResult["editBlocker"];
   selectedMemberName?: string;
   message: string;
   failures?: readonly string[];

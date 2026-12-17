@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import ts from 'typescript';
 import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
 import { compareRouterLink } from './router-comparison.js';
+import { uncertainLetAtCursor } from './let-authority.js';
+import { uncertainLetMessage } from '../template/let-target-authority.js';
 import type { SemanticRuntimeProjectInputRead } from '../kernel/project-input.js';
 import type { SemanticRouterMigrationTarget } from '../framework/versions.js';
 
@@ -477,6 +479,21 @@ export function readSemanticTemplateCursorInfo(
     diagnosticProjection,
     routerComparison,
   );
+  for (const selection of readContext.selections) {
+    const risk = uncertainLetAtCursor(store, selection.resource, readContext.locus.cursor);
+    if (!risk) continue;
+    const message = uncertainLetMessage(risk.target);
+    // Keep the conditional reading, not a declaration destination. In a
+    // bindable expression a null member alone would fall through to the
+    // attribute or element definition, which doesn't own this token either.
+    return publicAnswer<SemanticTemplateCursorInfoResult>(SemanticRuntimeAnswerResult.Answered, message, {
+      ...read.value, displayText: message, activeSource: risk.source,
+      selectedMember: null, selectedMemberName: null, selectedCall: null, selectedExpression: null,
+      selectedDefinition: null, selectedBindable: null, selectedRouteTarget: null, memberOwnerType: null,
+      uncertainty: { category: 'let-target-unverified', affectedDomain: 'member', affectedLocus: 'selected-member' },
+      missingInputs: [...read.missingInputs, 'let-target:unverified'],
+    }, { selection: SemanticRuntimeAnswerSelection.Ambiguous, coverage: SemanticRuntimeAnswerCoverage.Open });
+  }
   const sharedOwnerContexts = readContext.selections.length === 1 ? undefined : readContext.selections.map(selection =>
     selection === readContext.selection
       ? ownerContext(store, selection, read.value)
