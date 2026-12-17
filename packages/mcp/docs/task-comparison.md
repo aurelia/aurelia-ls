@@ -360,6 +360,11 @@ package and rule views below.
   [matching releases](../../../docs/framework-versions.md#when-the-compiler-matches-more-than-one-release)
   for the selected JavaScript entry. A blank filtered page doesn't prove
   the package is absent.
+- **Why a warning on a match?** If `installed.variantIssues` is nonzero,
+  look for `build.variantIssues` on the package rows. These paths are
+  relative to the package. Check which entry your build actually uses.
+  A missing development file doesn't invalidate a match on the production
+  entry.
 - **Which rules apply?** The initial framework summary can show a sample.
   Follow `rulesCall` when offered or ask for `view: "rules"` to page through
   project rules. An enabled rule doesn't prove that a template uses it.
