@@ -68,14 +68,25 @@ test.each(["unavailable", "unrecognized"] as const)("does not promote a %s entry
 
 test("the first screen distinguishes a selected-file match from a unique build", () => {
   const importer = "/app/node_modules/@aurelia/runtime-html/dist/esm/index.mjs";
-  const active = { ...review, active: { ...review.active, packages: [{
+  const active = { ...review, installed: { ...review.installed, sharedEntries: 1 }, active: { ...review.active, packages: [{
     ...edge, importer, kind: "dependency" as const, build: { state: "matched" as const, matches: [rc1, rc2], reason: "Shared file." },
   }] } };
-  expect(frameworkChoices(active)[0]?.detail).toContain("Selected JS entries match · some shared across releases");
+  expect(frameworkChoices(active)[0]?.detail).toContain("Selected JS entries match · shared across releases: 1");
   const entry = frameworkReviewItems(vscode, active, false, uri).packages.find(row => row.explanation);
   expect(entry?.detail).toContain("from @aurelia/runtime-html/dist/esm/index.mjs");
   expect(entry?.explanation).toContain(importer);
   expect(frameworkChoices(review)[0]?.detail).not.toContain("entries match");
+});
+
+test.each(["build", "serve", "both"] as const)("warns about a %s Vite remap even on a matched analyzer entry", viteRemap => {
+  const active = { ...review, installed: { ...review.installed, remapped: [edge.name] },
+    active: { ...review.active, packages: [{
+      ...edge, viteRemap, build: { state: "matched" as const, matches: [rc2], reason: "Selected file matches." },
+    }] } };
+  expect(frameworkChoices(active)[0]?.detail).toContain("Vite may redirect imports");
+  const item = frameworkReviewItems(vscode, active, false, uri).packages[2]!;
+  expect(item.description).toContain(viteRemap === "both" ? "build and serve" : viteRemap);
+  expect(item.explanation).toMatch(/Vite alias[\s\S]+doesn't follow[\s\S]+Selected file matches/u);
 });
 
 test("warns about a different build condition without declaring the selected file a conflict", () => {

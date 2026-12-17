@@ -735,6 +735,26 @@ describe("RenameFeature", () => {
     expect(h.warnings.at(-1)).toContain("changed");
   });
 
+  test("puts the let-specific next action before clipped details without letting the native provider take over", async () => {
+    const h = createContext();
+    await activateFeature(h.ctx);
+    const provider = h.providers[0]!;
+    const document = createDocument("html", "file:///app.html", 7, "<p>${gateCode}</p>");
+    const position = new StubPosition(0, 7);
+    const detail = "The compiler could bind <let> to 'gate_code' or 'gateCode'.";
+    const failure = Object.assign(new Error(detail), { data: {
+      reason: "unresolved-candidates", editBlocker: "let-target-unverified",
+      selectedMemberName: "gateCode", candidates: [], mappingFailures: [],
+    } });
+    vi.mocked(h.ctx.lsp.prepareTemplateRename).mockRejectedValueOnce(failure);
+    expect(await provider.prepareRename(document, position)).toBeDefined();
+    expect(await provider.provideRenameEdits(document, position, "reserveGate")).toEqual(new StubWorkspaceEdit());
+    expect(h.warnings[0]).toMatch(/^No rename: uncertain <let>\. Run Review Framework Version\./u);
+    expect(h.warnings[0]).toContain(detail);
+    expect(h.warnings.at(-1)).toEqual(h.warnings[0]);
+    expect(h.ctx.lsp.renameTemplate).not.toHaveBeenCalled();
+  });
+
   test("attributes a declaration veto to its exact subject and remembers it only for that attempt", async () => {
     const h = createContext();
     await activateFeature(h.ctx);

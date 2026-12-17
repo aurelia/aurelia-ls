@@ -5438,8 +5438,8 @@ export interface SemanticTemplateRenameResult {
   readonly displayText: string;
   readonly status: SemanticTemplateRenameStatus | `${SemanticTemplateRenameStatus}`;
   readonly reason: SemanticTemplateRenameUnavailableReason | `${SemanticTemplateRenameUnavailableReason}` | null;
-  /** Only when the resource's authored declaration itself is outside this project's edit scope. */
-  readonly editBlocker?: 'resource-declaration-not-editable';
+  /** Specific, owner-reported qualification for a refusal; never infer one from the error text. */
+  readonly editBlocker?: 'resource-declaration-not-editable' | 'let-target-unverified';
   readonly selectedMemberName: string | null;
   readonly placeholder: string | null;
   readonly targetSource: SemanticSourceReference | null;
@@ -5607,6 +5607,7 @@ export type SemanticTemplateCursorDiagnosticPresentation =
   };
 
 export type SemanticTemplateCursorUncertaintyCategory =
+  | 'let-target-unverified'
   | 'type-information-incomplete'
   | 'resource-availability-incomplete'
   | 'dynamic-route-target'

@@ -170,9 +170,16 @@ test("framework review follows the exact project, captured buffers and nested co
     const before = await diagnostics();
     expect(before.some(row => row.range.start.line === 1 && row.range.start.character === html.split("\r\n")[1]!.indexOf("orderId"))).toBe(true);
     const ordinary = await hover();
-    expect(ordinary).toContain("order_id");
+    expect(ordinary).toContain("selected <let> rule uses 'order_id'");
+    expect(ordinary).toContain("another build could use 'orderId'");
     const live = await localTools("order_id");
-    expect(live).toEqual({ completions: ["order_id"], definitions: [{ uri: normalizedUriPath(template), range: site.source!.range }] });
+    expect(live.completions).toEqual(["order_id"]);
+    expect(live.definitions ?? []).toEqual([]);
+    const stable = await localTools("plainName");
+    expect(stable.definitions).toEqual([{
+      uri: normalizedUriPath(template),
+      range: { start: positionAt(html, html.indexOf("plain-name")), end: positionAt(html, html.indexOf("plain-name") + 10) },
+    }]);
     const hypothetical = await review(template, rc1);
     expect(hypothetical.changes.some(row => row.rule === "let-underscores")).toBe(true);
     expect(await localTools("order_id")).toEqual(live);

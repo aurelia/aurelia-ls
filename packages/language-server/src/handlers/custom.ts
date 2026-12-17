@@ -813,6 +813,7 @@ export async function handleRenameFromTs(
       status: refused ? "refused" : "blocked",
       reason,
       message,
+      ...(answer.value.editBlocker && { editBlocker: answer.value.editBlocker }),
       ...(answer.selection === SemanticRuntimeAnswerSelection.Exact && activeSource && selectedMemberName ? { selectedMemberName } : {}),
       templateReferenceCount,
       typeScriptReferenceCount,
