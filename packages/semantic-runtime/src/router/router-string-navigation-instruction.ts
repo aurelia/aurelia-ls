@@ -3,6 +3,28 @@ import {
   type ParsedRouteExpression,
 } from './route-expression-parser.js';
 
+/**
+ * BrowserLocationManager runs before RouteContext consumes string prefixes.
+ * Before #2443 it removed any matching prefix, even the root slash in
+ * "/target" and the "/app" in "/apple". Object components and path
+ * generators are not location strings and must not pass through here.
+ */
+export function routerLocationInput(
+  value: string, basePath: string | null, hash: boolean, normalizedPaths: boolean,
+): string {
+  const base = (basePath ?? '').replace(/\/$/u, '') || '/';
+  const absolute = value.startsWith('/');
+  if (value.startsWith(base) && (!normalizedPaths || base === '/' || value.length === base.length
+    || /[/?#]/u.test(value[base.length]!))) {
+    value = value.slice(base.length);
+  }
+  if (hash && value.startsWith('#')) value = value.slice(1);
+  const end = value.search(/[?#]/u);
+  const path = end < 0 ? value : value.slice(0, end);
+  const text = path.replace(/\/(?:index\.html)?$/u, '') + value.slice(path.length);
+  return normalizedPaths && absolute && !text.startsWith('/') ? '/' + text : text;
+}
+
 /** Prefix family handled by RouteContext.createViewportInstructions before RouteExpression parsing. */
 export enum RouterStringNavigationInstructionPrefixKind {
   /** No context-relative prefix; the string can be parsed as-is. */

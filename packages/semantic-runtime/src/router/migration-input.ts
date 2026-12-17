@@ -22,10 +22,15 @@ export interface MigrationInput {
   readonly excluded?: 'not-ours' | 'gap' | 'unknown';
   readonly reason?: string | null;
   readonly contract?: boolean;
+  /** Source proof for the call, including unsupported navigation options.
+   * Never authorizes a change to the call or a stronger destination claim. */
+  readonly call?: ImperativeNavigationInput;
   readonly bound?: boolean;
   readonly companionParams?: boolean;
   readonly compound?: boolean;
   readonly customAttribute?: boolean;
+  /** The selected load writes the component property rather than a DOM attribute. */
+  readonly customReceiver?: boolean;
   /** A reviewable expression need not be an independently editable source. */
   readonly editProblem?: string;
   readonly native?: 'browser' | 'download' | 'new-window' | 'non-anchor' | 'disabled-href';

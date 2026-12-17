@@ -20,6 +20,8 @@ export interface Match {
   readonly legacyPath: string;
   readonly query: string;
   readonly guarded?: boolean;
+  /** An encoded parameter crossed a parent recognizer before final dispatch. */
+  readonly encodedResidue?: boolean;
 }
 
 export interface Miss {
@@ -194,8 +196,11 @@ export class NavigationResolver {
             if (raw === '.' || raw === '..') return open('A dot segment can be normalized by the browser or rejected by path generation.');
             if (raw.includes('%')) return open('A percent-encoded parameter may be decoded again or fail URI decoding in the original router.');
           }
+          // #2355: serialization started using RecognizedRoute.path.
+          const path = !preview && routerInterpretation(scope.options.activeProfile)?.serializeRecognizedPath
+            ? result.path.replace(/^\/|\/$/gu, '') : result.path;
           const picked = this.select(scope, route, component ? 'component' : 'id', result.endpoint.path,
-            result.path, Object.fromEntries(result.consumed), viewport, preview,
+            path, Object.fromEntries(result.consumed), viewport, preview,
             new URLSearchParams([...result.query]).toString());
           if (picked.kind !== 'match') return picked;
           if (!best || result.consumed.size > Object.keys(best.destination.parameters).length) best = picked;
@@ -237,10 +242,25 @@ export class NavigationResolver {
         && (preview || routerInterpretation(scope.options.activeProfile)?.fullResidueChildren === true))) {
         const params = Object.fromEntries(hit.parameters.flatMap(param =>
           param.isResidue || param.value == null ? [] : [[param.name, param.value]]));
-        const first = this.select(scope, route, 'path', hit.endpoint.path, hit.path, params,
+        let parentPath = hit.path;
+        const rules = routerInterpretation(scope.options.activeProfile);
+        const encoded = hit.residue?.includes('%');
+        if (!preview && rules && !rules.encodedResidue && encoded && hit.residue) {
+          // Before recognizer #2401 the parent used the decoded child
+          // residue to slice an encoded path. RC.0 used the decoded
+          // length, RC.1 kept the whole path on a failed endsWith().
+          // The child still parses the original instruction segments.
+          if (depth !== 0 || !/^[\w-]+$/u.test(hit.path)
+            || !/^[\w-]+\/(?:[\w.-]|%20|%25)+$/u.test(hit.residue)) {
+            return open('An encoded child path can corrupt the written URL in this recognizer. Test navigation, copy and reload.');
+          }
+          parentPath = rules.serializeRecognizedPath ? text : text.slice(0, -decodeURIComponent(hit.residue).length - 1);
+        }
+        const first = this.select(scope, route, 'path', hit.endpoint.path, parentPath, params,
           hit.residue ? null : viewport, preview);
         if (first.kind !== 'match' || !hit.residue) return first;
-        return this.descend(first, hit.residue, viewport, preview, oldGrammar, allowFallback, depth);
+        const child = this.descend(first, hit.residue, viewport, preview, oldGrammar, allowFallback, depth);
+        return encoded && child.kind === 'match' ? { ...child, encodedResidue: true } : child;
       }
     }
     if (scope.children.some(deferred)) return open('Lazy registration may change lookup; recheck after discovery.');

@@ -6,6 +6,7 @@ import { ContainerResolverSlot } from '../di/container-slot.js';
 import { ResolverStrategy } from '../di/resolver.js';
 import { RegistrationStrategy, ResolverRegistrationAdmission } from '../registration/registration-admission.js';
 import { NavigationImports } from './imperative-imports.js';
+import { routerInterpretation } from './interpretation.js';
 import type { IdentityHandle, ProductHandle } from '../kernel/handles.js';
 import type { KernelStore } from '../kernel/store.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
@@ -67,15 +68,25 @@ export function imperativeRegistrationProblem(
   options: RouterOptionsModel | null,
   provider = options && routerProviderProblem(app, options),
 ): string | null {
+  const problem = imperativeServiceProblem(app, input, options, provider);
+  if (problem != null) return problem;
+  return input.receiver === 'IContextRouter' && routerInterpretation(options?.activeProfile)?.contextRouter === false
+    ? 'The registered RC.0 router does not supply IContextRouter.' : null;
+}
+
+/** Distinguish an unavailable API from an unverified registration. */
+export function imperativeServiceProblem(
+  app: AureliaAppWorldProjectEmission,
+  input: ImperativeNavigationInput,
+  options: RouterOptionsModel | null,
+  provider: string | null,
+): string | null {
   if (options == null) return 'No single active RouterConfiguration registration was established for this app.';
   if (options.registrationProblem != null) return options.registrationProblem;
   if (provider != null || input.kind === 'guard') return provider;
   const root = app.appWorld.configuration.appRoots.find(row => row.productHandle === options.appRoot.productHandle);
   if (input.needsHydratedContext && input.ownerIdentity != null && root?.component?.identityHandle === input.ownerIdentity) {
     return 'The root routing context is installed after root construction. Check immediate context injection; use a deferred lookup.';
-  }
-  if (input.receiver === 'IContextRouter' && options.activeProfile === '2.0.0-rc.0') {
-    return 'The registered RC.0 router does not supply IContextRouter.';
   }
   // resolve() consults a module-local current container. A second kernel,
   // even with the same version, cannot share the activating app's ambient state.
@@ -88,16 +99,22 @@ export function imperativeRegistrationProblem(
       }
     }
   }
+  const manifest = registeredRouterManifest(app, options);
+  if (input.routerManifest == null || manifest == null) {
+    return 'Cannot verify that the injected router comes from the registered package instance.';
+  }
+  if (canonicalTypeSystemPath(input.routerManifest) !== canonicalTypeSystemPath(manifest)) {
+    return 'The injected router and RouterConfiguration resolve to different package instances. Check the dependency graph.';
+  }
+  return null;
+}
+
+export function registeredRouterManifest(app: AureliaAppWorldProjectEmission, options: RouterOptionsModel): string | null {
   const operation = app.appWorld.diWorld.registrationOperations.find(row =>
     row.productHandle === options.registrationProductHandle);
   const source = operation == null ? null
     : app.appWorld.configuration.evaluationBindings.runtimeValueSourceNodeForProduct(operation.admission.productHandle);
-  const registration = registeredRouterEdge(app.typeSystem, source);
-  if (input.routerManifest == null || registration?.manifest == null) {
-    return 'Cannot verify that the injected router comes from the registered package instance.';
-  }
-  return canonicalTypeSystemPath(input.routerManifest) === canonicalTypeSystemPath(registration.manifest) ? null
-    : 'The injected router and RouterConfiguration resolve to different package instances. Check the dependency graph.';
+  return registeredRouterEdge(app.typeSystem, source)?.manifest ?? null;
 }
 
 export function collectImperativeNavigation(

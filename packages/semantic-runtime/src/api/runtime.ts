@@ -1153,7 +1153,7 @@ export class SemanticRuntime {
   ): SemanticFrameworkSelection {
     return this.withInspectionApp(plan, receipt, signal, 'allow-exact', (app, emission) => {
       const framework = emission.framework;
-      const observations = routerFrameworkObservations(app.runtime.workspace.store, emission);
+      const observations = routerFrameworkObservations(app.runtime.workspace.store, emission, signal);
       return { ...framework, observations: [...framework.observations, ...observations] };
     });
   }
