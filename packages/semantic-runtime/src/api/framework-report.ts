@@ -16,6 +16,7 @@ export interface SemanticFrameworkReportRequest {
 
 /** A difference in observed behavior at one absolute, half-open UTF-16 source range. */
 export interface SemanticFrameworkChange {
+  readonly placement?: SemanticFrameworkObservation['placement'];
   readonly rule: string;
   readonly filePath: string;
   readonly start: number;
@@ -36,6 +37,17 @@ export interface SemanticFrameworkReport {
   /** Active observations matched to a known equal value at the same site. Empty without a comparison. */
   readonly unchanged: readonly SemanticFrameworkObservation[];
   readonly summary: string;
+}
+
+/** Use one identity for comparison, aggregation and the public row ID.
+ * Keep the original grouping for observations without a proved placement. */
+export function frameworkObservationKey(
+  { rule, filePath, start, end, placement }: Pick<SemanticFrameworkObservation, 'rule' | 'filePath' | 'start' | 'end' | 'placement'>,
+  canonicalFile = canonicalTypeSystemPath(filePath),
+): string {
+  const key = [rule, canonicalFile, start, end];
+  if (placement) key.push(placement.key);
+  return JSON.stringify(key);
 }
 
 export function frameworkSelectionIsOpen(selection: SemanticFrameworkSelection): boolean {
@@ -77,8 +89,7 @@ function compareFrameworkObservations(
 ): Pick<SemanticFrameworkReport, 'changes' | 'unchanged'> {
   const sites = new Map<string, ObservationSite>();
   const add = (side: keyof ObservationSite, observation: SemanticFrameworkObservation): void => {
-    const { rule, filePath, start, end } = observation;
-    const key = JSON.stringify([rule, canonicalTypeSystemPath(filePath), start, end]);
+    const key = frameworkObservationKey(observation);
     let site = sites.get(key);
     if (site == null) {
       site = { before: [], after: [] };
@@ -116,7 +127,8 @@ function compareFrameworkObservations(
     }
   }
   changes.sort((a, b) => a.filePath.localeCompare(b.filePath) || a.start - b.start
-    || a.end - b.end || a.rule.localeCompare(b.rule) || a.kind.localeCompare(b.kind));
+    || a.end - b.end || a.rule.localeCompare(b.rule)
+    || (a.placement?.key ?? '').localeCompare(b.placement?.key ?? '') || a.kind.localeCompare(b.kind));
   return { changes, unchanged };
 }
 
@@ -125,9 +137,9 @@ function knowsRule(selection: SemanticFrameworkSelection, id: string): boolean {
 }
 
 function change(before: SemanticFrameworkObservation | null, after: SemanticFrameworkObservation | null): SemanticFrameworkChange {
-  const { rule, filePath, start, end } = (before ?? after)!;
+  const { rule, filePath, start, end, placement } = (before ?? after)!;
   return {
-    rule, filePath, start, end,
+    rule, filePath, start, end, ...(placement ? { placement } : {}),
     kind: before == null ? 'added' : after == null ? 'removed' : 'changed',
     before: before?.message ?? null,
     after: after?.message ?? null,

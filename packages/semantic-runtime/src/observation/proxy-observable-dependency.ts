@@ -330,7 +330,8 @@ class RuntimeProxyObservedDependencyDraftCollector {
 
   private visitCallExpression(node: ts.CallExpression): void {
     const callee = node.expression;
-    if (ts.isPropertyAccessExpression(callee)) {
+    // Private dispatch never passes through the proxy's method wrapper.
+    if (ts.isPropertyAccessExpression(callee) && !ts.isPrivateIdentifier(callee.name)) {
       this.recordPropertyChain(callee.expression);
       const receiver = this.propertyChainForExpression(callee.expression);
       const usesInterceptedCollectionMethod = receiver != null
@@ -1045,6 +1046,11 @@ function propertyChainForExpression(
       : null;
   }
   if (ts.isPropertyAccessExpression(expression)) {
+    // Private slots have no property get trap. The visitor still visits the
+    // receiver, so reads preceding the private access remain attributable.
+    if (ts.isPrivateIdentifier(expression.name)) {
+      return null;
+    }
     const owner = propertyChainForExpression(expression.expression, rootNames, aliases, typeContext);
     return owner == null
       ? null

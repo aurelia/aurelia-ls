@@ -24,6 +24,16 @@ export function declarationsForCheckerSymbol(symbol: ts.Symbol | null): readonly
   return symbol?.getDeclarations() ?? [];
 }
 
+/**
+ * Does ordinary property lookup by the displayed name address this key?
+ * ECMAScript private slots and symbol keys have a different checker key. A
+ * quoted '#state', a TS private modifier and leading underscores are ordinary
+ * string keys. Do not infer the distinction from prefixes or visibility.
+ */
+export function checkerSymbolHasStringKey(symbol: ts.Symbol): boolean {
+  return symbol.escapedName === ts.escapeLeadingUnderscores(symbol.getName());
+}
+
 export function checkerSymbolMemberKind(
   symbol: ts.Symbol,
   declarations: readonly ts.Declaration[] = declarationsForCheckerSymbol(symbol),

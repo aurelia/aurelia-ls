@@ -63,6 +63,7 @@ import {
 } from './checker-related-types.js';
 import {
   checkerDeclarationsAreReadonly,
+  checkerSymbolHasStringKey,
   checkerSymbolIsOptional,
   checkerSymbolMemberKind,
   declarationsForCheckerSymbol,
@@ -348,7 +349,7 @@ export class CheckerTypeProjector {
     owner: CheckerTypeShape,
     symbol: ts.Symbol,
   ): CheckerTypeMember {
-    const existing = owner.members.find((member) => member.name === symbol.getName()) ?? null;
+    const existing = owner.members.find((member) => member.carrier?.symbol === symbol);
     if (existing != null) {
       return existing;
     }
@@ -597,9 +598,15 @@ export class CheckerTypeProjector {
     if ((input.memberProjection ?? CheckerTypeMemberProjectionPolicy.Eager) === CheckerTypeMemberProjectionPolicy.Lazy) {
       return [];
     }
-    return input.type.getProperties().map((symbol) =>
-      this.memberForType(input, ownerType, records, symbol)
-    );
+    // This surface feeds string-keyed scope slots, lookups and completions.
+    // Authored accesses to lexical private members are projected separately.
+    const members: CheckerTypeMember[] = [];
+    for (const symbol of input.type.getProperties()) {
+      if (checkerSymbolHasStringKey(symbol)) {
+        members.push(this.memberForType(input, ownerType, records, symbol));
+      }
+    }
+    return members;
   }
 
   private memberForType(
@@ -610,7 +617,6 @@ export class CheckerTypeProjector {
   ): CheckerTypeMember {
     const declarations = declarationsForCheckerSymbol(symbol);
     const name = symbol.getName();
-    const localKey = `${input.localKey}:member:${localKeyPart(name)}`;
     const valueType = valueTypeForSymbol(input.checker, symbol, input.sourceNode ?? null, declarations);
     const declarationSource = sourceSpanForCheckerDeclaration(
       this.publication,
@@ -620,6 +626,12 @@ export class CheckerTypeProjector {
       SourceSpanRole.Name,
     );
     appendDeclarationSourceRecords(this.publication, records, declarationSource);
+    // A private access can share its display name with both an inherited
+    // private slot and a public string key. Prefer the declaration identity
+    // over checker-local symbol numbering across Program replacements.
+    const localKey = checkerSymbolHasStringKey(symbol)
+      ? `${input.localKey}:member:${localKeyPart(name)}`
+      : `${input.localKey}:symbol:${declarationSource?.identity.handle ?? localKeyPart(String(symbol.escapedName))}`;
     const valueTypeReference = valueTypeReferenceForMember(input, valueType);
     return new CheckerTypeMember(
       this.store.handles.hotDetail(`type-member:${localKey}`),

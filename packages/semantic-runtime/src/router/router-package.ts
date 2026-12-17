@@ -47,11 +47,21 @@ export function routerRegistration(
   // automatic release selection, but identifies neither a pin nor a running build.
   const preview = profile === 'installed' && (isFrameworkPreviewRequest(edge?.requested)
     || dependencies.some(row => row.previewRequest));
+  // Match the exact registered edge, not another router import in this project.
+  // A known version in package.json cannot vindicate a changed implementation.
+  const owner = edge == null || !key ? undefined : packages?.find(row =>
+    row.role === 'router' && row.kind === 'value' && row.specifier === edge.specifier
+    && row.mode === edge.mode && row.manifest === edge.manifest && row.runtimeFile === edge.runtimeFile
+    && canonicalTypeSystemPath(row.importer) === canonicalTypeSystemPath(edge.importer));
+  const changed = profile === 'installed' && [owner, ...dependencies].find(row =>
+    row?.build?.state === 'unrecognized' || row?.build?.state === 'conflict');
   const version = edge?.version ?? null;
   return {
     installedRouterVersion: version,
-    activeProfile: version == null || preview ? null : selectRouterTarget(version, profile),
-    registrationProblem: conflict ?? (preview
+    activeProfile: version == null || preview || changed ? null : selectRouterTarget(version, profile),
+    registrationProblem: conflict ?? (changed
+      ? 'Cannot verify the registered router: ' + changed.specifier + '. ' + changed.build!.reason
+      : preview
       ? 'Router registration uses a preview request. The package version does not prove released behavior. Verify the build before selecting a matching frameworkProfile.'
       : null),
   };

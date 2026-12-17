@@ -1,8 +1,9 @@
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
+import { DeclarationFrameworkHost } from './support/declaration-framework-host.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
-import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
+import { SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
 import { runtimeEventModifierCatalog } from '../src/template/runtime-event-modifier.js';
 import { MutableProjectSourceOverlay } from './support/incremental-conformance.js';
 
@@ -18,7 +19,7 @@ test('initial keyboard vocabulary follows the installed runtime before applying 
   overlay.write(file, markup);
   overlay.write(main, readFileSync(main, 'utf8').replace(
     "mapping.keys[document.documentElement.dataset.runtimeModifier!] = 'runtime';", "mapping.keys['z'] = 'Zed';"));
-  class LegacyRuntime extends NodeSemanticRuntimeProjectInputHost {
+  class LegacyRuntime extends DeclarationFrameworkHost {
     override readFile(name: string) {
       const text = super.readFile(name);
       return text != null && name.replaceAll('\\', '/').endsWith('/runtime-html/package.json')
