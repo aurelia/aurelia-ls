@@ -139,10 +139,11 @@ The name is **unchanged**. Run the app on RC.1, though, and the counter behaves
 differently. The template comparison didn't check the subscription.
 Neither the 0.6.0 extension nor MCP 0.4.0 reports that watch change.
 
-To see the original behavior on another release, stop Vite and run
+To reproduce the first table on another release, stop Vite and run
 `npm install --save-exact aurelia@2.0.0-rc.1` or
 `npm install --save-exact aurelia@2.0.0-rc.2` in this sample. Restart
-Vite and repeat the same click. In an app with more Aurelia dependencies,
+Vite and repeat the same click. Keep an unmodified RC.0 copy for the
+next step. In an app with more Aurelia dependencies,
 [check the full installation](framework-versions.md#which-version-is-the-app-using)
 rather than changing only the umbrella package.
 
@@ -193,9 +194,8 @@ these checks in reverse: which behavior will your app lose?
   the same `IObservation.watch` handle twice throws `AUR0225`, and
   `run()` won't restart a stopped watch. Create a new watch when you
   need to resume. This is the manual API, not the `@watch` decorator.
-- **Computed values.** RC.1 introduced experimental `@computed` support
-  on methods called from templates. Don't rely on it on RC.0. For a
-  getter, an explicit `{ deps: [] }` stopped tracking reads in RC.1.
+- **Computed values.** [Check method decorators](#can-i-put-computed-on-a-method).
+  For a getter, an explicit `{ deps: [] }` stopped tracking reads in RC.1.
   To track reads automatically, omit the empty dependency list. Test a
   change to a value read only inside the getter.
 - **Dynamic composition.** If the component inside `<au-compose>` has a
@@ -206,7 +206,9 @@ these checks in reverse: which behavior will your app lose?
 - **Validation.** A typed `.ensure('name').satisfies(...)` can now catch
   an invalid call on a string. But in the [whole-object example](https://github.com/aurelia/aurelia/blob/v2.0.0-rc.1/docs/user-docs/aurelia-packages/validation/defining-rules.md#L719-L727),
   the callback value becomes `unknown`. Narrow it before reading fields.
-  Run your type check even if no validation rule changed at runtime.
+  This is a reason to check the app against the new declarations:
+  the published `@aurelia/validation` JavaScript entry is identical
+  across these releases.
 - **Routing.** A call that changes only the query can start replacing
   the component. Check [what happens to an unsaved draft](router-migration.md#can-a-q3-note-turn-into-a-q4-note).
 
@@ -217,6 +219,9 @@ these checks in reverse: which behavior will your app lose?
   releases. RC.2 gives each row a local. Updating the local doesn't update
   the item. If the edit should persist, bind to `row.name` in
   `repeat.for="row of rows"` and check what you save.
+- **Keyboard shortcuts.** RC.2 adds Z to the default key map. If your
+  app supplies its own mappings, try the actual shortcut, including
+  the modifiers, on both versions.
 - **Virtual lists.** [Check the initial rows before dispatch](#check-the-first-render-of-a-virtual-list).
   Also try pushing onto an array passed through a converter that returns
   a fresh copy each time. In that case RC.2 can show the new row where
@@ -238,6 +243,21 @@ these checks in reverse: which behavior will your app lose?
   [bookmarks with encoded parameters](router-migration.md#keep-a-bookmark-from-the-old-build)
   and [code that reads route IDs](router-migration.md#check-readers-of-route-ids-not-just-links).
   Test under the base path you deploy.
+
+### Can I put `@computed` on a method?
+
+The [reactivity guide](https://github.com/aurelia/aurelia/blob/v2.0.0-rc.1/docs/user-docs/essentials/reactivity.md#L169-L223)
+shows how. The [AUR0228 page](https://github.com/aurelia/aurelia/blob/v2.0.0-rc.1/docs/user-docs/developer-guides/error-messages/0203-to-0227/aur0228.md)
+on the same release says only getters are allowed. You can also find
+both answers in MCP 0.4.0's bundled docs, even from an RC.0 project.
+The docs revision isn't your installed version.
+
+On RC.0, don't decorate a method with `@computed`. RC.1 and RC.2
+support it experimentally for calls in an observation context, such as a
+template binding. To check a method that reads `this.filter`, change
+only the filter, not an argument to the method. If you listed explicit
+dependencies, did you include `filter`? A normal call from JavaScript
+won't show whether the template will update.
 
 ### If you use the Aurelia Vite plugin
 
