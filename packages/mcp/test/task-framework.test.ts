@@ -157,7 +157,7 @@ test('a summary offers bounded examples and a separate active rule table, even w
     active: { rules: [rules[1], rules[2], rules[54]] },
   });
   expect(summary.text).toContain('Project rules shown: 3/60');
-  expect(summary.text).toContain('cannot establish the target of an edit');
+  expect(summary.text).toContain('Verify rename ownership where compiler spellings differ');
   expect(summary.text).not.toContain('Reason 59');
   const call = JSON.parse(summary.text.match(/^All project rules: (.+)$/m)![1]!);
   expect(call.arguments).toEqual({ workspaceRoot, projectKey: 'app', view: 'rules', excludedWorkspaceRoots: ['old'] });

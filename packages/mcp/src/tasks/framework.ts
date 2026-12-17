@@ -8,7 +8,7 @@ import type {
   SemanticRuntimeAnswer,
   SemanticRuntimePageInput,
 } from '@aurelia-ls/semantic-runtime';
-import { entrySummary, isFrameworkReviewPage, packageEvidence, pageFrameworkReport, placementText, ruleExplanation } from '../framework-review.js';
+import { entrySummary, isFrameworkReviewPage, packageEvidence, pageFrameworkReport, placementText, renameNotice, ruleExplanation } from '../framework-review.js';
 import { oneLine } from '../router-migration.js';
 import { taskWorkspace, type TaskWorkspace } from './scope.js';
 
@@ -124,7 +124,7 @@ export function frameworkTask(
   }
   if (rulesCall) lines.push('All project rules: ' + JSON.stringify(rulesCall));
   if (packagesCall) lines.push('All project package edges: ' + JSON.stringify(packagesCall));
-  for (const row of active.observations) lines.push(`Active ${row.state} ${site(row)}: ${row.message}`);
+  for (const row of active.observations) lines.push(`Active ${row.state}${renameNotice(row)} ${site(row)}: ${row.message}`);
   for (const row of active.packages) lines.push(...packageEvidence(row, relative));
   for (const rule of active.rules) {
     lines.push(`Active project rule ${rule.id} [${rule.state}]: ${ruleExplanation(rule)}`);

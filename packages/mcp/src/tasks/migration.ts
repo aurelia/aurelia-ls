@@ -10,6 +10,7 @@ import {
   SemanticRuntimeAnswerSelection as Selection,
   type ManagedSemanticWorkspaceOperationContext,
   type SemanticFrameworkProfile,
+  type SemanticFrameworkRule,
   type SemanticMigrationArea,
   type SemanticMigrationCounts,
   type SemanticMigrationRow,
@@ -17,7 +18,7 @@ import {
   type SemanticRuntimeAnswer,
   type SemanticRuntimePageInput,
 } from '@aurelia-ls/semantic-runtime';
-import { matchingObservation, placementText, ruleExplanation } from '../framework-review.js';
+import { matchingObservation, placementText, renameNotice } from '../framework-review.js';
 import { oneLine } from '../router-migration.js';
 import { packageCall } from './framework.js';
 import { routerTask, validateNavigation, type RouterTaskInput } from './router.js';
@@ -39,6 +40,14 @@ function totals(counts: SemanticMigrationCounts): string {
 
 function emptyCounts() {
   return { changed: 0, unknown: 0, unchanged: 0, gap: 0 };
+}
+
+// A project-level caution does not identify which spellings are affected.
+// Keep it in the framework inventory; only the finding can flag a site.
+function ruleSetting(rule: SemanticFrameworkRule | undefined) {
+  if (!rule) return null;
+  const { unverifiedTarget: _projectCaution, ...setting } = rule;
+  return setting;
 }
 
 // Different placements or rules can share one editable range. Count
@@ -154,14 +163,12 @@ export function migrationTask(
   // The shared rule table describes a project, not the verdict at this
   // location. On demand give the reason on each side alongside that verdict.
   const ruleContext = rowId && only?.source ? {
-    active: answer.value.active.rules.find(rule => rule.id === only.rule) ?? null,
-    target: answer.value.proposed?.rules.find(rule => rule.id === only.rule) ?? null,
+    active: ruleSetting(answer.value.active.rules.find(rule => rule.id === only.rule)),
+    target: ruleSetting(answer.value.proposed?.rules.find(rule => rule.id === only.rule)),
   } : null;
-  const unverified = ruleContext ? [] : answer.value.active.rules
-    .filter(rule => rule.unverifiedTarget && selected.some(row => row.rule === rule.id))
-    .map(rule => rule.id);
+  const unverified = selected.reduce((n, row) => n + Number(row.unverifiedTarget === true), 0);
+  const caution = unverified ? ` ${unverified} selected finding${unverified === 1 ? '' : 's'} not verified for rename.` : '';
   const guidance = [
-    ...(unverified.length ? [`The active reading for ${unverified.join(', ')} cannot establish the target of an edit.`] : []),
     ...(file && !inFile.length ? ['No rule sites observed in this file. Check the consuming project and whether this source is analyzed.']
       : offset != null && !atOffset.length ? ['No observed rule range covers this offset. Check the saved source and position.']
       : focused && !selected.length && inFile.length ? ['No rows match these filters. Other evidence remains outside this selection.'] : []),
@@ -178,7 +185,7 @@ export function migrationTask(
   const evidence = [];
   const seen = new Set<string>();
   for (const row of visible) {
-    evidence.push(`[${row.status}] ${location(row)} · ${row.area}/${row.rule} · ${row.title}`);
+    evidence.push(`[${row.status}]${renameNotice(row)} ${location(row)} · ${row.area}/${row.rule} · ${row.title}`);
     if (row.rangeCounts) evidence.push('  Same range across the project: ' + totals(row.rangeCounts) + '.');
     if (row.before != null || row.after != null) {
       evidence.push(`  Active: ${row.before ?? 'unobserved'} → target: ${row.after ?? 'unobserved'}`);
@@ -192,7 +199,7 @@ export function migrationTask(
   if (ruleContext) {
     evidence.push('  Rule settings describe the project, not the outcome at this site.');
     for (const [side, rule] of Object.entries(ruleContext)) {
-      if (rule) evidence.push(`  Project rule (${side}, ${rule.state}): ${ruleExplanation(rule)}`);
+      if (rule) evidence.push(`  Project rule (${side}, ${rule.state}): ${rule.explanation}`);
     }
   }
   const filters = [area, status, filePath && relative(filePath) + (offset == null ? '' : '@' + offset), rowId && 'finding'].filter(Boolean);
@@ -200,7 +207,7 @@ export function migrationTask(
   const selectedTotals = 'Selected: ' + totals(selectedCounts) + '.';
   // Either summary can be the only part shown by a structured client.
   // Don't let the producer's project-wide verdict look like a filter total.
-  const summary = focused ? oneLine(`${selection} ${selectedTotals} Whole project: ${report.summary}`) : report.summary;
+  const summary = focused ? oneLine(`${selection} ${selectedTotals}${caution} Whole project: ${report.summary}`) : report.summary + caution;
   const overall = 'Project rule findings (including distinct placements): ' + totals(counts) + '.';
   const lines = [
     `${projectKey} · ${active.profile} → ${target.profile} · ${report.coverage} for reported rule evidence`,
@@ -211,6 +218,7 @@ export function migrationTask(
     ...(active.profile === 'installed' ? [] : ['Explicit active interpretation: ' + active.label + ' at ' + active.revision + '.']),
     `Target only: ${target.label}${target.revision ? ' at ' + target.revision : ''}.`,
     ...(focused ? [selection, selectedTotals] : [overall, selection]),
+    ...(unverified && !visible.some(row => row.unverifiedTarget) ? [caution.trim()] : []),
     ...evidence,
     ...(focused ? [overall] : areas.map(a => `  ${a.area}: ${totals(a.counts)}`)),
     ...limitations.slice(1),
