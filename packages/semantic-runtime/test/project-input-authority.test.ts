@@ -82,6 +82,48 @@ class MutableProjectInputHost implements SemanticRuntimeProjectInputHost {
 }
 
 describe('SemanticRuntimeProjectInputAuthority', () => {
+  test('operation probes borrow shared facts and carry positive and negative reads only in the answer', () => {
+    const rootDir = normalize('C:/workspace/review');
+    const selected = rootDir + '/selected.js';
+    const alternate = rootDir + '/other.js';
+    const missing = rootDir + '/new.js';
+    const host = new MutableProjectInputHost();
+    host.write(selected, 'one');
+    host.write(alternate, 'two');
+    const authority = new SemanticRuntimeProjectInputAuthority(host);
+    const project = { projectKey: 'review', rootDir };
+    const generation = authority.capture(project);
+    expect(generation.host.readFile(selected)).toBe('one');
+    const shared = generation.readRegisteredInputs();
+    const answer = generation.createReadScope('answer');
+    const review = generation.createReadScope('review', 'operation');
+    generation.withReadScope(answer, () => {
+      expect(review.host.readFile(selected)).toBe('one');
+      expect(review.host.readFile(alternate)).toBe('two');
+      expect(review.host.readFile(missing)).toBeUndefined();
+      host.write(alternate, 'six');
+      host.write(missing, 'new');
+      expect(review.host.readFile(alternate)).toBe('two');
+      expect(review.host.readFile(missing)).toBeUndefined();
+    });
+    expect([selected, alternate, missing].map(file => host.fileReadCount(file))).toEqual([1, 1, 1]);
+    expect(answer.readRegisteredInputs()).toEqual(review.readRegisteredInputs());
+    expect(answer.readRegisteredInputs()).toHaveLength(3);
+    expect(answer.readRegisteredInputs()).toContain(shared[0]);
+    expect(review.tryRebaseCurrent(generation)).toBe(false);
+    expect(generation.readRegisteredInputs()).toEqual(shared);
+    expect(authority.capture(project)).toBe(generation);
+    expect([selected, alternate, missing].map(file => host.fileReadCount(file))).toEqual([2, 1, 1]);
+    expect(answer.readRegisteredInputs().filter(read => !read.validateObservedValue().isCurrent)).toHaveLength(2);
+    expect(generation.host.readFile(alternate)).toBe('six');
+    expect(generation.host.readFile(missing)).toBe('new');
+    host.write(alternate, 'ten');
+    const next = authority.capture(project);
+    expect(next).not.toBe(generation);
+    expect(review.tryRebaseCurrentInScope(next, new ComputationReadValidationScope())).toBe(false);
+    expect(next.readRegisteredInputs()).toHaveLength(0);
+  });
+
   test('checks cancellation before every Node host operation', () => {
     const checkpointFailure = new Error('cancelled at host boundary');
     const beforeHostOperation = vi.fn(() => {
