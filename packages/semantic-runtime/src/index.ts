@@ -15,6 +15,7 @@ export {
   type SemanticRouterMigrationTarget,
   semanticFrameworkProfileLabel,
   type SemanticFrameworkObservation,
+  type SemanticFrameworkBuild,
   type SemanticFrameworkPackage,
   type SemanticFrameworkProfile,
   type SemanticFrameworkRule,

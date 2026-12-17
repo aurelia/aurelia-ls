@@ -10,6 +10,7 @@ export * from './app-overview.js';
 export * from './build-profile.js';
 export type { SemanticFrameworkChange, SemanticFrameworkReport, SemanticFrameworkReportRequest } from './framework-report.js';
 export * from './migration-assessment.js';
+export { frameworkInstallation, type SemanticFrameworkInstallation } from '../framework/installation.js';
 export { bindSemanticRuntimePageInput, pageRows as pageSemanticRuntimeRows } from './answer-helpers.js';
 export { isSemanticBuildConfigurationFile } from '../resources/resource-convention-transform-admission.js';
 export { isExactRuntimeTemplatePath } from '../resources/runtime-template-path.js';

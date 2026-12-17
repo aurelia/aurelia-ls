@@ -132,11 +132,34 @@ test('installed evidence keeps linked and unresolved edges separate from compari
     { ...dependency, name: 'not-aurelia', version: one, status: 'mismatch' },
   ] };
   const assessment = assessFrameworkMigration(comparison(active, selection('installed', at(0, 'installed'))));
-  expect(assessment.installed).toEqual({ versions: [two], linked: true, unresolved: 2 });
+  expect(assessment.installed).toMatchObject({
+    versions: [two], linked: true, unresolved: 2, multipleCopies: [], preview: false, conflicts: 0, unverified: 2,
+  });
   expect(assessment.active.revision).toMatch(/^af62886741/);
   expect(assessment.target.revision).toBeNull();
   expect(assessment.coverage).toBe('open');
   expect(assessment.limitations.join(' ')).toContain('Linked packages');
+});
+
+test('a same-version contradiction survives projection, without implying a different installed version', () => {
+  const edge = {
+    importer: path.join(root, 'app.ts'), specifier: 'aurelia', name: 'aurelia', mode: 'import', kind: 'value',
+    role: 'compiler', linked: false, requested: two, version: two, manifest: path.join(root, 'app/package.json'),
+    resolvedFile: null, runtimeFile: path.join(root, 'app/dist/esm/index.mjs'), status: 'resolved',
+  } as const;
+  const active: SemanticFrameworkSelection = { ...selection('installed', at(0, 'a')), packages: [
+    { ...edge, build: { state: 'matched', matches: [one, two], reason: 'Shared implementation.' } },
+    { ...edge, manifest: path.join(root, 'linked/package.json'), linked: true,
+      build: { state: 'conflict', matches: [one], reason: 'Different implementation.' } },
+    { ...edge, kind: 'type', version: one, previewRequest: true },
+  ] };
+  const report = assessFrameworkMigration(comparison(active, selection(two, at(0, 'a'))));
+  expect(report.installed).toMatchObject({
+    versions: [two], linked: true, unresolved: 0, multipleCopies: ['aurelia'], preview: false, conflicts: 1, unverified: 0,
+  });
+  expect(report.installed.summary).toContain('Multiple copies');
+  expect(report.coverage).toBe('open');
+  expect(report.limitations.join(' ')).toContain('does not match');
 });
 
 test('pins and the answer basis scope row ids; projection does not transfer an executable receipt', () => {

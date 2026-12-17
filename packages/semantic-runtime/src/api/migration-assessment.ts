@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { frameworkInstallation, type SemanticFrameworkInstallation } from '../framework/installation.js';
 import {
   isRouterRedesignProfile,
   type SemanticFrameworkObservation,
@@ -56,11 +57,7 @@ export interface SemanticMigrationAssessment {
   readonly active: SemanticMigrationProfile;
   readonly target: SemanticMigrationProfile;
   /** Distinct advertised versions and unresolved non-type edges, not a global app version. */
-  readonly installed: {
-    readonly versions: readonly string[];
-    readonly unresolved: number;
-    readonly linked: boolean;
-  };
+  readonly installed: SemanticFrameworkInstallation;
   /** Router-only rows are still rule sites, not navigation placements. */
   readonly scope: 'framework' | 'router-only';
   readonly coverage: 'open' | 'complete';
@@ -207,19 +204,6 @@ function guide(rule: string): Guide {
 
 function profile({ profile, label, revision }: SemanticFrameworkSelection): SemanticMigrationProfile {
   return { profile, label, revision };
-}
-
-function installation({ packages }: SemanticFrameworkSelection): SemanticMigrationAssessment['installed'] {
-  const versions = new Set<string>();
-  let unresolved = 0;
-  let linked = false;
-  for (const edge of packages) {
-    if (edge.kind === 'type') continue;
-    if (edge.status !== 'resolved') ++unresolved;
-    if (edge.version != null && edge.status !== 'mismatch') versions.add(edge.version);
-    if (edge.linked) linked = true;
-  }
-  return { versions: [...versions].sort(), unresolved, linked };
 }
 
 type Source = NonNullable<SemanticMigrationRow['source']>;
@@ -399,7 +383,7 @@ export function assessFrameworkMigration(
   }
   const { projectKey, projectRoot, active, proposed } = report;
   if (proposed == null) throw new TypeError('Choose an explicit framework comparison target before assessing migration.');
-  const installed = installation(active);
+  const installed = frameworkInstallation(active);
   const identity = {
     projectKey, projectRoot, analysisBasis: { ...analysisBasis }, active: profile(active), target: profile(proposed), installed,
   };
@@ -464,13 +448,15 @@ export function assessFrameworkMigration(
   if (openRules) limitations.push('Unresolved project rules: ' + openRules + '. Individual sites may have stronger evidence.');
   if (installed.versions.length > 1) limitations.push('Mixed installed versions: check the owning importer for each rule.');
   if (installed.linked) limitations.push('Linked packages advertise versions; this does not establish the running revision.');
-  if (active.packages.some(edge => edge.kind !== 'type' && edge.previewRequest)) {
+  if (installed.preview) {
     limitations.push('A dependency requests a PR build. Verify the installed revision before relying on a release or snapshot comparison.');
   }
+  if (installed.conflicts) limitations.push('Installed implementation does not match the advertised release. Check the resolved entry and its importer.');
+  if (installed.unverified) limitations.push('Some package references lack comparable implementation evidence. Check the reported paths.');
   if (installed.unresolved) limitations.push('Missing, unsupported or unresolved package references: ' + installed.unresolved + '.');
   if (answer.coverage === SemanticRuntimeAnswerCoverage.Truncated) limitations.push('The underlying analysis was truncated.');
   const open = answer.coverage !== SemanticRuntimeAnswerCoverage.Complete || !observed.size || total.gap > 0 || total.unknown > 0
-    || installed.unresolved > 0 || openRules > 0;
+    || installed.unresolved > 0 || installed.conflicts > 0 || installed.preview || openRules > 0;
   const findings = observed.size === 0 ? empty
     : total.changed + ' changed, ' + total.unknown + ' unresolved, ' + total.unchanged + ' confirmed unchanged rule sites.';
   const summary = direction + ': ' + findings + ' Rule gaps: ' + total.gap + '. Coverage: '

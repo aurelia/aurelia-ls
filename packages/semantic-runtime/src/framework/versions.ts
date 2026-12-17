@@ -54,6 +54,14 @@ export function selectRouterTarget(version: string | null, profile: SemanticFram
   return profile === 'installed' ? publishedFrameworkTarget(version) : profile;
 }
 
+/** Identity of the selected implementation text, not the package as a whole.
+ * The same file can appear in more than one release. */
+export interface SemanticFrameworkBuild {
+  readonly state: 'matched' | 'conflict' | 'unrecognized' | 'unavailable';
+  readonly matches: readonly string[];
+  readonly reason: string;
+}
+
 export interface SemanticFrameworkPackage {
   /** Absolute importing file, never the checker's potentially merged declaration owner. */
   readonly importer: string;
@@ -72,6 +80,8 @@ export interface SemanticFrameworkPackage {
   readonly resolvedFile: string | null;
   /** Conditional JavaScript candidate; does not establish execution or registration. */
   readonly runtimeFile: string | null;
+  /** Absent on type-only edges and packages outside the published catalog. */
+  readonly build?: SemanticFrameworkBuild;
   readonly status: 'resolved' | 'missing' | 'unknown' | 'unsupported' | 'mismatch';
 }
 
