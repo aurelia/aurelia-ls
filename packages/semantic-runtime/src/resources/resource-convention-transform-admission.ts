@@ -2,6 +2,7 @@ import path from 'node:path';
 import { isWebpackConfigPath } from '../kernel/source-classification.js';
 import type { SemanticFrameworkRule } from '../framework/versions.js';
 import { aureliaWebpackLoader, readWebpackConventionRules } from './webpack-convention-rules.js';
+import { viteRemaps, type ViteRemap } from './vite-resolution.js';
 
 import { createFilter } from '@rollup/pluginutils';
 import ts from 'typescript';
@@ -225,6 +226,7 @@ export class ResourceConventionTransformAdmissionIndex {
     private readonly invocation: readonly ResourceConventionTransformAdmission[],
     readonly vite: readonly SelectedVitePreset[],
     selectRules?: ConventionRuleSelector,
+    readonly remaps: readonly ViteRemap[] = [],
   ) {
     // An adapter invocation owns its policy. Otherwise we can explain a
     // command's own Vite hooks even when it has no counterpart in serve/build.
@@ -694,6 +696,7 @@ export class ResourceConventionTransformAdmissionMaterializer {
     const toolingHost = evaluationAccess.readBaselineContext();
     const configured = new Map<string, ResourceConventionTransformEmission[]>();
     const vite: SelectedVitePreset[] = [];
+    const remaps: ViteRemap[] = [];
     const openRecords: KernelStoreRecord[] = [];
     // The editor has no selected command. A factory can choose different presets for
     // build and serve; only common per-source reach is evidence for an unqualified app.
@@ -710,9 +713,15 @@ export class ResourceConventionTransformAdmissionMaterializer {
     })) {
       const webpack = isWebpackConfigPath(source.admission.path);
       const { config, calls } = readToolingConfiguration(source, project, toolingHost, command);
-      const result = webpack
+      const selection = webpack ? undefined : readVitePluginSelection(config, toolingHost);
+      // Aliases can affect ordinary JIT imports even with no Aurelia preset
+      // or disabled conventions. Use the same command-specific selection.
+      if (selection?.config && isProjectViteRoot(selection.config, project.rootDir)) {
+        remaps.push(...viteRemaps(selection.config, project.rootDir, command ?? 'both').entries);
+      }
+      const result = selection == null
         ? readWebpackTransforms(source.sourceFile, config)
-        : readConventionTransforms(calls, config, toolingHost, project.rootDir);
+        : readConventionTransforms(calls, selection, project.rootDir);
       const provider = webpack ? 'webpack' : command ?? 'vite';
       const group = configured.get(provider) ?? [];
       const ownerFor = (node: ts.Node) => node.getSourceFile() === source.sourceFile ? source : evaluation.readEvaluatedSources()
@@ -755,6 +764,7 @@ export class ResourceConventionTransformAdmissionMaterializer {
       invocation.map(emission => emission.admission),
       vite,
       selectRules,
+      remaps,
     );
   }
 }
@@ -923,7 +933,7 @@ export function readVitePluginSelection(
   if (pluginsValue == null) {
     return {
       reason: 'The exported Vite plugin list could not be closed statically.',
-      value: config, reasonKinds: pluginsRead.kind === StaticValueMemberReadKind.Open ? pluginsRead.reasonKinds : [],
+      config, value: config, reasonKinds: pluginsRead.kind === StaticValueMemberReadKind.Open ? pluginsRead.reasonKinds : [],
     };
   }
   return { config, list: readConventionPluginList(pluginsValue, toolingHost), pluginsValue };
@@ -937,11 +947,9 @@ export function isProjectViteRoot(config: EvaluationObjectValue, projectRootDir:
 
 function readConventionTransforms(
   calls: readonly ts.CallExpression[],
-  exportedConfig: EvaluationValue | null,
-  toolingHost: ResourceConventionToolingEvaluationContext,
+  selection: ReturnType<typeof readVitePluginSelection>,
   projectRootDir: string,
 ): ResourceConventionTransformReadResult {
-  const selection = readVitePluginSelection(exportedConfig, toolingHost);
   if (selection.reason != null) return openConventionTransformCalls(calls, selection.reason, selection.value, selection.reasonKinds);
   const { list, pluginsValue } = selection;
   const admissions: ResourceConventionTransformRead[] = [];

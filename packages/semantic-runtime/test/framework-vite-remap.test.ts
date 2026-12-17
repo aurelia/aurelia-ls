@@ -1,0 +1,168 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { expect, test } from 'vitest';
+
+import { ManagedSemanticWorkspaceSession } from '../src/api/managed-workspace-session.js';
+import { createSemanticRuntime } from '../src/api/runtime.js';
+import { frameworkInstallation } from '../src/framework/installation.js';
+import { SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
+import { MetadataFrameworkHost } from './framework-package-fixture.js';
+import { MutableProjectSourceOverlay } from './support/incremental-conformance.js';
+
+const compiler = '@aurelia/template-compiler';
+const release = '2.0.0-rc.2';
+const intro = "import { defineConfig } from 'vite';\nimport au from '@aurelia/vite-plugin';\n";
+const html = '@aurelia/runtime-html';
+
+async function fixture() {
+  const root = mkdtempSync(path.join(tmpdir(), 'ls-vite-alias-'));
+  const overlay = new MutableProjectSourceOverlay();
+  function write(name: string, value: string | object) {
+    const file = path.join(root, name);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value));
+  }
+  write('package.json', { name: 'desk', type: 'module', dependencies: { [html]: release } });
+  write('tsconfig.json', { compilerOptions: { types: [], module: 'ESNext', moduleResolution: 'Bundler' }, include: ['src'] });
+  for (const name of [html, compiler, '@aurelia/kernel', '@aurelia/vite-plugin']) {
+    const prefix = 'node_modules/' + name;
+    write(prefix + '/package.json', { name, version: release, type: 'module', main: 'index.js', types: 'index.d.ts' });
+    write(prefix + '/index.js', 'throw Error("Do not execute the installation")');
+    write(prefix + '/index.d.ts', name === html ? [
+      'export declare class Aurelia { register(...args: unknown[]): this; app(args: object): this; start(): this; }',
+      'export declare const StandardConfiguration: object;',
+      'export declare function customElement(x: object): (...args: unknown[]) => void;',
+    ].join('\n') : 'export interface Options {}');
+  }
+  write('src/main.ts', [
+    "import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';",
+    "import type { Options } from '@aurelia/template-compiler';",
+    "@customElement({ name: 'parcel-desk', template: '<let customer_code.bind=\"value\"></let>' })",
+    'class Desk { value = "Hello"; }',
+    'new Aurelia().register(StandardConfiguration).app({ host: document.body, component: Desk }).start();',
+  ].join('\n'));
+  const config = path.join(root, 'vite.config.ts');
+  write('vite.config.ts', intro + 'export default defineConfig({ plugins:[au()] });');
+  const runtime = await createSemanticRuntime({
+    workspaceRoot: root, projectDiscovery: 'single-root',
+    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new MetadataFrameworkHost(overlay)),
+  });
+  const projectKey = runtime.workspace.projects[0]!.projectKey;
+  return {
+    root, runtime, overlay, config, projectKey, write,
+    build: (command: 'build' | 'serve') => runtime.buildProfile({ projectKey, command }).value,
+    edges: () => runtime.frameworkReport({ projectKey }).value.active.packages,
+    close() {
+      runtime.retireWorkspaceIncarnation();
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
+}
+
+test('the actual command and alias site survive from the exported preset to the implementing import', async () => {
+  const app = await fixture();
+  try {
+    const { config, overlay, runtime, projectKey } = app;
+    const site = "'@aurelia/template-compiler': 'private-replacement'";
+    const text = intro + 'export default defineConfig(({command}) => ({ plugins:[au({useDev:false})], '
+      + 'resolve: { alias: command === "build" ? { ' + site + ' } : {} } }));';
+    const spelling = () => runtime.frameworkReport({ projectKey }).value.active.rules.find(rule => rule.id === 'let-underscores');
+    expect(spelling()?.state).toBe('enabled');
+    expect(app.edges().filter(row => row.viteRemap)).toEqual([]);
+    overlay.write(config, text);
+    const build = app.build('build');
+    expect(build.status).toBe('jit');
+    expect(build.diagnostics).toMatchObject([{ code: 'AURELIA_RESOLUTION_REVIEW', severity: 'warning',
+      source: { filePath: config, start: text.indexOf(site), end: text.indexOf(site) + site.length } }]);
+    expect(JSON.stringify(build)).not.toContain('private-replacement');
+    expect(build.diagnostics[0]?.message).toContain(compiler);
+    expect(app.build('serve').diagnostics).toEqual([]);
+
+    const opened = await runtime.openApp({ projectKey, analysisDepth: 'binding-observation' });
+    const framework = opened.emission.appWorld.framework!;
+    const marked = framework.project.packages.filter(edge => edge.viteRemap);
+    expect(marked).toMatchObject([{ specifier: compiler, role: 'compiler', kind: 'dependency',
+      viteRemap: 'build', status: 'resolved', version: release }]);
+    expect(framework.project.packages.some(edge => edge.specifier === compiler && edge.kind === 'type')).toBe(true);
+    expect(framework.packagesByRoot.size).toBe(1);
+    expect([...framework.packagesByRoot.values()][0]!.find(edge => edge.viteRemap)).toBe(marked[0]);
+    expect([...framework.roots.values()][0]!.find(rule => rule.id === 'let-underscores')?.state).toBe('unknown');
+    const review = runtime.frameworkReport({ projectKey, compareTo: release });
+    expect(frameworkInstallation(review.value.active).remapped).toEqual([compiler]);
+    expect(spelling()).toMatchObject({ state: 'unknown', explanation: expect.stringContaining(compiler) });
+    expect(review.value.active.observations).toContainEqual(expect.objectContaining({ rule: 'let-underscores', state: 'unknown' }));
+    expect(review.value.proposed!.rules.find(rule => rule.id === 'let-underscores')).toMatchObject({ basis: 'explicit', state: 'enabled' });
+    expect(app.edges().filter(edge => edge.viteRemap)).toMatchObject([{ specifier: compiler, viteRemap: 'build' }]);
+
+    overlay.write(config, text.replace('=== "build"', '=== "serve"'));
+    expect(app.edges().filter(edge => edge.viteRemap)).toMatchObject([{ specifier: compiler, viteRemap: 'serve' }]);
+    expect(app.build('build').diagnostics).toEqual([]);
+    expect(app.build('serve').diagnostics[0]?.code).toBe('AURELIA_RESOLUTION_REVIEW');
+    overlay.write(config, intro + 'export default defineConfig({ plugins:[au()] });');
+    expect(app.edges().filter(row => row.viteRemap)).toEqual([]);
+    expect(spelling()?.state).toBe('enabled');
+    expect(app.build('serve').diagnostics).toEqual([]);
+  } finally { app.close(); }
+}, 60_000);
+
+test('Vite aliases respect ordered matching, package boundaries and the selected root, without a preset', async () => {
+  const app = await fixture();
+  try {
+    const set = (alias: string, root = '.') => app.write('vite.config.ts',
+      "const unused = { '@aurelia/runtime-html': 'elsewhere' };\n"
+      + 'export default { root: ' + JSON.stringify(root) + ', resolve: { alias: ' + alias + ' } };');
+    const replacements = () => app.edges().filter(row => row.viteRemap);
+    const first = "{ find: '@aurelia/runtime-html', replacement: '@aurelia/runtime-html' }";
+    const second = "{ find: '@aurelia', replacement: '/opt/vendor' }";
+    set('[' + first + ', ' + second + ']');
+    const rows = replacements();
+    expect(rows.some(edge => edge.specifier === compiler && edge.viteRemap === 'both')).toBe(true);
+    expect(rows.some(edge => edge.specifier === html || edge.role === 'tooling' || edge.kind === 'type')).toBe(false);
+    expect(app.build('build')).toMatchObject({ status: 'inactive', diagnostics: [{ code: 'AURELIA_RESOLUTION_REVIEW' }] });
+    set('[' + second + ', ' + first + ']');
+    expect(replacements().some(edge => edge.specifier === html)).toBe(true);
+
+    set(String.raw`[{find:/^@aurelia\/template-compiler$/, replacement:'other'}]`);
+    expect(replacements()).toMatchObject([{ specifier: compiler, viteRemap: 'both' }]);
+    set("{ '@aurelia/template': 'not-the-compiler', '@aurelia-ls/foo':'not-a-runtime-import' }");
+    expect(replacements()).toEqual([]);
+    expect(app.build('build').diagnostics).toEqual([]);
+    set("{ '@aurelia/template-compiler': 'other' }", 'elsewhere');
+    expect(replacements()).toEqual([]);
+    expect(app.build('build').diagnostics).toEqual([]);
+  } finally { app.close(); }
+}, 60_000);
+
+test('only reachable aliases count; keep conditional evidence separate from unknown patterns and replacements', async () => {
+  const app = await fixture();
+  const session = new ManagedSemanticWorkspaceSession({
+    workspaceRoot: app.root, projects: [{ rootDir: '.' }],
+    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new MetadataFrameworkHost()),
+  });
+  const read = () => session.run(({ runtime }) => {
+    const projectKey = runtime.summary({ projectPage: { size: 2 } }).value.projects[0]!.projectKey;
+    return {
+      build: runtime.buildProfile({ projectKey }).value,
+      changed: runtime.frameworkReport({ projectKey }).value.active.packages.filter(edge => edge.viteRemap),
+    };
+  });
+  try {
+    const entry = "'@aurelia/template-compiler': selectModule()";
+    app.write('resolver.ts', 'export const aliases = { ' + entry + ' };');
+    app.write('vite.config.ts', "import {aliases} from './resolver'; export default { resolve: { alias: aliases } };");
+    const first = await read();
+    expect(first.changed).toMatchObject([{ specifier: compiler, viteRemap: 'both' }]);
+    expect(first.build.diagnostics[0]).toMatchObject({
+      code: 'AURELIA_RESOLUTION_REVIEW', source: { filePath: path.join(app.root, 'resolver.ts') },
+    });
+    app.write('vite.config.js', 'export default {};');
+    const second = await read();
+    expect(second.build.diagnostics.map(d => d.code)).toEqual(['VITE_CONFIG_SHADOWED']);
+    expect(second.changed).toEqual([]);
+    app.write('vite.config.js', "export default {resolve:{alias:[{find:getPattern(),replacement:'elsewhere'}]}};");
+    const last = await read();
+    expect(last.changed).toEqual([]);
+    expect(last.build.diagnostics.map(d => d.code)).toContain('VITE_ALIASES_UNRESOLVED');
+  } finally { await session.dispose(); app.close(); }
+}, 60_000);

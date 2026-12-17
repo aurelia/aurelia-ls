@@ -725,7 +725,7 @@ class AureliaAppWorldProjectConstructionFrame {
     this.materializeConfigurationOptionShapeIssues(configuration);
     const framework = selectAppFramework(
       this.publication, this.project, capture(), this.frameworkProfile, configuration.readConfiguration(), evaluation,
-      resources.conventionRules,
+      resources.conventionRules, resources.viteRemaps,
     );
     const sourceObservation = this.materializeObservationSourceIssues(typeSystem, framework.project);
     const computedObservation = this.materializeComputedObservationDefinitions(typeSystem, framework.project);

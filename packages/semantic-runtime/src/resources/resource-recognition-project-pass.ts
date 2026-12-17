@@ -2,6 +2,7 @@ import { performance } from 'node:perf_hooks';
 import type { SemanticFrameworkObservation, SemanticFrameworkRule } from '../framework/versions.js';
 import { conventionVersionObservations } from './resource-convention.js';
 import { viteVersionObservations } from './vite-version-observations.js';
+import type { ViteRemap } from './vite-resolution.js';
 import { HtmlPackageImports } from './html-package-imports.js';
 import { evaluationModuleKey, type ResolvedEvaluationModuleOrigin } from '../evaluation/package-origin.js';
 
@@ -125,6 +126,7 @@ export class ResourceRecognitionProjectResult {
     readonly frameworkObservations: readonly SemanticFrameworkObservation[] = [],
     private readonly templatePackages: ReadonlyMap<string, ResolvedEvaluationModuleOrigin> = new Map(),
     readonly conventionRules: readonly SemanticFrameworkRule[] = [],
+    readonly viteRemaps: readonly ViteRemap[] = [],
   ) {
     const sourceAttachments = new Map(
       sources.flatMap((source) => [...source.definitionSourceAttachments.entries()]),
@@ -372,6 +374,7 @@ export class ResourceRecognitionProjectPass {
       frameworkObservations,
       templatePackages,
       conventionTransforms.rules,
+      conventionTransforms.remaps,
     );
   }
 
