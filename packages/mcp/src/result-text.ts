@@ -215,7 +215,13 @@ function semanticAnswerDisplayText(value: unknown): string | null {
       if (!isRecord(child) || !isRecord(child.answer) || child.answer.result !== 'answered') continue;
       const evidence = editEvidence(child.answer.value);
       if (evidence == null) continue;
-      lines.push(`#${index + 1} ${String(child.queryKind)}:`, ...evidence, ...editFollowUp(child.answer));
+      // Batch summaries are sampled. A later refusal still needs the
+      // issuer's reason at this query, not just a generic status code.
+      const blocked = isRecord(child.answer.value) && child.answer.value.reason != null;
+      const open = child.answer.coverage === 'open' || child.answer.coverage === 'truncated';
+      const notice = (blocked || open) && typeof child.answer.summary === 'string'
+        ? ' ' + diagnosticMessage(child.answer.summary) : '';
+      lines.push(`#${index + 1} ${String(child.queryKind)}:${notice}`, ...evidence, ...editFollowUp(child.answer));
       const childPage = semanticAnswerPageText(child.answer.page);
       if (childPage) lines.push(childPage);
     }
