@@ -477,7 +477,7 @@ export class AureliaAppWorldProjectEmission {
           ...collectNativeTextObservations(this.store, resource, dir),
           ...collectLetObservations(this.store, resource, dir),
           ...collectReactivityObservations(this.store, resource, dir),
-          ...collectCountSites(this.store, resource, dir),
+          ...collectCountSites(this.store, resource, dir, this.computedObserverSources),
           ...collectLinkedElseObservations(this.store, resource, dir),
           ...collectOptionalAncestorObservations(this.store, resource, dir),
         ]),

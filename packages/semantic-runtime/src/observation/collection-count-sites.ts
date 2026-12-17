@@ -22,6 +22,9 @@ import { BuiltInTemplateControllerName, frameworkTemplateControllerSemanticsForI
 import { templateControllerCaseHasExactMatchDomain, templateControllerValuePropertyBinding } from '../template/template-controller-value.js';
 import { readCheckerTypeShapeByProductHandle } from '../type-system/checker-type-shape-access.js';
 import { countCollection } from './collection-count.js';
+import { ComputedObservationDependencyMode } from './computed-observation.js';
+import { ComputedObserverSourceTriggerKind, type ComputedObserverSourceProjectResult } from './computed-observer-source.js';
+import { RuntimeObservedDependencyKind } from './runtime-observed-dependency.js';
 
 type Store = KernelStoreReadView & ProductDetailReadView;
 type ReceiverIndex = Map<ExpressionAstNode, RuntimeBindingExpressionAccessResolution>;
@@ -38,6 +41,31 @@ function receiverPath(index: ReceiverIndex, node: ExpressionAstNode): readonly I
     node = node.object;
   }
   return null;
+}
+
+// An accessor can mediate the subscription. Admit only an exact, unguarded
+// proxy read of this.field.length/size. Two independent reads, explicit
+// dependencies, method results and mapped collections are not that proof.
+function getterCount(store: Store, computed: ComputedObserverSourceProjectResult, identity: IdentityHandle) {
+  const getter = computed.readComputedObserverForMember(identity);
+  if (!getter || getter.triggerKind !== ComputedObserverSourceTriggerKind.AccessorDescriptor
+    || getter.dependencyMode !== ComputedObservationDependencyMode.ProxyAutoTrack
+    || getter.observedDependencies.length !== 2) return null;
+  const [field, count] = getter.observedDependencies.map(d => d.occurrence);
+  if (!field || !count || field.sourceRootName !== 'this' || field.spanStart == null
+    || field.spanStart !== count.spanStart || field.spanEnd == null || count.memberNameSpanStart == null
+    || field.spanEnd >= count.memberNameSpanStart || !count.memberName) return null;
+  const target = (occurrence: typeof field) => {
+    if (occurrence.dependencyKind !== RuntimeObservedDependencyKind.ProxyPropertyRead) return null;
+    const use = getter.accessUses.find(u => u.productHandle === occurrence.accessUseProductHandle);
+    return use?.accessForm === RuntimeExpressionAccessForm.Member && use.role === RuntimeExpressionAccessRole.Read
+      && use.origin === RuntimeExpressionAccessOrigin.Authored && !use.executionQualifiers.length
+      && use.targetResolution === RuntimeExpressionAccessTargetResolution.Exact ? use.targetLinks[0] : null;
+  };
+  const receiver = target(field)?.targetIdentityHandle;
+  const carrier = readCheckerTypeShapeByProductHandle(store, target(count)?.authorityProductHandle)?.carrier;
+  const collection = carrier && countCollection(carrier.type, carrier.checker, count.memberName);
+  return receiver && collection ? { path: [receiver], collection, property: count.memberName } : null;
 }
 
 // A controller's condition belongs to its parent, not the view it creates.
@@ -61,15 +89,20 @@ export function collectCountSites(
   store: Store,
   resource: TemplateResourceRuntimeAnalysisEmission,
   workspaceRootDir: string,
+  computed: ComputedObserverSourceProjectResult,
 ): SemanticFrameworkObservation[] {
   const rule = resource.compilation.compilerWorld.frameworkRules?.find(r => r.id === 'collection-count-resubscribe');
   if (!rule) return [];
   const local = new ResourceLocalBindings(store, resource);
   const resolutions = local.accessResolutions();
-  if (!resolutions.some(({ occurrence: { expression } }) => expression.$kind === 'AccessMember'
-    && (expression.name.name === 'length' || expression.name.name === 'size'))) return [];
+  const getters = computed.computedObservers.length > 0;
+  if (!resolutions.some(({ occurrence: { expression }, targetLinks }) =>
+    (expression.$kind === 'AccessMember' && (expression.name.name === 'length' || expression.name.name === 'size'))
+    || (getters && expression.$kind === 'AccessScope' && targetLinks[0]?.targetIdentityHandle != null
+      && computed.readComputedObserverForMember(targetLinks[0].targetIdentityHandle) != null))) return [];
   const uses = local.accessUses().filter(use => use.origin === RuntimeExpressionAccessOrigin.Authored
-    && use.accessForm === RuntimeExpressionAccessForm.Member && use.role === RuntimeExpressionAccessRole.Read
+    && (use.accessForm === RuntimeExpressionAccessForm.Member || (getters && use.accessForm === RuntimeExpressionAccessForm.Scope))
+    && use.role === RuntimeExpressionAccessRole.Read
     && use.phase === RuntimeExpressionAccessPhase.SourceEvaluation && use.tracking === RuntimeExpressionAccessTracking.Connectable
     && use.realization === RuntimeOperationRealization.Direct && runtimeOperationMayBeReached(use.reachability)
     && !use.lexicalLocal && use.targetResolution === RuntimeExpressionAccessTargetResolution.Exact);
@@ -98,17 +131,26 @@ export function collectCountSites(
     const resolution = byDetail.get(use.resolutionHandle);
     const expression = resolution?.occurrence.expression;
     const frame = owners.get(use.ownerProductHandle);
-    if (!frame || !resolution || resolution.contextKind !== RuntimeBindingExpressionAccessContextKind.SourceValue
-      || expression?.$kind !== 'AccessMember') continue;
-    const property = expression.name.name;
-    if (property !== 'length' && property !== 'size') continue;
-    const carrier = readCheckerTypeShapeByProductHandle(store, use.targetLinks[0]?.authorityProductHandle)?.carrier;
-    const collection = carrier && countCollection(carrier.type, carrier.checker, property);
-    if (!collection) continue;
-
-    const index = receivers.get(use.ownerProductHandle);
-    const path = index && receiverPath(index, expression.object);
-    if (!path) continue;
+    if (!frame || !resolution || resolution.contextKind !== RuntimeBindingExpressionAccessContextKind.SourceValue) continue;
+    let path: readonly IdentityHandle[], property: string, subject: string;
+    if (expression?.$kind === 'AccessMember') {
+      property = expression.name.name;
+      if (property !== 'length' && property !== 'size') continue;
+      const carrier = readCheckerTypeShapeByProductHandle(store, use.targetLinks[0]?.authorityProductHandle)?.carrier;
+      const collection = carrier && countCollection(carrier.type, carrier.checker, property);
+      const index = receivers.get(use.ownerProductHandle);
+      const ids = index && receiverPath(index, expression.object);
+      if (!collection || !ids) continue;
+      path = ids;
+      subject = collection + '.' + property;
+    } else if (expression?.$kind === 'AccessScope') {
+      const identity = use.targetLinks[0]?.targetIdentityHandle;
+      const count = identity && getterCount(store, computed, identity);
+      if (!count) continue;
+      path = count.path;
+      property = count.property;
+      subject = 'Getter observing ' + count.collection + '.' + property;
+    } else continue;
     const branch = use.executionQualifiers.some(q => q.kind === RuntimeExpressionExecutionQualifierKind.ConditionalTrueArm
       || q.kind === RuntimeExpressionExecutionQualifierKind.ConditionalFalseArm
       || q.kind === RuntimeExpressionExecutionQualifierKind.ShortCircuitRightHandSide);
@@ -124,7 +166,6 @@ export function collectCountSites(
     if (!source?.sourceFile || !source.sourceSpan) continue;
     const { start, end } = source.sourceSpan;
     const changed = rule.state === 'enabled';
-    const subject = collection + '.' + property;
     sites.push({ key, row: {
       rule: rule.id, filePath: sourceFileAddressHostPath(workspaceRootDir, source.sourceFile), start, end,
       state: rule.state === 'unknown' ? 'unknown' : 'known', value: rule.state,

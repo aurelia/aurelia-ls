@@ -24,10 +24,15 @@ test('review disappearing count reads, not every length/size or a listener retai
     hidden = [1];
     constant = [1];
     count = [1];
+    reviews = [1, 2];
+    get total() { return this.reviews.length; }
+    get persistent() { return this.live.length; }
+    get temporary() { return this.reviews.slice(1).length; }
     message =`));
   const markup = [
     '<output if.bind="open">${rows.length}/${prices.size}/${selected.size}</output>',
     '<input if.bind="open" value.bind="count.length">',
+    '<output if.bind="open">${total} ${persistent} ${temporary}</output>',
     '<b>${open ? other.rows.length : 0}</b>',
     '<b if.bind="open">${message.length} ${fake.size} ${fake.length}</b>',
     '<span show.bind="open">${hidden.length}</span>',
@@ -43,7 +48,7 @@ test('review disappearing count reads, not every length/size or a listener retai
   });
   const projectKey = runtime.workspace.projects[0]!.projectKey;
   try {
-    const expected = ['rows.length', 'prices.size', 'selected.size', 'count.length', 'other.rows.length'].sort();
+    const expected = ['rows.length', 'prices.size', 'selected.size', 'count.length', 'other.rows.length', 'total'].sort();
     const check = (compareTo: '2.0.0-rc.0' | '2.0.0-rc.1' | '2.0.0-rc.2') => {
       const review = assessFrameworkMigration(runtime.frameworkReport({ projectKey, compareTo }));
       return review.rows.filter(row => row.rule === rule && row.source);
