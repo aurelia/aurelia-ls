@@ -95,9 +95,8 @@ import {
 import {
   AURELIA_COMPUTED_DECORATOR_EXPORTS,
   AURELIA_COMPUTED_DECORATOR_MODULES,
-  readComputedDecorator,
+  observationDecorators,
   computedGetterObservation,
-  type ComputedDecoratorRead,
 } from './computed-observation-recognition.js';
 import {
   type ComputedDependencyRead,
@@ -317,13 +316,10 @@ function readSourceFileComputedObserverSourceSites(
   const sites: ComputedObserverSourceSite[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isGetAccessorDeclaration(node)) {
-      const computedDecorators = (ts.getDecorators(node) ?? [])
-        .map((decorator) => readComputedDecorator(decorator, bindings))
-        .filter((decorator): decorator is ComputedDecoratorRead => decorator != null);
-      const { dependency, accessor } = computedDecorators.length === 0
+      const computed = observationDecorators(node, bindings)[0]?.computed;
+      const { dependency, accessor } = computed == null
         ? { dependency: defaultAccessorDescriptorDependency(), accessor: true }
-        // Stage-3 decorators apply bottom-up, so the topmost authored decorator overwrites metadata last.
-        : computedGetterObservation(computedDecorators[0]!, checker, framework);
+        : computedGetterObservation(computed, checker, framework);
       sites.push({
         sourcePath,
         sourceFileAddressHandle,

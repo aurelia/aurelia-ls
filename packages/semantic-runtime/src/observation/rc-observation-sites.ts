@@ -21,7 +21,9 @@ import type { TypeSystemProject } from '../type-system/project.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import { typeSystemSourcePathIndex } from '../type-system/source-path-index.js';
 import { ComputedObservationDependencyMode, ComputedObservationMemberKind } from './computed-observation.js';
-import { AURELIA_COMPUTED_DECORATOR_MODULES, readComputedDecorator, readComputedDependency } from './computed-observation-recognition.js';
+import {
+  AURELIA_COMPUTED_DECORATOR_MODULES, observationDecorators, readComputedDependency, type ComputedDecoratorRead,
+} from './computed-observation-recognition.js';
 import { closedObservationOptions, hasObservationOwner, observationImport } from './rc-observation-authority.js';
 import { watchCountReads } from './rc-watch-counts.js';
 import { RuntimeEffectKind, type RuntimeEffect, type RuntimeEffectProjectResult } from './runtime-effect.js';
@@ -130,10 +132,13 @@ export function collectRcObservationSites(
       rows.push(observation(loc, rule, disabled, enabled, open));
     }
 
-    function decoratorSite(member: ts.MethodDeclaration | ts.GetAccessorDeclaration, decorator: ts.Decorator): void {
+    function decoratorSite(
+      member: ts.MethodDeclaration | ts.GetAccessorDeclaration,
+      decorator: ts.Decorator,
+      computed: ComputedDecoratorRead | null,
+    ): void {
       const value = unwrapExpression(decorator.expression);
       const api = ts.isCallExpression(value) ? value.expression : value;
-      const computed = readComputedDecorator(decorator, bindings);
       if (ts.isMethodDeclaration(member)) {
         const name = computed != null ? 'computed' : readImportedExportName(api, bindings, apiNames);
         if (name !== 'computed' && name !== 'astTrack') return;
@@ -182,7 +187,9 @@ export function collectRcObservationSites(
 
     function visit(node: ts.Node): void {
       if (standard && (ts.isMethodDeclaration(node) || ts.isGetAccessorDeclaration(node)) && node.body != null) {
-        for (const decorator of ts.getDecorators(node) ?? []) decoratorSite(node, decorator);
+        for (const { decorator, computed } of observationDecorators(node, bindings)) {
+          decoratorSite(node, decorator, computed);
+        }
       }
       if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
         const api = readImportedExportName(node.expression, bindings, apiNames);

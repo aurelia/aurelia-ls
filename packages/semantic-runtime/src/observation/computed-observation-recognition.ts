@@ -90,8 +90,7 @@ function readSourceFileComputedObservationSites(
     const targetKind = sourceDecoratorTargetKind(node);
     const memberKind = computedMemberKind(targetKind);
     if (memberKind != null && ts.canHaveDecorators(node)) {
-      for (const decorator of ts.getDecorators(node) ?? []) {
-        const computed = readComputedDecorator(decorator, bindings);
+      for (const { decorator, computed } of observationDecorators(node, bindings)) {
         if (computed == null) {
           continue;
         }
@@ -134,6 +133,21 @@ function computedMemberKind(
     return ComputedObservationMemberKind.Method;
   }
   return null;
+}
+
+/** Standard decorators run bottom-up. On a getter the first authored
+ * @computed writes its dependency metadata last, replacing the whole list.
+ * Method decorators have their own contracts (including @astTrack). */
+export function observationDecorators(node: ts.HasDecorators, bindings: SourceImportBindings) {
+  const decorators = ts.getDecorators(node) ?? [];
+  if (ts.isGetAccessorDeclaration(node)) {
+    for (const decorator of decorators) {
+      const computed = readComputedDecorator(decorator, bindings);
+      if (computed) return [{ decorator, computed }];
+    }
+    return [];
+  }
+  return decorators.map(decorator => ({ decorator, computed: readComputedDecorator(decorator, bindings) }));
 }
 
 export function readComputedDecorator(
