@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util';
 const root = fileURLToPath(new URL('../aurelia/', import.meta.url));
 const ledger = new URL('./release-census.json', import.meta.url);
 const { values } = parseArgs({ options: {
-  write: { type: 'boolean' }, details: { type: 'string' },
+  write: { type: 'boolean' }, details: { type: 'string' }, organization: { type: 'boolean' },
 } });
 const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
 const read = (ref, file) => JSON.parse(git('show', ref + ':' + file));
@@ -65,6 +65,20 @@ for (const tag of git('tag', '--list', 'v2.*').split('\n').filter(t => isRelease
   }
 }
 assert.ok(Object.keys(releases).length, 'Fetch the Aurelia release tags before auditing.');
+// Optional independent check for a retired or separately shipped package.
+// The organization also publishes other projects: review a discovery before
+// adding it to the framework, rather than automatically blessing its bytes.
+if (values.organization) {
+  const org = await (await fetchData('https://registry.npmjs.org/-/org/aurelia/package')).json();
+  const outside = Object.keys(org).filter(name => !names.has(name));
+  const discoveries = [];
+  for (const name of outside.sort(byName)) {
+    const meta = await (await fetchData('https://registry.npmjs.org/' + name.replace('/', '%2F'))).json();
+    for (const version of Object.keys(meta.versions).filter(isRelease)) discoveries.push(name + '@' + version);
+  }
+  console.log('Additional organization packages checked:', outside.length);
+  if (discoveries.length) console.warn('Check the scope of these additional release candidates:', discoveries);
+}
 const details = {};
 for (const name of [...names].sort(byName)) {
   const meta = await (await fetchData('https://registry.npmjs.org/' + name.replace('/', '%2F'))).json();

@@ -151,7 +151,12 @@ audit the public registry, run `node scripts/release-census.mjs` with Node, Git,
 network access. It checks SHA-512 before reading archive contents, writes no packages, and
 does not execute their code. It records SHA-256 for the distributed JavaScript and the main
 declaration entry, **not every re-exported type**. Use `--details <file>` for release dates,
-channels and archive SHA-256. For another RC:
+channels and archive SHA-256. Use `--organization` to cross-check the public npm organization
+for candidates outside the tagged workspaces. For example, neither `@aurelia/router-lite` nor
+`@aurelia/http-server` published one of these RCs. Investigate extra names before assigning
+framework support; this is not a discovery mechanism for arbitrary third-party plugins.
+
+For another RC:
 
 1. Make its tag available locally. Review new public workspaces, redirects, missing versions,
    git heads and conditions. Generate a candidate with `--write` and review the diff. A missing
