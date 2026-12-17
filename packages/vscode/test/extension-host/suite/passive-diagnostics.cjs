@@ -131,7 +131,12 @@ function passiveSettlement(events, { start, input, uri, version, owners, expecte
   if (input != null) {
     const watch = find(start, "watch", event => event.uri === input);
     if (watch < 0) return null;
-    wave = find(watch, "analysis", event => event.kind === "topology" || event.sources?.includes(input));
+    // When a known edit coalesces with an unscoped invalidation the
+    // server sends [] rather than a partial list. A nonempty list must
+    // still name this input. Both paths need the fresh proofs below.
+    wave = find(watch, "analysis", event => event.kind === "topology"
+      || (event.kind === "source-text" && Array.isArray(event.sources)
+        && (event.sources.length === 0 || event.sources.includes(input))));
     if (wave < 0) return null;
     barrier = find(wave, "refresh");
     if (barrier < 0) return null;

@@ -60,9 +60,24 @@ describe("passive Worker delivery evidence", () => {
     }
   });
 
+  test("an unknown source scope still needs the target watch and a fresh ownership reply", () => {
+    const events = delivery();
+    events.find(event => event.phase === "analysis")!.sources = [];
+    // The collection can arrive before ownership. Keep the indexes of
+    // the original requests intact while delaying just that reply.
+    const owner = events.find(event => event.phase === "ownership")!;
+    events[events.indexOf(owner)] = { phase: "pending" };
+    expect(passiveSettlement(events, phase)).toBeNull();
+    events.push(owner);
+    expect(passiveSettlement(events, phase)).toMatchObject({ observationId: "current", owners });
+    expect(passiveSettlement(events, { ...phase, start: 1 })).toBeNull();
+  });
+
   test("requires delivery on this document and input, not a stale or unrelated clear", () => {
     for (const [kind, substitute] of [
       ["watch", { uri: "file:///app/src/peer/card.ts" }],
+      ["analysis", { sources: undefined }],
+      ["analysis", { kind: "unrecognized", sources: [] }],
       ["analysis", { sources: ["file:///app/src/peer/card.ts"] }],
       ["ownership", { request: 0 }],
       ["ownership", { owners: ["src/peer/card.html"] }],
