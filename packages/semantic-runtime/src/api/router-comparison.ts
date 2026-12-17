@@ -8,7 +8,6 @@ import type { AddressHandle } from '../kernel/handles.js';
 import { RouteableComponentKind, type RouterOptionsModel } from '../router/model.js';
 import { routerInterpretation } from '../router/interpretation.js';
 import { navigationObservations } from '../router/navigation-observations.js';
-import { routerLifecycleObservations } from '../router/lifecycle-observations.js';
 import { routerViewportObservations } from '../router/viewport-observations.js';
 import { historicalRootTarget } from '../router/link-comparison.js';
 import { writtenAddress, type Effect, type Reading } from '../router/migration-effect.js';
@@ -208,7 +207,7 @@ export function routerFrameworkObservations(
   store: KernelStore,
   app: AureliaAppWorldProjectEmission, signal?: AbortSignal,
 ): readonly SemanticFrameworkObservation[] {
-  const observations = [...routerViewportObservations(store, app), ...routerLifecycleObservations(store, app, signal)];
+  const observations = [...routerViewportObservations(store, app)];
   const record = (
     rule: string,
     handle: AddressHandle | null,

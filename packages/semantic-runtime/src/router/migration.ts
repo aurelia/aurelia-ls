@@ -8,6 +8,7 @@ import type { KernelStore } from '../kernel/store.js';
 import type { ProductHandle } from '../kernel/handles.js';
 import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
 import { collectGuardNavigation } from './imperative-guards.js';
+import type { NavigationProgram } from './imperative-owners.js';
 import { collectImperativeNavigation, imperativeRegistrationProblem } from './imperative.js';
 import { MigrationContexts } from './migration-context.js';
 import { evaluate, generator, withHistory, type Effect } from './migration-effect.js';
@@ -16,8 +17,8 @@ import type { MigrationInput } from './migration-input.js';
 import { NavigationResolver } from './migration-resolution.js';
 import { templateMigrationInputs } from './migration-templates.js';
 
-export function* imperativeInputs(index: MigrationContexts): Iterable<MigrationInput> {
-  for (const input of collectImperativeNavigation(index.store, index.app, index.signal, index.guardOwners, index.selected)) {
+export function* imperativeInputs(index: MigrationContexts, program?: NavigationProgram): Iterable<MigrationInput> {
+  for (const input of collectImperativeNavigation(index.store, index.app, index.signal, index.guardOwners, index.selected, program)) {
     if (!index.includes(input.source)) continue;
     const base = {
       kind: input.kind, operation: input.operation, text: input.text, source: input.source,

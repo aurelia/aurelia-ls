@@ -10,7 +10,7 @@ import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import { registeredRouterManifest, routerProviderProblem } from './imperative.js';
 import { forEachGuardResult } from './imperative-guards.js';
 import { NavigationImports, type NavigationImport } from './imperative-imports.js';
-import { createImperativeOwnerReader, imperativeOwnerClasses, imperativeSource } from './imperative-owners.js';
+import { createImperativeOwnerReader, imperativeSource, type NavigationProgram } from './imperative-owners.js';
 import { routerInterpretation } from './interpretation.js';
 import type { RouterOptionsModel } from './model.js';
 import { RouterProductDetails } from './product-details.js';
@@ -72,11 +72,11 @@ function hookSites(
 /** Hook names are discovered on a routed instance. A class that is merely in
  * the project, implements IRouteViewModel or owns the app root is insufficient. */
 export function routerLifecycleObservations(
-  store: KernelStore, app: AureliaAppWorldProjectEmission, signal?: AbortSignal,
+  store: KernelStore, app: AureliaAppWorldProjectEmission, program: NavigationProgram, signal?: AbortSignal,
 ): readonly SemanticFrameworkObservation[] {
   const contexts = routeRuntimeContextsByComponentDefinition(app.routeContexts, app.routeRuntimeTopology);
   if (!app.routeRuntimeTopology.readRouteContexts().some(row => row.parent != null)) return [];
-  const classes = imperativeOwnerClasses(app, undefined, signal);
+  const { classes } = program;
   const owners = createImperativeOwnerReader(app, classes);
   const imports = new NavigationImports(app.typeSystem);
   const providers = new Map<RouterOptionsModel, { problem: string | null; manifest: string | null }>();
