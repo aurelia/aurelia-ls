@@ -41,6 +41,8 @@ export interface SemanticMigrationRow {
   readonly status: SemanticMigrationStatus;
   readonly rule: string;
   readonly placement?: SemanticFrameworkObservation['placement'];
+  /** At least one active reading at this site has an unverified let target. */
+  readonly unverifiedTarget?: true;
   /** Absolute path and half-open UTF-16 range; null for an unlocated rule gap. */
   readonly source: { readonly filePath: string; readonly start: number; readonly end: number } | null;
   readonly title: string;
@@ -375,6 +377,7 @@ function siteRow(id: string, site: Site): SemanticMigrationRow {
   if (omit.length) why += ' Matching readings omitted: ' + omit.length + '.';
   return {
     id, area, status, rule, source, ...(site.placement ? { placement: site.placement } : {}),
+    ...(active.some(row => row.unverifiedTarget) ? { unverifiedTarget: true } : {}),
     title, before: readings(active, omit), after: readings(target, omit), why, review,
   };
 }

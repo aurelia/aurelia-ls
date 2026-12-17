@@ -1,6 +1,7 @@
 import { BindingScopeCreatorKind, type BindingScope } from '../configuration/scope.js';
 import { ConfigurationProductDetails } from '../configuration/product-details.js';
 import type { AddressHandle } from '../kernel/handles.js';
+import type { ProductDetailReadView } from '../kernel/product-details.js';
 import type { KernelStore } from '../kernel/store.js';
 import type { RuntimeBindingExpressionAccessResolution } from '../runtime-expression/runtime-binding-expression-access-resolution.js';
 import { normalizeLetBindingTarget } from './attribute-mapper.js';
@@ -21,7 +22,7 @@ export interface UncertainLetTarget {
 }
 
 export function uncertainLetTargets(
-  store: KernelStore, resource: TemplateResourceRuntimeAnalysisEmission,
+  store: ProductDetailReadView, resource: TemplateResourceRuntimeAnalysisEmission,
 ): readonly UncertainLetTarget[] {
   const rule = resource.compilation.compilerWorld.frameworkRules?.find(r => r.id === 'let-underscores');
   if (rule?.state !== 'unknown' && !rule?.unverifiedTarget) return [];

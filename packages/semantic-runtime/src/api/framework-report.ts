@@ -17,6 +17,8 @@ export interface SemanticFrameworkReportRequest {
 /** A difference in observed behavior at one absolute, half-open UTF-16 source range. */
 export interface SemanticFrameworkChange {
   readonly placement?: SemanticFrameworkObservation['placement'];
+  /** Edit uncertainty of the active reading, not the proposed interpretation. */
+  readonly unverifiedTarget?: true;
   readonly rule: string;
   readonly filePath: string;
   readonly start: number;
@@ -141,6 +143,7 @@ function change(before: SemanticFrameworkObservation | null, after: SemanticFram
   const { rule, filePath, start, end, placement } = (before ?? after)!;
   return {
     rule, filePath, start, end, ...(placement ? { placement } : {}),
+    ...(before?.unverifiedTarget ? { unverifiedTarget: true } : {}),
     kind: before == null ? 'added' : after == null ? 'removed' : 'changed',
     before: before?.message ?? null,
     after: after?.message ?? null,

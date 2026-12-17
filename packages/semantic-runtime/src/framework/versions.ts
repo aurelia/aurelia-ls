@@ -113,6 +113,8 @@ export interface SemanticFrameworkPlacement {
 /** A site selected by the semantic owner. Absolute path and half-open UTF-16 offsets. */
 export interface SemanticFrameworkObservation {
   readonly placement?: SemanticFrameworkPlacement;
+  /** This selected let spelling can be compared but cannot establish rename authority. */
+  readonly unverifiedTarget?: true;
   readonly rule: string;
   readonly filePath: string;
   readonly start: number;
