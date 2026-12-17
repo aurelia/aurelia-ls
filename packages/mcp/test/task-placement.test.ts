@@ -53,6 +53,7 @@ test('a filtered placement is not a verdict on the other mounts of a shared link
     validateMigration(input);
     const { answer, text } = migrationTask(context, projectKey, input);
     return { text, ...answer, value: answer.value as {
+      summary: string;
       rangeCall: { arguments: Input };
       nextCall: { arguments: Input };
       rows: { id: string }[];
@@ -67,11 +68,18 @@ test('a filtered placement is not a verdict on the other mounts of a shared link
   expect(changed.text).toContain('placement Desk (counter/routes.ts@50..55)');
   expect(changed.text).not.toContain('routes.ts@20');
   expect(changed.text).toContain('1 changed, 0 unknown, 1 unchanged');
+  const hidden = read({ ...scope, status: 'unchanged', page: { size: 0 } });
+  expect(hidden.value.summary).toBe(hidden.summary);
+  expect(hidden.summary).toMatch(/0 of 1 evidence rows shown\. Selected: 0 changed, 0 unknown, 1 unchanged; .*Whole project: .*1 changed/u);
+  const project = read(scope);
+  expect(project.text.indexOf('[changed]')).toBeGreaterThan(0);
+  expect(project.text.indexOf('[changed]')).toBeLessThan(project.text.indexOf('  routing:'));
   const call = JSON.parse(changed.text.match(/^All rules covering this offset: (.+)$/m)![1]!);
   expect(call).toEqual(changed.value.rangeCall);
   expect(call.arguments).toEqual({ ...scope, projectKey, view: 'rules', filePath, offset: 0 });
   const head = read({ ...call.arguments, page: { size: 1 } });
   expect(head.page).toMatchObject({ totalRows: 2, returnedRows: 1 });
+  expect(head.summary).toContain('1 of 2 evidence rows shown. Selected: 1 changed, 0 unknown, 1 unchanged');
   const tail = read(head.value.nextCall.arguments);
   expect(tail.text).toContain('placement Desk (counter/routes.ts@20..25)');
   expect(tail.value.rows[0]!.id).not.toBe(changed.value.rows[0]!.id);

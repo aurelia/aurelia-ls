@@ -197,6 +197,10 @@ export function migrationTask(
   }
   const filters = [area, status, filePath && relative(filePath) + (offset == null ? '' : '@' + offset), rowId && 'finding'].filter(Boolean);
   const selection = `${filters.join(' · ') || 'All areas'}: ${window.rows.length} of ${selected.length} evidence rows shown.`;
+  const selectedTotals = 'Selected: ' + totals(selectedCounts) + '.';
+  // Either summary can be the only part shown by a structured client.
+  // Don't let the producer's project-wide verdict look like a filter total.
+  const summary = focused ? oneLine(`${selection} ${selectedTotals} Whole project: ${report.summary}`) : report.summary;
   const overall = 'Project rule findings (including distinct placements): ' + totals(counts) + '.';
   const lines = [
     `${projectKey} · ${active.profile} → ${target.profile} · ${report.coverage} for reported rule evidence`,
@@ -206,11 +210,10 @@ export function migrationTask(
     `Saved project: ${report.projectRoot}`,
     ...(active.profile === 'installed' ? [] : ['Explicit active interpretation: ' + active.label + ' at ' + active.revision + '.']),
     `Target only: ${target.label}${target.revision ? ' at ' + target.revision : ''}.`,
-    ...(focused ? [selection, 'Selected: ' + totals(selectedCounts) + '.'] : [overall]),
-    ...(focused ? evidence : areas.map(a => `  ${a.area}: ${totals(a.counts)}`)),
-    focused ? overall : selection,
+    ...(focused ? [selection, selectedTotals] : [overall, selection]),
+    ...evidence,
+    ...(focused ? [overall] : areas.map(a => `  ${a.area}: ${totals(a.counts)}`)),
     ...limitations.slice(1),
-    ...(!focused ? evidence : []),
     'Workspace-relative paths @ UTF-16 start..end (exclusive). ' + guidance,
     ...(rangeCall ? ['All rules covering this offset: ' + JSON.stringify(rangeCall)] : []),
     'Project package edges: ' + JSON.stringify(packagesCall),
@@ -219,9 +222,9 @@ export function migrationTask(
     ...(nextCall ? ['Next call: ' + JSON.stringify(nextCall)] : []),
   ];
   return {
-    answer: { ...answer, summary: focused ? selection + ' ' + report.summary : report.summary, page: window.page,
+    answer: { ...answer, summary, page: window.page,
       coverage: answer.coverage === Coverage.Complete && report.coverage === 'open' ? Coverage.Open : answer.coverage,
-      value: { ...report, view: 'rules', filter: scope, selectedCounts, rows: visible, ruleContext,
+      value: { ...report, summary, view: 'rules', filter: scope, selectedCounts, rows: visible, ruleContext,
         guidance: matchingObservation + ' ' + guidance, rangeCall, projectCall, packagesCall, nextCall, navigationCall } },
     text: lines.map(oneLine).join('\n'),
   };
