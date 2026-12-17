@@ -254,6 +254,7 @@ check the value you submit as well.
   To track reads automatically, omit the empty dependency list. Test a
   change to a value read only inside the getter.
 - **Vite.** If you import an HTML file directly, [build with the mode you deploy](#if-you-use-the-aurelia-vite-plugin).
+  For Vite or webpack hot reload, [try a second edit](#does-hot-reload-still-work-the-second-time).
 - **Dynamic composition.** If the component inside `<au-compose>` has a
   `flushMode` input, check where `flush-mode="async"` goes. On RC.0
   it can reach the child. From RC.1, `au-compose` consumes it to batch
@@ -279,10 +280,13 @@ check the value you submit as well.
   the item. If the edit should persist, bind to `row.name` in
   `repeat.for="row of rows"` and check what you save.
 - **Vite.** If the build command sets `--mode`, [try that exact command](#if-you-use-the-aurelia-vite-plugin).
-  Check the plugin version separately from `aurelia`.
+  Check the plugin version separately from `aurelia`. With Vite 8,
+  [open a page that uses conventions](#why-is-there-a-decorator-in-my-javascript).
 - **Keyboard shortcuts.** RC.2 adds Z to the default key map. If your
   app supplies its own mappings, try the actual shortcut, including
   the modifiers, on both versions.
+- **Collection counts.** If the only count is inside an `if.bind`,
+  [try removing an item after reopening the view](#does-the-cart-count-change-after-you-reopen-it).
 - **Virtual lists.** [Check the initial rows before dispatch](#check-the-first-render-of-a-virtual-list).
   Also try pushing onto an array passed through a converter that returns
   a fresh copy each time. In that case RC.2 can show the new row where
@@ -345,10 +349,61 @@ separate development and browser exports, check which file made it into
 the bundle. Before RC.2 the plugin could select development code even
 outside Aurelia.
 
-Using Vite 8? The RC.2 plugin can also transform standard decorators.
-Check the [decorator settings](https://github.com/aurelia/aurelia/blob/v2.0.0-rc.2/packages-tooling/vite-plugin/README.md)
-before copying a legacy `experimentalDecorators` configuration. A review
-of your Vite settings doesn't substitute for running the build.
+On Windows, if a file unexpectedly gets transformed or skipped, check
+the drive letter in the module ID. Before RC.2, a difference in case
+could prevent either an include or an exclude pattern from matching.
+
+### Why is there a decorator in my JavaScript?
+
+Pair an undecorated `App` class in `app.ts` with `app.html`. Aurelia
+conventions can add `@customElement`. If the browser stops there with a
+syntax error, inspect the **served module**, not just the class you wrote.
+
+We installed Vite 8.2.2 with each RC. On RC.0 and RC.1 the plugin got
+its own copy of Vite 7. Both installs succeeded, but Chromium couldn't
+parse the generated decorator. With the RC.2 plugin the same page
+rendered. Turning off `transformStandardDecorators` without another
+transform brought the error back.
+
+With Vite 7.3.8, setting `esbuild.target` to `'es2022'` in the Vite
+config worked on all three releases. A TypeScript target of `ES2022`
+alone didn't. These tests use [standard decorators](https://github.com/aurelia/aurelia/blob/v2.0.0-rc.2/packages-tooling/vite-plugin/README.md),
+not TypeScript's legacy `experimentalDecorators`.
+
+### Does hot reload still work the second time?
+
+Type a draft into a bound input. Change a visible field in the component
+class, such as a heading, and save. Now change the draft, edit the heading
+again and save again. Do you see **both** the latest draft and the second
+heading?
+
+We tried this on RC.0 with Vite 7.3.8 and the ES2022 setting above.
+The second save reloaded the page and lost the draft. With webpack
+5.109.2 and no fallback reload, the draft survived but the update
+aborted: the heading was stale. Both tests passed on RC.1 and RC.2.
+Updating the runtime to RC.2 but keeping `@aurelia/webpack-loader`
+on RC.0 still left us with the old heading.
+
+### Does the cart count change after you reopen it?
+
+Start with two items. Keep the list visible, but show the count only
+when the cart is open:
+
+```html
+<output if.bind="open">${items.length}</output>
+<ul><li repeat.for="item of items">${item}</li></ul>
+```
+
+Close the cart, push a third item onto the same array, then reopen it.
+All three releases show **3**. Now remove that item. You see two rows.
+RC.0 and RC.1 show **2**. RC.2 still shows **3**. Remove another and
+all three show **1**.
+
+The missed update takes the count back to its value before the cart
+closed. You can also see it with `Map.size` and `Set.size`. A header
+badge that stays bound to the same count can hide the problem. If the
+cart can stay mounted, try `show.bind` instead of `if.bind` and repeat
+the test.
 
 ### Check the first render of a virtual list
 

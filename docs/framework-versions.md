@@ -217,12 +217,19 @@ differ: RC.1 can warn about a component that includes itself without
 a guard. A production entry match can't tell you whether you'll see
 that warning.
 
+**What if the entry matches but the review still warns?** Suppose the
+RC.1 compiler has the right production file but a copy of RC.0's
+`index.dev.mjs`. The review flags the development file and still uses
+the production entry to compare the label. If it flags `package.json`,
+check the entry settings, including conditional exports. Find out which
+file the dev server and the deployment build each use.
+
 | What the source build reports | Next check |
 | --- | --- |
 | `matched` | Read all matching versions. Check whether the package and entry you care about are the ones your bundler selects. |
 | `conflict` | The selected entry matches published code but not the version on the package. Verify the lockfile, overrides and any linked package. |
 | `unrecognized` | No catalog match for the bytes at that entry. Check for a patch or preview. This doesn't identify a branch. |
-| `unavailable` or no entry evidence | The tool couldn't make that comparison. It may still use version metadata. A types-only import doesn't select a runtime. |
+| `unavailable` or no entry evidence | Without a JavaScript comparison the tool can still use version metadata. A type-only import doesn't select a runtime. |
 
 For a conflict or unrecognized build, don't rely on the manifest to
 settle the affected rule. Check the actual installation. Replacing it
