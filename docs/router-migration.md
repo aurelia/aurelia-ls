@@ -428,7 +428,8 @@ From RC.1 the explicit call option takes effect even on this query-only
 change. A `transitionPlan: 'replace'` on the **route** alone still gives
 the first row here. Before choosing between reuse and replacement, decide
 what the note belongs to. If it belongs to a quarter, save or set it
-aside under Q3 before switching. Test returning to Q3, too.
+aside under Q3 before switching. Save a different note in Q4, then
+reopen both quarters. Which note did each one get?
 
 ### Which page did the slash select?
 
