@@ -56,9 +56,19 @@ function group<K extends string, T>(key: K, rows: readonly T[]) {
 // the suspect edges first, even when the project has thousands of sites.
 function priority(row: SemanticFrameworkPackage) {
   if (row.build?.state === 'unrecognized' || row.build?.state === 'conflict') return 0;
-  if (row.previewRequest || row.viteRemap || row.status !== 'resolved' || row.build?.variantIssues?.length) return 1;
+  if (row.previewRequest || row.viteRemap || row.viteAliasRisk || row.status !== 'resolved' || row.build?.variantIssues?.length) return 1;
   if (row.kind === 'type') return 4;
   return row.build?.state === 'matched' ? 3 : 2;
+}
+
+function viteHint(command: SemanticFrameworkPackage['viteRemap'], kind: 'remap' | 'risk') {
+  if (!command) return [];
+  const scope = command === 'both' ? 'build and serve' : command;
+  const views = command === 'both' ? 'view=build and view=serve' : 'view=' + command;
+  const message = kind === 'remap'
+    ? `Vite (${scope}) may redirect this import. The analyzer does not follow that remap.`
+    : `An unresolved Vite alias (${scope}) could affect this import. Verify which module loads before editing.`;
+  return [`  ${message} Inspect ${views} with the same workspace scope and projectKey only.`];
 }
 
 export function packageEvidence(row: SemanticFrameworkPackage, file: (path: string) => string = path => path) {
@@ -68,15 +78,14 @@ export function packageEvidence(row: SemanticFrameworkPackage, file: (path: stri
   // turn a warning on an alternate entry into a selected-entry conflict.
   if (build?.variantIssues?.length) status.push('check other conditions');
   const request = row.previewRequest ? 'preview request; URL withheld' : 'requested ' + (row.requested ?? '?');
-  const command = row.viteRemap === 'both' ? 'build and serve' : row.viteRemap;
   return [
     `[${row.role}, ${row.kind}, ${row.mode ?? '?'}] ${file(row.importer)} → ${row.specifier} (${request})`
       + ` → ${row.name ?? '?'}@${row.version ?? '?'} [${status.join(', ')}] ${manifest ? file(manifest) : 'no manifest'}`,
     ...(resolvedFile ? ['  Resolved: ' + file(resolvedFile)] : []),
     ...(row.kind === 'type' ? ['  Type only; not a runtime selection.'] : [
       '  JS candidate: ' + (runtimeFile ? file(runtimeFile) : 'unavailable'),
-      ...(command ? [`  Vite (${command}) may redirect this import. The analyzer does not follow that remap. `
-        + `Inspect view=${row.viteRemap === 'both' ? 'build and view=serve' : command} with the same workspace scope and projectKey only.`] : []),
+      ...viteHint(row.viteRemap, 'remap'),
+      ...viteHint(row.viteAliasRisk, 'risk'),
       build ? `  Build: ${build.state}${build.matches.length ? ' [' + build.matches.join(', ') + ']' : ''}. ${build.reason}`
         : '  No build evidence.',
     ]),

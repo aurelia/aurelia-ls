@@ -116,14 +116,19 @@ test('framework task leads with project-wide sites, keeps rule gaps and binds it
 
   // A match is still an observation about the analyzer's path. Do not
   // promote it to a claim about what Vite will actually load or run.
+  function inspectAlias(marker: Pick<typeof edge, 'viteRemap' | 'viteAliasRisk'>) {
+    const active = { ...selection, packages: [
+      { ...edge, runtimeFile, ...marker, build: { ...build, variantIssues: [] } },
+    ] };
+    const context = {
+      runtime: { frameworkReport: () => ({ ...evidence, value: { ...evidence.value, active } }) },
+    } as unknown as ManagedSemanticWorkspaceOperationContext;
+    return frameworkTask(context, 'app', install);
+  }
   for (const [viteRemap, hint] of [
     ['serve', 'view=serve'], ['build', 'view=build'], ['both', 'view=build and view=serve'],
   ] as const) {
-    const active = { ...selection, packages: [{ ...edge, runtimeFile, viteRemap, build: { ...build, variantIssues: [] } }] };
-    const remapped = {
-      runtime: { frameworkReport: () => ({ ...evidence, value: { ...evidence.value, active } }) },
-    } as unknown as ManagedSemanticWorkspaceOperationContext;
-    const result = frameworkTask(remapped, 'app', install);
+    const result = inspectAlias({ viteRemap });
     expect(result.answer.value).toMatchObject({
       installed: { remapped: ['aurelia'], sharedEntries: 1 },
       active: { packages: [{ viteRemap, build: { state: 'matched' } }] },
@@ -132,6 +137,14 @@ test('framework task leads with project-wide sites, keeps rule gaps and binds it
     expect(result.text).toContain(hint);
     expect(result.text).toContain('same workspace scope and projectKey only');
     expect(result.text).not.toContain('check other conditions');
+
+    const warning = inspectAlias({ viteAliasRisk: viteRemap });
+    expect(warning.answer.value).toMatchObject({
+      active: { packages: [{ viteAliasRisk: viteRemap, build: { state: 'matched' } }] },
+    });
+    expect(warning.text).toContain('unresolved Vite alias');
+    expect(warning.text).toContain(hint);
+    expect(warning.text).not.toContain('follow that remap');
   }
 });
 
