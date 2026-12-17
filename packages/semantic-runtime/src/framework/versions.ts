@@ -76,7 +76,7 @@ export interface SemanticFrameworkPackage {
   readonly requested: string | null;
   /** The importing manifest explicitly requests a PR build. The URL itself is private. */
   readonly previewRequest?: true;
-  /** A reachable bundler alias can divert this particular import. */
+  /** A reachable Vite alias matches this import. Its replacement isn't executed. */
   readonly viteRemap?: 'build' | 'serve' | 'both';
   /** An alias's anchored prefix covers this import but the full match is unproved. */
   readonly viteAliasRisk?: 'build' | 'serve' | 'both';

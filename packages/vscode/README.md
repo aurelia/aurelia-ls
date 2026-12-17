@@ -351,6 +351,11 @@ a patch, link, preview request or stale install. A match concerns that entry,
 not the entire package or the file your build runs. A type-only import doesn't
 establish a runtime version.
 
+**Unchanged** and **not verified for rename** can describe the same binding.
+Both readings assign it the same name, but the dev server could load a
+different compiler. Check [the compiler your app loads](https://github.com/aurelia/aurelia-ls/blob/main/docs/framework-versions.md#when-the-compiler-matches-more-than-one-release)
+before renaming either the local or a property it might hide.
+
 **Check other entries** means the selected file can still match while an
 alternative file is missing or different, or the package's entry settings
 changed. Check which export your dev server and production build each load.

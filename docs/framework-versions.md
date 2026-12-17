@@ -272,11 +272,19 @@ the production entry to compare the label. If it flags `package.json`,
 check the entry settings, including conditional exports. Find out which
 file the dev server and the deployment build each use.
 
+An alias can change the answer **without changing any installed file**.
+Suppose `resolve.alias` redirects `@aurelia/template-compiler` to an older
+copy when you run Vite. The analyzer can still find the expected RC.2 file.
+Check the alias for the command you're running. If the review says a
+pattern *might* apply, it hasn't established that the redirect happened.
+Inspect the loaded module before editing the binding. A custom resolver
+or a different Vite config can also change the result without a warning.
+
 | What the source build reports | Next check |
 | --- | --- |
 | `matched` | Read all matching versions. Check whether the package and entry you care about are the ones your bundler selects. |
 | `conflict` | The selected entry matches published code but not the version on the package. Verify the lockfile, overrides and any linked package. |
-| `unrecognized` | No catalog match for the bytes at that entry. Check for a patch or preview. This doesn't identify a branch. |
+| `unrecognized` | No catalog match for the JavaScript at that entry. Check for a patch or preview. This doesn't identify a branch. |
 | `unavailable` or no entry evidence | The tool may lack a JavaScript entry or a reference for this version. An identical file in an older release doesn't verify this one. |
 
 For a conflict or unrecognized build, don't rely on the manifest to

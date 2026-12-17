@@ -31,8 +31,11 @@ This note describes which claims the runtime can make. It is not a minimum-versi
    `paths` from its consumer. The application checker still uses its own paths. These are static
    resolutions under captured conditions, not simulations of arbitrary bundler plugins. If a
    captured Vite remap can redirect a relevant owner, the affected automatic reading stays open.
-   Even if a let spelling is available, missing or contradictory alternate evidence need not
-   authorize a rename.
+   A [partly understood alias pattern](src/resources/vite-resolution.ts) can instead leave
+   a particular import in doubt. The analyzer never runs a project-supplied regular expression
+   to resolve it. A known spelling can still be useful for comparison while the binding is
+   unverified for rename. That qualification follows the affected declaration and app, not all
+   `<let>` sites. Opaque plugins and dynamically constructed aliases still need a build check.
 3. **Choose rules, not a global era.** [Release cells](src/framework/release-rules.ts) require evidence for
    each operation's owners. A change to the compiler's own kernel implementation can affect let names
    even when the compiler entry did not change. A root gets its own [compiler context](src/framework/app-framework.ts); the project
