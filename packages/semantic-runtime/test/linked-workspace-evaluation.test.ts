@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,7 +30,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function fixture() {
+function fixture(preserveSymlinks = false) {
   const folder = mkdtempSync(path.join(tmpdir(), 'workspace-shift-'));
   roots.push(folder);
   const root = path.join(folder, 'app');
@@ -52,7 +52,7 @@ function fixture() {
   }
   write('package.json', { name: request.projectKey, type: 'module', dependencies: { [name]: 'file:vendor/shift' } });
   const dependency = fileURLToPath(new URL('../node_modules/@aurelia/', import.meta.url)).replaceAll('\\', '/');
-  write('tsconfig.json', { compilerOptions: { module: 'ESNext', moduleResolution: 'Bundler', allowJs: true,
+  write('tsconfig.json', { compilerOptions: { module: 'ESNext', moduleResolution: 'Bundler', allowJs: true, preserveSymlinks,
     types: [], paths: { '@aurelia/*': [dependency + '*/dist/types/index.d.ts'] } } });
   write('src/main.js', main(name));
   add(source);
@@ -95,6 +95,25 @@ test('a resolved linked workspace import and relative import expose the same tem
     expect(app.sourceOwnership.admissionForHostPath(path.join(root, 'vendor/shift/index.js'))).toBeNull();
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 90_000);
+
+test('preserved JS locators retain an exact evaluated app root without admitting node_modules to the checker', async () => {
+  const { source, locator, write, open } = fixture(true);
+  write('src/main.js', main(name).replace('{ Shift }', '{ Shift as Screen }').replace('component: Shift', 'component: Screen'));
+  const runtime = await open();
+  try {
+    const app = await runtime.openApp({ projectKey: request.projectKey, includeAuthoringTemplates: true });
+    expect(app.emission.typeSystem.program.getSourceFile(path.join(locator, 'index.js'))).toBeUndefined();
+    expect(app.emission.templates.resources.map(row => row.compilation.definition.name)).toEqual(['shift-editor']);
+    const sites = runtime.frameworkReport(request).value.changes.filter(x => x.rule === 'let-underscores');
+    expect(sites).toMatchObject([{ start: 5, end: 13 }]);
+    expect(realpathSync(sites[0]!.filePath)).toBe(realpathSync(path.join(source, 'view.html')));
+    write(path.join(source, 'index.js'), script + '\nexport function other() { class Shift {} return Shift; }');
+    write('src/main.js', main(name).replace('{ Shift }', '{ other }').replace('component: Shift', 'component: other()'));
+    const shadowed = await runtime.openApp({ projectKey: request.projectKey, includeAuthoringTemplates: true });
+    expect(shadowed.emission.templates.resources.map(row => row.compilation.definition.name)).not.toContain('shift-editor');
+    expect(runtime.frameworkReport(request).value.changes.filter(x => x.rule === 'let-underscores')).toEqual([]);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
 
 test('a same-name package remount changes the physical witness without transferring edit ownership', async () => {
   const { root, source, locator, add, link, open } = fixture();
