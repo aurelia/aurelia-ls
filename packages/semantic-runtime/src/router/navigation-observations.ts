@@ -59,14 +59,27 @@ function describe(input: MigrationInput, effect: Effect): Fact {
   const { outcome, attempt, uncertain } = effect;
   if (uncertain) return uncertain;
   if (outcome.disposition === 'no-href') return { value: 'No matching route id; no generated href. Click not inferred.' };
-  if (attempt.kind !== 'match' || !outcome.destination) return { value: outcome.summary };
   const rendered = outcome.href == null ? '' : 'href ' + outcome.href + '; ';
+  if (attempt.kind !== 'match' || !outcome.destination) return {
+    value: (outcome.disposition === 'no-match' ? rendered : '') + outcome.summary,
+  };
   const action = input.kind === 'template' ? 'click' : input.kind === 'guard' ? 'redirect' : 'load';
   const empty = attempt.scope !== attempt.selected && attempt.selected.owner.paths.includes('') ? 'empty parent and ' : '';
   const route = destination(outcome.destination) + ' via ' + empty + outcome.destination.match;
   const written = outcome.address == null ? '' : '; writes ' + outcome.address + ' if navigation succeeds';
-  const reload = outcome.address == null ? '' : outcome.reload ? '; reload → ' + destination(outcome.reload) : '; verify reload';
-  const copied = outcome.href == null ? '' : outcome.copied ? '; copy → ' + destination(outcome.copied) : '; verify copied link';
+  // A single class can represent several pages (e.g. distinct route data).
+  // Compare config identity within this app, never two generation handles.
+  const entry = (address: string, target: SemanticRouterMigrationDestination) => {
+    const reopened = effect.enter?.(address);
+    const distinct = reopened && reopened.config !== attempt.config
+      && target.component === attempt.destination.component;
+    return destination(target) + (distinct
+      ? ' (different mount' + (target.id == null ? '' : ', id ' + JSON.stringify(target.id)) + ')'
+      : '');
+  };
+  const reload = outcome.address == null ? '' : outcome.reload ? '; reload → ' + entry(outcome.address, outcome.reload)
+    : effect.misses?.(outcome.address) ? '; reload → no matching route' : '; verify reload';
+  const copied = outcome.href == null ? '' : outcome.copied ? '; copy → ' + entry(outcome.href, outcome.copied) : '; verify copied link';
   return { value: rendered + action + ' ' + route + written + reload + copied + '.' };
 }
 
@@ -75,6 +88,7 @@ function describe(input: MigrationInput, effect: Effect): Fact {
  * framework report gets its own materialized tables and calls, from one capture. */
 export function navigationObservations(
   store: KernelStore, app: AureliaAppWorldProjectEmission, signal?: AbortSignal,
+  readEntry?: (row: SemanticFrameworkObservation, effect?: Effect) => void,
 ): readonly SemanticFrameworkObservation[] {
   const options = app.routerOptions.readRouterOptions();
   if (options.length === 0) return [];
@@ -89,11 +103,13 @@ export function navigationObservations(
       : typeof fact === 'string' ? fact : null);
     const placement = context(mount ?? null);
     const value = problem ?? (typeof fact === 'string' ? fact : fact.value);
-    observations.push({
+    const row: SemanticFrameworkObservation = {
       rule, ...source, state: problem == null ? 'known' : 'unknown', value,
       ...(placement && { placement }),
       message: (rules?.label ?? 'Unresolved router') + ': ' + (mount?.parent ? mount.label + ': ' : '') + value,
-    });
+    };
+    observations.push(row);
+    return row;
   }
 
   for (const registration of options) {
@@ -198,7 +214,8 @@ export function navigationObservations(
         : input.customReceiver ? 'Check the link rendered by the custom element.' : null);
       const rule = input.kind === 'template' ? 'router.link' : 'router.path-normalization';
       if (problem != null) {
-        record(rule, source, registration, problem, placement);
+        const row = record(rule, source, registration, problem, placement);
+        readEntry?.(row);
         continue;
       }
       const effect = evaluate(resolver, input, rules?.splitPathAndIdentity ? 'proposal' : 'active');
@@ -207,7 +224,8 @@ export function navigationObservations(
           ? 'The recognizer passes the encoded child path through without decoding it at the parent.'
           : 'The recognizer decodes the child path at the parent. The written URL can be corrupted even if the click works.' }, placement);
       }
-      record(rule, source, registration, describe(input, effect), placement);
+      const row = record(rule, source, registration, describe(input, effect), placement);
+      readEntry?.(row, effect);
     }
   }
   return observations;

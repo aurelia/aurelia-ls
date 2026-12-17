@@ -112,7 +112,8 @@ test('RC.0/1 bare children differ from mounts, RC.2 derives the convention id an
     expect(config('named')).toMatchObject({ id: 'named', nav: version !== rc2 });
     expect(config('short')).toMatchObject({ id: 'short', nav: false });
     expect(config('mount').id).toBe('mount');
-    expect(observations.some(row => row.rule === 'router.convention-id' && row.value.includes('PlainChild'))).toBe(true);
+    const plain = observations.find(row => row.rule === 'router.convention-id' && row.value.includes('PlainChild'));
+    expect(plain?.message).toContain(version === rc2 ? 'key "plain-child"' : 'key "router-app/plain-child"');
     expect(cursor(0).selectedRouteTarget?.routeConfigId).toBe('reports');
     expect(cursor(0).routerComparison).toMatchObject({
       activeProfile: version, installedVersion: version, status: 'changed',
@@ -401,6 +402,49 @@ test('an empty-path layout passes the whole path on from RC.2; RC.0/1 instead re
     }
   }
 }, 90_000);
+
+test('active recognition, the cursor and the two historical projections share release-specific base handling', async () => {
+  const app = fixture();
+  app.save('app.html', '<a load="/apple">Fruit</a><au-viewport></au-viewport>');
+  app.save('app.ts', declarations
+    .replace("path:'archive'", "path:'le'")
+    .replace("path:'reports'", "path:'apple'")
+    .replace(',RouterConfiguration)', ",RouterConfiguration.customize({basePath:'/app/'}))"));
+  for (const version of [rc0, rc1, rc2]) {
+    app.install(version);
+    const { opened, cursor, runtime } = await app.open();
+    const current = version === rc2;
+    expect(opened.emission.routeRecognition.readRecognizedRoutes()[0]?.path).toBe(current ? 'apple' : 'le');
+    expect(cursor(0).selectedRouteTarget?.routeConfigId).toBe(current ? 'report-list' : 'reports');
+    for (const target of [proposal, 'redesign-2595-a46dfd2565'] as const) {
+      const { rows } = runtime.routerMigration({ projectKey: opened.emission.project.projectKey, target }).value;
+      expect(rows[0]?.before?.address).toBe(current ? '/app/apple' : '/app/le');
+      expect(rows[0]?.after?.address).toBe('/app/apple');
+    }
+    expect(cursor(0).selectedRouteTarget?.routeConfigId).toBe(current ? 'report-list' : 'reports');
+  }
+}, 120_000);
+
+test('a later release can fix the written URL without recovering old issued links', async () => {
+  const app = fixture();
+  app.save('app.html', '<a load="sales/item/foo%20bar">Booking</a><au-viewport></au-viewport>');
+  app.save('app.ts', declarations.replace('@route({routes:[', `
+    @route({routes:[{path:'item/:id',component:Item}]})
+    @customElement({name:'parent-shell',template:'<au-viewport></au-viewport>'}) class Shell {}
+    @route({routes:[{path:'sales',component:Shell},`));
+  for (const [version, issued] of [[rc0, '/sales/i/item/foo%20bar'], [rc1, '/sales/item/foo%20bar/item/foo%20bar']] as const) {
+    app.install(version);
+    const { runtime, opened } = await app.open();
+    const review = { projectKey: opened.emission.project.projectKey, compareTo: rc2 } as const;
+    const { active, proposed } = runtime.frameworkReport(review).value;
+    const link = proposed!.observations.find(row => row.rule === 'router.link')!;
+    expect(active.observations.find(row => row.rule === 'router.link')?.value).toContain('writes ' + issued);
+    expect(link.value).toContain('writes /sales/item/foo%20bar if navigation succeeds; reload → Item id=foo bar');
+    expect(link.message).toContain('Prior written URL ' + issued + ' → no matching route');
+    expect(link.value).not.toContain('Prior');
+    expect(runtime.frameworkReport(review).value.proposed).toEqual(proposed);
+  }
+}, 120_000);
 
 test('a configured fallback can match an ancestor path but not an ancestor id alone', async () => {
   const app = fixture();

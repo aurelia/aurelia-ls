@@ -27,7 +27,7 @@ ordinary analysis. Use [the shared release cells](../framework/release-rules.ts)
 
 | Input | Grounded difference |
 |---|---|
-| Bare child with no declared path or id | RC.0 and RC.1 expose a conventional path but no id. RC.2 derives the id too. A child object with an explicit mount path could already derive its id from that path. Static `nav` in the object form is also preserved from RC.2 (#2441). |
+| Bare child with no declared path or id | RC.0 and RC.1 expose a conventional path but no id. RC.2 derives the id too. Even when the URL is unchanged, `getRouteParameters` with `mergeStrategy: 'by-route'` can key the child by id instead of its full context path. A child object with an explicit mount path could already derive its id from that path. Static `nav` in the object form is also preserved from RC.2 (#2441). |
 | Deployment base plus hash links | RC.0 excludes the deployment base from rendered `load` and managed `href`; RC.1 applies it to managed `href`; RC.2 applies it to both (#2368, #2443). Back to the empty hash under a non-root base can also leave the old page visible before RC.2 (#2396). |
 | Rooted string from a child | At base `/`, RC.0/.1 strip the slash from `/target` before selecting the context. A local page can win. RC.2 keeps the root meaning and stops treating `/app` as a prefix of `/apple` (#2443). A generated path or object component bypasses the location-string step. |
 | Encoded parameter in a child URL | For `sales/item/foo%20bar`, the item can receive the same parameter on all three releases. RC.0 can truncate the parent incorrectly; RC.1 can repeat the child segment. RC.2's recognizer keeps child residue encoded (#2401). Check previously issued URLs separately. |
