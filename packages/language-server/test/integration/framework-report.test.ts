@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
 import {
@@ -31,14 +31,15 @@ new Aurelia().register(StandardConfiguration).app({ host: document.body, compone
 const compiler = "@aurelia/template-compiler";
 const runtime = "@aurelia/runtime-html";
 const nested = `node_modules/${runtime}/node_modules/${compiler}`;
-function manifest(name: string, version: string) {
+function manifest(name: string, version: string, implementation?: string) {
   return JSON.stringify({
-    name, version, type: "module", exports: { ".": { types: "./index.d.ts", default: "./index.js" } },
+    name, version, type: "module", exports: { ".": { types: "./index.d.ts", default: implementation } },
     dependencies: name === runtime ? { [compiler]: ">=2.0.0-rc.0" } : {},
   });
 }
 
-// Simulated package metadata isolates one compiler edge. Neither the app nor any dependency can be executed.
+// Simulated versions are declaration-only. A later test supplies implementation
+// text separately: an arbitrary JS file must not masquerade as an RC build.
 function fixture(name: string, version: string) {
   return Object.entries({
     "src/app.html": "\uFEFF" + html,
@@ -56,10 +57,8 @@ function fixture(name: string, version: string) {
       "export declare const StandardConfiguration: unknown;",
       "export declare function customElement(options: unknown): (value: any, context?: any) => void;",
     ].join("\n"),
-    [`node_modules/${runtime}/index.js`]: "throw Error('do not run the app');",
     [`${nested}/package.json`]: manifest(compiler, version),
     [`${nested}/index.d.ts`]: "export {};",
-    [`${nested}/index.js`]: "throw Error('do not run the compiler');",
   }).map(([file, value]) => [`${name}/${file}`, value]);
 }
 
@@ -119,6 +118,10 @@ test("framework review follows the exact project, captured buffers and nested co
     expect(first.projectKey).toBe("old");
     expect(first.active.profile).toBe("installed");
     expect(first.active.packages).toContainEqual(expect.objectContaining({ name: compiler, version: rc1 }));
+    expect(first.active.packages.find(row => row.name === compiler)).toMatchObject({
+      runtimeFile: null, build: { state: "unavailable", matches: [] },
+    });
+    expect(first.installed.unverified).toBeGreaterThan(0);
     expect(first.changes).toContainEqual(expect.objectContaining({
       rule: "let-underscores", before: expect.stringContaining("orderId"), after: expect.stringContaining("order_id"),
     }));
@@ -269,6 +272,24 @@ test("framework review follows the exact project, captured buffers and nested co
     expect(JSON.stringify([conflicted, tentative])).not.toContain("private-pr-identifier");
     expect((await review(old)).installed.preview).toBe(false);
     writeFileSync(owner, original);
+    expect((await review(script)).active).toEqual(other.active);
+
+    // Same version and project, but now a real selected file contradicts
+    // the simulated version. Neither a watcher nor a source edit is sent.
+    const js = path.join(path.dirname(installed), "dist/esm/index.mjs");
+    mkdirSync(path.dirname(js), { recursive: true });
+    writeFileSync(js, "throw Error('do not run the compiler');");
+    writeFileSync(installed, manifest(compiler, rc2, "./dist/esm/index.mjs"));
+    const patched = await review(script);
+    expect(patched.activeKey).not.toBe(other.activeKey);
+    expect(patched.installed).toMatchObject({ versions: [rc2], conflicts: 1 });
+    expect(patched.active.packages.find(row => row.name === compiler)).toMatchObject({
+      runtimeFile: js, build: { state: "unrecognized", matches: [] },
+    });
+    expect((await migration(script, rc1)).rows).toContainEqual(expect.objectContaining({
+      excerpt: "order_id", status: "unknown", rule: "let-underscores",
+    }));
+    writeFileSync(installed, manifest(compiler, rc2));
     expect((await review(script)).active).toEqual(other.active);
 
     // A clean open/close of a BOM file must hand authority back to disk as well.
