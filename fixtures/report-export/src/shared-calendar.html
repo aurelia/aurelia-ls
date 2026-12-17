@@ -1,0 +1,6 @@
+<button aria-label="Previous day" click.trigger="step(-1)">‹</button>
+<label>
+  <span aria-live="polite">${weekday}</span>
+  <input aria-label="Date" type="date" value.bind="value">
+</label>
+<button aria-label="Next day" click.trigger="step(1)">›</button>

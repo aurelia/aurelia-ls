@@ -1,0 +1,6 @@
+<section aria-label="Schedule">
+  <h2>Schedule</h2>
+  <p aria-live="polite">Next run: ${nextRun}</p>
+  <date-picker value.bind="nextRun" component.ref="picker"></date-picker>
+  <button click.trigger="apply()">Apply date</button>
+</section>
