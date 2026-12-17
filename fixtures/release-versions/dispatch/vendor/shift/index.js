@@ -4,6 +4,7 @@ import template from './shift.html?raw';
 
 export class Shift {
   static $au = { type: 'custom-element', name: 'shift-editor', template };
+  /** @readonly */
   observation = resolve(IObservation);
   driver = 'Alex';
   pending = false;

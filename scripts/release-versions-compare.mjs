@@ -71,6 +71,18 @@ export function checkComparison(rule, source, report, assessment, from, to) {
   };
 }
 
+// A successful run demonstrates what this object did, not what a writable
+// service slot must contain. Keep an actual open site, not a missing reading.
+export function checkMutableWatch(source, report, assessment) {
+  for (const selection of [report.active, report.proposed]) {
+    assert.equal(one(selection.observations, watch, source).state, 'unknown', 'Mutable watch receiver');
+  }
+  const row = one(assessment.rows, watch, source);
+  assert.equal(row.status, 'unknown');
+  assert.ok(![...report.changes, ...report.unchanged].some(site => site.rule === watch));
+  return { status: row.status, active: row.before, proposed: row.after };
+}
+
 // Explanations may be normalized for the author. A proposal must describe
 // the same thing the installed target says, without pinning English strings.
 export function checkDirections(pairs, nativePairs) {
@@ -161,6 +173,13 @@ async function compareEndpoint(endpoint, inputs, sr) {
     assert.ok(contrast && subscription, 'Missing a contrasting write or subscription');
     const target = endpoints.find(item => item.version === contrast.to);
     const watchTarget = endpoints.find(item => item.version === subscription.to);
+    app.save('mutable');
+    sameSources(app, history.mutable);
+    const open = review(watch, watchTarget);
+    const mutable = checkMutableWatch(sourceSite(app.root, watch), open.report, open.assessment);
+    app.save('original');
+    sameSources(app, history.linked);
+    assert.deepEqual(join(watch, watchTarget), subscription.watch, 'Restoring the declared service did not restore the site');
     app.start('relative');
     sameSources(app, history.relative);
     assert.deepEqual(join(repeat, target), contrast.repeat, 'Import spelling changed the review');
@@ -197,7 +216,7 @@ async function compareEndpoint(endpoint, inputs, sr) {
     return {
       pairs,
       control: {
-        from: version, repeatTarget: target.version, watchTarget: watchTarget.version, late,
+        from: version, repeatTarget: target.version, watchTarget: watchTarget.version, mutable, late,
         // The application, not the disappearance of a row, verifies the repair.
         original: snapshot(history.original), tracking: snapshot(history.tracking), repaired: snapshot(history.explicit),
       },
@@ -226,9 +245,14 @@ async function main(file) {
   const result = { browserSha256: sha(file), node: process.version, comparisons: [], controls: [] };
   for (const endpoint of endpoints) {
     const history = browser.runs[endpoint.label].dispatch;
-    assert.deepEqual(history.linked.proof.assets, history.relative.proof.assets);
-    for (const phase of ['linked', 'relative', 'original', 'tracking', 'explicit']) {
-      checkShift(endpoint.label, phase === 'linked' || phase === 'relative' ? 'original' : phase, history[phase]);
+    assert.ok(history.mutable?.proof, 'Rerun the browser matrix with the mutable watch control');
+    for (const control of [history.mutable, history.relative]) {
+      assert.deepEqual(history.linked.proof.assets, control.proof.assets);
+      checkShift(endpoint.label, 'original', control);
+    }
+    checkShift(endpoint.label, 'original', history.linked);
+    for (const phase of ['original', 'tracking', 'explicit']) {
+      checkShift(endpoint.label, phase, history[phase]);
     }
     const { pairs, control } = await compareEndpoint(endpoint, {
       endpoints, apps: installed.apps, runs: browser.runs, census,
@@ -238,7 +262,7 @@ async function main(file) {
     for (const pair of pairs) {
       console.log(pair.from, '→', pair.to, 'watch:', pair.watch.status, 'repeat:', pair.repeat.status);
     }
-    console.log('Late activation:', control.late.status, control.late.reason ?? '');
+    console.log('Mutable watch:', control.mutable.status, 'Late activation:', control.late.status, control.late.reason ?? '');
   }
   checkDirections(result.comparisons, browser.matrix.comparisons);
   const receipt = path.join(mkdtempSync(path.join(tmpdir(), 'aurelia-reviewed-')), 'comparison.json');
