@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
 import {
@@ -276,10 +276,9 @@ test("framework review follows the exact project, captured buffers and nested co
 
     // Same version and project, but now a real selected file contradicts
     // the simulated version. Neither a watcher nor a source edit is sent.
-    const js = path.join(path.dirname(installed), "dist/esm/index.mjs");
-    mkdirSync(path.dirname(js), { recursive: true });
+    const js = path.join(path.dirname(installed), "index.js");
     writeFileSync(js, "throw Error('do not run the compiler');");
-    writeFileSync(installed, manifest(compiler, rc2, "./dist/esm/index.mjs"));
+    writeFileSync(installed, manifest(compiler, rc2, "./index.js"));
     const patched = await review(script);
     expect(patched.activeKey).not.toBe(other.activeKey);
     expect(patched.installed).toMatchObject({ versions: [rc2], conflicts: 1 });
@@ -289,6 +288,7 @@ test("framework review follows the exact project, captured buffers and nested co
     expect((await migration(script, rc1)).rows).toContainEqual(expect.objectContaining({
       excerpt: "order_id", status: "unknown", rule: "let-underscores",
     }));
+    rmSync(js);
     writeFileSync(installed, manifest(compiler, rc2));
     expect((await review(script)).active).toEqual(other.active);
 

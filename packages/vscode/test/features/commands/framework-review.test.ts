@@ -78,6 +78,24 @@ test("the first screen distinguishes a selected-file match from a unique build",
   expect(frameworkChoices(review)[0]?.detail).not.toContain("entries match");
 });
 
+test("warns about a different build condition without declaring the selected file a conflict", () => {
+  const variants = ["dist/esm/index.dev.mjs", "package.json"];
+  const active = { ...review, installed: { ...review.installed, variantIssues: 2 },
+    active: { ...review.active, packages: [{
+      ...edge, build: { state: "matched" as const, matches: [rc2], variantIssues: variants,
+        reason: "Check entry settings or files: " + variants.join(", ") + ". Verify the development server." },
+    }] } };
+  expect(frameworkChoices(active)[0]?.detail).toContain("2 other entry files to check");
+  const items = frameworkReviewItems(vscode, active, false, uri);
+  expect(items.packages[1]?.label).toBe("Check these imports");
+  const item = items.packages[2]!;
+  expect(item.detail).toContain("JS matches advertised release");
+  expect(item.detail).toContain("dist/esm/index.dev.mjs");
+  expect(item.description).toContain("Check other entries");
+  expect(item.explanation).toContain("Verify the development server");
+  expect(item.explanation).not.toContain("conflict");
+});
+
 test("file focus keeps repeated sites, without moving project gaps or unavailable locations into the file", () => {
   const site = {
     id: "first", area: "templates", status: "changed", title: "Binding", rule: "let-underscores",
