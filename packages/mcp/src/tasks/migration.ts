@@ -17,6 +17,7 @@ import {
   type SemanticRuntimeAnswer,
   type SemanticRuntimePageInput,
 } from '@aurelia-ls/semantic-runtime';
+import { placementText } from '../framework-review.js';
 import { oneLine } from '../router-migration.js';
 import { packageCall } from './framework.js';
 import { routerTask, validateNavigation, type RouterTaskInput } from './router.js';
@@ -36,17 +37,45 @@ function totals(counts: SemanticMigrationCounts): string {
   return `${counts.changed} changed, ${counts.unknown} unknown, ${counts.unchanged} unchanged; ${counts.gap} rule gaps`;
 }
 
+function emptyCounts() {
+  return { changed: 0, unknown: 0, unchanged: 0, gap: 0 };
+}
+
+// Different placements or rules can share one editable range. Count
+// unfiltered verdicts, never pair contexts by display label. Include this
+// evidence in the byte budget rather than expanding an already full page.
+function withRangeCounts(
+  selected: readonly SemanticMigrationRow[], rows: readonly SemanticMigrationRow[],
+): readonly (SemanticMigrationRow & { rangeCounts?: SemanticMigrationCounts })[] {
+  if (!selected.length || rows.length < 2) return selected;
+  const counts = new Map<string, ReturnType<typeof emptyCounts>>();
+  const key = (source: NonNullable<SemanticMigrationRow['source']>) =>
+    JSON.stringify([canonicalTypeSystemPath(source.filePath), source.start, source.end]);
+  for (const row of rows) {
+    if (!row.source) continue;
+    const id = key(row.source);
+    const total = counts.get(id) ?? emptyCounts();
+    ++total[row.status];
+    counts.set(id, total);
+  }
+  return selected.map(row => {
+    const total = row.source && counts.get(key(row.source));
+    return total && total.changed + total.unknown + total.unchanged > 1 ? { ...row, rangeCounts: total } : row;
+  });
+}
+
 export function validateMigration(input: MigrationInput) {
   const { compareTo, area, status, filePath, rowId, page } = input;
   if (isRouterRedesignProfile(compareTo)) {
     if (area != null && area !== 'routing') throw new TypeError('This proposal covers routing only. Use aurelia_framework for other targets.');
     if (input.view !== 'rules') return validateNavigation({ ...input, compareTo });
   } else if (input.view === 'navigation') {
-    throw new TypeError('Navigation placements require an exact router proposal. Omit view for this target.');
+    throw new TypeError('The navigation inventory requires a router proposal. For a release, use area=routing with view=rules instead.');
   }
 
-  if (input.kind || input.siteId || input.detail || input.offset != null || status === 'not-ours') {
-    throw new TypeError('kind, siteId, detail, offset and not-ours are specific to navigation under router-only proposals. Use area, status, filePath or a returned rule rowId.');
+  if (input.offset != null && !filePath) throw new TypeError('An offset requires filePath.');
+  if (input.kind || input.siteId || input.detail || status === 'not-ours') {
+    throw new TypeError('kind, siteId, detail and not-ours are specific to navigation under router-only proposals. Use area, status, filePath or a returned rule rowId.');
   }
   if (rowId && (area || status || filePath || page)) {
     throw new TypeError('Keep projectKey, compareTo and view. Replace the filters and page with rowId.');
@@ -59,7 +88,7 @@ export function migrationTask(
   projectKey: string,
   input: MigrationInput,
 ): { answer: SemanticRuntimeAnswer<unknown>; text: string } {
-  const { workspaceRoot, compareTo, area, status, filePath, rowId, page } = input;
+  const { workspaceRoot, compareTo, area, status, filePath, offset, rowId, page } = input;
   if (isRouterRedesignProfile(compareTo) && input.view !== 'rules') {
     return routerTask(context, projectKey, { ...input, compareTo });
   }
@@ -81,13 +110,15 @@ export function migrationTask(
       text: summary,
     };
   }
-  const selected = inFile.filter(row => (!rowId || row.id === rowId)
+  const atOffset = offset == null ? inFile
+    : inFile.filter(row => row.source && row.source.start <= offset && offset < row.source.end);
+  const selected = atOffset.filter(row => (!rowId || row.id === rowId)
     && (!area || row.area === area)
     && (!status || row.status === status));
-  const window = pageSemanticRuntimeRows(selected, bindSemanticRuntimePageInput({
+  const window = pageSemanticRuntimeRows(withRangeCounts(selected, atOffset), bindSemanticRuntimePageInput({
     size: page?.size ?? 5, cursor: page?.cursor,
   }, {
-    queryKey: JSON.stringify(['migration', analysisBasis.semanticWorkspaceKey, projectKey, compareTo, area, status, file]),
+    queryKey: JSON.stringify(['migration', analysisBasis.semanticWorkspaceKey, projectKey, compareTo, area, status, file, offset]),
     epochKey: JSON.stringify([analysisBasis.revision, active, target]),
     orderingKey: 'migration-rule-sites-v1',
   }, { maxSize: 20, maxRowsJsonBytes: 5 * 1024 }));
@@ -104,31 +135,47 @@ export function migrationTask(
     ? { name: 'aurelia_migration', arguments: { ...pin, view: 'navigation' } } : null;
   const nextCall = window.page.nextCursor == null ? null : {
     name: 'aurelia_migration',
-    arguments: { ...pin, view: 'rules', area, status, filePath,
+    arguments: { ...pin, view: 'rules', area, status, filePath, offset,
       page: { size: window.page.size || 5, cursor: window.page.nextCursor } },
   };
   const focused = !!(file || status || area || rowId);
-  const scope = { area, status, filePath, rowId };
+  const scope = { area, status, filePath, offset, rowId };
   const projectCall = focused ? { name: 'aurelia_migration', arguments: { ...pin, view: 'rules' } } : null;
   const selectedCounts = focused ? selected.reduce((total, row) => {
     ++total[row.status];
     return total;
-  }, { changed: 0, unknown: 0, unchanged: 0, gap: 0 }) : counts;
+  }, emptyCounts()) : counts;
+  const visible = window.rows;
+  const only = visible.length === 1 ? visible[0] : null;
+  const source = only?.source;
+  const rangeCall = only?.rangeCounts && source && source.start < source.end && (area || status || rowId)
+    ? { name: 'aurelia_migration', arguments: { ...pin, view: 'rules', filePath: source.filePath, offset: source.start } }
+    : null;
+  // The shared rule table describes a project, not the verdict at this
+  // location. On demand give the reason on each side alongside that verdict.
+  const ruleContext = rowId && only?.source ? {
+    active: answer.value.active.rules.find(rule => rule.id === only.rule) ?? null,
+    target: answer.value.proposed?.rules.find(rule => rule.id === only.rule) ?? null,
+  } : null;
   const guidance = [
     ...(file && !inFile.length ? ['No rule sites observed in this file. Check the consuming project and whether this source is analyzed.']
+      : offset != null && !atOffset.length ? ['No observed rule range covers this offset. Check the saved source and position.']
       : focused && !selected.length && inFile.length ? ['No rows match these filters. Other evidence remains outside this selection.'] : []),
+    ...(visible.some(row => row.rangeCounts) ? ['A source range has multiple findings. Read every context before editing it.'] : []),
     ...(file && counts.gap ? ['File filters omit unlocated project rule gaps.'] : []),
     ...(window.rows.length && !rowId ? ['To focus a rule, keep projectKey and compareTo, set view=rules and replace filters and page with rowId.'] : []),
     'After saving, restart without IDs or cursors. aurelia_check uses the active rules.',
   ].join(' ');
-  const location = ({ source }: SemanticMigrationRow) => source
-    ? path.relative(workspaceRoot, source.filePath).split(path.sep).join('/') + `@${source.start}..${source.end}`
+  const relative = (file: string) => path.relative(workspaceRoot, file).split(path.sep).join('/');
+  const location = ({ source, placement }: SemanticMigrationRow) => source
+    ? relative(source.filePath) + `@${source.start}..${source.end}` + placementText(placement, relative)
     : 'project rule';
   const packagesCall = packageCall(input, projectKey);
   const evidence = [];
   const seen = new Set<string>();
-  for (const row of window.rows) {
+  for (const row of visible) {
     evidence.push(`[${row.status}] ${location(row)} · ${row.area}/${row.rule} · ${row.title}`);
+    if (row.rangeCounts) evidence.push('  Same range across the project: ' + totals(row.rangeCounts) + '.');
     if (row.before != null || row.after != null) {
       evidence.push(`  Active: ${row.before ?? 'unobserved'} → target: ${row.after ?? 'unobserved'}`);
     }
@@ -138,9 +185,15 @@ export function migrationTask(
     seen.add(key);
     if (!rowId) evidence.push('  rowId=' + row.id);
   }
-  const filters = [area, status, filePath && path.relative(workspaceRoot, filePath).split(path.sep).join('/'), rowId && 'finding'].filter(Boolean);
+  if (ruleContext) {
+    evidence.push('  Rule settings describe the project, not the outcome at this site.');
+    for (const [side, rule] of Object.entries(ruleContext)) {
+      if (rule) evidence.push(`  Project rule (${side}, ${rule.state}): ${rule.explanation}`);
+    }
+  }
+  const filters = [area, status, filePath && relative(filePath) + (offset == null ? '' : '@' + offset), rowId && 'finding'].filter(Boolean);
   const selection = `${filters.join(' · ') || 'All areas'}: ${window.rows.length} of ${selected.length} evidence rows shown.`;
-  const overall = 'Project rule sites: ' + totals(counts) + '.';
+  const overall = 'Project rule findings (including distinct placements): ' + totals(counts) + '.';
   const lines = [
     `${projectKey} · ${active.profile} → ${target.profile} · rule comparison only · ${report.coverage} for reported evidence`,
     `Saved project: ${report.projectRoot}. ${report.installed.summary}`,
@@ -152,6 +205,7 @@ export function migrationTask(
     ...limitations,
     ...(!focused ? evidence : []),
     'Workspace-relative paths @ UTF-16 start..end (exclusive). ' + guidance,
+    ...(rangeCall ? ['All rules covering this offset: ' + JSON.stringify(rangeCall)] : []),
     'Project package edges: ' + JSON.stringify(packagesCall),
     ...(projectCall ? ['Whole project: ' + JSON.stringify(projectCall)] : []),
     ...(navigationCall ? ['Project navigation sites: ' + JSON.stringify(navigationCall)] : []),
@@ -160,8 +214,8 @@ export function migrationTask(
   return {
     answer: { ...answer, summary: focused ? selection + ' ' + report.summary : report.summary, page: window.page,
       coverage: answer.coverage === Coverage.Complete && report.coverage === 'open' ? Coverage.Open : answer.coverage,
-      value: { ...report, view: 'rules', filter: scope, selectedCounts, rows: window.rows,
-        guidance, projectCall, packagesCall, nextCall, navigationCall } },
+      value: { ...report, view: 'rules', filter: scope, selectedCounts, rows: visible, ruleContext,
+        guidance, rangeCall, projectCall, packagesCall, nextCall, navigationCall } },
     text: lines.map(oneLine).join('\n'),
   };
 }

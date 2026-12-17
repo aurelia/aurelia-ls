@@ -9,6 +9,7 @@ import {
   semanticFrameworkProfileLabel,
   type SemanticFrameworkObservation,
   type SemanticFrameworkPackage,
+  type SemanticFrameworkPlacement,
   type SemanticFrameworkProfile,
   type SemanticFrameworkReport,
   type SemanticRuntimeAnswer,
@@ -176,8 +177,13 @@ export function pageFrameworkReport(
   };
 }
 
-function site(row: Pick<SemanticFrameworkObservation, 'filePath' | 'start' | 'end' | 'rule'>) {
-  return `${row.filePath}@${row.start}..${row.end} [${row.rule}]`;
+export function placementText(placement: SemanticFrameworkPlacement | undefined, file: (path: string) => string = path => path) {
+  if (!placement) return '';
+  return ` · placement ${placement.label} (${file(placement.filePath)}@${placement.start}..${placement.end})`;
+}
+
+function site(row: Pick<SemanticFrameworkObservation, 'filePath' | 'start' | 'end' | 'rule' | 'placement'>) {
+  return `${row.filePath}@${row.start}..${row.end} [${row.rule}]` + placementText(row.placement);
 }
 
 export function isFrameworkReviewPage(value: unknown): value is FrameworkReviewPage {

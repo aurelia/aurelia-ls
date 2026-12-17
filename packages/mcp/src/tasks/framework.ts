@@ -8,7 +8,7 @@ import type {
   SemanticRuntimeAnswer,
   SemanticRuntimePageInput,
 } from '@aurelia-ls/semantic-runtime';
-import { isFrameworkReviewPage, packageEvidence, pageFrameworkReport } from '../framework-review.js';
+import { isFrameworkReviewPage, packageEvidence, pageFrameworkReport, placementText } from '../framework-review.js';
 import { oneLine } from '../router-migration.js';
 import { taskWorkspace, type TaskWorkspace } from './scope.js';
 
@@ -89,8 +89,8 @@ export function frameworkTask(
   const guidance = view === 'packages' ? value.guidance
     : 'Rules shown: cited or unresolved. Check each importer. Unknown or absent observations do not verify compatibility. '
     + 'After saving, repeat without page.cursor. aurelia_check uses the active profile.';
-  const site = (row: Pick<SemanticFrameworkObservation, 'filePath' | 'start' | 'end' | 'rule'>) =>
-    `${relative(row.filePath)}@${row.start}..${row.end} [${row.rule}]`;
+  const site = (row: SemanticFrameworkObservation) =>
+    `${relative(row.filePath)}@${row.start}..${row.end} [${row.rule}]` + placementText(row.placement, relative);
   const pin = (selection: SemanticFrameworkSelection) =>
     selection.profile + (selection.revision == null ? '' : ' at ' + selection.revision);
   const lines = [
