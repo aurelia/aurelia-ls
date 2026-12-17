@@ -8,9 +8,11 @@ import {
 export const AURELIA_MCP_ORIENTATION_RESOURCE_URI = 'aurelia://semantic-runtime/orientation' as const;
 
 const buildProfileGuidance = 'For Vite, call aurelia_project_configurations with projectKey and view=build or view=serve. Inspect status and diagnostics. This reads saved configuration without running it; it does not prove which templates compiled.';
-const frameworkGuidance = 'For Aurelia versions, use aurelia_workspace_overview with projectPage.size=10, match the root, then call aurelia_project_configurations with that projectKey and view=framework. Inspect installed packages and active policy first. Repeat with compareTo from targets for a hypothetical review. Unknown is not unchanged. After saving, restart without a cursor.';
-const migrationGuidance = 'For an explicit router upgrade review, call aurelia_project_configurations with the selected projectKey, '
-  + `view=router-migration and compareTo=${LATEST_ROUTER_MIGRATION_TARGET} (unpublished). `
+const frameworkGuidance = 'For Aurelia versions, use aurelia_workspace_overview with projectPage.size=10, match the root, then call aurelia_project_configurations with that projectKey and view=framework. '
+  + 'Inspect the active policy and use view=packages for the selected JS entries by importer. A match is not proof of execution. '
+  + 'For a release review, use view=framework with compareTo from targets, including for routing. Check each placement and follow nextCall. Unknown is not unchanged. After saving, restart without a cursor.';
+const migrationGuidance = 'Only for an explicit router snapshot review, call aurelia_project_configurations with the selected projectKey, '
+  + `view=router-migration and compareTo=${LATEST_ROUTER_MIGRATION_TARGET} (pre-merge #2595, not a release). `
   + 'Start with page.size=0 for totals, then follow nextCall. Keep projectKey, view and compareTo; replace filters and paging with siteId for a read-only review of all placements. A rowId selects one placement. Record the original href and written URL separately. After saving restart without IDs or cursor.';
 
 export const AURELIA_MCP_SERVER_INSTRUCTIONS = [

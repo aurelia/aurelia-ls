@@ -92,8 +92,8 @@ test('one byte budget covers both sides and cursors also bind identical findings
   expect(text).toContain('conventions-export [unknown]: Missing plugin.');
 });
 
-// Simulate a manifest-only transition without installing anything in CI. Use
-// real declarations for the app and fail if any dependency gets executed.
+// Simulated release metadata may supply declarations, never a fake JS
+// implementation that pretends to be a published build.
 function writeProject(root: string, version: string) {
   const write = (name: string, value: string) => writeFileSync(path.join(root, name), value);
   mkdirSync(root);
@@ -112,9 +112,8 @@ new Aurelia().register(StandardConfiguration).app({ host: document.body, compone
     const directory = path.join(root, 'node_modules/@aurelia', name);
     cpSync(path.join(source, 'dist/types'), path.join(directory, 'types'), { recursive: true });
     const dependencies = JSON.parse(readFileSync(path.join(source, 'package.json'), 'utf8')).dependencies ?? {};
-    writeFileSync(path.join(directory, 'index.js'), 'throw Error("unexpected execution")');
     writeFileSync(path.join(directory, 'package.json'), JSON.stringify({
-      name: '@aurelia/' + name, version, main: 'index.js', types: 'types/index.d.ts',
+      name: '@aurelia/' + name, version, types: 'types/index.d.ts',
       dependencies: Object.fromEntries(Object.keys(dependencies).map(key => [key, version])),
     }));
   }
@@ -159,6 +158,9 @@ test('stdio: discover versions, compare the selected root, reject stale evidence
     const listed = await client.listTools();
     const tool = listed.tools.find(tool => tool.name === projectTool)!;
     expect(tool.description).toContain('view=framework');
+    expect(tool.description).toContain('view=packages');
+    expect(client.getInstructions()).toContain('including for routing');
+    expect(client.getInstructions()).toContain('pre-merge #2595');
     expect(client.getInstructions()).toContain('compareTo');
     const keyByRoot = new Map<string, string>();
     let cursor: string | null | undefined;
@@ -207,7 +209,10 @@ test('stdio: discover versions, compare the selected root, reject stale evidence
     expect(next).toMatchObject({ name: projectTool, arguments: { ...packages, workspaceRoot } });
     const selected = await read<Review>(next.name, next.arguments);
     expect(selected.text).toContain(first.manifest);
-    expect(selected.text).toContain('JS candidate:');
+    expect(selected.text).toContain('JS candidate: unavailable');
+    expect(selected.value.active.packages).toContainEqual(expect.objectContaining({
+      manifest: first.manifest, runtimeFile: null, build: expect.objectContaining({ state: 'unavailable' }),
+    }));
     expect(selected.value.active.packages.every(edge => edge.name === packages.packageName)).toBe(true);
     expect(selected.text).not.toContain(second.manifest);
     await read(projectTool, { ...next.arguments, packageName: 'aurelia' }, 'invalid');
@@ -285,6 +290,27 @@ test('stdio: discover versions, compare the selected root, reject stale evidence
     expect(unknown.text).toContain(unresolved.message);
     expect(unknown.text).toContain('1.0.0 [unsupported]');
     writeFileSync(first.manifest, manifest);
+    expect((await review(alpha)).value).toEqual(active.value);
+
+    // The fallback is for missing JS only. A patched implementation with
+    // the same advertised version is a discrepancy, not an installed RC.
+    const entry = path.join(path.dirname(first.manifest), 'dist/esm/index.mjs');
+    mkdirSync(path.dirname(entry), { recursive: true });
+    writeFileSync(entry, 'throw Error("unexpected execution")');
+    writeFileSync(first.manifest, JSON.stringify({ ...JSON.parse(manifest), main: 'dist/esm/index.mjs' }));
+    const patched = await review(alpha, rc2);
+    expect(patched.value.installed.conflicts).toBeGreaterThan(0);
+    expect(patched.value.active.packages).toContainEqual(expect.objectContaining({
+      version: rc1, runtimeFile: entry, build: expect.objectContaining({ state: 'unrecognized', matches: [] }),
+    }));
+    expect(patched.text).toContain('Build: unrecognized');
+    expect(patched.text).toContain(entry);
+    expect(patched.value.active.observations).toContainEqual(expect.objectContaining({ rule: 'let-underscores', state: 'unknown' }));
+    expect(patched.value.changes.some(row => row.rule === 'let-underscores')).toBe(false);
+    expect(patched.value.unchanged.some(row => row.rule === 'let-underscores')).toBe(false);
+    await rejectCursor(alpha, rc2, nextCursor(restored), 'stale');
+    writeFileSync(first.manifest, manifest);
+    unlinkSync(entry);
     expect((await review(alpha)).value).toEqual(active.value);
     expect(readFileSync(first.file, 'utf8')).toBe(html);
     expect(readFileSync(second.file, 'utf8')).toBe(html);
