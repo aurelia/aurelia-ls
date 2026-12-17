@@ -1,4 +1,4 @@
-import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
+import { frameworkInstallation } from './installation.js';
 import {
   frameworkRevision,
   isRouterRedesignProfile,
@@ -28,6 +28,7 @@ const virtual = ['@aurelia/ui-virtualization'];
 // Evidence cells, not a version ordering. Do not assign a change to an untested later release.
 // One package can select a spelling; an instruction consumed by another package needs the pair.
 const rules = {
+  'element-define-types': [[html], 'Remove obsolete define from custom element view-model types (#2444).'],
   'compose-flush-mode': [[html], 'Consume flush-mode on au-compose instead of forwarding it (#2376).'],
   'self-reference-warning': [[compiler], 'Warn on a direct self-reference in the development compiler (#2361).'],
   'computed-method': [observation, 'Support method observation with @computed and @astTrack (#2382).'],
@@ -52,6 +53,11 @@ const rules = {
   'router.load-receiver': [router, 'Set a string on the custom element\'s load target (#2391).'],
   'router.path-normalization': [router, 'Preserve rooted paths before context selection and normalize base paths (#2443).'],
   'router.containerless-viewport': [router, 'Render containerless viewports (#2413).'],
+  'router.encoded-residue': [router, 'Keep child path residue encoded in the route recognizer (#2401).'],
+  'router.empty-parent': [router, 'Delegate full paths through empty parents (#2418).'],
+  'router.hash-root': [router, 'Recover the empty hash route on Back (#2396).'],
+  'router.cancel-context': [router, 'Restore context after a canUnload veto (#2431).'],
+  'router.node-title': [router, 'Allow assigning RouteNode.title in TypeScript (#2427).'],
   'let-underscores': [[compiler], 'Preserve underscores in let targets (#2446).'],
   'repeat-object-pattern': [[parser], 'Validate reserved names in repeat object patterns (#2448).'],
   'repeat-object-reactivity': [[parser, runtime, html], 'Expose reactive repeat object properties (#2448).'],
@@ -74,6 +80,7 @@ type RuleId = keyof typeof rules;
 type Release = Readonly<Partial<Record<RuleId, boolean>>>;
 
 const rc0 = {
+  'element-define-types': false,
   'compose-flush-mode': false,
   'self-reference-warning': false,
   'computed-method': false,
@@ -98,6 +105,11 @@ const rc0 = {
   'router.load-receiver': false,
   'router.path-normalization': false,
   'router.containerless-viewport': false,
+  'router.encoded-residue': false,
+  'router.empty-parent': false,
+  'router.hash-root': false,
+  'router.cancel-context': false,
+  'router.node-title': false,
   'let-underscores': false,
   'conventions-static-au': false,
   'conventions-export': false,
@@ -131,6 +143,7 @@ const rc1 = {
 };
 const rc2 = {
   ...rc1,
+  'element-define-types': true,
   'computed-deep-cycle': true,
   'queue-configuration': true,
   'show-detach-guard': true,
@@ -145,6 +158,11 @@ const rc2 = {
   'virtual-repeat-observation': true,
   'router.path-normalization': true,
   'router.containerless-viewport': true,
+  'router.encoded-residue': true,
+  'router.empty-parent': true,
+  'router.hash-root': true,
+  'router.cancel-context': true,
+  'router.node-title': true,
   'keyboard-z': true,
   'let-underscores': true,
   'conventions-static-au': true,
@@ -170,6 +188,11 @@ const originalRedesign = {
   'router.load-receiver': true,
   'router.path-normalization': true,
   'router.containerless-viewport': true,
+  'router.encoded-residue': true,
+  'router.empty-parent': true,
+  'router.hash-root': true,
+  'router.cancel-context': true,
+  'router.node-title': true,
   'router.convention-id': true, 'router.lazy-factory': true, 'router.link': true,
   'router.disabled-href-literal': false,
 };
@@ -194,7 +217,8 @@ function toolingRule(id: RuleId): boolean {
 }
 
 function declarationRule(id: RuleId): boolean {
-  return id === 'dialog-when-closed' || id === 'validation-typed-rules' || id === 'validation-email-deprecated';
+  return id === 'element-define-types' || id === 'dialog-when-closed'
+    || id === 'validation-typed-rules' || id === 'validation-email-deprecated';
 }
 
 // Keep optional package gaps out of unrelated projects. An unresolved
@@ -247,7 +271,7 @@ function selectRule(
   const [owners] = rules[id];
   const role = owners === router ? 'router' : toolingRule(id) ? 'tooling'
     : owners === translation || owners === validation || owners === dialog || owners === virtual ? 'other'
-    : owners === kernel || owners === observation ? 'service' : 'compiler';
+    : owners === kernel || owners === observation || id === 'element-define-types' ? 'service' : 'compiler';
   const effective = isRouterRedesignProfile(profile) && role !== 'router'
     ? isRouterRedesignProfile(base) ? 'installed' : base : profile;
   let enabled: boolean | undefined;
@@ -269,15 +293,17 @@ function selectRule(
     // At the implementing import only: an explicit PR build may advertise
     // a published version without implementing that release's behavior.
     const preview = matched.some(row => row.previewRequest);
+    const conflict = matched.some(row => row.build?.state === 'unrecognized' || row.build?.state === 'conflict');
     const versions = new Set(matched.map(row => row.version));
     const version = matched[0]?.version;
     const complete = owners.every(name => matched.some(row => row.name === name))
       && (role !== 'tooling' || matched.every(row => row.runtimeFile != null))
       && matched.every(row => row.status === 'resolved' || row.status === 'unsupported');
-    if (!preview && complete && versions.size === 1 && version != null) {
+    if (!preview && !conflict && complete && versions.size === 1 && version != null) {
       enabled = published.get(version)?.[id];
     }
     basis = preview ? 'preview dependency requested; the advertised version does not establish release behavior'
+      : conflict ? 'implementation does not match the advertised release; verify the installed build'
       : !complete ? 'missing or unresolved package evidence'
       : versions.size !== 1 ? 'mixed installed versions'
       : enabled == null ? 'unverified installed version' : 'installed ' + version;
@@ -334,28 +360,16 @@ function summarize(
 ): SemanticFrameworkSelection {
   const unknown = selected.filter(row => row.state === 'unknown').length;
   const label = semanticFrameworkProfileLabel(profile);
-  const preview = packages.some(row => row.kind !== 'type' && row.previewRequest);
-  const versions = new Set<string>();
-  const manifests = new Map<string, string>();
-  let duplicate: string | null = null;
-  for (const row of packages) {
-    if (row.kind === 'type' || row.status === 'mismatch') continue;
-    if (row.version != null) versions.add(row.version);
-    if (duplicate != null || row.manifest == null || row.name == null) continue;
-    const previous = manifests.get(row.name);
-    if (previous == null) manifests.set(row.name, row.manifest);
-    else if (previous !== row.manifest && canonicalTypeSystemPath(previous) !== canonicalTypeSystemPath(row.manifest)) {
-      duplicate = row.name;
-    }
-  }
-  const installed = versions.size > 1 ? 'Mixed installed versions' : versions.size === 0
-    ? 'No established installed version' : (preview ? 'Advertised version ' : 'Installed ') + [...versions][0];
+  const { versions, preview, multipleCopies, conflicts, unverified } = frameworkInstallation({ packages });
+  const installed = versions.length > 1 ? 'Mixed installed versions' : versions.length === 0
+    ? 'No established installed version' : (preview || conflicts || unverified ? 'Advertised version ' : 'Installed ') + versions[0];
   return Object.freeze({
     profile, label, revision: frameworkRevision(profile), packages, rules: Object.freeze(selected),
     observations: Object.freeze([]),
     summary: label + '. ' + installed + '; ' + unknown + ' of ' + selected.length + ' rules unresolved.'
       + (preview ? ' A dependency requests a PR build. Check the actual revision; the manifest version may describe an older release.' : '')
-      + (duplicate == null ? '' : ' Found multiple physical copies of ' + duplicate + '. Check which modules the build loads.')
+      + (conflicts ? ' Some implementations differ from the advertised release. Check the owning importers.' : '')
+      + (multipleCopies.length === 0 ? '' : ' Found multiple physical copies of ' + multipleCopies.join(', ') + '. Check which modules the build loads.')
       + (profile === 'installed' ? '' : ' Explicit interpretation; installation unchanged.')
       + ' Resolution alone does not prove registration or runtime module identity.',
   });
