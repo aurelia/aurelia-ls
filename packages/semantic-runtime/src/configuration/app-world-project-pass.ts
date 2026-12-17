@@ -1,4 +1,5 @@
 import { frameworkInputKey, selectAppFramework, withRouterRegistrations, type AppFrameworkContexts } from '../framework/app-framework.js';
+import type { SemanticRuntimeInputReadScope } from '../kernel/project-input.js';
 import { FrameworkPackageGraph } from '../framework/installed-packages.js';
 import { conventionRules } from '../framework/release-rules.js';
 import type { SemanticFrameworkProfile, SemanticFrameworkSelection } from '../framework/versions.js';
@@ -635,7 +636,7 @@ class AureliaAppWorldProjectConstructionFrame {
     const preTemplate = this.publication.withChild(preTemplateLocus, () => {
       const emission = this.project.inputGeneration.withReadScope(
         preTemplateInputs,
-        () => this.constructPreTemplate(templatePass),
+        () => this.constructPreTemplate(templatePass, preTemplateInputs),
       );
       for (const read of this.upstreamReads) {
         this.publication.observe(read);
@@ -680,6 +681,7 @@ class AureliaAppWorldProjectConstructionFrame {
 
   private constructPreTemplate(
     templatePass: TemplateCompilationProjectPass,
+    inputs: SemanticRuntimeInputReadScope,
   ): AureliaAppWorldPreTemplateEmission {
     const evaluation = this.evaluation;
     const typeSystem = this.typeSystem;
@@ -698,7 +700,7 @@ class AureliaAppWorldProjectConstructionFrame {
     const tooling = this.conventionToolingEvaluation.readBaseline();
     let packages: FrameworkPackageGraph | undefined;
     const capture = (factories?: readonly ts.Node[]) =>
-      packages ??= new FrameworkPackageGraph(typeSystem, evaluation, tooling, factories);
+      packages ??= new FrameworkPackageGraph(typeSystem, evaluation, tooling, inputs, factories);
     const resources = this.recognizeResources(evaluation, typeSystem, this.support.buildCompilerTarget == null
       ? factories => conventionRules(
         this.frameworkProfile, capture(factories).conventions, this.project.projectConfiguration.frameworkProfile,

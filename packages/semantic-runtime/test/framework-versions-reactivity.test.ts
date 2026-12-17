@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
+import { DeclarationFrameworkHost } from './support/declaration-framework-host.js';
 
 import {
   SemanticAppQueryKind,
@@ -15,7 +16,6 @@ import { ExpressionParseResultKind } from '../src/expression/parse-result-algebr
 import { projectRuntimeExpressionAstValue, RuntimeExpressionAstProjectionState } from '../src/expression/runtime-ast-value.js';
 import { frameworkRules } from '../src/framework/release-rules.js';
 import {
-  NodeSemanticRuntimeProjectInputHost,
   SemanticRuntimeProjectInputAuthority,
 } from '../src/kernel/project-input.js';
 import {
@@ -40,7 +40,7 @@ const html = [
 ].join('\r\n');
 
 /** Change only the selected installation. Neither application sources nor manifest requests vary by release. */
-class ReleaseInstall extends NodeSemanticRuntimeProjectInputHost {
+class ReleaseInstall extends DeclarationFrameworkHost {
   constructor(private readonly version: string, preview: boolean, markup = html, private readonly runtimeVersion = version) {
     const overlay = new MutableProjectSourceOverlay();
     overlay.write(filePath, markup);
