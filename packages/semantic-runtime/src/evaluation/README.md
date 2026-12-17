@@ -550,6 +550,12 @@ TypeScript-authored.
   same directories and package files. Direct evaluator path probes are for JSON/HTML/CSS asset imports and
   query-bearing specifiers; ordinary TS/JS relative imports should let TypeScript choose source/declaration semantics,
   and the old post-TypeScript path-probe retry should stay out unless a profile shows it resolves real modules.
+- For a linked workspace package, a root-level JS export and its relative template can be real source even when
+  neither is under `src/`. App evaluation uses exact boot admissions for those reached files, not a second directory
+  scan. An exact workspace export can establish shipped source without an Aurelia peer dependency. The entry must
+  agree with the manifest, and relative imports stay in that package instance. This does not open arbitrary installed
+  JS, infer a runtime file beside a declaration, make a dependency editable in the importer, or equate dynamic import
+  reachability with activation.
 - `ModuleLoader` mirrors the framework's direct-input and promise-fulfillment distinction: direct values must be
   promises or non-null object-like values; promise fulfillments reject only nullish modules and otherwise produce an
   analyzed module, with non-object fulfillments yielding an empty item list. Its item filter follows JavaScript

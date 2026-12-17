@@ -181,6 +181,31 @@ the correction. With just the watch change, RC.2 still says Sam.
 With both, every release should go from **Jo · 0** to **Chris · 1**.
 If you only support RC.1 and RC.2, keep the simpler `immediate: false`.
 
+### Why did both findings disappear?
+
+With the [source build of the CLI](../packages/mcp/README.md#develop-from-source),
+you can compare both changes together. This part isn't in the published
+0.4.0 CLI. From the tools checkout, point at the original RC.0 sample:
+
+```sh
+node packages/mcp/out/query.js migration --workspaceRoot "/work/store" --compareTo 2.0.0-rc.2 --status changed
+```
+
+Look for `let-underscores` in the template and
+`observation-watch-immediate` in `binding()`. Save both repairs and
+repeat the command. Neither finding appears. Now remove `--status changed`
+and check the [whole result](framework-versions.md#what-the-counts-mean),
+including further pages:
+
+- The local is **unchanged**. The comparison still covers the declaration
+  and both compilers agree.
+- The watch rule is a **gap**. The releases still differ, but the code
+  no longer asks for `immediate: false`. There’s no such call to compare.
+
+If you saw just the gap on an order screen that *still* used the option,
+you'd want to find out why the tool missed it. Changing the recipient
+in the running app checks the behavior either way.
+
 ## Choose checks for your app
 
 Before updating, record the packages your app actually loads and keep
@@ -207,8 +232,8 @@ these checks in reverse: which behavior will your app lose?
   an invalid call on a string. But in the [whole-object example](https://github.com/aurelia/aurelia/blob/v2.0.0-rc.1/docs/user-docs/aurelia-packages/validation/defining-rules.md#L719-L727),
   the callback value becomes `unknown`. Narrow it before reading fields.
   This is a reason to check the app against the new declarations:
-  the published `@aurelia/validation` JavaScript entry is identical
-  across these releases.
+  the production ESM entry for `@aurelia/validation` is identical
+  across these releases even though the types changed.
 - **Routing.** A call that changes only the query can start replacing
   the component. Check [what happens to an unsaved draft](router-migration.md#can-a-q3-note-turn-into-a-q4-note).
 

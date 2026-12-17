@@ -8,7 +8,6 @@ import type { AddressHandle } from '../kernel/handles.js';
 import { RouteableComponentKind, type RouterOptionsModel } from '../router/model.js';
 import { routerInterpretation } from '../router/interpretation.js';
 import { navigationObservations } from '../router/navigation-observations.js';
-import { routerLifecycleObservations } from '../router/lifecycle-observations.js';
 import { routerViewportObservations } from '../router/viewport-observations.js';
 import { historicalRootTarget } from '../router/link-comparison.js';
 import { writtenAddress, type Effect, type Reading } from '../router/migration-effect.js';
@@ -21,6 +20,7 @@ import { resourceLocalTemplateInstructions } from '../template/runtime-resource-
 import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
 import type { SemanticRouterComparison, SemanticRouterDestination, SemanticRouterLinkOutcome } from './contracts.js';
 import { describeAddress, semanticExactSourceReference } from './source-reference.js';
+import { frameworkObservationKey } from './framework-report.js';
 
 type Basis = Pick<SemanticRouterComparison, 'source' | 'slot' | 'registration' | 'owner' | 'target' | 'installedVersion' | 'activeProfile'>;
 
@@ -202,18 +202,40 @@ function describe(destination: SemanticRouterDestination | null): string {
   return `${destination.component}${params} at ${destination.address}`;
 }
 
+type Issued = Pick<SemanticRouterMigrationOutcome, 'href' | 'address'>;
+export type RouterEntryReview =
+  | { readonly capture: Map<string, Issued | null> }
+  | { readonly previous: ReadonlyMap<string, Issued | null> };
+
+/** Re-resolve the original URLs at the new root. Never infer re-entry
+ * from the new click or from a generated path with an unknown caller. */
+function priorAddressDetail(old: Issued, effect: Effect): string {
+  const { href, address } = effect.outcome;
+  if (!effect.enter || (old.href === href && old.address === address)) return '';
+  const read = (role: string, value: string) => {
+    const match = effect.enter?.(value);
+    const details = match ? [match.destination.component, ...Object.entries(match.destination.parameters)
+      .map(([name, parameter]) => name + '=' + parameter)].join(' ')
+      : effect.misses?.(value) ? 'no matching route' : 'unresolved';
+    return ' Prior ' + role + ' ' + value + ' → ' + details + '.';
+  };
+  if (old.href && old.href === old.address) return read('href and written URL', old.href);
+  return (old.href && old.href !== href ? read('href', old.href) : '')
+    + (old.address && old.address !== address ? read('written URL', old.address) : '');
+}
+
 /** Detached, source-addressed facts for one committed profile. No global
  * package lookup: only a reached registration and its own router products. */
 export function routerFrameworkObservations(
   store: KernelStore,
-  app: AureliaAppWorldProjectEmission, signal?: AbortSignal,
+  app: AureliaAppWorldProjectEmission, signal?: AbortSignal, entries?: RouterEntryReview,
 ): readonly SemanticFrameworkObservation[] {
-  const observations = [...routerViewportObservations(store, app), ...routerLifecycleObservations(store, app, signal)];
+  const observations = [...routerViewportObservations(store, app)];
   const record = (
     rule: string,
     handle: AddressHandle | null,
     options: RouterOptionsModel,
-    fact: { value: string } | string,
+    fact: { value: string; detail?: string } | string,
   ) => {
     const source = semanticExactSourceReference(describeAddress(store, handle));
     if (source?.path == null || source.start == null || source.end == null) return;
@@ -223,9 +245,10 @@ export function routerFrameworkObservations(
     const state = label != null && options.registrationProblem == null && typeof fact !== 'string' ? 'known' : 'unknown';
     const value = options.registrationProblem ?? (label == null ? 'No supported router version at this registration.'
       : typeof fact === 'string' ? fact : fact.value);
+    const detail = state === 'known' && typeof fact !== 'string' ? fact.detail ?? '' : '';
     observations.push({
       rule, filePath: location.source.hostPath, start: source.start, end: source.end, state, value,
-      message: `${label ?? 'Unresolved router'}: ${value}`,
+      message: `${label ?? 'Unresolved router'}: ${value}${detail}`,
     });
   };
 
@@ -258,9 +281,37 @@ export function routerFrameworkObservations(
       record('router.convention-id', config.sourceAddressHandle, options,
         config.openFields.some(field => field === 'id' || field === 'path' || field === 'nav')
           ? 'The effective route id or navigation setting depends on a runtime value.'
-          : { value: `${component.localName ?? 'Component'} path ${JSON.stringify(config.paths)}: id ${JSON.stringify(config.id) ?? 'null'}, nav ${String(config.nav)}.` });
+          : {
+            value: `${component.localName ?? 'Component'} path ${JSON.stringify(config.paths)}: id ${JSON.stringify(config.id) ?? 'null'}, nav ${String(config.nav)}.`,
+            // #2441 can change the lookup key without changing the address.
+            detail: config.idOrigin === 'convention'
+              ? ` If grouping parameters by route, check the key ${JSON.stringify(config.id ?? context.friendlyPath)}.`
+              : undefined,
+          });
     }
   }
 
-  return observations.concat(navigationObservations(store, app, signal));
+  if (!entries) return observations.concat(navigationObservations(store, app, signal));
+  // Only strings cross between the short-lived worlds. Suppress ambiguous
+  // pairings on either side; repeated source text is not a placement key.
+  const details = new Map<string, string>();
+  const navigation = navigationObservations(store, app, signal, (row, effect) => {
+    if (!row.placement) return;
+    const key = frameworkObservationKey(row);
+    if ('capture' in entries) {
+      const { capture } = entries;
+      const outcome = effect?.enter && row.state === 'known' ? effect.outcome : null;
+      capture.set(key, !outcome || capture.has(key) ? null : { href: outcome.href, address: outcome.address });
+    } else {
+      const old = entries.previous.get(key);
+      if (old) details.set(key, effect && !details.has(key) ? priorAddressDetail(old, effect) : '');
+    }
+  });
+  if (!details.size) return observations.concat(navigation);
+  // Keep the endpoint value untouched. Replay evidence explains the impact;
+  // presentation alone must not create a change or mutate an active answer.
+  return observations.concat(navigation.map(row => {
+    const detail = row.placement && details.get(frameworkObservationKey(row));
+    return detail ? { ...row, message: row.message + detail } : row;
+  }));
 }

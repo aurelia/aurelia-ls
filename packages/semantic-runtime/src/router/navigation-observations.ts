@@ -1,11 +1,15 @@
 import { createHash } from 'node:crypto';
+import ts from 'typescript';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import { configurationOptionContributionsForAdmission } from '../configuration/configuration-option-ownership.js';
 import type { SemanticFrameworkObservation, SemanticFrameworkPlacement } from '../framework/versions.js';
 import type { KernelStore } from '../kernel/store.js';
 import type { SemanticRouterMigrationDestination, SemanticRouterMigrationSource } from '../api/router-migration.js';
 import { imperativeContractObservation } from './imperative-contract-observations.js';
-import { imperativeServiceProblem } from './imperative.js';
+import { imperativeServiceProblem, registeredRouterManifest } from './imperative.js';
+import { imperativeSource, navigationProgram } from './imperative-owners.js';
+import { routerLifecycleObservations } from './lifecycle-observations.js';
+import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import { routerInterpretation } from './interpretation.js';
 import { imperativeInputs, navigationProviderProblem } from './migration.js';
 import { MigrationContexts, type Placement } from './migration-context.js';
@@ -55,14 +59,27 @@ function describe(input: MigrationInput, effect: Effect): Fact {
   const { outcome, attempt, uncertain } = effect;
   if (uncertain) return uncertain;
   if (outcome.disposition === 'no-href') return { value: 'No matching route id; no generated href. Click not inferred.' };
-  if (attempt.kind !== 'match' || !outcome.destination) return { value: outcome.summary };
   const rendered = outcome.href == null ? '' : 'href ' + outcome.href + '; ';
+  if (attempt.kind !== 'match' || !outcome.destination) return {
+    value: (outcome.disposition === 'no-match' ? rendered : '') + outcome.summary,
+  };
   const action = input.kind === 'template' ? 'click' : input.kind === 'guard' ? 'redirect' : 'load';
   const empty = attempt.scope !== attempt.selected && attempt.selected.owner.paths.includes('') ? 'empty parent and ' : '';
   const route = destination(outcome.destination) + ' via ' + empty + outcome.destination.match;
   const written = outcome.address == null ? '' : '; writes ' + outcome.address + ' if navigation succeeds';
-  const reload = outcome.address == null ? '' : outcome.reload ? '; reload → ' + destination(outcome.reload) : '; verify reload';
-  const copied = outcome.href == null ? '' : outcome.copied ? '; copy → ' + destination(outcome.copied) : '; verify copied link';
+  // A single class can represent several pages (e.g. distinct route data).
+  // Compare config identity within this app, never two generation handles.
+  const entry = (address: string, target: SemanticRouterMigrationDestination) => {
+    const reopened = effect.enter?.(address);
+    const distinct = reopened && reopened.config !== attempt.config
+      && target.component === attempt.destination.component;
+    return destination(target) + (distinct
+      ? ' (different mount' + (target.id == null ? '' : ', id ' + JSON.stringify(target.id)) + ')'
+      : '');
+  };
+  const reload = outcome.address == null ? '' : outcome.reload ? '; reload → ' + entry(outcome.address, outcome.reload)
+    : effect.misses?.(outcome.address) ? '; reload → no matching route' : '; verify reload';
+  const copied = outcome.href == null ? '' : outcome.copied ? '; copy → ' + entry(outcome.href, outcome.copied) : '; verify copied link';
   return { value: rendered + action + ' ' + route + written + reload + copied + '.' };
 }
 
@@ -71,24 +88,28 @@ function describe(input: MigrationInput, effect: Effect): Fact {
  * framework report gets its own materialized tables and calls, from one capture. */
 export function navigationObservations(
   store: KernelStore, app: AureliaAppWorldProjectEmission, signal?: AbortSignal,
+  readEntry?: (row: SemanticFrameworkObservation, effect?: Effect) => void,
 ): readonly SemanticFrameworkObservation[] {
   const options = app.routerOptions.readRouterOptions();
   if (options.length === 0) return [];
   const index = new MigrationContexts(store, app, null, signal);
   const resolver = new NavigationResolver(index);
   const context = placementReader(index);
-  const observations: SemanticFrameworkObservation[] = [];
+  const program = navigationProgram(app, signal);
+  const observations = [...routerLifecycleObservations(store, app, program, signal)];
   function record(rule: string, source: SemanticRouterMigrationSource, registration: RouterOptionsModel, fact: Fact, mount?: Placement | null) {
     const rules = routerInterpretation(registration.activeProfile);
     const problem = registration.registrationProblem ?? (!rules ? 'No supported router version at this registration.'
       : typeof fact === 'string' ? fact : null);
     const placement = context(mount ?? null);
     const value = problem ?? (typeof fact === 'string' ? fact : fact.value);
-    observations.push({
+    const row: SemanticFrameworkObservation = {
       rule, ...source, state: problem == null ? 'known' : 'unknown', value,
       ...(placement && { placement }),
       message: (rules?.label ?? 'Unresolved router') + ': ' + (mount?.parent ? mount.label + ': ' : '') + value,
-    });
+    };
+    observations.push(row);
+    return row;
   }
 
   for (const registration of options) {
@@ -119,12 +140,53 @@ export function navigationObservations(
           : 'useEagerLoading is supported and off; recognition remains local to each route context.' }));
   }
 
+  // An installed RC.0 cannot even supply the value used to prove an
+  // IContextRouter receiver. Check the named import itself, at its own
+  // package edge, rather than losing that end of an upgrade.
+  const imports = new Map<string, RouterOptionsModel[]>();
+  for (const registration of options) {
+    const manifest = registeredRouterManifest(app, registration);
+    if (!manifest) continue;
+    const key = canonicalTypeSystemPath(manifest);
+    const registrations = imports.get(key) ?? [];
+    registrations.push(registration);
+    imports.set(key, registrations);
+  }
+  for (const script of program.sources) {
+    signal?.throwIfAborted();
+    for (const statement of script.statements) {
+      if (!ts.isImportDeclaration(statement) || !ts.isStringLiteralLike(statement.moduleSpecifier)) continue;
+      const bindings = statement.importClause?.namedBindings;
+      if (!bindings || !ts.isNamedImports(bindings)) continue;
+      for (const binding of bindings.elements) {
+        const name = binding.propertyName ?? binding.name;
+        if (name.text !== 'IContextRouter') continue;
+        const edge = app.typeSystem.forSourceFile(script.fileName).readImportPackageEdge(statement.moduleSpecifier);
+        if (edge.opening || edge.name !== '@aurelia/router' || !edge.manifest) continue;
+        for (const registration of imports.get(canonicalTypeSystemPath(edge.manifest)) ?? []) {
+          record('router.context', imperativeSource(name), registration, {
+            value: routerInterpretation(registration.activeProfile)?.contextRouter
+              ? 'The router exports IContextRouter. Confirm the receiving component has a route context when it resolves the token.'
+              : 'No IContextRouter export. Use IRouter with an explicit context instead and check the destination.',
+          });
+        }
+      }
+    }
+  }
+
   // Imperative collection also establishes guard ownership for template links.
-  for (const group of [imperativeInputs(index), templateMigrationInputs(index)]) {
+  for (const group of [imperativeInputs(index, program), templateMigrationInputs(index)]) {
     for (const input of group) {
       signal?.throwIfAborted();
       const { options: registration, source, call, placement } = input;
-      if (!registration || input.excluded === 'not-ours') continue;
+      if (input.excluded === 'not-ours') continue;
+      if (!registration) {
+        if (call && (call.ownership === 'router' || call.receiver)) {
+          const value = input.reason ?? 'No registered routing context for this call.';
+          observations.push({ rule: 'router.path-normalization', ...source, state: 'unknown', value, message: value });
+        }
+        continue;
+      }
       const rules = routerInterpretation(registration.activeProfile);
       const provider = navigationProviderProblem(index, input);
       if (call && (call.callContract || call.receiver === 'IContextRouter')) {
@@ -152,7 +214,8 @@ export function navigationObservations(
         : input.customReceiver ? 'Check the link rendered by the custom element.' : null);
       const rule = input.kind === 'template' ? 'router.link' : 'router.path-normalization';
       if (problem != null) {
-        record(rule, source, registration, problem, placement);
+        const row = record(rule, source, registration, problem, placement);
+        readEntry?.(row);
         continue;
       }
       const effect = evaluate(resolver, input, rules?.splitPathAndIdentity ? 'proposal' : 'active');
@@ -161,7 +224,8 @@ export function navigationObservations(
           ? 'The recognizer passes the encoded child path through without decoding it at the parent.'
           : 'The recognizer decodes the child path at the parent. The written URL can be corrupted even if the click works.' }, placement);
       }
-      record(rule, source, registration, describe(input, effect), placement);
+      const row = record(rule, source, registration, describe(input, effect), placement);
+      readEntry?.(row, effect);
     }
   }
   return observations;

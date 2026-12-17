@@ -23,9 +23,11 @@ import {
 } from './project-configuration.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import { AuthoredSourceBoundary } from './source-boundary.js';
+import { isHostPathWithin } from './host-files.js';
 import { ProjectSourceOwnershipIndex } from './source-ownership.js';
 import {
   projectRootAdmissionOriginKey,
+  ProjectRootAdmissionOriginKind,
   type ProjectRootAdmissionOrigin,
 } from './project-root-admission.js';
 import type {
@@ -170,6 +172,7 @@ export class ProjectBootFrame {
     readonly inputGeneration: SemanticRuntimeProjectInputGeneration,
     projectConfiguration: ProjectConfigurationResult | null = null,
     compilerOptions?: ProjectCompilerOptionsResult,
+    private readonly workspacePackageSources?: ReadonlyMap<string, ProjectSourceOwnershipIndex | null>,
   ) {
     this.baseExcludedSourceRootDirs = new AuthoredSourceBoundary(rootDir, excludedSourceRoots).excludedRootDirs;
     this.projectConfiguration = projectConfiguration
@@ -185,6 +188,22 @@ export class ProjectBootFrame {
       this.authoredSources,
     );
     this.observedRevision = projectBootFrameRevision(this);
+  }
+
+  /** Membership evidence for a resolved dependency, never edit authority for the importing project. */
+  workspacePackageSource(packageRoot: string, fileName: string): SourceFileAdmission | null {
+    if (!isHostPathWithin(packageRoot, this.workspaceRootDir)
+      || this.projectConfiguration.excludedSourceRootDirs.some(root => isHostPathWithin(fileName, root))) {
+      return null;
+    }
+    // Discovered child packages are structurally pruned from the parent.
+    // An exclusion supplied on an explicit project is instead deliberate.
+    if (this.admissionOrigins.some(origin => origin.kind === ProjectRootAdmissionOriginKind.ExplicitProject)
+      && this.baseExcludedSourceRootDirs.some(root => isHostPathWithin(fileName, root))) {
+      return null;
+    }
+    const owner = this.workspacePackageSources?.get(canonicalTypeSystemPath(packageRoot));
+    return (owner === undefined ? this.sourceOwnership : owner)?.admissionForHostPath(fileName) ?? null;
   }
 
   requireCurrent(): void {
@@ -229,6 +248,7 @@ export class ProjectBootFrame {
       inputGeneration,
       projectConfiguration,
       buildProjectCompilerOptionsResult(inputGeneration, this.rootDir, currentAuthoredSources, this.compilerOptions.nestedCompilerConfigPaths),
+      this.workspacePackageSources,
     );
   }
 
@@ -258,6 +278,7 @@ export class ProjectBootFrame {
       project.inputGeneration,
       project.projectConfiguration,
       project.compilerOptions,
+      this.workspacePackageSources,
     );
   }
 

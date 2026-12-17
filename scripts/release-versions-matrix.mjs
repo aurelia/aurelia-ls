@@ -60,7 +60,7 @@ export function checkPublishedPackage(census, directory, record) {
   const manifest = JSON.parse(readFileSync(path.join(directory, 'package.json'), 'utf8'));
   assert.equal(manifest.name, name);
   assert.equal(manifest.version, version);
-  for (const key of ['main', 'module', 'types', 'dependencies', 'peerDependencies', 'optionalDependencies']) {
+  for (const key of ['main', 'module', 'browser', 'types', 'dependencies', 'peerDependencies', 'optionalDependencies']) {
     assert.deepEqual(manifest[key], pin.manifest[key], 'Changed ' + key + ' for ' + name);
   }
   // Unlike ordinary object equality, export condition matching depends on key order.
@@ -82,7 +82,7 @@ export function checkPublishedPackage(census, directory, record) {
 
 export const activeControls = [
   'conventions', 'route', 'lazy', 'parser', 'bareNew', 'explicitNew', 'compose', 'invalid', 'reserved',
-  'compact', 'simple', 'linked', 'ancestor', 'present', 'text', 'array',
+  'compact', 'simple', 'linked', 'ancestor', 'present', 'text', 'array', 'counts',
 ];
 
 // Compare only behavior, never bundler hashes, origins or error-free process

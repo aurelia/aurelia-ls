@@ -1,6 +1,8 @@
 import {
+  SourceSpanAddress,
   SourceSpanRole,
 } from '../kernel/address.js';
+import { EvaluationValueKind } from '../evaluation/values.js';
 import { SemanticClaim } from '../kernel/claim.js';
 import {
   EvidenceKind,
@@ -28,7 +30,7 @@ import type { KernelPublicationContext } from '../kernel/publication.js';
 import {
   KernelVocabulary,
 } from '../kernel/vocabulary.js';
-import { Container } from '../di/container.js';
+import type { Container } from '../di/container.js';
 import {
   ContainerRootMaterializationRequest,
   ContainerRootMaterializer,
@@ -40,7 +42,7 @@ import {
   FrameworkIntrinsicDiKey,
 } from '../di/framework-intrinsic-di-key.js';
 import {
-  DiInstanceProviderPublication,
+  type DiInstanceProviderPublication,
   DiInstanceProviderPublicationMaterializer,
 } from '../di/world-publication.js';
 import {
@@ -60,8 +62,8 @@ import {
   AureliaContainerEvaluationKind,
   AureliaFacadeContainerState,
 } from './aurelia-evaluation-runtime.js';
-import { ConfigurationEvaluationBindingFrame } from './configuration-evaluation-bindings.js';
-import {
+import type { ConfigurationEvaluationBindingFrame } from './configuration-evaluation-bindings.js';
+import type {
   AppRootConfigObservation,
   ConfigurationStepObservation,
   ConfigurationTargetObservation,
@@ -70,7 +72,7 @@ import type { ConfigurationRecognitionContext } from './configuration-recognitio
 import {
   ConfigurationStepKind,
 } from './configuration-sequence.js';
-import {
+import type {
   ConfigurationKernelPublication,
   ConfigurationSourceRecordSet,
 } from './configuration-publication.js';
@@ -601,6 +603,7 @@ export class AureliaApplicationMaterializer {
     const records: KernelStoreRecord[] = [...source.records];
     const definition = this.resourceDefinitionForTarget(context, observation, resources);
     const identityHandle = this.targetIdentityHandle(observation, local, definition);
+    const evaluated = identityHandle == null ? this.evaluatedTarget(observation, definition?.target) : null;
     records.push(...this.recordsForTargetIdentity(context, observation, source, identityHandle, definition));
     return new ConfigurationTargetEmission(
       records,
@@ -609,9 +612,27 @@ export class AureliaApplicationMaterializer {
         source.addressHandle,
         observation.localName,
         definition?.target.targetType ?? null,
+        evaluated?.moduleKey,
+        evaluated?.declarationSourceAddressHandle,
       ),
       source.provenanceHandle,
     );
+  }
+
+  /** JS reached through a preserved package locator can be outside the
+   * checker Program. A module-local spelling alone cannot distinguish
+   * a nested namesake; keep the evaluated class's exact declaration. */
+  private evaluatedTarget(
+    observation: ConfigurationTargetObservation,
+    target: ResourceTargetReference | undefined,
+  ): ResourceTargetReference | null {
+    const value = observation.evaluation.value;
+    if (value?.kind !== EvaluationValueKind.Class || target?.declarationSourceAddressHandle == null
+      || target.moduleKey !== value.environment.moduleKey) return null;
+    const span = this.kernelPublication.read(target.declarationSourceAddressHandle);
+    return span instanceof SourceSpanAddress
+      && span.start === value.declaration.getStart()
+      && span.end === value.declaration.end ? target : null;
   }
 
   private recordsForTargetSource(

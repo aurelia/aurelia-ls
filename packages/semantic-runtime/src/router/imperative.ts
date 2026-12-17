@@ -12,7 +12,7 @@ import type { KernelStore } from '../kernel/store.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import { bindNavigationCall, navigationCall, navigationEscape, projectNavigationCall } from './imperative-calls.js';
 import { collectGuardNavigation } from './imperative-guards.js';
-import { createImperativeOwnerReader, imperativeOwnerClasses, imperativeSources } from './imperative-owners.js';
+import { createImperativeOwnerReader, navigationProgram } from './imperative-owners.js';
 import { createImperativeReceiverReader } from './imperative-receivers.js';
 import type { ImperativeNavigationInput, ImperativeNavigationSource } from './imperative-types.js';
 import type { RouterOptionsModel } from './model.js';
@@ -123,10 +123,10 @@ export function collectImperativeNavigation(
   signal?: AbortSignal,
   guardOwners?: Map<IdentityHandle, Set<ProductHandle>>,
   selected?: ImperativeNavigationSource,
+  program = navigationProgram(app, signal),
 ): readonly ImperativeNavigationInput[] {
   signal?.throwIfAborted();
-  const sources = imperativeSources(app);
-  const classes = imperativeOwnerClasses(app, sources, signal);
+  const { sources, classes } = program;
   const inputs = [...collectGuardNavigation(store, app, signal, guardOwners, classes)];
   // A template-only file can have no overlapping TypeScript calls, but still
   // needs guard evidence above. A script needs all declarations and writes.

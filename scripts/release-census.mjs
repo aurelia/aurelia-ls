@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util';
 const root = fileURLToPath(new URL('../aurelia/', import.meta.url));
 const ledger = new URL('./release-census.json', import.meta.url);
 const { values } = parseArgs({ options: {
-  write: { type: 'boolean' }, details: { type: 'string' },
+  write: { type: 'boolean' }, details: { type: 'string' }, organization: { type: 'boolean' },
 } });
 const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
 const read = (ref, file) => JSON.parse(git('show', ref + ':' + file));
@@ -47,8 +47,8 @@ function inspect(bytes, packageName, version, dist) {
     files[relative] = sha(contents(file));
   }
   assert.ok(Object.keys(files).some(file => /\.[cm]?js$/.test(file)), packageName + ': no dist JS');
-  const { main, module, types, exports, engines, dependencies, peerDependencies, optionalDependencies } = manifest;
-  return { files, manifest: { main, module, types, exports, engines, dependencies, peerDependencies, optionalDependencies } };
+  const { main, module, types, browser, exports, engines, dependencies, peerDependencies, optionalDependencies } = manifest;
+  return { files, manifest: { main, module, types, browser, exports, engines, dependencies, peerDependencies, optionalDependencies } };
 }
 
 // Use the union of public workspaces at all tagged endpoints. Query *each*
@@ -65,6 +65,20 @@ for (const tag of git('tag', '--list', 'v2.*').split('\n').filter(t => isRelease
   }
 }
 assert.ok(Object.keys(releases).length, 'Fetch the Aurelia release tags before auditing.');
+// Optional independent check for a retired or separately shipped package.
+// The organization also publishes other projects: review a discovery before
+// adding it to the framework, rather than automatically blessing its bytes.
+if (values.organization) {
+  const org = await (await fetchData('https://registry.npmjs.org/-/org/aurelia/package')).json();
+  const outside = Object.keys(org).filter(name => !names.has(name));
+  const discoveries = [];
+  for (const name of outside.sort(byName)) {
+    const meta = await (await fetchData('https://registry.npmjs.org/' + name.replace('/', '%2F'))).json();
+    for (const version of Object.keys(meta.versions).filter(isRelease)) discoveries.push(name + '@' + version);
+  }
+  console.log('Additional organization packages checked:', outside.length);
+  if (discoveries.length) console.warn('Check the scope of these additional release candidates:', discoveries);
+}
 const details = {};
 for (const name of [...names].sort(byName)) {
   const meta = await (await fetchData('https://registry.npmjs.org/' + name.replace('/', '%2F'))).json();
@@ -84,4 +98,6 @@ for (const name of [...names].sort(byName)) {
 const census = JSON.stringify({ schema: 1, releases: ordered(releases) }, null, 2) + '\n';
 if (values.details) writeFileSync(values.details, JSON.stringify(details, null, 2) + '\n');
 if (values.write) writeFileSync(ledger, census);
-else assert.deepEqual(JSON.parse(census), JSON.parse(readFileSync(ledger, 'utf8')), 'Release census changed; audit before updating.');
+// A condition moving ahead of another condition changes resolution. Object
+// equality would ignore key order, including nested export conditions.
+else assert.equal(census, readFileSync(ledger, 'utf8').replaceAll('\r\n', '\n'), 'Release census changed; audit before updating.');
