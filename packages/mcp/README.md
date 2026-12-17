@@ -161,6 +161,12 @@ Look for `Mode here`. Use `node packages/mcp/out/query.js list` to see the
 other commands. The [agent walkthrough](../../docs/agent-workflows.md)
 shows how to find the other callers before changing a shared default.
 
+Reviewing a framework upgrade? The source build can also list
+[the packages each importer resolves](../../docs/framework-versions.md#when-the-compiler-matches-more-than-one-release)
+and [separate the effects of two changes](../../docs/rc-upgrades.md#why-did-both-findings-disappear)
+that disappear from a filtered report. These examples go beyond the
+published 0.4.0 CLI.
+
 To connect your MCP client, give `node` the absolute path to
 `packages/mcp/out/server.js` instead. Restart the server after rebuilding.
 If you prefer an installed copy, [pack a local archive](RELEASE.md) and

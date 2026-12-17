@@ -401,6 +401,14 @@ not **Review Router Migration to #2595**. Check the installed
 The results below are from apps with matching packages. They're checks
 to run in your app, not a list of changes the editor promises to find.
 
+In MCP, use `aurelia_migration` with `compareTo` set to the release,
+`view: "rules"` and `area: "routing"`. The separate navigation inventory
+and edit review on this page are for router snapshots. If you
+[build the new tools from source](development.md#build-from-source),
+check the placement of each reported link. One template can supply the
+same link to several parents. [Inspect the whole range](../packages/mcp/docs/task-comparison.md#inspect-the-installation-and-a-shared-location-in-a-source-build)
+before acting on a result filtered to changes.
+
 ### Can a Q3 note turn into a Q4 note?
 
 A rates page copies `next.queryParams.get('period')` into its heading
