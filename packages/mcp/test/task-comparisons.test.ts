@@ -236,7 +236,7 @@ test('a filtered zero is not a clean project or a successful profile switch', as
     expect(totals.text).toContain('0 of 2 evidence rows shown');
     expect(totals.text).toContain('Selected: 2 changed');
     expect(totals.text).toContain('effective frameworkProfile=installed');
-    expect(totals.text).toContain('not a comparison with an earlier install or edit');
+    expect(totals.text.match(/earlier install or edit/g)).toHaveLength(1);
     expect(totals.value.guidance).toContain('Unchanged means the observation agrees');
     const check = await app.ask('aurelia_check', totals.value.configurationCall.arguments);
     expect(check.value).toMatchObject({ applicationState: 'rejected' });
@@ -259,7 +259,7 @@ test('a filtered zero is not a clean project or a successful profile switch', as
     const active = await review(call.arguments);
     expect(active.value).toMatchObject({ active: { profile: 'master-af62886741' }, target: { profile: compareTo } });
     expect(active.text).toContain('Installed now:');
-    expect(active.text).toContain('not a comparison with an earlier install or edit');
+    expect(active.text.match(/earlier install or edit/g)).toHaveLength(1);
     expect(active.value).not.toHaveProperty('configurationCall');
   } finally { await app.close(); }
 }, 90_000);

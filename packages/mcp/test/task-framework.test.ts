@@ -130,6 +130,7 @@ test('framework task leads with project-wide sites, keeps rule gaps and binds it
     });
     expect(result.text).toContain('may redirect this import');
     expect(result.text).toContain(hint);
+    expect(result.text).toContain('same workspace scope and projectKey only');
     expect(result.text).not.toContain('check other conditions');
   }
 });

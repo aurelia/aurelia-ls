@@ -76,7 +76,7 @@ export function packageEvidence(row: SemanticFrameworkPackage, file: (path: stri
     ...(row.kind === 'type' ? ['  Type only; not a runtime selection.'] : [
       '  JS candidate: ' + (runtimeFile ? file(runtimeFile) : 'unavailable'),
       ...(command ? [`  Vite (${command}) may redirect this import. The analyzer does not follow that remap. `
-        + `Inspect view=${row.viteRemap === 'both' ? 'build and view=serve' : command} without packageName or page.`] : []),
+        + `Inspect view=${row.viteRemap === 'both' ? 'build and view=serve' : command} with the same workspace scope and projectKey only.`] : []),
       build ? `  Build: ${build.state}${build.matches.length ? ' [' + build.matches.join(', ') + ']' : ''}. ${build.reason}`
         : '  No build evidence.',
     ]),
@@ -94,8 +94,9 @@ export function entrySummary({ runtimeEdges, matchingEntries }: FrameworkReviewP
     : `Selected JS agrees with the advertised release on ${matchingEntries}/${runtimeEdges} non-type edges. No execution verified.`;
 }
 
-export const comparisonScope = 'Current saved source under two rule sets, not a comparison with an earlier install or edit. '
-  + 'Unchanged means the observation agrees, not that the app works.';
+export const matchingObservation = 'Unchanged means the observation agrees, not that the app works.';
+const comparisonScope = 'Current saved source under two rule sets, not a comparison with an earlier install or edit. '
+  + matchingObservation;
 
 export function ruleExplanation(rule: SemanticFrameworkRule) {
   return rule.explanation + (rule.unverifiedTarget ? ' This interpretation cannot establish the target of an edit.' : '');
