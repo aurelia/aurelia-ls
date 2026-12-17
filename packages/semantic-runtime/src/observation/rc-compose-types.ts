@@ -3,6 +3,7 @@ import ts from 'typescript';
 
 import type { SemanticFrameworkObservation, SemanticFrameworkSelection } from '../framework/versions.js';
 import { SourceFileRole } from '../kernel/address.js';
+import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import { declarationOwners } from './rc-declaration-owner.js';
@@ -28,7 +29,8 @@ export function collectElementDefineTypeSites(
     const file = owner.readProgramSourceFileByProjectPath(source.path);
     if (file == null || file.isDeclarationFile || (!file.text.includes('define') && !file.text.includes('\\'))) continue;
     const checker = owner.checker;
-    function inspect(key: ts.Node, receiver: ts.Type): void {
+    function inspect(key: ts.Node, receiver: ts.Type | null): void {
+      if (!receiver) return;
       const type = checker.getNonNullableType(receiver);
       const declarations = type.getSymbol()?.declarations;
       if (declarations?.length !== 1) return;
@@ -40,7 +42,7 @@ export function collectElementDefineTypeSites(
 
       // A patched declaration or an augmentation can disagree with the
       // version/build even when the JavaScript bytes have not changed.
-      const property = checker.getPropertyOfType(type, 'define');
+      const property = checkerPropertySymbol(checker, type, 'define');
       const methods = property?.declarations;
       const method = methods?.length === 1 ? methods[0] : null;
       const original = method != null && ts.isMethodSignature(method)
@@ -61,12 +63,12 @@ export function collectElementDefineTypeSites(
     function visit(node: ts.Node): void {
       if (ts.isIndexedAccessTypeNode(node) && ts.isLiteralTypeNode(node.indexType)
         && ts.isStringLiteralLike(node.indexType.literal) && node.indexType.literal.text === 'define') {
-        inspect(node.indexType.literal, checker.getTypeFromTypeNode(node.objectType));
+        inspect(node.indexType.literal, owner.readProgramTypeFromTypeNode(node.objectType));
       } else if (ts.isPropertyAccessExpression(node) && node.name.text === 'define') {
-        inspect(node.name, checker.getTypeAtLocation(node.expression));
+        inspect(node.name, owner.readProgramTypeAtLocation(node.expression));
       } else if (ts.isElementAccessExpression(node)
         && ts.isStringLiteralLike(node.argumentExpression) && node.argumentExpression.text === 'define') {
-        inspect(node.argumentExpression, checker.getTypeAtLocation(node.expression));
+        inspect(node.argumentExpression, owner.readProgramTypeAtLocation(node.expression));
       }
       ts.forEachChild(node, visit);
     }
