@@ -1,25 +1,32 @@
 # Aurelia 2 for VS Code
 
-Open your app folder and put the cursor on a property in an Aurelia template.
-Press **F12** for its declaration, **Shift+F12** for references or **F2** to
-rename it.
+Open your app folder and choose a template in Explorer. Put the cursor
+on a property name and press **F1** for the Command Palette.
 
-**Building from source?** Press **F1** and run **Aurelia: Preview Rename**
-to see the edits first. If an error disappears, **Aurelia: Check Active File**
-tells you whether the editor still checks the template.
+- **Aurelia: Check Active File** shows whether the editor checked this
+  template, even when **Problems** is empty.
+- **Aurelia: Preview Rename** lets you review edits across scripts and
+  templates before applying them.
 
-[Rename](#rename) · [Diagnostics](#diagnostics) · [Aurelia Resources](#resource-discovery) · [Upgrades](#review-the-framework-version) · [Settings](#settings) · [Troubleshooting](#troubleshooting)
+[Rename](#rename) · [Diagnostics](#diagnostics) · [Aurelia Resources](#resource-discovery) · [Upgrades](#review-the-framework-version) · [Project file](#sharing-project-settings) · [Settings](#settings) · [Troubleshooting](#troubleshooting)
 
 ## Getting started
 
-Install **Aurelia 2** (`AureliaEffect.aurelia-2`) and open the folder containing
-your app. In a component with a separate HTML template, press **Alt+R** to
-switch between the class and its template. If several files match, pick one.
+In a binding like `value.bind="station"`, press **F12** on `station` to
+go to its declaration. Use **Shift+F12** to find references or **F2**
+to rename it directly.
 
-Check your version under **Extensions → Aurelia 2**. This page describes
-the [source build](https://github.com/aurelia/aurelia-ls/blob/main/docs/development.md).
-Preview Rename, Check Active File and the upgrade and build reviews aren't
-in [version 0.5.5](https://github.com/aurelia/aurelia-ls/blob/vscode-v0.5.5/packages/vscode/README.md).
+Press **Alt+R** to switch between a component's class and its separate
+HTML template. If several files match, pick one.
+
+**Missing a command?** Press **F1** in a template or script, not in
+`package.json`. **Preview Rename** needs an editable file in an
+[active Aurelia project](#workspace-activation).
+
+Check your version under **Extensions → Aurelia 2** (`AureliaEffect.aurelia-2`).
+[Version 0.5.5](https://github.com/aurelia/aurelia-ls/blob/vscode-v0.5.5/packages/vscode/README.md)
+supports F2. Check Active File, Preview Rename and the framework, router
+and build reviews are new in 0.6.0.
 
 ## Rename
 
@@ -51,6 +58,7 @@ export class TicketQueue {
 Put the cursor on the **second** `station` in the opening tag, run
 **Aurelia: Preview Rename** and enter `locationName`. If you're reviewing
 someone else's patch, start with the code **before** their change.
+Open the file in your working tree, not the read-only diff.
 
 Look for three edits: the binding, the property declaration and
 `@watch('locationName')`. Without that third edit, you could select
@@ -457,7 +465,8 @@ Set `aurelia.activationMode` per workspace folder:
 
 ### Sharing project settings
 
-Put `aurelia.project.json` at the root of the project it describes. VS Code
+You can upgrade the extension without creating or changing `aurelia.project.json`.
+If you use one, put it at the root of the project it describes. VS Code
 offers offline JSON with Comments (JSONC) editing assistance. When the
 project is active, Aurelia also checks the configuration against the files
 in your workspace.
@@ -527,4 +536,4 @@ a Worker startup problem, launch VS Code with
 `AURELIA_LS_FORCE_IPC_TRANSPORT=1`. Extension Development Host debugging
 already uses IPC.
 
-[Source code](https://github.com/aurelia/aurelia-ls)
+[Source code](https://github.com/aurelia/aurelia-ls) · [Build from source](https://github.com/aurelia/aurelia-ls/blob/main/docs/development.md)

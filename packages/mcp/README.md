@@ -121,7 +121,7 @@ Even `same-package` doesn't tell you which command built the app. Server
 
 ## Develop from source
 
-The current checkout (`0.4.0-dev.0`, unreleased) has eight task tools and
+The current checkout (`0.4.0`, unreleased) has eight task tools and
 a CLI. From a [prepared checkout](../../docs/development.md#build-from-source),
 try the same lookup without a coding client. Replace `/work/report-export`
 with the path to your [installed sample](../../docs/getting-started.md#run-the-sample).

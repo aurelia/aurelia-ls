@@ -1,7 +1,7 @@
 # Package and verify Aurelia MCP
 
 The repository builds GitHub Release tarballs. The workspace package
-stays private. **The current source version is 0.4.0-dev.0, not a hosted
+stays private. **The current source version is 0.4.0, not a hosted
 release.** For the existing hosted build and provider setup, see
 [Install the published release](README.md#install-the-published-release).
 
@@ -48,7 +48,7 @@ They never pick the newest file. Compare both reported hashes against
 the pack result, even if the filename and version have not changed.
 
 ```powershell
-$archive = (Resolve-Path 'packages/mcp/.release/aurelia-ls-mcp-0.4.0-dev.0.tgz').Path
+$archive = (Resolve-Path 'packages/mcp/.release/aurelia-ls-mcp-0.4.0.tgz').Path
 pnpm --filter @aurelia-ls/mcp probe:release-tarball $archive
 pnpm --filter @aurelia-ls/mcp probe:project-local-install $archive
 ```

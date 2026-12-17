@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## VS Code 0.6.0 and MCP 0.4.0
 
-[VS Code changelog](packages/vscode/CHANGELOG.md) · [MCP and CLI changes](packages/mcp/release-notes/unreleased.md) · [Earlier MCP releases](packages/mcp/release-notes/)
+[VS Code changelog](packages/vscode/CHANGELOG.md) · [MCP and CLI changes](packages/mcp/release-notes/mcp-v0.4.0.md) · [Earlier MCP releases](packages/mcp/release-notes/)
 
-[Build from source](docs/development.md#build-from-source) to try the changes below.
+These notes cover the builds prepared for release. See the [project README](README.md)
+for current downloads.
 
 ### Which template compiler does this app use?
 
@@ -39,7 +40,7 @@ snapshots of the router redesign taken before the merge.
 - **Template checks.** **Aurelia: Check Active File** shows whether the
   editor included a template. It uses unsaved changes in other files too.
   MCP’s `aurelia_check` reads saved files and can
-  [compare diagnostics across saves](packages/mcp/release-notes/unreleased.md#what-did-my-edit-change)
+  [compare diagnostics across saves](packages/mcp/release-notes/mcp-v0.4.0.md#what-did-my-edit-change)
   and show new warnings in templates you didn’t edit.
 - **Shared configuration.** Keep [`aurelia.project.json` at version 1](docs/project-configuration.md)
   while anyone uses extension 0.5.5 or MCP 0.3.4. They reject the whole

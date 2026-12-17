@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 ### F2 now checks for lifecycle hooks
 
@@ -44,10 +44,9 @@ in other files too. It doesn’t refresh the Problems panel.
   selects for the default development server and production build
   without running either.
 
-You can [try these commands from source](https://github.com/aurelia/aurelia-ls/blob/main/docs/development.md#try-an-edit-in-vs-code)
-without changing `aurelia.project.json`. Keep version 1 while anyone uses
-extension 0.5.5 or MCP 0.3.4. Both reject the entire version 2 file,
-including your exclusions.
+You don’t need to change `aurelia.project.json` to upgrade. Keep version 1
+while anyone uses extension 0.5.5 or MCP 0.3.4. Both reject the entire
+version 2 file, including your exclusions.
 
 ### Other fixes
 
