@@ -1,11 +1,12 @@
 import ts from 'typescript';
 
 import type { ProjectBootFrame } from '../boot/frames.js';
+import type { SemanticFrameworkSelection } from '../framework/versions.js';
+import { legacyObservationApi } from './rc-observation-authority.js';
 import type { AddressHandle } from '../kernel/handles.js';
 import {
   readImportedExportName,
   readSourceImportBindings,
-  type SourceImportBindings,
 } from '../evaluation/import-bindings.js';
 import {
   unwrapExpression,
@@ -38,19 +39,25 @@ export class ComputedDecoratorSite {
     readonly decoratorName: string,
     readonly targetKind: SourceDecoratorTargetKind,
     readonly targetName: string | null,
+    readonly getterOnly = false,
   ) {}
 }
 
-/** Read invalid @computed(...) sites where the universal decorator receives neither a getter nor a method context. */
+/** Only called decorators use the getter-only release's AUR0228 path.
+ * A bare decorator on a method was not supported either, but fails differently. */
 export function readInvalidComputedDecoratorSites(
   project: ProjectBootFrame,
   typeSystem: TypeSystemProject,
+  framework?: SemanticFrameworkSelection,
 ): readonly ComputedDecoratorSite[] {
+  const getterOnly = framework?.rules.find(rule => rule.id === 'computed-method')?.state === 'disabled';
   return project.sourceFiles.flatMap((source) => {
     const sourceFile = typeSystem.readProgramSourceFileByProjectPath(source.path);
-    return sourceFile == null
-      ? []
-      : readSourceFileInvalidComputedDecoratorSites(source.path, source.addressHandle, sourceFile, typeSystem.checker);
+    if (sourceFile == null || sourceFile.isDeclarationFile) return [];
+    return readSourceFileInvalidComputedDecoratorSites(
+      source.path, source.addressHandle, sourceFile, typeSystem.forSourceFile(sourceFile.fileName).checker,
+      getterOnly && !project.compilerOptions.optionsForFile(sourceFile.fileName).experimentalDecorators ? framework : undefined,
+    );
   });
 }
 
@@ -59,6 +66,7 @@ function readSourceFileInvalidComputedDecoratorSites(
   sourceFileAddressHandle: AddressHandle,
   sourceFile: ts.SourceFile,
   checker: ts.TypeChecker,
+  getterOnly?: SemanticFrameworkSelection,
 ): readonly ComputedDecoratorSite[] {
   const bindings = readSourceImportBindings(
     sourceFile,
@@ -69,20 +77,22 @@ function readSourceFileInvalidComputedDecoratorSites(
   const sites: ComputedDecoratorSite[] = [];
   const visit = (node: ts.Node): void => {
     const targetKind = sourceDecoratorTargetKind(node);
-    if (targetKind != null && targetKind !== 'getter' && targetKind !== 'method' && ts.canHaveDecorators(node)) {
+    if (targetKind != null && targetKind !== 'getter' && ts.canHaveDecorators(node)
+      && (targetKind !== 'method' || (getterOnly != null && ts.isMethodDeclaration(node) && node.body != null))) {
       for (const decorator of ts.getDecorators(node) ?? []) {
-        const decoratorName = readComputedCallDecoratorName(decorator, bindings);
-        if (decoratorName == null) {
-          continue;
-        }
+        const call = unwrapExpression(decorator.expression);
+        if (!ts.isCallExpression(call) || readImportedExportName(call.expression, bindings, true) !== 'computed') continue;
+        const verifiedGetterOnly = legacyObservationApi(call.expression, checker, getterOnly, 'computed-method');
+        if (targetKind === 'method' && !verifiedGetterOnly) continue;
         sites.push(new ComputedDecoratorSite(
           sourcePath,
           sourceFileAddressHandle,
           decorator.getStart(sourceFile),
           decorator.end,
-          decoratorName,
+          'computed',
           targetKind,
           decoratedTargetName(node),
+          verifiedGetterOnly,
         ));
       }
     }
@@ -91,15 +101,4 @@ function readSourceFileInvalidComputedDecoratorSites(
   };
   visit(sourceFile);
   return sites;
-}
-
-function readComputedCallDecoratorName(
-  decorator: ts.Decorator,
-  bindings: SourceImportBindings,
-): string | null {
-  const expression = unwrapExpression(decorator.expression);
-  return ts.isCallExpression(expression)
-    && readImportedExportName(expression.expression, bindings, true) === 'computed'
-    ? 'computed'
-    : null;
 }

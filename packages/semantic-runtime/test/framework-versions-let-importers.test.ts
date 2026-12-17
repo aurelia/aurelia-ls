@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test } from 'vitest';
+import { metadataInstall } from './framework-package-fixture.js';
 
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { LetBindingInstruction } from '../src/template/instruction-ir.js';
@@ -57,7 +58,7 @@ test('one file can admit separate compiler instances through re-exported and cus
       'new Browser().app(Constructed).start();',
       'new Local().register(LocalConfig).app({ host: document.body, component: Control }).start();',
     ].join('\n'));
-    const runtime = await createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root' });
+    const runtime = await createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root', projectInputAuthority: metadataInstall() });
     try {
       const app = await runtime.openApp({
         projectKey: runtime.workspace.projects[0]!.projectKey,

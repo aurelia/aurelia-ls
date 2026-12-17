@@ -65,4 +65,84 @@ test('framework task leads with project-wide sites, keeps rule gaps and binds it
   expect(rejected.answer).toMatchObject({ result: 'invalid', page: { cursorProblem: { kind: 'query-mismatch' } } });
   expect(rejected.text).not.toContain('localName');
   expect(JSON.stringify(first)).not.toContain('aurelia_diagnostic_overview');
+
+  const edge = evidence.value.active.packages[0]!;
+  const pin = { workspaceRoot, filePath, excludedWorkspaceRoots: ['old'], view: 'packages' as const };
+  const install = { ...pin, packageName: 'aurelia' };
+  const build = { state: 'matched', matches: ['2.0.0-rc.0', '2.0.0-rc.1'], reason: 'Shared entry.' } as const;
+  const runtimeFile = path.join(projectRoot, 'node_modules/aurelia/index.js');
+  const conflict = {
+    ...edge, importer: path.join(projectRoot, 'other.ts'), runtimeFile,
+    build: { state: 'conflict' as const, matches: ['2.0.0-rc.2'], reason: 'Other release.' },
+  };
+  const selection = { ...evidence.value.active, packages: [
+    { ...edge, runtimeFile, build }, { ...edge, previewRequest: true as const, requested: null },
+    { ...edge, kind: 'type' as const, runtimeFile: null }, conflict,
+  ] };
+  const source = {
+    runtime: { frameworkReport: () => ({ ...evidence, value: { ...evidence.value, active: selection } }) },
+  } as unknown as ManagedSemanticWorkspaceOperationContext;
+  const zero = frameworkTask(source, 'app', { ...install, page: { size: 0 } });
+  expect(zero.answer.value).toMatchObject({
+    view: 'packages', installed: { preview: true, conflicts: 1, unverified: 1 },
+    active: { observations: [], packages: [] }, packageName: 'aurelia',
+  });
+  expect(zero.text).toContain('Page: 0/4 package edges for "aurelia"');
+  expect(zero.text).toContain('Implementation differs');
+  expect(zero.text).not.toContain('other.ts');
+  const call = JSON.parse(zero.text.match(/^Next call: (.+)$/m)![1]!);
+  expect(call.arguments).toMatchObject({ ...install, projectKey: 'app' });
+  const page = frameworkTask(source, 'app', call.arguments);
+  expect(page.text).toContain('JS candidate: app/node_modules/aurelia/index.js');
+  expect(page.text).toContain('Build: matched [2.0.0-rc.0, 2.0.0-rc.1]. Shared entry.');
+  expect(page.text).toContain('Build: conflict [2.0.0-rc.2]. Other release.');
+  expect(page.text).toContain('preview request; URL withheld');
+  expect(page.text).toContain('Type only');
+  expect(page.text).not.toContain('sibling.html');
+  expect((page.answer.value as typeof evidence.value).active.packages[0]).toEqual(conflict);
+  expect(frameworkTask(source, 'app', { ...pin, page: call.arguments.page }).answer.result).toBe('invalid');
+  expect(frameworkTask(source, 'app', { workspaceRoot, page: call.arguments.page }).answer.result).toBe('invalid');
+  expect(frameworkTask(source, 'app', { ...pin, packageName: 'other' }).text).toContain('No matching edges');
+});
+
+test('a summary offers bounded examples and a separate active rule table, even with no observed sites', () => {
+  const workspaceRoot = path.resolve('workspace');
+  const rules = Array.from({ length: 60 }, (_, i) => ({
+    id: 'rule-' + i, state: i % 3 ? 'unknown' as const : 'enabled' as const, explanation: 'Reason ' + i,
+  }));
+  const runtime = {
+    frameworkReport: () => ({
+      result: 'answered', coverage: 'open', analysisBasis: { semanticWorkspaceKey: 'work', revision: 'one' },
+      value: {
+        projectKey: 'app', projectRoot: workspaceRoot, changes: [], unchanged: [], proposed: null,
+        active: { profile: 'installed', revision: null, observations: [], packages: [], rules },
+      },
+    }),
+  };
+  const context = { runtime } as unknown as ManagedSemanticWorkspaceOperationContext;
+  const summary = frameworkTask(context, 'app', { workspaceRoot, excludedWorkspaceRoots: ['old'], page: { size: 0 } });
+  expect(summary.answer.value).toMatchObject({
+    totals: { activeRules: 60, activeUnknownRules: 40 },
+    active: { rules: [rules[1], rules[2]] },
+  });
+  expect(summary.text).toContain('Project rules shown: 2/60');
+  expect(summary.text).not.toContain('Reason 59');
+  const call = JSON.parse(summary.text.match(/^All project rules: (.+)$/m)![1]!);
+  expect(call.arguments).toEqual({ workspaceRoot, projectKey: 'app', view: 'rules', excludedWorkspaceRoots: ['old'] });
+  const zero = frameworkTask(context, 'app', { ...call.arguments, page: { size: 0 } });
+  expect(zero.answer.page).toMatchObject({ totalRows: rules.length, returnedRows: 0 });
+  expect(zero.answer.value).toMatchObject({ active: { rules: [] } });
+  const found: typeof rules = [];
+  let next = JSON.parse(zero.text.match(/^Next call: (.+)$/m)![1]!);
+  while (next) {
+    const page = frameworkTask(context, 'app', next.arguments);
+    const value = page.answer.value as { active: { rules: typeof rules }; nextCall: unknown };
+    for (const rule of value.active.rules) expect(page.text).toContain(rule.explanation);
+    found.push(...value.active.rules);
+    expect(found.length).toBeLessThanOrEqual(rules.length);
+    next = value.nextCall;
+  }
+  expect(found).toEqual([...rules.filter(row => row.state === 'unknown'), ...rules.filter(row => row.state !== 'unknown')]);
+  const wrong = frameworkTask(context, 'app', { ...call.arguments, view: 'packages', page: { cursor: zero.answer.page!.nextCursor } });
+  expect(wrong.answer.result).toBe('invalid');
 });

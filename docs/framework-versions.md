@@ -4,11 +4,15 @@ Sam orders a gift for Jo. On Aurelia 2 RC.1 the shipping label says
 **Ship to Jo**. On RC.2 the same template says **Ship to Sam**. A check for
 missing properties finds nothing wrong on either version.
 
-You can [compare the two versions](#compare-before-you-upgrade) while the app
+You can [compare the versions](#compare-before-you-upgrade) while the app
 is still on RC.1. You don't need a second installation or an
 `aurelia.project.json` file. A [development profile](#when-the-package-version-hasnt-changed)
 solves a different problem: you're already running newer code than the
 version number suggests.
+
+Starting on **RC.0**? You can compare directly with RC.2.
+[Run the order screen on all three releases](rc-upgrades.md) to see
+why a correct name on the label doesn't prove the order recorded a correction.
 
 ## What should change?
 
@@ -29,7 +33,7 @@ export class ShippingLabel {
 
 The difference is on the **left** of `.bind`:
 
-- RC.1 turns `recipient_name` into `recipientName`. The local takes precedence
+- RC.0 and RC.1 turn `recipient_name` into `recipientName`. The local takes precedence
   over the property on the view model, so the label shows Jo.
 - RC.2 keeps the underscore. The local is now `recipient_name`. The
   interpolation still asks for `recipientName`, and there's a perfectly good
@@ -38,7 +42,7 @@ The difference is on the **left** of `.bind`:
 Without that property, you'd get a missing member diagnostic on RC.2.
 Here the binding succeeds.
 
-To support both versions, change one character in the declaration. Both
+To support all three releases, change one character in the declaration. All three
 compilers turn `recipient-name` into `recipientName`.
 
 ```html
@@ -47,11 +51,11 @@ compilers turn `recipient-name` into `recipientName`.
 ```
 
 Changing the interpolation to `${recipient_name}` instead would fix RC.2 but
-break RC.1. If this is the only use of the local, you could also read
+break RC.0 and RC.1. If this is the only use of the local, you could also read
 `${gift.recipientName}` directly.
 
 To test the fix, set `this.gift.recipientName = 'Chris'` while the label
-is visible. It should change from Jo to Chris on both versions. If the buyer
+is visible. It should change from Jo to Chris on each version. If the buyer
 and recipient have the same name, even the original label can look right.
 
 ## Compare before you upgrade
@@ -59,17 +63,30 @@ and recipient have the same name, even the original label can look right.
 Use the [Aurelia 2 extension](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2)
 for VS Code (0.6.0) or [Aurelia MCP 0.4.0](../packages/mcp/README.md#install-the-published-release).
 
-You can compare with `2.0.0-rc.1`, `2.0.0-rc.2` or, with limited coverage,
-`2.0.0-rc.0`. These are comparison targets, not `frameworkProfile` settings.
-See [which behaviors the tools check](../packages/semantic-runtime/FRAMEWORK-VERSIONS.md#verified-changes).
+1. [Check the installation](#which-version-is-the-app-using) that produces
+   the behavior today. If you have an explicit profile, check that it's
+   intentional. Keep a working input and the actual output for comparison.
+2. Choose the release you plan to install: `2.0.0-rc.0`, `2.0.0-rc.1` or
+   `2.0.0-rc.2`. These are **comparison targets**, not `frameworkProfile`
+   settings. The published tools have limited coverage of RC.0.
+3. Make edits that work on both versions first. Repeat the review on
+   the edited code, then install the target in a separate copy and
+   [exercise the affected behavior](rc-upgrades.md#choose-checks-for-your-app).
+   Compare back to the original version if you might have to roll back.
+
+The [implementation table](../packages/semantic-runtime/FRAMEWORK-VERSIONS.md#verified-changes)
+describes this checkout. The extra [package checks](#when-the-compiler-matches-more-than-one-release)
+and [separate readings of a shared line](#what-the-counts-mean) below
+require a source build, not the downloads above.
 
 ### In VS Code
 
-1. With a template or script open in the RC.1 app, run
+1. With a template or script open in your current app, run
    **Aurelia: Review Framework Version**. Check the project and active
    profile in the title. The default is **Installed packages**.
-2. Choose **Compare with Aurelia 2.0.0-rc.2**. Search for `recipient_name` or
-   `let-underscores`. The result points to the declaration in `<let>`,
+2. For the label on RC.0 or RC.1, choose **Compare with Aurelia 2.0.0-rc.2**.
+   Search for `recipient_name` or `let-underscores`.
+   The result points to the declaration in `<let>`,
    not the interpolation on the next line.
 3. Select the result to see which name each compiler uses. Choose
    **Open Source** to inspect the binding or **Back** to review another
@@ -84,14 +101,20 @@ own the file, start from the intended project's `aurelia.project.json`.
 
 ### With MCP
 
-MCP reads files on disk. Save the template **and its view model**. Call
+MCP reads files on disk. Save the template **and its view model**.
+If you use the [Codex example](../packages/mcp/docs/providers/codex.md),
+its four tools don't include version reviews. Check that the client
+permits `aurelia_framework` and `aurelia_migration` or use the
+[CLI](rc-upgrades.md#run-the-shipping-screen). Call
 [`aurelia_map`](../packages/mcp/docs/task-comparison.md) with the absolute
 `workspaceRoot` and `view: "projects"`. Find the app by directory. Give
 `aurelia_framework` the same root and the app's `projectKey` to see which
-packages and rules apply and which targets you can compare.
+packages and rules apply and which targets you can compare. Follow
+`nextCall` in the same connection if the list continues.
 
 For the label example, pass these arguments to `aurelia_migration`, using
-your own root and project key:
+your own root and project key. For an app-wide first pass, omit `area`
+and `status` so you can also see unresolved results and gaps:
 
 ```json
 {
@@ -122,11 +145,11 @@ navigation.
 
 In a workspace with two versions of Aurelia, the answer can depend on
 **who imports the package**. A tool at the workspace root might find the
-RC.2 template compiler while the app's `@aurelia/runtime-html` imports its
-own nested RC.1 copy. In that case the shipping label still gets the RC.1
-spelling.
+RC.2 template compiler while the app's `@aurelia/runtime-html` resolves
+a nested RC.1 copy. The review should use RC.1 for that import. Check
+that your bundler loads the same copy.
 
-Run **Aurelia: Review Framework Version** and choose
+Run **Aurelia: Review Framework Version**. In the 0.6.0 extension choose
 **Inspect active interpretation**. Under **Installed · by importer**,
 find `@aurelia/template-compiler` and check the import from
 `@aurelia/runtime-html`. Select it to see what the importer requested,
@@ -138,6 +161,50 @@ unrecognized version can leave those questions open while the spelling
 is known. And finding a plugin or router on disk doesn't tell you whether
 the plugin processed this file or the app registered that router.
 
+### When the compiler matches more than one release
+
+RC.0 and RC.1 ship identical production JavaScript for the
+`@aurelia/template-compiler` entry `dist/esm/index.mjs`. In the
+[shipping screen](rc-upgrades.md), that compiler gives both versions
+the same name for the recipient. But whether a correction gets counted
+depends on `@aurelia/runtime`. Those entries differ.
+
+**In a [source build](development.md#build-from-source)**, choose
+**Inspect packages by importer** in the VS Code review. If you have the
+wrong project, use **Choose App…**. In the [source CLI](../packages/mcp/README.md#develop-from-source),
+try these from the language tools checkout with the path to your copy:
+
+```sh
+node packages/mcp/out/query.js framework --workspaceRoot "/work/store" --view packages --packageName "@aurelia/template-compiler"
+node packages/mcp/out/query.js framework --workspaceRoot "/work/store" --view packages --packageName "@aurelia/runtime"
+```
+
+On the RC.0 sample, look at the compiler import from
+`@aurelia/runtime-html`. Its manifest says RC.0. The entry matches
+**RC.0 and RC.1**. The runtime entry matches **RC.0 only**.
+You haven't installed two compilers. The same file belongs to both
+releases. Their **development** entries (`dist/esm/index.dev.mjs`)
+differ: RC.1 can warn about a component that includes itself without
+a guard. A production entry match can't tell you whether you'll see
+that warning.
+
+| What the source build reports | Next check |
+| --- | --- |
+| `matched` | Read all matching versions. Check whether the package and entry you care about are the ones your bundler selects. |
+| `conflict` | The selected entry matches published code but not the version on the package. Verify the lockfile, overrides and any linked package. |
+| `unrecognized` | No catalog match for the bytes at that entry. Check for a patch or preview. This doesn't identify a branch. |
+| `unavailable` or no entry evidence | The tool couldn't make that comparison. It may still use version metadata. A types-only import doesn't select a runtime. |
+
+For a conflict or unrecognized build, don't rely on the manifest to
+settle the affected rule. Check the actual installation. Replacing it
+with a pinned interpretation would tell you what that pin means, not
+which version you have.
+
+These are checks of the analyzer's selected JavaScript entries, not
+proof that a whole package is unchanged or that the browser ran those
+files. After replacing a package, **Recheck** in the source extension
+or start a fresh MCP review without old cursors.
+
 ## What the counts mean
 
 The first result in VS Code gives project totals. Select it for coverage and
@@ -145,8 +212,10 @@ a breakdown by area. MCP reports the same project totals even if you ask for
 one file or one page.
 
 A **rule site** is one rule at one location. Two rules at the same location
-count twice. If several components share a template, the review compares
-their results at that site as a group, not component by component.
+count twice. The published tools group results at a shared source range.
+If different parents use that template, check the behavior under each
+parent before changing the shared line. See [two findings that disappear
+for different reasons](rc-upgrades.md#why-did-both-findings-disappear).
 
 | Result | What to check |
 | --- | --- |
@@ -160,6 +229,17 @@ shortcut to the unresolved sites or gaps. Choose **Back to all results** to
 return. If the review found no sites, coverage stays open. Even a complete
 review covers only the rules and sites it reports. Build and test the app
 after the upgrade.
+
+### One shared link, two results
+
+The **source build** can report separate results for the same line
+when it can identify distinct placements. For example, a link in one
+template can have a different destination under each parent. A change
+under one parent and no change under the other count as two findings,
+not two edits. **Open Source** takes you to the shared line.
+**Open Placement**, when offered, takes you to the context used for
+that reading. Check the [other readings](../packages/mcp/docs/task-comparison.md#inspect-the-installation-and-a-shared-location-in-a-source-build)
+before acting on a filtered result.
 
 ## When the package version hasn't changed
 
@@ -258,21 +338,37 @@ separate navigation inventory.
 
 ## Maintaining the next profile
 
-1. Give each new revision a distinct name in the
+1. Start with the [release census](../scripts/release-census.json).
+   With the framework release tags available, run
+   `node scripts/release-census.mjs` from the repository root. It compares
+   the checked-in ledger with public npm archives. Investigate differences
+   before updating it with `--write`. Check each published package, not just `aurelia`:
+   a new package version doesn't prove all its dependencies changed.
+2. Give each new revision a distinct name in the
    [profile catalog](../packages/semantic-runtime/src/framework/versions.ts).
-   Keep old names tied to their original commits. Separate changes that
-   could ship independently.
-2. Check both versions. Identify which packages implement the behavior in
+   Keep old names tied to their original commits. Regenerate the entry
+   catalog with `node scripts/framework-build-catalog.mjs --write`, then
+   run the same command without `--write` to check it. Inspect new entry
+   layouts, conditional exports and shared chunks before trusting a match.
+3. Check both versions. Identify which packages implement the behavior in
    [release rules](../packages/semantic-runtime/src/framework/release-rules.ts).
    Keep lowering, registration and observation in the code that performs
    them. Give each new rule an area and a verification step in the
    [migration assessment](../packages/semantic-runtime/src/api/migration-assessment.ts).
-3. Try the [installed fixture](../fixtures/release-versions/README.md)
+4. Try the [installed fixture](../fixtures/release-versions/README.md)
    outside the checkout. Include a mixed workspace, a dependency-only
    switch and reversal, and a linked build that still reports the previous
    release. Compare the emitted binding or registration with what the editor
    and MCP report. Include a case that should stay the same.
-4. On publication, check the actual npm packages before enabling a rule
+5. Test the new RC as **both** source and target against every published
+   RC, including itself. Add it to the [native matrix](../scripts/release-versions-matrix.mjs)
+   with explicit expected outcomes. Run `node --test scripts/release-versions.test.mjs`
+   to check the missing-release and replacement controls.
+   Compare direct jumps with adjacent upgrades on
+   the same app. Include a cross-version fix and an unchanged control.
+   Check the example and rollback on installed tools as well as a build
+   from this checkout.
+6. On publication, check the actual npm packages before enabling a rule
    for that exact version. Don't promote a whole preview by renaming it.
    Check the configuration and editor schemas, both tools' comparison
    targets and the older profile again. Qualify new compiler ABIs separately

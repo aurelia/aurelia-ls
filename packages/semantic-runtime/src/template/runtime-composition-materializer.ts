@@ -585,7 +585,8 @@ export class RuntimeCompositionMaterializer {
       expressionProductHandle(bindings.component),
       expressionProductHandle(bindings.model),
       literalStringUnionInputValue(scopeBehavior, staticInputs.scopeBehavior, ['auto', 'scoped'], 'auto'),
-      literalStringUnionInputValue(flushMode, staticInputs.flushMode, ['sync', 'async'], 'sync'),
+      controller.readObserverSetup(AuComposeBindableName.FlushMode) == null
+        ? null : literalStringUnionInputValue(flushMode, staticInputs.flushMode, ['sync', 'async'], 'sync'),
       literalStringInputValue(tag, staticInputs.tag),
       controller.sourceAddressHandle,
     );

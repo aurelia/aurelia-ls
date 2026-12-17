@@ -18,7 +18,7 @@ import {
 import type { ContainerResolutionFailureKind } from './container-lookup.js';
 import type { DiIssue } from './di-issue.js';
 import {
-  DiIssuePublication,
+  type DiIssuePublication,
   DiIssuePublisher,
   publishDiIssuePublications,
   withDiIssueSourceAddressRecords,
@@ -49,7 +49,8 @@ export class DiContainerApiIssueMaterializer {
     activation: DiProviderActivationView,
     rules?: readonly SemanticFrameworkRule[],
   ): DiContainerApiIssueMaterialization {
-    const interfaceError = rules?.find(rule => rule.id === 'di-interface-error')?.state;
+    const interfaceError = rules == null ? undefined
+      : rules.find(rule => rule.id === 'di-interface-error')?.state ?? 'unknown';
     const publications = readDiContainerApiCallSites(project, typeSystem)
       .flatMap((site, index) => this.publicationsForContainerApiCall(project, activation, site, index, interfaceError));
     const emission = publishDiIssuePublications(this.publication, 'di-container-api-issues', publications);

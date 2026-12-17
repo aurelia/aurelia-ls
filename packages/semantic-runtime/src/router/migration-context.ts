@@ -57,7 +57,8 @@ export class MigrationContexts {
 
   constructor(
     readonly store: KernelStore, readonly app: AureliaAppWorldProjectEmission,
-    readonly target: SemanticRouterMigrationTarget, readonly signal?: AbortSignal,
+    /** Null for one side of a framework comparison: no hypothetical overlay. */
+    readonly target: SemanticRouterMigrationTarget | null, readonly signal?: AbortSignal,
     readonly selected?: SemanticRouterMigrationSource,
   ) {
     this.configs = routeConfigIndex(app.routeContexts);

@@ -605,9 +605,13 @@ export class RuntimeControllerBindMaterializer {
       return null;
     }
     const definition = this.publication.readProductDetail(ResourceProductDetails.Definition, definitionProductHandle);
-    return definition instanceof CustomElementDefinition
-      ? definition.bindables.map((bindable) => bindable.name)
-      : null;
+    if (!(definition instanceof CustomElementDefinition)) return null;
+    // Hydration has already selected this controller's effective bindables.
+    // The global built-in catalog may include properties absent in this app.
+    const setups = targetController?.readObserverSetups();
+    return setups != null && setups.length > 0
+      ? setups.map(setup => setup.bindableName)
+      : definition.bindables.map(bindable => bindable.name);
   }
 
   targetOperationTarget(

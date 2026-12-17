@@ -1,4 +1,7 @@
 import type { SemanticFrameworkRule } from '../framework/versions.js';
+import { BuiltInResourcePackage } from '../resources/built-in-resources.js';
+import { AU_COMPOSE_RESOURCE_NAME, AU_COMPOSE_TARGET_NAME } from './au-compose-source.js';
+import { readBuiltInVisibleTemplateResource } from './compiler-resource-lookup.js';
 import type { TemplateCompilerTarget } from '../compiler-target.js';
 import {
   AttributeParserMachine,
@@ -1127,6 +1130,12 @@ export class TemplateCompilerWorldMaterializer {
     handles: CompilerWorldHandleSet,
     source: CompilerWorldSourceSet,
   ): TemplateResourceResolverService {
+    const flush = input.frameworkRules?.find(rule => rule.id === 'compose-flush-mode');
+    const compose = flush == null ? null : input.resources.find(resource => {
+      if (resource.name !== AU_COMPOSE_RESOURCE_NAME) return false;
+      const owner = readBuiltInVisibleTemplateResource(this.store, resource);
+      return owner?.packageId === BuiltInResourcePackage.RuntimeHtml && owner.targetName === AU_COMPOSE_TARGET_NAME;
+    });
     return new TemplateResourceResolverService(
       handles.resourceResolverProductHandle,
       handles.resourceResolverIdentityHandle,
@@ -1136,6 +1145,8 @@ export class TemplateCompilerWorldMaterializer {
       input.blockedResourceLookups,
       source.addressHandle,
       [],
+      compose?.definitionProductHandle == null || flush == null
+        ? null : { definition: compose.definitionProductHandle, state: flush.state },
     );
   }
 

@@ -12,7 +12,11 @@ This note describes which claims the runtime can make. It is not a minimum-versi
    advertised version, not evidence that its code matches a development revision.
    A manifest request for a `pkg.pr.new` build is retained as a flag, not a URL. Its version
    can still resolve to RC.2, but automatic rules using that edge stay open. This signal is
-   not a revision detector: undeclared replacements and lockfile-only overrides can be invisible.
+   not a revision detector. [Build identity](src/framework/build-identity.ts) compares the selected
+   implementation entry against the release catalog. A conflict or unrecognized build prevents
+   automatic release claims for that operation. Unavailable evidence can leave a metadata-only
+   reading. A match can support **several** releases and says nothing about an unobserved bundler
+   replacement, the rest of the package or what the browser actually loaded.
 2. **Select the owner.** [Installed packages](src/framework/installed-packages.ts) reads ordinary imports
    and re-exports from the captured app and tooling graphs. The registrar can live in another package.
    [StandardConfiguration provenance](src/framework/standard-configuration.ts) follows admitted values,
@@ -23,8 +27,8 @@ This note describes which claims the runtime can make. It is not a minimum-versi
    `paths` from its consumer. The application checker still uses its own paths. These are static
    resolutions under captured conditions, not simulations of arbitrary bundler plugins.
 3. **Choose rules, not a global era.** [Release cells](src/framework/release-rules.ts) require evidence for
-   each operation's owners. An exact compiler can establish let spellings even if a compiler/runtime pair
-   is unverified. A root gets its own [compiler context](src/framework/app-framework.ts); the project
+   each operation's owners. A change to the compiler's own kernel implementation can affect let names
+   even when the compiler entry did not change. A root gets its own [compiler context](src/framework/app-framework.ts); the project
    summary can be mixed when two roots have individually known answers. Router selection additionally
    checks the registered router's recognizer and shared runtime instance. No installed profile is
    selected by scanning JS for fixes. A development override records a pinned interpretation, not a
@@ -34,7 +38,8 @@ This note describes which claims the runtime can make. It is not a minimum-versi
    cursor reparsing use the selected service. A changed package, lost file or retargeted link may matter
    even when no template or project file changed. [Framework reports](src/api/framework-report.ts)
    compare site values on one captured source world, not instruction handles, English text or a new disk
-   snapshot. A proposal alone cannot replace live diagnostics. Keep unknown sites distinct from changes;
+   snapshot. For a shared router site with verified placements, the authored placement is also part
+   of the comparison key. A proposal alone cannot replace live diagnostics. Keep unknown sites distinct from changes;
    an absent site is not a universal proof that an app is unaffected.
 
 A plain version outside the verified set is unsupported. An invalid version or inconclusive implementation
@@ -55,8 +60,26 @@ and [router rules](src/router/README.md). The development snapshot predates the
 The latter changes how a disabled `href` handler writes attributes (`00469d984e`).
 Neither pin changes non-router behavior.
 
+Read each line as a specific operation, **not** a verdict that the application changed. A comparison
+evaluates the same source twice. It neither installs a second set of declarations nor executes a
+different build. Type review identifies calls or declaration uses worth checking, not the complete
+set of TypeScript diagnostics on the proposed packages.
+
 | Boundary | Author-visible behavior and proof |
 | --- | --- |
+| RC.0 → .1 | [Composition](test/framework-versions-compose.test.ts) (#2376): `flush-mode="async"` can reach the composed target as a captured attribute on .0. The host consumes the bindable on .1/.2, can batch model updates and rejects an invalid mode with AUR0809. Check both the inner value and activation count. Explicit `.attr` is a separate control. |
+| RC.0 → .1 | [Self-reference](src/observation/rc-compose.ts) (#2361): direct hydration of the definition itself can warn in a **development** compiler. A nested conditional definition is different; `show.bind` alone does not defer creation. This isn't a production error or proof of nontermination. |
+| RC.0 → .1 | [Method and getter observation](test/framework-rc-observation.test.ts) (#2382, #2374): `@computed('v')` on a method throws AUR0228 on .0; bare use need not have that code. `@astTrack` is absent. On .1/.2 a tracked template call can observe the body. An explicit `deps: []` on a getter no longer follows the same automatic reads. Test a write after first render, not just the initial value. |
+| RC.0 → .1 | [Watch delivery](src/observation/rc-observation-sites.ts) (#2377): for an admitted `IObservation.watch` with `immediate: false`, .0 waits for `run()`; .1/.2 subscribe on creation without delivering the initial callback. Check the first subsequent mutation. A spread overriding the option stays open. |
+| RC.0 → .1 | [Validation](test/framework-versions-plugins.test.ts) (#2389): stronger concrete rule property and callback types can expose type errors. Not a change to which values pass. |
+| RC.0 → .1 → .2 | [Decorator types](test/framework-versions-decorator-types.test.ts): computed factory result getter-only → `any` → typed getters and methods (#2382, #2412). The compatibility `computedFrom` decorator result goes `void` → `any` → `void` with identical compatibility JS. **Direct .0 → .2 is not a union of adjacent reports.** Check explicit type arguments and typed factory wrappers. |
+| RC.0 → .1 → .2 | [Vite](test/framework-versions-vite.test.ts) (#2386, #2417, #2419): explicit default HTML imports start using the template hook in .1. Mode, not command, selects virtual paths until .2. With Vite 7, staging builds and production-mode serve can disagree. Development conditions can affect unrelated packages before .2, including a build without explicit mode. Verify emitted module IDs in both commands. |
+| RC.0/.1 → RC.2 | [Vite decorators](src/resources/vite-version-observations.ts) (#2449): the new transform can run before Oxc. Check `pre: false`, explicit opt-out and the decorator-specific include/exclude filters independently of convention reach. The profile alone does not prove which Vite version launched. |
+| RC.0/.1 → RC.2 | [Kernel DI](test/framework-versions-di.test.ts) (#2438, #2440): an interface lookup with no provider changes from AUR0009 to AUR0012; a fresh request could throw TypeError before AUR0017 depending on earlier fresh activations. Before .2, reading base dependencies first can defeat a subclass's own static inject list. Standard decorator writes can modify inherited annotations. Compare both lookup orders in clean containers; a declaration is not proof of actual activation order. |
+| RC.0/.1 → RC.2 | [Virtual repeat](src/observation/rc-plugins.ts) (#2409, #2410): a registered virtual repeater can account for a static gap and refresh after an inner collection mutation through a converter. Check scroll position and mutate without replacing the collection. A renderer change alone does not prove a visual change. |
+| RC.0/.1 → RC.2 | [Service declarations](test/framework-versions-plugins.test.ts) (#2387, #2412): `PropertyRule.email()` is deprecated and can warn in development, not a new pattern. Dialog `whenClosed()` overloads preserve result types. Watch callback typing also changed; a named callback accepted by the checker need not expect the correct runtime value. |
+| RC.0/.1 → RC.2 | [Custom element types](src/observation/rc-compose-types.ts) (#2444): the obsolete `define` member disappears from the interface. It was not invoked as a lifecycle hook in any of these releases. |
+| RC.0/.1 → RC.2 | [Update behavior](src/observation/rc-observation-sites.ts) (#2442, #2421): cyclic graphs can overflow older deep observation. Pending visibility writes can run during detachment. Check updates during an actual detach. Queue configuration APIs belong to `@aurelia/runtime`, not necessarily the facade. |
 | RC.0/.1 → RC.2 | [Let names](test/framework-versions-let.test.ts) (#2446): `order_id` writes `orderId` before the fix and `order_id` afterward. The effect, visible local, diagnostics and detached RC.2 target agree. Dashes still camelize. |
 | RC.0/.1 → RC.2 | [Repeat object patterns](test/framework-versions-reactivity.test.ts) (#2448): parsing, reserved-name validation and creation of reactive row locals are separate. A name can resolve to the outer scope on older releases. Assigning a newer row local does not write back through to the item. |
 | RC.0/.1 → RC.2 | [Keyboard maps](test/framework-versions-keys.test.ts) (#2445): `z`, `90` and `122` enter the default key map before application customization. This changes modifier candidates, not a promise of event dispatch. |
@@ -67,16 +90,45 @@ Neither pin changes non-router behavior.
 | RC.2 → development | [Content refresh](test/framework-versions-reactivity.test.ts) (#2469): array results reconnect even when unchanged. Don't remove the array guard or generalize this change to every interpolation. |
 | RC.2 → development | [Translation text](src/i18n/README.md) (#2424, #2562): static tag-like catalog values can appear literally. Only admitted text targets with tag-like content are checked. Entity-only strings can also differ but are not detected. Neither locale selection nor a switch to an HTML target is inferred. |
 
-## Other changes checked for scope
+## Release audit and remaining manual checks
 
-The following are **not** versioned behavior claims. The upstream references are locators in the
-Aurelia history, not dependencies on the user's git checkout. Before adding an author-facing rule,
-pair a changed upstream test with a concrete producer and an unchanged control.
+The [public ledger](../../scripts/release-census.json) covers all 31 public framework and tooling
+workspaces from these tags: 93 archives. The three release commits are `9316e3eb9d`, `df25c70f86`
+and `4ff6090659`. Registry git heads match the tags. The packages declare 156, 157 and 157
+in-family dependency edges respectively, each pinned to its release. The recognizer acquired a
+kernel edge in .1. An application's physical installation can differ from this graph.
+
+Of the 55 first-parent changes between .0 and .2, 40 touch a public package's source (12 to .1,
+28 to .2). For navigation see the [router owner](src/router/README.md) and [review guide](../../docs/router-migration.md):
+context and eager support, target handling, encoded residue, empty paths, containerless viewports,
+history, guards, title typing, route IDs and base handling require independent routing evidence.
+Do not treat `@aurelia/router-direct` as `@aurelia/router`. The source counts are an audit
+denominator, not a percentage of application sites found. One change can have several effects;
+one effect can cross package boundaries. The remaining 15 commits include release metadata,
+documentation, CI and test changes. Read emitted declarations and dependencies even when a
+package's own source tree is unchanged.
+
+Of the 40, 12 involve the router family and 28 involve other public packages. For the latter,
+**23 changes have at least one source-site rule**, not necessarily every affected site: 7 of
+8 changes leading to .1 and 16 of 20 leading to .2. The four manual-only changes are #2378,
+#2420, #2439 and #2447. The remaining commit (`24c50ef00b`) is an unchanged public control.
+For example, the #2421 review finds specific queue APIs and pending visibility updates; it
+doesn't establish whether a user's task sequence would have tripped the previous deadlock guard.
 
 | Area | Disposition |
 | --- | --- |
-| RC.0 → .1 | Treat RC.0 as a limited control. `au-compose` flush (#2376), method tracking (#2382), computed/watch delivery (#2374, #2377), self-reference development warnings (#2361), HMR and Vite bundling (#2378, #2386) are not inferred from template reachability. Existing service catalogs are not a complete RC.0 API inventory. |
-| RC.1 → .2 | Check declaration compatibility using the actual TypeScript environment (#2447, #2412). Do not remove deprecated `.email()` (#2387). Decorator transforms in Vite 8 (#2449), drive handling, development conditions and mode (#2420, #2419, #2417) require a build-host witness. DI metadata ownership and errors (#2440, #2438), task deadlock detection (#2421), computed / collection subscriptions (#2442, #2439), virtual-repeat collection and gap handling (#2410, #2409) are not certified by an editing profile. |
+| Build and HMR | #2378 changed hot replacement in the Vite plugin and webpack loader. Exercise two consecutive component edits and verify state, controller retention and invalidation under the actual transport. #2420 depends on Windows drive spelling and the IDs passed by Vite. #2447 changes the conventions compiler dependency from `typescript` to `@typescript/typescript6`; it does not extend checker-host support to TS7. The .2 Vite plugin declares Vite `^7.0.2 \|\| ^8.0.0` as a peer. Check the installed peer and build. |
+| Runtime-only | #2439 final array-length and Map/Set-size unsubscription, #2442 consecutive setters and dirty resets, #2377 stop/restart sequences, #2421 yielding, cancellation and pending layout writes require an actual sequence. Test two subscribers, removal of the last one and resubscription. No memory, timing or universal teardown claim follows. |
+| Public type scope | `isInstruction` lost an internal annotation at `24c50ef00b`, but was already present in all three packages' runtime and declarations. No new availability finding. Check custom connectables and testing mocks implementing `observeExpression` after #2382. Check overloads, custom decorators, legacy emit and wrappers with the actual application compiler. |
+| Mixed and dynamic apps | Manually verify duplicate DI keys, independent virtual-repeat plugin/runtime installations, inherited defaults, dynamic mode selection, computed names, wrappers, and registration or configuration that cannot be established statically. Recovery semantics or zero observed sites are not evidence of compatibility. |
+
+### Beyond the published controls
+
+These are not further published-version claims. Before adding an author-facing rule, pair a
+changed upstream test with a concrete producer and an unchanged control.
+
+| Area | Disposition |
+| --- | --- |
 | Keyed calls (#2472) | `packages/runtime/src/ast.eval.ts` at `ae44897b38` changes the keyed receiver, tracked calls and bound callbacks without introducing a different parsed call kind. Check `object[key]()` and references passed to listeners separately from free functions. A property-read or parser match alone cannot certify receiver preservation or collection observation. |
 | Decorators and resources | A declaration of a watch does not prove which instance initializes it. Check inherited watches and subclass isolation (#2577, `decorator-watch.inheritance.spec.ts`), instance fields and decorator typing (#2548, #2457), nullable computed paths and getter normalization (#2476, #2456), null-prototype records (#2470) and owner-scoped resolver disposal (#2557) with actual construction, teardown or type checks. No registration or rename advice from these deltas. |
 | Observation and lifecycle | Batching, sparse writes and resubscription (#2541, #2558, #2584) require update sequences. Start/stop, view reuse, detach, hydration, portal movement and pending settlements (#2461, #2464, #2561, #2569, #2570, #2572, #2573) require lifecycle traces. Class/style removal (#2564), dialog cancellation (#2579) and aborted retries (#2554) need host effects. Static coverage cannot establish them. |
@@ -88,13 +140,35 @@ From the repository root after installing the workspace dependencies:
 
 ```powershell
 pnpm --filter @aurelia-ls/semantic-runtime build
-node scripts/run-vitest.mjs packages/semantic-runtime/test/framework-versions- packages/semantic-runtime/test/framework-report
+node scripts/run-vitest.mjs packages/semantic-runtime/test/framework-versions- packages/semantic-runtime/test/framework-report packages/semantic-runtime/test/framework-rc-observation packages/semantic-runtime/test/migration-assessment
+git -C aurelia diff v2.0.0-rc.0..v2.0.0-rc.1 -- packages packages-tooling
 git -C aurelia diff v2.0.0-rc.1..v2.0.0-rc.2 -- packages/template-compiler/src packages/runtime-html/src
 git -C aurelia log --oneline v2.0.0-rc.2..af62886741 -- packages packages-tooling
 ```
 
-The two history commands require the corresponding refs, not a checkout switch. The
-[installer regression](test/framework-versions-install.test.ts) uses packages that would throw
+The history commands require the corresponding refs, not a checkout switch. To independently
+audit the public registry, run `node scripts/release-census.mjs` with Node, Git, tar and
+network access. It checks SHA-512 before reading archive contents, writes no packages, and
+does not execute their code. It records SHA-256 for the distributed JavaScript and the main
+declaration entry, **not every re-exported type**. Use `--details <file>` for release dates,
+channels and archive SHA-256. Use `--organization` to cross-check the public npm organization
+for candidates outside the tagged workspaces. For example, neither `@aurelia/router-lite` nor
+`@aurelia/http-server` published one of these RCs. Investigate extra names before assigning
+framework support; this is not a discovery mechanism for arbitrary third-party plugins.
+
+For another RC:
+
+1. Make its tag available locally. Review new public workspaces, redirects, missing versions,
+   git heads and conditions. Generate a candidate with `--write` and review the diff. A missing
+   tag, changed old digest or incomplete tuple needs investigation, not automatic promotion.
+2. Compare the actual emitted signatures and native behavior to both the preceding RC and the
+   oldest supported control. Check relevant build modes, the negative case and rollback.
+3. Regenerate the [entry catalog](../../scripts/framework-build-catalog.mjs) with
+   `node scripts/framework-build-catalog.mjs --write`, then repeat without `--write`.
+   Update profiles and individual rule owners. Verify every new directed cell, including self and mixed
+   installations, in the editor and saved-file tools. Keep existing snapshot meanings.
+
+The [installer regression](test/framework-versions-install.test.ts) uses packages that would throw
 if executed. It checks warm and cold resolution, withdrawal and restoration. The
 [multiple-root test](test/framework-versions-let-importers.test.ts) distinguishes five compiler
 worlds reached through the same module. The [rollover check](test/framework-versions-rules.test.ts)

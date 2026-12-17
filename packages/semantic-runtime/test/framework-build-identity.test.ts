@@ -2,8 +2,11 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';
 
-import { frameworkBuild } from '../src/framework/build-identity.js';
-import { frameworkRules } from '../src/framework/release-rules.js';
+import { frameworkSelectionIsOpen } from '../src/api/framework-report.js';
+import { frameworkBuild, frameworkBuildReview } from '../src/framework/build-identity.js';
+import { frameworkInstallation } from '../src/framework/installation.js';
+import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
+import { frameworkRules, selectFramework } from '../src/framework/release-rules.js';
 import type { SemanticFrameworkPackage } from '../src/framework/versions.js';
 import { ProjectModuleResolutionKind } from '../src/project-analysis/project-module-resolution.js';
 import { routerRegistration } from '../src/router/router-package.js';
@@ -42,6 +45,7 @@ test('the offline catalog matches each release only within the selected package 
       }
     }
   }
+  expect(probe(compiler, '2.0.0-rc.3', one)).toMatchObject({ state: 'unavailable', matches: [zero, one] });
   expect(probe('aurelia', two, one)?.matches).toEqual([one, two]);
   expect(probe(compiler, one, zero)?.matches).toEqual([zero, one]);
   expect(probe(compiler, one, zero, 'dist/esm/index.dev.mjs')).toMatchObject({ state: 'conflict', matches: [zero] });
@@ -53,7 +57,11 @@ test('missing, unindexed and locally changed implementations are not identified 
   const edge = { name: compiler, manifest, locator: root, runtimeFile: path.join(root, entry) };
   const host = { readFileContentDigest: () => { throw new Error('Unselected file read'); } };
   expect(frameworkBuild({ ...edge, runtimeFile: null }, two, host)?.state).toBe('unavailable');
-  expect(frameworkBuild({ ...edge, runtimeFile: path.join(root, 'custom.js') }, two, host)?.state).toBe('unavailable');
+  const custom = { ...edge, runtimeFile: path.join(root, 'custom.js') };
+  expect(frameworkBuild(custom, two, { readFileContentDigest: () => 'patched' })?.state).toBe('unrecognized');
+  const digest = Buffer.from(releases[one]!.packages[compiler]!.files[entry]!, 'hex').toString('base64url');
+  expect(frameworkBuild(custom, two, { readFileContentDigest: () => digest }))
+    .toMatchObject({ state: 'conflict', matches: [zero, one] });
   expect(frameworkBuild({ ...edge, name: '@aurelia/other' }, two, host)).toBeUndefined();
   expect(frameworkBuild(edge, two, { readFileContentDigest: () => undefined })?.state).toBe('unavailable');
   expect(frameworkBuild(edge, two, { readFileContentDigest: () => 'patched' }))
@@ -76,6 +84,46 @@ test('the selected compiler and its own kernel must agree with the advertised bu
   expect(rule(current, edge(kernel, 'another-importer', two))).toBe('disabled');
   expect(rule(current, edge(kernel, current.runtimeFile!, two))).toBe('unknown');
   expect(rule(edge(compiler, 'runtime-html', two))).toBe('unknown');
+});
+
+test('a review notes conditional drift without replacing active rules or claiming the other entry ran', () => {
+  const selected = edge(compiler, 'app');
+  const current = selectFramework('installed', [selected, { ...selected, importer: 'sibling' }]);
+  const authority = new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost());
+  const scope = authority.capture({ projectKey: 'app', rootDir: root }).createReadScope('variants');
+  const inspected = frameworkBuildReview(scope)(current);
+  expect(current.packages[0]?.build?.variantIssues).toBeUndefined();
+  expect(inspected.packages[0]?.build?.state).toBe('matched');
+  expect(inspected.packages[0]?.build?.variantIssues).toEqual([
+    'package.json', 'dist/cjs/index.cjs', 'dist/cjs/index.dev.cjs', 'dist/esm/index.dev.mjs',
+  ]);
+  expect(inspected.rules).toBe(current.rules);
+  expect(frameworkInstallation(inspected)).toMatchObject({ variantIssues: 4, sharedEntries: 1, conflicts: 0 });
+  expect(frameworkSelectionIsOpen({ ...inspected, rules: [] })).toBe(true);
+});
+
+test('an extra export condition cannot hide behind unchanged published entry files', () => {
+  const selected = edge(compiler, 'app');
+  const current = selectFramework('installed', [selected]);
+  const { manifest } = JSON.parse(readFileSync(new URL('../../../scripts/release-census.json', import.meta.url), 'utf8'))
+    .releases[one].packages[compiler];
+  function inspect(browser: boolean) {
+    class Metadata extends NodeSemanticRuntimeProjectInputHost {
+      override readFile(file: string): string | undefined {
+        if (path.normalize(file) !== selected.manifest) return undefined;
+        const exports = manifest.exports;
+        return JSON.stringify(browser
+          ? { ...manifest, exports: { ...exports, '.': { browser: './other.mjs', ...exports['.'] } } }
+          : { ...manifest, description: 'A different description' }, null, 2);
+      }
+    }
+    const authority = new SemanticRuntimeProjectInputAuthority(new Metadata());
+    const inputs = authority.capture({ projectKey: 'app', rootDir: root }).createReadScope('variants');
+    const result = frameworkBuildReview(inputs)(current);
+    return result.packages[0]?.build?.variantIssues;
+  }
+  expect(inspect(false)).not.toContain('package.json');
+  expect(inspect(true)).toContain('package.json');
 });
 
 test('a replaced registered router is not vouched for by a matching copy at another importer', () => {

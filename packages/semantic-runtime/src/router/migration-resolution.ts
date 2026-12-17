@@ -20,6 +20,8 @@ export interface Match {
   readonly legacyPath: string;
   readonly query: string;
   readonly guarded?: boolean;
+  /** An encoded parameter crossed a parent recognizer before final dispatch. */
+  readonly encodedResidue?: boolean;
 }
 
 export interface Miss {
@@ -194,8 +196,11 @@ export class NavigationResolver {
             if (raw === '.' || raw === '..') return open('A dot segment can be normalized by the browser or rejected by path generation.');
             if (raw.includes('%')) return open('A percent-encoded parameter may be decoded again or fail URI decoding in the original router.');
           }
+          // #2355: serialization started using RecognizedRoute.path.
+          const path = !preview && routerInterpretation(scope.options.activeProfile)?.serializeRecognizedPath
+            ? result.path.replace(/^\/|\/$/gu, '') : result.path;
           const picked = this.select(scope, route, component ? 'component' : 'id', result.endpoint.path,
-            result.path, Object.fromEntries(result.consumed), viewport, preview,
+            path, Object.fromEntries(result.consumed), viewport, preview,
             new URLSearchParams([...result.query]).toString());
           if (picked.kind !== 'match') return picked;
           if (!best || result.consumed.size > Object.keys(best.destination.parameters).length) best = picked;
@@ -222,6 +227,7 @@ export class NavigationResolver {
       const byId = this.identity(scope, text, {}, viewport, preview, false, false);
       if (byId.kind !== 'no-id' && byId.kind !== 'parameters') return byId;
     }
+    if (scope.options.useEagerLoading) return this.eagerPath(scope, text);
     const hit = this.index.app.routeRecognition.matchPrefix(scope.table, text);
     const allResidue = text.length > 0 && hit?.residue === text;
     if (oldGrammar && slash >= 0 && (hit == null || allResidue)) {
@@ -237,10 +243,25 @@ export class NavigationResolver {
         && (preview || routerInterpretation(scope.options.activeProfile)?.fullResidueChildren === true))) {
         const params = Object.fromEntries(hit.parameters.flatMap(param =>
           param.isResidue || param.value == null ? [] : [[param.name, param.value]]));
-        const first = this.select(scope, route, 'path', hit.endpoint.path, hit.path, params,
+        let parentPath = hit.path;
+        const rules = routerInterpretation(scope.options.activeProfile);
+        const encoded = hit.residue?.includes('%');
+        if (!preview && rules && !rules.encodedResidue && encoded && hit.residue) {
+          // Before recognizer #2401 the parent used the decoded child
+          // residue to slice an encoded path. RC.0 used the decoded
+          // length, RC.1 kept the whole path on a failed endsWith().
+          // The child still parses the original instruction segments.
+          if (depth !== 0 || !/^[\w-]+$/u.test(hit.path)
+            || !/^[\w-]+\/(?:[\w.-]|%20|%25)+$/u.test(hit.residue)) {
+            return open('An encoded child path can corrupt the written URL in this recognizer. Test navigation, copy and reload.');
+          }
+          parentPath = rules.serializeRecognizedPath ? text : text.slice(0, -decodeURIComponent(hit.residue).length - 1);
+        }
+        const first = this.select(scope, route, 'path', hit.endpoint.path, parentPath, params,
           hit.residue ? null : viewport, preview);
         if (first.kind !== 'match' || !hit.residue) return first;
-        return this.descend(first, hit.residue, viewport, preview, oldGrammar, allowFallback, depth);
+        const child = this.descend(first, hit.residue, viewport, preview, oldGrammar, allowFallback, depth);
+        return encoded && child.kind === 'match' ? { ...child, encodedResidue: true } : child;
       }
     }
     if (scope.children.some(deferred)) return open('Lazy registration may change lookup; recheck after discovery.');
@@ -249,6 +270,32 @@ export class NavigationResolver {
       if (fallback != null) return fallback;
     }
     return { kind: 'no-path', reason: `No path "${text}" matches in ${scope.label}.` };
+  }
+
+  /** Only a closed root path enters this lane. Follow the actual shared
+   * recognizer's ranked chain, not the first segment of the input. */
+  private eagerPath(root: Placement, text: string): Attempt {
+    const chain = this.index.app.routeRecognition.matchChain(root.table, text);
+    if (!chain?.length || root.parent) return open('Check the eager recognizer and fallback at runtime.');
+    let scope = root;
+    let guarded = false;
+    for (const part of chain) {
+      const config = this.index.configs.get(part.config);
+      if (!scope.closed || !config || !scope.children.includes(config) || part.residue
+        || (config.viewport != null && config.viewport !== 'default')
+        || scope.viewports.length !== 1 || scope.viewports[0]?.name !== 'default') {
+        return open('The eager recognizer needs a closed mount chain with one ordinary viewport per level.');
+      }
+      const params = Object.fromEntries(part.parameters.flatMap(p => p.value == null ? [] : [[p.name, p.value]]));
+      const pick = this.select(scope, config, 'path', part.endpoint.path, part.path, params, null, false);
+      if (pick.kind !== 'match') return pick;
+      guarded ||= this.guarded(pick);
+      if (part === chain.at(-1)) return { ...pick, guarded, scope: root, path: text };
+      const nested = this.child(pick);
+      if (!nested) return open('The eager match has no single child context.');
+      scope = nested;
+    }
+    return open('No resolved eager destination.');
   }
 
   private descend(

@@ -108,7 +108,10 @@ export class AureliaMcpSemanticRuntimeAdapter {
     // This operation can queue behind a refresh. Bind the read and its
     // advertised next call to the same selectors, including nested source
     // and workspace fields, even if a direct caller reuses the input object.
-    const snapshot = input.view === 'router-migration' ? structuredClone(input) : input;
+    const snapshot = input.view === 'router-migration' || input.view === 'framework' || input.view === 'packages'
+      ? structuredClone(input) : input;
+    const { view, projectKey, compareTo, packageName } = snapshot;
+    if (packageName != null && view !== 'packages') throw new TypeError('Use packageName with view=packages.');
     const migration = routerMigrationRequest(snapshot);
     if (migration != null) {
       return this.answerWorkspace(
@@ -118,24 +121,32 @@ export class AureliaMcpSemanticRuntimeAdapter {
         project,
       );
     }
-    const { view, projectKey, compareTo } = input;
     if (compareTo != null && view !== 'framework') {
       throw new TypeError('compareTo is only valid for view=framework or view=router-migration.');
     }
-    if (view === 'build' || view === 'serve' || view === 'framework') {
+    if (view === 'build' || view === 'serve' || view === 'framework' || view === 'packages') {
       if (projectKey == null || projectKey.trim() === '') {
         throw new TypeError(`view=${view} requires a projectKey from aurelia_workspace_overview.`);
       }
-      if (view === 'framework') {
+      if (view === 'framework' || view === 'packages') {
         if (input.sourceFilePaths != null) {
-          throw new TypeError('view=framework reviews one project. Omit sourceFilePaths.');
+          throw new TypeError(`view=${view} reviews one project. Omit sourceFilePaths.`);
         }
         return this.answerWorkspace(
           aureliaMcpToolNames.projectConfigurations,
-          input,
-          context => pageFrameworkReport(context.runtime.frameworkReport({
-            projectKey, compareTo, inquiryProfile: 'mcp-orientation',
-          }), input.page, MCP_PAGE_POLICY),
+          snapshot,
+          context => {
+            const result = pageFrameworkReport(context.runtime.frameworkReport({
+              projectKey, compareTo, inquiryProfile: 'mcp-orientation',
+            }), snapshot.page, MCP_PAGE_POLICY, view === 'packages' ? { view, packageName } : 'review');
+            const page = result.page;
+            if (!page?.nextCursor) return result;
+            const nextCall = {
+              name: aureliaMcpToolNames.projectConfigurations,
+              arguments: { ...snapshot, page: { size: page.size || 10, cursor: page.nextCursor } },
+            };
+            return { ...result, value: { ...result.value, nextCall } };
+          },
           project,
         );
       }

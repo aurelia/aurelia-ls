@@ -78,7 +78,12 @@ export function projectInputScope(
         initial?.set(open, state);
       }
     }
-    const advance = () => { revision++; onChange?.(); };
+    const listeners = new Set<() => void>();
+    const advance = () => {
+      revision++;
+      onChange?.();
+      for (const listener of listeners) listener();
+    };
     const change = (uri: Uri) => { if (targets || input(uri)) advance(); };
     subscriptions.push(
       languageClient.onDidChangeSessions(() => { if (!sameSession(document.uri)) retire(); }),
@@ -130,7 +135,14 @@ export function projectInputScope(
     // event, never a watcher, change, different open or close/reopen sequence.
     const currentAfterOpen = (since: number, target: TextDocument) => revision === since
       || (revision === since + 1 && observed.get(target)?.openedAt === revision);
-    return { get revision() { return revision; }, dispose, editInputsCurrent, currentAfterOpen };
+    const onDidChange = (listener: () => void) => {
+      listeners.add(listener);
+      return { dispose() { listeners.delete(listener); } };
+    };
+    const monitor = (subscribe: (invalidate: () => void) => Disposable) => {
+      if (!retired && !token?.isCancellationRequested) subscriptions.push(subscribe(advance));
+    };
+    return { get revision() { return revision; }, dispose, editInputsCurrent, currentAfterOpen, onDidChange, monitor };
   };
 
   return { sameSession, watch };

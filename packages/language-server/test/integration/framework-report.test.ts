@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
 import {
@@ -31,14 +31,15 @@ new Aurelia().register(StandardConfiguration).app({ host: document.body, compone
 const compiler = "@aurelia/template-compiler";
 const runtime = "@aurelia/runtime-html";
 const nested = `node_modules/${runtime}/node_modules/${compiler}`;
-function manifest(name: string, version: string) {
+function manifest(name: string, version: string, implementation?: string) {
   return JSON.stringify({
-    name, version, type: "module", exports: { ".": { types: "./index.d.ts", default: "./index.js" } },
+    name, version, type: "module", exports: { ".": { types: "./index.d.ts", default: implementation } },
     dependencies: name === runtime ? { [compiler]: ">=2.0.0-rc.0" } : {},
   });
 }
 
-// Simulated package metadata isolates one compiler edge. Neither the app nor any dependency can be executed.
+// Simulated versions are declaration-only. A later test supplies implementation
+// text separately: an arbitrary JS file must not masquerade as an RC build.
 function fixture(name: string, version: string) {
   return Object.entries({
     "src/app.html": "\uFEFF" + html,
@@ -56,10 +57,8 @@ function fixture(name: string, version: string) {
       "export declare const StandardConfiguration: unknown;",
       "export declare function customElement(options: unknown): (value: any, context?: any) => void;",
     ].join("\n"),
-    [`node_modules/${runtime}/index.js`]: "throw Error('do not run the app');",
     [`${nested}/package.json`]: manifest(compiler, version),
     [`${nested}/index.d.ts`]: "export {};",
-    [`${nested}/index.js`]: "throw Error('do not run the compiler');",
   }).map(([file, value]) => [`${name}/${file}`, value]);
 }
 
@@ -119,6 +118,10 @@ test("framework review follows the exact project, captured buffers and nested co
     expect(first.projectKey).toBe("old");
     expect(first.active.profile).toBe("installed");
     expect(first.active.packages).toContainEqual(expect.objectContaining({ name: compiler, version: rc1 }));
+    expect(first.active.packages.find(row => row.name === compiler)).toMatchObject({
+      runtimeFile: null, build: { state: "unavailable", matches: [] },
+    });
+    expect(first.installed.unverified).toBeGreaterThan(0);
     expect(first.changes).toContainEqual(expect.objectContaining({
       rule: "let-underscores", before: expect.stringContaining("orderId"), after: expect.stringContaining("order_id"),
     }));
@@ -130,6 +133,8 @@ test("framework review follows the exact project, captured buffers and nested co
       .toEqual(["redesign-2595", "redesign-2595-a46dfd2565"]);
     await expect(migration(old)).rejects.toMatchObject({ code: ErrorCodes.InvalidParams });
     const forward = await migration(old, rc2);
+    expect(forward.installed).toEqual(first.installed);
+    expect(first.installed.versions).toEqual([rc1]);
     expect(forward.scope).toBe("framework");
     for (const pin of ["redesign-2595", "redesign-2595-a46dfd2565"]) {
       const rules = await migration(old, pin);
@@ -226,6 +231,8 @@ test("framework review follows the exact project, captured buffers and nested co
     writeFileSync(installed, manifest(compiler, rc1));
     const replacement = await review(script);
     const replaced = await migration(script, rc1);
+    expect(replacement.installed.versions).toEqual([rc1, rc2]);
+    expect(replaced.installed).toEqual(replacement.installed);
     expect(replaced.evidenceKey).not.toBe(restored.evidenceKey);
     expect(replacement.evidenceKey).not.toBe(other.evidenceKey);
     expect(replacement.active.observations).toContainEqual(expect.objectContaining({ excerpt: "order_id", value: "orderId" }));
@@ -243,6 +250,46 @@ test("framework review follows the exact project, captured buffers and nested co
     writeFileSync(installed, manifest(compiler, rc2));
     expect(await localTools("order_id")).toEqual(live);
     await close(template);
+    expect((await review(script)).active).toEqual(other.active);
+
+    // Keep the installed version, author, source and paths constant. Changing
+    // only the requesting package is significant, even with no watcher event.
+    const owner = path.join(root, "new/node_modules", runtime, "package.json");
+    const original = readFileSync(owner, "utf8");
+    const changedRequest = JSON.parse(original);
+    changedRequest.dependencies[compiler] = "https://pkg.pr.new/@aurelia/template-compiler@private-pr-identifier";
+    writeFileSync(owner, JSON.stringify(changedRequest));
+    const conflicted = await review(script);
+    const tentative = await migration(script, rc1);
+    expect(conflicted.activeKey).not.toBe(other.activeKey);
+    expect(conflicted.installed).toMatchObject({ versions: [rc2], preview: true });
+    expect(conflicted.coverage).toBe("open");
+    expect(tentative.installed).toEqual(conflicted.installed);
+    expect(conflicted.active.packages).toContainEqual(expect.objectContaining({
+      name: compiler, version: rc2, requested: null, previewRequest: true,
+    }));
+    expect(tentative.rows).toContainEqual(expect.objectContaining({ excerpt: "order_id", status: "unknown" }));
+    expect(JSON.stringify([conflicted, tentative])).not.toContain("private-pr-identifier");
+    expect((await review(old)).installed.preview).toBe(false);
+    writeFileSync(owner, original);
+    expect((await review(script)).active).toEqual(other.active);
+
+    // Same version and project, but now a real selected file contradicts
+    // the simulated version. Neither a watcher nor a source edit is sent.
+    const js = path.join(path.dirname(installed), "dist/esm/index.mjs");
+    mkdirSync(path.dirname(js), { recursive: true });
+    writeFileSync(js, "throw Error('do not run the compiler');");
+    writeFileSync(installed, manifest(compiler, rc2, "./dist/esm/index.mjs"));
+    const patched = await review(script);
+    expect(patched.activeKey).not.toBe(other.activeKey);
+    expect(patched.installed).toMatchObject({ versions: [rc2], conflicts: 1 });
+    expect(patched.active.packages.find(row => row.name === compiler)).toMatchObject({
+      runtimeFile: js, build: { state: "unrecognized", matches: [] },
+    });
+    expect((await migration(script, rc1)).rows).toContainEqual(expect.objectContaining({
+      excerpt: "order_id", status: "unknown", rule: "let-underscores",
+    }));
+    writeFileSync(installed, manifest(compiler, rc2));
     expect((await review(script)).active).toEqual(other.active);
 
     // A clean open/close of a BOM file must hand authority back to disk as well.

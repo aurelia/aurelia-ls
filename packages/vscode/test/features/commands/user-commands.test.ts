@@ -12,7 +12,7 @@ import { UserCommandsFeature } from "../../../out/features/commands/user-command
 import { AureliaCommand } from "../../../out/product-contract.js";
 import type { VscodeApi } from "../../../out/vscode-api.js";
 import { createTestServices } from "../../helpers/test-helpers.js";
-import { createVscodeApi, stubExtensionContext } from "../../helpers/vscode-stub.js";
+import { createVscodeApi, stubExtensionContext, type StubQuickPick } from "../../helpers/vscode-stub.js";
 
 const owner = { key: "workspace:shop", name: "shop", uri: "file:///repo" };
 const project = {
@@ -386,6 +386,7 @@ function createHarness(input: {
   const getFrameworkReport = vi.fn(async (_params: FrameworkReportParams, _token: CancellationToken): Promise<FrameworkReportResponse> =>
     ({ status: "unowned" }));
   const languageSession = {
+    folder: { uri: stubVscode.Uri.parse("file:///repo") },
     workspace: { key: "repo" }, client: {}, incarnation: 1, fileEvents: [stubVscode.workspace.createFileSystemWatcher("**/*")],
   };
   let changed: (() => void) | undefined;
@@ -393,13 +394,14 @@ function createHarness(input: {
     changed = () => listener({ workspace: languageSession.workspace });
     return { dispose: () => { changed = undefined; } };
   };
+  const sessionForUri = vi.fn((_uri: unknown) => languageSession);
   const ctx = {
     extension: stubExtensionContext(stubVscode),
     vscode,
     logger,
     errors,
     lsp: { getResourceInventory, getTemplateResourceAvailability, getRelatedFiles, getBuildProfile, getFrameworkReport, onAnalysisChanged },
-    languageClient: { sessions: [], sessionForUri: () => languageSession, onDidChangeSessions: () => ({dispose() {}}) },
+    languageClient: { sessions: [], sessionForUri, onDidChangeSessions: () => ({dispose() {}}) },
   };
   const contributions: Disposable[] = [];
   UserCommandsFeature.activate(ctx as never, (contribution) => {
@@ -409,7 +411,7 @@ function createHarness(input: {
 
   const uri = stubVscode.Uri.parse("file:///repo/src/my-app.html");
   stubVscode.window.activeTextEditor = {
-    document: { uri, version: 7 },
+    document: { uri, version: 7, languageId: "html" },
     selection: { active: { line: 8, character: 5 } },
   };
   return {
@@ -421,6 +423,7 @@ function createHarness(input: {
     getFrameworkReport,
     dispose: () => contributions.forEach(item => item.dispose()),
     languageSession,
+    sessionForUri,
     analysisChanged: () => changed?.(),
     vscode: stubVscode,
   };
@@ -465,11 +468,103 @@ describe("UserCommandsFeature", () => {
     },
   );
 
+  test.each(["targets", "watched", "typed", "declined", "switched", "other worker"])(
+    "withdraws old framework snapshots before the next selection: %s", async mode => {
+      const { getFrameworkReport, vscode, recorded, languageSession, sessionForUri, dispose } = createHarness();
+      Object.assign(vscode.workspace, { asRelativePath: () => "my-app.html" });
+      const token = new vscode.CancellationTokenSource();
+      Object.assign(vscode, { ProgressLocation: { Notification: 15 } });
+      Object.assign(vscode.window, {
+        withProgress: (_: unknown, task: (reporter: object, cancellation: typeof token.token) => Promise<unknown>) => task({}, token.token),
+      });
+      const report: FrameworkReview = {
+        status: "review", projectKey: "shop", projectRootUri: "file:///repo", documentVersion: 7,
+        configuration: null, activeKey: "one", evidenceKey: "one", coverage: "open",
+        installed: { versions: [], linked: false, unresolved: 0, unverified: 0, conflicts: 0,
+          preview: false, multipleCopies: [], summary: "Unknown" },
+        active: { profile: "installed", label: "Installed", revision: null, rules: [], observations: [], packages: [], summary: "" },
+        proposed: null, targets: [{ profile: "2.0.0-rc.2", label: "RC.2" }], changes: [], unchanged: [], summary: "",
+      };
+      const target = "2.0.0-rc.2";
+      const assessment: FrameworkMigrationReview = {
+        ...report, status: "assessment", scope: "framework", proposed: { ...report.active, profile: target, label: "RC.2" },
+        installed: { versions: [], linked: false, unresolved: 0, unverified: 0, conflicts: 0,
+          preview: false, multipleCopies: [], summary: "Unknown" },
+        counts: { changed: 0, unknown: 0, unchanged: 0, gap: 1 }, areas: [], coverage: "open", limitations: [],
+        rows: [{ id: "gap", area: "templates", status: "gap", source: null, excerpt: null, title: "Prior rule",
+          before: null, after: null, rule: "let-underscores", why: "Not observed", review: "Manual check" }],
+      };
+      let updated = false;
+      getFrameworkReport.mockImplementation(async ({ compareTo, documentVersion }) => {
+        const key = updated ? "two" : "one";
+        const result = compareTo ? { ...assessment, rows: assessment.rows.map(row => ({ ...row, title: updated ? "Fresh rule" : row.title })) } : report;
+        return { ...result, documentVersion, activeKey: key, evidenceKey: key };
+      });
+      const run = recorded.commandHandlers.get(AureliaCommand.ReviewFramework)!();
+      const wait = async (n: number) => {
+        await vi.waitFor(() => expect(recorded.quickPicks[n]?.visible).toBe(true));
+        return recorded.quickPicks[n]!;
+      };
+      let index = 0;
+      let picker = await wait(index);
+      if (mode !== "targets") {
+        picker.accept(picker.items.findIndex(item => (item as { compareTo?: string }).compareTo === target));
+        picker = await wait(++index);
+        expect(picker.items).toContainEqual(expect.objectContaining({ label: "Prior rule" }));
+      }
+      const reads = getFrameworkReport.mock.calls.length;
+      updated = true;
+      if (mode === "typed") {
+        const doc = (vscode.window.activeTextEditor as { document: Parameters<typeof recorded.fireDocumentChanged>[0] }).document;
+        Object.assign(doc, { version: 8, isDirty: true });
+        recorded.fireDocumentChanged(doc);
+      } else if (mode === "switched") {
+        recorded.fireActiveTextEditorChanged(undefined);
+        await run;
+        expect(picker.visible).toBe(false);
+      } else if (mode === "other worker") {
+        // Even when VS Code delivers this event globally, a different
+        // Worker's dirty app must not invalidate our review.
+        const uri = vscode.Uri.parse("file:///other/app.ts");
+        sessionForUri.mockImplementation(value => value === uri ? { ...languageSession, client: {} } : languageSession);
+        recorded.fireDocumentChanged({
+          uri, languageId: "typescript", getText: () => "new", text: "new", version: 5, isDirty: true,
+        } as Parameters<typeof recorded.fireDocumentChanged>[0]);
+        expect(picker.items).toContainEqual(expect.objectContaining({ label: "Prior rule" }));
+        picker.hide();
+        await run;
+      } else {
+        for (const file of ["package.json", "dist/index.mjs", "aurelia.project.json"]) {
+          languageSession.fileEvents[0]!.fireChange(vscode.Uri.parse("file:///repo/" + file));
+        }
+      }
+      expect(getFrameworkReport).toHaveBeenCalledTimes(reads);
+      if (mode !== "other worker" && mode !== "switched") {
+        expect(picker.items).toEqual([expect.objectContaining({ label: "Recheck" })]);
+        if (mode === "declined") picker.hide();
+        else {
+          picker.accept(0);
+          const next = await wait(++index);
+          if (mode === "targets") expect(next.items).toContainEqual(expect.objectContaining({ compareTo: target }));
+          else {
+            expect(next.items).toContainEqual(expect.objectContaining({ label: "Fresh rule" }));
+            expect(getFrameworkReport.mock.lastCall?.[0]).toMatchObject({ compareTo: target, documentVersion: mode === "typed" ? 8 : 7 });
+          }
+          next.hide();
+        }
+        await run;
+      }
+      expect(recorded.shownDocuments).toEqual([]);
+      token.dispose();
+      dispose();
+    },
+  );
+
   test.each([
     "navigate", "back", "cancel", "different target", "dirty config changed", "changed dependency",
     "wrong content", "session replaced", "foreign source", "foreign proposal", "closed while opening", "closed config", "disposed",
     "change during read", "change during open", "change during more", "invisible unsaved", "gap", "unknown", "inspect",
-    "focus", "stale focus", "no sites", "short readings", "long readings",
+    "focus", "stale focus", "no sites", "short readings", "long readings", "placement", "foreign placement",
   ])("framework review selects a temporary target, explains evidence and guards navigation: %s", async outcome => {
     const { getFrameworkReport, vscode, recorded, languageSession, dispose } = createHarness();
     const rc2 = "2.0.0-rc.2";
@@ -490,7 +585,9 @@ describe("UserCommandsFeature", () => {
       configuration: { applicationState: "applied", diagnosticCount: 0, source: {
         uri: config.uri.toString(), documentVersion: 4, contentRevision: aureliaWorkspaceEditContentRevision(config.getText()), range: null,
       } },
-      activeKey: "installed", evidenceKey: "current", summary: "Ordinary interpretation",
+      activeKey: "installed", evidenceKey: "current", summary: "Ordinary interpretation", coverage: "open",
+      installed: { versions: [rc2], linked: true, unresolved: 0, unverified: 1, conflicts: 0,
+        preview: false, multipleCopies: [], summary: "Advertised RC.2" },
       active: {
         profile: "installed", revision: null, label: "Installed packages", summary: "Active RC.2",
         packages: [{
@@ -508,6 +605,12 @@ describe("UserCommandsFeature", () => {
       source: outcome === "foreign proposal" ? { ...source, uri: "file:///other/app.ts" } : source,
       title: "Local class", before: "Private class registered", after: "Not discovered",
       why: "Export required", review: "Check registration.",
+      ...((outcome === "placement" || outcome === "foreign placement") && { placement: {
+        key: "p", label: "North", source: {
+          ...source, ...(outcome === "foreign placement" && { uri: "file:///other/registration.ts" }),
+          range: { ...range, start: { ...range.start, character: 7 } },
+        },
+      } }),
       ...(outcome === "short readings" && { before: "Targets 'pickup_code'.", after: "Targets 'pickupCode'." }),
       ...(outcome === "long readings" && { after: "Long outcome. ".repeat(20) }),
     } as const;
@@ -516,7 +619,8 @@ describe("UserCommandsFeature", () => {
       documentVersion: active.documentVersion, configuration: active.configuration,
       activeKey: outcome === "different target" ? "different" : active.activeKey, evidenceKey: "compared",
       active: active.active, proposed: { profile: master, revision: "af62886741", label: "Pinned master", rules: [], summary: "Preview" },
-      installed: { versions: [rc2], linked: true, unresolved: 0 },
+      installed: { versions: [rc2], linked: true, unresolved: 0, unverified: 1, conflicts: 0,
+        preview: false, multipleCopies: [], summary: "Advertised RC.2" },
       summary: "Only the listed sites.", coverage: "open", areas: [], limitations: [
         "Do not infer compatibility.".repeat(outcome === "change during more" ? 60 : 1),
       ],
@@ -547,7 +651,7 @@ describe("UserCommandsFeature", () => {
     type Item = { label: string; detail?: string; compareTo?: string; description?: string };
     let rows: readonly Item[] = [];
     let choices: readonly Item[] = [];
-    const pick = vi.fn(async (items: readonly Item[]) => {
+    const pick = vi.fn((items: readonly Item[]) => {
       if (items.some(item => item.compareTo === master)) {
         choices = items;
         if (outcome === "cancel") return;
@@ -569,7 +673,7 @@ describe("UserCommandsFeature", () => {
       if (outcome === "dirty config changed") config.version++;
       if (outcome === "session replaced") languageSession.incarnation++;
       if (outcome === "disposed") dispose();
-      return outcome === "back" || outcome === "change during more" ? back : open;
+      return outcome === "back" || outcome === "change during more" || outcome === "placement" ? back : open;
     });
     const open = vi.fn(async () => {
       if (outcome === "closed while opening") target.isClosed = true;
@@ -577,10 +681,22 @@ describe("UserCommandsFeature", () => {
       if (outcome === "change during open") externalChange();
       return target;
     });
+    const create = vscode.window.createQuickPick;
     Object.assign(vscode, { ProgressLocation: { Notification: 15 } });
     Object.assign(vscode.window, {
       withProgress: (_: unknown, task: (reporter: object, token: typeof progress.token) => Promise<unknown>) => task({}, progress.token),
-      showQuickPick: pick, showInformationMessage: show,
+      createQuickPick: () => {
+        const picker = create() as unknown as StubQuickPick & { show(): void };
+        const showPicker = picker.show.bind(picker);
+        picker.show = () => {
+          showPicker();
+          const item = pick(picker.items as readonly Item[]);
+          if (item) picker.accept(picker.items.indexOf(item));
+          else picker.hide();
+        };
+        return picker;
+      },
+      showInformationMessage: show,
     });
     Object.assign(vscode.workspace, { asRelativePath: () => "app.ts", textDocuments: [config], openTextDocument: open });
     // No command URI payload can override the active source, force a target or skip review.
@@ -662,6 +778,11 @@ describe("UserCommandsFeature", () => {
       expect(recorded.shownDocuments[0]?.opts).toMatchObject({ selection: range });
       return;
     }
+    if (outcome === "placement") {
+      expect(show.mock.calls[0]?.[3]).toEqual({ title: "Open Placement" });
+      expect(recorded.shownDocuments[0]?.opts).toMatchObject({ selection: { start: { character: 7 } } });
+      return;
+    }
     if (outcome === "navigate") {
       expect(getFrameworkReport).toHaveBeenCalledTimes(4);
       expect(rows[0]?.description).toContain("unsaved");
@@ -669,7 +790,7 @@ describe("UserCommandsFeature", () => {
       expect(rows[0]?.description).toContain("Open coverage");
       expect(rows.findIndex(item => item.label === "plain-name")).toBeLessThan(rows.findIndex(item => item.label === "Branch"));
       expect(rows.map(item => item.label)).toEqual(expect.arrayContaining([
-        "Changes at authored sites", "Unchanged behavior", "Needs review at authored sites", "Installed · by importer", "textarea",
+        "Changes at authored sites", "Unchanged behavior", "Needs review at authored sites", "Packages · by importer", "textarea",
       ]));
       expect(show.mock.calls[0]?.[1]?.detail).toMatch(/Private class registered[\s\S]*Not discovered[\s\S]*Check registration/);
       expect(recorded.shownDocuments[0]?.opts).toMatchObject({ selection: range });

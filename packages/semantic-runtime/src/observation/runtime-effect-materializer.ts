@@ -454,7 +454,8 @@ function nodeIsObservationTyped(
   });
 }
 
-function expressionCreatesObservationRoot(
+/** A value-side Observation service request, not merely an IObservation annotation. */
+export function expressionCreatesObservationRoot(
   expression: ts.Expression | null,
   typeSystem: TypeSystemProject,
   sourcePathByFileName: ReadonlyMap<string, string>,

@@ -66,6 +66,14 @@ export function imperativeOwnerClasses(
   return classes;
 }
 
+/** Reuse source admissions and the class traversal across the call and
+ * lifecycle reads of a single captured application. */
+export function navigationProgram(app: AureliaAppWorldProjectEmission, signal?: AbortSignal) {
+  const sources = imperativeSources(app);
+  return { sources, classes: imperativeOwnerClasses(app, sources, signal) };
+}
+export type NavigationProgram = ReturnType<typeof navigationProgram>;
+
 /** Same target identity as the route table. A class name alone, including a nested shadow,
  * does not establish an authored component in another module or lexical scope. */
 export function imperativeOwner(

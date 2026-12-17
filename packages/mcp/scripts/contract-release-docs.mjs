@@ -143,13 +143,13 @@ const session = createAureliaToolSession();
 const operations = new Map(session.operations.map(operation => [operation.name, operation]));
 const development = await read('../../docs/development.md');
 const examples = [readme, tasks, await read('../../docs/agent-workflows.md'), development,
-  await read('../../docs/project-configuration.md')];
+  await read('../../docs/project-configuration.md'), await read('../../docs/rc-upgrades.md')];
 const illustrated = new Set();
 const migrationExamples = [await read('../../docs/framework-versions.md'), await read('../../docs/router-migration.md')];
 let checked = 0;
 try {
   assert.deepEqual([...operations.keys()].sort(), documentedTasks.map(([name]) => name));
-  for (const text of examples) {
+  for (const text of [...examples, ...migrationExamples]) {
     for (const [, command, tail = ''] of text.matchAll(/^node (?:packages\/mcp\/out\/query|(?:\/path\/to|\.\/node_modules\/@aurelia-ls\/mcp)\/au-query)\.js (\S+)(?: (.+))?\r?$/gm)) {
       if (command === 'list' || command === '--help' || (command === '--jsonl' && !tail)) continue;
       const match = documentedTasks.find(([, alias]) => command === alias);

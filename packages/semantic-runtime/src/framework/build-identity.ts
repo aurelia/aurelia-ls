@@ -1,10 +1,17 @@
 import path from 'node:path';
 import type { SemanticRuntimeInputReadScope } from '../kernel/project-input.js';
 import type { ProjectPackageEdge } from '../project-analysis/project-module-resolution.js';
-import { frameworkBuilds } from './build-catalog.js';
-import type { SemanticFrameworkBuild } from './versions.js';
+import { entryLayouts, frameworkBuilds } from './build-catalog.js';
+import type { SemanticFrameworkBuild, SemanticFrameworkSelection } from './versions.js';
 
-const inCatalog = new Set(Object.keys(frameworkBuilds).map(key => key.slice(0, key.indexOf('/dist/'))));
+type Entry = (typeof frameworkBuilds)[string];
+const byPackage = new Map<string, Map<string, Entry>>();
+for (const [file, entries] of Object.entries(frameworkBuilds)) {
+  const offset = file.indexOf('/dist/');
+  const name = file.slice(0, offset);
+  if (!byPackage.has(name)) byPackage.set(name, new Map());
+  byPackage.get(name)!.set(file.slice(offset + 1), entries);
+}
 const noMatches: readonly string[] = Object.freeze([]);
 
 function unavailable(reason: string): SemanticFrameworkBuild {
@@ -20,27 +27,38 @@ export function frameworkBuild(
   inputs: Pick<SemanticRuntimeInputReadScope, 'readFileContentDigest'>,
 ): SemanticFrameworkBuild | undefined {
   const { name, runtimeFile, locator, manifest } = edge;
-  if (!name || !inCatalog.has(name)) return undefined;
+  const entries = name == null ? undefined : byPackage.get(name);
+  if (!entries) return undefined;
   if (!runtimeFile || !manifest) return unavailable('No JavaScript entry was resolved for this package.');
 
   // With preserveSymlinks the resolved file can use the importer's logical
   // locator while the manifest still names the physical package instance.
   const owner = path.dirname(manifest);
   const relative = (root: string) => path.relative(root, runtimeFile).split(path.sep).join('/');
-  const candidates = frameworkBuilds[name + '/' + relative(owner)]
-    ?? (locator != null ? frameworkBuilds[name + '/' + relative(locator)] : undefined);
-  if (!candidates) return unavailable('This entry path is not in the published build catalog.');
+  const candidates = entries.get(relative(owner)) ?? (locator == null ? undefined : entries.get(relative(locator)));
 
   const digest = inputs.readFileContentDigest(runtimeFile);
   if (digest == null) return unavailable('The selected JavaScript entry could not be read.');
-  const matches = candidates[digest];
-  if (!matches) {
+  // Changing the export path must not confer more authority than using
+  // an altered file in place. A renamed file can still be byte-identical.
+  const matches = candidates ? candidates[digest]
+    : [...new Set([...entries.values()].flatMap(entry => entry[digest] ?? []))];
+  if (version == null || !layouts.has(name + '@' + version)) {
+    // A future release can legitimately reuse a file. Without its reference
+    // entry there is no way to establish either a match or a contradiction.
+    return Object.freeze({
+      state: 'unavailable', matches: Object.freeze(matches ?? []),
+      reason: 'No reference files for the advertised version.'
+        + (matches?.length ? ' The same entry was published in ' + matches.join(', ') + '.' : ''),
+    });
+  }
+  if (!matches?.length) {
     return Object.freeze({
       state: 'unrecognized', matches: noMatches,
       reason: 'The selected entry differs from every catalogued release. Check for a preview, local build or patch.',
     });
   }
-  if (version == null || !matches.includes(version)) {
+  if (!matches.includes(version)) {
     return Object.freeze({
       state: 'conflict', matches: Object.freeze(matches),
       reason: 'The entry matches ' + matches.join(', ') + ', not the advertised version. Verify the installed build.',
@@ -48,7 +66,76 @@ export function frameworkBuild(
   }
   return Object.freeze({
     state: 'matched', matches: Object.freeze(matches),
-    reason: matches.length === 1 ? 'The selected entry matches the published ' + version + ' file.'
-      : 'This entry is identical in ' + matches.join(', ') + '. It cannot distinguish those releases.',
+    reason: !candidates ? 'This custom path has the same implementation text as a published entry in ' + matches.join(', ') + '.'
+      : matches.length === 1 ? 'The selected entry matches the published ' + version + ' file.'
+        : 'This entry is identical in ' + matches.join(', ') + '. It cannot distinguish those releases.',
   });
+}
+
+const layouts = new Map<string, string>();
+for (const layout of entryLayouts) {
+  const shape = JSON.stringify(layout.fields);
+  for (const entry of layout.packages) layouts.set(entry, shape);
+}
+
+function publishedEntryLayout(manifest: string | undefined, name: string, version: string): boolean {
+  if (!manifest) return false;
+  try {
+    const { main, module, browser, exports } = JSON.parse(manifest);
+    return layouts.get(name + '@' + version) === JSON.stringify([main, module, browser, exports]);
+  } catch {
+    return false;
+  }
+}
+
+/** Vite can select a different development export from the analyzer's
+ * production entry. Inspect alternate distributions only on an explicit
+ * review. Their absence or drift is a warning, not a change to the live
+ * compiler or proof that this app loads the alternative. */
+export function frameworkBuildReview(inputs: SemanticRuntimeInputReadScope, signal?: AbortSignal) {
+  const inspected = new Map<string, readonly string[]>();
+  return (selection: SemanticFrameworkSelection): SemanticFrameworkSelection => {
+    let drift = false;
+    const packages = selection.packages.map(row => {
+      const { name, version, build, manifest, runtimeFile } = row;
+      if (!name || !version || !manifest || !runtimeFile || build?.state !== 'matched') return row;
+      const key = JSON.stringify([manifest, runtimeFile, version]);
+      let issues = inspected.get(key);
+      if (!issues) {
+        const owner = path.dirname(manifest);
+        const found: string[] = [];
+        // Extra conditions may select a new file without changing any of the
+        // four public entry files. Do not follow arbitrary new export targets.
+        if (!publishedEntryLayout(inputs.host.readFile(manifest), name, version)) found.push('package.json');
+        for (const [file, entries] of byPackage.get(name)!) {
+          signal?.throwIfAborted();
+          const candidate = path.join(owner, file);
+          if (candidate === runtimeFile || !Object.values(entries).some(versions => versions.includes(version))) continue;
+          // Don't read through an unexpected redirect outside this owner.
+          if (path.normalize(inputs.host.realpath(candidate)) !== candidate) {
+            found.push(file);
+            continue;
+          }
+          const digest = inputs.readFileContentDigest(candidate);
+          if (!digest || !entries[digest]?.includes(version)) found.push(file);
+        }
+        issues = Object.freeze(found);
+        inspected.set(key, issues);
+      }
+      if (!issues.length) return row;
+      drift = true;
+      return {
+        ...row,
+        build: {
+          ...build, variantIssues: issues,
+          reason: build.reason + ' Entry settings or other files differ or are missing: ' + issues.join(', ')
+            + '. Check the files selected by the build and dev server.',
+        },
+      };
+    });
+    return drift ? {
+      ...selection, packages,
+      summary: selection.summary + ' Entry settings or alternative files differ. Check which entries actually run.',
+    } : selection;
+  };
 }

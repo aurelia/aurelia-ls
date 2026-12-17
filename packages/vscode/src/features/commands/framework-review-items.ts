@@ -7,47 +7,52 @@ import type {
 } from "@aurelia-ls/language-server/protocol";
 import type { QuickPickItem } from "vscode";
 import type { VscodeApi } from "../../vscode-api.js";
+import { sameDocumentUri } from "../../core/uri-identity.js";
+import { advertised, importWarnings, needsReview, packageItem, packageSummary } from "./framework-packages.js";
 
 interface Choice extends QuickPickItem {
   readonly compareTo: Exclude<FrameworkReportParams["compareTo"], undefined>;
   readonly routerTarget?: RouterMigrationParams["target"];
+  readonly packages?: true;
+  readonly chooseApp?: true;
 }
 
+export type FrameworkView = "all" | "uncertain" | "file" | "packages";
 export interface ReviewItem extends QuickPickItem {
-  readonly show?: "all" | "uncertain" | "navigation";
+  readonly show?: FrameworkView | "navigation" | "recheck" | "targets";
   readonly explanation?: string;
   readonly source?: ReviewLocation | null;
+  readonly placement?: ReviewLocation | null;
 }
 
 type Review = FrameworkReview | FrameworkMigrationReview;
 
-function installation(review: Review): string {
-  if (review.status === "review") {
-    // Raw package observations include type-only and mismatched edges. Do
-    // not present these as the installed baseline of a migration assessment.
-    const { packages } = review.active;
-    const versions = [...new Set(packages.flatMap(pkg => pkg.version == null ? [] : [pkg.version]))];
-    const unresolved = packages.filter(pkg => pkg.status !== "resolved").length;
-    return [
-      `Importer records: ${versions.join(", ") || "no version established"}`,
-      packages.some(pkg => pkg.linked) && "linked", unresolved && `${unresolved} import(s) need review`,
-    ].filter(Boolean).join(" · ");
-  }
-  const { versions, unresolved, linked } = review.installed;
-  return [
-    `Installed: ${versions.join(", ") || "no version established"}`,
-    ...(linked ? ["linked"] : []),
-    ...(unresolved ? [`${unresolved} import(s) need review`] : []),
-  ].join(" · ");
+function packageLink(review: Review) {
+  const { packages } = review.active;
+  return {
+    label: "Inspect packages by importer",
+    description: importWarnings(review.installed) || `${packages.length} records`,
+    detail: "Compare manifest versions with selected JavaScript entries. Type-only imports are separate.",
+  };
 }
 
-export function frameworkChoices(review: FrameworkReview): Choice[] {
+function activeCoverage(review: FrameworkReview) {
+  return review.coverage === "truncated" ? "Discovery truncated" : review.coverage === "open" ? "Open coverage" : "";
+}
+
+export function frameworkChoices(review: FrameworkReview, unsaved = false): Choice[] {
   return [
-    { label: "Inspect active interpretation", description: review.active.label, detail: installation(review), compareTo: null },
+    {
+      label: "Inspect active interpretation",
+      description: [activeCoverage(review), unsaved && "unsaved files", review.active.label].filter(Boolean).join(" · "),
+      detail: packageSummary(review.installed, review.active.packages), compareTo: null,
+    },
+    { ...packageLink(review), compareTo: null, packages: true },
     ...review.targets.filter(target => target.profile !== review.active.profile).map(target => ({
-      label: `Compare with ${target.label}`, description: target.profile, compareTo: target.profile,
+      label: `Compare with ${target.label}`, compareTo: target.profile,
       ...(target.routerOnly ? { routerTarget: target.profile, detail: "Router sites, placements and rules · read-only" } : {}),
     })),
+    { label: "Choose App…", description: "Switch to another app in this workspace", compareTo: null, chooseApp: true },
   ];
 }
 
@@ -66,10 +71,12 @@ function counts({ changed, unknown, unchanged, gap }: FrameworkMigrationReview["
   return `${label} · ${gap} rule gap${gap === 1 ? "" : "s"}`;
 }
 
-export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved: boolean) {
+export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved: boolean, origin: string) {
   const { active, proposed, configuration } = review;
   const items: ReviewItem[] = [];
   const uncertain: ReviewItem[] = [];
+  const file: ReviewItem[] = [];
+  const packages: ReviewItem[] = [];
   const separator = (label: string): ReviewItem => ({ label, kind: vscode.QuickPickItemKind.Separator });
   const group = (label: string) => items.push(separator(label));
   const locate = (source: ReviewLocation | null) => {
@@ -80,17 +87,22 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
   };
   const identity = (selection: FrameworkMigrationReview["proposed"]) =>
     [selection.label, selection.revision, selection.summary].filter(Boolean).join("\n");
-  const draft = unsaved ? "Includes unsaved editor text" : undefined;
+  const draft = unsaved ? "App has unsaved files" : undefined;
   const routerOnly = review.status === "assessment" && review.scope === "router-only";
+  const isHere = (source: ReviewLocation | null) => !!source && sameDocumentUri(vscode, origin, source.uri);
+  const fileLink: ReviewItem = {
+    label: "Show active file only", description: vscode.workspace.asRelativePath(vscode.Uri.parse(origin, true), true),
+    show: "file",
+  };
   if (review.status === "assessment") {
     const coverage = review.coverage === "open" ? "Open coverage" : "Complete for reported evidence only";
     items.push({
       label: counts(review.counts),
       description: [coverage, draft].filter(Boolean).join(" · "),
       detail: routerOnly ? "Router rules only · may overlap navigation sites · do not add these counts"
-        : `Counted per rule and site · gaps are not sites · ${installation(review)}`,
+        : `${packageSummary(review.installed, active.packages)} · Counted per rule and site`,
       explanation: [
-        review.summary, ...(routerOnly ? [] : [installation(review)]), ...review.limitations,
+        review.summary, ...(routerOnly ? [] : [review.installed.summary]), ...review.limitations,
         ...review.areas.map(row => `${row.area}: ${counts(row.counts)}`),
         ...(routerOnly ? [] : [`Active: ${identity(active)}`, `Comparison only: ${identity(review.proposed)}`]),
       ].join("\n\n"),
@@ -105,12 +117,20 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
     }
   } else {
     items.push({
-      label: "Active interpretation", description: draft, detail: installation(review),
+      label: "Active interpretation", description: [activeCoverage(review), draft].filter(Boolean).join(" · "),
+      detail: packageSummary(review.installed, active.packages),
       explanation: [
-        `Active: ${identity(active)}`, installation(review),
+        `Active: ${identity(active)}`, review.installed.summary,
+        ...(review.coverage === "truncated" ? ["Source discovery was truncated. Some files may be missing."] : []),
         "Only the listed behaviors were reviewed. Missing or unknown evidence is not a compatibility check.",
       ].join("\n\n"),
     });
+  }
+  if (!routerOnly) {
+    const { label, description } = packageLink(review);
+    items.push(fileLink, { label, description, show: "packages" });
+    items.push({ label: "Recheck", description: "Refresh after an edit or package change", show: "recheck" });
+    items.push({ label: "Choose comparison", description: "Return to active and target versions", show: "targets" });
   }
   if (!routerOnly && configuration != null) {
     const { source, applicationState, diagnosticCount } = configuration;
@@ -128,17 +148,21 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
       unchanged: [separator("Unchanged behavior")],
       gap: [separator("Rule gaps · no observed site")],
     };
-    for (const { status, area, title, rule, source, excerpt, before, after, why, review: followUp } of review.rows) {
+    for (const { status, area, title, rule, source, placement, excerpt, before, after, why, review: followUp } of review.rows) {
       const where = status === "gap" ? "No observed site" : locate(source);
       // Show both readings together or neither. Clipping off just the new
       // spelling hides the change, and an unresolved site is not a delta.
       const pair = status === "changed" && before && after ? singleLine(`${before} → ${after}`) : "";
       const lead = pair && pair.length <= 56 ? pair : excerpt ? title : null;
+      const state = { changed: "Changed", unknown: "Unresolved", unchanged: "Unchanged", gap: "Rule gap" }[status];
       groups[status].push({
-        label: singleLine(excerpt || title), description: `${where} · ${area} · ${rule}`, source,
+        label: singleLine(excerpt || title),
+        description: [state, placement?.label, where, area, rule].filter(Boolean).join(" · "),
+        source, placement: placement?.source ?? null,
         detail: singleLine(lead ? `${lead} · ${why}` : why),
         explanation: [
-          `${title} · ${rule} · ${where}`,
+          `${state}: ${title} · ${rule} · ${where}`,
+          ...(placement ? [`Placement: ${placement.label} · ${locate(placement.source)}`] : []),
           `Active · ${reading(active.label, before)}`,
           `Comparison · ${reading(review.proposed.label, after)}`,
           "", why, followUp,
@@ -148,6 +172,8 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
     for (const [status, rows] of Object.entries(groups)) {
       if (rows.length === 1) continue;
       const include = status === "unknown" || status === "gap";
+      const here = rows.filter(row => isHere(row.source ?? null));
+      if (here.length) file.push(rows[0]!, ...here);
       for (const row of rows) {
         items.push(row);
         if (include) uncertain.push(row);
@@ -158,17 +184,33 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
       const rows = review.active.observations.filter(row => row.state === state);
       if (!rows.length) continue;
       group(`Active · ${state === "known" ? "Observed behavior" : "Needs review"}`);
-      for (const { source, excerpt, rule, message } of rows) {
-        items.push({
-          label: singleLine(excerpt || rule), description: locate(source), source, detail: singleLine(message),
-          explanation: `Active: ${active.label}\n${rule} · ${locate(source)}\n\n${message}`,
-        });
+      const local: ReviewItem[] = [];
+      for (const { source, placement, excerpt, rule, message } of rows) {
+        const item = {
+          label: singleLine(excerpt || rule), description: [placement?.label, locate(source)].filter(Boolean).join(" · "),
+          source, placement: placement?.source ?? null, detail: singleLine(message),
+          explanation: [
+            `Active: ${active.label}\n${rule} · ${locate(source)}`,
+            ...(placement ? [`Placement: ${placement.label} · ${locate(placement.source)}`] : []),
+            message,
+          ].join("\n\n"),
+        };
+        items.push(item);
+        if (isHere(source)) local.push(item);
       }
+      if (local.length) file.push(separator(state === "known" ? "Observed behavior" : "Needs review"), ...local);
     }
   }
   // The installed framework records and full rule catalogs include other
   // areas. They remain available through Inspect active interpretation.
-  if (routerOnly) return { all: items, uncertain };
+  if (routerOnly) return { all: items, uncertain, file, packages };
+  const here = file.filter(row => row.source).length;
+  file.unshift({
+    label: "Back to whole app", description: fileLink.description,
+    detail: here ? `${here} observation${here === 1 ? "" : "s"} in this file · App coverage and gaps are separate`
+      : "No rule sites located in this file. This does not establish compatibility.",
+    show: "all",
+  });
   const sides = proposed == null ? [active] : [active, proposed];
   for (const side of sides) {
     if (!side.rules.length) continue;
@@ -180,19 +222,21 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
       });
     }
   }
-  if (active.packages.length) group("Installed · by importer");
-  for (const pkg of active.packages) {
-    items.push({
-      label: `${pkg.name ?? pkg.specifier} · ${pkg.version ?? "version unavailable"}`,
-      description: [pkg.kind, pkg.status, pkg.linked ? "linked" : null].filter(Boolean).join(" · "),
-      detail: singleLine(pkg.importer),
-      explanation: [
-        `${pkg.specifier} (${pkg.kind}) from ${pkg.importer}`,
-        `Requested: ${pkg.requested ?? "not specified"}`,
-        `Installed: ${pkg.name ?? "unknown"} ${pkg.version ?? "unknown"} · ${pkg.status}`,
-        pkg.manifest, `Active interpretation: ${active.label}`,
-      ].filter(Boolean).join("\n\n"),
-    });
+  packages.push({
+    label: "Back to whole app", description: advertised(review.installed),
+    detail: active.packages.length ? importWarnings(review.installed) || "Entries are not proof of runtime execution."
+      : "No importer records available. Check which app is active.",
+    show: "all",
+  });
+  const edges = active.packages.map(edge => ({ edge, item: packageItem(edge, active.label) }));
+  for (const [label, rows] of [
+    ["Check these imports", edges.filter(({ edge }) => needsReview(edge))],
+    ["Matched entries", edges.filter(({ edge }) => !needsReview(edge) && edge.kind !== "type")],
+    ["Type-only imports", edges.filter(({ edge }) => edge.kind === "type")],
+  ] as const) {
+    if (rows.length) packages.push(separator(label), ...rows.map(({ item }) => item));
   }
-  return { all: items, uncertain };
+  if (edges.length) group("Packages · by importer");
+  for (const { item } of edges) items.push(item);
+  return { all: items, uncertain, file, packages };
 }

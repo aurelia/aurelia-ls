@@ -8,6 +8,7 @@ import type { KernelStore } from '../kernel/store.js';
 import type { ProductHandle } from '../kernel/handles.js';
 import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
 import { collectGuardNavigation } from './imperative-guards.js';
+import type { NavigationProgram } from './imperative-owners.js';
 import { collectImperativeNavigation, imperativeRegistrationProblem } from './imperative.js';
 import { MigrationContexts } from './migration-context.js';
 import { evaluate, generator, withHistory, type Effect } from './migration-effect.js';
@@ -16,13 +17,13 @@ import type { MigrationInput } from './migration-input.js';
 import { NavigationResolver } from './migration-resolution.js';
 import { templateMigrationInputs } from './migration-templates.js';
 
-function* imperativeInputs(index: MigrationContexts): Iterable<MigrationInput> {
-  for (const input of collectImperativeNavigation(index.store, index.app, index.signal, index.guardOwners, index.selected)) {
+export function* imperativeInputs(index: MigrationContexts, program?: NavigationProgram): Iterable<MigrationInput> {
+  for (const input of collectImperativeNavigation(index.store, index.app, index.signal, index.guardOwners, index.selected, program)) {
     if (!index.includes(input.source)) continue;
     const base = {
       kind: input.kind, operation: input.operation, text: input.text, source: input.source,
       owner: input.ownerName, ownerSource: input.ownerSource, ownerIdentity: input.ownerIdentity, value: input.value, slot: null,
-      context: input.context, contract: input.contract, queryParams: input.queryParams,
+      context: input.context, contract: input.contract, queryParams: input.queryParams, call: input,
       editProblem: input.queryParams == null ? undefined : 'This review does not verify edits to calls with queryParams. Check the full call and written URL.',
     };
     if (input.ownership !== 'router') {
@@ -31,7 +32,8 @@ function* imperativeInputs(index: MigrationContexts): Iterable<MigrationInput> {
     }
     const placements = input.ownerIdentity == null ? [] : [...(index.owners.get(input.ownerIdentity) ?? [])];
     if (placements.length === 0 && input.kind !== 'guard' && input.receiver === 'IRouter'
-      && input.context === 'root' && index.roots.length === 1 && index.app.appWorld.configuration.appRoots.length === 1) {
+      && (input.context === 'root' || (index.target == null && input.callContract != null))
+      && index.roots.length === 1 && index.app.appWorld.configuration.appRoots.length === 1) {
       placements.push(index.roots[0]!);
     }
     if (placements.length === 0) {
@@ -172,11 +174,15 @@ function reasonFor(input: MigrationInput, before: Effect, after: Effect, changed
   return 'The generated path, query or written address changes.';
 }
 
+export function navigationProviderProblem(index: MigrationContexts, input: MigrationInput): string | null {
+  return input.options == null ? null : index.hasLocalRegistry(input.placement, input.ownerIdentity)
+    ? 'A local dependency registry may override the router or context in this component tree. Check its DI provider.'
+    : input.options.registrationProblem ?? index.providerProblem(input.options);
+}
+
 function assess(resolver: NavigationResolver, input: MigrationInput): MigrationReview {
   const base = common(input, resolver.index);
-  const provider = input.options == null ? null : resolver.index.hasLocalRegistry(input.placement, input.ownerIdentity)
-    ? 'A local dependency registry may override the router or context in this component tree. Check its DI provider.'
-    : input.options.registrationProblem ?? resolver.index.providerProblem(input.options);
+  const provider = navigationProviderProblem(resolver.index, input);
   if (input.excluded != null || provider != null) {
     const status = input.excluded ?? 'unknown';
     const reason = input.reason ?? provider ?? 'This source is not proved to be a router instruction.';

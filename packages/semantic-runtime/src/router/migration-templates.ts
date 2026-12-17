@@ -185,7 +185,8 @@ export function* templateMigrationInputs(
       const behavior = hostBehavior(host, kind, options?.useHref ?? null);
       const other = (pattern: RegExp) => host.attributes.some(attr => attr.productHandle !== handle
         && (pattern.test(attr.rawName) || pattern.test(targets.get(attr.productHandle) ?? '')));
-      const customHost = host.tagName === 'a' && receivers(instruction, kind).length !== 0;
+      const customReceiver = receivers(instruction, kind).length !== 0;
+      const customHost = host.tagName === 'a' && customReceiver;
       const competing = customHost || other(/^(?:\.\.\.|(?:as-element|href|load|onclick|click)(?:\.|$))/iu);
       const interception = customHost ? loadReceiverUncertainty : 'Another attribute may intercept the click or write the same address.';
       const editProblem = host.namespace !== HtmlNamespaceKind.Html || host.element.recoveries.length > 0
@@ -209,7 +210,7 @@ export function* templateMigrationInputs(
         // A selected resource isn't proof of exclusive control over the
         // rendered link. The edit veto also applies to a concrete prediction.
         const effect = competing && !behavior.excluded ? { excluded: 'unknown' as const, reason: interception } : behavior;
-        yield { ...base, slot, context, placement, value, bound, companionParams, compound, customAttribute, editProblem, ...effect };
+        yield { ...base, slot, context, placement, value, bound, companionParams, compound, customAttribute, customReceiver, editProblem, ...effect };
       }
     }
   }

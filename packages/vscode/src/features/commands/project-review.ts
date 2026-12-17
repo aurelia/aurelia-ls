@@ -11,6 +11,29 @@ import { capturePreviewReturn } from "./edit-preview.js";
 // response must not replace another command's newer UI, even in another root.
 const activeReviews = new WeakMap<ClientContext, CancellationTokenSource>();
 
+/** For navigation only, never for applying edits. VS Code can normalize
+ * mixed line endings on first open. Authenticate disk against the original
+ * revision before accepting a uniform EOL conversion of those exact lines. */
+export async function openedReviewSourceMatches(
+  vscode: ClientContext["vscode"], source: ReviewLocation, target: TextDocument, previouslyOpen: boolean,
+) {
+  if (target.isClosed || !sameDocumentUri(vscode, target.uri, source.uri)
+    || (source.documentVersion == null ? target.isDirty : target.version !== source.documentVersion)) return false;
+  if (aureliaWorkspaceEditContentRevision(target.getText()) === source.contentRevision) return true;
+  if (source.documentVersion != null || previouslyOpen) return false;
+  const version = target.version;
+  let disk: string;
+  try {
+    disk = decodeSourceText(await vscode.workspace.fs.readFile(target.uri)).replace(/^\uFEFF/u, "");
+  } catch {
+    return false;
+  }
+  const visible = target.getText();
+  return target.version === version && !target.isDirty && !target.isClosed
+    && aureliaWorkspaceEditContentRevision(disk) === source.contentRevision
+    && (disk.replace(/\r\n?/gu, "\n") === visible || disk.replace(/\r\n?|\n/gu, "\r\n") === visible);
+}
+
 /** Neither command arguments nor old reviews supply the origin. */
 export function projectReviewCommand(
   ctx: ClientContext,
@@ -133,26 +156,11 @@ export function projectReviewSession(
         .map(open => ({ open, version: open.version }));
       const beforeOpen = watch?.revision;
       const target = await vscode.workspace.openTextDocument(uri);
-      if (!sameDocumentUri(vscode, target.uri, uri)) return false;
-      if (!matches(target, source)) {
-        // VS Code can normalize mixed line endings on first open. Authenticate disk against the
-        // original revision first, then accept only a uniform EOL conversion of those exact lines.
-        // Never relax hashes for previously open documents, dirty buffers or edit transactions.
-        const key = documentUriIdentityKey(vscode, uri);
-        if (source.documentVersion != null || opened.has(key) || target.isDirty || target.isClosed) return false;
-        const version = target.version;
-        let disk: string;
-        try {
-          disk = decodeSourceText(await vscode.workspace.fs.readFile(uri)).replace(/^\uFEFF/u, "");
-        } catch {
-          return false;
-        }
-        const visible = target.getText();
-        if (target.version !== version || target.isDirty || target.isClosed
-          || aureliaWorkspaceEditContentRevision(disk) !== source.contentRevision
-          || (disk.replace(/\r\n?/gu, "\n") !== visible && disk.replace(/\r\n?|\n/gu, "\r\n") !== visible)) return false;
-      }
-      if (!ready(target) || !inProject(target.uri, source.workspaceDependency)
+      const version = target.version;
+      const key = documentUriIdentityKey(vscode, uri);
+      if (key == null || !await openedReviewSourceMatches(vscode, source, target, opened.has(key))) return false;
+      if (target.isClosed || target.version !== version || (source.documentVersion == null && target.isDirty)
+        || !ready(target) || !inProject(target.uri, source.workspaceDependency)
         || (watch && !watch.currentAfterOpen(beforeOpen!, target))
         || inputs.some(({ open, version }) => open.isClosed || open.version !== version)) return false;
       const { range } = source;

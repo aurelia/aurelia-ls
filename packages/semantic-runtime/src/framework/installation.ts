@@ -8,9 +8,13 @@ export interface SemanticFrameworkInstallation {
   readonly linked: boolean;
   readonly preview: boolean;
   readonly multipleCopies: readonly string[];
+  /** Distinct selected runtime paths also shipped in another RC. */
+  readonly sharedEntries?: number;
   /** Counts refer to importer edges, not unique files or rules. */
   readonly unverified: number;
   readonly conflicts: number;
+  /** Distinct alternative entry files in the review, not confirmed loaded modules. */
+  readonly variantIssues?: number;
   readonly summary: string;
 }
 
@@ -20,6 +24,8 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
   const versions = new Set<string>();
   const manifests = new Map<string, string>();
   const copies = new Set<string>();
+  const shared = new Set<string>();
+  const variants = new Set<string>();
   let unresolved = 0, unverified = 0, conflicts = 0;
   let linked = false, preview = false;
   for (const edge of packages) {
@@ -31,8 +37,10 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
     if (edge.version != null) versions.add(edge.version);
     if (edge.build?.state === 'unrecognized' || edge.build?.state === 'conflict') ++conflicts;
     else if (edge.build?.state !== 'matched') ++unverified;
+    else if (edge.runtimeFile && edge.build.matches.length > 1) shared.add(canonicalTypeSystemPath(edge.runtimeFile));
     if (!edge.manifest || !edge.name) continue;
     const owner = canonicalTypeSystemPath(edge.manifest);
+    for (const file of edge.build?.variantIssues ?? []) variants.add(JSON.stringify([owner, file]));
     const previous = manifests.get(edge.name);
     if (previous != null && previous !== owner) copies.add(edge.name);
     else manifests.set(edge.name, owner);
@@ -46,8 +54,11 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
     ...(multipleCopies.length ? ['Multiple copies of ' + multipleCopies.join(', ') + '.'] : []),
     ...(preview ? ['A dependency requests a preview build.'] : []),
     ...(unresolved ? ['Unresolved package references: ' + unresolved + '.'] : []),
-    ...(conflicts ? ['Implementation differs from the advertised release on ' + conflicts + ' package reference(s).'] : []),
-    ...(unverified ? ['Implementation not verified on ' + unverified + ' package reference(s).'] : []),
+    ...(conflicts ? ['Implementation conflicts: ' + conflicts + '.'] : []),
+    ...(shared.size ? ['Selected JS entries shared across releases: ' + shared.size + '.'] : []),
+    ...(variants.size ? ['Entry settings or alternative files missing or changed: ' + variants.size + '.'] : []),
+    ...(unverified ? ['Unverified implementation references: ' + unverified + '.'] : []),
   ].join(' ');
-  return { versions: sorted, multipleCopies, unresolved, linked, preview, unverified, conflicts, summary };
+  return { versions: sorted, multipleCopies, unresolved, linked, preview, unverified, conflicts,
+    sharedEntries: shared.size, variantIssues: variants.size, summary };
 }
