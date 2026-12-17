@@ -28,10 +28,10 @@ function refusalFor(error: unknown): Refusal {
   const data = error.data as Partial<RenameCandidateRefusalData> & { status?: unknown };
   const template = Array.isArray(data.candidates) && Array.isArray(data.mappingFailures);
   if (!template && data.status !== "blocked" && data.status !== "refused") return { detail };
-  if (data.reason === "unresolved-candidates" && data.editBlocker === "let-target-unverified") {
-    return { detail, uncertainLet: true };
-  }
   const subject = data.selectedMemberName;
+  if (data.reason === "unresolved-candidates" && data.editBlocker === "let-target-unverified") {
+    return { detail, subject: typeof subject === "string" ? subject : undefined, uncertainLet: true };
+  }
   if (typeof subject !== "string" || !subject) return { detail };
   switch (data.reason) {
     case "source-not-editable":
@@ -50,10 +50,16 @@ function refusalFor(error: unknown): Refusal {
 
 function warning(refusal: Refusal, file: string, newName?: string, remembered = false): string {
   const { subject, cause, detail } = refusal;
-  // The compact toast clips the detailed cause. Keep the two stages of
-  // the same veto identical, without pretending to have checked a new name.
-  if (refusal.uncertainLet) return `No rename: uncertain <let>. Run Review Framework Version. ${file}: ${detail}`;
   const to = newName == null ? "" : ` to “${newName}”`;
+  if (refusal.uncertainLet) {
+    // VS Code can keep this warning visible through a successful retry.
+    // Lead with the specific attempt, even before expanding a clipped toast.
+    const source = subject ? `“${subject}” in ${file}` : file;
+    const headline = newName == null
+      ? `First check: uncertain <let>. Rename blocked for ${source}.`
+      : `No rename${to}: uncertain <let>${remembered ? " (first check)" : ""}. Source: ${source}.`;
+    return `${headline} Run Aurelia: Review Framework Version. ${detail}`;
+  }
   if (!subject) {
     return `Aurelia rename blocked${to} in ${file}: ${remembered ? "Earlier check: " : ""}${detail}`;
   }

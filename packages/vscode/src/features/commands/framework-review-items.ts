@@ -145,7 +145,7 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
     const groups: Record<FrameworkMigrationReview["rows"][number]["status"], ReviewItem[]> = {
       changed: [separator("Changes at authored sites")],
       unknown: [separator("Needs review at authored sites")],
-      unchanged: [separator("Unchanged behavior")],
+      unchanged: [separator("Matching rule observations")],
       gap: [separator("Rule gaps · no observed site")],
     };
     for (const { status, area, title, rule, source, placement, excerpt, before, after, why, review: followUp } of review.rows) {

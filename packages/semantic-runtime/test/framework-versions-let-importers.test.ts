@@ -88,7 +88,14 @@ test('one file can admit separate compiler instances through re-exported and cus
       // Inspection must cover all application roots without asking a caller to pick an entry point.
       const review = runtime.frameworkReport({ projectKey: app.project.projectKey, compareTo: '2.0.0-rc.2' });
       expect(review.value.active.observations.filter(row => row.rule === 'let-underscores')).toHaveLength(5);
-      expect(review.value.changes.filter(row => row.rule === 'let-underscores')).toHaveLength(2);
+      // The aggregate rule is unknown but each compiler world has an exact,
+      // metadata-only selection. Both changed and matching spellings carry it.
+      const changes = review.value.changes.filter(row => row.rule === 'let-underscores');
+      const matches = review.value.unchanged.filter(row => row.rule === 'let-underscores');
+      expect(changes).toHaveLength(2);
+      expect(matches).toHaveLength(3);
+      expect([...changes, ...matches].every(row => row.unverifiedTarget)).toBe(true);
+      expect(review.value.proposed!.observations.some(row => row.unverifiedTarget)).toBe(false);
     } finally {
       runtime.retireWorkspaceIncarnation();
     }

@@ -114,6 +114,11 @@ test.each([false, 'alternate'] as const)('a selected spelling is not an edit gua
     const rule = app.emission.framework.rules.find(r => r.id === 'let-underscores');
     expect(rule?.state).toBe('enabled');
     expect(Boolean(rule?.unverifiedTarget)).toBe(mode === 'alternate');
+    const readings = app.emission.framework.observations.filter(row => row.rule === 'let-underscores');
+    expect(readings.map(row => [row.value, row.unverifiedTarget])).toEqual([
+      ['gate_code', mode === 'alternate' ? true : undefined],
+      ['stableName', undefined],
+    ]);
     const plan = rename(ts, 'gateCode =', 'reserveGate');
     if (mode === 'alternate') expect(plan).toMatchObject(stop);
     else expect(plan.edits).toHaveLength(2);

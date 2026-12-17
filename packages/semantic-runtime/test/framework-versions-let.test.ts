@@ -104,6 +104,9 @@ test.each([
     expect(rows.map(row => html.slice(row.start, row.end)))
       .toEqual(['order_id', 'plain-name', 'EXTRA_NAME--part', '_literal_part', 'full_name']);
     expect(rows.every(row => row.state === 'known' && row.filePath === filePath)).toBe(true);
+    // The metadata-only compiler supplies a selected static reading, but
+    // only bindings whose two actual spellings differ are unsafe for edits.
+    expect(rows.map(row => row.unverifiedTarget)).toEqual([true, undefined, true, true, true]);
 
     // The existing RC.2 detached build contract must agree with the ordinary authoring compiler.
     if (preserve) {
@@ -133,6 +136,7 @@ test('unsupported compiler keeps decoded evidence open; invalid commands are not
     expect(rows[0]).toMatchObject({ state: 'unknown', value: 'unknown', filePath: script });
     expect(source.slice(rows[0]!.start, rows[0]!.end)).toBe(String.raw`order\u005fid`);
     expect(rows[0]?.message).toContain('Cannot verify');
+    expect(rows[0]).not.toHaveProperty('unverifiedTarget');
     const diagnostics = app.ask({
       kind: SemanticAppQueryKind.AppDiagnostics, sourceFile: { filePath: script }, page: { size: 50 },
     }).value as SemanticAppDiagnosticsResult;

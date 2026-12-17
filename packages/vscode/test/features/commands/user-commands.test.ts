@@ -790,7 +790,7 @@ describe("UserCommandsFeature", () => {
       expect(rows[0]?.description).toContain("Open coverage");
       expect(rows.findIndex(item => item.label === "plain-name")).toBeLessThan(rows.findIndex(item => item.label === "Branch"));
       expect(rows.map(item => item.label)).toEqual(expect.arrayContaining([
-        "Changes at authored sites", "Unchanged behavior", "Needs review at authored sites", "Packages · by importer", "textarea",
+        "Changes at authored sites", "Matching rule observations", "Needs review at authored sites", "Packages · by importer", "textarea",
       ]));
       expect(show.mock.calls[0]?.[1]?.detail).toMatch(/Private class registered[\s\S]*Not discovered[\s\S]*Check registration/);
       expect(recorded.shownDocuments[0]?.opts).toMatchObject({ selection: range });
