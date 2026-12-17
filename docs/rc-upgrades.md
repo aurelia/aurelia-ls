@@ -17,23 +17,14 @@ Here’s the same app, with matching Aurelia packages at each release:
 
 ## Which change are you making?
 
-The [framework review](framework-versions.md#compare-before-you-upgrade)
-compares the same code under two sets of rules. Use the exact target
-(`2.0.0-rc.0`, `2.0.0-rc.1` or `2.0.0-rc.2`). It doesn't install or run
-the target. The following table describes what happens in the **unmodified
-shipping screen**, not every app or every finding the tools can report.
+For a direct RC.0 → RC.2 upgrade, [compare those releases](framework-versions.md#compare-before-you-upgrade).
+You don't have to install RC.1 on the way. Read the RC.0 and RC.2 rows
+above: the counter starts working, but the label switches to the buyer.
+Going back fixes the label and loses the correction again.
 
-| From ↓ / to → | RC.0 | RC.1 | RC.2 |
-| --- | --- | --- | --- |
-| **RC.0** | Same label and missed correction | Counter starts working | Counter starts working, label switches to buyer |
-| **RC.1** | Counter stops working | Both still work | Label switches to buyer |
-| **RC.2** | Label switches to recipient, counter stops working | Label switches to recipient | Same wrong label |
-
-A comparison with the installed version is a useful control. It won't tell
-you whether you started with a bug. For a direct RC.0 → RC.2 upgrade,
-compare those two versions first. If you also try RC.1, keep the same
-source for the comparison. Once you make a repair, compare the edited
-source again rather than adding up two earlier reports.
+A comparison applies both sets of rules to the same source. Comparing
+RC.2 with itself won't flag the wrong name. Once you've made a repair,
+compare the edited source again.
 
 ## Run the shipping screen
 
@@ -135,9 +126,11 @@ creates `recipient_name`, so the heading falls through to the buyer’s
 settle who gets the gift.
 
 While still on RC.0, change just the comparison target to `2.0.0-rc.1`.
-The name is **unchanged**. Run the app on RC.1, though, and the counter behaves
-differently. The template comparison didn't check the subscription.
-Neither the 0.6.0 extension nor MCP 0.4.0 reports that watch change.
+The name is **unchanged**. Run the app on RC.1, though, and the counter
+behaves differently. The command checks only templates. Even without that
+filter, neither the 0.6.0 extension nor MCP 0.4.0 reports the watch change.
+
+[Compare both changes with a source build](#why-did-both-findings-disappear).
 
 To reproduce the first table on another release, stop Vite and run
 `npm install --save-exact aurelia@2.0.0-rc.1` or
@@ -193,36 +186,75 @@ node packages/mcp/out/query.js migration --workspaceRoot "/work/store" --compare
 
 Look for `let-underscores` in the template and
 `observation-watch-immediate` in `binding()`. Save both repairs and
-repeat the command. Neither finding appears. Now remove `--status changed`
-and check the [whole result](framework-versions.md#what-the-counts-mean),
-including further pages:
+repeat the command. Neither finding appears. Replace `--status changed`
+with `--area templates`, then with `--area bindings --pageSize 20`.
+The two findings disappeared for different reasons:
 
 - The local is **unchanged**. The comparison still covers the declaration
   and both compilers agree.
 - The watch rule is a **gap**. The releases still differ, but the code
   no longer asks for `immediate: false`. There’s no such call to compare.
 
-If you saw just the gap on an order screen that *still* used the option,
-you'd want to find out why the tool missed it. Changing the recipient
-in the running app checks the behavior either way.
+If a result continues onto another page, start the review in
+[a single CLI session](../packages/mcp/docs/task-comparison.md#calls)
+with `--jsonl` and follow `nextCall` there. A one-shot command closes
+its session when it exits.
+
+If the order screen *still* uses the option and all you see is a gap,
+check whether the review covered that call. Try the first correction in
+the running app either way.
+
+### What if the recipient is editable?
+
+The button changes the order and the label follows. Try the other
+direction. After both repairs, add these lines below `<let>` in
+`main.ts`. Keep the backslash in the template string. Reload the page.
+
+```html
+<input value.two-way="recipientName">
+<p>On the order: \${gift.recipientName}</p>
+```
+
+Replace Jo with Chris. The label says **Ship to Chris**, but
+`gift.recipientName` is still Jo and the counter is zero on all three
+releases. You edited the local. The **unchanged** result for its name
+was correct.
+
+If edits should go straight to the order, bind the input to
+`gift.recipientName` instead. Reload, replace Jo with Chris and check the
+new line. It should now read **On the order: Chris**. In a real form,
+check the value you submit as well.
 
 ## Choose checks for your app
 
-Before updating, record the packages your app actually loads and keep
-the working manifest, lockfile and project settings. Pick a workflow you
-can repeat on the current and target releases. For a downgrade, read
-these checks in reverse: which behavior will your app lose?
+1. [Check which packages your app uses](framework-versions.md#which-version-is-the-app-using).
+   Keep the manifest, lockfile and project settings. In a separate copy,
+   make sure you can reinstall the current versions and reproduce the
+   behavior you care about.
+2. [Compare with your target](framework-versions.md#compare-before-you-upgrade).
+   Start with the whole project. Pick checks below for both release
+   boundaries if you're skipping RC.1. For a downgrade, ask which
+   behavior you'd lose.
+3. Try edits that work on both versions first. Repeat the comparison.
+   Install the target in your copy and inspect the packages again. Run
+   your type checker and deployment build. Replay the same actions
+   with the same inputs and check what the app saved.
 
-### Crossing RC.0 ↔ RC.1
+[RC.0 ↔ RC.1](#between-rc0-and-rc1) · [RC.1 ↔ RC.2](#between-rc1-and-rc2) · [Vite builds](#if-you-use-the-aurelia-vite-plugin) · [Rollback](#before-switching-back)
 
-- **Watches.** Check the first edit and teardown. From RC.1, stopping
-  the same `IObservation.watch` handle twice throws `AUR0225`, and
+### Between RC.0 and RC.1
+
+- **Watches.** With `immediate: false`, `IObservation.watch` starts
+  listening on RC.1 but not RC.0. [Test the first edit on both versions](#make-the-order-safe-to-move-in-either-direction).
+  From RC.1, stopping the same handle twice throws `AUR0225`, and
   `run()` won't restart a stopped watch. Create a new watch when you
   need to resume. This is the manual API, not the `@watch` decorator.
 - **Computed values.** [Check method decorators](#can-i-put-computed-on-a-method).
   For a getter, an explicit `{ deps: [] }` stopped tracking reads in RC.1.
   To track reads automatically, omit the empty dependency list. Test a
   change to a value read only inside the getter.
+- **Vite.** If you import an HTML file directly, [build with the mode you deploy](#if-you-use-the-aurelia-vite-plugin).
+  For Vite or webpack hot reload, [try a second edit](#does-hot-reload-still-work-the-second-time).
 - **Dynamic composition.** If the component inside `<au-compose>` has a
   `flushMode` input, check where `flush-mode="async"` goes. On RC.0
   it can reach the child. From RC.1, `au-compose` consumes it to batch
@@ -236,17 +268,26 @@ these checks in reverse: which behavior will your app lose?
   across these releases even though the types changed.
 - **Routing.** A call that changes only the query can start replacing
   the component. Check [what happens to an unsaved draft](router-migration.md#can-a-q3-note-turn-into-a-q4-note).
+  Before enabling eager loading, try a [child that could match a parameter](router-migration.md#is-this-a-child-route-or-a-parameter).
 
-### Crossing RC.1 ↔ RC.2
+### Between RC.1 and RC.2
 
+- **Template locals.** Check [`<let>` names containing an underscore](framework-versions.md#compare-before-you-upgrade).
+  Try different values for the local and the view-model property.
+  If an input edits one of them, [check where the edit goes](#what-if-the-recipient-is-editable).
 - **Editable rows.** With `repeat.for="{ name: label } of rows"`,
   an input bound to `label` can write to an outer property on older
   releases. RC.2 gives each row a local. Updating the local doesn't update
   the item. If the edit should persist, bind to `row.name` in
   `repeat.for="row of rows"` and check what you save.
+- **Vite.** If the build command sets `--mode`, [try that exact command](#if-you-use-the-aurelia-vite-plugin).
+  Check the plugin version separately from `aurelia`. With Vite 8,
+  [open a page that uses conventions](#why-is-there-a-decorator-in-my-javascript).
 - **Keyboard shortcuts.** RC.2 adds Z to the default key map. If your
   app supplies its own mappings, try the actual shortcut, including
   the modifiers, on both versions.
+- **Collection counts.** If the only count is inside an `if.bind`,
+  [try removing an item after reopening the view](#does-the-cart-count-change-after-you-reopen-it).
 - **Virtual lists.** [Check the initial rows before dispatch](#check-the-first-render-of-a-virtual-list).
   Also try pushing onto an array passed through a converter that returns
   a fresh copy each time. In that case RC.2 can show the new row where
@@ -259,7 +300,7 @@ these checks in reverse: which behavior will your app lose?
 - **Components.** If your types refer to `ICustomElementViewModel['define']`,
   that declaration disappeared in RC.2. The instance hook didn't run on
   RC.0 or RC.1 either, despite the [older lifecycle guide](https://github.com/aurelia/aurelia/blob/v2.0.0-rc.1/docs/user-docs/components/component-lifecycles.md#L54).
-  The `CustomElement.define(...)` used above is a different API.
+  The sample’s `CustomElement.define(...)` is a different API.
 - **Public types.** Typecheck callers of `dialogService.open(...).whenClosed()`.
   The result now has a typed status. That doesn't type the value a dialog
   returns or make opening the dialog equivalent to confirming it.
@@ -297,6 +338,11 @@ Vite 7.3.8 library build gave three different results:
 | RC.1 | Built | Missing default export |
 | RC.2 | Built | Built |
 
+In the [mixed installation](framework-versions.md#which-version-is-the-app-using),
+updating only `aurelia` to RC.2 left the plugin and its conventions at RC.1.
+The staging build still failed. Updating the plugin to RC.2 brought in the
+RC.2 conventions and both builds passed.
+
 RC.1 added handling for this import. RC.2 distinguishes **build** from
 **serve** by command, not by mode. Don't infer the same result for a
 namespace import or for a different HTML plugin. If a dependency has
@@ -304,10 +350,61 @@ separate development and browser exports, check which file made it into
 the bundle. Before RC.2 the plugin could select development code even
 outside Aurelia.
 
-Using Vite 8? The RC.2 plugin can also transform standard decorators.
-Check the [decorator settings](https://github.com/aurelia/aurelia/blob/v2.0.0-rc.2/packages-tooling/vite-plugin/README.md)
-before copying a legacy `experimentalDecorators` configuration. A review
-of your Vite settings doesn't substitute for running the build.
+On Windows, if a file unexpectedly gets transformed or skipped, check
+the drive letter in the module ID. Before RC.2, a difference in case
+could prevent either an include or an exclude pattern from matching.
+
+### Why is there a decorator in my JavaScript?
+
+Pair an undecorated `App` class in `app.ts` with `app.html`. Aurelia
+conventions can add `@customElement`. If the browser stops there with a
+syntax error, inspect the **served module**, not just the class you wrote.
+
+We installed Vite 8.2.2 with each RC. On RC.0 and RC.1 the plugin got
+its own copy of Vite 7. Both installs succeeded, but Chromium couldn't
+parse the generated decorator. With the RC.2 plugin the same page
+rendered. Turning off `transformStandardDecorators` without another
+transform brought the error back.
+
+With Vite 7.3.8, setting `esbuild.target` to `'es2022'` in the Vite
+config worked on all three releases. A TypeScript target of `ES2022`
+alone didn't. These tests use [standard decorators](https://github.com/aurelia/aurelia/blob/v2.0.0-rc.2/packages-tooling/vite-plugin/README.md),
+not TypeScript's legacy `experimentalDecorators`.
+
+### Does hot reload still work the second time?
+
+Type a draft into a bound input. Change a visible field in the component
+class, such as a heading, and save. Now change the draft, edit the heading
+again and save again. Do you see **both** the latest draft and the second
+heading?
+
+We tried this on RC.0 with Vite 7.3.8 and the ES2022 setting above.
+The second save reloaded the page and lost the draft. With webpack
+5.109.2 and no fallback reload, the draft survived but the update
+aborted: the heading was stale. Both tests passed on RC.1 and RC.2.
+Updating the runtime to RC.2 but keeping `@aurelia/webpack-loader`
+on RC.0 still left us with the old heading.
+
+### Does the cart count change after you reopen it?
+
+Start with two items. Keep the list visible, but show the count only
+when the cart is open:
+
+```html
+<output if.bind="open">${items.length}</output>
+<ul><li repeat.for="item of items">${item}</li></ul>
+```
+
+Close the cart, push a third item onto the same array, then reopen it.
+All three releases show **3**. Now remove that item. You see two rows.
+RC.0 and RC.1 show **2**. RC.2 still shows **3**. Remove another and
+all three show **1**.
+
+The missed update takes the count back to its value before the cart
+closed. You can also see it with `Map.size` and `Set.size`. A header
+badge that stays bound to the same count can hide the problem. If the
+cart can stay mounted, try `show.bind` instead of `if.bind` and repeat
+the test.
 
 ### Check the first render of a virtual list
 

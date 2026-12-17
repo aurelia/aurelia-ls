@@ -94,6 +94,8 @@ test('a rule can describe the selected compiler without authorizing edits under 
   const letRule = (...packages: SemanticFrameworkPackage[]) =>
     frameworkRules('installed', packages).find(row => row.id === 'let-underscores')!;
   expect(letRule(clean, helper)).not.toHaveProperty('unverifiedTarget');
+  expect(letRule(clean, { ...helper, name: null, status: 'missing', build: undefined }).state).toBe('unknown');
+  expect(letRule(clean, { ...helper, name: 'unrelated', status: 'mismatch', build: undefined }).state).toBe('unknown');
   expect(letRule(drift, helper)).toMatchObject({ state: 'disabled', unverifiedTarget: true });
   expect(letRule(clean, { ...helper, build: drift.build })).toMatchObject({ state: 'disabled', unverifiedTarget: true });
   expect(letRule({ ...clean, build: { ...clean.build!, state: 'unavailable' } }).unverifiedTarget).toBe(true);

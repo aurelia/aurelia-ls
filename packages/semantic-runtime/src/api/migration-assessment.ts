@@ -73,6 +73,18 @@ export interface SemanticMigrationAssessment {
 // release thresholds, package selection or source matching belong here.
 type Guide = readonly [area: SemanticMigrationArea, title: string, why: string, review: string];
 const guides = new Map<string, Guide>([
+  ['vite-convention-decorators', ['conventions', 'Decorators added by conventions',
+    'Even an undecorated component can acquire @customElement before Vite processes its source.',
+    'Check the Vite version, decorator filters and any replacement transform. Load the served and production builds in a browser.']],
+  ['vite-hmr-controllers', ['conventions', 'Consecutive hot updates',
+    'A second hot update can lose a bound draft even if the first edit preserved it.',
+    'Confirm hot replacement is active, edit a bound value, then change the module twice. Check the draft after both changes.']],
+  ['vite-drive-casing', ['conventions', 'Windows drive casing in filters',
+    'A difference in drive letter casing can change which modules match a transform filter.',
+    'Compare actual Vite module IDs to include and exclude patterns. A different drive or project root remains different.']],
+  ['collection-count-resubscribe', ['bindings', 'Collection count after resubscribing',
+    'After the last listener leaves, an in-place mutation can leave a stale comparison value. The next update back to the old count can be missed.',
+    'Remove the last listener at 2 items, add one, restore the binding, then remove one. Check that the view or callback reports 2, not 3.']],
   ['compat-computed-from-types', ['declarations', 'Compatibility decorator result',
     'The declaration for computedFrom can lose type checking without a change to the compatibility JavaScript.',
     'Type-check wrappers that use the returned decorator. Check the actual return value before reading its members.']],
@@ -162,7 +174,7 @@ const guides = new Map<string, Guide>([
     'Check that the component is visible at startup and after navigating into the viewport.']],
   ['let-underscores', ['templates', '<let> binding name',
     'How the compiler handles underscores affects the target name. A read can fail or select a different property.',
-    'Check reads of both names in this scope and any same-named view-model properties.']],
+    'Check which value each expression reads. A local can hide a view-model property. With to-binding-context, change the input and verify which field updates and what the app saves.']],
   ['linked-else', ['templates', 'Linked conditional branches',
     'A later else depends on which conditional controller precedes it.',
     'Check branch order and render each path, including the case where every condition is false.']],
@@ -425,7 +437,13 @@ export function assessFrameworkMigration(
   const identity = {
     projectKey, projectRoot, analysisBasis: { ...analysisBasis }, active: profile(active), target: profile(proposed), installed,
   };
-  const direction = active.label + ' → ' + proposed.label;
+  // Rechecking after an install compares the current source again. The
+  // previous installation is not an implicit baseline. A version on a
+  // linked or conflicting edge is a claim, not a verified running build.
+  const label = (selection: SemanticFrameworkSelection) => selection.profile !== 'installed' ? selection.label
+    : installed.versions.length === 0 ? 'Installed packages (version unresolved)'
+    : 'Installed packages (advertised: ' + installed.versions.join(', ') + ')';
+  const direction = label(active) + ' → ' + label(proposed);
   const total = counts();
   // A router overlay inherits non-router rules. Neither those controls nor
   // their gaps belong here. Route metadata can change without any navigation.
@@ -467,7 +485,10 @@ export function assessFrameworkMigration(
   }
   const areas = SEMANTIC_MIGRATION_AREAS.flatMap(area =>
     byArea.has(area) ? [{ area, counts: byArea.get(area)! }] : []);
-  const limitations = ['Only observed rule sites are compared. Missing observations do not prove compatibility or authorize edits.'];
+  const limitations = [
+    'Both readings use the current source. Rechecking does not compare with an earlier install or edit.',
+    'Only observed rule sites are compared. Missing observations do not prove compatibility or authorize edits.',
+  ];
   if (routerOnly) {
     limitations.push(
       'This router-only snapshot predates the #2595 merge. It does not track master or a final release. Route identity and factory timing can change without a navigation site.',
@@ -508,7 +529,7 @@ export function assessFrameworkMigration(
     || installed.unresolved > 0 || installed.conflicts > 0 || installed.unverified > 0 || installed.multipleCopies.length > 0
     || installed.preview || !!installed.remapped?.length || !!installed.variantIssues || openRules > 0;
   const findings = observed.size === 0 ? empty
-    : total.changed + ' changed, ' + total.unknown + ' unresolved, ' + total.unchanged + ' confirmed unchanged rule sites.';
+    : total.changed + ' changed, ' + total.unknown + ' unresolved, ' + total.unchanged + ' matching rule sites.';
   const summary = direction + ': ' + findings + ' Rule gaps: ' + total.gap + '. Coverage: '
     + (open ? 'open.' : 'complete for the reported evidence only.')
     + (routerOnly ? ' Navigation placements are separate.' : '');

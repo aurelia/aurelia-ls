@@ -522,7 +522,7 @@ function checkerFixture(
     host: compilerHost,
   });
   const statement = sourceFile.statements.find(ts.isVariableStatement);
-  if (!ts.isVariableStatement(statement)) {
+  if (!statement) {
     throw new Error('Expected checker fixture variable statement.');
   }
   const declaration = statement.declarationList.declarations[0];

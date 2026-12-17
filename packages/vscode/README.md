@@ -351,6 +351,12 @@ a patch, link, preview request or stale install. A match concerns that entry,
 not the entire package or the file your build runs. A type-only import doesn't
 establish a runtime version.
 
+**Check other entries** means the selected file can still match while an
+alternative file is missing or different, or the package's entry settings
+changed. Check which export your dev server and production build each load.
+For example, the development export may differ even though the comparison
+still uses the original compiler.
+
 **Compare with** lets you ask about the same source under different rules.
 For example, compare RC.1 with RC.2 on this line:
 
@@ -365,9 +371,9 @@ component.
 
 Select a result to compare the two readings or **Open Source** to inspect
 the code. Check unresolved results and **rule gaps** too: a rule can differ
-even if the editor found no place to compare it. Coverage varies by version,
-particularly for RC.0. Comparing doesn't install anything or change the
-diagnostics you see as you edit.
+even if the editor found no place to compare it. Both readings use the
+current source. Comparing doesn't install anything or change the diagnostics
+you see as you edit.
 
 For a [worked RC upgrade and rollback](https://github.com/aurelia/aurelia-ls/blob/main/docs/rc-upgrades.md),
 change the name on a shipping label. One release shows the right name

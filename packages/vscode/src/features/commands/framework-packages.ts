@@ -13,10 +13,11 @@ export function importWarnings(info: Installation): string {
   return [
     info.conflicts && `${info.conflicts} JS conflict${info.conflicts === 1 ? "" : "s"}`,
     info.preview && "PR build requested",
+    info.variantIssues && `${info.variantIssues} other entry file${info.variantIssues === 1 ? "" : "s"} to check`,
     info.multipleCopies.length && "Multiple copies",
     info.unresolved && `${info.unresolved} unresolved`,
     info.linked && "Linked",
-    info.unverified && `${info.unverified} unverified imports`,
+    info.unverified && `${info.unverified} unverified import${info.unverified === 1 ? "" : "s"}`,
   ].filter(Boolean).join(" · ");
 }
 
@@ -47,11 +48,12 @@ export function packageItem(edge: Edge, active: string): ReviewItem {
   const declared = edge.version ?? "version unavailable";
   const label = edge.name ?? edge.specifier;
   const basis = implementation(edge);
+  const variants = edge.build?.variantIssues;
   const parts = edge.importer.split(/[\\/]/u);
   const lastPackage = parts.lastIndexOf("node_modules");
   const from = lastPackage < 0 ? edge.importer : parts.slice(lastPackage + 1).join("/");
   const qualifiers = [
-    edge.previewRequest && "PR request", edge.status !== "resolved" && edge.status,
+    edge.previewRequest && "PR request", variants?.length && "Check other entries", edge.status !== "resolved" && edge.status,
     edge.linked && "linked", edge.mode, edge.role, edge.kind,
   ].filter(Boolean).join(" · ");
   const lines = [
@@ -69,12 +71,12 @@ export function packageItem(edge: Edge, active: string): ReviewItem {
   ];
   return {
     label: `${label} · ${declared}`, description: qualifiers,
-    detail: `${basis} · from ${from}`,
+    detail: [basis, variants?.join(", "), `from ${from}`].filter(Boolean).join(" · "),
     explanation: lines.filter(Boolean).join("\n\n"),
   };
 }
 
 export function needsReview(edge: Edge): boolean {
-  return edge.kind !== "type" && (edge.status !== "resolved" || !!edge.previewRequest || edge.linked
+  return edge.kind !== "type" && (edge.status !== "resolved" || !!edge.previewRequest || edge.linked || !!edge.build?.variantIssues?.length
     || edge.build?.state !== "matched");
 }

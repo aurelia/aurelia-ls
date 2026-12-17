@@ -471,6 +471,8 @@ class RebasableSemanticRuntimeProjectInputHost implements SemanticRuntimeProject
 
 const textRevisionPrefix = 'value:';
 
+type InputReadLifetime = 'generation' | 'operation';
+
 /** Exact host reads made by one consumer while sharing one input generation's immutable values. */
 export class SemanticRuntimeInputReadScope {
   private readonly readsByKey = new Map<string, SemanticRuntimeProjectInputRead>();
@@ -480,9 +482,10 @@ export class SemanticRuntimeInputReadScope {
   constructor(
     private generation: SemanticRuntimeInputGeneration,
     readonly key: string,
+    private readonly lifetime: InputReadLifetime = 'generation',
   ) {
     this.rebasableHost = new RebasableSemanticRuntimeProjectInputHost(
-      generation.observedHost((read) => this.observe(read)),
+      generation.observedHost((read) => this.observe(read), lifetime),
     );
     this.host = this.rebasableHost;
   }
@@ -528,6 +531,7 @@ export class SemanticRuntimeInputReadScope {
    * current again.
    */
   tryRebaseCurrent(generation: SemanticRuntimeInputGeneration): boolean {
+    if (this.lifetime === 'operation') return false;
     if (generation === this.generation) {
       const validationScope = new ComputationReadValidationScope();
       return generation.validate(validationScope).isCurrent
@@ -542,6 +546,7 @@ export class SemanticRuntimeInputReadScope {
     generation: SemanticRuntimeInputGeneration,
     validationScope: ComputationReadValidationScope,
   ): boolean {
+    if (this.lifetime === 'operation') return false;
     generation.requireCompatibleReadScopeOwner(this.generation);
     this.generation.requireReadScopeInactive(this);
     generation.requireCurrent();
@@ -579,22 +584,25 @@ class CapturedSemanticRuntimeProjectInputHost implements SemanticRuntimeProjectI
   constructor(
     private readonly generation: SemanticRuntimeInputGeneration,
     private readonly authority: SemanticRuntimeProjectInputAuthority,
-    private readonly valuesByReadKey: Map<string, ProjectInputReadValue> = new Map(),
     private readonly readsByKey: Map<string, SemanticRuntimeProjectInputRead> = new Map(),
     private readonly pullValidatedReadsByKey: Map<string, SemanticRuntimeProjectInputRead> = new Map(),
     private readonly observeRead: ((read: SemanticRuntimeProjectInputRead) => void) | null = null,
     private readonly pendingFiles: string[] = [],
+    private readonly operationReads: Map<string, SemanticRuntimeProjectInputRead> | null = null,
   ) {}
 
-  withObserver(observeRead: (read: SemanticRuntimeProjectInputRead) => void): CapturedSemanticRuntimeProjectInputHost {
+  withObserver(
+    observeRead: (read: SemanticRuntimeProjectInputRead) => void,
+    lifetime: InputReadLifetime,
+  ): CapturedSemanticRuntimeProjectInputHost {
     return new CapturedSemanticRuntimeProjectInputHost(
       this.generation,
       this.authority,
-      this.valuesByReadKey,
       this.readsByKey,
       this.pullValidatedReadsByKey,
       observeRead,
       this.pendingFiles,
+      lifetime === 'operation' ? new Map() : null,
     );
   }
 
@@ -704,7 +712,6 @@ class CapturedSemanticRuntimeProjectInputHost implements SemanticRuntimeProjectI
         return null;
       }
       current = rebased;
-      this.valuesByReadKey.set(read.readKey, current.value);
       this.registerRead(current);
     }
     this.generation.observeScopedRead(current);
@@ -719,7 +726,9 @@ class CapturedSemanticRuntimeProjectInputHost implements SemanticRuntimeProjectI
   ): ProjectInputReadValue {
     this.generation.requireCurrent();
     const readKey = projectInputReadKey(descriptor);
-    let read = this.readsByKey.get(readKey);
+    // Borrow captured generation facts (including manifests), but keep any
+    // extra review probes out of subsequent project-wide pull validation.
+    let read = this.operationReads?.get(readKey) ?? this.readsByKey.get(readKey);
     if (read == null) {
       // Rebased reads retain this callback. Capture the long-lived authority and immutable descriptor, never this
       // generation-owned host or caller-owned match arrays.
@@ -732,7 +741,6 @@ class CapturedSemanticRuntimeProjectInputHost implements SemanticRuntimeProjectI
         const sequence = this.authority.currentEventSequence;
         const currentnessAuthority = this.authority.currentnessForRead(descriptor);
         const value = freezeProjectInputReadValue(readCurrent());
-        this.valuesByReadKey.set(readKey, value);
         read = new SemanticRuntimeProjectInputRead(
           this.authority,
           descriptor,
@@ -743,14 +751,15 @@ class CapturedSemanticRuntimeProjectInputHost implements SemanticRuntimeProjectI
           this.generation.currentnessWitness,
           sequence,
         );
-        this.registerRead(read);
+        if (this.operationReads == null) this.registerRead(read);
+        else this.operationReads.set(readKey, read);
       } finally {
         if (file) this.pendingFiles.pop();
       }
     }
     this.generation.observeScopedRead(read);
     this.observeRead?.(read);
-    return this.valuesByReadKey.get(readKey);
+    return read.value;
   }
 
   private registerRead(read: SemanticRuntimeProjectInputRead): void {
@@ -864,9 +873,10 @@ abstract class SemanticRuntimeInputGeneration implements GenerationAuthority {
   /** Captured host view for one consumer-local read scope. */
   observedHost(
     observeRead: (read: SemanticRuntimeProjectInputRead) => void,
+    lifetime: InputReadLifetime = 'generation',
   ): SemanticRuntimeProjectInputHost {
     this.requireCurrent();
-    return this.capturedHost.withObserver(observeRead);
+    return this.capturedHost.withObserver(observeRead, lifetime);
   }
 
   /** Capture one retained read through this generation's shared immutable host table. */
@@ -951,9 +961,11 @@ export class SemanticRuntimeProjectInputGeneration extends SemanticRuntimeInputG
     );
   }
 
-  createReadScope(key: string): SemanticRuntimeProjectInputReadScope {
+  /** Operation-only reads must travel in the answer receipt. They cannot be
+   * rebased into reusable project inputs or used in lieu of live selection. */
+  createReadScope(key: string, lifetime: InputReadLifetime = 'generation'): SemanticRuntimeProjectInputReadScope {
     this.requireCurrent();
-    return new SemanticRuntimeProjectInputReadScope(this, key);
+    return new SemanticRuntimeProjectInputReadScope(this, key, lifetime);
   }
 
   protected currentAuthorityRevision(): string {

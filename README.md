@@ -48,13 +48,12 @@ The report exports the old date.
 
 ## Before you upgrade
 
-[Compare framework versions](docs/framework-versions.md) without
-changing the app's dependencies. Run **Aurelia: Review Framework Version**
-in VS Code or use `aurelia_framework` and `aurelia_migration` in MCP.
-A [shipping label that changes without a template error](docs/rc-upgrades.md)
-shows what to check on RC.0, RC.1 and RC.2, including a rollback.
-A [router comparison](docs/router-migration.md#check-all-placements-before-changing-a-shared-source)
-can show why a shared link would break under just one parent.
+[Check which packages your app uses](docs/framework-versions.md#which-version-is-the-app-using)
+and [compare with another release](docs/framework-versions.md#compare-before-you-upgrade)
+without installing it. Run **Aurelia: Review Framework Version** in VS Code
+or use `aurelia_framework` and `aurelia_migration` in MCP.
+
+[Upgrading between RCs](docs/rc-upgrades.md#choose-checks-for-your-app) · [Check a shared router link](docs/router-migration.md#check-all-placements-before-changing-a-shared-source)
 
 [VS Code reference](packages/vscode/README.md) · [Extension changelog](packages/vscode/CHANGELOG.md) · [Project configuration](docs/project-configuration.md)
 

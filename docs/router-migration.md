@@ -439,6 +439,18 @@ what the note belongs to. If it belongs to a quarter, save or set it
 aside under Q3 before switching. Save a different note in Q4, then
 reopen both quarters. Which note did each one get?
 
+### Is this a child route or a parameter?
+
+Suppose a parent accepts both `parent` and `parent/:id`, and its
+child has path `child`. Open a link with `load="parent/child"`.
+The address is `/parent/child` either way. Did the child render?
+
+With the default settings in this example, the parent takes `child`
+as the value of `:id` on all three releases. With `useEagerLoading: true`,
+the child route wins on RC.1 and RC.2. RC.0 doesn't support that option.
+If you're going back to RC.0, also check imports of `IContextRouter`:
+that release doesn't export it.
+
 ### Which page did the slash select?
 
 With a base of `/`, give the app root and its `sales` child a route with
@@ -468,6 +480,12 @@ In this example **Copy link address** gives the intended path on all
 three. Upgrading fixes the next click. It doesn't rewrite a URL someone
 already saved. Try those old addresses against the new deployment and
 decide which need redirects.
+
+**Using hash routing?** Start at `/app/#/`, navigate to an item,
+then press **Back**. In an app with base path `/app/`, RC.0 and
+RC.1 restored the address but left the item visible (`AUR3500`).
+RC.2 showed Home again. Testing only at the site root (`/#/`)
+missed the difference.
 
 ### Check readers of route IDs, not just links
 
