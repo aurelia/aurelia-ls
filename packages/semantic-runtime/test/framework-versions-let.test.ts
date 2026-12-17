@@ -84,8 +84,19 @@ test.each([
       kind: SemanticAppQueryKind.TemplateCursorInfo,
       cursor: { filePath, offset, line: prefix.length - 1, character: prefix.at(-1)!.length },
     }).value as SemanticTemplateCursorInfoResult;
-    expect(info.selectedMember).toMatchObject({
-      name, scopeRole: 'let-local', typeDisplay: 'string', source: { start: 5, end: 13 },
+    // This host intentionally hides implementation files. Preserve the
+    // selected compiler's interpretation, not a proven declaration jump.
+    expect(info.selectedMember).toBeNull();
+    expect(info.uncertainty?.category).toBe('let-target-unverified');
+    expect(info.displayText).toContain(`selected <let> rule uses '${name}'`);
+    const stable = html.indexOf('plainName}') + 2;
+    const stablePrefix = html.slice(0, stable).split('\n');
+    const control = app.ask({
+      kind: SemanticAppQueryKind.TemplateCursorInfo,
+      cursor: { filePath, offset: stable, line: stablePrefix.length - 1, character: stablePrefix.at(-1)!.length },
+    }).value as SemanticTemplateCursorInfoResult;
+    expect(control.selectedMember).toMatchObject({
+      name: 'plainName', scopeRole: 'let-local', typeDisplay: 'string', source: { start: html.indexOf('plain-name') },
     });
 
     const rows = app.emission.framework.observations.filter(row => row.rule === 'let-underscores');
