@@ -335,8 +335,8 @@ function selectRule(
         parent.runtimeFile === row.importer && parent.build?.state === 'matched')));
     // A configured bundler alias can divert either the implementation or
     // the import that selected it. Never borrow remaps from another root.
-    const remapped = [...matched, ...kernels].find(row => row.viteRemap)
-      ?? (role === 'compiler' && rows.find(row => row.viteRemap && (row.name === 'aurelia' || row.name === html)));
+    const selectors = role === 'compiler' ? rows.filter(row => row.name === 'aurelia' || row.name === html) : [];
+    const remapped = [...matched, ...kernels, ...selectors].find(row => row.viteRemap);
     const versions = new Set(matched.map(row => row.version));
     const version = matched[0]?.version;
     const complete = owners.every(name => matched.some(row => row.name === name))
@@ -352,13 +352,16 @@ function selectRule(
       : !complete ? 'missing or unresolved package evidence'
       : versions.size !== 1 ? 'mixed installed versions'
       : enabled == null ? 'unverified installed version' : 'installed ' + version;
-    if (enabled != null && id === 'let-underscores'
-      && [...matched, ...kernels].some(row => row.status !== 'resolved'
+    if (enabled != null && id === 'let-underscores') {
+      const risk = [...matched, ...kernels, ...selectors].find(row => row.viteAliasRisk);
+      if (risk || [...matched, ...kernels].some(row => row.status !== 'resolved'
         || row.build?.state === 'unavailable' || row.build?.variantIssues?.length)) {
-      return Object.freeze({
-        ...describeRule(id, enabled, effective, basis),
-        unverifiedTarget: true,
-      });
+        if (risk) basis += '. Cannot rule out a Vite alias for ' + risk.specifier + '; verify the loaded compiler before editing';
+        return Object.freeze({
+          ...describeRule(id, enabled, effective, basis),
+          unverifiedTarget: true,
+        });
+      }
     }
   }
   return describeRule(id, enabled, effective, basis);
