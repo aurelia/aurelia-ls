@@ -179,6 +179,9 @@ test('a same-version contradiction survives projection, without implying a diffe
     versions: [two], linked: true, unresolved: 0, multipleCopies: ['aurelia'], preview: false, conflicts: 1, unverified: 0,
   });
   expect(report.installed.summary).toContain('Multiple copies');
+  expect(report.summary).toContain('Installed packages (advertised: ' + two + ')');
+  expect(report.limitations.join(' ')).toContain('current source');
+  expect(report.rows.find(row => row.rule === rule)?.review).toContain('what the app saves');
   expect(report.coverage).toBe('open');
   expect(report.limitations.join(' ')).toContain('does not match');
 });

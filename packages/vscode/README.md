@@ -371,9 +371,9 @@ component.
 
 Select a result to compare the two readings or **Open Source** to inspect
 the code. Check unresolved results and **rule gaps** too: a rule can differ
-even if the editor found no place to compare it. Coverage varies by version,
-particularly for RC.0. Comparing doesn't install anything or change the
-diagnostics you see as you edit.
+even if the editor found no place to compare it. Both readings use the
+current source. Comparing doesn't install anything or change the diagnostics
+you see as you edit.
 
 For a [worked RC upgrade and rollback](https://github.com/aurelia/aurelia-ls/blob/main/docs/rc-upgrades.md),
 change the name on a shipping label. One release shows the right name
