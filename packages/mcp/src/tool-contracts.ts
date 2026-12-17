@@ -75,7 +75,8 @@ export interface AureliaMcpProjectConfigurationsInput extends AureliaMcpWorkspac
   SemanticRouterMigrationRequest, 'kind' | 'status' | 'owner' | 'source' | 'rowId' | 'siteId'
 > {
   /** Native files, one static Vite profile, or one saved project's framework or router review. */
-  readonly view?: 'configurations' | 'diagnostics' | 'framework' | 'router-migration' | SemanticBuildProfileRequest['command'] | null;
+  readonly view?: 'configurations' | 'diagnostics' | 'framework' | 'packages' | 'router-migration' | SemanticBuildProfileRequest['command'] | null;
+  readonly packageName?: string;
   /** Optional for framework; required for router-migration. Never changes the active profile. */
   readonly compareTo?: SemanticFrameworkProfile;
   readonly projectKey?: SemanticNativeProjectConfigurationsRequest['projectKey'];

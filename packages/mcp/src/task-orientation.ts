@@ -38,6 +38,7 @@ const guide = [
   'Call `aurelia_find_guidance` with a query for offline docs or `view="patterns"` to browse examples. '
     + 'Pass a returned `patternId` alone or a `documentPath` and optional `sectionAnchor` to `aurelia_read_guidance`.',
   'Inspect active rules with `aurelia_framework`. A comparison in `aurelia_migration` does not switch them. '
+    + 'Use `view="packages"` for importer and build evidence, or `view="rules"` for the active project rules even when no sites were observed. '
     + 'Both router-only targets describe snapshots from before #2595 merged, not the merged code. '
     + 'If an override seems missing, check the exact `aurelia.project.json` with `aurelia_check` for configuration issues and the effective profile.',
   'For Vite, call `aurelia_framework` with `view="build"` or `view="serve"` and no page. This reads configuration, not actual output.',
@@ -87,12 +88,12 @@ export function registerAureliaTaskOrientation(server: McpServer): void {
   }, ({ compareTo, ...scope }) => request([
     'Review a possible migration without changing packages or source. Identify the active interpretation first:',
     JSON.stringify({ name: 'aurelia_framework', arguments: { ...scope, page: { size: 0 } } }),
-    'Resolve any project ambiguity first. Distinguish installed versions from the active rules.',
+    'Resolve any project ambiguity first. Follow packagesCall to inspect actual importers and JS candidates, rulesCall for the full active rule table. Advertised versions, entry matches and active rules are different evidence.',
     compareTo
       ? `Requested compareTo: ${JSON.stringify(compareTo)}. If it is not listed, show the available targets and ask.`
       : 'Show the available targets and ask which to compare before proceeding.',
     'Once a listed target is confirmed, use aurelia_migration with the selected projectKey, the same workspaceRoot, hints and exclusions, and that exact compareTo.',
-    'For a router-only target, identify the pre-merge #2595 snapshot. Separate navigation placements from view="rules". Compare the old copied link and written address independently.',
+    'For a release, review the whole project before filtering by area, file or status. Use area="routing" for navigation evidence. For a router-only target, identify the pre-merge #2595 snapshot and separate navigation placements from view="rules". Compare the copied link and written address independently.',
     'Report changes with source locations, unchanged controls and unresolved evidence separately. Missing observations do not prove compatibility.',
   ]));
 }

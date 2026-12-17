@@ -6,7 +6,7 @@ import { expect, test } from 'vitest';
 import { assessFrameworkMigration } from '../src/api/migration-assessment.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import type { SemanticFrameworkProfile } from '../src/framework/versions.js';
-import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
+import { metadataInstall } from './framework-package-fixture.js';
 
 const releases = ['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2'] as const;
 const provider = '@aurelia/vite-plugin';
@@ -47,15 +47,8 @@ async function fixture() {
   put('src/panel.html', '<p>Panel</p>');
   configure(preset);
   install(releases[0]);
-  // Metadata-only host for simulating the versions of these two synthetic
-  // providers. The sentinel JS is present for resolution, not release bytes.
-  class MetadataHost extends NodeSemanticRuntimeProjectInputHost {
-    override readFile(file: string): string | undefined {
-      return path.basename(file) === 'index.js' ? undefined : super.readFile(file);
-    }
-  }
   const runtime = await createSemanticRuntime({
-    workspaceRoot, projectDiscovery: 'single-root', projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new MetadataHost()),
+    workspaceRoot, projectDiscovery: 'single-root', projectInputAuthority: metadataInstall(),
   });
   const projectKey = runtime.workspace.projects[0]!.projectKey;
   return {

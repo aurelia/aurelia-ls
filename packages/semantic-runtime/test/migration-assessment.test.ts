@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test } from 'vitest';
-import { DeclarationFrameworkHost } from './support/declaration-framework-host.js';
+import { DeclarationFrameworkHost, metadataInstall } from './framework-package-fixture.js';
 
 import { semanticRuntimeAnalysisReceiptFor } from '../src/api/analysis-receipt.js';
 import {
@@ -376,7 +376,7 @@ test('ordinary lowering and real convention admission feed a reversible upgrade 
   put('src/peer.ts', peer);
   put('src/peer.html', '<p stamp></p>');
   const projectKey = 'app';
-  const runtime = await createSemanticRuntime({ workspaceRoot, projects: [{ projectKey, rootDir: workspaceRoot }] });
+  const runtime = await createSemanticRuntime({ workspaceRoot, projects: [{ projectKey, rootDir: workspaceRoot }], projectInputAuthority: metadataInstall() });
   try {
     const live = await runtime.openApp({ projectKey, analysisDepth: 'binding-observation' });
     const targets = () => live.emission.templates.resources.flatMap(resource =>

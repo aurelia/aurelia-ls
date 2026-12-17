@@ -8,6 +8,7 @@ import type { IdentityHandle, ProductHandle } from '../kernel/handles.js';
 import type { KernelStore } from '../kernel/store.js';
 import { RegistrationAdmissionKind } from '../registration/registration-admission.js';
 import { ResourceDefinitionKind } from '../resources/resource-kind.js';
+import type { TypeSystemProject } from '../type-system/project.js';
 import { canonicalTypeSystemPath, isDefaultLibrarySourceFile, normalizeTypeSystemPath } from '../type-system/source-file-path.js';
 import { NavigationImports, type NavigationImport } from './imperative-imports.js';
 import { imperativeOwner, imperativeOwnerClasses, imperativeSource } from './imperative-owners.js';
@@ -255,6 +256,31 @@ function appendGuard(
     return;
   }
   const types = app.typeSystem.forSourceFile(file.fileName);
+  forEachGuardResult(types, fn.body, redirect);
+  function redirect(current: ts.Expression, expression: ts.Expression): void {
+    if (ts.isBinaryExpression(current)
+      && (current.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+        || current.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+      && isDecision(types.readProgramTypeAtLocation(current.left))) {
+      if ((current.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken && current.left.kind === ts.SyntaxKind.FalseKeyword)
+        || (current.operatorToken.kind === ts.SyntaxKind.BarBarToken && current.left.kind === ts.SyntaxKind.TrueKeyword)) return;
+      return forEachGuardResult(types, current.right, redirect);
+    }
+    if (current.kind === ts.SyntaxKind.NullKeyword || current.kind === ts.SyntaxKind.TrueKeyword
+      || current.kind === ts.SyntaxKind.FalseKeyword || ts.isVoidExpression(current)) return;
+    const type = types.readProgramTypeAtLocation(current);
+    if (type != null && isDecision(types.checker.getAwaitedType(type))) return;
+    record(expression, current, null);
+  }
+}
+
+/** Preserve the authored expression for redirects while sharing the reachable
+ * result branches with canUnload. A boolean is not a redirect but can veto. */
+export function forEachGuardResult(
+  types: TypeSystemProject,
+  body: ts.ConciseBody,
+  read: (current: ts.Expression, expression: ts.Expression) => void,
+): void {
   function result(expression: ts.Expression): void {
     const current = unwrapExpression(expression);
     if (ts.isAwaitExpression(current)) return result(current.expression);
@@ -272,19 +298,7 @@ function appendGuard(
         return result(current.arguments[0]!);
       }
     }
-    if (ts.isBinaryExpression(current)
-      && (current.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
-        || current.operatorToken.kind === ts.SyntaxKind.BarBarToken)
-      && isDecision(types.readProgramTypeAtLocation(current.left))) {
-      if ((current.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken && current.left.kind === ts.SyntaxKind.FalseKeyword)
-        || (current.operatorToken.kind === ts.SyntaxKind.BarBarToken && current.left.kind === ts.SyntaxKind.TrueKeyword)) return;
-      return result(current.right);
-    }
-    if (current.kind === ts.SyntaxKind.NullKeyword || current.kind === ts.SyntaxKind.TrueKeyword
-      || current.kind === ts.SyntaxKind.FalseKeyword || ts.isVoidExpression(current)) return;
-    const type = types.readProgramTypeAtLocation(current);
-    if (type != null && isDecision(types.checker.getAwaitedType(type))) return;
-    record(expression, current, null);
+    read(current, expression);
   }
 
   function visit(node: ts.Node): void {
@@ -308,8 +322,8 @@ function appendGuard(
     }
     ts.forEachChild(node, visit);
   }
-  if (ts.isBlock(fn.body)) visit(fn.body);
-  else result(fn.body);
+  if (ts.isBlock(body)) visit(body);
+  else result(body);
 }
 
 function isDecision(type: ts.Type | null | undefined): boolean {

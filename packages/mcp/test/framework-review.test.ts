@@ -198,7 +198,22 @@ test('stdio: discover versions, compare the selected root, reject stale evidence
     expect(before).not.toContain('reviewName');
 
     const upgrade = targets.find(target => target.profile === rc2)!.profile!;
+    const packages = { view: 'packages', projectKey: alpha, packageName: '@aurelia/template-compiler',
+      excludedWorkspaceRoots: ['old-app'] };
+    const zero = await read<Review>(projectTool, { ...packages, page: { size: 0 } });
+    expect(zero.value).toMatchObject({ installed: { versions: [rc1] }, active: { observations: [], packages: [] } });
+    const next = JSON.parse(zero.text.match(/^Next call: (.+)$/m)![1]!);
+    expect(next).toEqual(zero.value.nextCall);
+    expect(next).toMatchObject({ name: projectTool, arguments: { ...packages, workspaceRoot } });
+    const selected = await read<Review>(next.name, next.arguments);
+    expect(selected.text).toContain(first.manifest);
+    expect(selected.text).toContain('JS candidate:');
+    expect(selected.value.active.packages.every(edge => edge.name === packages.packageName)).toBe(true);
+    expect(selected.text).not.toContain(second.manifest);
+    await read(projectTool, { ...next.arguments, packageName: 'aurelia' }, 'invalid');
+    await read(projectTool, { ...next.arguments, projectKey: beta }, 'invalid');
     const summary = await review(alpha, upgrade, 0);
+    expect(summary.value.nextCall?.arguments).toMatchObject({ workspaceRoot, view: 'framework', projectKey: alpha, compareTo: upgrade });
     expect(summary.answer.page).toMatchObject({ size: 0, returnedRows: 0, exhausted: false });
     expect(summary.value.totals.changes).toBeGreaterThan(0);
     expect(summary.value.changes).toEqual([]);
@@ -275,6 +290,7 @@ test('stdio: discover versions, compare the selected root, reject stale evidence
     expect(readFileSync(second.file, 'utf8')).toBe(html);
 
     for (const args of [
+      { ...packages, compareTo: rc2 }, { ...packages, view: 'framework' }, { ...packages, view: 'configurations' },
       { view: 'framework' }, { view: 'framework', projectKey: 'not-real' },
       { view: 'framework', projectKey: alpha, sourceFilePaths: [] },
       { view: 'framework', projectKey: alpha, compareTo: 'master' },

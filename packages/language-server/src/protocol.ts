@@ -565,9 +565,11 @@ export interface FrameworkReportParams {
 }
 
 type FrameworkSelection = SemanticFrameworkReport["active"];
-type ReviewSite<T> = Omit<T, "filePath" | "start" | "end"> & {
+type ReviewSite<T> = Omit<T, "filePath" | "start" | "end" | "placement"> & {
   readonly source: ReviewLocation | null;
   readonly excerpt: string | null;
+  /** One authored context for a shared observation; separately checked destination. */
+  readonly placement?: { readonly key: string; readonly label: string; readonly source: ReviewLocation | null };
 };
 export type FrameworkObservation = ReviewSite<FrameworkSelection["observations"][number]>;
 export type FrameworkChange = ReviewSite<SemanticFrameworkReport["changes"][number]>;
@@ -576,6 +578,9 @@ export type FrameworkInterpretation = Pick<FrameworkSelection, "profile" | "labe
 };
 export interface FrameworkReview {
   readonly status: "review";
+  /** Same non-type installation summary as a migration. Not a runtime version. */
+  readonly installed: SemanticMigrationAssessment["installed"];
+  readonly coverage: `${SemanticRuntimeAnswer<unknown>["coverage"]}`;
   readonly projectKey: string;
   readonly projectRootUri: string;
   readonly documentVersion: number;

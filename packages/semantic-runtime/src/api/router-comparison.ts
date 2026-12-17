@@ -7,10 +7,13 @@ import type { SemanticRouterMigrationOutcome, SemanticRouterMigrationRow } from 
 import type { AddressHandle } from '../kernel/handles.js';
 import { RouteableComponentKind, type RouterOptionsModel } from '../router/model.js';
 import { routerInterpretation } from '../router/interpretation.js';
-import { activeRootLink, historicalRootTarget } from '../router/link-comparison.js';
+import { navigationObservations } from '../router/navigation-observations.js';
+import { routerLifecycleObservations } from '../router/lifecycle-observations.js';
+import { routerViewportObservations } from '../router/viewport-observations.js';
+import { historicalRootTarget } from '../router/link-comparison.js';
 import { writtenAddress, type Effect, type Reading } from '../router/migration-effect.js';
 import type { Match } from '../router/migration-resolution.js';
-import { createLoadReceiverReader, loadReceiverUncertainty, RouterResourceInstructionKind, selectedRouterAttribute } from '../router/resource-selection.js';
+import { RouterResourceInstructionKind, selectedRouterAttribute } from '../router/resource-selection.js';
 import { HtmlElement } from '../template/html-ir.js';
 import { HydrateAttributeInstruction, MultiAttrInstruction, SetPropertyInstruction } from '../template/instruction-ir.js';
 import { TemplateProductDetails } from '../template/product-details.js';
@@ -203,9 +206,9 @@ function describe(destination: SemanticRouterDestination | null): string {
  * package lookup: only a reached registration and its own router products. */
 export function routerFrameworkObservations(
   store: KernelStore,
-  app: AureliaAppWorldProjectEmission,
+  app: AureliaAppWorldProjectEmission, signal?: AbortSignal,
 ): readonly SemanticFrameworkObservation[] {
-  const observations: SemanticFrameworkObservation[] = [];
+  const observations = [...routerViewportObservations(store, app), ...routerLifecycleObservations(store, app, signal)];
   const record = (
     rule: string,
     handle: AddressHandle | null,
@@ -233,6 +236,15 @@ export function routerFrameworkObservations(
     const config = configs.get(context.config.identityHandle);
     if (config == null) continue;
     const component = config.component;
+    if (config.paths.includes('') && config.childRoutes.length > 0) {
+      const rules = routerInterpretation(options.activeProfile);
+      record('router.empty-parent', config.sourceAddressHandle, options,
+        !options.linkOptionsClosed || options.useEagerLoading || config.openFields.some(field => field === 'path' || field === 'children')
+          ? 'Check eager recognition and the effective routes of this layout.'
+          : { value: rules?.fullResidueChildren
+            ? 'An empty layout can pass the whole unmatched path to its children.'
+            : 'A full unmatched path stops before child lookup. Check the fallback or a failed deep link.' });
+    }
     if (component?.componentKind === RouteableComponentKind.Factory) {
       const rules = routerInterpretation(options.activeProfile);
       const deferred = rules?.deferredFactory && options.useEagerLoading === false && config.paths.length > 0;
@@ -250,37 +262,5 @@ export function routerFrameworkObservations(
     }
   }
 
-  const trees = app.routeInstructions.readViewportInstructionTrees();
-  for (const resource of app.templates.resources) {
-    const root = resource.compilation.compilerWorld.world.appRoot;
-    const options = root == null ? null : app.routerOptions.readRouterOptionsForAppRoot(root);
-    if (options == null) continue;
-    const instructions = resourceLocalTemplateInstructions(resource);
-    const receivers = createLoadReceiverReader(instructions);
-    for (const instruction of instructions) {
-      if (!(instruction instanceof HydrateAttributeInstruction)) continue;
-      const kind = selectedRouterAttribute(store, instruction.resource);
-      if (kind == null) continue;
-      const handle = instruction.attribute.productHandle;
-      const attribute = handle == null ? null : store.readProductDetail(TemplateProductDetails.HtmlAttribute, handle);
-      if (attribute == null || instruction.node.productHandle == null) continue;
-      const host = store.readProductDetail(TemplateProductDetails.HtmlNode, instruction.node.productHandle);
-      const placements = trees.filter(tree => tree.attributeProductHandle === handle);
-      const [bindingHandle] = instruction.bindingInstructionProductHandles;
-      const binding = bindingHandle == null ? null : store.readProductDetail(TemplateProductDetails.Instruction, bindingHandle);
-      if (!(host instanceof HtmlElement) || host.tagName !== 'a') continue;
-      if (receivers(instruction, kind).length) {
-        record('router.link', attribute.sourceAddressHandle, options, loadReceiverUncertainty);
-        continue;
-      }
-      const fact = placements.length === 1 && instruction.bindingInstructionProductHandles.length === 1
-        && attribute.value === attribute.rawValue && binding instanceof SetPropertyInstruction
-        && !host.attributes.some(other => other.productHandle !== handle
-          && /^(?:\.\.\.|(?:as-element|href|load|onclick|click|external|data-external|target|download)(?:\.|$))/iu.test(other.rawName ?? ''))
-        ? activeRootLink(app, placements[0]!, binding.value)
-        : 'No single static route link. Check active ownership, live bindings, host attributes and lowering.';
-      record('router.link', attribute.sourceAddressHandle, options, fact);
-    }
-  }
-  return observations;
+  return observations.concat(navigationObservations(store, app, signal));
 }

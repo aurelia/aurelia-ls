@@ -60,6 +60,9 @@ export interface SemanticFrameworkBuild {
   readonly state: 'matched' | 'conflict' | 'unrecognized' | 'unavailable';
   readonly matches: readonly string[];
   readonly reason: string;
+  /** Review-only: other published entries with different or missing
+   * content. Not evidence of which branch a bundler executed. */
+  readonly variantIssues?: readonly string[];
 }
 
 export interface SemanticFrameworkPackage {

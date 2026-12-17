@@ -14,22 +14,33 @@ type ReadReceiver = (receiver: ts.Expression) => ImperativeReceiver | null;
 /** The parser can recover a perfectly shaped options bag from a missing
  * comma. Error flags on its children need not have reached the parent.
  * Use existing parse locations only, not diagnostics for the program. */
-function completeCall(call: ts.CallExpression): boolean {
+export function completeCall(call: ts.CallExpression): boolean {
+  // A missing ')' may be reported at the next token, beyond the call's end.
+  if (call.flags & (ts.NodeFlags.ThisNodeHasError | ts.NodeFlags.ThisNodeOrAnySubNodesHasError)) return false;
   const file: ts.SourceFile & { readonly parseDiagnostics?: readonly ts.DiagnosticWithLocation[] } = call.getSourceFile();
   if (file.parseDiagnostics == null) return false;
   const start = call.getStart(file);
   return !file.parseDiagnostics.some(error => error.start >= start && error.start <= call.end);
 }
 
+/** TS can recover a property like `transitionPlan?: 'replace'` as a
+ * PropertyAssignment and defer its grammar error past parseDiagnostics. */
+export function isOptionAssignment(field: ts.ObjectLiteralElementLike): field is ts.PropertyAssignment {
+  return ts.isPropertyAssignment(field)
+    && !('questionToken' in field && field.questionToken != null)
+    && !('exclamationToken' in field && field.exclamationToken != null)
+    && !('modifiers' in field && field.modifiers != null);
+}
+
 /** Only direct data properties. Do not evaluate getters or guess the
  * runtime contents of an alias from a type or initializer. */
-function literalQueryParams(expression: ts.Expression): Readonly<Record<string, string>> | null {
+export function literalQueryParams(expression: ts.Expression): Readonly<Record<string, string>> | null {
   const node = unwrapExpression(expression);
   if (!ts.isObjectLiteralExpression(node) || node.properties.length > DefaultStaticEvaluationGuardrails.maxStatements
     || node.flags & (ts.NodeFlags.ThisNodeHasError | ts.NodeFlags.ThisNodeOrAnySubNodesHasError)) return null;
   const fields = new Map<string, string>();
   for (const field of node.properties) {
-    if (!ts.isPropertyAssignment(field)) return null;
+    if (!isOptionAssignment(field)) return null;
     const name = readPropertyName(field.name);
     const value = unwrapExpression(field.initializer);
     if (name == null || name === '__proto__' || fields.has(name) || !ts.isStringLiteralLike(value) || value.isUnterminated) return null;
@@ -81,7 +92,7 @@ export function navigationContext(
     let explicit: ts.Expression | null = null;
     let queryParams: ImperativeNavigationInput['queryParams'];
     for (const property of options.properties) {
-      if (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) {
+      if (isOptionAssignment(property) || ts.isShorthandPropertyAssignment(property)) {
         const name = readPropertyName(property.name);
         if (name === 'context' && explicit == null) {
           explicit = ts.isPropertyAssignment(property) ? property.initializer : property.name;

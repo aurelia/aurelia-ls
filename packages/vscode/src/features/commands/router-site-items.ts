@@ -16,7 +16,8 @@ function routerBasis(sites: readonly RouterMigrationSite[]) {
   const unknown = installed.delete(null);
   const versions = [...installed].join(", ");
   const incomplete = unknown || sites.some(site => site.omissions.includes("installedVersions"));
-  return "Router: " + (versions ? versions + (incomplete ? " · some versions unconfirmed" : "") : "not established");
+  return versions ? "Router at sites: " + versions + (incomplete ? " · some versions unconfirmed" : "")
+    : "No router version reported by navigation sites";
 }
 
 const groupNames = {
