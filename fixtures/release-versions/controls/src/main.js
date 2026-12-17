@@ -77,7 +77,46 @@ async function lazyRoute() {
   }
 }
 
+// Hide the only count binding, mutate in place, then return to the last count
+// it saw before detachment. A separate show.bind remains subscribed throughout.
+async function counts() {
+  const template = '<output if.bind="open">${rows.length}/${prices.size}/${selected.size}</output>'
+    + '<span show.bind="open">${live.length}</span>';
+  const { viewModel: vm } = await mount(CustomElement.define({ name: 'order-counts', template }, class {
+    open = true;
+    rows = [1, 2];
+    prices = new Map([[1, 10], [2, 20]]);
+    selected = new Set([1, 2]);
+    live = [1, 2];
+  }));
+  const steps = [];
+  async function record() {
+    await tasksSettled();
+    steps.push([vm.rows.length, vm.prices.size, vm.selected.size,
+      document.querySelector('main output')?.textContent ?? null, document.querySelector('main span').textContent]);
+  }
+  await record();
+  vm.open = false;
+  await record();
+  vm.rows.push(3);
+  vm.prices.set(3, 30);
+  vm.selected.add(3);
+  vm.live.push(3);
+  await record();
+  vm.open = true;
+  await record();
+  for (const id of [3, 2]) {
+    vm.rows.pop();
+    vm.prices.delete(id);
+    vm.selected.delete(id);
+    vm.live.pop();
+    await record();
+  }
+  return steps;
+}
+
 window.probe = async name => {
+  if (name === 'counts') return counts();
   if (name === 'conventions') return conventions();
   if (name === 'lazy') return lazyRoute();
   if (name === 'route') {

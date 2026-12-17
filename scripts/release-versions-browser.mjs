@@ -210,6 +210,15 @@ function verifyNative(label, { active, disabled, excluded }) {
   const ordinary = [30, null, null];
   const content = [11, 'textContent', true];
   assert.deepEqual(active.text.ops, post ? [content, content, ordinary] : Array(4).fill(ordinary));
+  if (published[label] || label === 'shadow') {
+    // RC.2 detaches the count observer (#2439) but misses the first change
+    // back to the count it cached before detachment. Not a stale app model.
+    const first = { rc0: '2/2/2', rc1: '2/2/2', rc2: '3/3/3', shadow: '2/2/2' }[label];
+    assert.deepEqual(active.counts, [
+      [2, 2, 2, '2/2/2', '2'], [2, 2, 2, null, '2'], [3, 3, 3, null, '3'],
+      [3, 3, 3, '3/3/3', '3'], [2, 2, 2, first, '2'], [1, 1, 1, '1/1/1', '1'],
+    ]);
+  }
   assert.deepEqual(active.array, steps(['a', 'a'], ['a,b', 'a,b'], ['a,b', 'a,b'], [post ? 'a,b,c' : 'a,b', 'a,b,c']));
 }
 

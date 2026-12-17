@@ -82,7 +82,7 @@ export function checkPublishedPackage(census, directory, record) {
 
 export const activeControls = [
   'conventions', 'route', 'lazy', 'parser', 'bareNew', 'explicitNew', 'compose', 'invalid', 'reserved',
-  'compact', 'simple', 'linked', 'ancestor', 'present', 'text', 'array',
+  'compact', 'simple', 'linked', 'ancestor', 'present', 'text', 'array', 'counts',
 ];
 
 // Compare only behavior, never bundler hashes, origins or error-free process

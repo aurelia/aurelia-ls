@@ -66,6 +66,7 @@ count as published endpoints. A failed or partial run cannot certify a matrix.
 | [Dispatch counter](dispatch/) | JavaScript app importing a local package on demand. Check the change badge, visible fields **and** submitted data, discard and reopen, fix each issue separately, restore and repeat. |
 | Convention controls | Plain, static, instance and incidental `$au` text. The explicit peer host stays rendered when its transform is excluded or conventions are disabled. |
 | Direct templates | RC.0 compose capture vs consumption, reserved repeat locals, adjacent `of`, bare constructors, linked branches, optional ancestor guard depth, native text instructions **and** visible content, same-array refresh. |
+| Collection counts | Hide an `if.bind` view, grow the array, Map and Set, then reopen. Removing the new entry returns all three counts to **2**; only RC.2 still shows **3**. The separate `show.bind` count stays current. A further removal brings both views to **1**. |
 | Router controls | Derived id and factory call counts before/after navigation; #2595 collision behavior is **not** master behavior. The full #2595 archive also contains master compiler changes; the editor's router-only comparison does not imply them. |
 | Disabled href | In hash mode, compare the two #2595 pins with `useHref: false`. Check the literal attribute, an object binding, the unaffected `load` control and the browser's document requests, not just the page finally shown. |
 
