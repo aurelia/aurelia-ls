@@ -67,7 +67,7 @@ function sourceForMatch(route: RouteConfigModel, match: Destination['match'], pa
 /** Resolve in one placement, against the existing config, endpoint and viewport
  * products. No additional application, checker, DI registration or parser execution. */
 export class NavigationResolver {
-  readonly entryReads = new Map<Placement, Map<string, Match | null>>();
+  readonly entryReads = new Map<Placement, Map<string, Match | 'no-path' | null>>();
   private readonly children = new Map<Placement, Map<RouteConfigModel, Placement[]>>();
   private readonly agentViewports = new Map<IdentityHandle, Set<IdentityHandle | null>>();
 

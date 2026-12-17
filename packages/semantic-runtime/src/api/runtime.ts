@@ -56,7 +56,7 @@ import {
   frameworkSelectionIsOpen, projectFrameworkReport,
   type SemanticFrameworkReport, type SemanticFrameworkReportRequest,
 } from './framework-report.js';
-import { routerFrameworkObservations } from './router-comparison.js';
+import { routerFrameworkObservations, type RouterEntryReview } from './router-comparison.js';
 import { RouterMigrationSiteIndex } from './router-migration-sites.js';
 import { collectRouterMigrationRows, type RouterMigrationSiteEvidence } from '../router/migration.js';
 import { inspectMigrationSite, verifyMigrationChange } from '../router/migration-edit.js';
@@ -959,10 +959,12 @@ export class SemanticRuntime {
       kernelBoundary: 'observe-only',
     }, (_transaction, receipt) => {
       signal?.throwIfAborted();
-      const active = this.readFrameworkSelection(plan, receipt, signal);
+      const entries: RouterEntryReview | undefined = compareTo == null ? undefined : { capture: new Map() };
+      const active = this.readFrameworkSelection(plan, receipt, signal, entries);
       signal?.throwIfAborted();
       const proposed = compareTo == null ? null : compareTo === active.profile ? active
-        : this.readFrameworkSelection({ ...plan, frameworkProfile: compareTo }, receipt, signal);
+        : this.readFrameworkSelection({ ...plan, frameworkProfile: compareTo }, receipt, signal,
+          entries && { previous: entries.capture });
       const report = projectFrameworkReport(projectKey, project.rootDir, active, proposed);
       const open = frameworkSelectionIsOpen(active) || (proposed != null && frameworkSelectionIsOpen(proposed));
       return answer(SemanticRuntimeAnswerResult.Answered, report.summary, report, {
@@ -1152,10 +1154,11 @@ export class SemanticRuntime {
     plan: SemanticAppOpenPlan,
     receipt: SemanticRuntimeAnalysisReceiptBuilder,
     signal?: AbortSignal,
+    entries?: RouterEntryReview,
   ): SemanticFrameworkSelection {
     return this.withInspectionApp(plan, receipt, signal, 'allow-exact', (app, emission) => {
       const framework = emission.framework;
-      const observations = routerFrameworkObservations(app.runtime.workspace.store, emission, signal);
+      const observations = routerFrameworkObservations(app.runtime.workspace.store, emission, signal, entries);
       return { ...framework, observations: [...framework.observations, ...observations] };
     });
   }
