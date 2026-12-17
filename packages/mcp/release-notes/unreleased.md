@@ -1,0 +1,47 @@
+# Aurelia MCP and CLI · Unreleased
+
+## One change in the template, two in the file
+
+A release comparison now shows how many changes match your filters
+alongside the total for the project. In the [shipping example](../../../docs/rc-upgrades.md),
+both changes are in `main.ts`. A template-only review misses one of them.
+
+[Build from source](../README.md#develop-from-source). Run this from the
+language tools checkout, replacing `/work/store` with the absolute path
+to the unmodified RC.0 app:
+
+```sh
+node packages/mcp/out/query.js migration --workspaceRoot /work/store --compareTo 2.0.0-rc.2 --filePath main.ts --status changed
+```
+
+Or call `aurelia_migration` on the server built from the same checkout:
+
+```json
+{"workspaceRoot":"/work/store","compareTo":"2.0.0-rc.2","filePath":"main.ts","status":"changed"}
+```
+
+MCP 0.4.0 already reports `let-underscores`. In this example, the label
+switches from the recipient to the buyer on RC.2. The source build also
+reports `observation-watch-immediate`. That watch starts counting
+corrections from RC.1 onward.
+
+Add `--area templates` to the command or `"area": "templates"` to the
+request. The watch disappears because it’s under `bindings`. In the
+structured result, `selectedCounts.changed` drops to 1 while
+`counts.changed` stays at 2. Follow `projectCall` to remove the filters.
+
+## Other changes
+
+- `aurelia_framework` now offers [a package view](../../../docs/framework-versions.md#when-the-compiler-matches-more-than-one-release)
+  that shows which published releases match a selected JavaScript file.
+  The default summary samples unresolved rules. Use
+  `view: "rules"` to page through the full list.
+- `aurelia_migration` accepts a UTF-16 `offset` alongside `filePath`.
+  [Check every use of a shared link](../docs/task-comparison.md#inspect-the-installation-and-a-shared-location-in-a-source-build)
+  before editing it. Use `area: "routing"` for release comparisons;
+  `view: "navigation"` is for the router snapshots.
+- To focus on type signatures or dependency injection, use
+  `area: "declarations"` or `area: "services"`. The review doesn’t
+  type-check your app against the target packages.
+- A framework review no longer fails just because a project starts
+  more than one Aurelia app.

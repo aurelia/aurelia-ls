@@ -1,5 +1,43 @@
 # Changelog
 
+## Unreleased
+
+[Build from source](docs/development.md#build-from-source) · [VS Code changes](packages/vscode/CHANGELOG.md#unreleased) · [MCP and CLI changes](packages/mcp/release-notes/unreleased.md)
+
+### A watch can start firing after an upgrade
+
+Correct the recipient’s name in the [shipping example](docs/rc-upgrades.md).
+On Aurelia RC.0 the label updates, but the correction count stays at zero.
+On RC.1 both update. On RC.2 the count goes up, but the label shows the
+buyer’s name.
+
+The 0.6.0 extension and MCP 0.4.0 already flag the RC.2 change to the
+`<let>` binding. The source builds also point to the `IObservation.watch`
+call. With `immediate: false`, RC.0 waits for an explicit `run()` before
+subscribing. RC.1 and RC.2 subscribe right away and skip just the
+initial callback.
+
+Compare RC.0 directly with RC.2 in **Aurelia: Review Framework Version**
+or `aurelia_migration` to see both changes. [Compare again after the repair](docs/rc-upgrades.md#why-did-both-findings-disappear).
+Planning a rollback? From RC.2, compare your current code with RC.0,
+then test the label and the counter on RC.0.
+
+### Other changes in both tools
+
+- **Package checks.** Framework reviews now compare the JavaScript file
+  selected for an import with published RC files. A mismatch can leave
+  the affected rules unresolved. A match doesn’t tell you which file
+  your bundler used.
+- **Router links.** One line can now have a separate result for each
+  parent route. [A leading slash](docs/router-migration.md#which-page-did-the-slash-select)
+  can change the destination even when both pages exist.
+- **TypeScript.** Reviews now flag changes to declarations such as
+  `DialogOpenPromise.whenClosed()`. Run your own type check too. The
+  review can miss a test double that implements `IConnectable` but lacks
+  `observeExpression`, required from RC.1 onward.
+- **Private fields.** Fixed a failure that could stop a router review
+  when a base class and a subclass both declared a field named `#state`.
+
 ## VS Code 0.6.0 and MCP 0.4.0
 
 [VS Code changelog](packages/vscode/CHANGELOG.md) · [MCP and CLI changes](packages/mcp/release-notes/mcp-v0.4.0.md) · [Earlier MCP releases](packages/mcp/release-notes/)
