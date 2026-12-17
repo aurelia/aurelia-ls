@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
+import { DeclarationFrameworkHost } from './support/declaration-framework-host.js';
 
 import {
   SemanticAppQueryKind,
@@ -9,7 +10,7 @@ import {
   type SemanticTemplateCursorInfoResult,
 } from '../src/api/contracts.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
-import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
+import { SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
 import {
   materializeSemanticAppTemplateCompilerHandoffs,
   TemplateCompilerFrameworkInstructionType,
@@ -31,7 +32,7 @@ const html = [
 
 // Keep the app, facade, parser, runtime and their declared dependency requests untouched.
 // Only the resolved template-compiler package changed in #2446.
-class CompilerInstall extends NodeSemanticRuntimeProjectInputHost {
+class CompilerInstall extends DeclarationFrameworkHost {
   constructor(private readonly version: string, inline?: string) {
     const overlay = new MutableProjectSourceOverlay();
     if (inline == null) overlay.write(filePath, html);

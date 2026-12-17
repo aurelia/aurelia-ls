@@ -49,6 +49,7 @@ import {
 import {
   checkerArrayMapSetCollectionType,
 } from '../type-system/checker-collection-types.js';
+import { checkerSymbolHasStringKey } from '../type-system/checker-member-surface.js';
 import {
   checkerPropertySymbol,
   checkerSymbolValueType,
@@ -912,7 +913,8 @@ function collectControlledComputedDeepTypeDrafts(
       if (rows.length >= controlledComputedDeepMaxRows) {
         return;
       }
-      if (!checkerDeepObservableProperty(property)) {
+      // ControlledComputedObserver walks Object.keys, not every checker symbol.
+      if (!checkerSymbolHasStringKey(property) || !checkerDeepObservableProperty(property)) {
         continue;
       }
       const propertyName = property.getName();

@@ -309,17 +309,27 @@ function selectRule(
     // At the implementing import only: an explicit PR build may advertise
     // a published version without implementing that release's behavior.
     const preview = matched.some(row => row.previewRequest);
-    const conflict = matched.some(row => row.build?.state === 'unrecognized' || row.build?.state === 'conflict');
+    const changed = (row: SemanticFrameworkPackage) =>
+      row.build?.state === 'unrecognized' || row.build?.state === 'conflict';
+    const conflict = matched.some(changed);
+    // The legacy compiler delegates local spelling to kernel.camelCase.
+    // Probe the compiler's own edge, not any unrelated kernel in the app.
+    const kernels = id === 'let-underscores'
+      ? rows.filter(row => row.kind === 'dependency' && row.specifier === '@aurelia/kernel'
+        && matched.some(parent => parent.runtimeFile === row.importer))
+      : [];
+    const alteredKernel = kernels.some(row => row.previewRequest || changed(row));
     const versions = new Set(matched.map(row => row.version));
     const version = matched[0]?.version;
     const complete = owners.every(name => matched.some(row => row.name === name))
       && (role !== 'tooling' || matched.every(row => row.runtimeFile != null))
       && matched.every(row => row.status === 'resolved' || row.status === 'unsupported');
-    if (!preview && !conflict && complete && versions.size === 1 && version != null) {
+    if (!preview && !conflict && !alteredKernel && complete && versions.size === 1 && version != null) {
       enabled = published.get(version)?.[id];
     }
     basis = preview ? 'preview dependency requested; the advertised version does not establish release behavior'
       : conflict ? 'implementation does not match the advertised release; verify the installed build'
+      : alteredKernel ? 'the compiler uses an unverified kernel implementation'
       : !complete ? 'missing or unresolved package evidence'
       : versions.size !== 1 ? 'mixed installed versions'
       : enabled == null ? 'unverified installed version' : 'installed ' + version;

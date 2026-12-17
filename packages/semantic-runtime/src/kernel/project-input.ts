@@ -469,6 +469,8 @@ class RebasableSemanticRuntimeProjectInputHost implements SemanticRuntimeProject
   }
 }
 
+const textRevisionPrefix = 'value:';
+
 /** Exact host reads made by one consumer while sharing one input generation's immutable values. */
 export class SemanticRuntimeInputReadScope {
   private readonly readsByKey = new Map<string, SemanticRuntimeProjectInputRead>();
@@ -500,6 +502,12 @@ export class SemanticRuntimeInputReadScope {
       throw new Error(`The captured host returned text without the corresponding file read for '${fileName}'.`);
     }
     return { text, revision: read.observedRevision };
+  }
+
+  /** SHA-256 (base64url) of the effective source text. Preserve the same
+   * observed read, including overlays, without hashing the source again. */
+  readFileContentDigest(fileName: string): string | undefined {
+    return this.readFileWithRevision(fileName)?.revision.slice(textRevisionPrefix.length);
   }
 
   observe(read: SemanticRuntimeProjectInputRead): void {
@@ -1421,7 +1429,7 @@ function projectInputValueRevision(value: ProjectInputReadValue): string {
     return value ? 'present' : 'absent';
   }
   if (typeof value === 'string') {
-    return `value:${sourceTextContentRevision(value)}`;
+    return textRevisionPrefix + sourceTextContentRevision(value);
   }
   return `list:${sourceTextContentRevision(JSON.stringify(value))}`;
 }

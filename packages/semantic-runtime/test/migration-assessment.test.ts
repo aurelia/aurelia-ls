@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test } from 'vitest';
+import { DeclarationFrameworkHost } from './support/declaration-framework-host.js';
 
 import { semanticRuntimeAnalysisReceiptFor } from '../src/api/analysis-receipt.js';
 import {
@@ -17,7 +18,7 @@ import {
   SEMANTIC_FRAMEWORK_TARGETS, SEMANTIC_ROUTER_MIGRATION_TARGETS,
   type SemanticFrameworkObservation, type SemanticFrameworkProfile, type SemanticFrameworkSelection,
 } from '../src/framework/versions.js';
-import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
+import { SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
 import { LetBindingInstruction } from '../src/template/instruction-ir.js';
 import { declarations, routerReviewApp } from './support/router-review-app.js';
 
@@ -274,8 +275,8 @@ test('no navigation sites can coexist with changed factory timing and convention
   project.save('forecast.ts', 'throw Error("Never execute this factory"); export class Forecast {}');
   project.save('app.html', '<let order_id.bind="value"></let><au-viewport></au-viewport>');
   // RC.1 predates derived convention IDs. Keep the same declarations, source,
-  // registration and resolution graph, changing only the advertised versions.
-  class LegacyInstall extends NodeSemanticRuntimeProjectInputHost {
+  // registration and declaration-only graph, changing the advertised versions.
+  class LegacyInstall extends DeclarationFrameworkHost {
     override readFile(file: string) {
       const text = super.readFile(file);
       if (text == null || path.basename(file) !== 'package.json') return text;

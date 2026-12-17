@@ -690,8 +690,11 @@ class RuntimeTypeScriptAccessUseCollector {
     if (ownerType == null) {
       return openTarget();
     }
-    const symbol = checkerPropertySymbol(this.request.typeSystem.checker, ownerType, memberName)
-      ?? this.request.typeSystem.readProgramSymbolAtLocation(memberNode);
+    // this.#state is lexically bound, not a lookup of this['#state'].
+    const symbol = ts.isPrivateIdentifier(memberNode)
+      ? this.request.typeSystem.readProgramSymbolAtLocation(memberNode)
+      : checkerPropertySymbol(this.request.typeSystem.checker, ownerType, memberName)
+        ?? this.request.typeSystem.readProgramSymbolAtLocation(memberNode);
     if (symbol == null) {
       return checkerTypeIsOpen(ownerType)
         ? openTarget()
