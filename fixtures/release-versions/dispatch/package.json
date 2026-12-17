@@ -1,0 +1,9 @@
+{
+  "name": "dispatch-counter",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@aurelia/runtime-html": "^2.0.0-rc.0",
+    "@dispatch/shift": "file:vendor/shift"
+  }
+}

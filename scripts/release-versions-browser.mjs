@@ -1,40 +1,51 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { createRequire, registerHooks } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
+import { activeControls, assertRuns, checkPublishedPackage, nativeMatrix, published, revisions } from './release-versions-matrix.mjs';
+import { checkShift, editShift, stageDispatch } from './release-versions-dispatch.mjs';
 
 const controls = fileURLToPath(new URL('../fixtures/release-versions/controls/', import.meta.url));
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const origin = 'https://version-review.test';
 
-function sourceDigest(root, isControl) {
+function localTool(app, name) {
+  const file = createRequire(path.join(app.root, 'package.json')).resolve(name);
+  const relative = path.relative(app.workspace, realpathSync(file));
+  assert.ok(!path.isAbsolute(relative) && !relative.startsWith('..'), 'External build dependency: ' + file);
+  return file;
+}
+
+function sourceDigest(root, isControl, dispatch) {
   const files = ['index.html', ...readdirSync(path.join(root, 'src')).map(file => 'src/' + file)];
-  if (!isControl) files.push('tsconfig.json', 'vite.config.ts');
+  if (dispatch) files.push('package.json', ...readdirSync(path.join(root, 'vendor/shift')).map(file => 'vendor/shift/' + file));
+  else if (!isControl) files.push('tsconfig.json', 'vite.config.ts');
   return digest(JSON.stringify(files.sort().map(file => [file, digest(readFileSync(path.join(root, file)))])));
 }
 
-async function bundle(app, mode) {
+async function bundle(app, { mode, dispatch } = {}) {
   const { root, workspace } = app;
-  const local = createRequire(path.join(root, 'package.json'));
-  const { build } = await import(pathToFileURL(local.resolve('vite')));
+  const { build } = await import(pathToFileURL(localTool(app, 'vite')));
   const prior = process.cwd();
   const scratch = mode && mkdtempSync(path.join(root, 'native-'));
   try {
-    process.chdir(scratch || root);
+    const cwd = dispatch?.root ?? scratch ?? root;
+    process.chdir(cwd);
     const config = {};
-    if (scratch) {
-      cpSync(controls, scratch, { recursive: true });
+    if (scratch) cpSync(controls, scratch, { recursive: true });
+    if (scratch || dispatch) {
       const { default: aurelia } = await import(pathToFileURL(path.join(workspace, app.direct['@aurelia/vite-plugin'], 'dist/esm/index.mjs')));
       config.configFile = false;
       config.plugins = [aurelia(mode === 'excluded' ? { exclude: '**/src/*.ts' } :
         mode === 'disabled' ? { enableConventions: false } : {})];
     }
-    const sourceSha256 = sourceDigest(process.cwd(), !!scratch);
+    const sourceSha256 = sourceDigest(cwd, scratch, dispatch);
     const { output } = await build({ ...config, mode: 'production', logLevel: 'error', build: { write: false, target: 'es2022' } });
-    assert.equal(sourceDigest(process.cwd(), !!scratch), sourceSha256);
+    assert.equal(sourceDigest(cwd, scratch, dispatch), sourceSha256);
     const chunks = output.filter(file => file.type === 'chunk');
     const modules = chunks.flatMap(chunk => Object.keys(chunk.modules)).filter(id =>
       /\/node_modules\/(?:@aurelia\/[^/]+|aurelia)\/dist\//.test(id));
@@ -48,7 +59,9 @@ async function bundle(app, mode) {
     });
     const runtime = app.direct['@aurelia/runtime-html'];
     const dependencies = app.packages[runtime].dependencies;
-    for (const id of [runtime, app.direct['@aurelia/router'], dependencies['@aurelia/template-compiler'], dependencies['@aurelia/expression-parser']]) {
+    const required = [runtime, dependencies['@aurelia/template-compiler'], dependencies['@aurelia/expression-parser']];
+    if (!dispatch) required.push(app.direct['@aurelia/router']);
+    for (const id of required) {
       assert.ok(closure.includes(id + '/dist/esm/index.mjs'), id);
     }
     // A package can be installed and even directly resolvable without being the loaded compiler.
@@ -57,7 +70,15 @@ async function bundle(app, mode) {
       assert.ok(!closure.includes(direct + '/dist/esm/index.mjs'), direct);
     }
     const entry = chunks.find(chunk => chunk.isEntry);
-    return { output, proof: { sourceSha256, closure, entrySha256: digest(entry.code) } };
+    const assets = Object.fromEntries(output.map(file => [file.fileName, digest(file.source ?? file.code)]));
+    const proof = { sourceSha256, closure, entrySha256: digest(entry.code), assets };
+    if (dispatch) {
+      const editors = chunks.filter(chunk => chunk.isDynamicEntry && chunk.facadeModuleId &&
+        path.normalize(chunk.facadeModuleId) === dispatch.entry);
+      assert.equal(editors.length, 1, 'Expected one lazy entry from the linked shift package');
+      proof.lazy = editors[0].fileName;
+    }
+    return { output, proof };
   } finally {
     process.chdir(prior);
     if (scratch) rmSync(scratch, { recursive: true, force: true });
@@ -68,6 +89,8 @@ async function visit(browser, output, read, expectedFailure = false) {
   const page = await browser.newPage({ serviceWorkers: 'block' });
   page.setDefaultTimeout(5000);
   const errors = [];
+  const blocked = [];
+  const served = [];
   page.on('pageerror', error => errors.push(error.message));
   try {
     await page.route('**/*', route => {
@@ -75,7 +98,11 @@ async function visit(browser, output, read, expectedFailure = false) {
       const url = new URL(request.url());
       const html = request.resourceType() === 'document';
       const file = output.find(f => f.fileName === (html ? 'index.html' : url.pathname.slice(1)));
-      if (url.origin !== origin || !file) return route.abort();
+      if (url.origin !== origin || !file) {
+        blocked.push(request.url());
+        return route.abort();
+      }
+      served.push(file.fileName);
       return route.fulfill({ contentType: html ? 'text/html' : 'text/javascript', body: file.source ?? file.code });
     });
     const failure = expectedFailure && page.waitForEvent('pageerror');
@@ -83,28 +110,57 @@ async function visit(browser, output, read, expectedFailure = false) {
     if (failure) {
       const error = await failure;
       assert.equal(error.message, 'AUR0016:InterfaceSymbol<INode>');
+      assert.deepEqual(blocked, []);
       assert.deepEqual(errors, [error.message]);
       assert.equal(await page.locator('review-app').innerHTML(), '');
       return { startupError: error.message };
     }
-    const result = await read(page);
+    const result = await read(page, served);
+    assert.deepEqual(blocked, []);
     assert.deepEqual(errors, []);
     return result;
+  } catch (error) {
+    // A real page error can otherwise be hidden by a later locator timeout.
+    if (errors.length || blocked.length) {
+      throw new Error('Browser errors: ' + JSON.stringify({ errors, blocked }), { cause: error });
+    }
+    throw error;
   } finally {
     await page.close();
   }
 }
 
 async function native(browser, app, mode) {
-  const { output, proof } = await bundle(app, mode);
+  const { output, proof } = await bundle(app, { mode });
   const results = { proof };
-  const names = ['conventions'];
-  if (mode === 'active') names.push('route', 'lazy', 'parser', 'bareNew', 'explicitNew', 'compose', 'invalid', 'reserved', 'compact',
-    'simple', 'linked', 'ancestor', 'present', 'text', 'array');
+  const names = mode === 'active' ? activeControls : ['conventions'];
   for (const name of names) {
     results[name] = await visit(browser, output, page => page.evaluate(test => globalThis.probe(test), name));
   }
   return results;
+}
+
+async function dispatchHistory(browser, app, label) {
+  const dispatch = stageDispatch(app.root);
+  const history = {};
+  try {
+    for (const phase of ['original', 'tracking', 'explicit', 'restored']) {
+      dispatch.save(phase === 'restored' ? 'original' : phase);
+      const { output, proof } = await bundle(app, { dispatch });
+      const observed = await visit(browser, output, async (page, served) => {
+        assert.ok(!served.includes(proof.lazy));
+        const result = await editShift(page);
+        assert.equal(served.filter(file => file === proof.lazy).length, 1);
+        return result;
+      });
+      history[phase] = { proof, ...observed };
+      if (phase === 'restored') assert.deepEqual(history.restored, history.original);
+      else checkShift(label, phase, observed);
+    }
+    return history;
+  } finally {
+    dispatch.dispose();
+  }
 }
 
 function verifyNative(label, { active, disabled, excluded }) {
@@ -244,15 +300,72 @@ async function disabledHref(browser, app, corrected) {
   return { proof, ...effects };
 }
 
-export async function verifyVersions(apps, receipt) {
+// The build-side plugin and its private conventions compiler do not appear
+// in the browser module list. Observe the actual resolution on the first
+// build of each fresh installation; never force the expected package to load.
+async function observeBuild(app, run) {
+  const plugin = app.direct['@aurelia/vite-plugin'];
+  const conventions = app.packages[plugin].dependencies['@aurelia/plugin-conventions'];
+  const target = id => pathToFileURL(path.join(app.workspace, id, 'dist/esm/index.mjs')).href;
+  const importer = target(plugin);
+  const resolutions = new Set();
+  const loaded = new Map();
+  const hook = registerHooks({
+    resolve(specifier, context, next) {
+      const result = next(specifier, context);
+      if (specifier === '@aurelia/plugin-conventions' && context.parentURL === importer) resolutions.add(result.url);
+      return result;
+    },
+    load(url, context, next) {
+      const result = next(url, context);
+      if (url === importer || url === target(conventions)) loaded.set(url, digest(result.source));
+      return result;
+    },
+  });
+  try {
+    const result = await run();
+    assert.deepEqual([...resolutions], [target(conventions)], 'Unexpected Vite conventions owner');
+    for (const id of [plugin, conventions]) {
+      assert.equal(loaded.get(target(id)), app.packages[id].esmSha256, 'Missing or changed build input: ' + id);
+    }
+    return { result, build: { plugin, conventions } };
+  } finally {
+    hook.deregister();
+  }
+}
+
+function verifyInstall(label, app, plan) {
+  assert.equal(app.revision, revisions[label] ?? null, label);
+  if (published[label]) {
+    assert.equal(app.version, published[label], label);
+    assert.deepEqual(new Set(Object.values(app.packages).map(pkg => pkg.version)), new Set([app.version]), label);
+  }
+  assert.equal(digest(readFileSync(path.join(app.workspace, 'package-lock.json'))), app.lockSha256);
+  for (const [id, pkg] of Object.entries(app.packages)) {
+    const dir = path.join(app.workspace, id);
+    if (!app.revision) checkPublishedPackage(plan.census, dir, pkg);
+    else assert.equal(digest(readFileSync(path.join(dir, 'dist/esm/index.mjs'))), pkg.esmSha256, id);
+  }
+}
+
+export async function verifyVersions(apps, receipt, plan, identity) {
+  assertRuns(plan, apps);
   const browser = await chromium.launch();
-  const results = { browser: browser.version(), runs: {} };
-  let routedSource, controlSource;
+  const results = { ...identity, browser: browser.version(), runs: {}, verified: false };
+  let routedSource, controlSource, dispatchSources;
   try {
     for (const [label, app] of Object.entries(apps)) {
       console.log('Chromium:', label);
       const row = results.runs[label] = { revision: app.revision };
-      row.routed = await routed(browser, app, label);
+      verifyInstall(label, app, plan);
+      if (published[label]) {
+        const tsc = localTool(app, 'typescript/bin/tsc');
+        execFileSync(process.execPath, [tsc, '--noEmit'], { cwd: app.root, windowsHide: true, stdio: 'inherit' });
+        row.typecheck = { version: createRequire(tsc)('typescript/package.json').version, exit: 0 };
+      }
+      const { result, build } = await observeBuild(app, () => routed(browser, app, label));
+      row.build = build;
+      row.routed = result;
       routedSource ??= row.routed.proof.sourceSha256;
       assert.equal(row.routed.proof.sourceSha256, routedSource);
       if (label === 'skew') continue;
@@ -262,6 +375,12 @@ export async function verifyVersions(apps, receipt) {
         assert.equal(row[mode].proof.sourceSha256, controlSource);
       }
       verifyNative(label, row);
+      if (published[label]) {
+        row.dispatch = await dispatchHistory(browser, app, label);
+        const sources = Object.values(row.dispatch).map(phase => phase.proof.sourceSha256);
+        dispatchSources ??= sources;
+        assert.deepEqual(sources, dispatchSources);
+      }
       const src = path.join(app.root, 'src');
       if (label === 'rc2') {
         row.typo = await revise(path.join(src, 'app.html'), 'review_name.bind="message"', 'review_name.bind="messgae"', async () => {
@@ -287,6 +406,8 @@ export async function verifyVersions(apps, receipt) {
         assert.deepEqual(row.restored, row.routed);
       }
     }
+    for (const [label, app] of Object.entries(apps)) verifyInstall(label, app, plan);
+    results.matrix = nativeMatrix(plan, results.runs);
     results.verified = true;
   } finally {
     await browser.close();
