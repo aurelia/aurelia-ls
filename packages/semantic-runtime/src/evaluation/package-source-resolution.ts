@@ -486,13 +486,12 @@ export class EvaluationPackageSourceResolver {
     if (packageSourceScope === ResolvedEvaluationModuleSourceScope.AuthoredProject) {
       return this.sourceIsAuthored(resolvedFileName);
     }
-    if (
-      !authoredCompilerPathSource
-      && !this.sourceLayout.shouldAdmitExternalSource(packageInstance.physicalRootDir)
-    ) {
-      return false;
-    }
-    if (!isAuthoredPackageSourceModule(resolvedFileName, packageInstance.physicalRootDir)
+    // An exact workspace JS export is itself evidence of shipped source
+    // under the app profile, even for a dependency-free static $au class.
+    const root = packageInstance.physicalRootDir;
+    const conventionalSource = (authoredCompilerPathSource || this.sourceLayout.shouldAdmitExternalSource(root))
+      && isAuthoredPackageSourceModule(resolvedFileName, root);
+    if (!conventionalSource
       && !this.isWorkspacePackageSource(fromPackageOrigin, packageInstance, moduleSpecifier, resolvedFileName, resolutionMode)) {
       return false;
     }
