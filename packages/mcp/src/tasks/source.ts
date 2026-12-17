@@ -106,7 +106,9 @@ export async function renameTask(
     && (refs.selection !== Selection.Exact || !refs.value.origin)) {
     return finishSourceTask(name, input, projectKey, {
       ...refs, result: Result.Invalid, selection: Selection.NotApplicable, coverage: Coverage.NotApplicable,
-      summary: 'The original rename target is no longer selected. Restart without a cursor.', page: null,
+      summary: page?.cursor != null ? 'The original rename target is no longer selected. Restart without a cursor.'
+        : 'No plan: expectedText requires an exact rename target. ' + diagnosticMessage(refs.summary),
+      page: null,
     }, {}, []);
   }
   if (newName == null || refs.selection !== Selection.Exact || !refs.value.origin) {
@@ -130,9 +132,13 @@ export async function renameTask(
   const token = selectedToken(context, input, activeSource);
   const selectedText = token?.text ?? null;
   if (expectedText != null && expectedText !== selectedText) {
+    // On a fresh refusal the semantic owner may deliberately withhold the
+    // source. Keep its reason, without disclosing any edits for a failed guard.
+    const refusal = selectedText == null && page?.cursor == null && plan.value.reason
+      ? ' ' + diagnosticMessage(plan.summary) : '';
     return finishSourceTask(name, input, projectKey, {
       ...plan, result: Result.Invalid, selection: Selection.NotApplicable, coverage: Coverage.NotApplicable,
-      summary: `No plan: expected ${JSON.stringify(expectedText)}, selected ${selectedText == null ? 'unverified' : JSON.stringify(selectedText)}. Refresh the source location.`,
+      summary: `No plan: expected ${JSON.stringify(expectedText)}, selected ${selectedText == null ? 'unverified' : JSON.stringify(selectedText)}. Refresh the source location.` + refusal,
       page: null,
     }, {}, []);
   }

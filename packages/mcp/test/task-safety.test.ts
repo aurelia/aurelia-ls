@@ -20,7 +20,9 @@ test('rejects unusable selectors before workspace admission can mask the error w
     ['check', { view: 'summary', since: 'other' }, /since/u],
     ['check', { view: 'baseline', page: { size: 0 } }, /baseline/u],
     ['map', { filePath, view: 'files' }, /features/u],
+    ['framework', { view: 'rules', packageName: 'aurelia' }, /view=packages/u],
     ['migration', { compareTo, area: 'i18n' }, /routing only/u],
+    ['migration', { compareTo: '2.0.0-rc.2', offset: 0 }, /filePath/u],
     ['migration', { compareTo, offset: 0 }, /filePath/u],
     ['migration', { compareTo, detail: 'full' }, /siteId/u],
     ['migration', { compareTo: 'installed', view: 'navigation' }, /router proposal/u],
@@ -68,7 +70,16 @@ new Aurelia().register(StandardConfiguration).app({ host: document.body, compone
     app.save('app.ts', start);
     app.save('app.html', '<desk-card display-label.bind="title"></desk-card>');
     app.save('card.ts', card);
-    app.save('card.html', '<em>${labelText}</em>');
+    const markup = '<em id="preview">${labelText}</em>';
+    app.save('card.html', markup);
+    const absent = { workspaceRoot: app.root, filePath: 'card.html', offset: markup.indexOf('preview') };
+    const reference = await ask(absent);
+    const guarded = await ask({ ...absent, expectedText: 'preview', newName: 'title' });
+    expect(guarded.answer).toMatchObject({ result: 'invalid', value: { nextCall: null } });
+    expect(guarded.text).toContain((reference.answer as { summary: string }).summary);
+    expect(guarded.text).not.toContain('Restart without a cursor');
+    expect(guarded.answer).not.toHaveProperty('value.edits');
+    expect(guarded.answer).not.toHaveProperty('value.recheckCall');
     const first = await ask({ ...request, page: { size: 1 } });
     const next = JSON.parse(first.text.match(/^Next call: (.+)$/mu)![1]!);
     const recheck = JSON.parse(first.text.match(/^Recheck call: (.+)$/mu)![1]!);
