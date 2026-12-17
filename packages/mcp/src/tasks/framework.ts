@@ -14,14 +14,14 @@ import { taskWorkspace, type TaskWorkspace } from './scope.js';
 
 interface FrameworkInput extends TaskWorkspace {
   readonly filePath?: string;
-  readonly view?: SemanticBuildProfile['command'] | 'packages';
+  readonly view?: SemanticBuildProfile['command'] | 'packages' | 'rules';
   readonly packageName?: string;
   readonly page?: SemanticRuntimePageInput;
 }
 
 export function validateFramework({ view, page, packageName }: FrameworkInput) {
   if (packageName != null && view !== 'packages') throw new TypeError('Use packageName with view=packages.');
-  if (view && view !== 'packages' && page) throw new TypeError('Omit page for a Vite build or serve profile.');
+  if ((view === 'build' || view === 'serve') && page) throw new TypeError('Omit page for a Vite build or serve profile.');
 }
 
 export function packageCall(input: TaskWorkspace, projectKey: string) {
@@ -67,27 +67,39 @@ export function frameworkTask(
     const answer = context.runtime.buildProfile({ projectKey, command: view, inquiryProfile: 'mcp-orientation' });
     return { answer, text: buildText(answer.value, relative) };
   }
+  const order = view === 'packages' ? { view, packageName } as const : view === 'rules' ? { view } as const : 'sites-first';
   const answer = pageFrameworkReport(context.runtime.frameworkReport({
     projectKey, inquiryProfile: 'mcp-orientation',
-  }), input.page, { maxSize: 50, maxRowsJsonBytes: 12 * 1024 }, view === 'packages' ? { view, packageName } : 'sites-first');
+  }), input.page, { maxSize: 50, maxRowsJsonBytes: 12 * 1024 }, order);
   const { value, page } = answer;
   if (!isFrameworkReviewPage(value) || page == null) return { answer, text: answer.summary };
 
   const { projectRoot, totals } = value;
   const cited = new Set(value.active.observations.map(row => row.rule));
-  // An unknown rule can suppress every observation. Show it even when nothing cites it.
+  // An unknown rule can suppress every observation. Keep examples on the
+  // first page without repeating the entire rule table on every site page.
+  let samples = page.cursor == null ? 2 : 0;
   const active = {
     ...value.active,
-    rules: value.active.rules.filter(rule => rule.state === 'unknown' || cited.has(rule.id)),
+    rules: view ? value.active.rules : value.active.rules.filter(rule => {
+      if (cited.has(rule.id)) return true;
+      if (rule.state !== 'unknown' || !samples) return false;
+      --samples;
+      return true;
+    }),
   };
   const targets = page.cursor == null ? value.targets : [];
   const packagesCall = view === 'packages' && !packageName ? null : packageCall(input, projectKey);
+  const rulesCall = view == null && totals.activeRules > active.rules.length ? {
+    name: 'aurelia_framework', arguments: { ...taskWorkspace(input), projectKey, view: 'rules' },
+  } : null;
   const nextCall = page.nextCursor == null ? null : {
     name: 'aurelia_framework',
     arguments: { ...taskWorkspace(input), filePath, projectKey, view, packageName, page: { size: page.size || 10, cursor: page.nextCursor } },
   };
-  const guidance = view === 'packages' ? value.guidance
-    : 'Rules shown: cited or unresolved. Check each importer. Unknown or absent observations do not verify compatibility. '
+  const guidance = view ? value.guidance
+    : `Project rules shown: ${active.rules.length}/${totals.activeRules} (cited or unresolved examples). `
+    + 'Check each importer. Unknown or absent observations do not verify compatibility. '
     + 'After saving, repeat without page.cursor. aurelia_check uses the active profile.';
   const site = (row: SemanticFrameworkObservation) =>
     `${relative(row.filePath)}@${row.start}..${row.end} [${row.rule}]` + placementText(row.placement, relative);
@@ -101,23 +113,25 @@ export function frameworkTask(
   ];
 
   if (filePath) lines.push('filePath selected this project; it does not filter evidence.');
-  const subject = view === 'packages' ? 'package edges' + (packageName ? ' for ' + JSON.stringify(packageName) : '') : 'evidence rows';
+  const subject = view === 'rules' ? 'active project rules'
+    : view === 'packages' ? 'package edges' + (packageName ? ' for ' + JSON.stringify(packageName) : '') : 'evidence rows';
   lines.push(`Unknown observations: ${totals.unknownObservations}. Page: ${page.returnedRows}/${page.totalRows} ${subject}. `
-    + (view === 'packages' ? 'Workspace-relative paths.' : 'Workspace-relative paths @ UTF-16 start..end (exclusive).'));
+    + (view === 'rules' ? '' : view === 'packages' ? 'Workspace-relative paths.' : 'Workspace-relative paths @ UTF-16 start..end (exclusive).'));
+  if (targets.length) {
+    lines.push('Use aurelia_migration with this projectKey and one compareTo target:',
+      ...targets.map(({ profile, label }) => `  ${profile}: ${label}`));
+  }
+  if (rulesCall) lines.push('All project rules: ' + JSON.stringify(rulesCall));
+  if (packagesCall) lines.push('All project package edges: ' + JSON.stringify(packagesCall));
   for (const row of active.observations) lines.push(`Active ${row.state} ${site(row)}: ${row.message}`);
   for (const row of active.packages) lines.push(...packageEvidence(row, relative));
   for (const rule of active.rules) {
     lines.push(`Active project rule ${rule.id} [${rule.state}]: ${rule.explanation}`);
   }
-  if (targets.length) {
-    lines.push('Use aurelia_migration with this projectKey and one compareTo target:',
-      ...targets.map(({ profile, label }) => `  ${profile}: ${label}`));
-  }
   lines.push(guidance);
-  if (packagesCall) lines.push('All project package edges: ' + JSON.stringify(packagesCall));
   if (nextCall != null) lines.push('Next call: ' + JSON.stringify(nextCall));
   return {
-    answer: { ...answer, value: { ...value, active, targets, guidance, packagesCall, nextCall } },
+    answer: { ...answer, value: { ...value, active, targets, guidance, packagesCall, rulesCall, nextCall } },
     text: lines.map(oneLine).join('\n'),
   };
 }

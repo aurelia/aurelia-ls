@@ -59,7 +59,7 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
         } else {
           prepared = await task(context, selected.projectKey, scope, selected.owner);
           if (name === 'aurelia_migration' || (name === 'aurelia_check' && !filePath)
-            || (name === 'aurelia_framework' && (!('view' in scope) || !scope.view || scope.view === 'packages'))) {
+            || (name === 'aurelia_framework' && (!('view' in scope) || (scope.view !== 'build' && scope.view !== 'serve')))) {
             prepared = withConfigurationNotice(context, selected.projectKey, scope, prepared);
           }
         }
@@ -105,7 +105,7 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
     operation('aurelia_framework', 'Identify the active framework',
       'Inspect active rules and targets, package evidence by importer (view=packages), or Vite build/serve settings. Use aurelia_migration to assess changes.',
       { ...project, filePath: file.optional().describe('Workspace-relative or absolute. Selects a project, not a row filter.'),
-        view: z.enum(['build', 'serve', 'packages']).optional().describe('Packages: installed evidence only. Build/serve: saved Vite configuration, not actual output; omit page.'),
+        view: z.enum(['build', 'serve', 'packages', 'rules']).optional().describe('Packages: installed evidence by importer. Rules: active project settings. Build/serve: saved Vite configuration, not actual output; omit page.'),
         packageName: packageNameSchema,
         page },
       run('aurelia_framework', frameworkTask, validateFramework)),

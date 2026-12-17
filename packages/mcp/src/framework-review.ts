@@ -22,7 +22,7 @@ const targets = (['installed', ...SEMANTIC_FRAMEWORK_TARGETS] as const)
   .map(profile => ({ profile, label: semanticFrameworkProfileLabel(profile) }));
 
 interface FrameworkReviewPage extends SemanticFrameworkReport {
-  readonly view: 'framework' | 'packages';
+  readonly view: 'framework' | 'packages' | 'rules';
   readonly packageName?: string;
   readonly installed: ReturnType<typeof frameworkInstallation>;
   readonly nextCall?: { name: string; arguments: AureliaMcpProjectConfigurationsInput } | null;
@@ -36,6 +36,7 @@ interface FrameworkReviewPage extends SemanticFrameworkReport {
     readonly proposedObservations: number;
     readonly unknownObservations: number;
     readonly activeUnknownRules: number;
+    readonly activeRules: number;
     readonly proposedUnknownRules: number;
   };
   readonly guidance: string;
@@ -78,13 +79,42 @@ function packageGuidance(totalRows: number) {
     + 'Resolution and entry matches do not establish which modules actually run.';
 }
 
+type PageOrder = 'review' | 'sites-first' | { view: 'packages'; packageName?: string } | { view: 'rules' };
+
+function evidenceRows({ active, proposed, changes, unchanged }: SemanticFrameworkReport, order: PageOrder) {
+  if (typeof order === 'object') {
+    if (order.view === 'rules') {
+      return group('activeRule', active.rules)
+        .sort((a, b) => Number(b.row.state === 'unknown') - Number(a.row.state === 'unknown'));
+    }
+    return group('activePackage', active.packages)
+      .filter(({ row }) => order.packageName == null || order.packageName === row.name || order.packageName === row.specifier)
+      .sort((a, b) => priority(a.row) - priority(b.row));
+  }
+  const observations = [
+    ...group('activeObservation', active.observations),
+    ...group('proposedObservation', proposed?.observations ?? []),
+  ];
+  const known = observations.filter(item => item.row.state !== 'unknown');
+  const packages = group('activePackage', active.packages);
+  const sitesFirst = order === 'sites-first' && proposed == null;
+  return [
+    ...group('change', changes),
+    ...observations.filter(item => item.row.state === 'unknown'),
+    ...group('unchanged', unchanged),
+    ...(sitesFirst ? known : packages),
+    ...(sitesFirst ? packages : known),
+    ...group('proposedPackage', proposed?.packages ?? []),
+  ];
+}
+
 /** One window, not a row and byte budget per side. Keep the SR fields and
  * multiplicity, including unknown sites and each package's actual importer. */
 export function pageFrameworkReport(
   answer: SemanticRuntimeAnswer<SemanticFrameworkReport>,
   request: SemanticRuntimePageInput | null | undefined,
   policy: SemanticRuntimePagePolicy,
-  order: 'review' | 'sites-first' | { view: 'packages'; packageName?: string } = 'review',
+  order: PageOrder = 'review',
 ): SemanticRuntimeAnswer<AureliaMcpFrameworkReview> {
   const report = answer.value;
   const { active, proposed, projectKey, projectRoot, changes, unchanged } = report;
@@ -92,34 +122,16 @@ export function pageFrameworkReport(
   const identity = { ...(filter ?? { view: 'framework' as const }), projectKey, projectRoot };
   if (answer.result !== SemanticRuntimeAnswerResult.Answered) return { ...answer, value: identity };
   if (answer.analysisBasis == null) throw new Error('Framework review is missing its source revision.');
-  const observations = [
-    ...group('activeObservation', active.observations),
-    ...group('proposedObservation', proposed?.observations ?? []),
-  ];
-  const unknown = observations.filter(item => item.row.state === 'unknown');
+  const unresolved = (rows: readonly { state: string }[]) => rows.reduce((n, row) => n + Number(row.state === 'unknown'), 0);
   // An unresolved transform may produce no site at all. Count rule gaps
   // independently; never synthesize an active site from a proposed one.
-  const activeUnknownRules = active.rules.filter(row => row.state === 'unknown').length;
-  const proposedUnknownRules = proposed?.rules.filter(row => row.state === 'unknown').length ?? 0;
-  // Without a comparison there are no change/unchanged rows. The site-first
-  // projection still leads with authored evidence, even on large import graphs.
-  const known = observations.filter(item => item.row.state !== 'unknown');
-  const packages = group('activePackage', active.packages);
-  const sitesFirst = order === 'sites-first' && proposed == null;
-  const evidence = filter ? packages
-    .filter(({ row }) => filter.packageName == null || filter.packageName === row.name || filter.packageName === row.specifier)
-    .sort((a, b) => priority(a.row) - priority(b.row)) : [
-    ...group('change', changes),
-    ...unknown,
-    ...group('unchanged', unchanged),
-    ...(sitesFirst ? known : packages),
-    ...(sitesFirst ? packages : known),
-    ...group('proposedPackage', proposed?.packages ?? []),
-  ];
+  const activeUnknownRules = unresolved(active.rules);
+  const proposedUnknownRules = unresolved(proposed?.rules ?? []);
+  const evidence = evidenceRows(report, order);
   // Keep the first read small: both the text and the structured response
   // contain every selected site, not just a three-row preview.
   const input = { size: request?.size ?? 10, cursor: request?.cursor };
-  const { rows, page } = pageSemanticRuntimeRows(evidence, bindSemanticRuntimePageInput(input, {
+  const { rows, page } = pageSemanticRuntimeRows<typeof evidence[number]>(evidence, bindSemanticRuntimePageInput(input, {
     queryKey: JSON.stringify([filter ?? (order === 'review' ? 'framework' : 'framework-sites'),
       answer.analysisBasis.semanticWorkspaceKey, projectRoot, projectKey, proposed?.profile]),
     epochKey: JSON.stringify([answer.analysisBasis.revision, report]),
@@ -144,7 +156,9 @@ export function pageFrameworkReport(
       ...identity,
       installed: frameworkInstallation(active),
       targets: filter ? [] : targets,
-      guidance: filter ? packageGuidance(page.totalRows) : (activeUnknownRules + proposedUnknownRules > 0
+      guidance: filter?.view === 'rules' ? 'Project rule settings, unresolved first. A setting is not a verdict on a site. '
+        + 'Use aurelia_migration with an explicit compareTo to inspect actual observations.'
+        : filter?.view === 'packages' ? packageGuidance(page.totalRows) : (activeUnknownRules + proposedUnknownRules > 0
         ? 'Unknown rules can leave sites unobserved. Check package resolution at the importer before acting on one-sided evidence. '
         : 'Check the intended behavior at each changed site. Unobserved behavior is not verified. ')
         + 'After saving, repeat without page.cursor and run aurelia_diagnostic_overview with the same workspace and projectKey. '
@@ -156,13 +170,14 @@ export function pageFrameworkReport(
         proposedPackages: proposed?.packages.length ?? 0,
         activeObservations: active.observations.length,
         proposedObservations: proposed?.observations.length ?? 0,
-        unknownObservations: unknown.length,
+        unknownObservations: unresolved(active.observations) + unresolved(proposed?.observations ?? []),
         activeUnknownRules,
+        activeRules: active.rules.length,
         proposedUnknownRules,
       },
       active: {
         ...active,
-        rules: filter ? [] : active.rules,
+        rules: filter ? rows.filter(item => item.key === 'activeRule').map(item => item.row) : active.rules,
         packages: rows.filter(item => item.key === 'activePackage').map(item => item.row),
         observations: rows.filter(item => item.key === 'activeObservation').map(item => item.row),
       },
@@ -187,7 +202,8 @@ function site(row: Pick<SemanticFrameworkObservation, 'filePath' | 'start' | 'en
 }
 
 export function isFrameworkReviewPage(value: unknown): value is FrameworkReviewPage {
-  return value != null && typeof value === 'object' && 'view' in value && (value.view === 'framework' || value.view === 'packages')
+  return value != null && typeof value === 'object' && 'view' in value
+    && (value.view === 'framework' || value.view === 'packages' || value.view === 'rules')
     && 'active' in value && 'targets' in value && Array.isArray(value.targets);
 }
 
