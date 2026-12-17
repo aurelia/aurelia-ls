@@ -332,6 +332,49 @@ test('stdio: discover versions, compare the selected root, reject stale evidence
   }
 }, 180_000);
 
+test('a guarded rename preserves open ownership and leads back to the compiler evidence', async () => {
+  const workspaceRoot = mkdtempSync(path.join(tmpdir(), 'aurelia-compiler-guard-'));
+  const client = new Client({ name: 'rename-review', version: '1' });
+  const scope = { workspaceRoot, excludedWorkspaceRoots: ['private'] };
+  type Call = { name: string; arguments: Record<string, unknown> };
+  async function ask(input: Call) {
+    const reply = await client.callTool(input) as CallToolResult;
+    const text = reply.content.map(item => item.type === 'text' ? item.text : '').join('\n');
+    expect(reply.isError, text).not.toBe(true);
+    const answer = reply.structuredContent!.value as SemanticRuntimeAnswer<{ explainCall: Call; packagesCall: Call }>;
+    return { ...answer, text };
+  }
+  try {
+    const root = path.join(workspaceRoot, 'first');
+    const app = writeProject(root, rc2);
+    const script = readFileSync(path.join(root, 'app.ts'), 'utf8').replace('message =', 'reviewName = "fallback"; message =');
+    app.write('app.ts', script);
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [server] }));
+    const plan = { ...scope, newName: 'label', expectedText: 'reviewName' };
+    const token = { filePath: app.file, offset: html.indexOf('${reviewName}') + 2 };
+    const ambiguous = await ask({ name: 'aurelia_rename', arguments: { ...plan, ...token } });
+    expect(ambiguous).toMatchObject({ selection: 'ambiguous', coverage: 'open', value: { nextCall: null } });
+    expect(ambiguous.value).not.toHaveProperty('edits');
+    expect(ambiguous.text).toContain('No edit plan.');
+    const { explainCall } = ambiguous.value;
+    expect(explainCall).toEqual({ name: 'aurelia_explain', arguments: { ...scope, ...token, projectKey: expect.any(String) } });
+    const inspected = await ask(explainCall);
+    expect(inspected.text.split(inspected.summary)).toHaveLength(2);
+    expect(inspected.value).toMatchObject({ uncertainty: { category: 'let-target-unverified' }, selectedMember: null });
+    const member = await ask({ name: 'aurelia_rename', arguments: {
+      ...plan, filePath: 'first/app.ts', offset: script.indexOf('reviewName'),
+    } });
+    expect(member.value).toMatchObject({
+      editBlocker: 'let-target-unverified', edits: [], recheckCall: null, packagesCall: inspected.value.packagesCall,
+    });
+    expect(member.text).toContain(JSON.stringify(member.value.packagesCall));
+    const evidence = await ask(member.value.packagesCall);
+    expect(evidence.value).toMatchObject({ view: 'packages', active: { packages: expect.arrayContaining([
+      expect.objectContaining({ name: '@aurelia/template-compiler', build: expect.objectContaining({ state: 'unavailable' }) }),
+    ]) } });
+  } finally { await client.close(); rmSync(workspaceRoot, { recursive: true, force: true }); }
+}, 90_000);
+
 test('rejects a manifest edit during framework review projection', async () => {
   const workspaceRoot = mkdtempSync(path.join(tmpdir(), 'aurelia-mcp-stale-'));
   const adapter = new AureliaMcpSemanticRuntimeAdapter();
