@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
+import { DeclarationFrameworkHost } from './support/declaration-framework-host.js';
 import { SemanticAppQueryKind, type SemanticTemplateDiagnosticsResult } from '../src/api/contracts.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { frameworkRules } from '../src/framework/release-rules.js';
@@ -140,7 +141,7 @@ test('an app-owned else does not fund a framework observation or a comparison', 
 }, 60_000);
 
 test('a mixed compiler and runtime pair does not fund a confirmed chain migration', async () => {
-  class OlderCompiler extends NodeSemanticRuntimeProjectInputHost {
+  class OlderCompiler extends DeclarationFrameworkHost {
     override readFile(name: string): string | undefined {
       const text = super.readFile(name);
       if (text == null || !name.replaceAll('\\', '/').endsWith('/template-compiler/package.json')) return text;

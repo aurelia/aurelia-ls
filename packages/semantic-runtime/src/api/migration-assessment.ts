@@ -470,6 +470,10 @@ export function assessFrameworkMigration(
   if (!observed.size) limitations.unshift(empty);
   if (active.profile === proposed.profile) limitations.push('This target repeats the active interpretation; it is a control.');
   if (openRules) limitations.push('Unresolved project rules: ' + openRules + '. Individual sites may have stronger evidence.');
+  if (installed.multipleCopies.length) {
+    limitations.push('Several instances of ' + installed.multipleCopies.join(', ')
+      + ' were resolved. Identical versions and files do not guarantee shared service identities. Check startup in each app.');
+  }
   if (installed.versions.length > 1) limitations.push('Mixed installed versions: check the owning importer for each rule.');
   if (installed.linked) limitations.push('Linked packages advertise versions; this does not establish the running revision.');
   if (installed.preview) {

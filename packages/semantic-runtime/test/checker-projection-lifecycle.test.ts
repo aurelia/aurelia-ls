@@ -19,7 +19,8 @@ import {
 import { KernelPublicationDecisionKind } from '../src/kernel/publication.js';
 import { KernelStore } from '../src/kernel/store.js';
 import { SourceSpanRole } from '../src/kernel/address.js';
-import { CheckerTypeProjector } from '../src/type-system/checker-projector.js';
+import { CheckerTypeMemberProjectionPolicy, CheckerTypeProjector } from '../src/type-system/checker-projector.js';
+import { readCheckerMemberValueSurface, readCheckerReferenceSurface } from '../src/type-system/type-surface.js';
 import { CheckerRuntimeObjectMemberAdmissionKind } from '../src/type-system/checker-related-types.js';
 import { CheckerTypeShapeAccess } from '../src/type-system/checker-type-shape-access.js';
 import {
@@ -40,6 +41,83 @@ import {
 } from '../src/type-system/type-shape.js';
 
 describe('checker projection lifecycle', () => {
+  test('keeps lexical private slots distinct without exposing them as string keys', () => {
+    const text = `
+      class Base { #state = 0; }
+      class Panel extends Base {
+        #state = 1;
+        '#state' = 'public';
+        #method() {}
+        get #accessor() { return 1; }
+        private internal = true;
+        protected __call = true;
+        '__@token@1' = true;
+        privateOnly = new Base();
+      }
+      const viewModel = new Panel();`;
+    const store = new KernelStore('private-slot-identity');
+    const lifecycle = new ComputationLifecycleRegistry(store);
+    const programSources = new TypeSystemProgramSourceAuthority(store, lifecycle, 'private-slot-identity');
+    function project() {
+      const { checker, declaration } = checkerFixture(text, 'private-slot-identity', programSources);
+      const type = checker.getTypeAtLocation(declaration.name);
+      const symbols = type.getProperties().filter(symbol => symbol.getName() === '#state');
+      expect(symbols).toHaveLength(3);
+      const run = lifecycle.begin(locus('private-slots'));
+      const projector = new CheckerTypeProjector(store, run);
+      const access = new CheckerTypeShapeAccess(store, projector);
+      const handles = [];
+      for (const memberProjection of [CheckerTypeMemberProjectionPolicy.Eager, CheckerTypeMemberProjectionPolicy.Lazy]) {
+        const owner = projector.ensureProjection({
+          localKey: 'view-model', type, checker, sourceNode: declaration, memberProjection,
+        });
+        expect(owner.members.map(member => member.name)).toEqual(memberProjection === CheckerTypeMemberProjectionPolicy.Eager
+          ? ['#state', 'internal', '__call', '__@token@1', 'privateOnly'] : []);
+        const members = symbols.map(symbol => projector.ensureOwnedMember(owner, symbol));
+        expect(new Set(members.map(member => member.detailHandle)).size).toBe(3);
+        expect(new Set(members.map(member => member.declarationIdentityHandle)).size).toBe(3);
+        for (const [index, member] of members.entries()) {
+          expect(member.declarationIdentityHandle).not.toBeNull();
+          expect(member.carrier?.symbol).toBe(symbols[index]);
+          expect(projector.ensureOwnedMember(owner, symbols[index]!)).toBe(member);
+          handles.push(member.detailHandle);
+        }
+        const keyed = access.memberValueAccess(owner, '#state', 'literal');
+        expect(keyed.member?.carrier?.symbol).toBe(type.getProperty('#state'));
+        expect(keyed.valueType?.display).toBe('string');
+        expect(access.memberWriteAccess(owner, '#state').declarations[0]).toBe(type.getProperty('#state')?.valueDeclaration);
+        expect(access.memberValueAccess(owner, '#method', 'method').member).toBeNull();
+        const child = access.memberValueAccess(owner, 'privateOnly', 'child');
+        expect(readCheckerMemberValueSurface(child.member).hasMembers).toBe(false);
+        expect(child.valueType).not.toBeNull();
+        expect(access.memberValueAccess(child.valueType!, '#state', 'missing').member).toBeNull();
+      }
+      expect(run.commit().state).toBe(ComputationCommitState.Committed);
+      return handles;
+    }
+    const first = project();
+    expect(project()).toEqual(first);
+  });
+
+  test('does not advertise a symbol-only shape or a private method as a string property', () => {
+    const { checker, declaration } = checkerFixture(`
+      class Model {
+        #hide() {}
+        [token] = true;
+      }
+      const viewModel = new Model();
+      declare const token: unique symbol;`);
+    const store = new KernelStore('symbol-only');
+    const run = new ComputationLifecycleRegistry(store).begin(locus('symbol-only'));
+    const projector = new CheckerTypeProjector(store, run);
+    const type = checker.getTypeAtLocation(declaration.name);
+    expect(type.getProperties()).toHaveLength(2);
+    const owner = projector.ensureProjection({ localKey: 'view-model', type, checker, sourceNode: declaration });
+    expect(owner.members.map(member => member.name)).toEqual([]);
+    expect(run.commit().state).toBe(ComputationCommitState.Committed);
+    expect(readCheckerReferenceSurface(store, owner.toReference()).hasMembers).toBe(false);
+  });
+
   test('keeps semantic handles stable while replacing fresh Program carriers atomically', () => {
     const sourceText = `const viewModel = { item: 'Featured' };`;
     const store = new KernelStore('checker-projection-stable-carrier');

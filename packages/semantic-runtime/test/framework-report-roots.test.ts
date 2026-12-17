@@ -157,7 +157,10 @@ test('a cached active-only managed report still proves the warm checker’s unsu
     const session = new ManagedSemanticWorkspaceSession({
       workspaceRoot, projects: [{ rootDir: alpha.root }], projectInputAuthority: new SemanticRuntimeProjectInputAuthority(host),
     });
-    const options = { projectKey: 'alpha', appRetention: 'retain-app', templateAnalysisBreadth: 'app-aggregate' } as const;
+    const options = {
+      projectKey: 'alpha', appRetention: 'retain-app', templateAnalysisBreadth: 'app-aggregate',
+      applicationEntrypointPolicy: 'aggregate-independent-graphs', includeAuthoringTemplates: true,
+    } as const;
     const spy = vi.spyOn(AureliaAppWorldProjectComputationService.prototype, 'prepare');
     try {
       for (const kind of ['app-topology', 'runtime-expression-access-uses'] as const) {
