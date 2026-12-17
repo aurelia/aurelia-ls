@@ -9,6 +9,20 @@ import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 
 type Api = 'computed' | 'computedFrom' | 'watch';
 
+// Named callbacks in the class overload are selected by MethodsOf<T>,
+// independently of the method decorator's WatchableMethod constraint.
+function namedWatchCallback(declaration: ts.Declaration): boolean | undefined {
+  for (const statement of declaration.getSourceFile().statements) {
+    if (!ts.isTypeAliasDeclaration(statement) || statement.name.text !== 'AnyMethod'
+      || !ts.isFunctionTypeNode(statement.type)) continue;
+    const args = statement.type.parameters[0];
+    if (!args?.dotDotDotToken || !args.type || !ts.isArrayTypeNode(args.type)) continue;
+    if (args.type.elementType.kind === ts.SyntaxKind.AnyKeyword) return true;
+    if (args.type.elementType.kind === ts.SyntaxKind.UnknownKeyword) return false;
+  }
+  return undefined;
+}
+
 function typedWatchParameters(type: ts.Type): boolean | undefined {
   // The other overloads decorate classes, not the method receiving values.
   for (const signature of type.getCallSignatures()) {
@@ -124,7 +138,18 @@ export function collectDecoratorTypeSites(
       const decorator = call && ts.isDecorator(call.parent) ? call.parent : null;
       if (decorator && project.compilerOptions.optionsForFile(filePath).experimentalDecorators) return;
       if (api === 'watch') {
-        if (!call || !decorator || !ts.isMethodDeclaration(decorator.parent)) return;
+        if (!call || !decorator) return;
+        if (ts.isClassDeclaration(decorator.parent)) {
+          const handler = call.arguments[1];
+          if (!handler || !ts.isStringLiteralLike(handler)) return;
+          const method = checker.getTypeAtLocation(decorator.parent).getProperty(handler.text)?.valueDeclaration;
+          if (!method || !ts.isMethodDeclaration(method) || !method.parameters.some(p => p.type != null)) return;
+          record('watch-method-types', namedWatchCallback(symbol.declarations[0]!),
+            'A named watch callback must accept unknown arguments. Check typed methods under strict function checking.',
+            'A named watch callback can declare narrower parameter types. This does not verify the value passed at runtime.');
+          return;
+        }
+        if (!ts.isMethodDeclaration(decorator.parent)) return;
         const selector = call.arguments[0];
         if (!call.typeArguments?.length && (!decorator.parent.parameters.length || !selector
           || !checker.getTypeAtLocation(selector).getCallSignatures().length)) return;
