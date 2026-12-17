@@ -300,7 +300,9 @@ export function compareTemplateResourceResolverServiceDetails(
   context: KernelPublicationComparisonContext,
 ): KernelComparablePublicationDecision {
   return combineDecisions(
-    compareContainerService(previous, next, context),
+    compareContainerService(previous, next, context,
+      previous.composeFlushMode?.definition === next.composeFlushMode?.definition
+        && previous.composeFlushMode?.state === next.composeFlushMode?.state),
     compareArrays(previous.resources, next.resources, (left, right) =>
       compareTemplateVisibleResource(left, right, context)),
     compareArrays(previous.lookups, next.lookups, (left, right) =>

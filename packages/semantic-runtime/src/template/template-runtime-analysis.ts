@@ -5,7 +5,7 @@ import {
   DEFAULT_SEMANTIC_APP_ANALYSIS_DEPTH,
   DEFAULT_SEMANTIC_TEMPLATE_ANALYSIS_BREADTH,
   SemanticAppAnalysisDepth,
-  SemanticTemplateAnalysisBreadth,
+  type SemanticTemplateAnalysisBreadth,
   normalizeSemanticAppAnalysisDepth,
   normalizeSemanticTemplateAnalysisBreadth,
   semanticAppAnalysisDepthSatisfies,
@@ -776,6 +776,7 @@ class TemplateRuntimeAnalysisFrame {
         'array-result-reconnect',
         this.request.compilerWorld.compilerTarget === 'post-rc2-preview',
       ),
+      frameworkRuleEnabled(this.request.compilerWorld.frameworkRules, 'computed-method', true),
     ));
   }
 

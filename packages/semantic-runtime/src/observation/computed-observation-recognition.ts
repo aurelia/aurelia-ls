@@ -1,6 +1,8 @@
 import ts from 'typescript';
 
 import type { ProjectBootFrame } from '../boot/frames.js';
+import type { SemanticFrameworkSelection } from '../framework/versions.js';
+import { closedObservationOptions, legacyObservationApi } from './rc-observation-authority.js';
 import type { AddressHandle } from '../kernel/handles.js';
 import {
   readImportedExportName,
@@ -58,12 +60,15 @@ export interface ComputedDecoratorRead {
 export function readComputedObservationSites(
   project: ProjectBootFrame,
   typeSystem: TypeSystemProject,
+  framework?: SemanticFrameworkSelection,
 ): readonly ComputedObservationSite[] {
   return project.sourceFiles.flatMap((source) => {
     const sourceFile = typeSystem.readProgramSourceFileByProjectPath(source.path);
-    return sourceFile == null
-      ? []
-      : readSourceFileComputedObservationSites(source.path, source.addressHandle, sourceFile, typeSystem.checker);
+    if (sourceFile == null || sourceFile.isDeclarationFile) return [];
+    return readSourceFileComputedObservationSites(
+      source.path, source.addressHandle, sourceFile, typeSystem.forSourceFile(sourceFile.fileName).checker,
+      project.compilerOptions.optionsForFile(sourceFile.fileName).experimentalDecorators ? undefined : framework,
+    );
   });
 }
 
@@ -72,6 +77,7 @@ function readSourceFileComputedObservationSites(
   sourceFileAddressHandle: AddressHandle,
   sourceFile: ts.SourceFile,
   checker: ts.TypeChecker,
+  framework?: SemanticFrameworkSelection,
 ): readonly ComputedObservationSite[] {
   const bindings = readSourceImportBindings(
     sourceFile,
@@ -89,7 +95,12 @@ function readSourceFileComputedObservationSites(
         if (computed == null) {
           continue;
         }
-        const dependency = readComputedDependency(computed, memberKind);
+        if (memberKind === ComputedObservationMemberKind.Method && legacyObservationApi(
+          computed.call?.expression ?? decorator.expression, checker, framework, 'computed-method',
+        )) continue;
+        const dependency = memberKind === ComputedObservationMemberKind.Getter
+          ? computedGetterObservation(computed, checker, framework).dependency
+          : readComputedDependency(computed, memberKind);
         sites.push({
           sourcePath,
           sourceFileAddressHandle,
@@ -146,6 +157,28 @@ export function readComputedDecorator(
       directDecorator: true,
     }
     : null;
+}
+
+/** RC.0 stores an empty dependency list as metadata but does not install
+ * a getter-owned observer. ObserverLocator then observes ordinary reads. */
+export function computedGetterObservation(
+  decorator: ComputedDecoratorRead,
+  checker: ts.TypeChecker,
+  framework: SemanticFrameworkSelection | undefined,
+): { dependency: ComputedDependencyRead; accessor: boolean } {
+  const dependency = readComputedDependency(decorator, ComputedObservationMemberKind.Getter);
+  const config = decorator.call?.arguments[0];
+  if (decorator.call != null && config != null && closedObservationOptions(unwrapExpression(config))
+    && legacyObservationApi(decorator.call.expression, checker, framework, 'computed-empty-deps')) {
+    if (dependency.dependencyMode === ComputedObservationDependencyMode.Disabled) {
+      return {
+        dependency: computedDependencyRead(ComputedObservationDependencyMode.ProxyAutoTrack, [], dependency.flush, dependency.deep),
+        accessor: true,
+      };
+    }
+    if (dependency.dependencyMode === ComputedObservationDependencyMode.ProxyAutoTrack) return { dependency, accessor: true };
+  }
+  return { dependency, accessor: false };
 }
 
 export function readComputedDependency(
@@ -307,8 +340,4 @@ function readDeep(
 
 function propertyKeyText(expression: ts.Expression): string | null {
   return propertyKeyRead(expression)?.key ?? null;
-}
-
-function compactKeyReads(values: readonly (ComputedDependencyKeyRead | null)[]): readonly ComputedDependencyKeyRead[] {
-  return values.filter((value): value is ComputedDependencyKeyRead => value != null);
 }

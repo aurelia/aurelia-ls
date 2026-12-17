@@ -9,6 +9,7 @@ import {
 } from '../kernel/publication.js';
 import { localKeyPart } from '../kernel/local-key.js';
 import type { ProjectBootFrame } from '../boot/frames.js';
+import type { SemanticFrameworkSelection } from '../framework/versions.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import {
   RuntimeObservationFrameworkErrorCode,
@@ -47,8 +48,11 @@ export class AstTrackDecoratorIssueMaterializer {
   materialize(
     project: ProjectBootFrame,
     typeSystem: TypeSystemProject,
+    framework?: SemanticFrameworkSelection,
   ): ObservationSourceIssueProjectResult {
-    const publications = readInvalidAstTrackDecoratorSites(project, typeSystem)
+    // A missing decorator export cannot also reject a field with AUR0117.
+    const available = framework?.rules.find(rule => rule.id === 'computed-method')?.state !== 'disabled';
+    const publications = (available ? readInvalidAstTrackDecoratorSites(project, typeSystem) : [])
       .map((site, index) => this.publicationForSite(project, site, index));
 
     const records = publications.flatMap((publication) => publication.records);

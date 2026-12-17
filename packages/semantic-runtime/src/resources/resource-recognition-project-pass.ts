@@ -1,6 +1,7 @@
 import { performance } from 'node:perf_hooks';
 import type { SemanticFrameworkObservation, SemanticFrameworkRule } from '../framework/versions.js';
 import { conventionVersionObservations } from './resource-convention.js';
+import { viteVersionObservations } from './vite-version-observations.js';
 import { HtmlPackageImports } from './html-package-imports.js';
 import { evaluationModuleKey, type ResolvedEvaluationModuleOrigin } from '../evaluation/package-origin.js';
 
@@ -327,7 +328,7 @@ export class ResourceRecognitionProjectPass {
       conventionTransforms,
       packages,
     );
-    const frameworkObservations: SemanticFrameworkObservation[] = [];
+    const frameworkObservations = viteVersionObservations(project.rootDir, conventionTransforms, evaluation);
     const recognize = (source: StaticProjectEvaluationResult['sources'][number],
       contexts: ReadonlyMap<string, ResourceRecognitionContext>) => {
       const sourceStarted = performance.now();

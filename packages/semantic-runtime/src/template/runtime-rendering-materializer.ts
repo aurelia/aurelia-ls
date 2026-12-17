@@ -712,7 +712,7 @@ export class RuntimeRenderingMaterializer {
         instructions: state.input.compiledTemplate.instructions,
         rootController: state.rootController,
         provenanceHandle: state.source.provenanceHandle,
-        host: this.renderHostForState(state),
+        host: this.renderHostForState(state, state.input.compilerWorld),
         renderSurrogate: true,
       } satisfies TemplateRenderingRunRequest)
     );
@@ -1158,7 +1158,7 @@ export class RuntimeRenderingMaterializer {
         instructions: this.instructionsForControllerView(state, compiledTemplate),
         rootController: controller,
         provenanceHandle: state.source.provenanceHandle,
-        host: this.renderHostForState(state),
+        host: this.renderHostForState(state, resource.compilerWorld),
         renderSurrogate: true,
       } satisfies TemplateRenderingRunRequest)
     );
@@ -1579,7 +1579,7 @@ export class RuntimeRenderingMaterializer {
         instructions,
         rootController: syntheticController,
         provenanceHandle: state.source.provenanceHandle,
-        host: this.renderHostForState(state),
+        host: this.renderHostForState(state, resource.compilerWorld),
         renderSurrogate: false,
       } satisfies TemplateRenderingRunRequest)
     );
@@ -1602,6 +1602,7 @@ export class RuntimeRenderingMaterializer {
 
   private renderHostForState(
     state: RuntimeRenderingMaterializationState,
+    compilerWorld: TemplateCompilerWorldEmission,
   ): TemplateRenderingRunHost {
     return {
       allocate: (allocationLocal) => this.allocate(allocationLocal),
@@ -1622,6 +1623,7 @@ export class RuntimeRenderingMaterializer {
           (name, read) => this.measure(state.input, `controller-creation:${name}`, read),
           state.input.projectKey,
           state.input.resourceDefinitions,
+          compilerWorld.resourceResolver,
         );
         if (controller == null) {
           return null;
