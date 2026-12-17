@@ -5,6 +5,7 @@ import type { SemanticFrameworkObservation, SemanticFrameworkSelection } from '.
 import { SourceFileRole } from '../kernel/address.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
+import { declarationOwners } from './rc-declaration-owner.js';
 
 const interfaces = new Set(['ICustomElementViewModel', 'IHydratedCustomElementViewModel', 'ICompileHooks']);
 
@@ -18,15 +19,7 @@ export function collectElementDefineTypeSites(
   selection: SemanticFrameworkSelection,
 ): SemanticFrameworkObservation[] {
   const rule = 'element-define-types';
-  const selected = selection.rules.find(row => row.id === rule);
-  const owners = new Set<string>();
-  for (const edge of selection.packages) {
-    if (edge.name !== '@aurelia/runtime-html' || edge.manifest == null
-      || (edge.role !== 'compiler' && edge.role !== 'other')) continue;
-    const root = path.dirname(edge.manifest);
-    owners.add(canonicalTypeSystemPath(path.join(root, 'dist/types/templating/controller.d.ts')));
-    owners.add(canonicalTypeSystemPath(path.join(root, 'src/templating/controller.ts')));
-  }
+  const owners = declarationOwners(selection, '@aurelia/runtime-html', 'templating/controller');
   if (owners.size === 0) return [];
   const rows: SemanticFrameworkObservation[] = [];
   for (const source of typeSystem.project.sourceFiles) {
@@ -40,8 +33,10 @@ export function collectElementDefineTypeSites(
       const declarations = type.getSymbol()?.declarations;
       if (declarations?.length !== 1) return;
       const declaration = declarations[0]!;
-      if (!ts.isInterfaceDeclaration(declaration) || !interfaces.has(declaration.name.text)
-        || !owners.has(canonicalTypeSystemPath(declaration.getSourceFile().fileName))) return;
+      if (!ts.isInterfaceDeclaration(declaration) || !interfaces.has(declaration.name.text)) return;
+      const readRule = owners.get(canonicalTypeSystemPath(declaration.getSourceFile().fileName));
+      if (!readRule) return;
+      const selected = readRule(rule);
 
       // A patched declaration or an augmentation can disagree with the
       // version/build even when the JavaScript bytes have not changed.

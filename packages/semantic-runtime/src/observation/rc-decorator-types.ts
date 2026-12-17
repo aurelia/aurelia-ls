@@ -6,6 +6,7 @@ import { SourceFileRole } from '../kernel/address.js';
 import { resolveAliasedSymbol } from '../type-system/checker-node-helpers.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
+import { declarationOwners } from './rc-declaration-owner.js';
 
 type Api = 'computed' | 'computedFrom' | 'watch';
 
@@ -73,19 +74,12 @@ export function collectDecoratorTypeSites(
   typeSystem: TypeSystemProject,
   selection: SemanticFrameworkSelection,
 ): SemanticFrameworkObservation[] {
-  const owners = new Map<string, Api>();
-  for (const edge of selection.packages) {
-    if (!edge.manifest || (edge.role !== 'compiler' && edge.role !== 'other')) continue;
-    const api = edge.name === '@aurelia/runtime' ? 'computed'
-      : edge.name === '@aurelia/compat-v1' ? 'computedFrom'
-      : edge.name === '@aurelia/runtime-html' ? 'watch' : null;
-    if (!api) continue;
-    const root = path.dirname(edge.manifest);
-    const stem = api === 'computed' ? 'computed-decorators' : api === 'computedFrom' ? 'compat-computed-from' : 'watch';
-    owners.set(canonicalTypeSystemPath(path.join(root, 'dist/types', stem + '.d.ts')), api);
-    owners.set(canonicalTypeSystemPath(path.join(root, 'src', stem + '.ts')), api);
-  }
-  if (!owners.size) return [];
+  const owners = {
+    computed: declarationOwners(selection, '@aurelia/runtime', 'computed-decorators'),
+    computedFrom: declarationOwners(selection, '@aurelia/compat-v1', 'compat-computed-from'),
+    watch: declarationOwners(selection, '@aurelia/runtime-html', 'watch'),
+  };
+  if (!Object.values(owners).some(group => group.size)) return [];
   const rows: SemanticFrameworkObservation[] = [];
   const { project } = typeSystem;
   const shapes = new Map<ts.Symbol, ReturnType<typeof declarationShape>>();
@@ -119,12 +113,13 @@ export function collectDecoratorTypeSites(
       if (!ref) return;
       const symbol = resolveAliasedSymbol(checker, ref);
       const api = symbol.name;
-      if ((api !== 'computed' && api !== 'computedFrom' && api !== 'watch') || !symbol.declarations?.length
-        || !symbol.declarations.every(d => ts.isFunctionDeclaration(d)
-          && owners.get(canonicalTypeSystemPath(d.getSourceFile().fileName)) === api)) return;
+      if ((api !== 'computed' && api !== 'computedFrom' && api !== 'watch') || !symbol.declarations?.length) return;
+      const declarationFile = symbol.declarations[0]!.getSourceFile();
+      const readRule = owners[api].get(canonicalTypeSystemPath(declarationFile.fileName));
+      if (!readRule || !symbol.declarations.every(d => ts.isFunctionDeclaration(d) && d.getSourceFile() === declarationFile)) return;
 
-      function record(rule: string, observed: boolean | undefined, previous: string, current: string) {
-        const selected = selection.rules.find(row => row.id === rule);
+      const record = (rule: string, observed: boolean | undefined, previous: string, current: string) => {
+        const selected = readRule(rule);
         const known = selected != null && selected.state !== 'unknown'
           && (selected.basis === 'explicit' || observed === (selected.state === 'enabled'));
         rows.push({
@@ -133,7 +128,7 @@ export function collectDecoratorTypeSites(
           message: !known ? 'Cannot verify the installed ' + api + ' declaration. Check the resolved types.'
             : selected.state === 'enabled' ? current : previous,
         });
-      }
+      };
       const call = ts.isCallExpression(node) ? node : null;
       const decorator = call && ts.isDecorator(call.parent) ? call.parent : null;
       if (decorator && project.compilerOptions.optionsForFile(filePath).experimentalDecorators) return;

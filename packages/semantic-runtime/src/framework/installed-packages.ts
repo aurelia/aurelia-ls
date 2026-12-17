@@ -93,6 +93,35 @@ function typeOnly(statement: ts.ImportDeclaration | ts.ExportDeclaration): boole
     && bindings.elements.length !== 0 && bindings.elements.every(row => row.isTypeOnly));
 }
 
+// A facade's type exports can resolve through a private copy, or through
+// checker paths that do not govern its JavaScript imports. Follow only the
+// declaration re-exports used by the source, never the implementation graph.
+function facadeTypeExports(
+  owner: TypeSystemProject,
+  row: SemanticFrameworkPackage,
+  source: ts.StringLiteralLike,
+): readonly ts.StringLiteralLike[] {
+  if (row.kind !== 'type' || row.name !== 'aurelia' || !row.resolvedFile || row.status === 'mismatch') return [];
+  const entry = owner.readProgramSourceFileByHostPath(row.resolvedFile);
+  if (!entry) return [];
+  const parent = source.parent;
+  const imports = ts.isImportDeclaration(parent) ? parent.importClause?.namedBindings
+    : ts.isExportDeclaration(parent) ? parent.exportClause : null;
+  const names = imports && (ts.isNamedImports(imports) || ts.isNamedExports(imports))
+    ? new Set(imports.elements.map(item => (item.propertyName ?? item.name).text)) : null;
+  const exports: ts.StringLiteralLike[] = [];
+  for (const statement of entry.statements) {
+    if (!ts.isExportDeclaration(statement)) continue;
+    const literal = statement.moduleSpecifier;
+    if (!literal || !ts.isStringLiteralLike(literal)
+      || (literal.text !== '@aurelia/runtime-html' && literal.text !== '@aurelia/runtime')) continue;
+    const clause = statement.exportClause;
+    if (names && clause && ts.isNamedExports(clause) && !clause.elements.some(item => names.has(item.name.text))) continue;
+    exports.push(literal);
+  }
+  return exports;
+}
+
 /** Per-generation importer → concrete implementation closure. No evaluation of installed JS.
  * App-root selection uses the importer at the admitted app, not all the decorator imports in the project.
  */
@@ -161,7 +190,11 @@ export class FrameworkPackageGraph {
           const name = frameworkName(edge.specifier) ?? frameworkName(edge.name)
             ?? frameworkName(edge.requested?.match(/^npm:(.+)@[^@]+$/u)?.[1] ?? null);
           if (name == null) return;
-          const row = visit(typeSystem.forSourceFile(sourceFile.fileName), edge, roleFor(name), kind);
+          const owner = typeSystem.forSourceFile(sourceFile.fileName);
+          const row = visit(owner, edge, roleFor(name), kind);
+          for (const literal of facadeTypeExports(owner, row, source)) {
+            visit(owner, owner.readImportPackageEdge(literal), 'other', 'type');
+          }
           if (kind === 'value' && (row.role === 'tooling' || (canProvideCompiler && row.role === 'compiler'))) {
             roots.set(source.getStart(sourceFile), row);
           }
