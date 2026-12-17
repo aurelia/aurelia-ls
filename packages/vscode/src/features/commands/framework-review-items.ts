@@ -14,7 +14,7 @@ interface Choice extends QuickPickItem {
 }
 
 export interface ReviewItem extends QuickPickItem {
-  readonly show?: "all" | "uncertain" | "navigation";
+  readonly show?: "all" | "uncertain" | "navigation" | "recheck";
   readonly explanation?: string;
   readonly source?: ReviewLocation | null;
 }
@@ -112,6 +112,7 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
       ].join("\n\n"),
     });
   }
+  if (!routerOnly) items.push({ label: "Recheck", detail: "Refresh this review after an edit or package change.", show: "recheck" });
   if (!routerOnly && configuration != null) {
     const { source, applicationState, diagnosticCount } = configuration;
     items.push({

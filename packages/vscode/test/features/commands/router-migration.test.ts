@@ -292,7 +292,8 @@ test.each(["open", "back", "other project", "active changed", "other pin", "wron
       { id: "native-text", state: "unknown", explanation: "Not part of this comparison" },
     ], summary: "" },
     proposed: { profile: target, label: "Updated #2595", revision: index.targetRevision, rules: [], summary: "" },
-    installed: { versions: ["2.0.0-rc.2"], linked: false, unresolved: 0 }, coverage: "open", areas: [],
+    installed: { versions: ["2.0.0-rc.2"], linked: false, unresolved: 0, unverified: 0, conflicts: 0,
+      preview: false, multipleCopies: [], summary: "Advertised RC.2" }, coverage: "open", areas: [],
     counts: { changed: 1, unknown: 0, gap: 0, unchanged: 0 }, summary: "One changed rule site",
     limitations: ["Do not add counts."], rows: [{
       id: "lazy", status: "changed", rule: "router.lazy-factory", area: "routing", title: "Route factory timing",
