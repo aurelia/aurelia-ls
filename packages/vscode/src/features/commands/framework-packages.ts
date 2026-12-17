@@ -9,13 +9,14 @@ export function advertised({ versions }: Installation): string {
   return (versions.length === 1 ? "Advertised: " : "Mixed manifests: ") + versions.join(", ");
 }
 
-export function importWarnings(info: Installation): string {
+export function importWarnings(info: Installation, packages: readonly Edge[]): string {
   return [
     info.remapped?.length && "Vite may redirect imports",
+    packages.some(edge => edge.viteAliasRisk) && "Check possible Vite alias",
     info.conflicts && `${info.conflicts} JS conflict${info.conflicts === 1 ? "" : "s"}`,
     info.preview && "PR build requested",
     info.variantIssues && `${info.variantIssues} other entry file${info.variantIssues === 1 ? "" : "s"} to check`,
-    info.multipleCopies.length && "Multiple copies",
+    info.multipleCopies.length && `Multiple copies: ${info.multipleCopies.join(", ")}`,
     info.unresolved && `${info.unresolved} unresolved`,
     info.linked && "Linked",
     info.unverified && `${info.unverified} unverified import${info.unverified === 1 ? "" : "s"}`,
@@ -23,7 +24,7 @@ export function importWarnings(info: Installation): string {
 }
 
 export function packageSummary(info: Installation, packages: readonly Edge[]): string {
-  const issues = importWarnings(info);
+  const issues = importWarnings(info, packages);
   if (issues) return `${advertised(info)} · ${issues}`;
   const runtime = packages.filter(edge => edge.kind !== "type");
   if (!runtime.length || !runtime.every(edge => edge.build?.state === "matched")) return advertised(info);
@@ -34,7 +35,7 @@ function implementation({ kind, build }: Edge): string {
   if (kind === "type") return "Types only · not a runtime import";
   switch (build?.state) {
     case "matched":
-      return build.matches.length > 1 ? `JS shared by ${build.matches.join(", ")}` : "JS matches advertised release";
+      return build.matches.length > 1 ? `Selected JS shared by ${build.matches.join(", ")}` : "Selected JS matches";
     case "conflict": return `JS conflicts with manifest · matches ${build.matches.join(", ")}`;
     case "unrecognized": return "JS not recognized";
     default: return "JS not verified";
@@ -51,16 +52,19 @@ export function packageItem(edge: Edge, active: string): ReviewItem {
   const variants = edge.build?.variantIssues;
   const parts = edge.importer.split(/[\\/]/u);
   const lastPackage = parts.lastIndexOf("node_modules");
-  const from = lastPackage < 0 ? edge.importer : parts.slice(lastPackage + 1).join("/");
-  const command = edge.viteRemap === "both" ? "build and serve" : edge.viteRemap;
-  const alias = command && `Vite alias (${command})`;
+  const from = lastPackage >= 0 ? parts.slice(lastPackage + 1).join("/")
+    : parts.length > 4 ? `…/${parts.slice(-3).join("/")}` : edge.importer;
+  const command = (mode: NonNullable<Edge["viteRemap"]>) => mode === "both" ? "build and serve" : mode;
+  const alias = edge.viteRemap && `Vite alias (${command(edge.viteRemap)})`;
+  const possible = edge.viteAliasRisk && `Possible Vite alias (${command(edge.viteAliasRisk)})`;
   const qualifiers = [
-    alias,
+    alias, possible,
     edge.previewRequest && "PR request", variants?.length && "Check other entries", edge.status !== "resolved" && edge.status,
     edge.linked && "linked", edge.mode, edge.role, edge.kind,
   ].filter(Boolean).join(" · ");
   const lines = [
     alias && `${alias} may redirect this import. The analyzer doesn't follow that alias. Check which file Vite actually loads.`,
+    possible && `${possible}: the analyzer cannot tell whether the pattern matches this import. Check which file Vite actually loads.`,
     `Manifest: ${edge.name ?? "name unavailable"} · ${declared} · ${edge.status}`,
     `Requested: ${request}`,
     basis,
@@ -75,12 +79,13 @@ export function packageItem(edge: Edge, active: string): ReviewItem {
   ];
   return {
     label: `${label} · ${declared}`, description: qualifiers,
-    detail: [alias && "Check Vite resolution", basis, variants?.join(", "), `from ${from}`].filter(Boolean).join(" · "),
+    detail: [(alias || possible) && "Check Vite resolution", basis, variants?.length && `Check ${variants.join(", ")}`, `from ${from}`]
+      .filter(Boolean).join(" · "),
     explanation: lines.filter(Boolean).join("\n\n"),
   };
 }
 
 export function needsReview(edge: Edge): boolean {
-  return edge.kind !== "type" && (edge.status !== "resolved" || !!edge.previewRequest || !!edge.viteRemap || edge.linked || !!edge.build?.variantIssues?.length
+  return edge.kind !== "type" && (edge.status !== "resolved" || !!edge.previewRequest || !!edge.viteRemap || !!edge.viteAliasRisk || edge.linked || !!edge.build?.variantIssues?.length
     || edge.build?.state !== "matched");
 }

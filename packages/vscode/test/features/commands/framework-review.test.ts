@@ -38,7 +38,7 @@ test("warns before proposing a target and separates a redacted PR request from t
   expect(choices[0]?.description).toMatch(/truncated.*unsaved/u);
   expect(choices[0]?.detail).toContain(rc2);
   expect(choices[0]?.detail).not.toContain("9.0.0");
-  expect(choices[1]?.description).toMatch(/JS conflict.*PR build requested.*Multiple copies/u);
+  expect(choices[1]?.description).toMatch(/JS conflict.*PR build requested.*Multiple copies: @aurelia\/template-compiler/u);
   const items = frameworkReviewItems(vscode, active, true, uri);
   const records = items.packages.filter(item => item.explanation);
   expect(records).toHaveLength(3);
@@ -89,6 +89,22 @@ test.each(["build", "serve", "both"] as const)("warns about a %s Vite remap even
   expect(item.explanation).toMatch(/Vite alias[\s\S]+doesn't follow[\s\S]+Selected file matches/u);
 });
 
+test("keeps a possible alias distinct from a resolved Vite redirect and an entry mismatch", () => {
+  const active: FrameworkReview = {
+    ...review, active: { ...review.active, packages: [{
+      ...edge, viteAliasRisk: "serve", build: { state: "matched", matches: [rc2], reason: "Selected file matches." },
+    }] },
+  };
+  expect(frameworkChoices(active)[0]?.detail).toContain("Check possible Vite alias");
+  const items = frameworkReviewItems(vscode, active, false, uri);
+  expect(items.packages[1]?.label).toBe("Check these imports");
+  const item = items.packages[2]!;
+  expect(item.description).toContain("Possible Vite alias (serve)");
+  expect(item.detail).toContain("Selected JS matches");
+  expect(item.explanation).toContain("cannot tell whether the pattern matches");
+  expect(item.explanation).not.toContain("conflict");
+});
+
 test("warns about a different build condition without declaring the selected file a conflict", () => {
   const variants = ["dist/esm/index.dev.mjs", "package.json"];
   const active = { ...review, installed: { ...review.installed, variantIssues: 2 },
@@ -100,11 +116,55 @@ test("warns about a different build condition without declaring the selected fil
   const items = frameworkReviewItems(vscode, active, false, uri);
   expect(items.packages[1]?.label).toBe("Check these imports");
   const item = items.packages[2]!;
-  expect(item.detail).toContain("JS matches advertised release");
-  expect(item.detail).toContain("dist/esm/index.dev.mjs");
+  expect(item.detail).toContain("Selected JS matches · Check dist/esm/index.dev.mjs, package.json");
   expect(item.description).toContain("Check other entries");
   expect(item.explanation).toContain("Verify the development server");
   expect(item.explanation).not.toContain("conflict");
+});
+
+test("keeps app importers distinguishable in a short row and complete in details", () => {
+  const root = "R:\\host\\workspace\\deep\\app\\src\\";
+  const packages = ["main.ts", "app.ts"].map(name => ({ ...edge, importer: root + name }));
+  const active = { ...review, active: { ...review.active, packages } };
+  const rows = frameworkReviewItems(vscode, active, false, uri).packages.filter(row => row.explanation);
+  expect(rows).toHaveLength(2);
+  for (const [i, name] of ["main.ts", "app.ts"].entries()) {
+    expect(rows[i]?.detail).toContain("from …/app/src/" + name);
+    expect(rows[i]?.explanation).toContain(root + name);
+  }
+});
+
+test("a filtered same-site reading keeps its edit caution without flagging a stable sibling of the same rule", () => {
+  const source = { uri, contentRevision: "text", documentVersion: 1, range: null };
+  const reading = {
+    source, state: "known", rule: "let-underscores", value: "order_id", excerpt: "order_id",
+    message: "Selected spelling.", unverifiedTarget: true,
+  } as const;
+  const active: FrameworkReview = {
+    ...review, active: { ...review.active, observations: [reading,
+      { ...reading, unverifiedTarget: undefined, excerpt: "order-label", value: "orderLabel" }] },
+  };
+  const site = {
+    id: "first", area: "templates", status: "unchanged", title: "Binding", rule: reading.rule, source, excerpt: reading.excerpt,
+    before: reading.value, after: reading.value, why: "The readings agree.", review: "Check uses.", unverifiedTarget: true,
+  } as const;
+  const assessment: FrameworkMigrationReview = {
+    ...review, status: "assessment", scope: "framework", proposed: { ...review.active, profile: rc2, label: "RC.2" },
+    areas: [], limitations: [], coverage: "open", counts: { changed: 0, unchanged: 2, unknown: 0, gap: 0 },
+    rows: [site, { ...site, id: "second", unverifiedTarget: undefined, excerpt: "order-label", before: "orderLabel", after: "orderLabel" }],
+  };
+  for (const review of [active, assessment]) {
+    const items = frameworkReviewItems(vscode, review, false, uri);
+    for (const scope of [items.all, items.file]) {
+      const risky = scope.find(item => item.label === "order_id")!;
+      expect(risky.description).toContain("not verified for rename");
+      if (review === assessment) expect(risky.description).toMatch(/^Unchanged · not verified for rename/u);
+      expect(risky.explanation).toContain("Not verified for rename. Check which template compiler");
+      const control = scope.find(item => item.label === "order-label")!;
+      expect(control.description).not.toContain("not verified");
+      expect(control.explanation).not.toContain("Not verified");
+    }
+  }
 });
 
 test("file focus keeps repeated sites, without moving project gaps or unavailable locations into the file", () => {
