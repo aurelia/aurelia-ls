@@ -4,73 +4,47 @@ Follow a binding from HTML into JavaScript or TypeScript, or start with a
 component and find the templates that use it. The VS Code extension and
 the local MCP server for coding agents share the same analyzer.
 
-[Install the VS Code extension (0.6.0)](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2) · [Set up MCP (0.4.0)](packages/mcp/README.md#install-the-published-release) · [In your own app](#in-your-own-app)
+[Install the VS Code extension (0.6.0)](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2) · [Set up MCP (0.4.0)](packages/mcp/README.md#install-the-published-release) · [Try the CLI](packages/mcp/README.md#try-the-cli) · [What’s new](CHANGELOG.md)
 
-## Friday on screen, Thursday in the CSV
+## In your own app
 
-In the [sample app](docs/getting-started.md), you move the calendar
-from Thursday to Friday. The daily report still exports Thursday's shipments.
+- **VS Code:** On a custom element tag, press **F12** to open its class
+  or **Shift+F12** to find its uses. Hover over a bound attribute to see
+  which way the value flows.
+- **MCP:** [Connect your client](packages/mcp/docs/providers/README.md)
+  and ask your agent to [trace a binding](packages/mcp/README.md#ask-about-a-binding).
+  `aurelia_map` shows which class each tag uses. `aurelia_explain` tells
+  you whether the caller inherits the default binding mode or overrides it.
 
-You could make the binding two-way in the report or make two-way the
-default on the shared calendar. Both fixes produce identical CSVs. The
-difference shows up in **Schedule**, before anyone clicks **Apply date**.
+VS Code sees unsaved edits. The [MCP server](packages/mcp/README.md) and
+CLI read saved files without editing them or running your app.
 
-The bug appeared when the report [stopped registering its own calendar](docs/getting-started.md#how-did-the-daily-report-ever-work).
-Its [template](fixtures/report-export/src/daily-report.html) didn't change:
+[Check what a form writes](docs/getting-started.md#check-a-binding-in-your-own-app) · [Preview a rename](packages/vscode/README.md#rename) · [Compare diagnostics across saves](packages/mcp/docs/task-comparison.md#compare-saved-checks)
+
+## Which templates use this component?
+
+Two templates can use the same tag for different components. In the
+sample app, the daily report switched to the shared date picker when it
+[dropped a local registration](docs/getting-started.md#how-did-the-daily-report-ever-work).
+Its [HTML](fixtures/report-export/src/daily-report.html) didn't change:
 
 ```html
 <date-picker value.bind="day"></date-picker>
 ```
 
-A text search for `date-picker` finds the same three templates before
-and after that edit. Here's what VS Code finds on the unchanged line:
+A text search still finds `date-picker` in the same three templates.
+Here’s what the tools find on that line:
 
-| In `daily-report.html` | With the local registration | Without it (the sample) |
-| --- | --- | --- |
-| **F12** on `date-picker` | [ReportCalendar](fixtures/report-export/src/report-calendar.ts) | [SharedCalendar](fixtures/report-export/src/shared-calendar.ts) |
-| Hover over `value` | Two way | To view |
-| **Shift+F12** on `date-picker` | One template | Three templates, including [Schedule](fixtures/report-export/src/schedule.html) |
+| At this tag | Before → now |
+| --- | --- |
+| Component | [ReportCalendar](fixtures/report-export/src/report-calendar.ts) → [SharedCalendar](fixtures/report-export/src/shared-calendar.ts) |
+| Templates using that component | One → three |
+| Binding mode for `value` | Two way → to view |
 
-The shared calendar takes its starting date from `day`. Picking Friday
-changes the calendar's `value`, but the [exporter](fixtures/report-export/src/daily-report.ts)
-still reads Thursday from `day`.
+The picker shows the date you choose, but it no longer updates `day`.
+The report exports the old date.
 
-Ask your agent to find `date-picker` with `aurelia_map`. Then
-[look up references to **`value`**](docs/agent-workflows.md#check-the-agents-findings)
-on that same line using `aurelia_rename` without `newName`.
-One leads to [`Schedule.apply()`](fixtures/report-export/src/schedule.ts):
-
-```ts
-this.nextRun = this.picker.value;
-```
-
-Schedule uses `value.bind="nextRun"`. With a two-way default, browsing
-to Friday changes **Next run** immediately. Fix just the report and
-Schedule waits for confirmation. A test that checks the date only after
-clicking **Apply date** passes either way.
-
-[Fix the daily report](docs/getting-started.md) · [Review the proposed default with an agent](docs/agent-workflows.md)
-
-## In your own app
-
-- **VS Code:** Press **Shift+F12** on a tag and hover over the bound
-  attribute at each use. Turn on `aurelia.inlayHints.bindingMode` to see
-  binding directions inline. Before renaming a property across files,
-  [preview the edits](packages/vscode/README.md#rename). If a warning
-  disappears, run **Aurelia: Check Active File** to see whether the
-  editor still checks the template.
-- **MCP:** [Connect your client](packages/mcp/docs/providers/README.md)
-  and use `aurelia_explain` to check which callers inherit the default
-  and which override it. You can also [use the CLI](packages/mcp/README.md#try-the-cli).
-  The [server](packages/mcp/README.md) reads
-  saved files without editing them or running your app. VS Code sees
-  unsaved changes too.
-
-If a form edits an object, [check what it writes](docs/getting-started.md#check-a-binding-in-your-own-app).
-A one-way binding won't pass a replacement `address` back to the parent,
-but both components can still change `address.city` on the same object.
-
-[VS Code reference](packages/vscode/README.md) · [Extension changelog](packages/vscode/CHANGELOG.md) · [Project configuration](docs/project-configuration.md)
+[Fix the report in the sample app](docs/getting-started.md) · [Review a change to the shared default with an agent](docs/agent-workflows.md)
 
 ## Before you upgrade
 
@@ -80,9 +54,15 @@ in VS Code or use `aurelia_framework` and `aurelia_migration` in MCP.
 A [router comparison](docs/router-migration.md#check-all-placements-before-changing-a-shared-source)
 can show why a shared link would break under just one parent.
 
+[VS Code reference](packages/vscode/README.md) · [Extension changelog](packages/vscode/CHANGELOG.md) · [Project configuration](docs/project-configuration.md)
+
 ## Working from source
 
-[Build the tools](docs/development.md) · [Architecture](docs/architecture.md) · [Choosing a test](docs/testing.md) · [Changelog](CHANGELOG.md)
+The [language server](packages/language-server) connects VS Code to the
+[semantic runtime](packages/semantic-runtime/README.md) shared with MCP
+and the CLI.
+
+[Build the tools](docs/development.md) · [Architecture](docs/architecture.md) · [Choosing a test](docs/testing.md)
 
 ## License
 
