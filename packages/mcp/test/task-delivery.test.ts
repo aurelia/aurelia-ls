@@ -65,6 +65,7 @@ test('the default server and CLI deliver the same selected facts and text', asyn
       { name: 'aurelia_check', arguments: { view: 'summary' } },
       { name: 'aurelia_map', arguments: { filePath: 'src/product-card.html' } },
       { name: 'aurelia_rename', arguments: { filePath: position.filePath, offset: 230, newName: 'public-label' } },
+      { name: 'aurelia_framework', arguments: { view: 'packages', packageName: '@aurelia/runtime-html' } },
     ].map(request => ({ ...request, arguments: { ...request.arguments, workspaceRoot: root } }));
     const request = requests[0]!;
     const replies = [await ask(client, request.name, request.arguments)];
@@ -159,6 +160,21 @@ test('project tasks refuse ambiguous and foreign owners, and an old edit page ca
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [server], cwd: workspaceRoot }));
     const projects = await ask(client, 'aurelia_check', { workspaceRoot });
     expect(projects.data.value).toMatchObject({ selection: 'ambiguous' });
+    const packages = { workspaceRoot, view: 'packages', packageName: 'aurelia', page: { size: 0 } };
+    const ambiguous = await ask(client, 'aurelia_framework', packages);
+    expect(ambiguous.data.value).toMatchObject({ selection: 'ambiguous', value: { view: 'projects' } });
+    expect(ambiguous.text).toContain('aurelia_framework was not run');
+    await ask(client, 'aurelia_framework', { workspaceRoot, packageName: 'aurelia' }, true);
+    const scoped = await ask(client, 'aurelia_framework', { ...packages, projectKey: 'second' });
+    expect(scoped.data.value).toMatchObject({ page: { returnedRows: 0 }, value: {
+      view: 'packages', projectKey: 'second', packageName: 'aurelia', active: { packages: [] },
+    } });
+    const pick = JSON.parse(scoped.text.match(/^Next call: (.+)$/m)![1]!);
+    const edges = await ask(client, pick.name, pick.arguments);
+    expect(edges.text).toContain('second/src/');
+    expect(edges.text).not.toContain('first/src/');
+    const staleProject = await ask(client, pick.name, { ...pick.arguments, projectKey: 'first' });
+    expect(staleProject.data.value).toMatchObject({ result: 'invalid' });
     const args = { ...rename.arguments, filePath: 'second/' + position.filePath, workspaceRoot, page: { size: 1 } };
     const first = await ask(client, rename.name, args);
     expect(first.data.value).toMatchObject({ selection: 'exact', page: { returnedRows: 1, totalRows: 2 } });

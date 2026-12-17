@@ -402,7 +402,7 @@ function observationIssueSuggestion(
           memberName: issue.subjectName,
           typeDisplay: null,
         },
-        summary: 'Make the called method trackable with @computed/@astTrack, convert it to an observable getter, or bind the dependency directly.',
+        summary: 'Use an observable getter, bind the dependency directly, or use @computed/@astTrack if the runtime supports method tracking.',
         targetMemberName: issue.subjectName,
         ownerTypeDisplay: null,
         valueTypeDisplay: null,

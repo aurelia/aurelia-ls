@@ -9,6 +9,12 @@ import { collectConstructorObservations } from '../template/constructor-observat
 import { collectNativeTextObservations } from '../template/native-text-observations.js';
 import { collectLetObservations } from '../template/let-observations.js';
 import { collectReactivityObservations } from '../observation/framework-reactivity.js';
+import { observeCompositionRules } from '../observation/rc-compose.js';
+import { collectElementDefineTypeSites } from '../observation/rc-compose-types.js';
+import { collectDecoratorTypeSites } from '../observation/rc-decorator-types.js';
+import { collectRcObservationSites, collectRcShowSites } from '../observation/rc-observation-sites.js';
+import { collectPluginSites, collectVirtualRepeatSites } from '../observation/rc-plugins.js';
+import { collectDiObservations } from '../di/framework-observations.js';
 import { collectLinkedElseObservations } from '../template/linked-else-observations.js';
 import { collectOptionalAncestorObservations } from '../template/optional-ancestor-observations.js';
 import { performance } from 'node:perf_hooks';
@@ -455,7 +461,15 @@ export class AureliaAppWorldProjectEmission {
       ...this.preTemplate.framework,
       observations: [
         ...this.resources.frameworkObservations,
+        ...collectDiObservations(this.store, this.typeSystem, this.preTemplate.framework, this.appWorld.diWorld.issues),
+        ...collectElementDefineTypeSites(this.typeSystem, this.preTemplate.framework),
+        ...collectDecoratorTypeSites(this.typeSystem, this.preTemplate.framework),
+        ...collectRcObservationSites(this.project, this.typeSystem, this.preTemplate.framework, this.runtimeEffects, this.store),
+        ...collectPluginSites(this.project, this.typeSystem, this.preTemplate.framework),
         ...this.templates.resources.flatMap(resource => [
+          ...observeCompositionRules(this.store, resource, dir),
+          ...collectRcShowSites(this.store, resource, dir),
+          ...collectVirtualRepeatSites(this.store, resource, dir),
           ...collectI18nObservations(this.store, resource, dir, this.i18n),
           ...collectKeyMappingObservations(this.store, resource, dir),
           ...collectConstructorObservations(this.store, resource, dir),
@@ -690,9 +704,6 @@ class AureliaAppWorldProjectConstructionFrame {
       new CheckerTypeProjector(this.store, this.publication),
     );
     const evaluationIssues = this.materializeEvaluationIssues(evaluation, typeSystem);
-    const sourceObservation = this.materializeObservationSourceIssues(typeSystem);
-    const computedObservation = this.materializeComputedObservationDefinitions(typeSystem);
-    const computedObserverSources = this.materializeComputedObserverSources(typeSystem, sourceExpressionWorld);
     const classDependencies = new DiClassDependencyProjectView(evaluation, typeSystem);
     const runtimeEffects = this.materializeRuntimeEffects(typeSystem, sourceExpressionWorld, classDependencies);
     const proxyObservableEscapes = this.materializeProxyObservableEscapes(typeSystem);
@@ -716,6 +727,9 @@ class AureliaAppWorldProjectConstructionFrame {
       this.publication, this.project, capture(), this.frameworkProfile, configuration.readConfiguration(), evaluation,
       resources.conventionRules,
     );
+    const sourceObservation = this.materializeObservationSourceIssues(typeSystem, framework.project);
+    const computedObservation = this.materializeComputedObservationDefinitions(typeSystem, framework.project);
+    const computedObserverSources = this.materializeComputedObserverSources(typeSystem, sourceExpressionWorld, framework.project);
     const appWorld = this.composeAppWorld(configuration, resources, resourceIndex, typeSystem, framework);
     const routerOptions = this.materializeRouterOptions(configuration, appWorld);
     const routes = this.convergeRouteConfigs(routeConfigContributions, resourceIndex, configuration, routerOptions);
@@ -921,7 +935,6 @@ class AureliaAppWorldProjectConstructionFrame {
       routeContexts,
       routeRecognizer,
       routerOptions,
-      configuration,
       stateBase,
       appWorld,
       serviceRoots,
@@ -1047,11 +1060,12 @@ class AureliaAppWorldProjectConstructionFrame {
 
   private materializeObservationSourceIssues(
     typeSystem: TypeSystemProject,
+    framework: SemanticFrameworkSelection,
   ): ObservationSourceIssueProjectResult {
     return this.measure('observation-source-issues', () =>
       mergeObservationSourceIssueProjectResults([
-        new AstTrackDecoratorIssueMaterializer(this.store, this.publication).materialize(this.project, typeSystem),
-        new ComputedDecoratorIssueMaterializer(this.store, this.publication).materialize(this.project, typeSystem),
+        new AstTrackDecoratorIssueMaterializer(this.store, this.publication).materialize(this.project, typeSystem, framework),
+        new ComputedDecoratorIssueMaterializer(this.store, this.publication).materialize(this.project, typeSystem, framework),
         new ObservableDecoratorIssueMaterializer(this.store, this.publication).materialize(this.project, typeSystem),
       ])
     );
@@ -1092,21 +1106,24 @@ class AureliaAppWorldProjectConstructionFrame {
 
   private materializeComputedObservationDefinitions(
     typeSystem: TypeSystemProject,
+    framework: SemanticFrameworkSelection,
   ): ComputedObservationProjectResult {
     return this.measure('computed-observation-definitions', () =>
-      new ComputedObservationMaterializer(this.store, this.publication).materialize(this.project, typeSystem)
+      new ComputedObservationMaterializer(this.store, this.publication).materialize(this.project, typeSystem, framework)
     );
   }
 
   private materializeComputedObserverSources(
     typeSystem: TypeSystemProject,
     expressionWorld: CheckerExpressionTypeWorld,
+    framework: SemanticFrameworkSelection,
   ): ComputedObserverSourceProjectResult {
     return this.measure('computed-observer-sources', () =>
       new ComputedObserverSourceMaterializer(this.store, this.publication).materialize(
         this.project,
         typeSystem,
         expressionWorld,
+        framework,
       )
     );
   }

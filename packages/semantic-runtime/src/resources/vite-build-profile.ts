@@ -12,6 +12,7 @@ import {
   type EvaluationObjectValue, type EvaluationValue,
 } from '../evaluation/values.js';
 import { isExactRuntimeTemplatePath } from './runtime-template-path.js';
+import { viteDecoratorRequest, viteHtmlRequest } from './vite-version-observations.js';
 import {
   ConventionPluginOptionsState,
   defaultViteConfigs,
@@ -125,6 +126,23 @@ export function projectViteBuildProfile(
     'Cannot verify convention reach. Check enableConventions and the include/exclude filters.', plugin.call);
   const note = conventions === false ? ' Conventions disabled.' : '';
   if (plugin.providerModuleSpecifier === '@aurelia/vite-plugin') {
+    // This configuration-only query cannot prove the installed plugin or the
+    // resolved Oxc host. Keep upgrade guidance conditional, not a build error.
+    const { pre, transform, source } = viteDecoratorRequest(plugin);
+    if (pre === false && transform !== false) {
+      report('AURELIA_DECORATOR_ORDER', 'info',
+        'The RC.2 plugin rejects pre: false when standard decorator transformation is enabled'
+        + (transform === true ? ' explicitly.' : ' (the Vite 8 default).')
+        + ' Check the installed plugin. Remove pre: false or supply a compatible custom transform and disable the built-in one.',
+        source);
+    }
+    const { production, custom, modeSite } = viteHtmlRequest(plugin, resolved);
+    if (!custom && production != null && production !== (command === 'build')) {
+      report('AURELIA_HTML_MODE', 'info',
+        'In this mode, the RC.0 and RC.1 HTML import hook differs from RC.2, which follows the Vite command.'
+        + ' Check the installed plugin and verify template imports with the actual ' + command + ' invocation.',
+        modeSite);
+    }
     return result('jit', 'Official Aurelia JIT plugin.' + note, plugin.call, plugin, {
       conventions, compilationMode: null, runtimeConfiguration: null, compilerTarget: null,
       runtimeTemplates: null, runtimeTemplateCount: null, frameworkLinks: null,

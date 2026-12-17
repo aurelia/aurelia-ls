@@ -8,22 +8,23 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { stageVersionApp, stageVersionWorkspace, versionPackages } from './release-workspace.mjs';
+import { assertRuns, checkPublishedPackage, nativePlan, published, revisions } from './release-versions-matrix.mjs';
 
 const { values } = parseArgs({ options: {
   offline: { type: 'boolean' },
   browser: { type: 'boolean' },
+  census: { type: 'string' },
   master: { type: 'string' },
   redesign: { type: 'string' },
   corrected: { type: 'string' },
 } });
-const revisions = {
-  master: 'af62886741e5f4fbf6a7ca386565c163cd03e374',
-  redesign: '1f1641b78b8b0eb275c96f7ff66f57f2c8d1e423',
-  corrected: 'a46dfd25650105672933a1769d71f0c33fce3a5c',
-};
 const read = file => JSON.parse(readFileSync(file, 'utf8'));
 const sha256 = file => createHash('sha256').update(readFileSync(file)).digest('hex');
 const relative = (root, file) => path.relative(root, file).split(path.sep).join('/');
+const census = values.census ?? new URL('./release-census.json', import.meta.url);
+const censusSha256 = sha256(census);
+const previews = Object.keys(revisions).filter(label => values[label] !== undefined);
+const plan = nativePlan(read(census), previews);
 
 // Check the explicitly supplied test artifacts, not a way of identifying installed releases.
 function candidate(label, file) {
@@ -62,13 +63,16 @@ function inspect(workspace, root, version, { preview, skew, shadow, overrides } 
     const directory = path.resolve(path.dirname(entry), '../..');
     const id = relative(workspace, directory);
     const record = lock[id];
-    assert.ok(record && !record.link && !id.startsWith('..'), 'External or linked package: ' + entry);
+    assert.ok(record && !record.link && !id.startsWith('..') && !path.isAbsolute(id)
+      && realpathSync(directory) === directory, 'External or linked package: ' + entry);
     assert.equal(record.version, expected, importer + ' -> ' + name);
     if (packages[id]) return id;
     const manifest = read(path.join(directory, 'package.json'));
     assert.equal(manifest.name, name);
     assert.equal(manifest.version, expected);
+    assert.equal(entry, path.join(directory, 'dist/cjs/index.cjs'));
     const esm = path.join(directory, manifest.module);
+    assert.equal(esm, path.join(directory, 'dist/esm/index.mjs'));
     const esmSha256 = sha256(esm);
     const { resolved, integrity } = record;
     assert.match(integrity, /^sha512-/);
@@ -77,11 +81,10 @@ function inspect(workspace, root, version, { preview, skew, shadow, overrides } 
       assert.match(resolved, /^file:/);
       assert.equal(integrity, 'sha512-' + createHash('sha512').update(readFileSync(pack.file)).digest('base64'));
       assert.equal(esmSha256, pack.esmSha256);
-    } else {
-      assert.ok(resolved.startsWith('https://registry.npmjs.org/' + name + '/-/'), resolved);
     }
     const dependencies = {};
-    packages[id] = { name, version: expected, resolved, integrity, esmSha256, dependencies };
+    const pkg = packages[id] = { name, version: expected, resolved, integrity, esmSha256, dependencies };
+    if (!preview) checkPublishedPackage(plan.census, directory, pkg);
     for (const [dependency, request] of Object.entries(manifest.dependencies ?? {})) {
       if (dependency.startsWith('@aurelia/')) dependencies[dependency] = resolve(esm, dependency, request);
     }
@@ -105,15 +108,17 @@ function inspect(workspace, root, version, { preview, skew, shadow, overrides } 
   } else {
     assert.equal(Object.keys(packages).length, versionPackages.length, 'Duplicate framework instance');
   }
-  return { workspace, root, revision: preview?.rev ?? null, lockSha256: sha256(lockFile), direct, packages };
+  return { workspace, root, revision: preview?.rev ?? null, version, lockSha256: sha256(lockFile), direct, packages };
 }
 
 const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'aurelia-versions-')));
-assert.ok(relative(path.resolve(import.meta.dirname, '..'), base).startsWith('..') ||
-  path.isAbsolute(path.relative(import.meta.dirname, base)), 'Use a temporary directory outside the checkout');
+const location = relative(realpathSync(path.resolve(import.meta.dirname, '..')), base);
+assert.ok(location.startsWith('../') || path.isAbsolute(location), 'Use a temporary directory outside the checkout');
 console.log('Version fixtures:', base);
 const mixed = path.join(base, 'mixed');
-const { alphaRoot, betaRoot } = stageVersionWorkspace(mixed);
+const { alphaRoot, betaRoot } = stageVersionWorkspace(mixed, {
+  alpha: { version: published.rc1 }, beta: { version: published.rc2 },
+});
 // Same files, unrelated root: declarations alone must not supply an installed version.
 const missing = stageVersionApp(path.join(base, 'missing'), { version: '2.0.0-rc.2' });
 const unresolved = createRequire(path.join(missing, 'src/main.ts'));
@@ -122,28 +127,29 @@ for (const name of versionPackages) {
 }
 install(mixed);
 const apps = {
-  rc1: inspect(mixed, alphaRoot, '2.0.0-rc.1'),
-  rc2: inspect(mixed, betaRoot, '2.0.0-rc.2'),
+  rc1: inspect(mixed, alphaRoot, published.rc1),
+  rc2: inspect(mixed, betaRoot, published.rc2),
 };
 assert.notEqual(apps.rc1.direct['@aurelia/router'], apps.rc2.direct['@aurelia/router']);
-for (const label of ['rc0', 'skew', 'shadow', 'master', 'redesign', 'corrected']) {
-  if (revisions[label] && !values[label]) continue;
+for (const label of ['rc0', 'skew', 'shadow', ...previews]) {
   const preview = revisions[label] && candidate(label, values[label]);
   const skew = label === 'skew';
   const shadow = label === 'shadow';
-  const version = label === 'rc0' ? '2.0.0-rc.0' : shadow ? '2.0.0-rc.1' : '2.0.0-rc.2';
-  const overrides = skew ? { '@aurelia/router': '2.0.0-rc.1' }
-    : shadow ? { '@aurelia/template-compiler': '2.0.0-rc.2', '@aurelia/plugin-conventions': '2.0.0-rc.2' }
+  const version = published[label] ?? (shadow ? published.rc1 : published.rc2);
+  const overrides = skew ? { '@aurelia/router': published.rc1 }
+    : shadow ? { '@aurelia/template-compiler': published.rc2, '@aurelia/plugin-conventions': published.rc2 }
     : preview?.overrides;
   const root = stageVersionApp(path.join(base, label), { version, overrides });
   install(root);
   apps[label] = inspect(root, root, version, { preview, skew, shadow, overrides });
 }
+assertRuns(plan, apps);
 const receipt = path.join(base, 'installed.json');
-writeFileSync(receipt, JSON.stringify({ node: process.version, missing, apps }, null, 2) + '\n');
+assert.equal(sha256(census), censusSha256, 'Release census changed during installation');
+writeFileSync(receipt, JSON.stringify({ node: process.version, censusSha256, missing, apps }, null, 2) + '\n');
 console.log('Verified', Object.keys(apps).join(', '), receipt);
 if (values.browser) {
   const { verifyVersions } = await import('./release-versions-browser.mjs');
-  await verifyVersions(apps, path.join(base, 'browser.json'));
-  console.log('Verified installed browser outcomes.');
+  await verifyVersions(apps, path.join(base, 'browser.json'), plan, { censusSha256, installedSha256: sha256(receipt) });
+  console.log('Verified installed browser outcomes and directed native comparisons.');
 }

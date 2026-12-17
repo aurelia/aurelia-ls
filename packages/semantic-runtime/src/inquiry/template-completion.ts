@@ -126,6 +126,7 @@ import { I18nProductDetails } from '../i18n/product-details.js';
 import type { I18nTranslationKey } from '../i18n/model.js';
 import {
   TemplateCompilerWorld,
+  type TemplateResourceResolverService,
   type TemplateResourceScope,
   templateBindableReferences,
 } from '../template/compiler-world.js';
@@ -566,6 +567,7 @@ export class TemplateCompletionCursorContext {
     readonly canComposeAttributeCommand: boolean,
     /** Extra context gaps found while turning a cursor into product handles. */
     readonly missingInputs: readonly string[] = [],
+    readonly resourceResolver: TemplateResourceResolverService | null = null,
   ) {}
 }
 
@@ -610,6 +612,7 @@ export class TemplateCompletionCursorExpressionSelection {
 
 interface TemplateCompletionAnswerFrame {
   readonly store: KernelStore;
+  readonly resourceResolver: TemplateResourceResolverService | null;
   readonly query: TemplateCompletionQuery;
   readonly expressionWorld: CheckerExpressionTypeWorld;
   readonly missingInputs: string[];
@@ -982,6 +985,7 @@ class TemplateCompletionCursorContextBuilder {
       selectedRouteTarget,
       canComposeAttributeCommand,
       uniqueValues(missingInputs),
+      this.input.resource.compilation.compilerWorld.resourceResolver,
     );
   }
 
@@ -2027,6 +2031,7 @@ function createTemplateCompletionAnswerFrame(
     store,
     query,
     expressionWorld: context.expressionWorld,
+    resourceResolver: context.resourceResolver,
     missingInputs,
     candidates: [],
     expressionParse,
@@ -2315,7 +2320,7 @@ function collectBindableCandidates(
   }
   const selectedDefinition = readSelectedDefinition(frame.store, frame.query.selectedDefinitionProductHandle, frame.missingInputs);
   if (selectedDefinition != null) {
-    frame.candidates.push(...bindableCandidates(selectedDefinition, frame.canComposeAttributeCommand));
+    frame.candidates.push(...bindableCandidates(selectedDefinition, frame.canComposeAttributeCommand, frame.resourceResolver));
   }
 }
 
@@ -3526,11 +3531,14 @@ function visibleResourceInsertionText(
 function bindableCandidates(
   definition: FullResourceDefinition,
   canComposeAttributeCommand: boolean,
+  resolver: TemplateResourceResolverService | null = null,
 ): readonly TemplateCompletionCandidate[] {
   if (!('bindables' in definition)) {
     return [];
   }
-  return definition.bindables.map((bindable) => new TemplateCompletionCandidate(
+  const bindables = definition.type === ResourceDefinitionKind.CustomElement && resolver != null
+    ? resolver.elementBindables(definition) : definition.bindables;
+  return bindables.map((bindable) => new TemplateCompletionCandidate(
     TemplateCompletionCandidateKind.BindableAttribute,
     bindable.attribute,
     TemplateCompletionCandidateSourceKind.ResourceDefinition,

@@ -1,5 +1,6 @@
 import { auLink } from '../kernel/au-link.js';
 import type { SemanticFrameworkRule } from '../framework/versions.js';
+import { isAuComposeFlushModeTarget } from './au-compose-source.js';
 import { OpenSeamReasonKind } from '../kernel/open-seam.js';
 import type {
   AddressHandle,
@@ -657,6 +658,8 @@ export class TemplateResourceResolverService {
     readonly sourceAddressHandle: AddressHandle | null,
     /** Field-level provenance for source facts that matter to explanation or ambiguity. */
     readonly fieldProvenance: readonly FieldProvenance<TemplateCompilerServiceField>[] = [],
+    /** The selected built-in, never a project-wide mutation of the shared definition. */
+    readonly composeFlushMode: { readonly definition: ProductHandle; readonly state: SemanticFrameworkRule['state'] } | null = null,
   ) {}
 
   /** Runtime `IResourceResolver.el(container, name)` shape with the container already fixed by this world. */
@@ -680,15 +683,20 @@ export class TemplateResourceResolverService {
     )?.winner ?? null;
   }
 
+  elementBindables(definition: CustomElementDefinition): readonly BindableDefinition[] {
+    return this.composeFlushMode?.state === 'disabled' && this.composeFlushMode.definition === definition.productHandle
+      ? definition.bindables.filter(bindable => !isAuComposeFlushModeTarget(bindable.name))
+      : definition.bindables;
+  }
+
   bindables(definition: CustomElementDefinition): TemplateElementBindablesInfo;
   bindables(definition: CustomAttributeDefinition): TemplateAttributeBindablesInfo;
   bindables(definition: TemplateCompilableResourceDefinition): TemplateBindablesInfo {
-    return definition.type === ResourceDefinitionKind.CustomElement
-      ? new TemplateElementBindablesInfo(
-        templateBindableReferences(definition.productHandle, definition.sourceAddressHandle, definition.bindables, false),
-        templateBindableReferences(definition.productHandle, definition.sourceAddressHandle, definition.bindables, false),
-      )
-      : attributeBindablesInfo(definition);
+    if (definition.type !== ResourceDefinitionKind.CustomElement) return attributeBindablesInfo(definition);
+    const entries = templateBindableReferences(
+      definition.productHandle, definition.sourceAddressHandle, this.elementBindables(definition), false,
+    );
+    return new TemplateElementBindablesInfo(entries, entries);
   }
 
   toReference(): TemplateCompilerServiceReference {

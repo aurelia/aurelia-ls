@@ -487,11 +487,11 @@ describe('DI provider model', () => {
     });
     expect(missing).toMatchObject({
       state: DiProviderActivationState.Failed,
-      failureKind: ContainerResolutionFailureKind.InvalidNewInstanceOnInterface,
+      failureKind: ContainerResolutionFailureKind.MissingFreshInterfaceProvider,
     });
     expect(scopedMissing).toMatchObject({
       state: DiProviderActivationState.Failed,
-      failureKind: ContainerResolutionFailureKind.InvalidNewInstanceOnInterface,
+      failureKind: ContainerResolutionFailureKind.MissingFreshInterfaceProvider,
     });
     expect(instance).toMatchObject({
       state: DiProviderActivationState.Failed,

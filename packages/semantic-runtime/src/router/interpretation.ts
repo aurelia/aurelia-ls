@@ -12,6 +12,15 @@ export interface RouterInterpretation {
   readonly fullResidueChildren: boolean;
   readonly hashLoadBase: boolean;
   readonly managedHrefBase: boolean;
+  readonly containerlessViewport: boolean;
+  readonly normalizedPaths: boolean;
+  readonly contextRouter: boolean;
+  readonly loadReceiverUrl: boolean;
+  readonly restoreContext: boolean;
+  readonly writableTitle: boolean;
+  readonly encodedResidue: boolean;
+  readonly hashRoot: boolean;
+  readonly serializeRecognizedPath: boolean;
   readonly eagerLoading: boolean;
   readonly deferredFactory: boolean;
   readonly splitPathAndIdentity: boolean;
@@ -26,16 +35,35 @@ function interpretationForTarget(target: SemanticFrameworkTarget): RouterInterpr
   const factories = frameworkTargetRule(target, 'router.lazy-factory');
   const links = frameworkTargetRule(target, 'router.link');
   if (convention == null || factories == null || links == null) return null;
-  const first = target === '2.0.0-rc.0';
-  const preNormalization = first || target === '2.0.0-rc.1';
+  const context = frameworkTargetRule(target, 'router.context');
+  const normalized = frameworkTargetRule(target, 'router.path-normalization');
+  const eager = frameworkTargetRule(target, 'router.eager-loading');
+  const receiver = frameworkTargetRule(target, 'router.load-receiver');
+  const viewport = frameworkTargetRule(target, 'router.containerless-viewport');
+  if (context == null || normalized == null || eager == null || receiver == null || viewport == null) return null;
+  const residue = frameworkTargetRule(target, 'router.encoded-residue');
+  const layout = frameworkTargetRule(target, 'router.empty-parent');
+  const hashRoot = frameworkTargetRule(target, 'router.hash-root');
+  const restore = frameworkTargetRule(target, 'router.cancel-context');
+  const title = frameworkTargetRule(target, 'router.node-title');
+  if (residue == null || layout == null || hashRoot == null || restore == null || title == null) return null;
   return Object.freeze({
     label: target.startsWith('2.0.0-rc.') ? target.slice(6).toUpperCase() : semanticFrameworkProfileLabel(target),
     conventionId: convention,
     staticNavFromObject: convention, // Same RouteConfig._create change (#2441).
-    fullResidueChildren: !preNormalization, // #2418
-    hashLoadBase: !preNormalization, // #2443
-    managedHrefBase: !first, // #2391
-    eagerLoading: !first, // #2355
+    fullResidueChildren: layout,
+    hashLoadBase: normalized, // #2443
+    managedHrefBase: context, // #2368
+    containerlessViewport: viewport, // #2413
+    normalizedPaths: normalized, // #2443
+    contextRouter: context, // #2368
+    loadReceiverUrl: receiver, // #2391
+    restoreContext: restore,
+    writableTitle: title,
+    encodedResidue: residue,
+    hashRoot,
+    serializeRecognizedPath: eager, // Same #2355 ViewportInstruction.toUrlComponent change.
+    eagerLoading: eager, // #2355
     deferredFactory: factories,
     splitPathAndIdentity: links,
     disabledHrefLiteral: frameworkTargetRule(target, 'router.disabled-href-literal') === true,

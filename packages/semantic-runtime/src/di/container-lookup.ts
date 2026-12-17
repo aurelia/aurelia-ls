@@ -49,6 +49,9 @@ export const enum ContainerResolutionFailureKind {
   NullResolverFromRegister = 'null-resolver-from-register',
   /** `kernel ErrorNames.invalid_new_instance_on_interface`; fresh interface activation has no constructable factory. */
   InvalidNewInstanceOnInterface = 'invalid-new-instance-on-interface',
+  /** There is no resolver *or* default for the fresh interface. Before #2438
+   * this branch can fail during cleanup, before the normal AUR0017 throw. */
+  MissingFreshInterfaceProvider = 'missing-fresh-interface-provider',
 }
 
 export class ContainerResolverLookup {
@@ -166,6 +169,7 @@ export function frameworkErrorCodeForContainerResolutionFailureKind(
     case ContainerResolutionFailureKind.NullResolverFromRegister:
       return DiFrameworkErrorCode.NullResolverFromRegister;
     case ContainerResolutionFailureKind.InvalidNewInstanceOnInterface:
+    case ContainerResolutionFailureKind.MissingFreshInterfaceProvider:
       return DiFrameworkErrorCode.InvalidNewInstanceOnInterface;
     case null:
       return null;

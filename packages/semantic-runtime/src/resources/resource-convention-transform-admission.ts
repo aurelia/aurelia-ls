@@ -196,7 +196,6 @@ export class ResourceConventionTransformAdmission {
     private readonly filter: (sourcePath: string) => boolean,
     private readonly requirePairedTemplateTransform = false,
     readonly exportedClassesOnly = false,
-    readonly viteImport: ts.Node | null = null,
   ) {}
 
   admits(source: SourceFileAdmission, pairedTemplate?: SourceFileAdmission): boolean {
@@ -208,6 +207,15 @@ export class ResourceConventionTransformAdmission {
 
 export type ConventionRuleSelector = (viteFactories: readonly ts.Node[]) => readonly SemanticFrameworkRule[];
 
+/** An activated official preset is not by itself permission to pair files.
+ * The JS import hook, dev alias and decorator pass can run without conventions. */
+export interface SelectedVitePreset {
+  readonly plugin: ConventionPluginEvaluation;
+  readonly config: EvaluationObjectValue;
+  readonly command?: 'build' | 'serve';
+  readonly scriptFilter: ((path: string) => boolean) | null;
+}
+
 /** Project-local convention-transform evidence indexed by the authored sources it actually reaches. */
 export class ResourceConventionTransformAdmissionIndex {
   readonly rules: readonly SemanticFrameworkRule[];
@@ -215,13 +223,16 @@ export class ResourceConventionTransformAdmissionIndex {
   constructor(
     private readonly configuredGroups: readonly (readonly ResourceConventionTransformAdmission[])[],
     private readonly invocation: readonly ResourceConventionTransformAdmission[],
+    readonly vite: readonly SelectedVitePreset[],
     selectRules?: ConventionRuleSelector,
   ) {
-    // Exactly one official provider under every command. An adapter invocation owns its policy.
-    // Two aliases can denote one provider; only package selection can tell.
-    const factories = configuredGroups.map(group => group.length === 1 ? group[0]!.viteImport : null);
-    this.rules = selectRules != null && !invocation.length && factories.length > 0
-      && factories.every(factory => factory != null) ? selectRules(factories) : [];
+    // An adapter invocation owns its policy. Otherwise we can explain a
+    // command's own Vite hooks even when it has no counterpart in serve/build.
+    // Shared convention pairing still requires agreement across every command.
+    const selected = selectRules != null && !invocation.length && vite.length > 0
+      ? selectRules(vite.map(preset => preset.plugin.importedAt)) : [];
+    this.rules = vite.length === configuredGroups.length && configuredGroups.every(group => group.length === 1)
+      ? selected : selected.filter(rule => rule.id.startsWith('vite-'));
   }
 
   exportedClassesOnly(source: SourceFileAdmission): boolean {
@@ -230,7 +241,8 @@ export class ResourceConventionTransformAdmissionIndex {
 
   rulesForSource(source: SourceFileAdmission): readonly SemanticFrameworkRule[] {
     return this.rules.length > 0 && /\.[jt]sx?$/.test(source.path)
-      && this.configuredGroups.every(group => group[0]!.admits(source)) ? this.rules : [];
+      && this.vite.length === this.configuredGroups.length
+      && this.configuredGroups.every(group => group[0]?.admits(source)) ? this.rules : [];
   }
 
   evidenceHandlesForSource(source: SourceFileAdmission, pairedTemplate?: SourceFileAdmission): readonly EvidenceHandle[] {
@@ -250,7 +262,6 @@ class ResourceConventionTransformRead {
     readonly providerModuleSpecifier: string,
     readonly filter: (sourcePath: string) => boolean,
     readonly requirePairedTemplateTransform = false,
-    readonly viteImport: ts.Node | null = null,
   ) {}
 }
 
@@ -266,6 +277,7 @@ class ResourceConventionTransformReadResult {
   constructor(
     readonly admissions: readonly ResourceConventionTransformRead[],
     readonly opens: readonly ResourceConventionTransformOpen[],
+    readonly vite?: SelectedVitePreset,
   ) {}
 }
 
@@ -278,7 +290,7 @@ export const enum ConventionPluginOptionsState {
 class ConventionPluginOptionsRead {
   constructor(
     readonly state: ConventionPluginOptionsState,
-    readonly include: readonly ConventionTransformSourcePattern[] = [],
+    readonly include: readonly ConventionTransformSourcePattern[] | null = null,
     readonly exclude: readonly ConventionTransformSourcePattern[] = [],
   ) {}
 }
@@ -681,6 +693,7 @@ export class ResourceConventionTransformAdmissionMaterializer {
     const baseline = evaluationAccess.readBaseline();
     const toolingHost = evaluationAccess.readBaselineContext();
     const configured = new Map<string, ResourceConventionTransformEmission[]>();
+    const vite: SelectedVitePreset[] = [];
     const openRecords: KernelStoreRecord[] = [];
     // The editor has no selected command. A factory can choose different presets for
     // build and serve; only common per-source reach is evidence for an unqualified app.
@@ -704,6 +717,7 @@ export class ResourceConventionTransformAdmissionMaterializer {
       const group = configured.get(provider) ?? [];
       const ownerFor = (node: ts.Node) => node.getSourceFile() === source.sourceFile ? source : evaluation.readEvaluatedSources()
         .find(candidate => candidate.sourceFile === node.getSourceFile());
+      if (result.vite != null && ownerFor(result.vite.plugin.call) != null) vite.push({ ...result.vite, command });
       for (const [index, read] of result.admissions.entries()) {
         const owner = ownerFor(read.sourceNode);
         if (owner != null) group.push(conventionTransformEmission(store, project, owner.admission, owner.sourceFile, read, index, command));
@@ -739,6 +753,7 @@ export class ResourceConventionTransformAdmissionMaterializer {
     return new ResourceConventionTransformAdmissionIndex(
       groups.map(group => group.map(emission => emission.admission)),
       invocation.map(emission => emission.admission),
+      vite,
       selectRules,
     );
   }
@@ -805,8 +820,6 @@ function conventionTransformEmission(
       project.rootDir,
       read.filter,
       read.requirePairedTemplateTransform,
-      false,
-      read.viteImport,
     ),
   );
 }
@@ -934,20 +947,23 @@ function readConventionTransforms(
   const admissions: ResourceConventionTransformRead[] = [];
   const opens: ResourceConventionTransformOpen[] = [];
   const handledCalls = new Set<ts.CallExpression>();
+  let vite: SelectedVitePreset | undefined;
   for (const plugin of list.plugins) {
     handledCalls.add(plugin.call);
     const options = readConventionPluginOptions(plugin);
+    const scriptFilter = options.include == null ? null
+      : createFilter(options.include, options.exclude, { resolve: projectRootDir });
+    if (list.closed && list.plugins.length === 1 && plugin.providerModuleSpecifier === '@aurelia/vite-plugin'
+      && (plugin.argument.kind === EvaluationValueKind.Object || plugin.argument.kind === EvaluationValueKind.Undefined)
+      && isProjectViteRoot(selection.config, projectRootDir)) {
+      vite = { plugin, config: selection.config, scriptFilter };
+    }
     switch (options.state) {
       case ConventionPluginOptionsState.Enabled:
         admissions.push(new ResourceConventionTransformRead(
           plugin.call,
           plugin.providerModuleSpecifier,
-          createFilter(options.include, options.exclude, { resolve: projectRootDir }),
-          false,
-          list.closed && list.plugins.length === 1 && plugin.providerModuleSpecifier === '@aurelia/vite-plugin'
-            && isProjectViteRoot(selection.config, projectRootDir)
-            ? plugin.importedAt
-            : null,
+          scriptFilter!,
         ));
         break;
       case ConventionPluginOptionsState.Disabled:
@@ -970,7 +986,7 @@ function readConventionTransforms(
         conventionTransformOpenReasonKinds(pluginsValue),
       )));
   }
-  return new ResourceConventionTransformReadResult(admissions, opens);
+  return new ResourceConventionTransformReadResult(admissions, opens, vite);
 }
 
 function openConventionTransformCalls(
@@ -1068,36 +1084,26 @@ export function readConventionPluginOptions(plugin: ConventionPluginEvaluation):
   const enabled = closedStaticValueMemberValue(enabledRead);
   const includeValue = closedStaticValueMemberValue(includeRead);
   const excludeValue = closedStaticValueMemberValue(excludeRead);
-  if (
-    enabled == null
-    || includeValue == null
-    || excludeValue == null
-  ) {
+  if (enabled == null) return new ConventionPluginOptionsRead(ConventionPluginOptionsState.Open);
+  const disabled = enabled.kind === EvaluationValueKind.Boolean && !enabled.value
+    || enabled.kind === EvaluationValueKind.Null;
+  if (!disabled && enabled.kind !== EvaluationValueKind.Undefined && enabled.kind !== EvaluationValueKind.Boolean) {
     return new ConventionPluginOptionsRead(ConventionPluginOptionsState.Open);
   }
-  if (
-    (enabled.kind === EvaluationValueKind.Boolean && !enabled.value)
-    || enabled.kind === EvaluationValueKind.Null
-  ) {
-    return new ConventionPluginOptionsRead(ConventionPluginOptionsState.Disabled);
-  }
-  if (
-    enabled.kind !== EvaluationValueKind.Undefined
-    && (enabled.kind !== EvaluationValueKind.Boolean || !enabled.value)
-  ) {
-    return new ConventionPluginOptionsRead(ConventionPluginOptionsState.Open);
-  }
-  const include = readSourcePatterns(
+  const include = includeValue == null ? null : readSourcePatterns(
     includeValue,
     [DEFAULT_VITE_INCLUDE],
   );
-  const exclude = readSourcePatterns(
+  const exclude = excludeValue == null ? null : readSourcePatterns(
     excludeValue,
     [],
   );
+  // An order-sensitive filter doesn't turn enableConventions:false back on.
+  // It only leaves independent JS import transformation unresolved.
   return include == null || exclude == null
-    ? new ConventionPluginOptionsRead(ConventionPluginOptionsState.Open)
-    : new ConventionPluginOptionsRead(ConventionPluginOptionsState.Enabled, include, exclude);
+    ? new ConventionPluginOptionsRead(disabled ? ConventionPluginOptionsState.Disabled : ConventionPluginOptionsState.Open)
+    : new ConventionPluginOptionsRead(disabled ? ConventionPluginOptionsState.Disabled : ConventionPluginOptionsState.Enabled,
+      include, exclude);
 }
 
 function readSourcePatterns(

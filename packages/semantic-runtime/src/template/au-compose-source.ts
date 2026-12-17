@@ -36,6 +36,11 @@ export enum AuComposeBindableName {
   FlushMode = 'flushMode',
 }
 
+/** A lowered property name, distinct from the captured attribute `flush-mode`. */
+export function isAuComposeFlushModeTarget(name: string | null): name is AuComposeBindableName.FlushMode {
+  return name === String(AuComposeBindableName.FlushMode);
+}
+
 /** Static literal values accepted by `AuCompose.scopeBehavior`. */
 export enum AuComposeScopeBehavior {
   /** Inherit the parent scope for template-only composition. */

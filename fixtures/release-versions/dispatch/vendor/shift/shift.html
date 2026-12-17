@@ -1,0 +1,8 @@
+<label>Driver <input id="driver" value.two-way="driver"></label>
+<p id="pending">${pending ? 'Driver changed' : 'Driver saved'}</p>
+<p>Default depot: ${depot}</p>
+<label repeat.for="{ destination: depot } of trips">
+  Stop ${$index + 1} <input class="stop" value.two-way="depot">
+</label>
+<button id="review" click.trigger="review()">Review manifest</button>
+<output>${receipt}</output>
