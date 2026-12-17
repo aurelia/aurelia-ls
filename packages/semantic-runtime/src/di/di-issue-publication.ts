@@ -5,7 +5,6 @@ import {
 } from '../kernel/evidence.js';
 import type {
   AddressHandle,
-  IdentityHandle,
   ProductHandle,
   ProvenanceHandle,
 } from '../kernel/handles.js';
@@ -37,7 +36,7 @@ import {
   DiIssueKind,
   DiIssuePhase,
   DiIssueSubjectKind,
-  DiRegistryApplicationFailureKind,
+  type DiRegistryApplicationFailureKind,
 } from './di-issue.js';
 import { DiFrameworkErrorCode } from './framework-error-code.js';
 import type { SemanticFrameworkRule } from '../framework/versions.js';
@@ -334,10 +333,13 @@ export class DiIssuePublisher {
     const message = containerResolutionFailureMessage(site, failureKind, keyText);
     // Keep the semantic failure distinct from the version-specific code:
     // before #2438 this interface hit the non-constructable guard first.
-    const code = failureKind !== ContainerResolutionFailureKind.NoJitInterface
-      ? frameworkErrorCodeForContainerResolutionFailureKind(failureKind)
-      : interfaceError === 'unknown' ? null
-      : interfaceError === 'disabled' ? DiFrameworkErrorCode.UnableJitNonConstructor : DiFrameworkErrorCode.NoJitInterface;
+    const missingFresh = failureKind === ContainerResolutionFailureKind.MissingFreshInterfaceProvider;
+    let code = frameworkErrorCodeForContainerResolutionFailureKind(failureKind);
+    if (failureKind === ContainerResolutionFailureKind.NoJitInterface) {
+      if (interfaceError === 'unknown') code = null;
+      if (interfaceError === 'disabled') code = DiFrameworkErrorCode.UnableJitNonConstructor;
+    }
+    if (missingFresh && (interfaceError === 'disabled' || interfaceError === 'unknown')) code = null;
     return this.publishContainerApiCallIssue(
       local,
       site,
@@ -345,7 +347,10 @@ export class DiIssuePublisher {
       receiverDefaultResolverPolicy,
       diIssueKindForContainerResolutionFailureKind(failureKind),
       code,
-      message,
+      missingFresh && interfaceError === 'disabled'
+        ? message + ' Depending on previous fresh requests, this may throw a TypeError before AUR0017.'
+        : message,
+      missingFresh,
     );
   }
 
@@ -527,6 +532,7 @@ export class DiIssuePublisher {
     issueKind: DiIssueKind,
     frameworkErrorCode: DiFrameworkErrorCode | null,
     message: string,
+    missingFresh: boolean,
   ): DiIssuePublication {
     const source = recordsForDiIssueSource(
       this.store,
@@ -549,6 +555,7 @@ export class DiIssuePublisher {
       frameworkErrorCode,
       {
         kind: DiIssueSubjectKind.ContainerApiCall,
+        ...(missingFresh ? { missingFreshProvider: true } : {}),
         methodKind: site.methodKind,
         keyExpressionText: site.keyExpressionText,
         keyWrapperKind: site.keyWrapperKind,
@@ -602,6 +609,7 @@ function diIssueKindForContainerResolutionFailureKind(
     case ContainerResolutionFailureKind.NullResolverFromRegister:
       return DiIssueKind.NullResolverFromRegister;
     case ContainerResolutionFailureKind.InvalidNewInstanceOnInterface:
+    case ContainerResolutionFailureKind.MissingFreshInterfaceProvider:
       return DiIssueKind.InvalidNewInstanceOnInterface;
   }
 }
@@ -628,6 +636,7 @@ function containerResolutionFailureMessage(
     case ContainerResolutionFailureKind.NullResolverFromRegister:
       return `${call} would call a registry register(...) method that produces neither a resolver nor a same-key registration.`;
     case ContainerResolutionFailureKind.InvalidNewInstanceOnInterface:
+    case ContainerResolutionFailureKind.MissingFreshInterfaceProvider:
       return `${call} cannot create a new instance for an interface key without a constructable provider.`;
   }
 }
