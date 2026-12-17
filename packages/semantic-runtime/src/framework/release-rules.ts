@@ -330,7 +330,9 @@ function selectRule(
       ? rows.filter(row => row.kind === 'dependency' && row.specifier === '@aurelia/kernel'
         && matched.some(parent => parent.runtimeFile === row.importer))
       : [];
-    const alteredKernel = kernels.some(row => row.previewRequest || changed(row));
+    const alteredKernel = kernels.some(row => row.previewRequest || changed(row)
+      || (row.status !== 'resolved' && matched.some(parent =>
+        parent.runtimeFile === row.importer && parent.build?.state === 'matched')));
     // A configured bundler alias can divert either the implementation or
     // the import that selected it. Never borrow remaps from another root.
     const remapped = [...matched, ...kernels].find(row => row.viteRemap)
@@ -351,7 +353,8 @@ function selectRule(
       : versions.size !== 1 ? 'mixed installed versions'
       : enabled == null ? 'unverified installed version' : 'installed ' + version;
     if (enabled != null && id === 'let-underscores'
-      && [...matched, ...kernels].some(row => row.build?.state === 'unavailable' || row.build?.variantIssues?.length)) {
+      && [...matched, ...kernels].some(row => row.status !== 'resolved'
+        || row.build?.state === 'unavailable' || row.build?.variantIssues?.length)) {
       return Object.freeze({
         ...describeRule(id, enabled, effective, basis),
         unverifiedTarget: true,
