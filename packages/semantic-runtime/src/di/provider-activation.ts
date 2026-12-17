@@ -2063,7 +2063,7 @@ export class DiProviderActivationSession {
     switch (evaluation.defaultRegistrationState) {
       case AureliaInterfaceDefaultRegistrationState.None:
         return activationFailed(
-          ContainerResolutionFailureKind.InvalidNewInstanceOnInterface,
+          ContainerResolutionFailureKind.MissingFreshInterfaceProvider,
           `Aurelia interface '${evaluation.friendlyName}' has no registration or default implementation for fresh activation.`,
         );
       case AureliaInterfaceDefaultRegistrationState.Open:
