@@ -31,19 +31,61 @@ function observation(
   rule: string,
   previous: string,
   current: string,
+  declaration?: boolean | null,
 ): SemanticFrameworkObservation {
   const selected = rules?.find(row => row.id === rule);
-  const known = selected != null && selected.state !== 'unknown';
+  const conflict = selected?.basis === 'installed' && selected.state !== 'unknown'
+    && declaration !== undefined && declaration !== (selected.state === 'enabled');
+  const known = selected != null && selected.state !== 'unknown' && !conflict;
   return {
     ...location, rule,
     state: known ? 'known' : 'unknown',
     value: known ? selected.state : 'unknown',
-    message: !known ? selected?.explanation ?? 'The package implementing this rule is unresolved.'
+    message: conflict ? 'The resolved declaration does not confirm the advertised release. Check the installed types.'
+      : !known ? selected?.explanation ?? 'The package implementing this rule is unresolved.'
       : selected.state === 'enabled' ? current : previous,
   };
 }
 
 const declarationMethods = new Set(['satisfies', 'on', 'ensure', 'ensureObject', 'ensureGroup', 'email', 'whenClosed']);
+
+// A JS entry can be identical across these packages' declaration changes.
+// Check the selected overload rather than identifying a release from names.
+function namedReference(node: ts.TypeNode | undefined, name: string): node is ts.TypeReferenceNode {
+  return node != null && ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName) && node.typeName.text === name;
+}
+
+function typedValidationMethod(method: ts.MethodDeclaration | ts.MethodSignature): boolean | null {
+  if (!ts.isIdentifier(method.name)) return null;
+  const result = method.type;
+  switch (method.name.text) {
+    case 'satisfies': {
+      const condition = method.parameters[0]?.type;
+      return namedReference(condition, 'RuleCondition') ? condition.typeArguments?.length === 2 : null;
+    }
+    case 'ensure':
+    case 'ensureObject':
+      return namedReference(result, 'PropertyRule') ? !!result.typeArguments?.length : null;
+    case 'ensureGroup':
+    case 'on':
+      if (result && ts.isThisTypeNode(result)) return false;
+      return namedReference(result, 'IValidationRules') && result.typeArguments?.length === 1 ? true : null;
+    default: return null;
+  }
+}
+
+function typedCloseResult(method: ts.MethodDeclaration | ts.MethodSignature): boolean | null {
+  const result = method.type;
+  if (!namedReference(result, 'Promise')) return null;
+  const inner = result.typeArguments?.[0];
+  if (!inner) return null;
+  if (!method.parameters.length && namedReference(inner, 'DialogCloseResult')) return true;
+  const params = method.typeParameters;
+  if (params?.length === 1 && namedReference(inner, params[0]!.name.text)) return true;
+  if (params?.length === 2 && !params[1]!.default && ts.isUnionTypeNode(inner)
+    && method.parameters.length === 2 && method.parameters.every(p => p.questionToken)) return false;
+  return null;
+}
 
 /** These are changes to the declaration an authored call consumes. A type-only import
  * can establish that contract; it does not prove service registration or invocation. */
@@ -88,17 +130,20 @@ export function collectPluginSites(
           || !owner.readProgramTypeAtLocation(callback)?.getCallSignatures().length)) return;
         rows.push(observation(location, framework.rules, 'dialog-when-closed',
           'The generic whenClosed declaration can infer Promise<unknown> without both callbacks.',
-          'The whenClosed overloads type the close result without a callback, or infer the fulfillment callback result.'));
+          'The whenClosed overloads type the close result without a callback, or infer the fulfillment callback result.',
+          typedCloseResult(method)));
       } else if (api === 'PropertyRule' && member.text === 'email') {
         rows.push(observation(location, framework.rules, 'validation-email-deprecated',
           'The email rule has no deprecation notice.',
-          'The email rule is deprecated and warns in development. Its regular expression is unchanged.'));
+          'The email rule is deprecated and warns in development. Its regular expression is unchanged.',
+          ts.getJSDocDeprecatedTag(method) != null));
       } else if ((api === 'PropertyRule' && member.text === 'satisfies')
         || (api === 'ValidationRules' && ['on', 'ensure', 'ensureGroup', 'ensureObject'].includes(member.text))) {
         // IValidationRules.ensure/on were already generic before the concrete class caught up.
         rows.push(observation(location, framework.rules, 'validation-typed-rules',
           api + '.' + member.text + ' has a less specific declaration for the validation model or property.',
-          api + '.' + member.text + ' carries model or property types through the validation chain.'));
+          api + '.' + member.text + ' carries model or property types through the validation chain.',
+          typedValidationMethod(method)));
       }
     }
     function visit(node: ts.Node): void {
