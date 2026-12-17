@@ -94,8 +94,9 @@ export function entrySummary({ runtimeEdges, matchingEntries }: FrameworkReviewP
     : `Selected JS agrees with the advertised release on ${matchingEntries}/${runtimeEdges} non-type edges. No execution verified.`;
 }
 
-export const comparisonScope = 'Current saved source under two rule sets, not a comparison with an earlier install or edit. '
-  + 'Unchanged means the observation agrees, not that the app works.';
+export const matchingObservation = 'Unchanged means the observation agrees, not that the app works.';
+const comparisonScope = 'Current saved source under two rule sets, not a comparison with an earlier install or edit. '
+  + matchingObservation;
 
 export function ruleExplanation(rule: SemanticFrameworkRule) {
   return rule.explanation + (rule.unverifiedTarget ? ' This interpretation cannot establish the target of an edit.' : '');

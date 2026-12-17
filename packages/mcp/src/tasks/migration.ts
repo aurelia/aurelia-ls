@@ -17,7 +17,7 @@ import {
   type SemanticRuntimeAnswer,
   type SemanticRuntimePageInput,
 } from '@aurelia-ls/semantic-runtime';
-import { comparisonScope, placementText, ruleExplanation } from '../framework-review.js';
+import { matchingObservation, placementText, ruleExplanation } from '../framework-review.js';
 import { oneLine } from '../router-migration.js';
 import { packageCall } from './framework.js';
 import { routerTask, validateNavigation, type RouterTaskInput } from './router.js';
@@ -201,14 +201,15 @@ export function migrationTask(
   const lines = [
     `${projectKey} · ${active.profile} → ${target.profile} · ${report.coverage} for reported rule evidence`,
     'Installed now: ' + report.installed.summary,
-    comparisonScope,
+    ...limitations.slice(0, 1),
+    matchingObservation,
     `Saved project: ${report.projectRoot}`,
     ...(active.profile === 'installed' ? [] : ['Explicit active interpretation: ' + active.label + ' at ' + active.revision + '.']),
     `Target only: ${target.label}${target.revision ? ' at ' + target.revision : ''}.`,
     ...(focused ? [selection, 'Selected: ' + totals(selectedCounts) + '.'] : [overall]),
     ...(focused ? evidence : areas.map(a => `  ${a.area}: ${totals(a.counts)}`)),
     focused ? overall : selection,
-    ...limitations,
+    ...limitations.slice(1),
     ...(!focused ? evidence : []),
     'Workspace-relative paths @ UTF-16 start..end (exclusive). ' + guidance,
     ...(rangeCall ? ['All rules covering this offset: ' + JSON.stringify(rangeCall)] : []),
@@ -221,7 +222,7 @@ export function migrationTask(
     answer: { ...answer, summary: focused ? selection + ' ' + report.summary : report.summary, page: window.page,
       coverage: answer.coverage === Coverage.Complete && report.coverage === 'open' ? Coverage.Open : answer.coverage,
       value: { ...report, view: 'rules', filter: scope, selectedCounts, rows: visible, ruleContext,
-        guidance: comparisonScope + ' ' + guidance, rangeCall, projectCall, packagesCall, nextCall, navigationCall } },
+        guidance: matchingObservation + ' ' + guidance, rangeCall, projectCall, packagesCall, nextCall, navigationCall } },
     text: lines.map(oneLine).join('\n'),
   };
 }
