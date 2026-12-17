@@ -31,6 +31,10 @@ then test the label and the counter on RC.0.
 - **Router links.** One line can now have a separate result for each
   parent route. [A leading slash](docs/router-migration.md#which-page-did-the-slash-select)
   can change the destination even when both pages exist.
+- **Collection counts.** A review can now flag a count displayed inside
+  an `if.bind` block. In the [cart example](docs/rc-upgrades.md#does-the-cart-count-change-after-you-reopen-it),
+  add an item while the count is hidden. Show the count and remove that
+  item. On RC.2 the list returns to two rows but the count stays at three.
 - **TypeScript.** Reviews now flag changes to declarations such as
   `DialogOpenPromise.whenClosed()`. Run your own type check too. The
   review can miss a test double that implements `IConnectable` but lacks

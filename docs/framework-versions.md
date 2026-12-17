@@ -84,6 +84,13 @@ locals. A new name can make a read refer to a local for the first time.
 If the compiler is uncertain, resolve that first and try different
 values for the buyer and recipient.
 
+In the **source build**, the editor and MCP can refuse a rename when
+those two spellings would point to different owners. Don't finish it by
+renaming just the TypeScript property. [Check which compiler each build uses](#when-the-compiler-matches-more-than-one-release),
+then preview the rename again. If Vite redirects a package, check
+`resolve.alias` in the configuration used by that command. A file can
+match a published release and still not be the file Vite loaded.
+
 The [implementation table](../packages/semantic-runtime/FRAMEWORK-VERSIONS.md#verified-changes)
 describes this checkout. The published tools cover only some of these
 changes. Comparing **RC.0 to RC.2**, they find the spelling change but
