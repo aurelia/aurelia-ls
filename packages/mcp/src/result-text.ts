@@ -215,7 +215,16 @@ function semanticAnswerDisplayText(value: unknown): string | null {
       if (!isRecord(child) || !isRecord(child.answer) || child.answer.result !== 'answered') continue;
       const evidence = editEvidence(child.answer.value);
       if (evidence == null) continue;
-      lines.push(`#${index + 1} ${String(child.queryKind)}:`, ...evidence, ...editFollowUp(child.answer));
+      // Batch summaries are sampled. A later refusal still needs the
+      // issuer's reason at this query, not just a generic status code.
+      const blocked = isRecord(child.answer.value) && child.answer.value.reason != null;
+      const open = child.answer.coverage === 'open' || child.answer.coverage === 'truncated';
+      // A reference summary may report only the proven row count while
+      // its display text explains why other occurrences were withheld.
+      const message = isRecord(child.answer.value) && typeof child.answer.value.displayText === 'string'
+        ? child.answer.value.displayText : child.answer.summary;
+      const notice = (blocked || open) && typeof message === 'string' ? ' ' + diagnosticMessage(message) : '';
+      lines.push(`#${index + 1} ${String(child.queryKind)}:${notice}`, ...evidence, ...editFollowUp(child.answer));
       const childPage = semanticAnswerPageText(child.answer.page);
       if (childPage) lines.push(childPage);
     }
@@ -249,6 +258,9 @@ function nestedPageHints(body: Record<string, unknown>): string[] {
 }
 
 function editFollowUp(answer: Record<string, unknown>): string[] {
+  if (isRecord(answer.value) && answer.value.editBlocker === 'let-target-unverified') {
+    return ['Check the compiler and its imports with aurelia_project_configurations, view=packages and the same workspace scope and projectKey.'];
+  }
   if (!Array.isArray(answer.continuations)) return [];
   const next: unknown = answer.continuations.find(item => isRecord(item) && isRecord(item.targetQuery)
     && ['template-rename-from-typescript', 'template-rename', 'template-references'].includes(String(item.targetQuery.kind))

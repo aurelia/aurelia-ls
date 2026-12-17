@@ -348,6 +348,32 @@ to `migration`. In expert mode the equivalent detailed views remain on
   behaving differently. Inspect the requested and resolved packages, and
   read the [version-selection limits](../../../docs/framework-versions.md).
 
+### Read every page of a CLI comparison
+
+The [shipping screen](../../../docs/rc-upgrades.md) on RC.0 gave us
+ten rows with the published CLI. Asking for 20 returned seven. A page
+has a byte limit too. Don't add up filtered results to find the rest:
+they can overlap.
+
+Start a session in the sample's `store` directory with MCP 0.4.0
+installed locally:
+
+```sh
+node ./node_modules/@aurelia-ls/mcp/au-query.js --jsonl
+```
+
+Send this as one line:
+
+```json
+{"name":"aurelia_migration","arguments":{"compareTo":"2.0.0-rc.2","page":{"size":20}}}
+```
+
+Check `value.page.returnedRows` and `value.page.totalRows`. Send the
+whole object at `value.value.nextCall` as the next line in **that same
+process**, not just the cursor. Repeat until there's no next call.
+If you started with a one-shot command, start over here. Its session
+ended when it exited.
+
 ### Inspect the installation and a shared location in a source build
 
 These selectors require the [source build](../README.md#develop-from-source).
@@ -360,6 +386,11 @@ package and rule views below.
   [matching releases](../../../docs/framework-versions.md#when-the-compiler-matches-more-than-one-release)
   for the selected JavaScript entry. A blank filtered page doesn't prove
   the package is absent.
+- **Why a warning on a match?** If `installed.variantIssues` is nonzero,
+  look for `build.variantIssues` on the package rows. These paths are
+  relative to the package. Check which entry your build actually uses.
+  A missing development file doesn't invalidate a match on the production
+  entry.
 - **Which rules apply?** The initial framework summary can show a sample.
   Follow `rulesCall` when offered or ask for `view: "rules"` to page through
   project rules. An enabled rule doesn't prove that a template uses it.

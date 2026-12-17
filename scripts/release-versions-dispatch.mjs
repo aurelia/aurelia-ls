@@ -39,9 +39,11 @@ export function stageDispatch(parent) {
     return source.replace(old, value);
   }
   const original = [read(entry), read(view)];
+  const readonly = '  /** @readonly */' + (original[0].includes('\r\n') ? '\r\n' : '\n');
+  const mutable = replace(original[0], readonly, '');
   const watch = replace(original[0], 'immediate: false', 'immediate: true');
   const explicit = replace(replace(original[1], '{ destination: depot }', 'trip'), 'two-way="depot"', 'two-way="trip.destination"');
-  const sources = { original, tracking: [watch, original[1]], explicit: [watch, explicit] };
+  const sources = { original, mutable: [mutable, original[1]], tracking: [watch, original[1]], explicit: [watch, explicit] };
   const shell = path.join(root, 'index.html');
   const lazy = [read(shell), read(main)];
   const immediate = '<!doctype html><meta charset="utf-8"><main></main><script type="module" src="/src/main.js"></script>\n';
@@ -95,6 +97,7 @@ export async function editShift(page, onDemand = true) {
 }
 
 export function checkShift(label, phase, { initial, edited, payload }) {
+  assert.ok(['rc0', 'rc1', 'rc2'].includes(label), 'Missing dispatch expectations: ' + label);
   const tracks = label !== 'rc0' || phase !== 'original';
   const explicit = phase === 'explicit';
   // RC.2 projects the row into a local. A changed input is not evidence

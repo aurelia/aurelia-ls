@@ -9,6 +9,7 @@ import { collectConstructorObservations } from '../template/constructor-observat
 import { collectNativeTextObservations } from '../template/native-text-observations.js';
 import { collectLetObservations } from '../template/let-observations.js';
 import { collectReactivityObservations } from '../observation/framework-reactivity.js';
+import { collectCountSites } from '../observation/collection-count-sites.js';
 import { observeCompositionRules } from '../observation/rc-compose.js';
 import { collectElementDefineTypeSites } from '../observation/rc-compose-types.js';
 import { collectDecoratorTypeSites } from '../observation/rc-decorator-types.js';
@@ -476,6 +477,7 @@ export class AureliaAppWorldProjectEmission {
           ...collectNativeTextObservations(this.store, resource, dir),
           ...collectLetObservations(this.store, resource, dir),
           ...collectReactivityObservations(this.store, resource, dir),
+          ...collectCountSites(this.store, resource, dir, this.computedObserverSources),
           ...collectLinkedElseObservations(this.store, resource, dir),
           ...collectOptionalAncestorObservations(this.store, resource, dir),
         ]),
@@ -705,7 +707,6 @@ class AureliaAppWorldProjectConstructionFrame {
     );
     const evaluationIssues = this.materializeEvaluationIssues(evaluation, typeSystem);
     const classDependencies = new DiClassDependencyProjectView(evaluation, typeSystem);
-    const runtimeEffects = this.materializeRuntimeEffects(typeSystem, sourceExpressionWorld, classDependencies);
     const proxyObservableEscapes = this.materializeProxyObservableEscapes(typeSystem);
     // Capture once, including the actual Vite factories if admitted for every command.
     const tooling = this.conventionToolingEvaluation.readBaseline();
@@ -725,9 +726,10 @@ class AureliaAppWorldProjectConstructionFrame {
     this.materializeConfigurationOptionShapeIssues(configuration);
     const framework = selectAppFramework(
       this.publication, this.project, capture(), this.frameworkProfile, configuration.readConfiguration(), evaluation,
-      resources.conventionRules,
+      resources.conventionRules, resources.viteRemaps,
     );
     const sourceObservation = this.materializeObservationSourceIssues(typeSystem, framework.project);
+    const runtimeEffects = this.materializeRuntimeEffects(typeSystem, sourceExpressionWorld, classDependencies, framework.project);
     const computedObservation = this.materializeComputedObservationDefinitions(typeSystem, framework.project);
     const computedObserverSources = this.materializeComputedObserverSources(typeSystem, sourceExpressionWorld, framework.project);
     const appWorld = this.composeAppWorld(configuration, resources, resourceIndex, typeSystem, framework);
@@ -1132,6 +1134,7 @@ class AureliaAppWorldProjectConstructionFrame {
     typeSystem: TypeSystemProject,
     expressionWorld: CheckerExpressionTypeWorld,
     classDependencies: DiClassDependencyProjectView,
+    framework: SemanticFrameworkSelection,
   ): RuntimeEffectProjectResult {
     return this.measure('runtime-effects', () =>
       new RuntimeEffectMaterializer(this.store, this.publication).materialize(
@@ -1139,6 +1142,7 @@ class AureliaAppWorldProjectConstructionFrame {
         typeSystem,
         expressionWorld,
         classDependencies,
+        framework,
       )
     );
   }

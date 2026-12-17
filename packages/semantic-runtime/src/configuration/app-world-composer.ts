@@ -158,7 +158,7 @@ export class AureliaAppWorldComposer {
     readonly support: FrameworkSupportCatalogs,
     private readonly framework?: AppFrameworkContexts,
   ) {
-    this.diWorldConstructor = new DiWorldConstructor(store, publication);
+    this.diWorldConstructor = new DiWorldConstructor(store, publication, framework?.project);
     this.configuredSyntaxMaterializer = new ConfiguredBuiltInSyntaxCatalogMaterializer(store, publication, support);
     this.configuredResourceMaterializer = new ConfiguredBuiltInResourceCatalogMaterializer(store, publication, support);
     this.configuredRendererMaterializer = new ConfiguredBuiltInRuntimeRendererCatalogMaterializer(store, publication, support);

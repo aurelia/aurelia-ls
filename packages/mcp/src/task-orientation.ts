@@ -93,6 +93,7 @@ export function registerAureliaTaskOrientation(server: McpServer): void {
       ? `Requested compareTo: ${JSON.stringify(compareTo)}. If it is not listed, show the available targets and ask.`
       : 'Show the available targets and ask which to compare before proceeding.',
     'Once a listed target is confirmed, use aurelia_migration with the selected projectKey, the same workspaceRoot, hints and exclusions, and that exact compareTo.',
+    'Record the current installation, source and observed app result before changing them. Rechecking compares the latest saved source under two interpretations, not the earlier app. Verify the operation and its saved output on both ends, including rollback.',
     'For a release, review the whole project before filtering by area, file or status. Use area="routing" for navigation evidence. For a router-only target, identify the pre-merge #2595 snapshot and separate navigation placements from view="rules". Compare the copied link and written address independently.',
     'Report changes with source locations, unchanged controls and unresolved evidence separately. Missing observations do not prove compatibility.',
   ]));

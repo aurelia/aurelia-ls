@@ -69,6 +69,28 @@ test('an unresolved mount cannot hide a change on the same line at another mount
   expect(assessFrameworkMigration(review(true)).rows).toEqual(assessment.rows);
 });
 
+test('only active let uncertainty follows a site through comparison, including omitted matching readings', () => {
+  const flagged = (start: number, value: string) => ({ ...at(start, value), unverifiedTarget: true as const });
+  const active = selection(one, flagged(0, 'same'), flagged(1, 'old'), at(2, 'same'),
+    flagged(3, 'shared'), at(3, 'old'), flagged(4, 'old'), flagged(5, 'old'), at(5, 'other'));
+  const target = selection(two, at(0, 'same'), at(1, 'new'), flagged(2, 'same'),
+    at(3, 'shared'), at(3, 'new'), at(5, 'new'), flagged(6, 'added'));
+  const answer = comparison(active, target);
+  expect(answer.value.changes.map(row => [row.start, row.kind, row.unverifiedTarget])).toEqual([
+    [1, 'changed', true], [3, 'changed', undefined], [4, 'removed', true],
+    [5, 'added', undefined], [5, 'removed', true], [5, 'removed', undefined], [6, 'added', undefined],
+  ]);
+  expect(answer.value.unchanged.map(row => [row.start, row.unverifiedTarget])).toEqual([
+    [0, true], [2, undefined], [3, true],
+  ]);
+  const rows = assessFrameworkMigration(answer).rows;
+  expect(rows.map(row => [row.source?.start, row.status, row.unverifiedTarget])).toEqual([
+    [1, 'changed', true], [3, 'changed', true],
+    [4, 'unknown', true], [5, 'unknown', true], [6, 'unknown', undefined],
+    [0, 'unchanged', true], [2, 'unchanged', undefined],
+  ]);
+});
+
 test('one row per rule and UTF-16 range; context multiplicity, incomplete sides and wording are not edits', () => {
   const active = selection(one,
     at(0, 'old'), at(0, 'same'), at(1, 'same'), at(1, 'same'), at(2, 'old'), at(2, '?', 'unknown'),
@@ -179,6 +201,9 @@ test('a same-version contradiction survives projection, without implying a diffe
     versions: [two], linked: true, unresolved: 0, multipleCopies: ['aurelia'], preview: false, conflicts: 1, unverified: 0,
   });
   expect(report.installed.summary).toContain('Multiple copies');
+  expect(report.summary).toContain('Installed packages (advertised: ' + two + ')');
+  expect(report.limitations.join(' ')).toContain('current source');
+  expect(report.rows.find(row => row.rule === rule)?.review).toContain('what the app saves');
   expect(report.coverage).toBe('open');
   expect(report.limitations.join(' ')).toContain('does not match');
 });

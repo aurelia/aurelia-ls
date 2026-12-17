@@ -30,6 +30,12 @@ export class App {
   @calc({ deps: [] }) get frozen() { return this.value; }
   @rt.computed({ deps: ['root'], deep: true }) get nested() { return this.root.text; }
   @calc({ deps: ['value'] }) get unaffected() { return this.value; }
+  @calc({ deps: ['value'] })
+  @rt.computed({ deps: [] })
+  get explicitFirst() { return this.value; }
+  @rt.computed({ deps: [] })
+  @calc({ deps: ['root'], deep: true })
+  get emptyFirst() { return this.value; }
   review() {
     this.service.watch(this, 'value', () => {}, { immediate: false });
     this.service.watch(this, 'value', () => {}, { immediate: true });
@@ -76,7 +82,7 @@ test('the verified observation contracts change independently across RCs and pre
       const snippets = (rule: string) => sites.filter(row => row.rule === rule)
         .map(row => sources.get(row.filePath)?.slice(row.start, row.end));
       expect(snippets('computed-method')).toEqual(["@calc('value')", '@rt.computed', '@astTrack']);
-      expect(snippets('computed-empty-deps')).toEqual(['@calc({ deps: [] })']);
+      expect(snippets('computed-empty-deps')).toEqual(['@calc({ deps: [] })', '@rt.computed({ deps: [] })']);
       expect(snippets('computed-deep-cycle')).toEqual(["@rt.computed({ deps: ['root'], deep: true })"]);
       expect(snippets('queue-configuration')).toEqual(['setup', 'rt.getTaskQueueOptions', 'rt.TaskQueueAggregateError']);
       expect(snippets('observation-watch-immediate')).toEqual([
@@ -96,6 +102,10 @@ test('the verified observation contracts change independently across RCs and pre
       const declarations = readComputedObservationSites(project, typeSystem, proposed);
       expect(declarations.filter(row => row.memberKind === 'method').map(row => row.memberName))
         .toEqual(index === 0 ? [] : ['label', 'other']);
+      expect(declarations.filter(row => row.memberName === 'explicitFirst').map(row => row.dependencyMode))
+        .toEqual([declarations.find(row => row.memberName === 'unaffected')!.dependencyMode]);
+      expect(declarations.filter(row => row.memberName === 'emptyFirst').map(row => row.dependencyMode))
+        .toEqual([index === 0 ? 'proxy-auto-track' : 'disabled']);
       expect(declarations.find(row => row.memberName === 'frozen')?.dependencyMode)
         .toBe(index === 0 ? 'proxy-auto-track' : 'disabled');
     }

@@ -13,6 +13,7 @@ import type {
   DiResolveNullishKeyArgument,
 } from './resolve-call-recognition.js';
 import type { ContainerLookupKeyKind } from './container-key.js';
+import type { ContainerResolutionFailureKind } from './container-lookup.js';
 import type { DiContainerApiMethodKind } from './container-api-recognition.js';
 import type { DiContainerKeyExpressionIdentityKind } from './source-key-expression.js';
 import type { DiAureliaResolverWrapperKind } from './resolver-wrapper-recognition.js';
@@ -51,6 +52,7 @@ export const enum DiIssueKind {
   NoJitIntrinsicType = 'no-jit-intrinsic-type',
   /** Container JIT registration rejects an Aurelia interface without a default resolver. */
   NoJitInterface = 'no-jit-interface',
+  UnverifiedInterfaceProvider = 'unverified-interface-provider',
   /** Singleton resolver activation would re-enter the same resolver before construction completes. */
   CyclicDependency = 'cyclic-dependency',
   /** Container.register recursion reached Aurelia's auto-registration depth guard. */
@@ -157,6 +159,7 @@ export interface DiRegistrationCascadeIssueSubject {
   readonly admissionKind: string;
   readonly strategy: string;
   readonly failureKind: DiRegistryApplicationFailureKind | null;
+  readonly resolutionFailureKind?: ContainerResolutionFailureKind | null;
 }
 
 export type DiIssueSubject =

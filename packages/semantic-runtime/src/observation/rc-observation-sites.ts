@@ -5,6 +5,8 @@ import type { ProjectBootFrame } from '../boot/frames.js';
 import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
 import { readImportedExportName, readSourceImportBindings } from '../evaluation/import-bindings.js';
 import { unwrapExpression } from '../evaluation/ts-syntax.js';
+import { serviceProviderContradicted } from '../framework/service-provider.js';
+import { checkerLocalSymbol } from '../type-system/checker-node-helpers.js';
 import type { SemanticFrameworkObservation, SemanticFrameworkRule, SemanticFrameworkSelection } from '../framework/versions.js';
 import type { ProductDetailReadView } from '../kernel/product-details.js';
 import { authoredSourceAddressForAnchorHandle } from '../kernel/source-address.js';
@@ -21,9 +23,12 @@ import type { TypeSystemProject } from '../type-system/project.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import { typeSystemSourcePathIndex } from '../type-system/source-path-index.js';
 import { ComputedObservationDependencyMode, ComputedObservationMemberKind } from './computed-observation.js';
-import { AURELIA_COMPUTED_DECORATOR_MODULES, readComputedDecorator, readComputedDependency } from './computed-observation-recognition.js';
+import {
+  AURELIA_COMPUTED_DECORATOR_MODULES, observationDecorators, readComputedDependency, type ComputedDecoratorRead,
+} from './computed-observation-recognition.js';
 import { closedObservationOptions, hasObservationOwner, observationImport } from './rc-observation-authority.js';
-import { RuntimeEffectKind, type RuntimeEffectProjectResult } from './runtime-effect.js';
+import { watchCountReads } from './rc-watch-counts.js';
+import { RuntimeEffectKind, type RuntimeEffect, type RuntimeEffectProjectResult } from './runtime-effect.js';
 import { expressionCreatesObservationRoot } from './runtime-effect-materializer.js';
 
 const queueFunctions = new Set(['configureTaskQueue', 'getTaskQueueOptions']);
@@ -53,20 +58,24 @@ function watchToken(
   checker: ts.TypeChecker,
   typeSystem: TypeSystemProject,
   paths: ReadonlyMap<string, string>,
-): ts.Expression | null {
+): { token: ts.Expression; resolver: ts.Expression; stable: boolean } | null {
   const method = unwrapExpression(call.expression);
   if (!ts.isPropertyAccessExpression(method)) return null;
   let receiver = unwrapExpression(method.expression);
+  let stable = true;
   if (ts.isIdentifier(receiver) || ts.isPropertyAccessExpression(receiver)) {
     const name = ts.isIdentifier(receiver) ? receiver : receiver.name;
-    const declarations = checker.getSymbolAtLocation(name)?.declarations;
+    const declarations = checkerLocalSymbol(checker, name)?.declarations;
     if (declarations?.length !== 1) return null;
     const decl = declarations[0]!;
     if ((!ts.isPropertyDeclaration(decl) && !ts.isVariableDeclaration(decl)) || decl.initializer == null) return null;
+    stable = ts.isVariableDeclaration(decl)
+      ? (decl.parent.flags & ts.NodeFlags.Const) !== 0
+      : (ts.getCombinedModifierFlags(decl) & ts.ModifierFlags.Readonly) !== 0;
     receiver = unwrapExpression(decl.initializer);
   }
   return ts.isCallExpression(receiver) && expressionCreatesObservationRoot(receiver, typeSystem, paths)
-    ? receiver.arguments[0] ?? null : null;
+    ? { token: receiver.arguments[0]!, resolver: receiver.expression, stable } : null;
 }
 
 /** Static API/declaration changes, not claims that an app executes the calls.
@@ -76,10 +85,10 @@ export function collectRcObservationSites(
   typeSystem: TypeSystemProject,
   framework: SemanticFrameworkSelection,
   effects: RuntimeEffectProjectResult,
-  store: KernelStoreReadView,
+  store: KernelStoreReadView & ProductDetailReadView,
 ): SemanticFrameworkObservation[] {
   const rows: SemanticFrameworkObservation[] = [];
-  const watches = new Map<string, Map<number, boolean | null>>();
+  const watches = new Map<string, Map<number, RuntimeEffect>>();
   let paths: ReadonlyMap<string, string> | undefined;
   for (const effect of effects.readEffects()) {
     if (effect.effectKind !== RuntimeEffectKind.Watch) continue;
@@ -91,7 +100,7 @@ export function collectRcObservationSites(
       calls = new Map();
       watches.set(file, calls);
     }
-    calls.set(source.sourceSpan.start, effect.immediate);
+    calls.set(source.sourceSpan.start, effect);
   }
   for (const source of project.sourceFiles) {
     const file = typeSystem.readProgramSourceFileByProjectPath(source.path);
@@ -110,6 +119,7 @@ export function collectRcObservationSites(
       disabled: string,
       enabled: string,
       open?: string,
+      site: Pick<Site, 'start' | 'end'> = { start: node.getStart(), end: node.end },
     ): void {
       const rule = framework.rules.find(r => r.id === id);
       const declaration = observationImport(api, checker);
@@ -120,14 +130,18 @@ export function collectRcObservationSites(
         if (!imports.has(declaration)) imports.set(declaration, hasObservationOwner(declaration, framework));
         if (!imports.get(declaration)) open = 'Check the runtime package at this import before relying on its behavior.';
       }
-      const loc = { filePath: path.resolve(project.rootDir, node.getSourceFile().fileName), start: node.getStart(), end: node.end };
+      const loc = { filePath: path.resolve(project.rootDir, node.getSourceFile().fileName), start: site.start, end: site.end };
       rows.push(observation(loc, rule, disabled, enabled, open));
     }
 
-    function decoratorSite(member: ts.MethodDeclaration | ts.GetAccessorDeclaration, decorator: ts.Decorator): void {
+    function decoratorSite(
+      member: ts.MethodDeclaration | ts.GetAccessorDeclaration,
+      decorator: ts.Decorator,
+      computed: ComputedDecoratorRead | null,
+      unverified: boolean,
+    ): void {
       const value = unwrapExpression(decorator.expression);
       const api = ts.isCallExpression(value) ? value.expression : value;
-      const computed = readComputedDecorator(decorator, bindings);
       if (ts.isMethodDeclaration(member)) {
         const name = computed != null ? 'computed' : readImportedExportName(api, bindings, apiNames);
         if (name !== 'computed' && name !== 'astTrack') return;
@@ -143,7 +157,8 @@ export function collectRcObservationSites(
       const object = unwrapExpression(options);
       if (!ts.isObjectLiteralExpression(object)) return;
       const dependency = readComputedDependency(computed, ComputedObservationMemberKind.Getter);
-      const open = closedObservationOptions(object) ? undefined : 'Check the effective computed options, including overrides.';
+      const open = unverified ? 'Verify the runtime imports of the computed decorators on this getter.'
+        : closedObservationOptions(object) ? undefined : 'Check the effective computed options, including overrides.';
       if (dependency.dependencyMode === ComputedObservationDependencyMode.Disabled) {
         record(decorator, api, 'computed-empty-deps',
           'An observed getter with deps: [] can still track reads automatically.',
@@ -155,9 +170,33 @@ export function collectRcObservationSites(
       }
     }
 
+    function watchSite(node: ts.CallExpression, effect: RuntimeEffect): void {
+      const request = watchToken(node, checker, typeSystem, paths ??= typeSystemSourcePathIndex(project, typeSystem));
+      if (request == null || readImportedExportName(request.token, bindings, apiNames) !== 'IObservation') return;
+      const options = node.arguments[3];
+      const closed = options == null || (closedObservationOptions(unwrapExpression(options)) && effect.immediate != null);
+      const redirected = framework.rules.find(rule => rule.id === 'observation-watch-immediate')?.basis !== 'explicit'
+        && serviceProviderContradicted(request.resolver, checker, framework, '@aurelia/kernel');
+      const mutable = redirected ? 'Check the resolver import. It may not resolve the expected observation service.'
+        : request.stable ? undefined : 'This mutable field or variable was initialized with IObservation. Check whether it still holds that service at the call.';
+      if (!closed || !effect.immediate) record(node, request.token, 'observation-watch-immediate',
+        'With immediate: false the framework watch does not subscribe until run() is called.',
+        'With immediate: false the framework watch subscribes at creation but skips the initial callback.',
+        closed ? mutable : 'Check whether this watch sets immediate: false at runtime.');
+      for (const read of watchCountReads(store, effect, node)) {
+        record(node, request.token, 'collection-count-resubscribe',
+          'The ' + read.label + ' observer stays connected after its last subscriber leaves.',
+          'The ' + read.label + ' observer detaches with its last subscriber. After a mutation while detached, '
+            + 'a new watch can miss the first change back to the old count.',
+          mutable, read);
+      }
+    }
+
     function visit(node: ts.Node): void {
       if (standard && (ts.isMethodDeclaration(node) || ts.isGetAccessorDeclaration(node)) && node.body != null) {
-        for (const decorator of ts.getDecorators(node) ?? []) decoratorSite(node, decorator);
+        for (const { decorator, computed, unverified } of observationDecorators(node, bindings, checker, framework)) {
+          decoratorSite(node, decorator, computed, unverified);
+        }
       }
       if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
         const api = readImportedExportName(node.expression, bindings, apiNames);
@@ -165,16 +204,9 @@ export function collectRcObservationSites(
           record(node.expression, node.expression, 'queue-configuration',
             '@aurelia/runtime does not export ' + api + '.', '@aurelia/runtime exports ' + api + '.');
         }
-        if (ts.isCallExpression(node) && calls?.has(node.getStart()) && node.arguments.length >= 4) {
-          const token = watchToken(node, checker, typeSystem, paths ??= typeSystemSourcePathIndex(project, typeSystem));
-          if (token != null && readImportedExportName(token, bindings, apiNames) === 'IObservation') {
-            const immediate = calls.get(node.getStart());
-            const closed = closedObservationOptions(unwrapExpression(node.arguments[3]!)) && immediate != null;
-            if (!closed || !immediate) record(node, token, 'observation-watch-immediate',
-              'With immediate: false the framework watch does not subscribe until run() is called.',
-              'With immediate: false the framework watch subscribes at creation but skips the initial callback.',
-              closed ? undefined : 'Check whether this watch sets immediate: false at runtime.');
-          }
+        if (ts.isCallExpression(node) && calls != null && node.arguments.length >= 3) {
+          const effect = calls.get(node.getStart());
+          if (effect != null) watchSite(node, effect);
         }
       }
       ts.forEachChild(node, visit);

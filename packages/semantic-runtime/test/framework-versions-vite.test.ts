@@ -20,7 +20,7 @@ const source = [
 const imports = 'import au from "@aurelia/vite-plugin";\n';
 const preset = 'export default { plugins: [au({ transformStandardDecorators: true, useDev: true })] };';
 
-async function fixture() {
+async function fixture(paired = false) {
   const workspaceRoot = mkdtempSync(path.join(tmpdir(), 'ls-vite-versions-'));
   const put = (file: string, value: string | object) => {
     const target = path.join(workspaceRoot, file);
@@ -45,6 +45,13 @@ async function fixture() {
   put('tsconfig.json', { compilerOptions: { noLib: true, types: [], module: 'ESNext', moduleResolution: 'Bundler' } });
   put('src/main.ts', source);
   put('src/panel.html', '<p>Panel</p>');
+  if (paired) {
+    put('src/main.ts', 'export { Panel } from "./panel"; export { Spare } from "./spare";');
+    put('src/panel.ts', 'export class Panel { draft = ""; }');
+    put('src/panel.html', '<input value.bind="draft">');
+    put('src/spare.ts', 'export class Spare {}');
+    put('src/spare.html', '<p>Spare</p>');
+  }
   configure(preset);
   install(releases[0]);
   const runtime = await createSemanticRuntime({
@@ -161,3 +168,62 @@ test('Vite mode, command, transform options and selected filters control reach i
     }
   } finally { app.close(); }
 }, 90_000);
+
+test('a conventional class can generate a decorator with no authored syntax; hot updates are a separate policy', async () => {
+  const app = await fixture(true);
+  const decorators = 'vite-convention-decorators';
+  const controllers = 'vite-hmr-controllers';
+  const ordinary = 'export default { plugins: [au()] };';
+  const [zero, one, two] = releases;
+  try {
+    app.configure(ordinary);
+    const early = app.report(one).value;
+    expect(early.unchanged.find(row => row.rule === decorators)?.value).toBe('no-pass');
+    const hmr = early.changes.find(row => row.rule === controllers)!;
+    expect(hmr.before).toContain('second');
+    expect(hmr.after).toContain('retains');
+    expect((imports + ordinary).slice(hmr.start, hmr.end)).toBe('au()');
+    app.install(one);
+    const later = app.report(two).value;
+    expect(later.unchanged.find(row => row.rule === controllers)?.value).toBe('retain');
+    const pass = later.changes.find(row => row.rule === decorators)!;
+    expect(pass.before).toContain('@customElement for panel.ts');
+    expect(pass.after).toContain('With Vite 8 Oxc');
+    app.install(two);
+    const reverse = app.report(zero).value;
+    expect(reverse.changes.find(row => row.rule === decorators)?.after).toContain('replacement transform');
+    expect(reverse.changes.find(row => row.rule === controllers)?.after).toContain('second');
+    app.configure('export default {plugins:[au({transformStandardDecorators:false, hmr:false})]};');
+    const off = app.report(zero).value;
+    expect(off.unchanged.find(row => row.rule === decorators)?.value).toBe('no-pass');
+    expect(off.unchanged.find(row => row.rule === controllers)?.value).toBe('disabled');
+    app.configure('export default {server:{hmr:false},plugins:[au({standardDecoratorExclude:"src/**"})]};');
+    const excluded = app.report(zero).value.unchanged;
+    expect(excluded.find(row => row.rule === decorators)?.value).toBe('no-pass');
+    expect(excluded.find(row => row.rule === controllers)?.value).toBe('disabled');
+    app.configure('export default {plugins:[au({standardDecoratorExclude:"src/panel.ts"})]};');
+    const mixed = app.report(zero).value;
+    expect(mixed.unchanged.find(row => row.rule === decorators)?.message).toContain('panel.ts');
+    expect(mixed.changes.find(row => row.rule === decorators)?.before).toContain('spare.ts');
+    app.configure('export default {server:{watch:null},plugins:[au()]};');
+    expect(app.report().value.active.observations.some(row => row.rule === controllers)).toBe(false);
+    app.configure('export default {plugins:[au({enableConventions:false})]};');
+    expect(app.report().value.active.observations.some(row => row.rule === controllers || row.rule === decorators)).toBe(false);
+  } finally { app.close(); }
+}, 90_000);
+
+test.runIf(process.platform === 'win32')('only filters sensitive to a real same-drive spelling need a Windows ID check', async () => {
+  const app = await fixture(true);
+  try {
+    const drive = (options: string) => {
+      app.configure('export default {plugins:[au({' + options + '})]};');
+      return app.report(releases[2]).value.changes.find(row => row.rule === 'vite-drive-casing');
+    };
+    expect(drive('')?.before).toContain('can miss the transform');
+    expect(drive('include:"**/*.ts"')).toBeUndefined();
+    const exclusion = drive('include:"**/*.ts",exclude:"src/panel.ts"');
+    expect(exclusion?.before).toContain('can bypass exclusion');
+    expect(exclusion?.after).toContain('working-directory drive');
+    expect(drive('enableConventions:false')).toBeUndefined();
+  } finally { app.close(); }
+}, 60_000);

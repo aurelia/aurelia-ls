@@ -161,6 +161,7 @@ export class DiRegistrationValueMaterializer {
   private readonly factoryValues = new WeakMap<StaticInvocationIdentity, CanonicalDiRegistrationValue>();
   private readonly evaluatedValues = new EvaluationRuntimeIdentityIndex<CanonicalDiRegistrationValue>();
   private readonly resolverStatesByProduct = new Map<ProductHandle, EvaluationValue>();
+  private readonly aliasSources = new WeakMap<Resolver, ts.Node>();
   private readonly registeredValuesByAdmissionProduct: Map<ProductHandle, EvaluationValue>;
   private readonly parameterElementsByProduct = new Map<ProductHandle, readonly EvaluationArrayElement[]>();
   private readonly parameterFactoriesByProduct = new Map<ProductHandle, EvaluatedRegistrationFactory>();
@@ -256,6 +257,10 @@ export class DiRegistrationValueMaterializer {
 
   evaluatedResolverState(resolver: Resolver): EvaluationValue | null {
     return this.resolverStatesByProduct.get(resolver.productHandle) ?? null;
+  }
+
+  aliasSource(resolver: Resolver): ts.Node | null {
+    return this.aliasSources.get(resolver) ?? null;
   }
 
   private materializeEvaluatedAdmissionRefinement(
@@ -498,6 +503,10 @@ export class DiRegistrationValueMaterializer {
     if (materialized.product != null) {
       const valueArgumentIndex = factory.shape.value?.argumentIndex ?? null;
       if (materialized.product instanceof Resolver && valueArgumentIndex != null) {
+        // A deferred handler can traverse this alias before the batch of
+        // registration addresses has been published. Retain the factory,
+        // not just its target (which can come from another import).
+        if (factory.shape.strategy === RegistrationStrategy.AliasTo) this.aliasSources.set(materialized.product, factory.sourceNode);
         const state = evaluatedRegistrationFactoryArgument(factory, valueArgumentIndex);
         if (state != null) {
           this.resolverStatesByProduct.set(materialized.product.productHandle, state);

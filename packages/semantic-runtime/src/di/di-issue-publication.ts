@@ -92,6 +92,7 @@ export function withDiIssueSourceAddressRecords(
 export class DiIssuePublisher {
   constructor(
     readonly store: KernelStore,
+    private readonly interfaceError?: SemanticFrameworkRule['state'],
   ) {}
 
   publishResourceAlreadyExists(
@@ -331,15 +332,8 @@ export class DiIssuePublisher {
   ): DiIssuePublication {
     const keyText = site.keyExpressionText ?? '(unknown key)';
     const message = containerResolutionFailureMessage(site, failureKind, keyText);
-    // Keep the semantic failure distinct from the version-specific code:
-    // before #2438 this interface hit the non-constructable guard first.
     const missingFresh = failureKind === ContainerResolutionFailureKind.MissingFreshInterfaceProvider;
-    let code = frameworkErrorCodeForContainerResolutionFailureKind(failureKind);
-    if (failureKind === ContainerResolutionFailureKind.NoJitInterface) {
-      if (interfaceError === 'unknown') code = null;
-      if (interfaceError === 'disabled') code = DiFrameworkErrorCode.UnableJitNonConstructor;
-    }
-    if (missingFresh && (interfaceError === 'disabled' || interfaceError === 'unknown')) code = null;
+    const code = frameworkErrorCodeForContainerResolutionFailureKind(failureKind, interfaceError);
     return this.publishContainerApiCallIssue(
       local,
       site,
@@ -492,16 +486,15 @@ export class DiIssuePublisher {
       DiIssuePhase.RegistryApplication,
       DiIssueKind.RegistryApplicationFailed,
       message,
-      'error',
-      resolutionFailureKind == null
-        ? null
-        : frameworkErrorCodeForContainerResolutionFailureKind(resolutionFailureKind),
+      resolutionFailureKind === ContainerResolutionFailureKind.UnverifiedInterfaceProvider ? 'information' : 'error',
+      frameworkErrorCodeForContainerResolutionFailureKind(resolutionFailureKind, this.interfaceError),
       {
         kind: DiIssueSubjectKind.RegistrationCascade,
         stepKind,
         admissionKind,
         strategy,
         failureKind,
+        resolutionFailureKind,
       },
       sourceAddressHandle,
     );
@@ -551,7 +544,7 @@ export class DiIssuePublisher {
       DiIssuePhase.ContainerApiRecognition,
       issueKind,
       message,
-      'error',
+      issueKind === DiIssueKind.UnverifiedInterfaceProvider ? 'information' : 'error',
       frameworkErrorCode,
       {
         kind: DiIssueSubjectKind.ContainerApiCall,
@@ -602,6 +595,8 @@ function diIssueKindForContainerResolutionFailureKind(
       return DiIssueKind.NoJitIntrinsicType;
     case ContainerResolutionFailureKind.NoJitInterface:
       return DiIssueKind.NoJitInterface;
+    case ContainerResolutionFailureKind.UnverifiedInterfaceProvider:
+      return DiIssueKind.UnverifiedInterfaceProvider;
     case ContainerResolutionFailureKind.NoConstructNativeFunction:
       return DiIssueKind.NoConstructNativeFunction;
     case ContainerResolutionFailureKind.NullUndefinedKey:
@@ -629,6 +624,8 @@ function containerResolutionFailureMessage(
       return `${call} cannot JIT-register an intrinsic type.`;
     case ContainerResolutionFailureKind.NoJitInterface:
       return `${call} cannot JIT-register an Aurelia interface without a default resolver.`;
+    case ContainerResolutionFailureKind.UnverifiedInterfaceProvider:
+      return `Check the imports supplying ${call}. The resolved packages do not establish which implementation handles this interface.`;
     case ContainerResolutionFailureKind.NoConstructNativeFunction:
       return `${call} cannot construct a native function.`;
     case ContainerResolutionFailureKind.NullUndefinedKey:

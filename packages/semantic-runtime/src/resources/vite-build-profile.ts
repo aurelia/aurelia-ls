@@ -13,6 +13,7 @@ import {
 } from '../evaluation/values.js';
 import { isExactRuntimeTemplatePath } from './runtime-template-path.js';
 import { viteDecoratorRequest, viteHtmlRequest } from './vite-version-observations.js';
+import { viteRemapDiagnostics } from './vite-resolution.js';
 import {
   ConventionPluginOptionsState,
   defaultViteConfigs,
@@ -88,6 +89,9 @@ export function projectViteBuildProfile(
   const { calls, config } = readToolingConfiguration(input, project, host, command);
   const site = input.sourceFile.statements.find(ts.isExportAssignment) ?? input.sourceFile;
   const selectedPlugins = readVitePluginSelection(config, host);
+  if (selectedPlugins.config && isProjectViteRoot(selectedPlugins.config, root)) {
+    diagnostics.push(...viteRemapDiagnostics(selectedPlugins.config, root, command));
+  }
   if (selectedPlugins.reason != null) {
     report('VITE_CONFIG_UNRESOLVED', 'warning', selectedPlugins.reason
       + ' Export a static configuration or check the effective plugins with Vite.', site);

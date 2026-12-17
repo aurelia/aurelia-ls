@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { activeControls, assertRuns, checkPublishedPackage, nativeMatrix, nativePlan } from './release-versions-matrix.mjs';
 import { checkShift, stageDispatch } from './release-versions-dispatch.mjs';
+import { checkComparison, checkDirections, checkMutableWatch } from './release-versions-compare.mjs';
 
 const versions = ['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2'];
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -30,6 +31,20 @@ test('the external census, not the set of runs, defines the published endpoints'
   delete c.releases['2.0.0-rc.3'];
   delete c.releases[versions[0]].packages[owner];
   assert.throws(() => nativePlan(c), /Missing package/);
+});
+
+test('the offline audit covers packages outside the browser fixture and their dependency pins', () => {
+  const name = '@aurelia/validation';
+  const corrupt = mutate => {
+    const data = census();
+    mutate(data.releases[versions[1]].packages);
+    return () => nativePlan(data);
+  };
+  assert.throws(corrupt(packages => { delete packages[name]; }), /Missing package/);
+  assert.throws(corrupt(packages => { packages[name].gitHead = '0'.repeat(40); }), /validation/);
+  assert.throws(corrupt(packages => {
+    packages['@aurelia/runtime'].manifest.dependencies['@aurelia/kernel'] = versions[0];
+  }), /Unexpected framework dependency/);
 });
 
 test('same manifest and lock, but changed or partial files cannot qualify', t => {
@@ -97,6 +112,11 @@ test('a linked JS edit can be isolated from the row fix, and both can be undone'
     template: readFileSync(path.join(dispatch.root, 'node_modules/@dispatch/shift/shift.html'), 'utf8'),
   });
   const before = read();
+  assert.match(before.script, /\/\*\* @readonly \*\/\r?\n  observation = resolve\(IObservation\);/);
+  dispatch.save('mutable');
+  assert.deepEqual(read(), { ...before, script: before.script.replace(/  \/\*\* @readonly \*\/\r?\n/, '') });
+  dispatch.save('original');
+  assert.deepEqual(read(), before);
   dispatch.save('tracking');
   assert.deepEqual(read(), { ...before, script: before.script.replace('immediate: false', 'immediate: true') });
   const tracking = read();
@@ -114,6 +134,7 @@ test('a plausible RC.2 display does not certify the write to the second trip', (
     payload: { driver: 'Jordan', fallback: 'Central', trips: [{ destination: 'North' }, { destination: 'South' }] },
   };
   checkShift('rc2', 'original', screen);
+  assert.throws(() => checkShift('unreviewed', 'original', screen), /Missing dispatch expectations/);
   assert.throws(() => checkShift('rc2', 'explicit', screen), /destination/);
   screen.payload.trips[1].destination = 'West';
   checkShift('rc2', 'explicit', screen);
@@ -138,4 +159,46 @@ test('static linked and relative controls differ only in the import, not in acti
   writeFileSync(editor.main, '// user edit');
   assert.throws(() => editor.start('linked'), /Unexpected edits/);
   assert.equal(main(), '// user edit');
+});
+
+test('a count-preserving reversal, wrong location or missing self observation cannot certify a native site', () => {
+  const rule = 'observation-watch-immediate';
+  const source = { filePath: 'index.js', start: 5, end: 100 };
+  const active = { observations: [{ ...source, rule, value: 'disabled', state: 'known' }] };
+  const proposed = { observations: [{ ...source, rule, value: 'enabled', state: 'known' }] };
+  const before = { edited: { badge: 'Driver saved' } };
+  const after = { edited: { badge: 'Driver changed' } };
+  const row = { rule, source, status: 'changed', before: 'old', after: 'new' };
+  const compare = (left, right, result = row) => checkComparison(
+    rule, source, { active: left, proposed: right }, { rows: [result] }, before, after);
+  assert.equal(compare(active, proposed).status, 'changed');
+  assert.throws(() => compare(proposed, active), /observation-watch-immediate/);
+  assert.throws(() => compare(active, proposed, { ...row, source: { ...source, end: 101 } }), /observation-watch-immediate/);
+  const absent = { observations: [] };
+  assert.throws(() => checkComparison(rule, source, { active: absent, proposed: absent },
+    { rows: [{ ...row, status: 'unchanged' }] }, before, before), /Expected one/);
+});
+
+test('a plausible change can still describe a different target than the one installed', () => {
+  const pairs = ['a', 'b'].flatMap(from => ['a', 'b'].map(to => ({
+    from, to, watch: { active: from, proposed: to }, repeat: { active: from, proposed: to },
+  })));
+  const native = pairs.map(({ from, to }) => ({ from, to }));
+  checkDirections(pairs, native);
+  assert.throws(() => checkDirections(pairs.slice(1), native), /Missing or unexpected comparison/);
+  pairs[1].repeat.proposed = 'other';
+  assert.throws(() => checkDirections(pairs, native), /inconsistent target repeat/);
+});
+
+test('a writable watch reference needs evidence of uncertainty on both sides, not silence or a match', () => {
+  const rule = 'observation-watch-immediate';
+  const source = { filePath: 'index.js', start: 5, end: 100 };
+  const open = { observations: [{ ...source, rule, state: 'unknown' }] };
+  const assessment = { rows: [{ rule, source, status: 'unknown' }] };
+  const report = { active: open, proposed: open, changes: [], unchanged: [] };
+  assert.equal(checkMutableWatch(source, report, assessment).status, 'unknown');
+  const known = { observations: [{ ...source, rule, state: 'known' }] };
+  assert.throws(() => checkMutableWatch(source, { ...report, active: known }, assessment), /Mutable watch/);
+  assert.throws(() => checkMutableWatch(source, { ...report, proposed: { observations: [] } }, assessment), /Expected one/);
+  assert.throws(() => checkMutableWatch(source, { ...report, unchanged: open.observations }, assessment));
 });

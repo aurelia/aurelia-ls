@@ -2,7 +2,7 @@ import ts from 'typescript';
 
 import type { ProjectBootFrame } from '../boot/frames.js';
 import type { SemanticFrameworkSelection } from '../framework/versions.js';
-import { closedObservationOptions, legacyObservationApi } from './rc-observation-authority.js';
+import { closedObservationOptions, legacyObservationApi, untrustedObservationImport } from './rc-observation-authority.js';
 import type { AddressHandle } from '../kernel/handles.js';
 import {
   readImportedExportName,
@@ -67,7 +67,7 @@ export function readComputedObservationSites(
     if (sourceFile == null || sourceFile.isDeclarationFile) return [];
     return readSourceFileComputedObservationSites(
       source.path, source.addressHandle, sourceFile, typeSystem.forSourceFile(sourceFile.fileName).checker,
-      project.compilerOptions.optionsForFile(sourceFile.fileName).experimentalDecorators ? undefined : framework,
+      framework, !project.compilerOptions.optionsForFile(sourceFile.fileName).experimentalDecorators,
     );
   });
 }
@@ -77,7 +77,8 @@ function readSourceFileComputedObservationSites(
   sourceFileAddressHandle: AddressHandle,
   sourceFile: ts.SourceFile,
   checker: ts.TypeChecker,
-  framework?: SemanticFrameworkSelection,
+  framework: SemanticFrameworkSelection | undefined,
+  standardDecorators: boolean,
 ): readonly ComputedObservationSite[] {
   const bindings = readSourceImportBindings(
     sourceFile,
@@ -90,16 +91,13 @@ function readSourceFileComputedObservationSites(
     const targetKind = sourceDecoratorTargetKind(node);
     const memberKind = computedMemberKind(targetKind);
     if (memberKind != null && ts.canHaveDecorators(node)) {
-      for (const decorator of ts.getDecorators(node) ?? []) {
-        const computed = readComputedDecorator(decorator, bindings);
-        if (computed == null) {
-          continue;
-        }
-        if (memberKind === ComputedObservationMemberKind.Method && legacyObservationApi(
-          computed.call?.expression ?? decorator.expression, checker, framework, 'computed-method',
-        )) continue;
+      for (const { decorator, computed, unverified } of observationDecorators(node, bindings, checker, framework)) {
+        if (computed == null || unverified) continue;
+        const api = computed.call?.expression ?? decorator.expression;
+        if (standardDecorators && memberKind === ComputedObservationMemberKind.Method
+          && legacyObservationApi(api, checker, framework, 'computed-method')) continue;
         const dependency = memberKind === ComputedObservationMemberKind.Getter
-          ? computedGetterObservation(computed, checker, framework).dependency
+          ? computedGetterObservation(computed, checker, standardDecorators ? framework : undefined).dependency
           : readComputedDependency(computed, memberKind);
         sites.push({
           sourcePath,
@@ -134,6 +132,28 @@ function computedMemberKind(
     return ComputedObservationMemberKind.Method;
   }
   return null;
+}
+
+/** Standard decorators run bottom-up. On a getter the first authored
+ * @computed writes its dependency metadata last, replacing the whole list.
+ * Method decorators have their own contracts (including @astTrack). */
+export function observationDecorators(
+  node: ts.HasDecorators,
+  bindings: SourceImportBindings,
+  checker: ts.TypeChecker,
+  framework: SemanticFrameworkSelection | undefined,
+) {
+  const decorators = (ts.getDecorators(node) ?? []).map(decorator => {
+    const computed = readComputedDecorator(decorator, bindings);
+    const unverified = computed != null
+      && untrustedObservationImport(computed.call?.expression ?? decorator.expression, checker, framework);
+    return { decorator, computed, unverified };
+  });
+  if (!ts.isGetAccessorDeclaration(node)) return decorators;
+  const effective = decorators.find(row => row.computed != null);
+  // A redirected wrapper anywhere in the stack can invalidate the getter
+  // contract, even when its options would normally have been superseded.
+  return effective ? [{ ...effective, unverified: decorators.some(row => row.unverified) }] : [];
 }
 
 export function readComputedDecorator(

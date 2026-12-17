@@ -44,11 +44,21 @@ export class Actions {
 }`;
 const config = '{"version":2}';
 const installed = "node_modules/@aurelia/router/package.json";
-const manifest = (name: string, version: string) => JSON.stringify({
-  name: `@aurelia/${name}`, version, type: "module", exports: { ".": { types: "./index.d.ts", default: "./index.js" } },
-});
+// Use the pinned bootstrap's actual runtime entries. A declaration-only
+// package cannot establish an imperative receiver, and arbitrary JS under
+// an RC manifest must not establish a registered release.
+const packages = new URL("../../../../aurelia/packages/", import.meta.url);
+function distribution(name: string, file: string) {
+  return readFileSync(new URL(name + "/" + file, packages), "utf8");
+}
 
-// Only disposable declaration fixtures. Mutate no workspace dependency or shared checkout.
+function manifest(name: string, version: string) {
+  const pkg = JSON.parse(distribution(name, "package.json")) as { version: string };
+  expect(pkg.version).toBe(rc);
+  return JSON.stringify({ ...pkg, version });
+}
+
+// Only mutate disposable copies, never the linked packages.
 function fixture(name: string, source: string) {
   const files: Record<string, string> = {
     "package.json": JSON.stringify({ name, private: true, type: "module", dependencies: { "@aurelia/router": rc, "@aurelia/runtime-html": rc } }),
@@ -78,8 +88,10 @@ export declare function customElement(value: unknown): ClassDecorator;`,
   })) {
     const prefix = `node_modules/@aurelia/${module}`;
     files[prefix + "/package.json"] = manifest(module, rc);
-    files[prefix + "/index.d.ts"] = types;
-    files[prefix + "/index.js"] = "import { writeFileSync } from 'node:fs'; writeFileSync('executed.txt', 'dependency ran');";
+    files[prefix + "/dist/types/index.d.ts"] = types;
+    for (const file of ["dist/esm/index.mjs", "dist/esm/index.dev.mjs", "dist/cjs/index.cjs", "dist/cjs/index.dev.cjs"]) {
+      files[prefix + "/" + file] = distribution(module, file);
+    }
   }
   return Object.entries(files).map(([file, value]) => [`${name}/${file}`, value]);
 }
@@ -123,6 +135,17 @@ test("router rule comparisons retain deferred route factories even when no navig
       keys.add(result.evidenceKey);
     }
     expect(keys.size).toBe(2);
+    // Change only the selected implementation. The replacement must
+    // neither run nor borrow the unchanged manifest's release identity.
+    const entry = "dist/esm/index.mjs";
+    const router = path.join(root, "app", path.dirname(installed), entry);
+    writeFileSync(router, "import { writeFileSync } from 'node:fs'; writeFileSync('executed.txt', 'dependency ran');");
+    const unrecognized = await rules(newer);
+    expect(keys.has(unrecognized.evidenceKey)).toBe(false);
+    expect(unrecognized.rows.some(row => row.rule === "router.lazy-factory" && row.status === "changed")).toBe(false);
+    expect(unrecognized.coverage).toBe("open");
+    writeFileSync(router, distribution("router", entry));
+    expect((await rules(newer)).rows.some(row => row.rule === "router.lazy-factory" && row.status === "changed")).toBe(true);
     changeDocument(connection, uri, declarations, 2);
     const current = await rules(newer, 2);
     expect(keys.has(current.evidenceKey)).toBe(false);

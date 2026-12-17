@@ -52,7 +52,7 @@ export class AstTrackDecoratorIssueMaterializer {
   ): ObservationSourceIssueProjectResult {
     // A missing decorator export cannot also reject a field with AUR0117.
     const available = framework?.rules.find(rule => rule.id === 'computed-method')?.state !== 'disabled';
-    const publications = (available ? readInvalidAstTrackDecoratorSites(project, typeSystem) : [])
+    const publications = (available ? readInvalidAstTrackDecoratorSites(project, typeSystem, framework) : [])
       .map((site, index) => this.publicationForSite(project, site, index));
 
     const records = publications.flatMap((publication) => publication.records);

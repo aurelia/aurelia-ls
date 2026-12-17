@@ -8,7 +8,7 @@ import type {
   SemanticRuntimeAnswer,
   SemanticRuntimePageInput,
 } from '@aurelia-ls/semantic-runtime';
-import { isFrameworkReviewPage, packageEvidence, pageFrameworkReport, placementText } from '../framework-review.js';
+import { entrySummary, isFrameworkReviewPage, packageEvidence, pageFrameworkReport, placementText, ruleExplanation } from '../framework-review.js';
 import { oneLine } from '../router-migration.js';
 import { taskWorkspace, type TaskWorkspace } from './scope.js';
 
@@ -82,7 +82,7 @@ export function frameworkTask(
   const active = {
     ...value.active,
     rules: view ? value.active.rules : value.active.rules.filter(rule => {
-      if (cited.has(rule.id)) return true;
+      if (cited.has(rule.id) || rule.unverifiedTarget) return true;
       if (rule.state !== 'unknown' || !samples) return false;
       --samples;
       return true;
@@ -98,7 +98,7 @@ export function frameworkTask(
     arguments: { ...taskWorkspace(input), filePath, projectKey, view, packageName, page: { size: page.size || 10, cursor: page.nextCursor } },
   };
   const guidance = view ? value.guidance
-    : `Project rules shown: ${active.rules.length}/${totals.activeRules} (cited or unresolved examples). `
+    : `Project rules shown: ${active.rules.length}/${totals.activeRules} (cited, edit cautions or unresolved examples). `
     + 'Check each importer. Unknown or absent observations do not verify compatibility. '
     + 'After saving, repeat without page.cursor. aurelia_check uses the active profile.';
   const site = (row: SemanticFrameworkObservation) =>
@@ -108,7 +108,8 @@ export function frameworkTask(
   const lines = [
     `Saved projectKey=${projectKey} · ${projectRoot} · reported evidence coverage=${answer.coverage}`,
     'Project installation (excluding type-only edges): ' + value.installed.summary,
-    `Active: ${pin(active)}. ` + (active.profile === 'installed' ? 'Resolve rules per importer.' : 'Explicit interpretation; installation unchanged.'),
+    entrySummary(totals),
+    `Active: ${pin(active)}. ` + (active.profile === 'installed' ? 'Rules follow the selected importers.' : 'Explicit interpretation; installation unchanged.'),
     `Active totals: ${totals.activePackages} package edges, ${totals.activeObservations} observations, ${totals.activeUnknownRules} unknown rules.`,
   ];
 
@@ -126,7 +127,7 @@ export function frameworkTask(
   for (const row of active.observations) lines.push(`Active ${row.state} ${site(row)}: ${row.message}`);
   for (const row of active.packages) lines.push(...packageEvidence(row, relative));
   for (const rule of active.rules) {
-    lines.push(`Active project rule ${rule.id} [${rule.state}]: ${rule.explanation}`);
+    lines.push(`Active project rule ${rule.id} [${rule.state}]: ${ruleExplanation(rule)}`);
   }
   lines.push(guidance);
   if (nextCall != null) lines.push('Next call: ' + JSON.stringify(nextCall));

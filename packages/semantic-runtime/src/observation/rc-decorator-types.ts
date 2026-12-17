@@ -3,9 +3,10 @@ import ts from 'typescript';
 
 import type { SemanticFrameworkObservation, SemanticFrameworkSelection } from '../framework/versions.js';
 import { SourceFileRole } from '../kernel/address.js';
-import { resolveAliasedSymbol } from '../type-system/checker-node-helpers.js';
+import { checkerLocalSymbol } from '../type-system/checker-node-helpers.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
+import { declarationOwners } from './rc-declaration-owner.js';
 
 type Api = 'computed' | 'computedFrom' | 'watch';
 
@@ -23,7 +24,8 @@ function namedWatchCallback(declaration: ts.Declaration): boolean | undefined {
   return undefined;
 }
 
-function typedWatchParameters(type: ts.Type): boolean | undefined {
+function typedWatchParameters(type: ts.Type | null): boolean | undefined {
+  if (!type) return undefined;
   // The other overloads decorate classes, not the method receiving values.
   for (const signature of type.getCallSignatures()) {
     const result = signature.getDeclaration()?.type;
@@ -42,8 +44,8 @@ function typedWatchParameters(type: ts.Type): boolean | undefined {
 // Read the factory overload, not the result of resolving the user's call.
 // An invalid explicit type argument on RC.1 can select a recovery signature
 // returning void even though the published factory result was any.
-function declarationShape(type: ts.Type, api: Api) {
-  const factory = type.getCallSignatures().find(signature => signature.getDeclaration()?.parameters[0]?.dotDotDotToken);
+function declarationShape(type: ts.Type | null, api: Api) {
+  const factory = type?.getCallSignatures().find(signature => signature.getDeclaration()?.parameters[0]?.dotDotDotToken);
   if (!factory) return null;
   const result = factory.getReturnType();
   if (api === 'computed' && (result.flags & ts.TypeFlags.Any) !== 0) {
@@ -73,19 +75,12 @@ export function collectDecoratorTypeSites(
   typeSystem: TypeSystemProject,
   selection: SemanticFrameworkSelection,
 ): SemanticFrameworkObservation[] {
-  const owners = new Map<string, Api>();
-  for (const edge of selection.packages) {
-    if (!edge.manifest || (edge.role !== 'compiler' && edge.role !== 'other')) continue;
-    const api = edge.name === '@aurelia/runtime' ? 'computed'
-      : edge.name === '@aurelia/compat-v1' ? 'computedFrom'
-      : edge.name === '@aurelia/runtime-html' ? 'watch' : null;
-    if (!api) continue;
-    const root = path.dirname(edge.manifest);
-    const stem = api === 'computed' ? 'computed-decorators' : api === 'computedFrom' ? 'compat-computed-from' : 'watch';
-    owners.set(canonicalTypeSystemPath(path.join(root, 'dist/types', stem + '.d.ts')), api);
-    owners.set(canonicalTypeSystemPath(path.join(root, 'src', stem + '.ts')), api);
-  }
-  if (!owners.size) return [];
+  const owners = {
+    computed: declarationOwners(selection, '@aurelia/runtime', 'computed-decorators'),
+    computedFrom: declarationOwners(selection, '@aurelia/compat-v1', 'compat-computed-from'),
+    watch: declarationOwners(selection, '@aurelia/runtime-html', 'watch'),
+  };
+  if (!Object.values(owners).some(group => group.size)) return [];
   const rows: SemanticFrameworkObservation[] = [];
   const { project } = typeSystem;
   const shapes = new Map<ts.Symbol, ReturnType<typeof declarationShape>>();
@@ -110,21 +105,21 @@ export function collectDecoratorTypeSites(
       const binding = ts.isPropertyAccessExpression(target) ? target.expression
         : ts.isQualifiedName(target) ? target.left : target;
       if (!ts.isIdentifier(binding) || !locals.has(binding.text)) return;
-      const declaration = checker.getSymbolAtLocation(binding)?.declarations?.[0];
+      const declaration = checkerLocalSymbol(checker, binding)?.declarations?.[0];
       if (!declaration || !(ts.isNamespaceImport(declaration) || ts.isImportSpecifier(declaration))) return;
       if (ts.isCallExpression(node) && (ts.isNamespaceImport(declaration) ? declaration.parent.isTypeOnly
         : declaration.isTypeOnly || declaration.parent.parent.isTypeOnly)) return;
       const name = ts.isPropertyAccessExpression(target) ? target.name : ts.isQualifiedName(target) ? target.right : binding;
-      const ref = checker.getSymbolAtLocation(name);
-      if (!ref) return;
-      const symbol = resolveAliasedSymbol(checker, ref);
+      const symbol = owner.readProgramAliasedSymbolAtLocation(name);
+      if (!symbol) return;
       const api = symbol.name;
-      if ((api !== 'computed' && api !== 'computedFrom' && api !== 'watch') || !symbol.declarations?.length
-        || !symbol.declarations.every(d => ts.isFunctionDeclaration(d)
-          && owners.get(canonicalTypeSystemPath(d.getSourceFile().fileName)) === api)) return;
+      if ((api !== 'computed' && api !== 'computedFrom' && api !== 'watch') || !symbol.declarations?.length) return;
+      const declarationFile = symbol.declarations[0]!.getSourceFile();
+      const readRule = owners[api].get(canonicalTypeSystemPath(declarationFile.fileName));
+      if (!readRule || !symbol.declarations.every(d => ts.isFunctionDeclaration(d) && d.getSourceFile() === declarationFile)) return;
 
-      function record(rule: string, observed: boolean | undefined, previous: string, current: string) {
-        const selected = selection.rules.find(row => row.id === rule);
+      const record = (rule: string, observed: boolean | undefined, previous: string, current: string) => {
+        const selected = readRule(rule);
         const known = selected != null && selected.state !== 'unknown'
           && (selected.basis === 'explicit' || observed === (selected.state === 'enabled'));
         rows.push({
@@ -133,7 +128,7 @@ export function collectDecoratorTypeSites(
           message: !known ? 'Cannot verify the installed ' + api + ' declaration. Check the resolved types.'
             : selected.state === 'enabled' ? current : previous,
         });
-      }
+      };
       const call = ts.isCallExpression(node) ? node : null;
       const decorator = call && ts.isDecorator(call.parent) ? call.parent : null;
       if (decorator && project.compilerOptions.optionsForFile(filePath).experimentalDecorators) return;
@@ -142,7 +137,7 @@ export function collectDecoratorTypeSites(
         if (ts.isClassDeclaration(decorator.parent)) {
           const handler = call.arguments[1];
           if (!handler || !ts.isStringLiteralLike(handler)) return;
-          const method = checker.getTypeAtLocation(decorator.parent).getProperty(handler.text)?.valueDeclaration;
+          const method = owner.readProgramTypeAtLocation(decorator.parent)?.getProperty(handler.text)?.valueDeclaration;
           if (!method || !ts.isMethodDeclaration(method) || !method.parameters.some(p => p.type != null)) return;
           record('watch-method-types', namedWatchCallback(symbol.declarations[0]!),
             'A named watch callback must accept unknown arguments. Check typed methods under strict function checking.',
@@ -152,8 +147,8 @@ export function collectDecoratorTypeSites(
         if (!ts.isMethodDeclaration(decorator.parent)) return;
         const selector = call.arguments[0];
         if (!call.typeArguments?.length && (!decorator.parent.parameters.length || !selector
-          || !checker.getTypeAtLocation(selector).getCallSignatures().length)) return;
-        record('watch-method-types', typedWatchParameters(checker.getTypeOfSymbolAtLocation(symbol, name)),
+          || !owner.readProgramTypeAtLocation(selector)?.getCallSignatures().length)) return;
+        record('watch-method-types', typedWatchParameters(owner.readProgramTypeOfSymbolAtLocation(symbol, name)),
           'The watch method decorator uses a separate callback type constrained by unknown arguments.',
           'The watch method decorator checks callback parameters against the observed value and view-model types.');
         return;
@@ -165,7 +160,7 @@ export function collectDecoratorTypeSites(
       if (call && (call.arguments.some(ts.isSpreadElement)
         || (call.arguments.length > 1 && !call.arguments.every(ts.isStringLiteralLike)))) return;
 
-      if (!shapes.has(symbol)) shapes.set(symbol, declarationShape(checker.getTypeOfSymbolAtLocation(symbol, name), api));
+      if (!shapes.has(symbol)) shapes.set(symbol, declarationShape(owner.readProgramTypeOfSymbolAtLocation(symbol, name), api));
       const shape = shapes.get(symbol);
       if (api === 'computedFrom') {
         record('compat-computed-from-types', shape?.weak,

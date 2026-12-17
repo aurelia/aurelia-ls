@@ -9,6 +9,7 @@ import { sourceFileAddressForAddress } from '../kernel/source-address.js';
 import type { KernelStoreReadView } from '../kernel/store.js';
 import type { RouterOptionsModel } from '../router/model.js';
 import type { FrameworkPackageGraph } from './installed-packages.js';
+import { viteRemapFor, type ViteRemap } from '../resources/vite-resolution.js';
 import { frameworkRules, selectFramework, withRegisteredRouter } from './release-rules.js';
 import {
   frameworkRuleEnabled,
@@ -34,8 +35,21 @@ export function selectAppFramework(
   configuration: ConfigurationKernelEmission,
   evaluation: StaticProjectEvaluationResult,
   tooling: readonly SemanticFrameworkRule[],
+  remaps: readonly ViteRemap[] = [],
 ): AppFrameworkContexts {
   const active = project.projectConfiguration.frameworkProfile;
+  // Keep the original graph identities for closure selection. Reuse a
+  // single annotated edge in each app root and the project projection.
+  const mapped = new Map<SemanticFrameworkPackage, SemanticFrameworkPackage>();
+  if (remaps.length) {
+    for (const edge of graph.packages) {
+      if (edge.kind === 'type' || edge.role === 'tooling') continue;
+      const viteRemap = viteRemapFor(remaps, edge.specifier);
+      if (viteRemap) mapped.set(edge, Object.freeze({ ...edge, viteRemap }));
+    }
+  }
+  const annotate = (rows: readonly SemanticFrameworkPackage[]) =>
+    mapped.size ? rows.map(row => mapped.get(row) ?? row) : rows;
   const packagesByRoot = new Map<AppRoot, readonly SemanticFrameworkPackage[]>();
   const roots = new Map<AppRoot, readonly SemanticFrameworkRule[]>();
   const selected = new Set<SemanticFrameworkPackage>();
@@ -43,12 +57,13 @@ export function selectAppFramework(
     const facade = configuration.aurelias.find(row => row.container.productHandle === root.container.productHandle);
     const file = sourceFileAddressForAddress(store, facade?.sourceAddressHandle ?? root.sourceAddressHandle);
     const admitted = standardConfigurationImporters(configuration, root, evaluation);
-    const edges = graph.forApp(admitted, file == null ? null : sourceFileAddressHostPath(project.workspaceRootDir, file));
+    const edges = annotate(graph.forApp(admitted, file == null ? null : sourceFileAddressHostPath(project.workspaceRootDir, file)));
     packagesByRoot.set(root, edges);
     for (const row of edges) selected.add(row);
     roots.set(root, Object.freeze(frameworkRules(profile, edges, undefined, active, tooling)));
   }
-  const packages = roots.size === 0 ? graph.packages : Object.freeze(graph.packages.map(row =>
+  const all = annotate(graph.packages);
+  const packages = roots.size === 0 ? all : Object.freeze(all.map(row =>
     row.role === 'compiler' && !selected.has(row) ? Object.freeze({ ...row, role: 'other' as const }) : row));
   return { project: selectFramework(profile, packages, active, tooling), roots, packagesByRoot };
 }

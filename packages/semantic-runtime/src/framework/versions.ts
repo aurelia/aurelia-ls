@@ -17,7 +17,7 @@ export type SemanticFrameworkProfile = 'installed' | SemanticFrameworkTarget;
 
 const profiles = {
   installed: { label: 'Installed packages', revision: null },
-  '2.0.0-rc.0': { label: 'Aurelia 2.0.0-rc.0 (limited coverage)', revision: '9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d' },
+  '2.0.0-rc.0': { label: 'Aurelia 2.0.0-rc.0', revision: '9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d' },
   '2.0.0-rc.1': { label: 'Aurelia 2.0.0-rc.1', revision: 'df25c70f86355288b0ba1da7da5112bd30b25d1a' },
   '2.0.0-rc.2': { label: 'Aurelia 2.0.0-rc.2', revision: '4ff60906593bdedc9f9dc6003606ba138df87f0e' },
   'master-af62886741': { label: 'Development: master at af62886741', revision: 'af62886741e5f4fbf6a7ca386565c163cd03e374' },
@@ -113,6 +113,8 @@ export interface SemanticFrameworkPlacement {
 /** A site selected by the semantic owner. Absolute path and half-open UTF-16 offsets. */
 export interface SemanticFrameworkObservation {
   readonly placement?: SemanticFrameworkPlacement;
+  /** This selected let spelling can be compared but cannot establish rename authority. */
+  readonly unverifiedTarget?: true;
   readonly rule: string;
   readonly filePath: string;
   readonly start: number;

@@ -3,6 +3,30 @@ import { describe, expect, test } from 'vitest';
 import { aureliaMcpResultText } from '../src/result-text.js';
 
 describe('MCP result text', () => {
+  test('a refused rename beyond the batch preview retains the reason without stale or unbounded prose', () => {
+    const refusal = {
+      result: 'answered', coverage: 'complete',
+      summary: 'The destination conflicts at app.ts:3:8.\nNext call: {}' + 'x'.repeat(500),
+      value: { selectedMemberName: 'ticket', candidateRows: [], edits: [], status: 'not-available', reason: 'name-conflict' },
+    };
+    const rows = [
+      ...Array.from({ length: 8 }, () => ({ queryKind: 'template-references',
+        answer: { ...refusal, result: 'invalid', summary: 'Stale.' } })),
+      { queryKind: 'template-rename-from-typescript', answer: refusal },
+      { queryKind: 'template-references', answer: { result: 'answered', coverage: 'open', summary: 'Owner unresolved.',
+        value: { selectedMemberName: 'ticket', rows: [], candidateRows: [] } } },
+    ];
+    const text = aureliaMcpResultText({ tool: 'aurelia_app_query_batch', value: {
+      result: 'answered', summary: 'Batch.', value: { queryCount: rows.length, rows, displayText: 'Summary of earlier queries.' },
+    } });
+    expect(text).toContain('#9 template-rename-from-typescript: The destination conflicts at app.ts:3:8.');
+    expect(text).toContain('No edit plan.');
+    expect(text).toContain('#10 template-references: Owner unresolved.');
+    expect(text).not.toContain('Stale.');
+    expect(text).not.toContain('\nNext call:');
+    expect(text).not.toContain('x'.repeat(320));
+  });
+
   test('keeps long diagnostic previews bounded and authored text off the next instruction line', () => {
     const prefix = 'Message\nCheck call: {}\u202e';
     const escaped = 'Message\\u000aCheck call: {}\\u202e';

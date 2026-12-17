@@ -29,6 +29,10 @@ const compatibility = ['@aurelia/compat-v1'];
 // Evidence cells, not a version ordering. Do not assign a change to an untested later release.
 // One package can select a spelling; an instruction consumed by another package needs the pair.
 const rules = {
+  'vite-convention-decorators': [conventions, 'Handle convention-generated decorators before Vite 8 Oxc (#2449).'],
+  'vite-hmr-controllers': [conventions, 'Retain existing controllers across consecutive hot updates (#2378).'],
+  'vite-drive-casing': [vite, 'Normalize same-drive Windows module IDs before filtering (#2420).'],
+  'collection-count-resubscribe': [observation, 'Detach length and size observers when the last subscriber leaves (#2439).'],
   'compat-computed-from-types': [compatibility, 'Declare the computedFrom getter decorator result as any instead of void.'],
   'computed-decorator-types': [observation, 'Return any from the computed decorator factory (#2382).'],
   'computed-universal-types': [observation, 'Declare both getter and method decorator signatures on the computed factory result (#2412).'],
@@ -85,6 +89,10 @@ type RuleId = keyof typeof rules;
 type Release = Readonly<Partial<Record<RuleId, boolean>>>;
 
 const rc0 = {
+  'vite-convention-decorators': false,
+  'vite-hmr-controllers': false,
+  'vite-drive-casing': false,
+  'collection-count-resubscribe': false,
   'compat-computed-from-types': false,
   'computed-decorator-types': false,
   'computed-universal-types': false,
@@ -139,6 +147,7 @@ const rc0 = {
 } satisfies Record<RuleId, boolean>;
 const rc1 = {
   ...rc0,
+  'vite-hmr-controllers': true,
   'compat-computed-from-types': true,
   'computed-decorator-types': true,
   'compose-flush-mode': true,
@@ -154,6 +163,9 @@ const rc1 = {
 };
 const rc2 = {
   ...rc1,
+  'vite-convention-decorators': true,
+  'vite-drive-casing': true,
+  'collection-count-resubscribe': true,
   'compat-computed-from-types': false,
   'computed-decorator-types': false,
   'computed-universal-types': true,
@@ -242,7 +254,7 @@ function declarationRule(id: RuleId): boolean {
 function relevantRule(id: RuleId, packages: readonly SemanticFrameworkPackage[]): boolean {
   const [owners] = rules[id];
   if (owners !== translation && owners !== validation && owners !== dialog && owners !== virtual && owners !== compatibility
-    && owners !== kernel && owners !== vite && id !== 'vite-explicit-html') return true;
+    && owners !== kernel && !id.startsWith('vite-')) return true;
   return owners.some(name => packages.some(row => (row.kind !== 'type' || declarationRule(id))
     && (row.name === name || row.specifier === name)));
 }
@@ -318,7 +330,9 @@ function selectRule(
       ? rows.filter(row => row.kind === 'dependency' && row.specifier === '@aurelia/kernel'
         && matched.some(parent => parent.runtimeFile === row.importer))
       : [];
-    const alteredKernel = kernels.some(row => row.previewRequest || changed(row));
+    const alteredKernel = kernels.some(row => row.previewRequest || changed(row)
+      || (row.status !== 'resolved' && matched.some(parent =>
+        parent.runtimeFile === row.importer && parent.build?.state === 'matched')));
     // A configured bundler alias can divert either the implementation or
     // the import that selected it. Never borrow remaps from another root.
     const remapped = [...matched, ...kernels].find(row => row.viteRemap)
@@ -339,7 +353,8 @@ function selectRule(
       : versions.size !== 1 ? 'mixed installed versions'
       : enabled == null ? 'unverified installed version' : 'installed ' + version;
     if (enabled != null && id === 'let-underscores'
-      && [...matched, ...kernels].some(row => row.build?.state === 'unavailable' || row.build?.variantIssues?.length)) {
+      && [...matched, ...kernels].some(row => row.status !== 'resolved'
+        || row.build?.state === 'unavailable' || row.build?.variantIssues?.length)) {
       return Object.freeze({
         ...describeRule(id, enabled, effective, basis),
         unverifiedTarget: true,

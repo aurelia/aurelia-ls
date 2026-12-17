@@ -162,17 +162,20 @@ async function dispatchHistory(browser, app, label) {
       if (phase === 'restored') assert.deepEqual(history.restored, history.original);
       else checkShift(label, phase, observed);
     }
-    // The control retains the original editor. Resolve and load it directly
-    // through the package and then relatively, independently of the analyzer.
-    for (const mode of ['linked', 'relative']) {
-      dispatch.start(mode);
+    // Neither removing the readonly declaration nor changing the import
+    // spelling should change the actual JS or the behavior in this app.
+    for (const mode of ['linked', 'mutable', 'relative']) {
+      dispatch.start(mode === 'relative' ? 'relative' : 'linked');
+      dispatch.save(mode === 'mutable' ? 'mutable' : 'original');
       const { output, proof } = await bundle(app, { dispatch });
       const observed = await visit(browser, output, page => editShift(page, dispatch.onDemand));
       checkShift(label, 'original', observed);
       history[mode] = { proof, ...observed };
     }
-    assert.notEqual(history.linked.proof.sourceSha256, history.relative.proof.sourceSha256);
-    assert.deepEqual(history.linked.proof.assets, history.relative.proof.assets);
+    for (const control of [history.mutable, history.relative]) {
+      assert.notEqual(history.linked.proof.sourceSha256, control.proof.sourceSha256);
+      assert.deepEqual(history.linked.proof.assets, control.proof.assets);
+    }
     return history;
   } finally {
     dispatch.dispose();

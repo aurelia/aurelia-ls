@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
+import path from 'node:path';
 import ts from 'typescript';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import { configurationOptionContributionsForAdmission } from '../configuration/configuration-option-ownership.js';
+import { resolveValueAlias } from '../evaluation/import-bindings.js';
 import type { SemanticFrameworkObservation, SemanticFrameworkPlacement } from '../framework/versions.js';
 import type { KernelStore } from '../kernel/store.js';
 import type { SemanticRouterMigrationDestination, SemanticRouterMigrationSource } from '../api/router-migration.js';
@@ -9,7 +11,8 @@ import { imperativeContractObservation } from './imperative-contract-observation
 import { imperativeServiceProblem, registeredRouterManifest } from './imperative.js';
 import { imperativeSource, navigationProgram } from './imperative-owners.js';
 import { routerLifecycleObservations } from './lifecycle-observations.js';
-import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
+import type { TypeSystemProject } from '../type-system/project.js';
+import { canonicalTypeSystemPath, isTypeSystemPathAtOrUnder } from '../type-system/source-file-path.js';
 import { routerInterpretation } from './interpretation.js';
 import { imperativeInputs, navigationProviderProblem } from './migration.js';
 import { MigrationContexts, type Placement } from './migration-context.js';
@@ -20,6 +23,22 @@ import { templateMigrationInputs } from './migration-templates.js';
 import type { RouterOptionsModel } from './model.js';
 
 type Fact = { value: string } | string;
+
+/** A missing named export is expected on RC.0. A missing module or a
+ * broken alias does not establish that older API. */
+function contextExport(types: TypeSystemProject, specifier: ts.StringLiteralLike, manifest: string, typeOnly: boolean) {
+  const module = types.readProgramSymbolAtLocation(specifier);
+  if (!module) return null;
+  const offered = types.checker.getExportsOfModule(module).find(symbol => symbol.name === 'IContextRouter');
+  if (!offered) return false;
+  const selected = typeOnly && (offered.flags & ts.SymbolFlags.Alias)
+    ? types.checker.getAliasedSymbol(offered) : resolveValueAlias(types.checker, offered);
+  if (!selected || (selected.flags & (typeOnly ? ts.SymbolFlags.Type : ts.SymbolFlags.Value)) === 0) return null;
+  const root = canonicalTypeSystemPath(path.dirname(manifest));
+  const declarations = selected.getDeclarations();
+  return declarations?.length && declarations.every(node =>
+    isTypeSystemPathAtOrUnder(canonicalTypeSystemPath(node.getSourceFile().fileName), root)) ? true : null;
+}
 
 /** Match placements by their authored registration and complete chain of
  * mount declarations. Labels, table order and kernel handles can all change
@@ -161,11 +180,20 @@ export function navigationObservations(
       for (const binding of bindings.elements) {
         const name = binding.propertyName ?? binding.name;
         if (name.text !== 'IContextRouter') continue;
-        const edge = app.typeSystem.forSourceFile(script.fileName).readImportPackageEdge(statement.moduleSpecifier);
+        const types = app.typeSystem.forSourceFile(script.fileName);
+        const edge = types.readImportPackageEdge(statement.moduleSpecifier);
         if (edge.opening || edge.name !== '@aurelia/router' || !edge.manifest) continue;
         for (const registration of imports.get(canonicalTypeSystemPath(edge.manifest)) ?? []) {
+          const available = routerInterpretation(registration.activeProfile)?.contextRouter;
+          if (app.framework.profile === 'installed' && available != null && contextExport(
+            types, statement.moduleSpecifier, edge.manifest, statement.importClause?.isTypeOnly === true || binding.isTypeOnly,
+          ) !== available) {
+            record('router.context', imperativeSource(name), registration,
+              'The resolved declarations do not confirm the published IContextRouter export surface. Check the installed router types.');
+            continue;
+          }
           record('router.context', imperativeSource(name), registration, {
-            value: routerInterpretation(registration.activeProfile)?.contextRouter
+            value: available
               ? 'The router exports IContextRouter. Confirm the receiving component has a route context when it resolves the token.'
               : 'No IContextRouter export. Use IRouter with an explicit context instead and check the destination.',
           });
@@ -192,7 +220,7 @@ export function navigationObservations(
       if (call && (call.callContract || call.receiver === 'IContextRouter')) {
         const problem = provider ?? imperativeServiceProblem(app, call, registration, null);
         const reason = problem ?? (input.contract ? 'Verify the caller supplies the registered service.' : null);
-        const contract = imperativeContractObservation(call, registration);
+        const contract = imperativeContractObservation(call, registration, app.framework.profile === 'installed');
         if (contract != null) {
           const rule = call.operation === 'createViewportInstructions' ? 'router.eager-loading' : 'router.context';
           record(rule, source, registration, reason ?? contract, placement);

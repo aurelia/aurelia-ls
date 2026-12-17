@@ -16,7 +16,7 @@ import { createImperativeOwnerReader, navigationProgram } from './imperative-own
 import { createImperativeReceiverReader } from './imperative-receivers.js';
 import type { ImperativeNavigationInput, ImperativeNavigationSource } from './imperative-types.js';
 import type { RouterOptionsModel } from './model.js';
-import { registeredRouterEdge } from './router-package.js';
+import { registeredRouterForOptions } from './router-package.js';
 
 export type * from './imperative-types.js';
 
@@ -110,11 +110,7 @@ export function imperativeServiceProblem(
 }
 
 export function registeredRouterManifest(app: AureliaAppWorldProjectEmission, options: RouterOptionsModel): string | null {
-  const operation = app.appWorld.diWorld.registrationOperations.find(row =>
-    row.productHandle === options.registrationProductHandle);
-  const source = operation == null ? null
-    : app.appWorld.configuration.evaluationBindings.runtimeValueSourceNodeForProduct(operation.admission.productHandle);
-  return registeredRouterEdge(app.typeSystem, source)?.manifest ?? null;
+  return registeredRouterForOptions(app, options)?.manifest ?? null;
 }
 
 export function collectImperativeNavigation(

@@ -1,5 +1,51 @@
 # Changelog
 
+## Unreleased
+
+### One link, two places to check
+
+Sales and Support share a template with this link. Each section has
+its own `target` route, and there’s another at the app root.
+
+```html
+<a load="/target">Open</a>
+```
+
+With the app mounted at `/`, that link opens `/sales/target` or
+`/support/target` on RC.1. On RC.2 both clicks open `/target`.
+In this layout, `load="target"` without the slash keeps both links local.
+
+In the [source build](https://github.com/aurelia/aurelia-ls/blob/main/docs/development.md#try-an-edit-in-vs-code),
+run **Aurelia: Review Framework Version** on the RC.1 app and choose
+**Compare with Aurelia 2.0.0-rc.2**. You’ll now see two results for
+that line, one for each parent.
+
+**Open Source** takes you to the link. **Open Placement**, when available,
+takes you to the route that puts it under that parent.
+
+### Reviewing more than one app
+
+- **Choose App…** switches to another app in the workspace.
+  **Show active file only** narrows the review to the current file,
+  including unsaved edits.
+- **Inspect packages by importer** compares the version in the manifest
+  with the JavaScript file the editor found. The production ES module for
+  `@aurelia/template-compiler` is identical in RC.0 and RC.1. A match to
+  both is expected. Finding that file in a package marked RC.2 is a conflict.
+- Use **Recheck** after replacing packages, even if the version number
+  didn’t change.
+
+### When a property and a local could share a name
+
+A property rename can change what a template reads even when TypeScript
+accepts the edit. The editor now checks both the old name and the proposed
+one against [locals declared with `<let>`](https://github.com/aurelia/aurelia-ls/blob/main/docs/framework-versions.md#compare-before-you-upgrade).
+If the compiler could bind the name two ways, the editor can refuse the
+rename instead of changing just the TypeScript.
+
+Also fixed a review failure when a base class and a subclass both declared
+a private field with the same name.
+
 ## 0.6.0
 
 ### F2 now checks for lifecycle hooks

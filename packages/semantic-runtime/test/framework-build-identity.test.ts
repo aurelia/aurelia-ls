@@ -7,7 +7,7 @@ import { frameworkBuild, frameworkBuildReview } from '../src/framework/build-ide
 import { frameworkInstallation } from '../src/framework/installation.js';
 import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
 import { frameworkRules, selectFramework } from '../src/framework/release-rules.js';
-import type { SemanticFrameworkPackage } from '../src/framework/versions.js';
+import { frameworkRevision, SEMANTIC_FRAMEWORK_TARGETS, type SemanticFrameworkPackage } from '../src/framework/versions.js';
 import { ProjectModuleResolutionKind } from '../src/project-analysis/project-module-resolution.js';
 import { routerRegistration } from '../src/router/router-package.js';
 
@@ -19,7 +19,7 @@ const zero = '2.0.0-rc.0';
 const one = '2.0.0-rc.1';
 const two = '2.0.0-rc.2';
 const { releases } = JSON.parse(readFileSync(new URL('../../../scripts/release-census.json', import.meta.url), 'utf8')) as {
-  releases: Record<string, { packages: Record<string, { files: Record<string, string> }> }>;
+  releases: Record<string, { revision: string; packages: Record<string, { files: Record<string, string> }> }>;
 };
 
 function probe(name: string, advertised: string, actual: string, file = entry) {
@@ -35,6 +35,12 @@ function probe(name: string, advertised: string, actual: string, file = entry) {
   });
 }
 
+test('published profiles and revisions agree with the entire registry census', () => {
+  const published = SEMANTIC_FRAMEWORK_TARGETS.filter(id => /^\d/.test(id));
+  expect([...published].sort()).toEqual(Object.keys(releases).sort());
+  for (const target of published) expect(frameworkRevision(target)).toBe(releases[target]!.revision);
+});
+
 test('the offline catalog matches each release only within the selected package and conditional entry', () => {
   for (const [version, { packages }] of Object.entries(releases)) {
     for (const [name, { files }] of Object.entries(packages)) {
@@ -45,7 +51,7 @@ test('the offline catalog matches each release only within the selected package 
       }
     }
   }
-  expect(probe(compiler, '2.0.0-rc.3', one)).toMatchObject({ state: 'unavailable', matches: [zero, one] });
+  expect(probe(compiler, '2.0.0-local', one)).toMatchObject({ state: 'unavailable', matches: [zero, one] });
   expect(probe('aurelia', two, one)?.matches).toEqual([one, two]);
   expect(probe(compiler, one, zero)?.matches).toEqual([zero, one]);
   expect(probe(compiler, one, zero, 'dist/esm/index.dev.mjs')).toMatchObject({ state: 'conflict', matches: [zero] });
@@ -94,6 +100,8 @@ test('a rule can describe the selected compiler without authorizing edits under 
   const letRule = (...packages: SemanticFrameworkPackage[]) =>
     frameworkRules('installed', packages).find(row => row.id === 'let-underscores')!;
   expect(letRule(clean, helper)).not.toHaveProperty('unverifiedTarget');
+  expect(letRule(clean, { ...helper, name: null, status: 'missing', build: undefined }).state).toBe('unknown');
+  expect(letRule(clean, { ...helper, name: 'unrelated', status: 'mismatch', build: undefined }).state).toBe('unknown');
   expect(letRule(drift, helper)).toMatchObject({ state: 'disabled', unverifiedTarget: true });
   expect(letRule(clean, { ...helper, build: drift.build })).toMatchObject({ state: 'disabled', unverifiedTarget: true });
   expect(letRule({ ...clean, build: { ...clean.build!, state: 'unavailable' } }).unverifiedTarget).toBe(true);

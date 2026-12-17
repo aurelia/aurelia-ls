@@ -131,7 +131,8 @@ const apps = {
   rc2: inspect(mixed, betaRoot, published.rc2),
 };
 assert.notEqual(apps.rc1.direct['@aurelia/router'], apps.rc2.direct['@aurelia/router']);
-for (const label of ['rc0', 'skew', 'shadow', ...previews]) {
+for (const label of plan.labels) {
+  if (label === 'rc1' || label === 'rc2') continue; // Already installed together.
   const preview = revisions[label] && candidate(label, values[label]);
   const skew = label === 'skew';
   const shadow = label === 'shadow';

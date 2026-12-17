@@ -77,7 +77,7 @@ and comparisons see [framework versions](../../docs/framework-versions.md).
 ## Dispatch counter: when the edited field looks right
 
 The [linked editor](dispatch/vendor/shift/) uses explicit component metadata and no
-type declarations. In a temporary child of each published fixture, the [staging helper](../../scripts/release-versions-dispatch.mjs)
+declaration files. In a temporary child of each published fixture, the [staging helper](../../scripts/release-versions-dispatch.mjs)
 links `@dispatch/shift` to `vendor/shift`. Its Aurelia imports resolve through that
 fixture's installation. The harness requires an actual split entry from the linked
 source, absent on page load and requested when the editor opens.
@@ -111,6 +111,14 @@ presence in the entry chunk, identical emitted assets and the same edits and
 payload. Do not compare the two source hashes for equality; if those match,
 the test did not switch inputs. Neither startup depends on the click listener.
 
+The service is resolved once and never replaced. Its JS field declares that
+contract with `@readonly`; the annotation does not freeze a value at runtime.
+`save('mutable')` removes just that declaration on the linked startup. The
+browser must still get the same code and writes, but the analyzer must mark
+both readings of the watch **unknown**: a writable field could hold a different
+service by the time the editor starts. `save('original')` restores the contract.
+Do not treat an omitted watch as evidence of that uncertainty.
+
 To replay the inputs with an editor or MCP, import `stageDispatch` from the
 [helper](../../scripts/release-versions-dispatch.mjs) and call it in a fresh,
 disposable published app root containing the pinned packages. Use its `root`
@@ -131,6 +139,76 @@ The payload is the app's actual JSON preview, not a server acknowledgement.
 When using a host to review this case, inspect both the app and linked package
 and check which templates were analyzed. An empty report is not evidence that
 the dynamic component was recognized.
+
+## Can I trust the second save?
+
+These two opt-in checks use new npm installs, published framework packages, Node 24 and the repository's
+Playwright Chromium. They run code from the installed build tools and exercise the browser. The Vite
+probe starts a loopback server. Use `--offline` with a populated npm cache. Each prints a new temporary
+directory; keep its `result.json` to compare the actual tools, inputs and outcomes.
+
+```sh
+node scripts/release-versions-vite.mjs
+node scripts/release-versions-webpack.mjs
+```
+
+Type a draft, change a visible heading in the component class, then repeat with different text and
+a second heading. Check **both** the new heading and the latest draft. In these development fixtures:
+
+| Matching runtime and build integration | Second Vite 7.3.8 save | Second webpack 5.109.2 update |
+| --- | --- | --- |
+| RC.0 | Reloads the page. New heading, empty draft. | Aborts the update. Old heading, latest draft. |
+| RC.1 / RC.2 | New heading and latest draft. | New heading and latest draft. |
+
+The webpack control applies hot updates directly, without a dev server's fallback reload. RC.2
+runtime with the RC.0 loader still aborts. The Vite 7 control uses `esbuild.target: 'es2022'`.
+A `tsconfig` target alone leaves a raw decorator in this setup. Inspect the served module:
+conventions can add `@customElement` to a plain class that has a companion template.
+
+The Vite probe checks the first render separately on Vite 7 and 8. With Vite 8.2.2, npm accepts all
+three installs. RC.0 and RC.1 pull in a nested Vite 7 and fail to render this screen. RC.2 renders
+by default, but not with `transformStandardDecorators: false` and no replacement transform. The
+probe records which TypeScript API conventions used separately from the application's `tsc`.
+It also checks include **and** exclude filters under changed drive-letter case on Windows. The
+fix is in RC.2. None of these probes qualifies a different bundler, optimizer or production build.
+
+## Compare the analyzer to a completed native run
+
+Keep the two original receipts and the temporary installations. After building
+the current semantic runtime, run the opt-in [comparison](../../scripts/release-versions-compare.mjs)
+with `browser.json` beside the `installed.json` printed by `release-versions.mjs --browser`:
+
+```sh
+node node_modules/typescript/bin/tsc -b packages/semantic-runtime/tsconfig.json --force
+node scripts/release-versions-compare.mjs "/path/to/your/run/browser.json"
+```
+
+This reads the native receipts and pinned packages without editing them, stages
+private copies of the dispatch project and checks its sources against the
+browser hashes. If only analyzer code changed, rebuild it and reuse the run.
+Regenerate the native evidence after changing the inputs, controls or census.
+Do not pass receipts or package trees from an untrusted source.
+
+The printed `comparison.json` is a **two-site** regression check on every
+ordered pair, not a second framework census. For static startup, the watch
+under `@dispatch/shift` must explain the driver badge; the repeat under
+`dispatch-counter` must explain which scope receives the typed stop. Each
+prediction must agree with the installed target's own reading and the
+independently observed outcome. Self and unchanged comparisons require
+positive evidence at the same locations. A changed count alone cannot pass.
+
+The `entryChanges` controls replace one byte at a time in the disposable
+package copies. Neither edit changes the version or size. A change to the
+compiler's development export must withdraw confidence in the binding name
+for edits, even when the selected production file still matches. A change
+to the selected runtime must reopen the repeat finding. Restoring the files
+must restore the original evidence without a restart.
+
+The late startup is separate. If the editor is not statically observed, the
+result must remain open and is recorded as **manual**, not as a match. Compare
+the submitted second trip before and after the explicit edit: a pair of empty
+reviews could hide South → West. These checks use the semantic API, not an
+installed extension, MCP server or build compatibility guarantee.
 
 ## Checking the checks and adding a release
 

@@ -1,6 +1,8 @@
 import ts from 'typescript';
 
 import type { ProjectBootFrame } from '../boot/frames.js';
+import type { SemanticFrameworkSelection } from '../framework/versions.js';
+import { untrustedObservationImport } from './rc-observation-authority.js';
 import type { AddressHandle } from '../kernel/handles.js';
 import {
   readImportedExportName,
@@ -45,12 +47,15 @@ export class AstTrackDecoratorSite {
 export function readInvalidAstTrackDecoratorSites(
   project: ProjectBootFrame,
   typeSystem: TypeSystemProject,
+  framework?: SemanticFrameworkSelection,
 ): readonly AstTrackDecoratorSite[] {
   return project.sourceFiles.flatMap((source) => {
     const sourceFile = typeSystem.readProgramSourceFileByProjectPath(source.path);
     return sourceFile == null
       ? []
-      : readSourceFileInvalidAstTrackDecoratorSites(source.path, source.addressHandle, sourceFile, typeSystem.checker);
+      : readSourceFileInvalidAstTrackDecoratorSites(
+        source.path, source.addressHandle, sourceFile, typeSystem.forSourceFile(sourceFile.fileName).checker, framework,
+      );
   });
 }
 
@@ -59,6 +64,7 @@ function readSourceFileInvalidAstTrackDecoratorSites(
   sourceFileAddressHandle: AddressHandle,
   sourceFile: ts.SourceFile,
   checker: ts.TypeChecker,
+  framework?: SemanticFrameworkSelection,
 ): readonly AstTrackDecoratorSite[] {
   const bindings = readSourceImportBindings(
     sourceFile,
@@ -71,7 +77,7 @@ function readSourceFileInvalidAstTrackDecoratorSites(
     const targetKind = sourceDecoratorTargetKind(node);
     if (targetKind != null && targetKind !== 'method' && ts.canHaveDecorators(node)) {
       for (const decorator of ts.getDecorators(node) ?? []) {
-        const decoratorName = readAstTrackDecoratorName(decorator, bindings);
+        const decoratorName = readAstTrackDecoratorName(decorator, bindings, checker, framework);
         if (decoratorName == null) {
           continue;
         }
@@ -96,12 +102,15 @@ function readSourceFileInvalidAstTrackDecoratorSites(
 function readAstTrackDecoratorName(
   decorator: ts.Decorator,
   bindings: SourceImportBindings,
+  checker: ts.TypeChecker,
+  framework?: SemanticFrameworkSelection,
 ): string | null {
   const expression = unwrapExpression(decorator.expression);
   const candidate = ts.isCallExpression(expression)
     ? expression.expression
     : expression;
   return readImportedExportName(candidate, bindings, true) === 'astTrack'
+    && !untrustedObservationImport(candidate, checker, framework)
     ? 'astTrack'
     : null;
 }

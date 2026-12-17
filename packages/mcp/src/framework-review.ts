@@ -12,6 +12,7 @@ import {
   type SemanticFrameworkPlacement,
   type SemanticFrameworkProfile,
   type SemanticFrameworkReport,
+  type SemanticFrameworkRule,
   type SemanticRuntimeAnswer,
   type SemanticRuntimePageInput,
   type SemanticRuntimePagePolicy,
@@ -31,6 +32,8 @@ interface FrameworkReviewPage extends SemanticFrameworkReport {
     readonly changes: number;
     readonly unchanged: number;
     readonly activePackages: number;
+    readonly runtimeEdges: number;
+    readonly matchingEntries: number;
     readonly proposedPackages: number;
     readonly activeObservations: number;
     readonly proposedObservations: number;
@@ -53,7 +56,7 @@ function group<K extends string, T>(key: K, rows: readonly T[]) {
 // the suspect edges first, even when the project has thousands of sites.
 function priority(row: SemanticFrameworkPackage) {
   if (row.build?.state === 'unrecognized' || row.build?.state === 'conflict') return 0;
-  if (row.previewRequest || row.status !== 'resolved') return 1;
+  if (row.previewRequest || row.viteRemap || row.status !== 'resolved' || row.build?.variantIssues?.length) return 1;
   if (row.kind === 'type') return 4;
   return row.build?.state === 'matched' ? 3 : 2;
 }
@@ -61,13 +64,19 @@ function priority(row: SemanticFrameworkPackage) {
 export function packageEvidence(row: SemanticFrameworkPackage, file: (path: string) => string = path => path) {
   const { build, runtimeFile, resolvedFile, manifest } = row;
   const status = [row.status, ...(row.linked ? ['linked'] : [])];
+  // The issuer's reason names the affected files; don't repeat them or
+  // turn a warning on an alternate entry into a selected-entry conflict.
+  if (build?.variantIssues?.length) status.push('check other conditions');
   const request = row.previewRequest ? 'preview request; URL withheld' : 'requested ' + (row.requested ?? '?');
+  const command = row.viteRemap === 'both' ? 'build and serve' : row.viteRemap;
   return [
     `[${row.role}, ${row.kind}, ${row.mode ?? '?'}] ${file(row.importer)} → ${row.specifier} (${request})`
       + ` → ${row.name ?? '?'}@${row.version ?? '?'} [${status.join(', ')}] ${manifest ? file(manifest) : 'no manifest'}`,
     ...(resolvedFile ? ['  Resolved: ' + file(resolvedFile)] : []),
     ...(row.kind === 'type' ? ['  Type only; not a runtime selection.'] : [
       '  JS candidate: ' + (runtimeFile ? file(runtimeFile) : 'unavailable'),
+      ...(command ? [`  Vite (${command}) may redirect this import. The analyzer does not follow that remap. `
+        + `Inspect view=${row.viteRemap === 'both' ? 'build and view=serve' : command} with the same workspace scope and projectKey only.`] : []),
       build ? `  Build: ${build.state}${build.matches.length ? ' [' + build.matches.join(', ') + ']' : ''}. ${build.reason}`
         : '  No build evidence.',
     ]),
@@ -78,6 +87,19 @@ function packageGuidance(totalRows: number) {
   return (totalRows ? 'These are importer edges, not unique packages. A JS entry can match multiple releases. '
     : 'No matching edges observed. This does not establish that the package is absent. ')
     + 'Resolution and entry matches do not establish which modules actually run.';
+}
+
+export function entrySummary({ runtimeEdges, matchingEntries }: FrameworkReviewPage['totals']) {
+  return runtimeEdges === 0 ? 'No non-type edges observed.'
+    : `Selected JS agrees with the advertised release on ${matchingEntries}/${runtimeEdges} non-type edges. No execution verified.`;
+}
+
+export const matchingObservation = 'Unchanged means the observation agrees, not that the app works.';
+const comparisonScope = 'Current saved source under two rule sets, not a comparison with an earlier install or edit. '
+  + matchingObservation;
+
+export function ruleExplanation(rule: SemanticFrameworkRule) {
+  return rule.explanation + (rule.unverifiedTarget ? ' This interpretation cannot establish the target of an edit.' : '');
 }
 
 type PageOrder = 'review' | 'sites-first' | { view: 'packages'; packageName?: string } | { view: 'rules' };
@@ -128,6 +150,7 @@ export function pageFrameworkReport(
   // independently; never synthesize an active site from a proposed one.
   const activeUnknownRules = unresolved(active.rules);
   const proposedUnknownRules = unresolved(proposed?.rules ?? []);
+  const runtime = active.packages.filter(row => row.kind !== 'type');
   const evidence = evidenceRows(report, order);
   // Keep the first read small: both the text and the structured response
   // contain every selected site, not just a three-row preview.
@@ -163,11 +186,14 @@ export function pageFrameworkReport(
         ? 'Unknown rules can leave sites unobserved. Check package resolution at the importer before acting on one-sided evidence. '
         : 'Check the intended behavior at each changed site. Unobserved behavior is not verified. ')
         + 'After saving, repeat without page.cursor and run aurelia_diagnostic_overview with the same workspace and projectKey. '
-        + 'Diagnostics use the active profile, never a proposal.',
+        + 'Diagnostics use the active profile, never a proposal.'
+        + (proposed ? ' ' + comparisonScope : ''),
       totals: {
         changes: changes.length,
         unchanged: unchanged.length,
         activePackages: active.packages.length,
+        runtimeEdges: runtime.length,
+        matchingEntries: runtime.filter(row => row.build?.state === 'matched').length,
         proposedPackages: proposed?.packages.length ?? 0,
         activeObservations: active.observations.length,
         proposedObservations: proposed?.observations.length ?? 0,
@@ -215,12 +241,13 @@ export function frameworkReviewText(value: FrameworkReviewPage, revision: string
     `Saved root: ${projectRoot}; analysisBasis.revision=${revision}.`,
     `Selectors for this workspace: ${JSON.stringify(selectors)}`,
     'Project installation: ' + value.installed.summary,
+    entrySummary(totals),
     `Active: ${active.profile}${active.revision == null ? '' : ' at ' + active.revision}.`
       + (proposed == null ? ' No comparison requested.' : ' ' + active.summary),
   ];
   if (proposed != null) {
     const revision = proposed.revision == null ? '' : ' at ' + proposed.revision;
-    lines.push(`Proposed only: ${proposed.profile}${revision}. ${proposed.summary}`);
+    lines.push(`Proposed only: ${proposed.profile}${revision}. ${proposed.summary}`, value.guidance);
   }
   if (first && value.targets.length) {
     lines.push('Available compareTo targets:');
@@ -249,10 +276,10 @@ export function frameworkReviewText(value: FrameworkReviewPage, revision: string
       lines.push(`${label} ${row.state} ${site(row)}: ${row.message}`);
     }
     for (const row of selection.rules) {
-      if (first || cited.has(row.id)) lines.push(`${label} rule ${row.id} [${row.state}]: ${row.explanation}`);
+      if (first || cited.has(row.id)) lines.push(`${label} rule ${row.id} [${row.state}]: ${ruleExplanation(row)}`);
     }
   }
-  lines.push(value.guidance);
+  if (!proposed) lines.push(value.guidance);
   if (value.nextCall) lines.push('Next call: ' + JSON.stringify(value.nextCall));
   return lines.join('\n');
 }

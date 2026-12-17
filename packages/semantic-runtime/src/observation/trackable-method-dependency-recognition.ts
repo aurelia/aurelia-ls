@@ -1,4 +1,6 @@
 import ts from 'typescript';
+import type { SemanticFrameworkSelection } from '../framework/versions.js';
+import { untrustedObservationImport } from './rc-observation-authority.js';
 
 import {
   readImportedExportName,
@@ -51,6 +53,13 @@ import {
 
 const trackableExpressionParser = new ExpressionParser();
 
+/** Bound to the current interpretation, never to a cached SourceFile or checker. */
+export type ObservationImportVeto = (api: ts.Expression, checker: ts.TypeChecker) => boolean;
+
+export function observationImportVeto(framework?: SemanticFrameworkSelection): ObservationImportVeto | undefined {
+  return framework == null ? undefined : (api, checker) => untrustedObservationImport(api, checker, framework);
+}
+
 const AURELIA_AST_TRACK_DECORATOR_MODULES = new Set([
   'aurelia',
   '@aurelia/runtime',
@@ -69,7 +78,8 @@ const AURELIA_AST_TRACK_DECORATOR_EXPORTS = new Set([
 export function readTrackableMethodDependency(
   method: ts.MethodDeclaration,
   checker: ts.TypeChecker,
-): ComputedDependencyRead | null {
+  veto?: ObservationImportVeto,
+): ComputedDependencyRead | 'unverified-provider' | null {
   if (!ts.canHaveDecorators(method)) {
     return null;
   }
@@ -87,9 +97,14 @@ export function readTrackableMethodDependency(
   );
   let dependency: ComputedDependencyRead | null = null;
   for (const decorator of ts.getDecorators(method) ?? []) {
-    dependency = readComputedTrackableDecorator(decorator, computedBindings)
-      ?? readAstTrackDecoratorDependency(decorator, astTrackBindings)
-      ?? dependency;
+    const recognized = readComputedTrackableDecorator(decorator, computedBindings)
+      ?? readAstTrackDecoratorDependency(decorator, astTrackBindings);
+    if (recognized == null) continue;
+    const expr = unwrapExpression(decorator.expression);
+    // Not the same as an undecorated method: don't infer ordinary proxy
+    // dispatch or claim the author forgot a dependency decorator.
+    if (veto?.(ts.isCallExpression(expr) ? expr.expression : expr, checker)) return 'unverified-provider';
+    dependency = recognized;
   }
   return dependency;
 }

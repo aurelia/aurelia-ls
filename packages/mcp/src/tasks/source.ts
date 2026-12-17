@@ -20,6 +20,7 @@ import {
 import { referenceLines, renameLines, sourceLocation } from '../edit-text.js';
 import { diagnosticMessage } from '../result-text.js';
 import { bindableTarget, inspectBindables } from './bindables.js';
+import { packageCall } from './framework.js';
 import { oneLine } from '../router-migration.js';
 import { taskWorkspace, type TaskWorkspace } from './scope.js';
 
@@ -102,23 +103,39 @@ export async function renameTask(
   }) as SemanticRuntimeAnswer<SemanticTemplateReferencesResult>;
   const name = 'aurelia_rename';
   if (refs.result !== Result.Answered) return finishSourceTask(name, input, projectKey, refs, {}, []);
-  if (newName != null && (page?.cursor != null || expectedText != null)
+  // An ambiguous reference is a finding, not a bad cursor. A spelling
+  // guard cannot settle its owner. Never continue an old plan in this case.
+  const ambiguous = refs.selection === Selection.Ambiguous;
+  if (newName != null && (page?.cursor != null || (expectedText != null && !ambiguous))
     && (refs.selection !== Selection.Exact || !refs.value.origin)) {
     return finishSourceTask(name, input, projectKey, {
       ...refs, result: Result.Invalid, selection: Selection.NotApplicable, coverage: Coverage.NotApplicable,
-      summary: 'The original rename target is no longer selected. Restart without a cursor.', page: null,
+      summary: page?.cursor != null ? 'The original rename target is no longer selected. Restart without a cursor.'
+        : 'No plan: expectedText requires an exact rename target. ' + diagnosticMessage(refs.summary),
+      page: null,
     }, {}, []);
   }
   if (newName == null || refs.selection !== Selection.Exact || !refs.value.origin) {
     const value = refs.value;
+    const explainCall = ambiguous && value.origin === 'template' ? {
+      name: 'aurelia_explain', arguments: {
+        ...taskWorkspace(input), projectKey, filePath: input.filePath,
+        offset: input.offset, line: input.line, character: input.character,
+      },
+    } : null;
     const lines = [
       ...(refs.coverage === Coverage.Open && value.displayText !== refs.summary ? [value.displayText] : []),
-      'References only; no edits. Locations are half-open UTF-16 offsets.',
+      newName == null ? 'References only; no edits. Locations are half-open UTF-16 offsets.'
+        : 'No edit plan. The selected spelling does not establish one exact rename target.',
       ...referenceLines(value),
-      ...(newName == null && refs.selection === Selection.Exact ? ['Add newName to request a plan.'] : []),
+      ...(explainCall ? ['Inspect this token: ' + JSON.stringify(explainCall)] : []),
+      ...(newName == null && refs.selection === Selection.Exact && refs.coverage === Coverage.Complete
+        ? ['Add newName to request a plan.'] : []),
     ];
-    return finishSourceTask(name, input, projectKey, refs,
-      { ...value, candidateRows: value.candidateRows.slice(0, 5), candidateCount: value.candidateRows.length }, lines);
+    // A reference page cannot be used as an edit-plan cursor.
+    return finishSourceTask(name, input, projectKey, newName == null ? refs : { ...refs, page: null },
+      { ...value, ...(explainCall ? { explainCall } : {}),
+        candidateRows: value.candidateRows.slice(0, 5), candidateCount: value.candidateRows.length }, lines);
   }
   const plan = await context.runtime.answerAppQuery({
     ...common, newName,
@@ -130,9 +147,13 @@ export async function renameTask(
   const token = selectedToken(context, input, activeSource);
   const selectedText = token?.text ?? null;
   if (expectedText != null && expectedText !== selectedText) {
+    // On a fresh refusal the semantic owner may deliberately withhold the
+    // source. Keep its reason, without disclosing any edits for a failed guard.
+    const refusal = selectedText == null && page?.cursor == null && plan.value.reason
+      ? ' ' + diagnosticMessage(plan.summary) : '';
     return finishSourceTask(name, input, projectKey, {
       ...plan, result: Result.Invalid, selection: Selection.NotApplicable, coverage: Coverage.NotApplicable,
-      summary: `No plan: expected ${JSON.stringify(expectedText)}, selected ${selectedText == null ? 'unverified' : JSON.stringify(selectedText)}. Refresh the source location.`,
+      summary: `No plan: expected ${JSON.stringify(expectedText)}, selected ${selectedText == null ? 'unverified' : JSON.stringify(selectedText)}. Refresh the source location.` + refusal,
       page: null,
     }, {}, []);
   }
@@ -162,8 +183,10 @@ export async function renameTask(
   } : null;
   const partial = edits.length > window.rows.length;
   const editKinds = [...new Set(edits.map(edit => edit.editKind))];
+  const packagesCall = plan.value.editBlocker === 'let-target-unverified' ? packageCall(input, projectKey) : null;
   const value = {
     ...plan.value, origin: refs.value.origin, edits: window.rows, editCount: edits.length,
+    ...(packagesCall ? { packagesCall } : {}),
     selectedText, newName, editKinds, partial, recheckCall,
     candidateRows: candidateRows.slice(0, 5), candidateCount: candidateRows.length,
   };
@@ -171,6 +194,7 @@ export async function renameTask(
     ? renameLines({ ...value, candidateRows })
     : ['No edits shown on this page.'];
   if (plan.value.reason && plan.value.displayText !== plan.summary) lines.push(plan.value.displayText);
+  if (packagesCall) lines.push('Check the compiler and its imports: ' + JSON.stringify(packagesCall));
   if (partial) lines.push('Partial page. Inspect all edits before changing source.');
   if (recheckCall) {
     lines.push('Recheck before editing. This returns the first page only if the whole plan is still current.',
@@ -233,7 +257,9 @@ export async function explainTask(context: Context, projectKey: string, input: E
   const selectedBindable = candidate?.attributeOrigin === 'open' ? null : candidate;
   const owners = sharedOwnerContexts?.slice(0, 8).map(owner =>
     owner.selectedBindable?.attributeOrigin === 'open' ? { ...owner, selectedBindable: null } : owner);
-  const details = displayText.split('\n');
+  const details = displayText === answer.summary ? [] : displayText.split('\n');
+  const packagesCall = uncertainty?.category === 'let-target-unverified' ? packageCall(input, projectKey) : null;
+  if (packagesCall) details.push('Check the compiler and its imports: ' + JSON.stringify(packagesCall));
   if (sharedOwnerContexts?.length) {
     details.unshift(`Multiple template owners: ${sharedOwnerContexts.length}. The cursor preview is not a shared contract.`);
   }
@@ -266,6 +292,7 @@ export async function explainTask(context: Context, projectKey: string, input: E
     activeSource, selectedDefinition, selectedBindable, selectedRouteTarget, selectedMember,
     ...(attributeValueSource ? { attributeValueSource, checkCall } : {}),
     ...(bindablesCall ? { bindablesCall } : {}),
+    ...(packagesCall ? { packagesCall } : {}),
     ...(candidate?.attributeOrigin === 'open' ? { unresolvedAttribute: true } : {}),
     missingInputs, siteKind, uncertainty, sharedOwnerContexts: owners,
     diagnostics: shown, diagnosticCount: diagnostics.length,
