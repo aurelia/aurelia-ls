@@ -67,6 +67,10 @@ export function routerEditEntryProblem(
   if (!owner && edge?.runtimeFile) return 'Cannot verify the implementation used by this router registration.';
   for (const row of [owner, ...dependencies]) {
     if (!row) continue;
+    if (row.viteAliasRisk) {
+      return 'Cannot rule out a Vite alias for ' + row.specifier
+        + '. Verify the modules used by this router registration before changing this site.';
+    }
     const issues = inspect(row).build?.variantIssues;
     if (issues?.length) {
       return `Cannot prove the same navigation across builds: ${row.specifier} has different or missing entries (${issues.join(', ')}). `
