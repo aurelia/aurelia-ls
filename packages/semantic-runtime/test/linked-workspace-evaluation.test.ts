@@ -8,7 +8,7 @@ import { createSemanticRuntime } from '../src/api/runtime.js';
 import { aureliaAppProjectEvaluationProfile } from '../src/configuration/aurelia-project-evaluation.js';
 import { SourceFileRole } from '../src/kernel/address.js';
 import { SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
-import { DeclarationFrameworkHost } from './support/declaration-framework-host.js';
+import { DeclarationFrameworkHost } from './framework-package-fixture.js';
 
 const request = { projectKey: 'counter', compareTo: '2.0.0-rc.0' } as const;
 const name = '@fixture/shift';
