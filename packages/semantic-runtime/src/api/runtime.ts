@@ -46,6 +46,7 @@ import {
   type ComputationGenerationReference,
 } from '../kernel/computation-lifecycle.js';
 import { isSemanticRuntimeAnalysisCurrentnessError } from '../kernel/analysis-currentness.js';
+import { frameworkBuildReview } from '../framework/build-identity.js';
 import { FrameworkSupportAuthority } from '../framework/framework-support-authority.js';
 import {
   SEMANTIC_FRAMEWORK_TARGETS,
@@ -963,8 +964,13 @@ export class SemanticRuntime {
       signal?.throwIfAborted();
       const proposed = compareTo == null ? null : compareTo === active.profile ? active
         : this.readFrameworkSelection({ ...plan, frameworkProfile: compareTo }, receipt, signal);
-      const report = projectFrameworkReport(projectKey, project.rootDir, active, proposed);
-      const open = frameworkSelectionIsOpen(active) || (proposed != null && frameworkSelectionIsOpen(proposed));
+      const files = project.inputGeneration.createReadScope('framework-report:variants');
+      const inspect = frameworkBuildReview(files, signal);
+      const current = inspect(active);
+      const target = proposed == null ? null : proposed === active ? current : inspect(proposed);
+      receipt.observeProjectInputReads(files.readRegisteredInputs());
+      const report = projectFrameworkReport(projectKey, project.rootDir, current, target);
+      const open = frameworkSelectionIsOpen(current) || (target != null && frameworkSelectionIsOpen(target));
       return answer(SemanticRuntimeAnswerResult.Answered, report.summary, report, {
         ...COMPLETE_COLLECTION_ANSWER_OPTIONS,
         coverage: project.sourceDiscovery?.truncated ? SemanticRuntimeAnswerCoverage.Truncated

@@ -8,8 +8,14 @@ const target = new URL('../packages/semantic-runtime/src/framework/build-catalog
 const { schema, releases } = JSON.parse(readFileSync(new URL('./release-census.json', import.meta.url), 'utf8'));
 assert.equal(schema, 1);
 const builds = new Map();
+const layouts = new Map();
 for (const [version, release] of Object.entries(releases)) {
   for (const [name, { files, manifest }] of Object.entries(release.packages)) {
+    // The order of conditional exports is significant. Do not sort the
+    // contents of an export map, even though package iteration is sorted.
+    const layout = JSON.stringify([manifest.main, manifest.module, manifest.browser, manifest.exports]);
+    if (!layouts.has(layout)) layouts.set(layout, []);
+    layouts.get(layout).push(name + '@' + version);
     const implementations = Object.keys(files).filter(file => /\.[cm]?js$/u.test(file));
     // The audited RCs publish one bundle per runtime condition. If a
     // release adds chunks, review their ownership before matching entries.
@@ -41,7 +47,13 @@ for (const key of [...builds.keys()].sort()) {
   }
   lines.push('  },');
 }
-lines.push('};', '');
+lines.push('};', '', 'export const entryLayouts = [');
+for (const [layout, packages] of layouts) {
+  lines.push('  {', '    fields: ' + layout + ',', '    packages: [');
+  for (const specifier of packages.sort()) lines.push('      ' + JSON.stringify(specifier) + ',');
+  lines.push('    ],', '  },');
+}
+lines.push('];', '');
 const text = lines.join('\n');
 if (values.write) writeFileSync(target, text);
 else assert(readFileSync(target, 'utf8').replaceAll('\r\n', '\n') === text,

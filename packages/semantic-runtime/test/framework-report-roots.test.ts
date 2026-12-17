@@ -8,9 +8,10 @@ import type { SemanticTemplateDiagnosticsResult } from '../src/api/contracts.js'
 import { ManagedSemanticWorkspaceSession } from '../src/api/managed-workspace-session.js';
 import { createSemanticRuntime, type SemanticApp } from '../src/api/runtime.js';
 import { AureliaAppWorldProjectComputationService } from '../src/configuration/app-analysis-computation.js';
-import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
+import { SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
 import { LetBindingInstruction } from '../src/template/instruction-ir.js';
 import { LetBindingScopeEffect } from '../src/template/runtime-binding.js';
+import { MetadataFrameworkHost } from './framework-package-fixture.js';
 import { MutableProjectSourceOverlay } from './support/incremental-conformance.js';
 
 const compiler = '@aurelia/template-compiler';
@@ -95,7 +96,7 @@ test('a nested compiler edit and undo change real lowering without disturbing th
     const overlay = new MutableProjectSourceOverlay();
     const runtime = await createSemanticRuntime({
       workspaceRoot, projects: [{ rootDir: 'alpha' }, { rootDir: 'beta' }],
-      projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(overlay)),
+      projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new MetadataFrameworkHost(overlay)),
     });
     const open = (projectKey: string) => runtime.openApp({ projectKey, analysisDepth: 'binding-observation' });
     const inspect = (projectKey: string) => runtime.frameworkReport({ projectKey, compareTo: two, inquiryProfile: 'mcp-orientation' });
@@ -150,7 +151,7 @@ test('a cached active-only managed report still proves the warm checker’s unsu
     const alpha = await fixture(workspaceRoot, 'alpha', one);
     const nested = path.dirname(alpha.manifest);
     let installed = false;
-    const host = new NodeSemanticRuntimeProjectInputHost({
+    const host = new MetadataFrameworkHost({
       fileExists: file => !installed && path.dirname(path.resolve(file)) === nested ? false : undefined,
       readFile: () => undefined,
     });

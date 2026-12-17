@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test } from 'vitest';
+import { metadataInstall } from './framework-package-fixture.js';
 
 import { semanticRuntimeAnalysisReceiptFor } from '../src/api/analysis-receipt.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
@@ -56,7 +57,7 @@ test('missing → installed → malformed → unsupported → removed → restor
   ].join('\n'));
   packageAt('vendor', compiler, rc1, 'export type Compiler = string;');
   packageAt('node_modules/alias', compiler, rc1, 'export type Alias = string;');
-  const open = () => createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root' });
+  const open = () => createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root', projectInputAuthority: metadataInstall() });
   const runtime = await open();
   try {
     let previous: ReturnType<typeof semanticRuntimeAnalysisReceiptFor> = null;
@@ -98,6 +99,23 @@ test('missing → installed → malformed → unsupported → removed → restor
     const absent = await inspect(null, 'missing');
     packageAt(nested, compiler, rc1);
     const legacy = await inspect(rc1, 'resolved');
+    // Unlike the metadata-only simulation, an actual unknown JavaScript
+    // implementation at a custom path must not inherit the release claim.
+    const real = await createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root' });
+    try {
+      const projectKey = real.workspace.projects[0]!.projectKey;
+      const snapshot = () => real.frameworkReport({ projectKey, compareTo: rc2 });
+      const first = snapshot();
+      const prior = semanticRuntimeAnalysisReceiptFor(first)!;
+      expect(prior.isCurrent()).toBe(true);
+      const compilerRow = first.value.active.packages.find(row => row.kind === 'dependency' && row.name === compiler);
+      expect(compilerRow?.build).toMatchObject({ state: 'unrecognized', matches: [] });
+      expect(first.value.active.rules.find(row => row.id === 'let-underscores')?.state).toBe('unknown');
+      expect(first.value.changes.some(row => row.rule === 'let-underscores')).toBe(false);
+      put(nested + '/index.js', 'throw Error("different implementation");');
+      expect(prior.isCurrent()).toBe(false);
+      expect(snapshot().value.active.rules.find(row => row.id === 'let-underscores')?.state).toBe('unknown');
+    } finally { real.retireWorkspaceIncarnation(); }
     packageAt(nested, compiler, '2.0.0-rc.01');
     await inspect(null, 'unknown');
     packageAt(nested, compiler, '0.0.0-private.1');
