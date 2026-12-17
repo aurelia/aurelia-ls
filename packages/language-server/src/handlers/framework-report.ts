@@ -1,8 +1,11 @@
 import {
   SEMANTIC_FRAMEWORK_TARGETS,
+  SemanticRuntimeAnswerCoverage,
   assessFrameworkMigration,
+  frameworkInstallation,
   isRouterRedesignProfile,
   semanticFrameworkProfileLabel,
+  type SemanticFrameworkPlacement,
   type SemanticFrameworkProfile,
   type SemanticFrameworkReport,
 } from "@aurelia-ls/semantic-runtime";
@@ -50,11 +53,25 @@ export async function handleFrameworkReport(
     return { status: "unavailable" };
   }
   const assessment = params.presentation === "migration" ? assessFrameworkMigration(answer) : null;
-  const location = await selection.locations([
-    ...report.active.observations.map(row => row.filePath),
-    ...(assessment ? assessment.rows.flatMap(row => row.source ? [row.source.filePath] : [])
-      : [...(report.proposed?.observations ?? []), ...report.changes, ...report.unchanged].map(row => row.filePath)),
-  ]);
+  const paths = new Set<string>();
+  const observe = (source: { filePath: string } | null, placement?: SemanticFrameworkPlacement) => {
+    if (source) paths.add(source.filePath);
+    if (placement) paths.add(placement.filePath);
+  };
+  for (const row of report.active.observations) observe(row, row.placement);
+  if (assessment) {
+    for (const row of assessment.rows) observe(row.source, row.placement);
+  } else {
+    for (const rows of [report.proposed?.observations, report.changes, report.unchanged]) {
+      for (const row of rows ?? []) observe(row, row.placement);
+    }
+  }
+  const location = await selection.locations(paths);
+  function context(placement?: SemanticFrameworkPlacement) {
+    if (!placement) return {};
+    const { key, label } = placement;
+    return { placement: { key, label, source: location(placement) } };
+  }
   function at(span: { filePath: string; start: number; end: number } | null) {
     const source = location(span);
     if (!span || !source) return { source: null, excerpt: null };
@@ -63,24 +80,27 @@ export async function handleFrameworkReport(
     const excerpt = text == null ? null : text.slice(start, Math.min(end, start + 96)) + (end - start > 96 ? "…" : "");
     return { source, excerpt };
   }
-  function site<T extends { filePath: string; start: number; end: number }>(row: T) {
-    const { filePath, start, end, ...details } = row;
-    return { ...details, ...at({ filePath, start, end }) };
+  function site<T extends { filePath: string; start: number; end: number; placement?: SemanticFrameworkPlacement }>(row: T) {
+    const { filePath, start, end, placement, ...details } = row;
+    return { ...details, ...at({ filePath, start, end }), ...context(placement) };
   }
   const observations = (side: SemanticFrameworkReport["active"]): FrameworkInterpretation => ({
     ...interpretation(side), observations: side.observations.map(site),
   });
   const active = { ...observations(report.active), packages: report.active.packages };
-  const basis = { ...selection.project, active };
-  const activeKey = stableDigest(basis);
+  const installed = assessment?.installed ?? frameworkInstallation(report.active);
+  const basis = { ...selection.project, active, installed };
+  // Truncation belongs to discovery. Open rules, on the other hand, may
+  // belong only to the proposal and must not invalidate an active receipt.
+  const activeKey = stableDigest({ ...basis, truncated: answer.coverage === SemanticRuntimeAnswerCoverage.Truncated });
   if (assessment) {
     if (!report.proposed) return { status: "unavailable" };
-    const { scope, coverage, counts, areas, summary, limitations, installed } = assessment;
+    const { scope, coverage, counts, areas, summary, limitations } = assessment;
     const review = {
       ...selection.project, activeKey, scope, coverage, counts, areas, summary, limitations, installed,
       active: { ...interpretation(report.active), packages: active.packages },
       proposed: interpretation(report.proposed),
-      rows: assessment.rows.map(({ source, ...details }) => ({ ...details, ...at(source) })),
+      rows: assessment.rows.map(({ source, placement, ...details }) => ({ ...details, ...at(source), ...context(placement) })),
     };
     return {
       status: "assessment", ...review,
@@ -88,7 +108,7 @@ export async function handleFrameworkReport(
     };
   }
   const review = {
-    ...basis, targets, activeKey,
+    ...basis, coverage: answer.coverage, targets, activeKey,
     proposed: report.proposed == null ? null : observations(report.proposed),
     changes: report.changes.map(site), unchanged: report.unchanged.map(site), summary: report.summary,
   };

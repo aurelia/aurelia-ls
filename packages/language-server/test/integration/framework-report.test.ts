@@ -130,6 +130,8 @@ test("framework review follows the exact project, captured buffers and nested co
       .toEqual(["redesign-2595", "redesign-2595-a46dfd2565"]);
     await expect(migration(old)).rejects.toMatchObject({ code: ErrorCodes.InvalidParams });
     const forward = await migration(old, rc2);
+    expect(forward.installed).toEqual(first.installed);
+    expect(first.installed.versions).toEqual([rc1]);
     expect(forward.scope).toBe("framework");
     for (const pin of ["redesign-2595", "redesign-2595-a46dfd2565"]) {
       const rules = await migration(old, pin);
@@ -226,6 +228,8 @@ test("framework review follows the exact project, captured buffers and nested co
     writeFileSync(installed, manifest(compiler, rc1));
     const replacement = await review(script);
     const replaced = await migration(script, rc1);
+    expect(replacement.installed.versions).toEqual([rc1, rc2]);
+    expect(replaced.installed).toEqual(replacement.installed);
     expect(replaced.evidenceKey).not.toBe(restored.evidenceKey);
     expect(replacement.evidenceKey).not.toBe(other.evidenceKey);
     expect(replacement.active.observations).toContainEqual(expect.objectContaining({ excerpt: "order_id", value: "orderId" }));
@@ -243,6 +247,28 @@ test("framework review follows the exact project, captured buffers and nested co
     writeFileSync(installed, manifest(compiler, rc2));
     expect(await localTools("order_id")).toEqual(live);
     await close(template);
+    expect((await review(script)).active).toEqual(other.active);
+
+    // Keep the installed version, author, source and paths constant. Changing
+    // only the requesting package is significant, even with no watcher event.
+    const owner = path.join(root, "new/node_modules", runtime, "package.json");
+    const original = readFileSync(owner, "utf8");
+    const changedRequest = JSON.parse(original);
+    changedRequest.dependencies[compiler] = "https://pkg.pr.new/@aurelia/template-compiler@private-pr-identifier";
+    writeFileSync(owner, JSON.stringify(changedRequest));
+    const conflicted = await review(script);
+    const tentative = await migration(script, rc1);
+    expect(conflicted.activeKey).not.toBe(other.activeKey);
+    expect(conflicted.installed).toMatchObject({ versions: [rc2], preview: true });
+    expect(conflicted.coverage).toBe("open");
+    expect(tentative.installed).toEqual(conflicted.installed);
+    expect(conflicted.active.packages).toContainEqual(expect.objectContaining({
+      name: compiler, version: rc2, requested: null, previewRequest: true,
+    }));
+    expect(tentative.rows).toContainEqual(expect.objectContaining({ excerpt: "order_id", status: "unknown" }));
+    expect(JSON.stringify([conflicted, tentative])).not.toContain("private-pr-identifier");
+    expect((await review(old)).installed.preview).toBe(false);
+    writeFileSync(owner, original);
     expect((await review(script)).active).toEqual(other.active);
 
     // A clean open/close of a BOM file must hand authority back to disk as well.
