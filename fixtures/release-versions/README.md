@@ -132,6 +132,37 @@ When using a host to review this case, inspect both the app and linked package
 and check which templates were analyzed. An empty report is not evidence that
 the dynamic component was recognized.
 
+## Compare the analyzer to a completed native run
+
+Keep the two original receipts and the temporary installations. After building
+the current semantic runtime, run the opt-in [comparison](../../scripts/release-versions-compare.mjs)
+with `browser.json` beside the `installed.json` printed by `release-versions.mjs --browser`:
+
+```sh
+node node_modules/typescript/bin/tsc -b packages/semantic-runtime/tsconfig.json --force
+node scripts/release-versions-compare.mjs "/path/to/your/run/browser.json"
+```
+
+This reads the native receipts and pinned packages without editing them, stages
+private copies of the dispatch project and checks its sources against the
+browser hashes. If only analyzer code changed, rebuild it and reuse the run.
+Regenerate the native evidence after changing the inputs, controls or census.
+Do not pass receipts or package trees from an untrusted source.
+
+The printed `comparison.json` is a **two-site** regression check on every
+ordered pair, not a second framework census. For static startup, the watch
+under `@dispatch/shift` must explain the driver badge; the repeat under
+`dispatch-counter` must explain which scope receives the typed stop. Each
+prediction must agree with the installed target's own reading and the
+independently observed outcome. Self and unchanged comparisons require
+positive evidence at the same locations. A changed count alone cannot pass.
+
+The late startup is separate. If the editor is not statically observed, the
+result must remain open and is recorded as **manual**, not as a match. Compare
+the submitted second trip before and after the explicit edit: a pair of empty
+reviews could hide South → West. These checks use the semantic API, not an
+installed extension, MCP server or build compatibility guarantee.
+
 ## Checking the checks and adding a release
 
 Run `node --test scripts/release-versions.test.mjs` without npm installs, browser or analyzer
