@@ -1,3 +1,4 @@
+import path from 'node:path';
 import ts from 'typescript';
 
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
@@ -5,8 +6,12 @@ import { hasStaticModifier, isNestedExecutionBoundary, readPropertyName, unwrapE
 import type { SemanticFrameworkObservation } from '../framework/versions.js';
 import type { KernelStore } from '../kernel/store.js';
 import { checkerRawTypeAssignable } from '../type-system/checker-type-assignability.js';
+import {
+  checkerDeclarationsAreReadonly, checkerDeclarationsVisibilityKind, declarationsForCheckerSymbol,
+} from '../type-system/checker-member-surface.js';
+import { CheckerTypeMemberVisibilityKind } from '../type-system/type-shape.js';
 import type { TypeSystemProject } from '../type-system/project.js';
-import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
+import { canonicalTypeSystemPath, isTypeSystemPathAtOrUnder } from '../type-system/source-file-path.js';
 import { registeredRouterManifest, routerProviderProblem } from './imperative.js';
 import { forEachGuardResult } from './imperative-guards.js';
 import { NavigationImports, type NavigationImport } from './imperative-imports.js';
@@ -21,6 +26,48 @@ interface HookSites {
   veto: boolean;
   writes: ts.Expression[];
   titleType: NavigationImport | null;
+  titleAnnotation: ts.TypeNode | null;
+}
+
+/** JS entry evidence does not establish a declaration. Read the actual
+ * member behind the annotation, not an arbitrary file next to the bundle.
+ * A changed shape is a loss of proof, never selection of another release. */
+function titleDeclarationProblem(
+  types: TypeSystemProject, annotation: ts.TypeNode, manifest: string, writable: boolean, write: ts.Expression,
+): string | null {
+  const receiver = types.readProgramTypeFromTypeNode(annotation);
+  const title = receiver && !receiver.isUnionOrIntersection() ? receiver.getProperty('title') : null;
+  const members = declarationsForCheckerSymbol(title ?? null);
+  const field = members.length === 1 ? members[0] : null;
+  const owner = field && ts.isPropertyDeclaration(field) ? field.parent
+    : field && ts.isParameter(field) && ts.isConstructorDeclaration(field.parent) ? field.parent.parent : null;
+  if (!title || !field || !owner || !ts.isClassDeclaration(owner)
+    || owner.name?.text !== 'RouteNode' || hasStaticModifier(field)
+    || checkerDeclarationsVisibilityKind(members) !== CheckerTypeMemberVisibilityKind.Public
+    || !isTypeSystemPathAtOrUnder(canonicalTypeSystemPath(field.getSourceFile().fileName),
+      canonicalTypeSystemPath(path.dirname(manifest)))) {
+    return 'Cannot verify a public RouteNode.title field in the resolved router declarations. Check the installed types.';
+  }
+  const checker = types.checker;
+  const value = types.readProgramTypeOfSymbolAtLocation(title, field);
+  if (!value || (value.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0
+    || !checkerRawTypeAssignable(checker, checker.getStringType(), value)) {
+    return 'The resolved RouteNode.title type does not confirm the published string title contract. Check the installed types.';
+  }
+  const readonly = checkerDeclarationsAreReadonly(members);
+  const expectedReadonly = !writable;
+  if (readonly !== expectedReadonly) {
+    return 'The resolved RouteNode.title declaration is ' + (readonly ? 'readonly' : 'writable')
+      + ', unlike the advertised release. Check the installed router types.';
+  }
+  if (writable && ts.isBinaryExpression(write.parent)) {
+    // A patched string-only slot could accept a string but reject a callback.
+    const assigned = types.readProgramTypeAtLocation(write.parent.right);
+    if (!assigned || !checkerRawTypeAssignable(checker, assigned, value)) {
+      return 'Cannot confirm this assignment against the resolved RouteNode.title type. Check the value and installed declarations.';
+    }
+  }
+  return null;
 }
 
 // A plain JS assignment can work even when the RouteNode declaration is
@@ -40,7 +87,10 @@ function hookSites(
       && t.kind !== ts.SyntaxKind.UndefinedKeyword)
     : type && [type];
   const binding = annotation?.length === 1 ? imports.type(annotation[0]!) : null;
-  const sites: HookSites = { veto: false, writes: [], titleType: binding?.name === 'RouteNode' ? binding : null };
+  const sites: HookSites = {
+    veto: false, writes: [], titleType: binding?.name === 'RouteNode' ? binding : null,
+    titleAnnotation: annotation?.[0] ?? null,
+  };
   if (fn.body == null) return sites;
   if (unload) {
     forEachGuardResult(types, fn.body, result => {
@@ -91,7 +141,8 @@ export function routerLifecycleObservations(
       if (!(ts.isMethodDeclaration(fn) || ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) || !fn.body || fn.asteriskToken) continue;
       const placements = owners(member.name).flatMap(owner => owner.ownerIdentity == null ? [] : contexts.get(owner.ownerIdentity) ?? []);
       if (!placements.length) continue;
-      const sites = hookSites(app.typeSystem.forSourceFile(member.getSourceFile().fileName), imports, name, fn);
+      const types = app.typeSystem.forSourceFile(member.getSourceFile().fileName);
+      const sites = hookSites(types, imports, name, fn);
       if (!sites.veto && !sites.writes.length) continue;
       for (const context of placements) {
         if (context.parent == null || context.options?.productHandle == null) continue;
@@ -118,11 +169,16 @@ export function routerLifecycleObservations(
             value: provider.problem ?? (rules?.restoreContext ? 'restored' : 'not-restored'), message: `${label}: ${message}`,
           });
         }
+        if (!sites.writes.length || !sites.titleAnnotation) continue;
+        const ownerProblem = provider.problem ?? sites.titleType?.reason ?? (
+          provider.manifest == null || sites.titleType?.manifest == null
+          || canonicalTypeSystemPath(provider.manifest) !== canonicalTypeSystemPath(sites.titleType.manifest)
+            ? 'Check whether the RouteNode type and registered router come from the same package.'
+            : null);
         for (const write of sites.writes) {
-          const problem = provider.problem ?? sites.titleType?.reason ?? (
-            provider.manifest == null || sites.titleType?.manifest == null
-            || canonicalTypeSystemPath(provider.manifest) !== canonicalTypeSystemPath(sites.titleType.manifest)
-              ? 'Check whether the RouteNode type and registered router come from the same package.' : null);
+          const problem = ownerProblem ?? (app.framework.profile === 'installed' && rules && provider.manifest
+            ? titleDeclarationProblem(types, sites.titleAnnotation, provider.manifest, rules.writableTitle, write)
+            : null);
           const message = problem ?? (rules?.writableTitle
             ? 'The TypeScript declaration allows assigning RouteNode.title.'
             : 'TypeScript declares RouteNode.title readonly, even though JavaScript can assign it.');

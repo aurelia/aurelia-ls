@@ -3,7 +3,7 @@ import ts from 'typescript';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import { hasModifier, unwrapExpression } from '../evaluation/ts-syntax.js';
 import { navigationContext } from './imperative-context.js';
-import { readImperativeCallContract } from './imperative-contract-observations.js';
+import { declaredTraversalPosition, readImperativeCallContract } from './imperative-contract-observations.js';
 import { imperativeSource } from './imperative-owners.js';
 import type { ImperativeNavigationInput, ImperativeOwner, ImperativeReceiver } from './imperative-types.js';
 import { readNavigationValue, readString } from './imperative-values.js';
@@ -193,11 +193,14 @@ export function projectNavigationCall(
 ): ImperativeNavigationInput {
   const { receiver, operation } = shape;
   const anchor = argument ?? call.expression;
+  const contract = context == null ? undefined : readImperativeCallContract(call, operation);
   const site = {
     ...owner, kind: 'imperative' as const, operation, source: imperativeSource(anchor), text: anchor.getText(),
     receiver: receiver?.receiver ?? null, routerManifest: receiver?.routerManifest ?? null,
     contract: receiver?.contract, kernelManifest: receiver?.kernelManifest,
-    callContract: context == null ? undefined : readImperativeCallContract(call, operation),
+    callContract: contract?.kind === 'tree' && receiver != null
+      ? { ...contract, declaredTraversal: declaredTraversalPosition(app.typeSystem, call, receiver) }
+      : contract,
   };
   if (context == null || argument == null) {
     const reason = shape.reason ?? 'No navigation argument was supplied.';

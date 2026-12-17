@@ -1,9 +1,12 @@
+import path from 'node:path';
 import ts from 'typescript';
 
 import { readPropertyName, unwrapExpression } from '../evaluation/ts-syntax.js';
 import { publishedFrameworkTarget } from '../framework/versions.js';
+import type { TypeSystemProject } from '../type-system/project.js';
+import { canonicalTypeSystemPath, isTypeSystemPathAtOrUnder } from '../type-system/source-file-path.js';
 import { completeCall, isOptionAssignment, literalQueryParams } from './imperative-context.js';
-import type { ImperativeCallContract, ImperativeNavigationInput } from './imperative-types.js';
+import type { ImperativeCallContract, ImperativeNavigationInput, ImperativeReceiver } from './imperative-types.js';
 import { routerInterpretation } from './interpretation.js';
 import type { RouterOptionsModel } from './model.js';
 
@@ -46,10 +49,71 @@ export function readImperativeCallContract(call: ts.CallExpression, operation: s
   return override;
 }
 
+function named(type: ts.TypeNode, name: string): type is ts.TypeReferenceNode {
+  return ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) && type.typeName.text === name;
+}
+
+function nullable(type: ts.TypeNode | undefined, predicate: (node: ts.TypeNode) => boolean): boolean {
+  return type != null && ts.isUnionTypeNode(type) && type.types.length === 2 && type.types.some(predicate)
+    && type.types.some(node => ts.isLiteralTypeNode(node) && node.literal.kind === ts.SyntaxKind.NullKeyword);
+}
+
+function navigationInstructions(type: ts.TypeNode | undefined): boolean {
+  // Both the original array and the later readonly spelling occur in published declarations.
+  return type != null && ts.isUnionTypeNode(type) && type.types.length === 2
+    && type.types.some(node => named(node, 'NavigationInstruction'))
+    && type.types.some(node => {
+      const list = ts.isTypeOperatorNode(node) && node.operator === ts.SyntaxKind.ReadonlyKeyword ? node.type : node;
+      return ts.isArrayTypeNode(list) && named(list.elementType, 'NavigationInstruction');
+    });
+}
+
+/** An invalid authored call can still resolve a recovery signature. Read the
+ * actual pair, not just that signature or the implementation's JS arity.
+ * Inspect syntax so nullable parameters stay visible without strictNullChecks. */
+export function declaredTraversalPosition(
+  types: TypeSystemProject, call: ts.CallExpression, receiver: ImperativeReceiver,
+): 3 | 4 | undefined {
+  if (!receiver.routerManifest) return;
+  const owner = types.forSourceFile(call.getSourceFile().fileName);
+  const signatures = owner.readProgramTypeAtLocation(call.expression)?.getCallSignatures();
+  if (signatures?.length !== 2) return;
+  const root = canonicalTypeSystemPath(path.dirname(receiver.routerManifest));
+  let base = 0;
+  let traversal = 0;
+  for (const signature of signatures) {
+    const method = signature.getDeclaration();
+    if (!method || !(ts.isMethodDeclaration(method) || ts.isMethodSignature(method))
+      || method.questionToken || method.typeParameters || readPropertyName(method.name) !== 'createViewportInstructions'
+      || !(ts.isClassDeclaration(method.parent) || ts.isInterfaceDeclaration(method.parent))
+      || method.parent.name?.text !== receiver.receiver.slice(1)
+      || !isTypeSystemPathAtOrUnder(canonicalTypeSystemPath(method.getSourceFile().fileName), root)) return;
+    const args = method.parameters;
+    if (args.some(arg => arg.dotDotDotToken || arg.questionToken || arg.initializer)
+      || !navigationInstructions(args[0]?.type)
+      || !nullable(args[1]?.type, type => named(type, 'INavigationOptions'))) return;
+    const parent = nullable(args[2]?.type, type => type.kind === ts.SyntaxKind.StringKeyword);
+    const count = parent ? 3 : 2;
+    const last = args[count]?.type;
+    const result = method.type;
+    if (args.length === count && result && named(result, 'ViewportInstructionTree')) {
+      base = count;
+    } else if (args.length === count + 1 && last && ts.isLiteralTypeNode(last) && last.literal.kind === ts.SyntaxKind.TrueKeyword
+      && result && ts.isUnionTypeNode(result) && result.types.length === 2
+      && result.types.some(type => named(type, 'ViewportInstructionTree'))
+      && result.types.some(type => named(type, 'Promise') && type.typeArguments?.length === 1
+        && named(type.typeArguments[0]!, 'ViewportInstructionTree'))) {
+      traversal = count + 1;
+    } else return;
+  }
+  return (traversal === 3 || traversal === 4) && base + 1 === traversal ? traversal : undefined;
+}
+
 /** Published API observations, independent of destination or activation proof. */
 export function imperativeContractObservation(
   input: ImperativeNavigationInput,
   options: Pick<RouterOptionsModel, 'activeProfile' | 'registrationProblem'>,
+  installed = false,
 ): { value: string } | string | null {
   const contract = input.callContract;
   if (!contract || input.ownership !== 'router' || input.kind !== 'imperative') return null;
@@ -69,6 +133,9 @@ export function imperativeContractObservation(
 
   // #2355 inserted parentRoutePath before traverseChildren. A JavaScript
   // caller can still obtain an instruction tree with the wrong child paths.
+  if (installed && contract.declaredTraversal !== (rules.eagerLoading ? 4 : 3)) {
+    return 'The resolved createViewportInstructions overloads do not confirm the registered router version. Check the installed declarations and traversal argument.';
+  }
   const { third, fourth } = contract;
   if (rules.eagerLoading) {
     if (third === 'omitted') return { value: 'createViewportInstructions: the typed API requires a parent path or null after options.' };
