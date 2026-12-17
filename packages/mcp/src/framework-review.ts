@@ -76,7 +76,7 @@ export function packageEvidence(row: SemanticFrameworkPackage, file: (path: stri
     ...(row.kind === 'type' ? ['  Type only; not a runtime selection.'] : [
       '  JS candidate: ' + (runtimeFile ? file(runtimeFile) : 'unavailable'),
       ...(command ? [`  Vite (${command}) may redirect this import. The analyzer does not follow that remap. `
-        + `Inspect view=${row.viteRemap === 'both' ? 'build and view=serve' : command} without packageName or page.`] : []),
+        + `Inspect view=${row.viteRemap === 'both' ? 'build and view=serve' : command} with the same workspace scope and projectKey only.`] : []),
       build ? `  Build: ${build.state}${build.matches.length ? ' [' + build.matches.join(', ') + ']' : ''}. ${build.reason}`
         : '  No build evidence.',
     ]),
