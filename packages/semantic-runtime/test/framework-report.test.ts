@@ -107,7 +107,12 @@ test('the deeper comparison uses one capture without replacing a shallower live 
 test('cancellation, unsupported selectors and failed candidate construction leave no replacement or partial answer', async () => {
   const { options } = inputs();
   const runtime = await createSemanticRuntime(options);
-  const live = await runtime.openApp({ projectKey, analysisDepth: 'binding-observation' });
+  // Match the full-project review exactly so the injected failures occur
+  // on the candidate, not on a cold opening of the active interpretation.
+  const live = await runtime.openApp({
+    projectKey, analysisDepth: 'binding-observation', applicationEntrypointPolicy: 'aggregate-independent-graphs',
+    templateAnalysisBreadth: 'app-aggregate', includeAuthoringTemplates: true,
+  });
   const request = { projectKey, compareTo: preview, inquiryProfile: 'mcp-orientation' } as const;
   const clear = vi.spyOn(SemanticRuntime.prototype, 'sessionAnalysisCacheClear');
   const prepare = AureliaAppWorldProjectComputationService.prototype.prepare;
