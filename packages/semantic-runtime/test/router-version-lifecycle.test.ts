@@ -1,8 +1,11 @@
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import ts from 'typescript';
 import { expect, test } from 'vitest';
 import { assessFrameworkMigration } from '../src/api/migration-assessment.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
-import { declarations, routerReviewApp } from './support/router-review-app.js';
+import { ManagedSemanticWorkspaceSession } from '../src/index.js';
+import { copiedRouterReviewApp, declarations, routerReviewApp } from './support/router-review-app.js';
 
 const cancellation = 'router.cancel-context';
 const title = 'router.node-title';
@@ -69,3 +72,77 @@ test('separate a possible route veto from a typed title write, not similarly nam
     expect(review('2.0.0-rc.1')).toHaveLength(2);
   } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
 }, 90_000);
+
+test('a matched router JS entry cannot establish a changed declaration surface', async () => {
+  const app = copiedRouterReviewApp();
+  const file = path.join(app.root, 'app.ts');
+  const field = path.join(app.router, 'dist/types/route-tree.d.ts');
+  const entry = path.join(app.router, 'dist/types/index.d.ts');
+  const original = readFileSync(field, 'utf8');
+  const exports = readFileSync(entry, 'utf8');
+  const release = '2.0.0-rc.2';
+  app.save('app.ts', `import type { RouteNode as Next } from '@aurelia/router';
+import { IContextRouter as Context } from '@aurelia/router';
+` + declarations.replace('class Archive {}', `class Archive {
+    loading(_: unknown, page: Next) {
+      page.title = 'Archive'; page['title'] = 'Old'; page.title = () => 'Archive';
+    }
+    canUnload() { return false; }
+  }`));
+  const session = new ManagedSemanticWorkspaceSession({ workspaceRoot: app.root });
+  const read = () => session.runWithReceipt(({ runtime }) => {
+    const projectKey = runtime.summary({ projectPage: { size: 1 } }).value.projects[0]!.projectKey;
+    const answer = runtime.frameworkReport({ projectKey, compareTo: release });
+    expect(answer.value.active.packages.find(pkg => pkg.name === '@aurelia/router' && pkg.kind === 'value')?.build?.state)
+      .toBe('matched');
+    return assessFrameworkMigration(answer).rows.filter(row => row.source);
+  });
+  const issued: { dispose(): void }[] = [];
+  const capture = async () => {
+    const result = await read();
+    issued.push(result.receipt);
+    return result;
+  };
+  try {
+    const active = await capture();
+    const titles = (rows: typeof active.value) => rows.filter(row => row.rule === title)
+      .sort((a, b) => a.source!.start - b.source!.start);
+    const healthy = ['unchanged', 'unchanged', 'unchanged'];
+    expect(titles(active.value).map(r => r.status)).toEqual(healthy);
+    const readonly = original.replace(/^(\s*)title:/mu, '$1readonly title:');
+    expect(readonly).not.toEqual(original);
+    writeFileSync(field, readonly);
+    const program = ts.createProgram([file], {
+      target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
+      types: [], skipLibCheck: true, noEmit: true,
+    });
+    expect(program.getSemanticDiagnostics(program.getSourceFile(file)).filter(issue => issue.code === 2540)).toHaveLength(3);
+    expect(await session.run(({ tryAbsorbReceipt }) => tryAbsorbReceipt(active.receipt))).toBe(false);
+    const patched = await capture();
+    expect(titles(patched.value)).toHaveLength(3);
+    for (const row of titles(patched.value)) {
+      expect(row).toMatchObject({ status: 'unknown', before: expect.stringContaining('readonly'),
+        after: expect.stringContaining('allows assigning') });
+    }
+    expect(patched.value.find(row => row.rule === cancellation)?.status).toBe('unchanged');
+    expect(patched.value.find(row => row.rule === 'router.link')?.status).toBe('unchanged');
+    writeFileSync(field, original.replace(/^(\s*)title:.*$/mu, '$1title: number;'));
+    expect(titles((await capture()).value).map(r => r.status)).toEqual(['unknown', 'unknown', 'unknown']);
+    writeFileSync(field, original.replace(/^(\s*)title:.*$/mu, '$1title: string;'));
+    expect(titles((await capture()).value).map(r => r.status)).toEqual(['unchanged', 'unchanged', 'unknown']);
+    writeFileSync(field, original);
+    expect(await session.run(({ tryAbsorbReceipt }) => tryAbsorbReceipt(patched.receipt))).toBe(false);
+    writeFileSync(entry, exports.replace('IContextRouter,', ''));
+    const missing = await capture();
+    expect(missing.value.find(row => row.rule === 'router.context')).toMatchObject({
+      status: 'unknown', before: expect.stringContaining('resolved declarations'),
+    });
+    expect(titles(missing.value).map(r => r.status)).toEqual(healthy);
+    writeFileSync(entry, exports);
+    expect((await capture()).value).toEqual(active.value);
+  } finally {
+    for (const receipt of issued) receipt.dispose();
+    await session.dispose();
+    app.dispose();
+  }
+}, 120_000);

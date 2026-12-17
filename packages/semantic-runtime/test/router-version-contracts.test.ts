@@ -1,9 +1,11 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import ts from 'typescript';
 import { expect, test } from 'vitest';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { collectImperativeNavigation } from '../src/router/imperative.js';
 import { imperativeContractObservation, readImperativeCallContract } from '../src/router/imperative-contract-observations.js';
-import { declarations, linkedRouterReviewApp } from './support/router-review-app.js';
+import { copiedRouterReviewApp, declarations, linkedRouterReviewApp } from './support/router-review-app.js';
 
 const rc0 = '2.0.0-rc.0';
 const rc1 = '2.0.0-rc.1';
@@ -43,7 +45,9 @@ import { IRouter } from '@aurelia/router';
     const opened = await runtime.openApp({ analysisDepth: 'binding-observation' });
     const rows = collectImperativeNavigation(runtime.workspace.store, opened.emission);
     const get = (name: string) => rows.find(row => row.text === "'" + name + "'")!;
-    expect(get('third'), get('third')?.reason ?? '').toMatchObject({ ownership: 'router', operation: 'createViewportInstructions' });
+    expect(get('third'), get('third')?.reason ?? '').toMatchObject({
+      ownership: 'router', operation: 'createViewportInstructions', callContract: { declaredTraversal: 4 },
+    });
     const at = (name: string, activeProfile: typeof rc0 | typeof rc1 | typeof rc2 | null) =>
       imperativeContractObservation(get(name), { activeProfile, registrationProblem: null });
     const value = (name: string, profile: typeof rc0 | typeof rc1 | typeof rc2) => {
@@ -97,6 +101,94 @@ import { IRouter } from '@aurelia/router';
     expect(changeAt('local')).toBeUndefined();
     expect(report.active.observations.find(row => row.start === get('open').source.start && row.rule === 'router.context')?.state)
       .toBe('unknown');
+  } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
+}, 60_000);
+
+test('installed traversal claims need both resolved overloads; a release comparison stays hypothetical', async () => {
+  const app = copiedRouterReviewApp();
+  const declaration = path.join(app.router, 'dist/types/router.d.ts');
+  const published = readFileSync(declaration, 'utf8');
+  const script = `import { resolve } from '@aurelia/kernel';
+import { IRouter } from '@aurelia/router';
+` + declarations.replace('class App {}', `class App {
+  router = resolve(IRouter);
+  enter() {
+    this.router['createViewportInstructions']('reports', null, true);
+    this.router.load('reports', { transitionPlan: 'replace' });
+  }
+}`);
+  app.save('app.ts', script);
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
+  const projectKey = runtime.workspace.projects[0]!.projectKey;
+  try {
+    const read = () => runtime.frameworkReport({ projectKey, compareTo: rc0 }).value;
+    const tree = 'router.eager-loading';
+    const original = read();
+    expect(original.changes.find(row => row.rule === tree)?.before).toContain('position 4');
+    const earlier = published.replaceAll(', parentRoutePath: string | null', '')
+      .replaceAll('readonly NavigationInstruction[]', 'NavigationInstruction[]');
+    for (const text of [
+      earlier,
+      published.replace(/^\s*createViewportInstructions\(.*$/gm, ''),
+      published.replace(', parentRoutePath: string | null', ''),
+      published.replace('traverseChildren: true', 'traverseChildren: boolean'),
+      published.replace(/(createViewportInstructions\(instructionOrInstructions: )[^,]+/, '$1number'),
+      published.replaceAll('parentRoutePath: string | null', 'parentRoutePath: boolean'),
+    ]) {
+      expect(text).not.toBe(published);
+      writeFileSync(declaration, text);
+      const review = read();
+      expect(review.active.observations.find(row => row.rule === tree)).toMatchObject({
+        state: 'unknown', value: expect.stringContaining('overloads'),
+      });
+      expect(review.proposed?.observations.find(row => row.rule === tree)).toMatchObject({
+        state: 'known', value: expect.stringContaining('requests child traversal'),
+      });
+      expect(review.changes.some(row => row.rule === tree)).toBe(false);
+      expect(review.unchanged.some(row => row.rule === tree)).toBe(false);
+      expect(review.changes.some(row => row.rule === 'router.context')).toBe(true);
+      if (text === earlier) {
+        const opened = await runtime.openApp({ analysisDepth: 'binding-observation' });
+        const call = collectImperativeNavigation(runtime.workspace.store, opened.emission)
+          .find(row => row.operation === 'createViewportInstructions')!;
+        expect(imperativeContractObservation(call, { activeProfile: rc0, registrationProblem: null }, true))
+          .toEqual({ value: expect.stringContaining('requests child traversal') });
+      }
+    }
+    writeFileSync(declaration, published);
+    expect(read().changes).toEqual(original.changes);
+  } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
+}, 90_000);
+
+test('JavaScript receiver inference can confirm traversal, but an any annotation alone cannot', async () => {
+  const app = linkedRouterReviewApp();
+  app.save('tsconfig.json', JSON.stringify({
+    compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', types: [], allowJs: true },
+  }));
+  app.save('actions.js', `
+    import { resolve } from '@aurelia/kernel';
+    import { IRouter } from '@aurelia/router';
+    export class Actions {
+      router = resolve(IRouter);
+      /** @type {any} */
+      opaque = resolve(IRouter);
+      prepare() {
+        this.router.createViewportInstructions('inferred', null);
+        this.opaque.createViewportInstructions('unknown', null);
+      }
+    }
+  `);
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
+  try {
+    const opened = await runtime.openApp({ analysisDepth: 'binding-observation' });
+    const calls = collectImperativeNavigation(runtime.workspace.store, opened.emission);
+    const check = (text: string) => {
+      const row = calls.find(call => call.text === text)!;
+      expect(row?.ownership).toBe('router');
+      return imperativeContractObservation(row, { activeProfile: rc2, registrationProblem: null }, true);
+    };
+    expect(check("'inferred'")).toEqual({ value: expect.stringContaining('parent path') });
+    expect(check("'unknown'")).toEqual(expect.stringContaining('overloads'));
   } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
 }, 60_000);
 

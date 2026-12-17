@@ -55,7 +55,13 @@ export type ImperativeNavigationValue =
 
 /** A call-shape observation, never evidence for evaluating or editing a navigation. */
 export type ImperativeCallContract =
-  | { readonly kind: 'tree'; readonly third: 'omitted' | 'true' | 'path' | 'null-or-empty'; readonly fourth: boolean }
+  | {
+    readonly kind: 'tree';
+    readonly third: 'omitted' | 'true' | 'path' | 'null-or-empty';
+    readonly fourth: boolean;
+    /** Position of the traversal flag in the resolved overload pair, independent of the installed JS entry. */
+    readonly declaredTraversal?: 3 | 4;
+  }
   | { readonly kind: 'override'; readonly plan: 'none' | 'replace' | 'invoke-lifecycles' }
   | { readonly kind: 'open'; readonly reason: string };
 

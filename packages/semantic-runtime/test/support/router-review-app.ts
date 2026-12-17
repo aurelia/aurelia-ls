@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,4 +70,27 @@ export function linkedRouterReviewApp() {
     compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', types: [], strict: true, skipLibCheck: true },
   }));
   return app;
+}
+
+/** Only this private router is writable. Keep peer imports on the same
+ * physical instances and never patch workspace or submodule declarations. */
+export function copiedRouterReviewApp() {
+  const app = routerReviewApp();
+  const installed = realpathSync(path.resolve(import.meta.dirname, '../../node_modules/@aurelia/router'));
+  const router = path.join(app.root, 'node_modules/@aurelia/router');
+  mkdirSync(router, { recursive: true });
+  for (const file of ['package.json', 'dist']) {
+    cpSync(path.join(installed, file), path.join(router, file), { recursive: true });
+  }
+  const resolve = createRequire(path.join(installed, 'package.json')).resolve;
+  for (const name of ['runtime-html', 'kernel', 'route-recognizer', 'metadata', 'runtime', 'platform', 'platform-browser']) {
+    const specifier = '@aurelia/' + name;
+    const base = resolve.paths(specifier)?.find(dir => existsSync(path.join(dir, specifier, 'package.json')));
+    if (!base) throw new Error('Missing router peer ' + specifier);
+    symlinkSync(realpathSync(path.join(base, specifier)), path.join(app.root, 'node_modules', specifier), 'junction');
+  }
+  app.save('tsconfig.json', JSON.stringify({
+    compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', types: [], strict: true, skipLibCheck: true },
+  }));
+  return { ...app, router };
 }
