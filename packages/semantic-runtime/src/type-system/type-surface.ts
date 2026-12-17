@@ -1,5 +1,6 @@
 import ts from 'typescript';
 import type { KernelStore } from '../kernel/store.js';
+import { checkerSymbolHasStringKey } from './checker-member-surface.js';
 import { readCheckerTypeShape } from './checker-type-shape-access.js';
 import {
   CheckerTypeShapeKind,
@@ -45,7 +46,7 @@ export function readCheckerMemberValueSurface(member: CheckerTypeMember | null):
     shapeKind: member.valueType.shapeKind,
     effectiveShapeKind,
     hasCallSignature: effectiveType.getCallSignatures().length > 0,
-    hasMembers: effectiveType.getProperties().length > 0,
+    hasMembers: effectiveType.getProperties().some(checkerSymbolHasStringKey),
     isWeak: isWeakShape(member.valueType.shapeKind) || isWeakShape(effectiveShapeKind),
   };
 }
@@ -65,7 +66,7 @@ function checkerSurfaceFromReference(
       shapeKind,
       effectiveShapeKind,
       hasCallSignature: effectiveType.getCallSignatures().length > 0,
-      hasMembers: effectiveType.getProperties().length > 0,
+      hasMembers: effectiveType.getProperties().some(checkerSymbolHasStringKey),
       isWeak: isWeakShape(shapeKind) || isWeakShape(effectiveShapeKind),
     };
   }
