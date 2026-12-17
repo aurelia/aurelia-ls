@@ -268,6 +268,7 @@ check the value you submit as well.
   across these releases even though the types changed.
 - **Routing.** A call that changes only the query can start replacing
   the component. Check [what happens to an unsaved draft](router-migration.md#can-a-q3-note-turn-into-a-q4-note).
+  Before enabling eager loading, try a [child that could match a parameter](router-migration.md#is-this-a-child-route-or-a-parameter).
 
 ### Between RC.1 and RC.2
 

@@ -77,6 +77,13 @@ Changing the interpolation to `${recipient_name}` would fix RC.2
 but break the earlier versions. If the label is the only use of this
 local, you can also read `${gift.recipientName}` directly.
 
+Edit the declaration here. **Rename** on the interpolation can rename
+the buyer's property instead. Before renaming a property near a
+`<let>`, check both the old name and the proposed one against the
+locals. A new name can make a read refer to a local for the first time.
+If the compiler is uncertain, resolve that first and try different
+values for the buyer and recipient.
+
 The [implementation table](../packages/semantic-runtime/FRAMEWORK-VERSIONS.md#verified-changes)
 describes this checkout. The published tools cover only some of these
 changes. Comparing **RC.0 to RC.2**, they find the spelling change but
@@ -229,12 +236,15 @@ file the dev server and the deployment build each use.
 | `matched` | Read all matching versions. Check whether the package and entry you care about are the ones your bundler selects. |
 | `conflict` | The selected entry matches published code but not the version on the package. Verify the lockfile, overrides and any linked package. |
 | `unrecognized` | No catalog match for the bytes at that entry. Check for a patch or preview. This doesn't identify a branch. |
-| `unavailable` or no entry evidence | Without a JavaScript comparison the tool can still use version metadata. A type-only import doesn't select a runtime. |
+| `unavailable` or no entry evidence | The tool may lack a JavaScript entry or a reference for this version. An identical file in an older release doesn't verify this one. |
 
 For a conflict or unrecognized build, don't rely on the manifest to
 settle the affected rule. Check the actual installation. Replacing it
 with a pinned interpretation would tell you what that pin means, not
 which version you have.
+
+Without comparable JavaScript, the tools can still use version
+metadata. A type-only import doesn't select a runtime.
 
 These are checks of the analyzer's selected JavaScript entries, not
 proof that a whole package is unchanged or that the browser ran those
