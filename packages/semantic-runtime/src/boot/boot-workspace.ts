@@ -44,6 +44,7 @@ import {
   type ResolvedSemanticSourceWorldProject,
 } from './source-world.js';
 import { workspaceSourcePathForHostPath } from './source-path.js';
+import type { ProjectSourceOwnershipIndex } from './source-ownership.js';
 
 function normalizePathForProject(rootDir: string, path: string): string {
   const normalized = isAbsolute(path)
@@ -110,8 +111,15 @@ export function bootWorkspaceFromSourceWorld(
 ): WorkspaceBootFrame {
   const workspaceKey = storeKey ?? `workspace:${sourceWorld.descriptor.workspaceRoot}`;
   const store = existingStore ?? new KernelStore(workspaceKey);
-  const projects = sourceWorld.projects.map((project) =>
-    publishResolvedSourceWorldProject(store, sourceWorld.descriptor.workspaceRoot, project));
+  // Share the existing immutable admissions, not sibling frames, source text or
+  // checker generations. A duplicated root is not an unambiguous owner.
+  const packageSources = new Map<string, ProjectSourceOwnershipIndex | null>();
+  const projects = sourceWorld.projects.map((project) => {
+    const frame = publishResolvedSourceWorldProject(store, sourceWorld.descriptor.workspaceRoot, project, packageSources);
+    const key = canonicalTypeSystemPath(project.rootDir);
+    packageSources.set(key, packageSources.has(key) ? null : frame.sourceOwnership);
+    return frame;
+  });
   return new WorkspaceBootFrame(
     sourceWorld.descriptor.workspaceRoot,
     workspaceKey,
@@ -147,6 +155,7 @@ function publishResolvedSourceWorldProject(
   store: KernelStore,
   workspaceRootDir: string,
   project: ResolvedSemanticSourceWorldProject,
+  packageSources?: ReadonlyMap<string, ProjectSourceOwnershipIndex | null>,
 ): ProjectBootFrame {
   const admissions = project.sourceFiles.map((source) =>
     admitSourceFile(store, workspaceRootDir, project.rootDir, project.projectKey, source)
@@ -171,6 +180,7 @@ function publishResolvedSourceWorldProject(
     project.inputGeneration,
     project.projectConfiguration,
     project.compilerOptions,
+    packageSources,
   );
 }
 

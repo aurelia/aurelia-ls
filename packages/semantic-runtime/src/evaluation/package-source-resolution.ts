@@ -2,6 +2,8 @@ import path from 'node:path';
 
 import ts from 'typescript';
 
+import type { ProjectBootFrame } from '../boot/frames.js';
+import { SourceFileRole } from '../kernel/address.js';
 import type { AuthoredSourceBoundary } from '../boot/source-boundary.js';
 import {
   isHostPathWithin,
@@ -32,6 +34,7 @@ import {
   type EvaluationPackageSourceLayoutProfile,
   isAuthoredPackageSourceModule,
   isEvaluationModulePath,
+  packageSourceRelativePath,
 } from './package-source-layout.js';
 
 export {
@@ -83,6 +86,7 @@ export class EvaluationPackageSourceResolver {
     /** Keep source graph identity in the boot-selected project locator space while preserving external physical owners. */
     private readonly moduleIdentityPath: (fileName: string) => string,
     private readonly externalPackageEntrypoints: readonly string[] = [],
+    private readonly workspacePackageSource?: ProjectBootFrame['workspacePackageSource'],
   ) {
     this.originIndex = new EvaluationPackageOriginIndex(rootDir, preserveSymlinks);
     this.packageLocator = new ProjectPackageLocator(fileSystem);
@@ -219,6 +223,7 @@ export class EvaluationPackageSourceResolver {
       packageInstance,
       packageSourceScope,
       authoredCompilerPathSource,
+      resolutionMode,
     )) {
       return fromPackageOrigin != null || packageInstance != null
         ? packageBoundaryEvaluationModuleSourceResolution()
@@ -457,6 +462,7 @@ export class EvaluationPackageSourceResolver {
     packageInstance: ResolvedPackageInstance | null,
     packageSourceScope: ResolvedEvaluationModuleSourceScope | null,
     authoredCompilerPathSource: boolean,
+    resolutionMode?: ts.ResolutionMode,
   ): boolean {
     const confinedPathSpecifier = isPackageConfinedPathSpecifier(moduleSpecifier);
     const packageImportSpecifier = moduleSpecifier.startsWith('#');
@@ -486,7 +492,8 @@ export class EvaluationPackageSourceResolver {
     ) {
       return false;
     }
-    if (!isAuthoredPackageSourceModule(resolvedFileName, packageInstance.physicalRootDir)) {
+    if (!isAuthoredPackageSourceModule(resolvedFileName, packageInstance.physicalRootDir)
+      && !this.isWorkspacePackageSource(fromPackageOrigin, packageInstance, moduleSpecifier, resolvedFileName, resolutionMode)) {
       return false;
     }
     if (fromPackageOrigin == null) {
@@ -499,6 +506,37 @@ export class EvaluationPackageSourceResolver {
       return false;
     }
     return !confinedPathSpecifier;
+  }
+
+  /** A linked workspace can ship JS and templates outside src/. Require exact
+   * boot evidence for each reached file without granting the caller ownership
+   * or teaching declaration recovery to guess implementations beside types. */
+  private isWorkspacePackageSource(
+    from: ResolvedEvaluationModuleOrigin | null,
+    instance: ResolvedPackageInstance,
+    specifier: string,
+    file: string,
+    mode?: ts.ResolutionMode,
+  ): boolean {
+    const root = instance.physicalRootDir;
+    if (!this.workspacePackageSource || externalPackageRootForPath(file) != null || packageSourceRelativePath(file, root) == null) {
+      return false;
+    }
+    const role = this.workspacePackageSource(this.moduleIdentityPath(root), this.moduleIdentityPath(file))?.role;
+    if (isRelativeModuleSpecifier(specifier)) {
+      return from?.packageInstance.instanceKey === instance.instanceKey
+        && (role === SourceFileRole.AppSource || role === SourceFileRole.Template || role === SourceFileRole.Style);
+    }
+    if (role !== SourceFileRole.AppSource || mode === ts.ModuleKind.CommonJS
+      || packageNameForBareModuleSpecifier(specifier) !== instance.name) return false;
+    // A TS substitution for a "types" condition is not a runtime export.
+    const manifest = this.sourceLayout.readPackageManifest(root);
+    if (!manifest || manifest.name !== instance.name) return false;
+    const target = manifest.exports == null && specifier === instance.name
+      ? manifest.module ?? manifest.main ?? './index.js'
+      : simplePackageImportTarget(manifest, specifier);
+    return typeof target === 'string' && !path.isAbsolute(target) && /\.[cm]?js$/u.test(target)
+      && evaluationModuleHostPathKey(path.resolve(root, target)) === evaluationModuleHostPathKey(file);
   }
 
   private sourceIsAuthored(fileName: string): boolean {
