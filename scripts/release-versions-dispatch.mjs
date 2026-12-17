@@ -95,6 +95,7 @@ export async function editShift(page, onDemand = true) {
 }
 
 export function checkShift(label, phase, { initial, edited, payload }) {
+  assert.ok(['rc0', 'rc1', 'rc2'].includes(label), 'Missing dispatch expectations: ' + label);
   const tracks = label !== 'rc0' || phase !== 'original';
   const explicit = phase === 'explicit';
   // RC.2 projects the row into a local. A changed input is not evidence

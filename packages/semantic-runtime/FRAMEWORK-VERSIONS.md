@@ -194,7 +194,8 @@ for candidates outside the tagged workspaces. For example, neither `@aurelia/rou
 `@aurelia/http-server` published one of these RCs. Investigate extra names before assigning
 framework support; this is not a discovery mechanism for arbitrary third-party plugins.
 
-For another RC:
+The audit also looks for stable 2.x packages. Discovery alone doesn't add a target.
+For another RC or the stable release:
 
 1. Make its tag available locally. Review new public workspaces, redirects, missing versions,
    git heads and conditions. Generate a candidate with `--write` and review the diff. A missing
@@ -203,8 +204,14 @@ For another RC:
    oldest supported control. Check relevant build modes, the negative case and rollback.
 3. Regenerate the [entry catalog](../../scripts/framework-build-catalog.mjs) with
    `node scripts/framework-build-catalog.mjs --write`, then repeat without `--write`.
-   Update profiles and individual rule owners. Verify every new directed cell, including self and mixed
-   installations, in the editor and saved-file tools. Keep existing snapshot meanings.
+4. Match the published profiles to the census, including exact revisions. Update the rule owners
+   and the explicit [native expectations](../../scripts/release-versions-matrix.mjs). Run
+   `node --test scripts/release-versions.test.mjs` and the [profile and entry checks](test/framework-build-identity.test.ts).
+   The offline checks include packages outside the browser fixture. A package that appears or
+   disappears, or an in-family dependency on another release, needs a reviewed exception.
+5. [Run the browser matrix and compare the analyzer](../../fixtures/release-versions/README.md#compare-the-analyzer-to-a-completed-native-run).
+   Include the new build tools, not just the app. Verify every new direction, self comparison and
+   mixed installation in the editor and saved-file tools. Keep existing snapshot meanings.
 
 The [installer regression](test/framework-versions-install.test.ts) uses packages that would throw
 if executed. It checks warm and cold resolution, withdrawal and restoration. The

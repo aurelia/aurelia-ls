@@ -15,7 +15,9 @@ const { values } = parseArgs({ options: {
 const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
 const read = (ref, file) => JSON.parse(git('show', ref + ':' + file));
 const sha = data => createHash('sha256').update(data).digest('hex');
-const isRelease = value => /^2\.\d+\.\d+-rc(?:[.-].+)?$/i.test(value);
+// Discovery is not support. A stable publication must surface for review,
+// even if the package never ships another release candidate.
+const isRelease = value => /^2\.\d+\.\d+(?:-rc(?:[.-].+)?)?$/i.test(value);
 const byName = (a, b) => a.localeCompare(b, 'en');
 const ordered = map => Object.fromEntries(Object.entries(map).sort(([a], [b]) => byName(a, b)));
 

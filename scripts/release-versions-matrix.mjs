@@ -23,15 +23,26 @@ export function nativePlan(census, previews = []) {
   const versions = Object.keys(census.releases);
   assert.deepEqual(versions.sort(), Object.values(published).sort(),
     'RC census and native fixtures differ. Review missing versions and all incoming and outgoing comparisons.');
+  // This is the union of the audited distributions, not the smaller set
+  // installed in the browser app. A new or retired package needs a decision.
+  const packages = new Set([...versionPackages,
+    ...Object.values(census.releases).flatMap(release => Object.keys(release.packages))]);
   for (const [version, release] of Object.entries(census.releases)) {
     assert.match(release.revision, /^[a-f0-9]{40}$/, version);
-    for (const name of versionPackages) {
+    for (const name of packages) {
       const row = release.packages[name];
       assert.equal(row?.version, version, 'Missing package in release census: ' + name + '@' + version);
       assert.equal(row.gitHead, release.revision, name);
       assert.match(row.integrity, /^sha512-[A-Za-z0-9+/]{86}==$/, name);
       assert.equal(row.tarball, 'https://registry.npmjs.org/' + name + '/-/' + name.split('/').at(-1) + '-' + version + '.tgz');
       assert.ok(row.manifest?.exports, 'Missing package entry conditions: ' + name);
+      for (const group of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
+        for (const [dependency, requested] of Object.entries(row.manifest[group] ?? {})) {
+          if (dependency !== 'aurelia' && !dependency.startsWith('@aurelia/')) continue;
+          assert.equal(requested, version, 'Unexpected framework dependency: ' + name + ' → ' + dependency);
+          assert.ok(packages.has(dependency), 'Missing framework dependency: ' + dependency);
+        }
+      }
       for (const file of ['dist/esm/index.mjs', 'dist/cjs/index.cjs', 'dist/types/index.d.ts']) {
         assert.match(row.files[file], /^[a-f0-9]{64}$/, name + ' missing ' + file);
       }
