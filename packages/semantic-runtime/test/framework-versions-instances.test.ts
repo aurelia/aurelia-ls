@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 
+import { metadataInstall } from './framework-package-fixture.js';
 import { semanticRuntimeAnalysisReceiptFor } from '../src/api/analysis-receipt.js';
 import { createSemanticRuntime, type SemanticApp } from '../src/api/runtime.js';
 import { materializeSemanticAppTemplateCompilerHandoffs } from '../src/template/browser-template.js';
@@ -84,7 +85,7 @@ test('the admitted import selects its own compiler even if the same file also re
   }
 
   const reads = vi.spyOn(TypeSystemProject.prototype, 'readImplementationPackageEdge');
-  const runtime = await createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root' });
+  const runtime = await createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root', projectInputAuthority: metadataInstall() });
   async function check(version: string, commonJs = false) {
     reads.mockClear();
     const app = await runtime.openApp({
@@ -150,7 +151,7 @@ test('router compatibility follows each registration, not a product of every imp
   }
   branch('src/a', 'Alpha');
   branch('src/b', 'Beta');
-  const runtime = await createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root' });
+  const runtime = await createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root', projectInputAuthority: metadataInstall() });
   async function check() {
     const app = await runtime.openApp({ applicationEntrypointPolicy: 'aggregate-independent-graphs' });
     const { framework, routerOptions } = app.emission;
@@ -227,7 +228,7 @@ test('only the selected Vite factory and its own conventions dependency fund pai
     'const spare = require("@aurelia/vite-plugin");',
     'export default () => ({ plugins: [au()] });',
   ].join('\n'));
-  const runtime = await createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root' });
+  const runtime = await createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root', projectInputAuthority: metadataInstall() });
   async function check(expected: 'disabled' | 'unknown') {
     const app = await runtime.openApp({ projectKey: runtime.workspace.projects[0]!.projectKey });
     const selection = expectPairing(app, expected);
@@ -258,7 +259,7 @@ test('build and serve may use different bindings of one Vite provider, not diffe
   const split = dev + 'const prod = require("@aurelia/vite-plugin").default; ';
   const helper = dev + 'import { prod } from "./tools/helper.js"; ';
   put('vite.config.ts', aliases + command);
-  const runtime = await createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root' });
+  const runtime = await createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root', projectInputAuthority: metadataInstall() });
   const projectKey = runtime.workspace.projects[0]!.projectKey;
   async function check(bindings: string, shared: boolean) {
     put('vite.config.ts', bindings + command);
@@ -290,7 +291,7 @@ test('CommonJS convention pairing follows the admitted require, including member
   const dormant = 'const unused = ' + load + '; ';
   const config = 'vite.config.cjs';
   put(config, inline);
-  const runtime = await createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root' });
+  const runtime = await createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root', projectInputAuthority: metadataInstall() });
   const projectKey = runtime.workspace.projects[0]!.projectKey;
   try {
     for (const source of [

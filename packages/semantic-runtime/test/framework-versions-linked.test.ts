@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
-import { DeclarationFrameworkHost } from './support/declaration-framework-host.js';
+import { DeclarationFrameworkHost } from './framework-package-fixture.js';
 import { SemanticAppQueryKind, type SemanticTemplateDiagnosticsResult } from '../src/api/contracts.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { frameworkRules } from '../src/framework/release-rules.js';
