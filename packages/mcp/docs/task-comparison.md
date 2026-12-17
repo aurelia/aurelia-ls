@@ -362,6 +362,12 @@ Use `aurelia_read_guidance` with **either** a returned `patternId`
 your app's workspace. After adapting a Pattern, use `aurelia_check` on
 the actual project; `support.followUp` is guidance, not an autofix.
 
+Check **Docs source** before using a snippet to decide which versions
+support it. For example, MCP 0.4.0 can return a guide to
+[`@computed` on methods](../../../docs/rc-upgrades.md#can-i-put-computed-on-a-method)
+even when you run it in an RC.0 app. Inspect the project's packages with
+`aurelia_framework` separately.
+
 ## Interpretation and limits
 
 - Tasks use the same saved-source authority, validation, answer projection

@@ -51,6 +51,8 @@ The report exports the old date.
 [Compare framework versions](docs/framework-versions.md) without
 changing the app's dependencies. Run **Aurelia: Review Framework Version**
 in VS Code or use `aurelia_framework` and `aurelia_migration` in MCP.
+A [shipping label that changes without a template error](docs/rc-upgrades.md)
+shows what to check on RC.0, RC.1 and RC.2, including a rollback.
 A [router comparison](docs/router-migration.md#check-all-placements-before-changing-a-shared-source)
 can show why a shared link would break under just one parent.
 

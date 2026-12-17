@@ -143,7 +143,7 @@ const session = createAureliaToolSession();
 const operations = new Map(session.operations.map(operation => [operation.name, operation]));
 const development = await read('../../docs/development.md');
 const examples = [readme, tasks, await read('../../docs/agent-workflows.md'), development,
-  await read('../../docs/project-configuration.md')];
+  await read('../../docs/project-configuration.md'), await read('../../docs/rc-upgrades.md')];
 const illustrated = new Set();
 const migrationExamples = [await read('../../docs/framework-versions.md'), await read('../../docs/router-migration.md')];
 let checked = 0;
