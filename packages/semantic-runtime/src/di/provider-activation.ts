@@ -1,4 +1,6 @@
 import ts from 'typescript';
+import { implementationContradicted, serviceProviderContradicted } from '../framework/service-provider.js';
+import type { SemanticFrameworkSelection } from '../framework/versions.js';
 
 import type { ConfigurationKernelEmission } from '../configuration/configuration-kernel-emitter.js';
 import {
@@ -335,6 +337,7 @@ export interface DiProviderActivationTopology {
 
 /** Exact evaluator values retained outside durable resolver records for candidate-local activation. */
 export interface DiProviderActivationValueSource {
+  aliasSource?(resolver: Resolver): ts.Node | null;
   evaluatedResolverState(resolver: Resolver): EvaluationValue | null;
   parameterizedRegistrySource(registry: ParameterizedRegistry): ts.Node | null;
 }
@@ -355,6 +358,7 @@ export const noDiProviderActivationValues: DiProviderActivationValueSource = {
  * resolvers, canonical key identities, and evaluator class values remain the authorities.
  */
 export class DiProviderActivationView {
+  private readonly disputedProviders: SemanticFrameworkSelection | null;
   private readonly sourceIndex: StaticProjectEvaluationSourceIndex;
   private readonly containersByProductHandle = new Map<string, Container>();
   private readonly invocationsByExpression = new Map<ts.CallExpression, StaticInvocationOccurrence<ts.CallExpression>[]>();
@@ -370,7 +374,10 @@ export class DiProviderActivationView {
     private readonly configuration: ConfigurationKernelEmission,
     topology: DiProviderActivationTopology,
     private readonly exactValues: DiProviderActivationValueSource,
+    framework?: SemanticFrameworkSelection,
   ) {
+    this.disputedProviders = framework?.packages.some(implementationContradicted)
+      && framework.rules.find(rule => rule.id === 'di-interface-error')?.basis !== 'explicit' ? framework : null;
     this.sourceIndex = new StaticProjectEvaluationSourceIndex(evaluation);
     this.keyIdentities = new DiKeyIdentityEmitter(publication);
     for (const container of topology.containers) {
@@ -673,6 +680,35 @@ export class DiProviderActivationView {
 
   evaluationValueForContainer(container: Container): EvaluationValue | null {
     return this.evaluationValuesByContainer.get(container) ?? null;
+  }
+
+  /** Inspect only origins on this lookup path, not unrelated imports of
+   * the facade or sibling container registrations in the same source. */
+  interfaceProviderContradicted(
+    requestor: Container,
+    keySource: ts.Node,
+    operation: ts.Node,
+    aliases: ReadonlySet<Resolver | AureliaInterfaceDefaultRegistrationEffect>,
+  ): boolean {
+    const framework = this.disputedProviders;
+    if (!framework) return false;
+    const disputed = (node: ts.Node | null) => {
+      if (!node || !ts.isExpression(node)) return false;
+      const owner = this.typeSystem.forSourceFile(node.getSourceFile().fileName);
+      const expression = owner.readProgramNode(node);
+      return expression != null && serviceProviderContradicted(expression, owner.checker, framework, '@aurelia/kernel');
+    };
+    if (disputed(keySource) || disputed(operation)) return true;
+    for (let current: Container | null = requestor; current; current = current.parent) {
+      if (disputed(this.sourceExpressionForNullableAddress(current.sourceAddressHandle))) return true;
+    }
+    for (const alias of aliases) {
+      const source = alias instanceof Resolver
+        ? this.exactValues.aliasSource?.(alias) ?? this.sourceExpressionForNullableAddress(alias.sourceAddressHandle)
+        : alias.sourceNode;
+      if (disputed(source)) return true;
+    }
+    return false;
   }
 
   evaluatedResolverState(resolver: Resolver): EvaluationValue | null {
@@ -1635,6 +1671,10 @@ export class DiProviderActivationSession {
     }
     switch (evaluation.defaultRegistrationState) {
       case AureliaInterfaceDefaultRegistrationState.None:
+        if (this.view.interfaceProviderContradicted(requestor, evaluation.sourceNode, dependencyNode, this.activeAliases)) {
+          return activationFailed(ContainerResolutionFailureKind.UnverifiedInterfaceProvider,
+            'Check the container and interface imports. The selected provider is uncertain.');
+        }
         return activationFailed(
           ContainerResolutionFailureKind.NoJitInterface,
           `Aurelia interface '${evaluation.friendlyName}' has no default registration.`,
@@ -2062,6 +2102,10 @@ export class DiProviderActivationSession {
     }
     switch (evaluation.defaultRegistrationState) {
       case AureliaInterfaceDefaultRegistrationState.None:
+        if (this.view.interfaceProviderContradicted(requestor, evaluation.sourceNode, dependencyNode, this.activeAliases)) {
+          return activationFailed(ContainerResolutionFailureKind.UnverifiedInterfaceProvider,
+            'Check the container and interface imports. The selected provider is uncertain.');
+        }
         return activationFailed(
           ContainerResolutionFailureKind.MissingFreshInterfaceProvider,
           `Aurelia interface '${evaluation.friendlyName}' has no registration or default implementation for fresh activation.`,
