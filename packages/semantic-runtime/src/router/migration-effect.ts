@@ -1,11 +1,14 @@
 import type { SemanticRouterMigrationOutcome as Outcome, SemanticRouterMigrationDestination as Destination } from '../api/router-migration.js';
 import type { ImperativeNavigationValue as Value } from './imperative-types.js';
 import { routerInterpretation } from './interpretation.js';
+import { publishedFrameworkTarget } from '../framework/versions.js';
 import { joinRoutePath, rootOf, type Placement } from './migration-context.js';
 import type { MigrationInput } from './migration-input.js';
 import { type NavigationResolver, open, type Attempt, type Match } from './migration-resolution.js';
 import { parseRouteExpression, RouteExpressionParseFailure } from './route-expression-parser.js';
-import { normalizeRouterStringNavigationInstructionPrefix, RouterStringNavigationInstructionPrefixKind } from './router-string-navigation-instruction.js';
+import {
+  normalizeRouterStringNavigationInstructionPrefix, routerLocationInput, RouterStringNavigationInstructionPrefixKind,
+} from './router-string-navigation-instruction.js';
 
 export type Reading = 'active' | 'proposal' | 'legacy';
 
@@ -38,19 +41,30 @@ function prefixed(scope: Placement, raw: string) {
   return { scope, text: prefix.routeExpressionInput };
 }
 
-/** LocationManager removes a deployment base for paths, not for route
- * ids. Preserve the initial root marker even if the whole base is consumed. */
-function location(scope: Placement, raw: string) {
-  const base = (scope.options.basePath ?? '').replace(/\/$/u, '');
-  const absolute = raw.startsWith('/');
-  if (base && (raw === base || raw.startsWith(base + '/') || raw.startsWith(base + '?') || raw.startsWith(base + '#'))) {
-    raw = raw.slice(base.length);
+function location(scope: Placement, raw: string, preview = true) {
+  const { basePath, useUrlFragmentHash, activeProfile } = scope.options;
+  const rules = preview ? null : routerInterpretation(activeProfile);
+  const normalized = routerLocationInput(raw, basePath, !!useUrlFragmentHash, rules?.normalizedPaths !== false);
+  const result = prefixed(scope, normalized);
+  // RC.0 looks at an absolute path only at dispatch, after rendering
+  // the link relative to its owner. Older releases also leave excess
+  // "../" in the href, even when dispatch clamps traversal at the root.
+  const display = rules?.contextRouter === false && normalized.startsWith('/') ? scope : result.scope;
+  const remainder = rules?.normalizedPaths === false && !normalized.startsWith('/')
+    ? componentPrefix(scope, normalized).text : result.text;
+  return { ...result, display, prefix: remainder.slice(0, remainder.length - result.text.length) };
+}
+
+/** Object components and eager generation bypass LocationManager. */
+function componentPrefix(scope: Placement, text: string) {
+  const rules = routerInterpretation(scope.options.activeProfile);
+  if (rules?.normalizedPaths !== false) return prefixed(scope, text);
+  if (rules.contextRouter && (text.startsWith('/') || text.startsWith('./'))) return prefixed(scope, text);
+  while (scope.parent && text.startsWith('../')) {
+    scope = scope.parent;
+    text = text.slice(3);
   }
-  if (scope.options.useUrlFragmentHash && raw.startsWith('#/')) raw = raw.slice(1);
-  const end = raw.search(/[?#]/u);
-  const path = end < 0 ? raw : raw.slice(0, end);
-  const normalized = path.replace(/\/(?:index\.html)?$/u, '') + raw.slice(path.length);
-  return prefixed(scope, absolute && !normalized.startsWith('/') ? '/' + normalized : normalized);
+  return { scope, text };
 }
 
 interface Intent {
@@ -155,7 +169,10 @@ function structured(
     if (!preview && !local) {
       // RC processes a partial viewport instruction's string component for
       // context prefixes too, but doesn't strip a deployment base from it.
-      const selected = prefixed(scope, value.value);
+      const selected = componentPrefix(scope, value.value);
+      if (!generator(input) && /^(?:\/|\.\.?\/)/u.test(selected.text)) {
+        return failed(scope, open('Check object component prefixes under this router; they are not normalized like a string URL.'));
+      }
       scope = selected.scope;
       value = { ...value, value: selected.text };
     }
@@ -289,7 +306,8 @@ function resolveInput(resolver: NavigationResolver, input: MigrationInput, scope
     if (value.items.length !== 1) return failed(scope, open('Multiple simultaneous targets require viewport and address order checks.'));
     const first = value.items[0]!;
     if (first.kind === 'string') {
-      const selected = location(scope, first.value);
+      const selected = location(scope, first.value, preview);
+      if (selected.prefix) return failed(scope, open('Review the unresolved context prefix inside this instruction array.'));
       if (!/^[\w-]+(?:\/[\w-]+)*$/u.test(selected.text)) {
         return failed(scope, open('Check punctuation and URL syntax inside the instruction array.'));
       }
@@ -312,7 +330,7 @@ function resolveInput(resolver: NavigationResolver, input: MigrationInput, scope
     return target.kind === 'match' ? { scope: target.scope, rendered: target.path, suffix: querySuffix(target.query), attempt: target }
       : failed(scope, target);
   }
-  const selected = location(scope, raw);
+  const selected = location(scope, raw, preview);
   if (raw.startsWith('?') || raw.startsWith('#') || raw === '.' || raw === '..' || raw === '') {
     if (raw.startsWith('?') || raw.startsWith('#')) {
       return failed(selected.scope, open(preview
@@ -334,7 +352,8 @@ function resolveInput(resolver: NavigationResolver, input: MigrationInput, scope
     || (scope.options.useUrlFragmentHash && raw.includes('#')))) {
     return failed(selected.scope, open('Check queryParams with viewport, instruction syntax, or a hash that could change the path.'));
   }
-  return scalar(resolver, selected.scope, selected.text, preview, null, { queryParams: input.queryParams });
+  const result = scalar(resolver, selected.scope, selected.text, preview, null, { queryParams: input.queryParams });
+  return { ...result, scope: selected.display, rendered: result.rendered == null ? null : selected.prefix + result.rendered };
 }
 
 export function generator(input: MigrationInput): boolean {
@@ -349,7 +368,7 @@ function generate(resolver: NavigationResolver, input: MigrationInput, start: Pl
   const raw = input.value.kind === 'string' ? input.value.value : null;
   let result: Intent;
   if (raw != null && !preview) {
-    const selected = prefixed(start, raw);
+    const selected = componentPrefix(start, raw);
     const id = resolver.identity(selected.scope, selected.text, {}, null, false);
     if (id.kind === 'unknown') return unknown(id.reason);
     result = { scope: selected.scope, attempt: id, rendered: id.kind === 'match' ? id.path : selected.text, suffix: '' };
@@ -388,6 +407,7 @@ function readAddress(resolver: NavigationResolver, root: Placement, value: strin
   const prefix = (root.options.basePath ?? '').replace(/\/$/u, '') + (root.options.useUrlFragmentHash ? '/#/' : '/');
   if (!value.startsWith(prefix)) return null;
   const raw = value.slice(prefix.length);
+  if (raw.split(/[?#]/u, 1)[0]!.split('/').some(part => part === '.' || part === '..')) return null;
   try {
     let pick = scalar(resolver, root, raw, preview, null, { browserLegacy: legacy, fallback: !legacy }).attempt;
     if (legacy && pick.kind === 'no-path') pick = scalar(resolver, root, raw, true).attempt;
@@ -525,15 +545,18 @@ export function evaluate(
     : input.context === 'parent' ? input.placement.parent ?? input.placement : input.placement;
   const options = scope.options;
   const rules = routerInterpretation(options.activeProfile);
+  // A framework comparison evaluates two independent, committed interpretations.
+  // Only an inventory overlays the historical redesign on one active app.
+  const inventory = resolver.index.target != null;
   if (input.native === 'disabled-href' && rules != null && options.linkOptionsClosed
-    && options.registrationProblem == null && !rules.splitPathAndIdentity) {
-    const active = preview ? routerInterpretation(resolver.index.target) : rules;
+    && options.registrationProblem == null && (!inventory || !rules.splitPathAndIdentity)) {
+    const active = preview && inventory ? routerInterpretation(resolver.index.target) : rules;
     const literal = active?.disabledHrefLiteral === true;
     const value = input.value;
     let href: string | null;
     if (value.kind === 'string' && /^\/?[\w-]+(?:\/[\w-]+)*$/u.test(value.value)) {
-      const selected = location(scope, value.value);
-      href = literal ? value.value : renderedHref(selected.scope, selected.text, '', input, preview);
+      const selected = location(scope, value.value, preview);
+      href = literal ? value.value : renderedHref(selected.display, selected.prefix + selected.text, '', input, preview);
     } else if (value.kind === 'object' && literal) {
       href = '[object Object]';
     } else if (value.kind === 'object') {
@@ -548,7 +571,7 @@ export function evaluate(
     return { outcome: { destination: null, href, address: null, copied: null, reload: null,
       disposition: literal ? 'native-literal' : 'native-rewritten', summary }, attempt: open(summary), uncertain: null };
   }
-  if (!rules || rules.splitPathAndIdentity) return unknown(rules?.splitPathAndIdentity
+  if (!rules || (inventory && rules.splitPathAndIdentity)) return unknown(rules?.splitPathAndIdentity
     ? 'The redesign is already active. For a release baseline, review the original source with published RC packages and the installed profile.'
     : 'No supported router version is proved at this registration.');
   if (options.registrationProblem != null) return unknown(options.registrationProblem);
@@ -556,8 +579,9 @@ export function evaluate(
     return unknown('Check dynamic router options or the application-wide eager recognizer.');
   }
   if (input.queryParams != null && (input.contract || input.value.kind !== 'string'
-    || options.activeProfile !== '2.0.0-rc.2' || options.installedRouterVersion !== '2.0.0-rc.2')) {
-    return unknown('Review queryParams separately. Only a registered RC.2 router loading a string is supported.');
+    || publishedFrameworkTarget(options.activeProfile) == null
+    || (inventory && options.installedRouterVersion !== options.activeProfile))) {
+    return unknown('Review queryParams separately. Only a registered published router loading a string is supported.');
   }
   if (input.operation === 'isActive') return unknown(preview
     ? 'Check the proposed active match against the displayed page, including its parameters and nested children. A planned destination is not proof of an active link.'

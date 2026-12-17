@@ -309,7 +309,7 @@ test('only the registration with a nested conflicting runtime loses its plan; re
   const app = fixture();
   const inner = 'inner/node_modules/@aurelia/router';
   mkdirSync(path.join(app.root, inner), { recursive: true });
-  app.save(inner + '/index.d.ts', "export declare const RouterConfiguration: { customize(config: object): object };");
+  app.save(inner + '/index.d.ts', readFileSync(path.join(app.root, 'node_modules/@aurelia/router/index.d.ts'), 'utf8'));
   app.save(inner + '/package.json', JSON.stringify({ name: '@aurelia/router', version: rc2, types: 'index.d.ts' }));
   app.save('inner/config.ts', "import {RouterConfiguration} from '@aurelia/router'; export const config = RouterConfiguration.customize({});");
   app.save('second.html', links);
@@ -323,7 +323,9 @@ test('only the registration with a nested conflicting runtime loses its plan; re
   // The actual importer's node_modules edge, not the top-level paths alias,
   // determines the package behind the second registration.
   const tsconfig = JSON.parse(readFileSync(path.join(app.root, 'tsconfig.json'), 'utf8'));
-  delete tsconfig.compilerOptions.paths;
+  // Both registrations need a real service key. Remove the package redirect,
+  // not the fixture's kernel declaration needed to resolve InterfaceSymbol.
+  delete tsconfig.compilerOptions.paths['@aurelia/*'];
   app.save('tsconfig.json', JSON.stringify(tsconfig));
   app.dependency('runtime-html', rc1, inner + '/');
   const session = new ManagedSemanticWorkspaceSession({ workspaceRoot: app.root });

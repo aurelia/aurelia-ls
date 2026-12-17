@@ -17,7 +17,7 @@ export interface NavigationImport {
   readonly reason: string | null;
 }
 
-const router = new Set(['IRouter', 'Router', 'IContextRouter', 'IRouteContext', 'RouteContext', 'IRouteViewModel']);
+const router = new Set(['IRouter', 'Router', 'IContextRouter', 'IRouteContext', 'RouteContext', 'IRouteViewModel', 'RouteNode']);
 const kernel = new Set(['resolve', 'lazy', 'IContainer', 'inject']);
 
 /** One reader per captured app. Declaration and value imports are separate:
@@ -149,7 +149,8 @@ export class NavigationImports {
         ? 'The package backing ' + name + ' could not be verified.'
         : symbol == null || (!annotation && !(symbol.flags & ts.SymbolFlags.Value))
           ? 'The selected package does not establish a ' + (annotation ? 'type' : 'runtime') + ' export for ' + name + '.'
-          : edge.runtimeFile == null && edge.resolvedFile != null && /\.d\.[cm]?ts$/iu.test(edge.resolvedFile)
+          : !(annotation && name === 'RouteNode')
+            && edge.runtimeFile == null && edge.resolvedFile != null && /\.d\.[cm]?ts$/iu.test(edge.resolvedFile)
             ? 'Only declarations were resolved for ' + name + '; the runtime package entry is unverified.' : null;
       if (name === 'resolve' && reason == null && !annotation) {
         const kernelEdge = selected === '@aurelia/kernel' ? edge
