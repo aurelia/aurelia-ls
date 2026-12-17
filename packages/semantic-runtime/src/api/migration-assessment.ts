@@ -72,6 +72,9 @@ export interface SemanticMigrationAssessment {
 // release thresholds, package selection or source matching belong here.
 type Guide = readonly [area: SemanticMigrationArea, title: string, why: string, review: string];
 const guides = new Map<string, Guide>([
+  ['element-define-types', ['other', 'Custom element define types',
+    'The obsolete define member disappears from the view-model type. It was not a runtime lifecycle callback.',
+    'Check indexed access types and view-model property reads with the target declarations.']],
   ['compose-flush-mode', ['templates', 'Composition scheduling',
     'The composition can consume a value that the nested component used to receive. Async composition can batch changes.',
     'Check the inner component’s inputs and activation order when the model changes. Test any dynamically chosen mode.']],
@@ -110,7 +113,7 @@ const guides = new Map<string, Guide>([
     'Check serve and build under the actual mode, including command-line overrides.']],
   ['vite-dev-resolution', ['conventions', 'Development resolution',
     'Development resolution can affect other dependencies with conditional exports.',
-    'Confirm which modules the development server loads for Aurelia and non-Aurelia imports.']],
+    'Check resolved Aurelia and third-party modules for both serve and build, including the default mode.']],
   ['vite-standard-decorators', ['conventions', 'Vite decorator transform',
     'Disabling the pre-transform can conflict with standard decorators and prevent startup.',
     'Check the Vite version, pre-transform and decorator settings. Start the server and run a production build.']],

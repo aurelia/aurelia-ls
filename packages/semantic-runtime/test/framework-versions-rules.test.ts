@@ -17,6 +17,20 @@ function edge(name: string, version: string): SemanticFrameworkPackage {
 const compiler = '@aurelia/template-compiler';
 const html = '@aurelia/runtime-html';
 
+test.each(['unrecognized', 'conflict', 'matched', 'unavailable'] as const)('build %s constrains the owner, not the project', state => {
+  const rc = '2.0.0-rc.2';
+  const matches = state === 'matched' ? ['2.0.0-rc.1', rc] : state === 'conflict' ? ['2.0.0-rc.1'] : [];
+  const packages = [{ ...edge(compiler, rc), build: { state, matches, reason: 'control' } }, edge(html, rc)];
+  const active = selectFramework('installed', packages);
+  const blocked = state === 'conflict' || state === 'unrecognized';
+  expect(active.rules.find(r => r.id === 'let-underscores')?.state).toBe(blocked ? 'unknown' : 'enabled');
+  expect(active.rules.find(r => r.id === 'native-text')?.state).toBe(blocked ? 'unknown' : 'disabled');
+  expect(active.rules.find(r => r.id === 'keyboard-z')?.state).toBe('enabled');
+  expect(selectFramework('master-af62886741', packages).rules.find(r => r.id === 'native-text')?.state).toBe('enabled');
+  expect(selectFramework('redesign-2595', packages).rules.find(r => r.id === 'native-text')?.state)
+    .toBe(blocked ? 'unknown' : 'disabled');
+});
+
 test.each(['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2'] as const)('installed and proposed rule owners agree on %s', version => {
   const tool = (name: string) => ({ ...edge(name, version), role: 'tooling' as const, runtimeFile: '/vite/' + name });
   const other = (name: string) => ({ ...edge(name, version), role: 'other' as const });
