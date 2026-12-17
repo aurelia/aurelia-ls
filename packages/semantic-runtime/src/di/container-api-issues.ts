@@ -1,4 +1,5 @@
 import type { ProjectBootFrame } from '../boot/frames.js';
+import type { SemanticFrameworkRule } from '../framework/versions.js';
 import type { KernelPublicationContext } from '../kernel/publication.js';
 import { localKeyPart } from '../kernel/local-key.js';
 import {
@@ -46,9 +47,11 @@ export class DiContainerApiIssueMaterializer {
     project: ProjectBootFrame,
     typeSystem: TypeSystemProject,
     activation: DiProviderActivationView,
+    rules?: readonly SemanticFrameworkRule[],
   ): DiContainerApiIssueMaterialization {
+    const interfaceError = rules?.find(rule => rule.id === 'di-interface-error')?.state;
     const publications = readDiContainerApiCallSites(project, typeSystem)
-      .flatMap((site, index) => this.publicationsForContainerApiCall(project, activation, site, index));
+      .flatMap((site, index) => this.publicationsForContainerApiCall(project, activation, site, index, interfaceError));
     const emission = publishDiIssuePublications(this.publication, 'di-container-api-issues', publications);
     return new DiContainerApiIssueMaterialization(emission.issues, emission.records);
   }
@@ -58,6 +61,7 @@ export class DiContainerApiIssueMaterializer {
     activation: DiProviderActivationView,
     site: DiContainerApiCallSite,
     index: number,
+    interfaceError: SemanticFrameworkRule['state'] | undefined,
   ): readonly DiIssuePublication[] {
     const failure = activation.containerApiFailure(site);
     if (failure == null) {
@@ -71,6 +75,7 @@ export class DiContainerApiIssueMaterializer {
       failure.failureKind,
       failure.receiverDefaultResolverPolicy,
       source.handle,
+      interfaceError,
     );
     return [withDiIssueSourceAddressRecords(publication, source.records)];
   }
