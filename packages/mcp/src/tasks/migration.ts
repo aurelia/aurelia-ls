@@ -108,14 +108,23 @@ export function migrationTask(
   };
   const focused = !!(file || status || area || rowId);
   const scope = { area, status, filePath, rowId };
-  const guidance = 'To focus a rule, keep projectKey and compareTo, set view=rules and replace filters with rowId. '
-    + 'After saving, restart without IDs or cursors. aurelia_check uses the active rules.';
+  const projectCall = focused ? { name: 'aurelia_migration', arguments: { ...pin, view: 'rules' } } : null;
+  const selectedCounts = focused ? selected.reduce((total, row) => {
+    ++total[row.status];
+    return total;
+  }, { changed: 0, unknown: 0, unchanged: 0, gap: 0 }) : counts;
+  const guidance = [
+    ...(file && !inFile.length ? ['No rule sites observed in this file. Check the consuming project and whether this source is analyzed.']
+      : focused && !selected.length && inFile.length ? ['No rows match these filters. Other evidence remains outside this selection.'] : []),
+    ...(file && counts.gap ? ['File filters omit unlocated project rule gaps.'] : []),
+    ...(window.rows.length && !rowId ? ['To focus a rule, keep projectKey and compareTo, set view=rules and replace filters and page with rowId.'] : []),
+    'After saving, restart without IDs or cursors. aurelia_check uses the active rules.',
+  ].join(' ');
   const location = ({ source }: SemanticMigrationRow) => source
     ? path.relative(workspaceRoot, source.filePath).split(path.sep).join('/') + `@${source.start}..${source.end}`
     : 'project rule';
-  const installed = report.installed.versions;
-  const from = active.profile === 'installed' && installed.length === 1
-    ? 'Installed ' + installed[0] : active.label;
+  // One advertised version need not be a single build or even a release.
+  const activeSummary = answer.value.active.summary;
   const evidence = [];
   const seen = new Set<string>();
   for (const row of window.rows) {
@@ -129,25 +138,28 @@ export function migrationTask(
     seen.add(key);
     if (!rowId) evidence.push('  rowId=' + row.id);
   }
-  const filters = [area, status, filePath && path.relative(workspaceRoot, filePath), rowId && 'finding'].filter(Boolean);
-  const selection = `${filters.join(' · ') || 'All areas'}: ${selected.length} evidence rows; ${window.rows.length} shown.`;
+  const filters = [area, status, filePath && path.relative(workspaceRoot, filePath).split(path.sep).join('/'), rowId && 'finding'].filter(Boolean);
+  const selection = `${filters.join(' · ') || 'All areas'}: ${window.rows.length} of ${selected.length} evidence rows shown.`;
   const overall = 'Project rule sites: ' + totals(counts) + '.';
   const lines = [
-    `${projectKey} · ${from} → ${target.label} · rule comparison only · ${report.coverage}`,
-    focused ? selection : overall,
+    `${projectKey} · ${active.profile} → ${target.profile} · rule comparison only · ${report.coverage}`,
+    `Saved project: ${report.projectRoot}. Active: ${activeSummary}`,
+    `Target only: ${target.label}${target.revision ? ' at ' + target.revision : ''}.`,
+    ...(focused ? [selection, 'Selected: ' + totals(selectedCounts) + '.'] : [overall]),
     ...(focused ? evidence : areas.map(a => `  ${a.area}: ${totals(a.counts)}`)),
     focused ? overall : selection,
     ...limitations,
-    ...(file && counts.gap ? ['File filter excludes project rule gaps. Remove filePath to inspect them.'] : []),
     ...(!focused ? evidence : []),
     'Workspace-relative paths @ UTF-16 start..end (exclusive). ' + guidance,
+    ...(projectCall ? ['Whole project: ' + JSON.stringify(projectCall)] : []),
     ...(navigationCall ? ['Project navigation sites: ' + JSON.stringify(navigationCall)] : []),
     ...(nextCall ? ['Next call: ' + JSON.stringify(nextCall)] : []),
   ];
   return {
     answer: { ...answer, summary: focused ? selection + ' ' + report.summary : report.summary, page: window.page,
       coverage: answer.coverage === Coverage.Complete && report.coverage === 'open' ? Coverage.Open : answer.coverage,
-      value: { ...report, view: 'rules', filter: scope, rows: window.rows, guidance, nextCall, navigationCall } },
+      value: { ...report, view: 'rules', activeSummary, filter: scope, selectedCounts, rows: window.rows,
+        guidance, projectCall, nextCall, navigationCall } },
     text: lines.map(oneLine).join('\n'),
   };
 }
