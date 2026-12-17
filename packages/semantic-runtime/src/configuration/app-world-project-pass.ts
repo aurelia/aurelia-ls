@@ -707,7 +707,6 @@ class AureliaAppWorldProjectConstructionFrame {
     );
     const evaluationIssues = this.materializeEvaluationIssues(evaluation, typeSystem);
     const classDependencies = new DiClassDependencyProjectView(evaluation, typeSystem);
-    const runtimeEffects = this.materializeRuntimeEffects(typeSystem, sourceExpressionWorld, classDependencies);
     const proxyObservableEscapes = this.materializeProxyObservableEscapes(typeSystem);
     // Capture once, including the actual Vite factories if admitted for every command.
     const tooling = this.conventionToolingEvaluation.readBaseline();
@@ -730,6 +729,7 @@ class AureliaAppWorldProjectConstructionFrame {
       resources.conventionRules, resources.viteRemaps,
     );
     const sourceObservation = this.materializeObservationSourceIssues(typeSystem, framework.project);
+    const runtimeEffects = this.materializeRuntimeEffects(typeSystem, sourceExpressionWorld, classDependencies, framework.project);
     const computedObservation = this.materializeComputedObservationDefinitions(typeSystem, framework.project);
     const computedObserverSources = this.materializeComputedObserverSources(typeSystem, sourceExpressionWorld, framework.project);
     const appWorld = this.composeAppWorld(configuration, resources, resourceIndex, typeSystem, framework);
@@ -1134,6 +1134,7 @@ class AureliaAppWorldProjectConstructionFrame {
     typeSystem: TypeSystemProject,
     expressionWorld: CheckerExpressionTypeWorld,
     classDependencies: DiClassDependencyProjectView,
+    framework: SemanticFrameworkSelection,
   ): RuntimeEffectProjectResult {
     return this.measure('runtime-effects', () =>
       new RuntimeEffectMaterializer(this.store, this.publication).materialize(
@@ -1141,6 +1142,7 @@ class AureliaAppWorldProjectConstructionFrame {
         typeSystem,
         expressionWorld,
         classDependencies,
+        framework,
       )
     );
   }

@@ -5,6 +5,8 @@ import type { ProjectBootFrame } from '../boot/frames.js';
 import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
 import { readImportedExportName, readSourceImportBindings } from '../evaluation/import-bindings.js';
 import { unwrapExpression } from '../evaluation/ts-syntax.js';
+import { serviceProviderContradicted } from '../framework/service-provider.js';
+import { checkerLocalSymbol } from '../type-system/checker-node-helpers.js';
 import type { SemanticFrameworkObservation, SemanticFrameworkRule, SemanticFrameworkSelection } from '../framework/versions.js';
 import type { ProductDetailReadView } from '../kernel/product-details.js';
 import { authoredSourceAddressForAnchorHandle } from '../kernel/source-address.js';
@@ -54,14 +56,14 @@ function watchToken(
   checker: ts.TypeChecker,
   typeSystem: TypeSystemProject,
   paths: ReadonlyMap<string, string>,
-): { token: ts.Expression; stable: boolean } | null {
+): { token: ts.Expression; resolver: ts.Expression; stable: boolean } | null {
   const method = unwrapExpression(call.expression);
   if (!ts.isPropertyAccessExpression(method)) return null;
   let receiver = unwrapExpression(method.expression);
   let stable = true;
   if (ts.isIdentifier(receiver) || ts.isPropertyAccessExpression(receiver)) {
     const name = ts.isIdentifier(receiver) ? receiver : receiver.name;
-    const declarations = checker.getSymbolAtLocation(name)?.declarations;
+    const declarations = checkerLocalSymbol(checker, name)?.declarations;
     if (declarations?.length !== 1) return null;
     const decl = declarations[0]!;
     if ((!ts.isPropertyDeclaration(decl) && !ts.isVariableDeclaration(decl)) || decl.initializer == null) return null;
@@ -71,7 +73,7 @@ function watchToken(
     receiver = unwrapExpression(decl.initializer);
   }
   return ts.isCallExpression(receiver) && expressionCreatesObservationRoot(receiver, typeSystem, paths)
-    ? { token: receiver.arguments[0]!, stable } : null;
+    ? { token: receiver.arguments[0]!, resolver: receiver.expression, stable } : null;
 }
 
 /** Static API/declaration changes, not claims that an app executes the calls.
@@ -166,7 +168,10 @@ export function collectRcObservationSites(
       if (request == null || readImportedExportName(request.token, bindings, apiNames) !== 'IObservation') return;
       const options = node.arguments[3];
       const closed = options == null || (closedObservationOptions(unwrapExpression(options)) && effect.immediate != null);
-      const mutable = request.stable ? undefined : 'Check whether the mutable service reference still holds IObservation.';
+      const redirected = framework.rules.find(rule => rule.id === 'observation-watch-immediate')?.basis !== 'explicit'
+        && serviceProviderContradicted(request.resolver, checker, framework, '@aurelia/kernel');
+      const mutable = redirected ? 'Check the resolver import. It may not resolve the expected observation service.'
+        : request.stable ? undefined : 'This mutable field or variable was initialized with IObservation. Check whether it still holds that service at the call.';
       if (!closed || !effect.immediate) record(node, request.token, 'observation-watch-immediate',
         'With immediate: false the framework watch does not subscribe until run() is called.',
         'With immediate: false the framework watch subscribes at creation but skips the initial callback.',

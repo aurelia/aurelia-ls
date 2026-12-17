@@ -1,6 +1,12 @@
 import ts from 'typescript';
 import { unwrapExpression } from '../evaluation/ts-syntax.js';
 
+/** Value provenance needs the local binding (including its import site),
+ * not the possibly shared declaration behind an alias. */
+export function checkerLocalSymbol(checker: ts.TypeChecker, node: ts.Node): ts.Symbol | undefined {
+  return checker.getSymbolAtLocation(node);
+}
+
 export function resolveAliasedSymbol(
   checker: ts.TypeChecker,
   symbol: ts.Symbol,
@@ -14,7 +20,7 @@ export function symbolForExpression(
   checker: ts.TypeChecker,
   expression: ts.Expression,
 ): ts.Symbol | null {
-  const symbol = checker.getSymbolAtLocation(expression);
+  const symbol = checkerLocalSymbol(checker, expression);
   return symbol == null
     ? null
     : resolveAliasedSymbol(checker, symbol);
@@ -30,7 +36,7 @@ export function checkerValueImportName(
   const namespace = ts.isPropertyAccessExpression(value);
   const identifier = namespace ? unwrapExpression(value.expression) : value;
   if (!ts.isIdentifier(identifier)) return null;
-  for (const declaration of checker.getSymbolAtLocation(identifier)?.declarations ?? []) {
+  for (const declaration of checkerLocalSymbol(checker, identifier)?.declarations ?? []) {
     if (!ts.isNamespaceImport(declaration) && !ts.isImportSpecifier(declaration)) continue;
     if (namespace !== ts.isNamespaceImport(declaration)) continue;
     if (ts.isImportSpecifier(declaration) && declaration.isTypeOnly) continue;
