@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import type { SemanticFrameworkSelection } from '../framework/versions.js';
 
 import type { ProjectBootFrame } from '../boot/frames.js';
 import { EvidenceRole } from '../kernel/evidence.js';
@@ -94,7 +95,7 @@ import {
   AURELIA_COMPUTED_DECORATOR_EXPORTS,
   AURELIA_COMPUTED_DECORATOR_MODULES,
   readComputedDecorator,
-  readComputedDependency,
+  computedGetterObservation,
   type ComputedDecoratorRead,
 } from './computed-observation-recognition.js';
 import {
@@ -103,7 +104,6 @@ import {
 } from './computed-dependency-config.js';
 import {
   ComputedObservationDependencyMode,
-  ComputedObservationMemberKind,
 } from './computed-observation.js';
 import {
   ComputedObserverObservedDependency,
@@ -178,8 +178,9 @@ export class ComputedObserverSourceMaterializer {
     project: ProjectBootFrame,
     typeSystem: TypeSystemProject,
     expressionWorld: CheckerExpressionTypeWorld,
+    framework?: SemanticFrameworkSelection,
   ): ComputedObserverSourceProjectResult {
-    const publications = readComputedObserverSourceSites(project, typeSystem)
+    const publications = readComputedObserverSourceSites(project, typeSystem, framework)
       .map((site, index) => this.publicationForSite(project, typeSystem, expressionWorld, site, index));
 
     const records = publications.flatMap((publication) => publication.records);
@@ -287,12 +288,15 @@ export class ComputedObserverSourceMaterializer {
 function readComputedObserverSourceSites(
   project: ProjectBootFrame,
   typeSystem: TypeSystemProject,
+  framework?: SemanticFrameworkSelection,
 ): readonly ComputedObserverSourceSite[] {
   return project.sourceFiles.flatMap((source) => {
     const sourceFile = typeSystem.readProgramSourceFileByProjectPath(source.path);
-    return sourceFile == null
-      ? []
-      : readSourceFileComputedObserverSourceSites(source.path, source.addressHandle, sourceFile);
+    if (sourceFile == null || sourceFile.isDeclarationFile) return [];
+    return readSourceFileComputedObserverSourceSites(
+      source.path, source.addressHandle, sourceFile, typeSystem.forSourceFile(sourceFile.fileName).checker,
+      project.compilerOptions.optionsForFile(sourceFile.fileName).experimentalDecorators ? undefined : framework,
+    );
   });
 }
 
@@ -300,11 +304,14 @@ function readSourceFileComputedObserverSourceSites(
   sourcePath: string,
   sourceFileAddressHandle: AddressHandle,
   sourceFile: ts.SourceFile,
+  checker: ts.TypeChecker,
+  framework?: SemanticFrameworkSelection,
 ): readonly ComputedObserverSourceSite[] {
   const bindings = readSourceImportBindings(
     sourceFile,
     AURELIA_COMPUTED_DECORATOR_MODULES,
     AURELIA_COMPUTED_DECORATOR_EXPORTS,
+    checker,
   );
   const sites: ComputedObserverSourceSite[] = [];
   const visit = (node: ts.Node): void => {
@@ -312,10 +319,10 @@ function readSourceFileComputedObserverSourceSites(
       const computedDecorators = (ts.getDecorators(node) ?? [])
         .map((decorator) => readComputedDecorator(decorator, bindings))
         .filter((decorator): decorator is ComputedDecoratorRead => decorator != null);
-      const dependency = computedDecorators.length === 0
-        ? defaultAccessorDescriptorDependency()
+      const { dependency, accessor } = computedDecorators.length === 0
+        ? { dependency: defaultAccessorDescriptorDependency(), accessor: true }
         // Stage-3 decorators apply bottom-up, so the topmost authored decorator overwrites metadata last.
-        : readComputedDependency(computedDecorators[0]!, ComputedObservationMemberKind.Getter);
+        : computedGetterObservation(computedDecorators[0]!, checker, framework);
       sites.push({
         sourcePath,
         sourceFileAddressHandle,
@@ -326,7 +333,7 @@ function readSourceFileComputedObserverSourceSites(
         className: classNameForGetter(node),
         memberName: readPropertyName(node.name),
         observerKind: observerKindForDependency(dependency),
-        triggerKind: computedDecorators.length === 0
+        triggerKind: accessor
           ? ComputedObserverSourceTriggerKind.AccessorDescriptor
           : ComputedObserverSourceTriggerKind.GetterOwnedObserver,
         dependency,

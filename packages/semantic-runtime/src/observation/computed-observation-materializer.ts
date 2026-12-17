@@ -14,6 +14,7 @@ import {
 } from '../kernel/store.js';
 import { KernelVocabulary } from '../kernel/vocabulary.js';
 import type { ProjectBootFrame } from '../boot/frames.js';
+import type { SemanticFrameworkSelection } from '../framework/versions.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import {
   ComputedObservationDefinition,
@@ -43,8 +44,9 @@ export class ComputedObservationMaterializer {
   materialize(
     project: ProjectBootFrame,
     typeSystem: TypeSystemProject,
+    framework?: SemanticFrameworkSelection,
   ): ComputedObservationProjectResult {
-    const publications = readComputedObservationSites(project, typeSystem)
+    const publications = readComputedObservationSites(project, typeSystem, framework)
       .map((site, index) => this.publicationForSite(project, site, index));
 
     const records = publications.flatMap((publication) => publication.records);

@@ -390,7 +390,7 @@ function nonTrackableTemplateMethodCallMessage(
   const remaining = call.bodyReads.length > 4
     ? `, and ${call.bodyReads.length - 4} more`
     : '';
-  return `Template method call "${call.methodName}(...)" reads ${readList}${remaining} inside an undecorated method. Aurelia does not subscribe to these reads when the method runs; add @computed(...), convert the read to a getter, or bind the dependency directly when the result must update with those reads.`;
+  return `Template method call "${call.methodName}(...)" reads ${readList}${remaining} inside an undecorated method. Aurelia does not subscribe to these reads when the method runs. To track them, use a getter, bind the dependency directly, or add @computed(...) if your release supports it on methods.`;
 }
 
 function nonTrackableTemplateMethodCallLocalKey(
