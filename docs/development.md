@@ -1,8 +1,9 @@
 # Working on the language tools
 
-If you want to try the tools on an Aurelia project, start with the
-[sample catalog](getting-started.md). To change how the tools understand
-that catalog, build this repository.
+To try the tools on an Aurelia app, [investigate a report that exports
+the wrong day](getting-started.md). To work on the tools themselves,
+build this repository. The development launcher opens a different sample,
+a product catalog.
 
 ## Build from source
 
@@ -45,10 +46,15 @@ bundle without starting VS Code, run `pnpm build:ide`.
 
 ### Ask the same question from a terminal
 
-Run `node packages/mcp/out/query.js list` from this checkout. The
-[agent walkthrough](agent-workflows.md#which-references-should-the-agent-leave-alone)
-uses another card with the same public name. It shows how to ask for a
-rename plan and check it again on the same connection. For a coding agent,
+From this checkout, start `node packages/mcp/out/query.js --jsonl`.
+Send this line to ask for the same edits on the saved catalog:
+
+```json
+{"name":"rename","arguments":{"workspaceRoot":"fixtures/hello-world","filePath":"src/components/product-card.ts","line":10,"character":46,"expectedText":"labelText","newName":"headingText"}}
+```
+
+Look for the two edits and the preserved alias. To [recheck the plan](../packages/mcp/docs/task-comparison.md#explain-and-rename-a-token),
+send the returned `recheckCall` in the same process. For a coding agent,
 [point the client at this build](../packages/mcp/README.md#develop-from-source)
 and restart the server after you rebuild it.
 

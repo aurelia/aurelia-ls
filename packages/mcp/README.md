@@ -1,9 +1,9 @@
 # Aurelia MCP
 
-An account picker shows the new account, but the invoice still goes to the
-old one. Your agent can find `selected.bind` in a search. To tell whether
-that binding can write a change **back** to the invoice, it also needs to
-know which component the template uses and what binding mode applies there.
+Which screens would change if a shared calendar started writing selections
+back to its callers? Finding the tag in a template is a start. Your agent
+also needs to know which component the tag selects and whether this caller
+uses the default binding mode or overrides it.
 
 The Aurelia MCP server answers questions like that from the saved files in
 your project. It runs locally over stdio. It doesn't write to your project
@@ -40,28 +40,27 @@ See the configuration for [Codex](docs/providers/codex.md),
 
 ### Ask about a binding
 
-For the [sample catalog](../../docs/getting-started.md), ask your agent:
+In the [dispatch reports](../../docs/getting-started.md), two calendars
+show Friday. Only one report exports it. Ask your agent to compare the
+binding on each calendar with `aurelia_app_query`.
 
-> Use `aurelia_app_query` to check `display-label.bind` on the product card
-> in `src/my-app.html`. Does a change inside the card update the item's name?
-> Show me which component you found and the binding mode at that use.
-
-These are the arguments for that call. Replace the root with the absolute
-path to your copy. Line and character start at zero.
+Here are the arguments for the daily report. Replace the root with the
+absolute path to your copy. The cursor is on `value` in the opening tag.
+Line and character start at zero.
 
 ```json
 {
-  "workspaceRoot": "/absolute/path/to/hello-world",
+  "workspaceRoot": "/absolute/path/to/report-export",
   "queryKind": "template-cursor-info",
-  "cursor": { "filePath": "src/my-app.html", "line": 31, "character": 11 }
+  "cursor": { "filePath": "src/daily-report.html", "line": 3, "character": 16 }
 }
 ```
 
-Look for `custom-element product-card` and `effective=toView`. The card
-receives the name, but the binding doesn't write back to the item.
-If you see `custom-attribute display-hint`, you found the **other**
-`display-label`. For a different app, put the cursor inside the attribute
-name in your own template.
+Repeat the call for `src/weekly-report.html` at the same position.
+Both uses select `SharedCalendar`. Both report `default=toView`. Look
+at **effective**: in the original sample, Daily has `toView` and Weekly
+has `twoWay`. Weekly explicitly asks the picker to update the report.
+If you've already fixed Daily, you'll see `twoWay` there too.
 
 In a workspace with several apps, use `aurelia_workspace_overview` to find
 the right `projectKey`. Include it on the next call. Paths still start at
@@ -109,21 +108,18 @@ Even `same-package` doesn't tell you which command built the app. Server
 ## Develop from source
 
 The current checkout (`0.4.0-dev.0`, unreleased) has eight task tools and
-a CLI. You can try the same binding as above without a coding client. From
-a [prepared checkout](../../docs/development.md#build-from-source), run:
+a CLI. From a [prepared checkout](../../docs/development.md#build-from-source),
+try the same lookup without a coding client. Replace `/work/report-export`
+with the path to your [installed sample](../../docs/getting-started.md#run-the-sample).
 
 ```sh
 pnpm --filter @aurelia-ls/mcp build
-node packages/mcp/out/query.js explain --workspaceRoot fixtures/hello-world --filePath src/my-app.html --line 31 --character 11
+node packages/mcp/out/query.js explain --workspaceRoot /work/report-export --filePath src/daily-report.html --line 3 --character 16
 ```
 
-Look for `display-label → labelText` and `Mode here: toView`. Change the
-position to `--line 20 --character 21`. The binding mode is the same.
-Which file declares the property now?
-
-Use `node packages/mcp/out/query.js list` to see the other commands. The
-[agent walkthrough](../../docs/agent-workflows.md) shows why a change to
-one component can alter two screens without producing a single error.
+Look for `Mode here`. Use `node packages/mcp/out/query.js list` to see the
+other commands. The [agent walkthrough](../../docs/agent-workflows.md)
+shows how to find the other callers before changing a shared default.
 
 To connect your MCP client, give `node` the absolute path to
 `packages/mcp/out/server.js` instead. Restart the server after rebuilding.

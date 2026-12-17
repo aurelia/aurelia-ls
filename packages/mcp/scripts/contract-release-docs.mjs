@@ -141,8 +141,8 @@ for (const notice of ['--expert', 'aurelia_map', 'aurelia_workspace_overview']) 
 // This checks field shapes; release probes and tests own relational and behavioral checks.
 const session = createAureliaToolSession();
 const operations = new Map(session.operations.map(operation => [operation.name, operation]));
-const workflows = await read('../../docs/agent-workflows.md');
-const examples = [readme, tasks, workflows];
+const development = await read('../../docs/development.md');
+const examples = [readme, tasks, await read('../../docs/agent-workflows.md'), development];
 const illustrated = new Set();
 const migrationExamples = [await read('../../docs/framework-versions.md'), await read('../../docs/router-migration.md')];
 let checked = 0;
@@ -165,8 +165,8 @@ try {
     }
   }
   assert.deepEqual([...illustrated].sort(), [...operations.keys()].sort(), 'Give a CLI example for each task');
-  // The walkthrough sends one JSON object per line to a retained CLI.
-  for (const [, block] of workflows.matchAll(/```json\r?\n([\s\S]*?)```/g)) {
+  // The contributor walkthrough sends one JSON object per line to a retained CLI.
+  for (const [, block] of development.matchAll(/```json\r?\n([\s\S]*?)```/g)) {
     for (const row of block.trim().split(/\r?\n/)) {
       const request = JSON.parse(row);
       assert.deepEqual(Object.keys(request).sort(), ['arguments', 'name']);

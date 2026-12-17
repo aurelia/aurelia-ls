@@ -1,154 +1,122 @@
-# Getting started
+# Getting started: fix the daily export
 
-A teammate renamed a field in a product card and left all the HTML alone.
-Here's the whole change:
+**Daily dispatch** has a new calendar. You pick Friday and still get
+Thursday's shipments. You could fix this in the calendar or in the
+report. Both fixes give you the right CSV. Which would you keep?
 
-```diff
-- @bindable({ attribute: 'display-label' }) labelText = '';
-+ @bindable({ attribute: 'display-label' }) headingText = '';
-```
+[Run the sample](#run-the-sample) or
+[check a binding in your own app](#compare-the-bindings).
 
-Would you approve it? Search the sample catalog for `display-label` and you'll
-find two bindings in the same template. Search for `labelText` and you'll
-find two different classes.
+## Compare the exports
 
-When you try this, type the new name by hand. **Rename Symbol** (F2)
-can change more than the line we're reviewing.
+Both reports start on Thursday, 5 March 2026. Click **›** (Next day)
+once in **Daily dispatch** and once in **Weekly summary** to pick Friday,
+6 March. Choose **Export daily CSV** and **Export weekly CSV**. Open both
+files.
 
-## Set up VS Code or MCP
+- `daily.csv` lists Thursday's shipment: `2026-03-05,DS-104,Rotterdam`.
+- `weekly.csv` counts three shipments in the week ending Friday: `2026-03-06,3`.
 
-If you don't have this repository locally,
-[download the ZIP](https://github.com/aurelia/aurelia-ls/archive/refs/heads/main.zip)
-and extract it. Copy the whole [`fixtures/hello-world`](../fixtures/hello-world)
-folder outside the repository. That's your project for this review.
-You can use either tool or both.
+## Compare the bindings
 
-- **VS Code:** Install [Aurelia 2](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2)
-  (`AureliaEffect.aurelia-2`, version 0.5.5) in VS Code 1.91 or later.
-  Open the copied folder. The sample includes type declarations, so you
-  can [follow the bindings](#follow-the-bindings-in-vs-code) without
-  installing dependencies.
-- **Coding agent:** From the copied folder, [install Aurelia MCP 0.3.4](../packages/mcp/README.md#install-the-published-release)
-  and [connect your client](../packages/mcp/docs/providers/README.md).
-  Check that the client offers `aurelia_app_query`. If you're using just
-  the agent, skip to [the one-line change](#make-the-one-line-change).
+**In VS Code**, install [Aurelia 2](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2)
+(`AureliaEffect.aurelia-2`) and open your copy of the `report-export`
+folder. In each template, press **F12** on the custom element's tag
+(`date-picker` here) to find the component. Go back and hover over the
+attribute name (`value`) to see which way the binding works at that use.
 
-## Follow the bindings in VS Code
+**Prefer a coding agent?** [Install Aurelia MCP 0.3.4](../packages/mcp/README.md#install-the-published-release)
+and [connect your client](../packages/mcp/docs/providers/README.md).
+Ask the agent to find the uses of `date-picker` and look up the component
+and binding mode at each one with `aurelia_app_query`. See [the binding
+lookup](../packages/mcp/README.md#ask-about-a-binding). The server reads
+saved files. It doesn't run the app.
 
-Before editing, open [`src/my-app.html`](../fixtures/hello-world/src/my-app.html).
-Find these two lines. Hover over **`display-label`** in each one, just
-before the dot.
+Both reports use [`SharedCalendar`](../fixtures/report-export/src/shared-calendar.ts).
+Compare their bindings:
 
-```html
-display-hint="display-label.bind: preview.name; tone.bind: preview.tone"
-```
+| Template | On `<date-picker>` | Effective mode |
+| --- | --- | --- |
+| [`src/daily-report.html`](../fixtures/report-export/src/daily-report.html) | `value.bind="day"` | to view |
+| [`src/weekly-report.html`](../fixtures/report-export/src/weekly-report.html) | `value.two-way="weekEnding"` | two way |
 
-```html
-display-label.bind="item.name"
-```
+In Daily dispatch, **to view** means the calendar gets Thursday from
+`day`. Picking Friday changes the calendar's `value`, but `day` stays
+Thursday. That's the date [`exportDay()`](../fixtures/report-export/src/daily-report.ts)
+uses to filter shipments. In Weekly summary, **two way** sends Friday
+back to `weekEnding`.
 
-The first maps to `DisplayHint.labelText`. The
-[`display-hint` attribute](../fixtures/hello-world/src/attributes/display-hint.ts)
-uses that value to set the preview's `title`, such as `Blue kettle (fresh)`.
+### How did the daily report ever work?
 
-The second maps to `ProductCard.labelText`. Put the cursor on the
-`product-card` tag just above it and press **F12**. You should land on
-the class your teammate edited.
-
-## Make the one-line change
-
-In [`src/components/product-card.ts`](../fixtures/hello-world/src/components/product-card.ts),
-type `headingText` over `labelText` and save. Leave `'display-label'` alone.
-
-**In VS Code**, hover over `display-label` on `<product-card>` again.
-It already maps to `ProductCard.headingText`, even though you haven't
-touched the caller. Now open the [card's own template](../fixtures/hello-world/src/components/product-card.html)
-and look in **View → Problems**. Which word is underlined?
-
-**With MCP**, open the copied folder in your coding client and ask:
-
-> I changed a field in ProductCard. Check the card's saved template with
-> `aurelia_app_query`. Use the absolute path to this folder as `workspaceRoot`,
-> `queryKind: "app-diagnostics"` and `sourceFilePath: "src/components/product-card.html"`.
-> Show me what the tool reports. Then read the class. Can we fix the
-> problem without changing how other components use the card?
-> Don't edit any files.
-
-## Finish the rename
-
-Look for `missing-expression-member` in `src/components/product-card.html`:
-
-> Template expression root "labelText" is not available on the current binding scope.
-
-The card's heading still reads the old field. Change that line and save:
+Its HTML hasn't changed. Here's what the team removed from
+[`src/daily-report.ts`](../fixtures/report-export/src/daily-report.ts):
 
 ```diff
-- <h3>${labelText}</h3>
-+ <h3>${headingText}</h3>
+-import { ReportCalendar } from './report-calendar';
+
+ @customElement({
+   name: 'daily-report',
+   template,
+-  dependencies: [ReportCalendar],
+ })
 ```
 
-Check the same template again. That finding should disappear. If you're
-using an agent, compare the file paths in the two tool calls. A check
-limited to the TypeScript file would have missed the error all along.
+`value.bind` uses the component's default for `value`.
+[`ReportCalendar`](../fixtures/report-export/src/report-calendar.ts)
+specified two-way. Without that local registration, the same tag now
+picks up the calendar registered in [`src/main.ts`](../fixtures/report-export/src/main.ts).
+It takes Aurelia's default for a bindable, **to view**. Both bindings
+are valid. You can run `npm run check` and get a clean TypeScript check
+even while the report exports the wrong shipment.
 
-That's the line to ask for in the review. Leave both bindings in
-[`my-app.html`](../fixtures/hello-world/src/my-app.html) alone, for
-different reasons:
+To see the old behavior in the editor, put the two removed lines back
+without saving. Try **F12** and hover again in the unchanged HTML.
+VS Code now sees `ReportCalendar`; a tool reading the saved project
+still sees `SharedCalendar`. Undo those two additions before continuing.
 
-- The one inside `display-hint` belongs to a different class.
-- The one on `<product-card>` really does refer to the field you renamed.
-  But `attribute: 'display-label'` gives callers an explicit name for it.
-  That's why the caller could find the new field before the card itself could.
+## Who else uses the calendar?
 
-## Could a clean template hide a broken callback?
+Press **Shift+F12** on `date-picker` in the daily report or check your
+agent's list. Count **templates**, not matches. VS Code can list both the
+opening and closing tags as well as the declaration. Alongside the two
+reports you'll find [`src/schedule.html`](../fixtures/report-export/src/schedule.html).
 
-For a separate review, look at [`DisplayHint`](../fixtures/hello-world/src/attributes/display-hint.ts).
-If a teammate renamed **its** `labelText` field to `caption` and updated
-`this.labelText` to `this.caption`, what else would you look for?
+Click **›** in **Schedule**. The calendar shows Friday, but **Next run**
+stays on Thursday until you click **Apply date**.
 
-Here Aurelia calls `labelTextChanged()` by convention. With the new field
-name it would look for `captionChanged()`. If the author forgot that
-method, the title could still look right when the page opens: `binding()`
-sets it. Even switching products could hide the mistake, because
-`toneChanged()` sets it too.
+Check `value.bind="nextRun"`. It's **to view** too. Here that's deliberate:
+[`apply()`](../fixtures/report-export/src/schedule.ts) copies the date
+from the picker when you confirm. Making the shared calendar two-way
+by default would change `nextRun` as soon as you browsed to Friday.
 
-Ask for a test that changes the product name **without changing the
-tone** on the same preview. When we changed “Blue kettle” to “Blue teapot”
-without renaming the callback, the heading updated but the title stayed
-`Blue kettle (fresh)`. Changing the tone then made the title catch up.
+Instead, follow the weekly report's example. Change just the daily
+binding in `src/daily-report.html` and save:
 
-## If you didn't see the error
+```html
+<date-picker value.two-way="day"></date-picker>
+```
 
-- **Nothing on hover?** Open the project folder rather than a loose HTML
-  file. In **View → Output**, select **Aurelia LS (Client)** for startup problems.
-  See [workspace activation](../packages/vscode/README.md#workspace-activation).
-- **No finding from MCP?** Check that `workspaceRoot` points to the copy
-  you edited, not the original in `fixtures`. Look for
-  `src/components/product-card.html` in the request, not `src/my-app.html`.
-- **The agent and the editor disagree?** A saved HTML tab can depend on
-  an unsaved class. VS Code can see that draft; the MCP server reads disk.
-  Save just the change you meant to make, or undo it, then check again.
+Check `value` again. The effective mode is now **two way** even though
+the default is still **to view**.
 
-## Upgrading one host at a time
+Reload the page, pick Friday in Daily dispatch and export again. Look
+for `2026-03-06,DS-105,Utrecht` in the new CSV. In Schedule, check that
+**Next run** stays on Thursday while you browse Friday, then moves to
+Friday when you click **Apply date**.
 
-The extension and MCP install separately. If you have an
-[`aurelia.project.json`](project-configuration.md#sharing-a-configuration-and-rolling-back), keep it
-at version 1 while anyone uses extension 0.5.5 or MCP 0.3.4. Both reject
-the whole version 2 file, including its exclusions.
+## Run the sample
 
-If you built MCP from source and your client offers `aurelia_check`,
-give it the same `workspaceRoot` and set `filePath` to `src/components/product-card.html`.
-Omit `queryKind` and `sourceFilePath`.
-See [switching clients](../packages/mcp/docs/task-comparison.md#switching-clients)
-to keep an existing integration.
+If you don't have this repository, [download the ZIP](https://github.com/aurelia/aurelia-ls/archive/refs/heads/main.zip)
+and extract it. Copy [`fixtures/report-export`](../fixtures/report-export)
+outside the repository. In the copy, with Node.js 22.19 or 24, run:
 
-## Building from source
+```sh
+npm install
+npm run dev
+```
 
-To try the same change with **Aurelia: Preview Rename**, follow
-[the development guide](development.md#try-an-edit-in-vs-code).
-Start with the unmodified sample. Look for the two edits you made by hand,
-then press Escape to leave the files alone.
+Open the local address the server prints and [compare the exports](#compare-the-exports).
+The sample runs in your browser. **Apply date** updates the displayed
+schedule for this session; it doesn't schedule a real export.
 
-For a different catalog and a similar decision in a terminal, try
-[Which references should the agent leave alone?](agent-workflows.md#which-references-should-the-agent-leave-alone)
-The two samples use different file paths and line numbers.
+[Review the change with an agent](agent-workflows.md) · [VS Code reference](../packages/vscode/README.md) · [Build the language tools](development.md)

@@ -1,143 +1,77 @@
-# Giving a coding agent an Aurelia task
+# Reviewing a shared component with a coding agent
 
-> Change the card in `owner-b.html` to say “owner b”. Leave the other two cards alone.
+> There's a proposed fix for the daily export: make `SharedCalendar.value`
+> two-way by default. Which screens would behave differently on this
+> branch? Would you merge it?
 
-An agent finds the class that renders the card, changes the text in its
-template and checks the project. No errors. The card in B now says “owner b”.
-
-So does the first card on the page.
+Try this review on the [dispatch reports](getting-started.md#run-the-sample).
+If you've already fixed the daily report in Getting Started, keep your
+edit. It changes the answer.
 
 ## Who else uses this component?
 
-Three templates in this [sample app](../packages/semantic-runtime/fixtures/pressure/resource-registration-component-scopes/src)
-contain exactly the same line:
+Save the files you want the agent to review. Start with the tools your
+client already has:
 
-```html
-<scope-card></scope-card>
-```
+- **MCP 0.3.4:** Search for `date-picker` and use the [binding lookup](../packages/mcp/README.md#ask-about-a-binding)
+  on each use. Search gives you candidates. A tag can resolve to a different
+  class elsewhere, and an alias can hide a use from a text search.
+- **[Source build](../packages/mcp/README.md#develop-from-source):** Use
+  `aurelia_map` to look up `date-picker` in the app and `aurelia_explain`
+  on `value` in each template. If your client doesn't offer both tools,
+  you can [check from a terminal](#check-the-agents-findings).
 
-Search for `scope-card` and you'll find two custom elements, both declared
-in [resources.ts](../packages/semantic-runtime/fixtures/pressure/resource-registration-component-scopes/src/resources.ts).
-Even an answer that points you to the right file leaves the question open.
+In the sample, the map returns **five matches**. Two are component declarations:
+[`ReportCalendar`](../fixtures/report-export/src/report-calendar.ts) and
+[`SharedCalendar`](../fixtures/report-export/src/shared-calendar.ts).
+The three uses all point to `SharedCalendar`.
 
-You can try both examples on the test files in this checkout. You'll need
-the [CLI built from source](../packages/mcp/README.md#develop-from-source),
-but no running app or MCP client. From the repository root, run:
+That gives you three callers to check. How many would behave differently?
+For each binding, follow the date into the code that uses it.
 
-```sh
-node packages/mcp/out/query.js map --query scope-card --workspaceRoot packages/semantic-runtime/fixtures/pressure/resource-registration-component-scopes
-```
-
-Look at the three lines beginning with `Use`. Each arrow points to the
-class that Aurelia selected for that template. The last column below adds
-what you'd see in the browser.
-
-| Template | Class | Text in the app |
+| Caller | In the original sample | If the default changed |
 | --- | --- | --- |
-| `component-scopes-app.html` | `GlobalScopeCard` | global |
-| `owner-a.html` | `OwnerAScopeCard` | owner a |
-| `owner-b.html` | `GlobalScopeCard` | global |
+| [Daily dispatch](../fixtures/report-export/src/daily-report.html) | `value.bind="day"` | Picking Friday updates `day`. The CSV finally lists Friday's shipment. |
+| [Weekly summary](../fixtures/report-export/src/weekly-report.html) | `value.two-way="weekEnding"` | No change. The report already asks for two-way binding. |
+| [Schedule](../fixtures/report-export/src/schedule.html) | `value.bind="nextRun"` | Picking Friday updates `nextRun` before you click **Apply date**. |
 
-[main.ts](../packages/semantic-runtime/fixtures/pressure/resource-registration-component-scopes/src/main.ts)
-registers `GlobalScopeCard` for the whole app.
-[OwnerA](../packages/semantic-runtime/fixtures/pressure/resource-registration-component-scopes/src/owner-a.ts)
-lists a different `scope-card` in its `dependencies`.
-[OwnerB](../packages/semantic-runtime/fixtures/pressure/resource-registration-component-scopes/src/owner-b.ts)
-doesn't, so editing `GlobalScopeCard` changes the first and last cards together.
+If you already have `value.two-way="day"` in the daily report, only
+Schedule would change. Keep the fix in the daily template and leave the
+shared calendar alone.
 
-If B needs its own implementation, it can do what A does: register a
-different card locally. If only the text varies, consider making it a
-bindable input instead.
+## What would convince you?
 
-What about the agent's clean check? This command reports no errors,
-even if you change `global` to `owner b` in the template of
-`GlobalScopeCard`. Nothing in the code says the first card was supposed
-to stay the same.
+We tried both patches separately: changing the shared default and
+changing just the daily binding. With Friday selected, we got the same
+rows in both CSV files. Even **Next run** showed Friday after we
+clicked **Apply date** in both versions.
+
+Ask for one more observation. What date did **Next run** show *before*
+the click? With the local fix it was still Thursday. With the shared
+change it was already Friday. The [Apply button](../fixtures/report-export/src/schedule.ts)
+had nothing left to do.
+
+Give an agent the behavior you want to preserve, even on a screen
+outside the original bug report. A clean template check won't tell it
+that changing the schedule requires confirmation.
+
+## Check the agent's findings
+
+The MCP server reads saved files. To check a download or the moment
+the schedule changes, run the app separately.
+
+To repeat the agent's lookups without an MCP client, use the CLI built
+from source. From the language tools checkout, replace `/work/report-export`
+with the path to the copy the agent reviewed. Quote the path if it contains spaces.
 
 ```sh
-node packages/mcp/out/query.js check --view summary --workspaceRoot packages/semantic-runtime/fixtures/pressure/resource-registration-component-scopes
+node packages/mcp/out/query.js map --workspaceRoot /work/report-export --query date-picker
+node packages/mcp/out/query.js explain --workspaceRoot /work/report-export --filePath src/schedule.html --line 3 --character 16
 ```
 
-## What to put in the request
+In the map, look for the three lines starting with `Use`. In the second
+result, look for `Mode here: toView`. Try `src/weekly-report.html` at
+the same position. The component is the same, but the mode is `twoWay`.
+Line and character count from zero.
 
-If your MCP client lists `aurelia_map`, try naming a screen that should stay
-the same and giving the agent a way to check it:
-
-> Show the delivery date on order cards in the warehouse queue. Keep the
-> customer's order history as it is. Use `aurelia_map` to find out which
-> component each screen uses before you edit. Check both screens with an
-> order that has a delivery date.
-
-Save the files you want the agent to check, including changes in other
-tabs. The analyzer reads from disk. Give `aurelia_map` the absolute
-`workspaceRoot` and the tag name as `query`. In a monorepo, use
-`view: "projects"` to choose a `projectKey`. File paths are still relative
-to `workspaceRoot`. A separate server doesn't inherit
-[VS Code's folder exclusions](../packages/mcp/docs/task-comparison.md#workspace-boundaries).
-
-**Using the 0.3.4 download?** It doesn't have `aurelia_map`. If you already
-know where a tag occurs, ask for [a cursor lookup](../packages/mcp/README.md#ask-about-a-binding)
-on each use. In the example above, try `aurelia_app_query` with
-`queryKind: "template-cursor-info"` and the cursor at line 1, character 4
-(both zero-based) in each of the three HTML files. Compare
-`selectedDefinition.targetName`: the path alone is the same for all three.
-That checks the uses you found; it won't find the others for you.
-
-## Which references should the agent leave alone?
-
-This example uses a different project from the
-[sample catalog](getting-started.md). You want to rename a field in
-[ProductCard](../packages/semantic-runtime/fixtures/pressure/aliased-bindable-surfaces/src/product-card.ts)
-from `labelText` to `headlineText`. The component gives it a public name:
-
-```ts
-@bindable({ attribute: 'display-label' }) labelText = '';
-```
-
-For a read-only preview, start `node packages/mcp/out/query.js --jsonl`
-from the checkout root. Paste this line. Lines and characters count from zero:
-
-```json
-{"name":"rename","arguments":{"filePath":"src/product-card.ts","line":9,"character":45,"expectedText":"labelText","newName":"headlineText","workspaceRoot":"packages/semantic-runtime/fixtures/pressure/aliased-bindable-surfaces"}}
-```
-
-The plan proposes two edits: the field and the card's own HTML. Now search
-[app.html](../packages/semantic-runtime/fixtures/pressure/aliased-bindable-surfaces/src/app.html)
-for `display-label.bind`. Why does `preservedAliases` list only one of the
-two matches?
-
-The first passes “Roadside Lamp” to the card. Renaming that attribute to
-`headline-text.bind` would leave the label blank: the card still expects
-`display-label`. The second belongs to a different resource,
-[DisplayHint](../packages/semantic-runtime/fixtures/pressure/aliased-bindable-surfaces/src/display-hint.ts).
-It also has a field called `labelText`. That's why you should check the
-target file even when `expectedText` matches.
-
-## Checking the result
-
-Before editing, paste the object at `value.value.recheckCall` as one line
-into the **same running process**. You should get the same two edits and
-a status of `available`. In a larger [rename](../packages/mcp/docs/task-comparison.md#explain-and-rename-a-token),
-follow `nextCall` for further pages. Stop if the plan is stale or incomplete.
-The agent still has to make the edits.
-
-If you make the two edits, save them and send this line in the same terminal:
-
-```json
-{"name":"check","arguments":{"view":"summary","workspaceRoot":"packages/semantic-runtime/fixtures/pressure/aliased-bindable-surfaces"}}
-```
-
-Omitting `filePath` includes other templates in the project. Expect zero
-diagnostic rows. Check `templateScope` too: `representedCandidates` should
-be 2, one for each template. In a running app the card should still say
-“Roadside Lamp”.
-
-**What if your project already has errors?** Take a
-[baseline](../packages/mcp/docs/task-comparison.md#compare-saved-checks)
-before editing. After saving, send the returned `compareCall` in the same
-session to see what changed. If an error disappears, check whether the
-template disappeared from the analysis too.
-
-For other tasks, see the [CLI and MCP reference](../packages/mcp/docs/task-comparison.md#calls),
-[project instructions](../packages/mcp/docs/ai-authoring.md),
-[framework versions](framework-versions.md) and [router migration](router-migration.md).
+[CLI and MCP reference](../packages/mcp/docs/task-comparison.md#calls) · [Project instructions for agents](../packages/mcp/docs/ai-authoring.md) · [Comparing saved checks](../packages/mcp/docs/task-comparison.md#compare-saved-checks) · [Router migration](router-migration.md)

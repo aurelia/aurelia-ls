@@ -238,8 +238,9 @@ native diagnostic is missing.
 
 ### Resource Discovery
 
-The project can have a component called `scope-card` and your template can
-use a different one. Try these two searches from the Command Palette:
+An app can register one calendar for everyone and a single report can
+register another under the same name. Try these two searches from the
+Command Palette:
 
 1. **Aurelia: Go to Resource...** searches the open Aurelia folders. Find
    the component by name or by the file or package that declares it.
@@ -250,7 +251,7 @@ use a different one. Try these two searches from the Command Palette:
 
 Importing an element locally can change which class one template uses
 without affecting its neighbors. Use **Go to Definition** on the same tag
-in both files. See [an example with three cards](https://github.com/aurelia/aurelia-ls/blob/main/docs/agent-workflows.md#who-else-uses-this-component).
+in both files. See [what changed when a report switched calendars](https://github.com/aurelia/aurelia-ls/blob/main/docs/getting-started.md#how-did-the-daily-report-ever-work).
 
 Open **Aurelia Resources** in Explorer to browse elements, attributes,
 template controllers, value converters and binding behaviors by project.

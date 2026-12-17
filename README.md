@@ -7,55 +7,52 @@ query the same analyzer through a local MCP server.
 
 [Install the VS Code extension (0.5.5)](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2) · [Set up MCP (0.3.4)](packages/mcp/README.md#install-the-published-release) · [Getting started](docs/getting-started.md)
 
-## What does `display-label` refer to?
+## Friday on screen, Thursday in the CSV
 
-In [the catalog template](fixtures/hello-world/src/my-app.html), two
-bindings called `display-label` point to properties named `labelText`
-in different classes.
+The [daily dispatch report](docs/getting-started.md#run-the-sample) now
+uses the same calendar as the weekly summary. Pick Friday in each and
+open the two CSV files. The weekly summary ends on Friday. The daily
+report lists Thursday's shipment to Rotterdam instead of Friday's to Utrecht.
+
+The change that broke the daily report didn't touch its HTML:
 
 ```html
-<section
-  display-hint="display-label.bind: preview.name; tone.bind: preview.tone">
-  …
-</section>
-<product-card display-label.bind="item.name"></product-card>
+<date-picker value.bind="day"></date-picker>
 ```
 
-[Review a one-line change to the card](docs/getting-started.md). In VS Code, hover
-over each `display-label` in `src/my-app.html`. Or [ask your agent](packages/mcp/README.md#ask-about-a-binding)
-to find the declaration behind each binding with Aurelia MCP.
+In VS Code, open [daily-report.html](fixtures/report-export/src/daily-report.html)
+in the sample project. Press **F12** on `date-picker` to find the component.
+Hover over `value` to see the binding mode. Both answers changed when the
+report stopped registering its own calendar.
 
-| In the template | Maps to | In the app |
+| Daily report | F12 on the tag | Effective mode on `value` |
 | --- | --- | --- |
-| Inside `display-hint` | [`DisplayHint.labelText`](fixtures/hello-world/src/attributes/display-hint.ts) | The preview's tooltip: **Blue kettle (fresh)** |
-| On `<product-card>` | [`ProductCard.labelText`](fixtures/hello-world/src/components/product-card.ts) | The [card heading](fixtures/hello-world/src/components/product-card.html): **Blue kettle** |
+| Before | [ReportCalendar](fixtures/report-export/src/report-calendar.ts) | two way (bindable default) |
+| Now | [SharedCalendar](fixtures/report-export/src/shared-calendar.ts) | to view (framework fallback) |
 
-On `<product-card>`, the hover also shows **Effective mode: to view**.
-`item.name` supplies `labelText`. If the card assigns a new string to
-`labelText`, the change stops there. The same `.bind` can work both ways
-on a component that declares a two-way default.
+The daily report still sets the calendar to Thursday. Picking Friday
+changes the calendar's `value`, but the binding no longer writes that
+choice back to `day`. That's the date the [exporter](fixtures/report-export/src/daily-report.ts) reads.
 
-## Ask your coding agent
+You could fix this in the daily report or change the default in the
+shared calendar. Both give you the right CSV. [Which fix would you ship?](docs/getting-started.md)
 
-[Connect your MCP client](packages/mcp/docs/providers/README.md)
-and try a question like this with a file and field from your app:
+## What else would change?
 
-> The account picker in `src/invoice.html` shows the new account, but
-> saving the invoice still uses the old one. Use the Aurelia MCP server
-> to inspect `selected.bind="billedTo"` on `<account-picker>`. Can the
-> picker update `billedTo` through this binding? Show me the declaration
-> and the effective mode before suggesting a fix.
+Before you change a component in your own app, find out which screens
+rely on its defaults:
+
+- **In VS Code**, press **Shift+F12** on the tag to find references.
+  Turn on `aurelia.inlayHints.bindingMode` to see which way `.bind` works
+  as you read the templates.
+- **With a coding agent**, [connect your MCP client](packages/mcp/docs/providers/README.md)
+  and [review the proposed change](docs/agent-workflows.md). For each use it finds,
+  the agent can check the component and binding mode with Aurelia MCP.
 
 The [MCP server](packages/mcp/README.md) reads saved files without editing
-them or running the app. VS Code sees unsaved edits too. If the two disagree
-about a saved template, check for unsaved changes in its component class.
-
-## Find a component in VS Code
-
-Open your app folder and type `<` in a template to see element completions.
-If a component you use elsewhere is missing, keep the template active
-and open **Aurelia Resources** in Explorer. If you see the component
-there, right-click it and choose **Explain Availability in Active Template**.
+them or running your app. VS Code sees unsaved edits too. If the two
+disagree about a saved template, check for an unsaved change to a
+component's registration.
 
 [VS Code reference](packages/vscode/README.md) · [Extension changelog](packages/vscode/CHANGELOG.md) · [Project configuration](docs/project-configuration.md)
 
@@ -64,13 +61,14 @@ there, right-click it and choose **Explain Availability in Active Template**.
 [Build the tools](docs/development.md) to try changes that aren't in the
 downloads above:
 
+- [Trace a component across screens](docs/agent-workflows.md) with
+  `aurelia_map` in an MCP client or `map` in the [new CLI](packages/mcp/docs/task-comparison.md#launch).
 - In VS Code, [preview a rename](packages/vscode/README.md#rename) before
   applying it. If an error disappears, **Aurelia: Check Active File**
   tells you whether the editor still checks the template.
-- [Trace a component across screens](docs/agent-workflows.md) with
-  `aurelia_map` in an MCP client or `map` in the [new CLI](packages/mcp/docs/task-comparison.md#launch).
-- [Review a framework upgrade](docs/framework-versions.md) without
-  changing your app's dependencies.
+- [Compare framework versions](docs/framework-versions.md) without
+  changing dependencies. See how a router change could
+  [break a shared link under just one parent](docs/router-migration.md#check-all-placements-before-changing-a-shared-source).
 
 [Architecture](docs/architecture.md) · [Choosing a test](docs/testing.md) · [Changelog](CHANGELOG.md)
 
