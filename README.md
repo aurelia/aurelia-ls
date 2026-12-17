@@ -1,58 +1,70 @@
 # Aurelia 2 language tools
 
-Follow a binding from HTML to the JavaScript or TypeScript behind it.
-In VS Code you can find references, rename a member across scripts and
-templates, and see binding errors as you edit. Your coding agent can
-query the same analyzer through a local MCP server.
+Follow a binding from HTML into JavaScript or TypeScript, or start with a
+component and find the templates that use it. The VS Code extension and
+the local MCP server for coding agents share the same analyzer.
 
-[Install the VS Code extension (0.5.5)](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2) · [Set up MCP (0.3.4)](packages/mcp/README.md#install-the-published-release) · [Getting started](docs/getting-started.md)
+[Install the VS Code extension (0.5.5)](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2) · [Set up MCP (0.3.4)](packages/mcp/README.md#install-the-published-release) · [In your own app](#in-your-own-app)
 
 ## Friday on screen, Thursday in the CSV
 
-The [daily dispatch report](docs/getting-started.md#run-the-sample) now
-uses the same calendar as the weekly summary. Pick Friday in each and
-open the two CSV files. The weekly summary ends on Friday. The daily
-report lists Thursday's shipment to Rotterdam instead of Friday's to Utrecht.
+In the [sample app](docs/getting-started.md), you move the calendar
+from Thursday to Friday. The daily report still exports Thursday's shipments.
 
-The change that broke the daily report didn't touch its HTML:
+You could make the binding two-way in the report or make two-way the
+default on the shared calendar. Both fixes produce identical CSVs. The
+difference shows up in **Schedule**, before anyone clicks **Apply date**.
+
+The bug appeared when the report [stopped registering its own calendar](docs/getting-started.md#how-did-the-daily-report-ever-work).
+Its [template](fixtures/report-export/src/daily-report.html) didn't change:
 
 ```html
 <date-picker value.bind="day"></date-picker>
 ```
 
-In VS Code, open [daily-report.html](fixtures/report-export/src/daily-report.html)
-in the sample project. Press **F12** on `date-picker` to find the component.
-Hover over `value` to see the binding mode. Both answers changed when the
-report stopped registering its own calendar.
+A text search for `date-picker` finds the same three templates before
+and after that edit. Here's what VS Code finds on the unchanged line:
 
-| Daily report | F12 on the tag | Effective mode on `value` |
+| In `daily-report.html` | With the local registration | Without it (the sample) |
 | --- | --- | --- |
-| Before | [ReportCalendar](fixtures/report-export/src/report-calendar.ts) | two way (bindable default) |
-| Now | [SharedCalendar](fixtures/report-export/src/shared-calendar.ts) | to view (framework fallback) |
+| **F12** on `date-picker` | [ReportCalendar](fixtures/report-export/src/report-calendar.ts) | [SharedCalendar](fixtures/report-export/src/shared-calendar.ts) |
+| Hover over `value` | Two way | To view |
+| **Shift+F12** on `date-picker` | One template | Three templates, including [Schedule](fixtures/report-export/src/schedule.html) |
 
-The daily report still sets the calendar to Thursday. Picking Friday
-changes the calendar's `value`, but the binding no longer writes that
-choice back to `day`. That's the date the [exporter](fixtures/report-export/src/daily-report.ts) reads.
+The shared calendar takes its starting date from `day`. Picking Friday
+changes the calendar's `value`, but the [exporter](fixtures/report-export/src/daily-report.ts)
+still reads Thursday from `day`.
 
-You could fix this in the daily report or change the default in the
-shared calendar. Both give you the right CSV. [Which fix would you ship?](docs/getting-started.md)
+Ask your agent to [find references to **`value`**](docs/agent-workflows.md#check-the-agents-findings)
+on that same line. One of the results from Aurelia MCP points to this
+assignment in [`Schedule.apply()`](fixtures/report-export/src/schedule.ts):
 
-## What else would change?
+```ts
+this.nextRun = this.picker.value;
+```
 
-Before you change a component in your own app, find out which screens
-rely on its defaults:
+Schedule uses `value.bind="nextRun"`. With a two-way default, browsing
+to Friday changes **Next run** immediately. Fix just the report and
+Schedule waits for confirmation. A test that checks the date only after
+clicking **Apply date** passes either way.
 
-- **In VS Code**, press **Shift+F12** on the tag to find references.
-  Turn on `aurelia.inlayHints.bindingMode` to see which way `.bind` works
-  as you read the templates.
-- **With a coding agent**, [connect your MCP client](packages/mcp/docs/providers/README.md)
-  and [review the proposed change](docs/agent-workflows.md). For each use it finds,
-  the agent can check the component and binding mode with Aurelia MCP.
+[Fix the daily report](docs/getting-started.md) · [Review the proposed default with an agent](docs/agent-workflows.md)
 
-The [MCP server](packages/mcp/README.md) reads saved files without editing
-them or running your app. VS Code sees unsaved edits too. If the two
-disagree about a saved template, check for an unsaved change to a
-component's registration.
+## In your own app
+
+- **VS Code:** Press **Shift+F12** on a tag and hover over the bound
+  attribute at each use. Turn on `aurelia.inlayHints.bindingMode` to see
+  binding directions inline. You can also rename across files and see
+  binding errors as you edit.
+- **MCP:** [Connect your client](packages/mcp/docs/providers/README.md)
+  and ask your agent which callers inherit the component's default
+  and which override it. The [server](packages/mcp/README.md) reads
+  saved files without editing them or running your app. VS Code sees
+  unsaved changes too.
+
+If a form edits an object, [check what it writes](docs/getting-started.md#check-a-binding-in-your-own-app).
+A one-way binding won't pass a replacement `address` back to the parent,
+but both components can still change `address.city` on the same object.
 
 [VS Code reference](packages/vscode/README.md) · [Extension changelog](packages/vscode/CHANGELOG.md) · [Project configuration](docs/project-configuration.md)
 
@@ -61,13 +73,13 @@ component's registration.
 [Build the tools](docs/development.md) to try changes that aren't in the
 downloads above:
 
-- [Trace a component across screens](docs/agent-workflows.md) with
-  `aurelia_map` in an MCP client or `map` in the [new CLI](packages/mcp/docs/task-comparison.md#launch).
-- In VS Code, [preview a rename](packages/vscode/README.md#rename) before
-  applying it. If an error disappears, **Aurelia: Check Active File**
-  tells you whether the editor still checks the template.
+- [Map component uses](docs/agent-workflows.md) with `aurelia_map` in your
+  MCP client or `map` in the [CLI](packages/mcp/docs/task-comparison.md#launch).
+- [Preview a rename](packages/vscode/README.md#rename) across files in VS Code.
+  If a warning disappears, **Aurelia: Check Active File** tells you
+  whether the editor still checks the template.
 - [Compare framework versions](docs/framework-versions.md) without
-  changing dependencies. See how a router change could
+  changing dependencies. See how a router upgrade can
   [break a shared link under just one parent](docs/router-migration.md#check-all-placements-before-changing-a-shared-source).
 
 [Architecture](docs/architecture.md) · [Choosing a test](docs/testing.md) · [Changelog](CHANGELOG.md)

@@ -40,13 +40,12 @@ See the configuration for [Codex](docs/providers/codex.md),
 
 ### Ask about a binding
 
-In the [dispatch reports](../../docs/getting-started.md), two calendars
-show Friday. Only one report exports it. Ask your agent to compare the
-binding on each calendar with `aurelia_app_query`.
-
-Here are the arguments for the daily report. Replace the root with the
-absolute path to your copy. The cursor is on `value` in the opening tag.
-Line and character start at zero.
+Why does a date selected in the calendar reach one report but not the
+other? In the [dispatch app](../../docs/getting-started.md#run-the-sample),
+ask your agent to use `aurelia_app_query` on `value` in the opening
+`<date-picker>` tag. These are the arguments for Daily dispatch.
+Replace the root with the absolute path to your copy. Line and
+character start at zero.
 
 ```json
 {
@@ -57,10 +56,25 @@ Line and character start at zero.
 ```
 
 Repeat the call for `src/weekly-report.html` at the same position.
-Both uses select `SharedCalendar`. Both report `default=toView`. Look
-at **effective**: in the original sample, Daily has `toView` and Weekly
-has `twoWay`. Weekly explicitly asks the picker to update the report.
-If you've already fixed Daily, you'll see `twoWay` there too.
+Look for **Selected bindable** in the text. In the original sample the
+two lines start the same and end differently:
+
+```text
+Selected bindable: value (default=toView; effective=toView via framework-fallback).
+Selected bindable: value (default=toView; effective=twoWay via explicit-command).
+```
+
+Weekly explicitly asks the picker to update the report. If you've
+already fixed Daily, you'll see `twoWay via explicit-command` there too.
+
+The text names the tag. To check which class it selected, look at
+`selectedDefinition.targetName` in the structured answer. Both reports
+use `SharedCalendar`.
+
+Change `queryKind` to `template-references` at the same position to
+find where Schedule reads `value` when you click **Apply date**.
+Move the cursor to the tag name instead (character `5`) to
+[find the templates that use the calendar](../../docs/agent-workflows.md#check-the-agents-findings).
 
 In a workspace with several apps, use `aurelia_workspace_overview` to find
 the right `projectKey`. Include it on the next call. Paths still start at

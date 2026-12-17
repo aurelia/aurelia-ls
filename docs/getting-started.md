@@ -1,58 +1,80 @@
 # Getting started: fix the daily export
 
-**Daily dispatch** has a new calendar. You pick Friday and still get
-Thursday's shipments. You could fix this in the calendar or in the
-report. Both fixes give you the right CSV. Which would you keep?
+Pick Friday in **Daily dispatch** and you get Thursday's shipments.
+It looks like the export is a day behind. Pick Wednesday and it's a day
+ahead.
 
-[Run the sample](#run-the-sample) or
-[check a binding in your own app](#compare-the-bindings).
+The weekly report uses the same calendar and gets the date right.
+What does it do differently?
+
+[Run the sample](#run-the-sample) · [Check a binding in your own app](#check-a-binding-in-your-own-app)
+
+## Run the sample
+
+Copy [`fixtures/report-export`](../fixtures/report-export) outside
+the repository. If you don't have a checkout, [download the ZIP](https://github.com/aurelia/aurelia-ls/archive/refs/heads/main.zip)
+and extract it first. In the copy, with Node.js 22.19 or 24, run:
+
+```sh
+npm install
+npm run dev
+```
+
+Open the address Vite prints. All three calendars start on Thursday,
+March 5, 2026. Reload to reset them.
 
 ## Compare the exports
 
-Both reports start on Thursday, 5 March 2026. Click **›** (Next day)
-once in **Daily dispatch** and once in **Weekly summary** to pick Friday,
-6 March. Choose **Export daily CSV** and **Export weekly CSV**. Open both
-files.
+Click **›** (Next day) once in each report. Both calendars show Friday.
+Choose **Export daily CSV** and **Export weekly CSV**, then open the files.
 
 - `daily.csv` lists Thursday's shipment: `2026-03-05,DS-104,Rotterdam`.
 - `weekly.csv` counts three shipments in the week ending Friday: `2026-03-06,3`.
 
+Now click **‹** twice in Daily dispatch to get to Wednesday. Export again.
+It's still Rotterdam. The daily report is using the date it started with.
+
 ## Compare the bindings
 
+Find `<date-picker>` in [`daily-report.html`](../fixtures/report-export/src/daily-report.html)
+and [`weekly-report.html`](../fixtures/report-export/src/weekly-report.html).
+Check where each report binds to the picker, not the input inside it.
+
 **In VS Code**, install [Aurelia 2](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2)
-(`AureliaEffect.aurelia-2`) and open your copy of the `report-export`
-folder. In each template, press **F12** on the custom element's tag
-(`date-picker` here) to find the component. Go back and hover over the
-attribute name (`value`) to see which way the binding works at that use.
+(`AureliaEffect.aurelia-2`) and open your copy of `report-export`.
+Press **F12** on `date-picker` to find its class. Go back and hover
+over `value` to see the **effective mode** at that use.
 
 **Prefer a coding agent?** [Install Aurelia MCP 0.3.4](../packages/mcp/README.md#install-the-published-release)
 and [connect your client](../packages/mcp/docs/providers/README.md).
-Ask the agent to find the uses of `date-picker` and look up the component
-and binding mode at each one with `aurelia_app_query`. See [the binding
-lookup](../packages/mcp/README.md#ask-about-a-binding). The server reads
-saved files. It doesn't run the app.
+Ask for [a binding lookup](../packages/mcp/README.md#ask-about-a-binding)
+with `aurelia_app_query` on `value` in both saved templates. The text
+shows the effective mode. The structured result's `selectedDefinition`
+identifies the class.
 
-Both reports use [`SharedCalendar`](../fixtures/report-export/src/shared-calendar.ts).
-Compare their bindings:
+Both tags resolve to [`SharedCalendar`](../fixtures/report-export/src/shared-calendar.ts).
+Clicking an arrow changes its `value`. Does the report get the new date?
 
-| Template | On `<date-picker>` | Effective mode |
+| Report | Binding | Effective mode |
 | --- | --- | --- |
-| [`src/daily-report.html`](../fixtures/report-export/src/daily-report.html) | `value.bind="day"` | to view |
-| [`src/weekly-report.html`](../fixtures/report-export/src/weekly-report.html) | `value.two-way="weekEnding"` | two way |
+| Daily dispatch | `value.bind="day"` | to view |
+| Weekly summary | `value.two-way="weekEnding"` | two way |
 
-In Daily dispatch, **to view** means the calendar gets Thursday from
-`day`. Picking Friday changes the calendar's `value`, but `day` stays
-Thursday. That's the date [`exportDay()`](../fixtures/report-export/src/daily-report.ts)
-uses to filter shipments. In Weekly summary, **two way** sends Friday
-back to `weekEnding`.
+Here, **to view** means *into the calendar*. The picker gets Thursday
+from `day`, but changing `value` doesn't change `day`.
+[`exportDay()`](../fixtures/report-export/src/daily-report.ts) still
+filters shipments by Thursday. The weekly binding also sends the new date
+back to [`weekEnding`](../fixtures/report-export/src/weekly-report.ts).
+That's how Friday reaches the CSV.
 
 ### How did the daily report ever work?
 
-Its HTML hasn't changed. Here's what the team removed from
+Nobody changed `value.bind="day"`. The team removed two lines from
 [`src/daily-report.ts`](../fixtures/report-export/src/daily-report.ts):
 
 ```diff
 -import { ReportCalendar } from './report-calendar';
+ import template from './daily-report.html';
 
  @customElement({
    name: 'daily-report',
@@ -61,62 +83,68 @@ Its HTML hasn't changed. Here's what the team removed from
  })
 ```
 
-`value.bind` uses the component's default for `value`.
-[`ReportCalendar`](../fixtures/report-export/src/report-calendar.ts)
-specified two-way. Without that local registration, the same tag now
-picks up the calendar registered in [`src/main.ts`](../fixtures/report-export/src/main.ts).
-It takes Aurelia's default for a bindable, **to view**. Both bindings
-are valid. You can run `npm run check` and get a clean TypeScript check
-even while the report exports the wrong shipment.
+The daily report used to register [`ReportCalendar`](../fixtures/report-export/src/report-calendar.ts)
+locally. Its `value` was two-way by default. Without that registration,
+the same tag picks up `SharedCalendar` from [`main.ts`](../fixtures/report-export/src/main.ts).
+That class leaves `value` at Aurelia's default for a bindable, **to view**.
+`.bind` follows the selected component's default. Both bindings are valid.
+The TypeScript check (`npm run check`) passes even with the wrong shipment
+in the CSV.
 
-To see the old behavior in the editor, put the two removed lines back
-without saving. Try **F12** and hover again in the unchanged HTML.
-VS Code now sees `ReportCalendar`; a tool reading the saved project
-still sees `SharedCalendar`. Undo those two additions before continuing.
+Press **Shift+F12** on `date-picker` in the daily template. Now put the
+two lines back in the script. Return to the unchanged HTML and press
+**Shift+F12** again. Which templates disappeared from the list?
+Hover over `value` and try **F12** on the tag to see why.
+
+Until you save the script, VS Code sees `ReportCalendar` while MCP still
+sees `SharedCalendar`. Remove the two lines again and save before continuing.
 
 ## Who else uses the calendar?
 
-Press **Shift+F12** on `date-picker` in the daily report or check your
-agent's list. Count **templates**, not matches. VS Code can list both the
-opening and closing tags as well as the declaration. Alongside the two
-reports you'll find [`src/schedule.html`](../fixtures/report-export/src/schedule.html).
+You could make `SharedCalendar.value` two-way by default. Before you do,
+press **Shift+F12** on `date-picker` in the daily template or ask your
+agent to [find its callers](agent-workflows.md#check-the-agents-findings).
+Count templates, not opening and closing tags.
 
-Click **›** in **Schedule**. The calendar shows Friday, but **Next run**
-stays on Thursday until you click **Apply date**.
+The third caller, [Schedule](../fixtures/report-export/src/schedule.html),
+uses `value.bind="nextRun"`. Pick Friday there. **Next run** stays on
+Thursday until you click **Apply date**. That's intentional.
+[`apply()`](../fixtures/report-export/src/schedule.ts)
+copies the date from the picker when you confirm. A two-way default
+would change the schedule while you were still browsing.
 
-Check `value.bind="nextRun"`. It's **to view** too. Here that's deliberate:
-[`apply()`](../fixtures/report-export/src/schedule.ts) copies the date
-from the picker when you confirm. Making the shared calendar two-way
-by default would change `nextRun` as soon as you browsed to Friday.
-
-Instead, follow the weekly report's example. Change just the daily
-binding in `src/daily-report.html` and save:
+Borrow the weekly report's binding instead. In `src/daily-report.html`,
+change just the picker and save:
 
 ```html
 <date-picker value.two-way="day"></date-picker>
 ```
 
-Check `value` again. The effective mode is now **two way** even though
-the default is still **to view**.
+Check `value` again: **two way** here, still **to view** by default.
 
-Reload the page, pick Friday in Daily dispatch and export again. Look
-for `2026-03-06,DS-105,Utrecht` in the new CSV. In Schedule, check that
-**Next run** stays on Thursday while you browse Friday, then moves to
-Friday when you click **Apply date**.
+Reload and pick Friday in Daily dispatch. Export again and look for
+`2026-03-06,DS-105,Utrecht`. In Schedule, pick Friday too. Check that
+**Next run** stays at `2026-03-05` until you click **Apply date**, then
+moves to `2026-03-06`. The sample doesn't schedule a real export.
 
-## Run the sample
+What if the team wants new pickers to update their callers by default?
+[Review that change with an agent](agent-workflows.md).
 
-If you don't have this repository, [download the ZIP](https://github.com/aurelia/aurelia-ls/archive/refs/heads/main.zip)
-and extract it. Copy [`fixtures/report-export`](../fixtures/report-export)
-outside the repository. In the copy, with Node.js 22.19 or 24, run:
+## Check a binding in your own app
 
-```sh
-npm install
-npm run dev
-```
+Start with the value your app actually sends. Should it change as soon
+as someone makes a selection, or only when they confirm it?
 
-Open the local address the server prints and [compare the exports](#compare-the-exports).
-The sample runs in your browser. **Apply date** updates the displayed
-schedule for this session; it doesn't schedule a real export.
+Find where the caller passes that value to the control. In VS Code,
+press **F12** on the tag, then go back and hover over the bound attribute.
+Or ask your agent for [the same lookup with MCP](../packages/mcp/README.md#ask-about-a-binding).
+If the class and binding mode look right, check what the control writes.
+Does it update the bindable or just the text it displays?
 
-[Review the change with an agent](agent-workflows.md) · [VS Code reference](../packages/vscode/README.md) · [Build the language tools](development.md)
+For an object, try two kinds of edit. Choosing a depot might replace
+`address`, while typing changes `address.city` on the very object the
+caller holds. A one-way binding doesn't make a copy. For each edit, check
+which city prints on the label after **Cancel** and after **Apply**.
+If changes should wait for confirmation, consider editing a separate draft.
+
+[VS Code reference](../packages/vscode/README.md) · [Build the language tools](development.md)
