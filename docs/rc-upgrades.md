@@ -130,13 +130,21 @@ The name is **unchanged**. Run the app on RC.1, though, and the counter
 behaves differently. The command checks only templates. Even without that
 filter, neither the 0.6.0 extension nor MCP 0.4.0 reports the watch change.
 
-[Compare both changes with a source build](#why-did-both-findings-disappear).
+To see the whole comparison, [read every page in one CLI session](../packages/mcp/docs/task-comparison.md#read-every-page-of-a-cli-comparison).
+Routing gaps in this sample aren't failed order checks. There's no
+router here. A [source build](#why-did-both-findings-disappear) can
+show both changes in the order itself.
 
-To reproduce the first table on another release, stop Vite and run
+**Before switching releases**, stop Vite. Save the original RC.0 files,
+including `package.json` and the matching `package-lock.json`. If you
+want the CLI when you switch back, save that pair **after** installing
+it. Keep the RC.0 app for the repairs below.
+
+To reproduce the first table on another release, run
 `npm install --save-exact aurelia@2.0.0-rc.1` or
-`npm install --save-exact aurelia@2.0.0-rc.2` in this sample. Restart
-Vite and repeat the same click. Keep an unmodified RC.0 copy for the
-next step. In an app with more Aurelia dependencies,
+`npm install --save-exact aurelia@2.0.0-rc.2` in a separate copy of the
+sample. Restart Vite and repeat the same click. In an app with more
+Aurelia dependencies,
 [check the full installation](framework-versions.md#which-version-is-the-app-using)
 rather than changing only the umbrella package.
 
@@ -195,10 +203,9 @@ The two findings disappeared for different reasons:
 - The watch rule is a **gap**. The releases still differ, but the code
   no longer asks for `immediate: false`. There’s no such call to compare.
 
-If a result continues onto another page, start the review in
-[a single CLI session](../packages/mcp/docs/task-comparison.md#calls)
-with `--jsonl` and follow `nextCall` there. A one-shot command closes
-its session when it exits.
+`--pageSize 20` sets a maximum. To [read every page](../packages/mcp/docs/task-comparison.md#read-every-page-of-a-cli-comparison)
+with this build, run `node packages/mcp/out/query.js --jsonl` from
+the checkout. Include the app’s `workspaceRoot` in the first request.
 
 If the order screen *still* uses the option and all you see is a gap,
 check whether the review covered that call. Try the first correction in
@@ -223,14 +230,16 @@ was correct.
 If edits should go straight to the order, bind the input to
 `gift.recipientName` instead. Reload, replace Jo with Chris and check the
 new line. It should now read **On the order: Chris**. In a real form,
-check the value you submit as well.
+check what gets submitted after combining your edits.
+[Two fixes can cancel each other out](framework-versions.md#can-two-fixes-cancel-each-other-out).
 
 ## Choose checks for your app
 
 1. [Check which packages your app uses](framework-versions.md#which-version-is-the-app-using).
-   Keep the manifest, lockfile and project settings. In a separate copy,
-   make sure you can reinstall the current versions and reproduce the
-   behavior you care about.
+   Keep the current source, manifest, lockfile and project settings.
+   In a separate copy, reinstall the current versions and repeat the
+   operation you care about. Record what it did and what it should do.
+   They may already differ.
 2. [Compare with your target](framework-versions.md#compare-before-you-upgrade).
    Start with the whole project. Pick checks below for both release
    boundaries if you're skipping RC.1. For a downgrade, ask which
@@ -443,7 +452,8 @@ the first ones.
 
 A reverse comparison still reads today's source. It doesn't undo edits,
 restore data or test old bookmarks. Keep the edits that work on both
-versions. Stop the dev server. Restore the earlier dependency set and
-its lockfile together, reinstall and try the same inputs again. In an npm
-project with a matching lockfile, use `npm ci`. Verify the resolved
-packages after reinstalling, including any nested copies.
+versions. Stop the dev server. In the sample, restore the saved RC.0
+`package.json` and `package-lock.json`, **not** the original `main.ts`.
+Run `npm ci` and `npx tsc`. Check the resolved packages, including any
+nested copies. Restart Vite and click **Correct to Chris** once.
+You should still see **Ship to Chris** and **Corrections: 1**.
