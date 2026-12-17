@@ -25,6 +25,11 @@ test("framework locations require a unique app, physical project containment and
     const site = (file: string, end = 3) => ({
       filePath: path.join(root, file), rule: "example", start: 0, end, state: "known", value: "row", message: file,
     });
+    const placement = (key: string, file: string) => ({
+      key, label: "Mounted " + key, filePath: path.join(root, file), start: 0, end: 2,
+    });
+    let coverage = "open";
+    let match = "matched";
     const operation = createTestOperation({
       documents: {
         openDocument: () => ({ version: 7 }),
@@ -40,12 +45,19 @@ test("framework locations require a unique app, physical project containment and
       nativeProjectConfigurations: () => ({ value: { rows: [] } }),
       frameworkReport: (_key: string, profile: string | null) => ({
         result: "answered",
-        coverage: "complete",
+        coverage,
         analysisBasis: { semanticWorkspaceKey: "test", revision: "one" },
         value: {
           projectKey: "app", projectRoot: project.projectRootDir,
-          active: { profile: "installed", packages: [], rules: [], label: "Installed", observations: [
-            site("app/view.html"), site("app/view.html", 10), site("app/alias/view.html"), site("other/view.html"),
+          active: { profile: "installed", packages: [
+            { kind: "value", status: "resolved", version: "2.0.0-rc.2", previewRequest: true,
+              build: { state: match, matches: match === "matched" ? ["2.0.0-rc.2"] : [], reason: "Entry evidence" } },
+            { kind: "type", status: "resolved", version: "2.0.0-rc.1" },
+            { kind: "value", status: "mismatch", version: "2.0.0-rc.0" },
+          ], rules: [], label: "Installed", observations: [
+            { ...site("app/view.html"), placement: placement("north", "app/main.ts") },
+            { ...site("app/view.html"), placement: placement("south", "app/shared.html") },
+            site("app/view.html", 10), site("app/alias/view.html"), site("other/view.html"),
             site("app/nested/view.html"), site("app/shared.html"), site("app/excluded/view.html"), site("app/hidden/view.html"),
           ] },
           proposed: profile && {
@@ -58,21 +70,41 @@ test("framework locations require a unique app, physical project containment and
     });
     const review = await handleFrameworkReport(ctx, { uri, documentVersion: 7 }, operation);
     if (review.status !== "review") throw new Error(review.status);
-    expect(opened).toEqual([fileUri(root, "app/view.html")]);
+    const authorized = [fileUri(root, "app/view.html"), uri];
+    expect(opened).toEqual(authorized);
+    expect(review.installed).toMatchObject({ versions: ["2.0.0-rc.2"], preview: true, unresolved: 1, conflicts: 0 });
+    expect(review.coverage).toBe("open");
     expect(review.active.observations[0]).toMatchObject({ excerpt: "row", source: { uri: opened[0] } });
-    expect(review.active.observations.slice(1)).toHaveLength(7);
-    expect(review.active.observations.slice(1).every(row => row.source == null && row.excerpt == null)).toBe(true);
+    expect(review.active.observations[0]?.placement).toMatchObject({ key: "north", source: { uri } });
+    expect(review.active.observations[1]?.placement).toEqual({ key: "south", label: "Mounted south", source: null });
+    expect(review.active.observations.slice(2)).toHaveLength(7);
+    expect(review.active.observations.slice(2).every(row => row.source == null && row.excerpt == null)).toBe(true);
     opened.length = 0;
     const compared = await handleFrameworkReport(ctx, {
       uri, documentVersion: 7, compareTo: "2.0.0-rc.2", presentation: "migration",
     }, operation);
     if (compared.status !== "assessment") throw new Error(compared.status);
     expect(compared.activeKey).toBe(review.activeKey);
-    expect(compared.counts).toEqual({ changed: 0, unchanged: 0, unknown: 8, gap: 1 });
-    expect(compared.rows.filter(row => row.source).map(row => row.excerpt)).toEqual(["row"]);
+    expect(compared.installed).toEqual(review.installed);
+    expect(compared.counts).toEqual({ changed: 0, unchanged: 0, unknown: 9, gap: 1 });
+    expect(compared.rows.filter(row => row.source).map(row => row.excerpt)).toEqual(["row", "row"]);
+    expect(compared.rows.find(row => row.placement?.key === "north")?.placement?.source?.uri).toBe(uri);
+    expect(compared.rows.find(row => row.placement?.key === "south")?.placement?.source).toBeNull();
+    expect(JSON.stringify(compared.rows)).not.toContain("filePath");
     expect(compared.rows.filter(row => !row.source).every(row => row.excerpt == null)).toBe(true);
     expect(compared.rows.find(row => row.status === "gap")).toMatchObject({ rule: "native-text", source: null });
-    expect(opened).toEqual([fileUri(root, "app/view.html")]);
+    expect(opened).toEqual(authorized);
+    coverage = "truncated";
+    const partial = await handleFrameworkReport(ctx, { uri, documentVersion: 7 }, operation);
+    if (partial.status !== "review") throw new Error(partial.status);
+    expect(partial.coverage).toBe("truncated");
+    expect(partial.activeKey).not.toBe(review.activeKey);
+    coverage = "open";
+    match = "unrecognized";
+    const replaced = await handleFrameworkReport(ctx, { uri, documentVersion: 7 }, operation);
+    if (replaced.status !== "review") throw new Error(replaced.status);
+    expect(replaced.activeKey).not.toBe(review.activeKey);
+    expect(replaced.installed.conflicts).toBe(1);
     expect(await handleFrameworkReport(ctx, { uri: fileUri(root, "app/shared.html"), documentVersion: 7 }, operation))
       .toEqual({ status: "ambiguous" });
   } finally {

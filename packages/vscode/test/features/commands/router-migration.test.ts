@@ -230,7 +230,9 @@ test.each(["original", "corrected", "app changed", "profile changed", "stale sel
     const active: FrameworkReview = {
       status: "review", projectKey: review.projectKey, projectRootUri: review.projectRootUri,
       documentVersion: 1, configuration: review.configuration, activeKey: "active", evidenceKey: "one",
-      summary: "Active", changes: [], unchanged: [], proposed: null,
+      summary: "Active", changes: [], unchanged: [], proposed: null, coverage: "complete",
+      installed: { versions: [], linked: false, unresolved: 0, unverified: 0, conflicts: 0,
+        preview: false, multipleCopies: [], summary: "Unknown" },
       active: { profile: "installed", label: "Installed", revision: null, packages: [], rules: [], observations: [], summary: "" },
       targets: [
         { profile: "redesign-2595", label: "Original", routerOnly: true },

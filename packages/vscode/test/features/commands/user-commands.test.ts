@@ -470,6 +470,7 @@ describe("UserCommandsFeature", () => {
   test.each(["targets", "watched", "typed", "declined", "switched", "other worker"])(
     "withdraws old framework snapshots before the next selection: %s", async mode => {
       const { getFrameworkReport, vscode, recorded, languageSession, sessionForUri, dispose } = createHarness();
+      Object.assign(vscode.workspace, { asRelativePath: () => "my-app.html" });
       const token = new vscode.CancellationTokenSource();
       Object.assign(vscode, { ProgressLocation: { Notification: 15 } });
       Object.assign(vscode.window, {
@@ -477,7 +478,9 @@ describe("UserCommandsFeature", () => {
       });
       const report: FrameworkReview = {
         status: "review", projectKey: "shop", projectRootUri: "file:///repo", documentVersion: 7,
-        configuration: null, activeKey: "one", evidenceKey: "one",
+        configuration: null, activeKey: "one", evidenceKey: "one", coverage: "open",
+        installed: { versions: [], linked: false, unresolved: 0, unverified: 0, conflicts: 0,
+          preview: false, multipleCopies: [], summary: "Unknown" },
         active: { profile: "installed", label: "Installed", revision: null, rules: [], observations: [], packages: [], summary: "" },
         proposed: null, targets: [{ profile: "2.0.0-rc.2", label: "RC.2" }], changes: [], unchanged: [], summary: "",
       };
@@ -560,7 +563,7 @@ describe("UserCommandsFeature", () => {
     "navigate", "back", "cancel", "different target", "dirty config changed", "changed dependency",
     "wrong content", "session replaced", "foreign source", "foreign proposal", "closed while opening", "closed config", "disposed",
     "change during read", "change during open", "change during more", "invisible unsaved", "gap", "unknown", "inspect",
-    "focus", "stale focus", "no sites", "short readings", "long readings",
+    "focus", "stale focus", "no sites", "short readings", "long readings", "placement", "foreign placement",
   ])("framework review selects a temporary target, explains evidence and guards navigation: %s", async outcome => {
     const { getFrameworkReport, vscode, recorded, languageSession, dispose } = createHarness();
     const rc2 = "2.0.0-rc.2";
@@ -581,7 +584,9 @@ describe("UserCommandsFeature", () => {
       configuration: { applicationState: "applied", diagnosticCount: 0, source: {
         uri: config.uri.toString(), documentVersion: 4, contentRevision: aureliaWorkspaceEditContentRevision(config.getText()), range: null,
       } },
-      activeKey: "installed", evidenceKey: "current", summary: "Ordinary interpretation",
+      activeKey: "installed", evidenceKey: "current", summary: "Ordinary interpretation", coverage: "open",
+      installed: { versions: [rc2], linked: true, unresolved: 0, unverified: 1, conflicts: 0,
+        preview: false, multipleCopies: [], summary: "Advertised RC.2" },
       active: {
         profile: "installed", revision: null, label: "Installed packages", summary: "Active RC.2",
         packages: [{
@@ -599,6 +604,12 @@ describe("UserCommandsFeature", () => {
       source: outcome === "foreign proposal" ? { ...source, uri: "file:///other/app.ts" } : source,
       title: "Local class", before: "Private class registered", after: "Not discovered",
       why: "Export required", review: "Check registration.",
+      ...((outcome === "placement" || outcome === "foreign placement") && { placement: {
+        key: "p", label: "North", source: {
+          ...source, ...(outcome === "foreign placement" && { uri: "file:///other/registration.ts" }),
+          range: { ...range, start: { ...range.start, character: 7 } },
+        },
+      } }),
       ...(outcome === "short readings" && { before: "Targets 'pickup_code'.", after: "Targets 'pickupCode'." }),
       ...(outcome === "long readings" && { after: "Long outcome. ".repeat(20) }),
     } as const;
@@ -661,7 +672,7 @@ describe("UserCommandsFeature", () => {
       if (outcome === "dirty config changed") config.version++;
       if (outcome === "session replaced") languageSession.incarnation++;
       if (outcome === "disposed") dispose();
-      return outcome === "back" || outcome === "change during more" ? back : open;
+      return outcome === "back" || outcome === "change during more" || outcome === "placement" ? back : open;
     });
     const open = vi.fn(async () => {
       if (outcome === "closed while opening") target.isClosed = true;
@@ -766,6 +777,11 @@ describe("UserCommandsFeature", () => {
       expect(recorded.shownDocuments[0]?.opts).toMatchObject({ selection: range });
       return;
     }
+    if (outcome === "placement") {
+      expect(show.mock.calls[0]?.[3]).toEqual({ title: "Open Placement" });
+      expect(recorded.shownDocuments[0]?.opts).toMatchObject({ selection: { start: { character: 7 } } });
+      return;
+    }
     if (outcome === "navigate") {
       expect(getFrameworkReport).toHaveBeenCalledTimes(4);
       expect(rows[0]?.description).toContain("unsaved");
@@ -773,7 +789,7 @@ describe("UserCommandsFeature", () => {
       expect(rows[0]?.description).toContain("Open coverage");
       expect(rows.findIndex(item => item.label === "plain-name")).toBeLessThan(rows.findIndex(item => item.label === "Branch"));
       expect(rows.map(item => item.label)).toEqual(expect.arrayContaining([
-        "Changes at authored sites", "Unchanged behavior", "Needs review at authored sites", "Installed · by importer", "textarea",
+        "Changes at authored sites", "Unchanged behavior", "Needs review at authored sites", "Packages · by importer", "textarea",
       ]));
       expect(show.mock.calls[0]?.[1]?.detail).toMatch(/Private class registered[\s\S]*Not discovered[\s\S]*Check registration/);
       expect(recorded.shownDocuments[0]?.opts).toMatchObject({ selection: range });

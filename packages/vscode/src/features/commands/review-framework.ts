@@ -5,7 +5,7 @@ import type { CancellationTokenSource } from "vscode";
 import type { ClientContext } from "../../core/context.js";
 import type { OwnContribution } from "../../core/feature.js";
 import { unsynchronizedReviewInput } from "../project-inputs.js";
-import { frameworkChoices, frameworkReviewItems } from "./framework-review-items.js";
+import { frameworkChoices, frameworkReviewItems, type FrameworkView } from "./framework-review-items.js";
 import { frameworkPick } from "./framework-pick.js";
 import { projectReviewCommand, projectReviewSession } from "./project-review.js";
 import type { createRouterMigrationReview } from "./review-router-migration.js";
@@ -22,6 +22,7 @@ type Target = NonNullable<FrameworkReportParams["compareTo"]> | null;
 interface Request {
   app?: App;
   target?: Target;
+  view?: FrameworkView;
 }
 
 async function readReport(
@@ -90,12 +91,12 @@ async function reviewFramework(
   const initialGuard = session.guard(initial, reviewLocations(initial));
   if (!initialGuard?.ready()) return notice(changed);
 
-  const choices = frameworkChoices(initial);
-  const remembered = choices.find(item => item.compareTo === intent.target);
+  const choices = frameworkChoices(initial, initialGuard.unsaved);
+  const remembered = intent.target === undefined ? undefined : choices.find(item => item.compareTo === intent.target);
   const observed = inputs.revision;
   const choice = remembered ?? await frameworkPick(ctx, session, inputs, token,
     `Aurelia · ${initial.projectKey} · Active: ${initial.active.label}`,
-    "Review the active profile or compare without changing it", choices,
+    "Compare the same sources without changing your project or Problems", choices,
     () => initialGuard.ready() && observed === inputs.revision);
   if (!choice) return false;
   if (choice === "recheck") return choice;
@@ -103,6 +104,7 @@ async function reviewFramework(
   // Start with navigation for a router proposal. Rule evidence is a separate
   // view of that same app and pin, never part of its placement counts.
   const compareTo = choice.routerTarget ? null : choice.compareTo;
+  if (!remembered) intent.view = choice.packages ? "packages" : "all";
   if (!choice.routerTarget) intent.target = compareTo;
   const request: FrameworkReportParams = compareTo == null ? params : { ...params, compareTo, presentation: "migration" };
   const review = await read(request);
@@ -118,7 +120,7 @@ async function reviewFramework(
       projectKey: review.projectKey, projectRootUri: review.projectRootUri, activeProfile: review.active.profile,
     });
   }
-  const result = await showReview(ctx, cancellation, session, inputs, request, review);
+  const result = await showReview(ctx, cancellation, session, inputs, request, review, intent);
   if (result === "changed") return retry();
   return result === "recheck" ? result : result === "done";
 }
@@ -139,7 +141,7 @@ export async function reviewRouterRules(
 
 async function showReview(
   ctx: ClientContext, cancellation: CancellationTokenSource, session: Session, inputs: Inputs,
-  request: FrameworkReportParams, review: FrameworkReview | FrameworkMigrationReview,
+  request: FrameworkReportParams, review: FrameworkReview | FrameworkMigrationReview, intent: Request = {},
 ): Promise<"changed" | "done" | "navigation" | "recheck"> {
   const { vscode } = ctx;
   const { token } = cancellation;
@@ -147,9 +149,9 @@ async function showReview(
   if (!guard?.ready()) return "changed";
   const subject = [review.active.label, review.proposed?.label].filter(Boolean).join(" → ");
   const rules = review.status === "assessment" && review.scope === "router-only";
-  const title = rules ? `${review.projectKey} · Router rules · ${review.proposed.label} · read-only` : `${review.projectKey} · ${subject}`;
-  const items = frameworkReviewItems(vscode, review, guard.unsaved);
-  let visible = items.all;
+  const items = frameworkReviewItems(vscode, review, guard.unsaved, session.params.uri);
+  let view: FrameworkView = intent.view ?? "all";
+  if (!items[view].length) view = "all";
   const observed = inputs.revision;
   const ready = () => guard.ready() && inputs.revision === observed;
   const revalidate = async () => {
@@ -160,28 +162,37 @@ async function showReview(
       && fresh.activeKey === review.activeKey && fresh.proposed?.profile === review.proposed?.profile;
   };
   while (ready() && !unsynchronizedReviewInput(ctx, session.params.uri)) {
-    const placeholder = review.status === "assessment"
+    const focus = { all: "App", packages: "Package imports", file: "Active file", uncertain: "Unresolved and gaps" }[view];
+    const title = rules ? `${review.projectKey} · Router rules · ${review.proposed.label} · read-only` : `${review.projectKey} · ${focus} · ${subject}`;
+    const placeholder = view === "packages" ? "Search by package, importer or issue · paths do not prove execution" : review.status === "assessment"
       ? "Search by rule, area or file · not router placements · no changes to Problems"
       : "Select a row for details and source";
-    const item = await frameworkPick(ctx, session, inputs, token, title, placeholder, visible, ready);
+    const item = await frameworkPick(ctx, session, inputs, token, title, placeholder, items[view], ready);
     if (!item) return "done";
     if (item === "recheck" || item.show === "recheck") return "recheck";
+    if (item.show === "targets") {
+      delete intent.target;
+      delete intent.view;
+      return "recheck";
+    }
     if (item.show === "navigation") return "navigation";
     if (!await revalidate()) return "changed";
     if (item.show) {
-      visible = items[item.show];
+      intent.view = view = item.show;
       continue;
     }
     if (!item.explanation) return "changed";
     const open = { title: "Open Source" };
+    const placement = { title: "Open Placement" };
     const back = { title: "Back" };
-    const action = await showRouterDetails(vscode, item.label, item.explanation, item.source ? [open, back] : [back],
+    const actions = [...(item.source ? [open] : []), ...(item.placement ? [placement] : []), back];
+    const action = await showRouterDetails(vscode, item.label, item.explanation, actions,
       async () => await revalidate() ? true : "recheck");
     if (!action) return "done";
     if (action === "recheck" || !await revalidate()) return "changed";
     if (action.title === back.title) continue;
-    if (action.title !== open.title || !item.source) return "changed";
-    if (!await guard.navigate(item.source, inputs)) return "changed";
+    const source = action.title === open.title ? item.source : action.title === placement.title ? item.placement : null;
+    if (!source || !await guard.navigate(source, inputs)) return "changed";
     return "done";
   }
   return "changed";
@@ -189,5 +200,5 @@ async function showReview(
 
 function reviewLocations(review: FrameworkReview | FrameworkMigrationReview) {
   const rows = review.status === "assessment" ? review.rows : review.active.observations;
-  return [review.configuration?.source, ...rows.map(row => row.source)];
+  return [review.configuration?.source, ...rows.flatMap(row => [row.source, row.placement?.source])];
 }
