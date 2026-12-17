@@ -4,43 +4,47 @@
 
 [VS Code changelog](packages/vscode/CHANGELOG.md) · [MCP and CLI changes](packages/mcp/release-notes/unreleased.md) · [Earlier MCP releases](packages/mcp/release-notes/)
 
-### Review a framework upgrade before changing dependencies
+[Build from source](docs/development.md#build-from-source) to try the changes below.
 
-A [shipping label](docs/framework-versions.md) prints the gift recipient’s
-name on Aurelia RC.1 and the buyer’s name on RC.2. The template checks
-cleanly on both.
+### Which template compiler does this app use?
 
-In `<let recipient_name.bind="gift.recipientName">`, the RC.1 compiler
-creates a local called `recipientName`. RC.2 keeps the underscore, so
-`${recipientName}` now reads the property on the component.
+A workspace can have `@aurelia/template-compiler` RC.2 at the root while
+an app’s `@aurelia/runtime-html` imports a nested copy of RC.1. That can
+change [which property a template reads](docs/framework-versions.md)
+without producing an error.
 
-In a [source build](docs/development.md#build-from-source), **Aurelia:
-Review Framework Version** in VS Code and `aurelia_migration` in MCP can
-show you which declarations change meaning. To check links, router calls
-and redirects, choose a [router snapshot](docs/router-migration.md).
-Both snapshots predate the merge of the router redesign.
+In VS Code, run **Aurelia: Review Framework Version** and choose
+**Inspect active interpretation**. In MCP, call `aurelia_framework`.
+[Check which compiler `@aurelia/runtime-html` resolved](docs/framework-versions.md#which-version-is-the-app-using)
+and where. Choose **Compare with** in the editor or call
+`aurelia_migration` to see which lines an upgrade could affect without
+installing the other version.
+
+The [router review](docs/router-migration.md) can flag a link that keeps
+its `href` but opens a different page. Its two comparison targets are
+snapshots of the router redesign taken before the merge.
 
 ### Other changes in VS Code and MCP
 
-- **Renames.** Renaming `@observable status` to `serviceState` now also
-  renames `statusChanged()` to `serviceStateChanged()`. The tools follow
-  literal `@watch` keys and can block renames that would create or disconnect
-  a lifecycle hook. [VS Code](packages/vscode/README.md#rename) can preview
-  and apply the edits. [MCP and the CLI](packages/mcp/docs/task-comparison.md#explain-and-rename-a-token)
-  show the proposed edits without changing files.
-- **Template diagnostics.** A check now tells you whether it included the
-  template. **Aurelia: Check Active File** sees unsaved edits, even in a
-  component’s script. MCP’s `aurelia_check` reads saved files and can
-  [compare diagnostics across saves](packages/mcp/release-notes/unreleased.md#what-did-my-edit-change).
-- **Linked JavaScript packages.** VS Code and MCP now find a custom
-  element imported only through a template’s `<import>` tag. The import
-  stays local to that template. Upgrade just the extension and **F12**
-  finds the declaration, but MCP 0.3.4 can still miss it.
-- **Shared configuration.** If anyone still uses the 0.5.5 extension
-  or MCP 0.3.4, keep
-  [`aurelia.project.json` at version 1](docs/project-configuration.md).
-  Those versions reject the whole version 2 file, including your exclusions.
-  Comparisons don’t require `frameworkProfile` or version 2.
+- **Component registration.** A custom element in the root component’s
+  `dependencies` could hide a global registration of the same name in
+  other components’ templates. The tools now keep that override local.
+  **Go to Definition** and MCP also find elements from linked JavaScript
+  packages imported only through a template’s `<import>` tag.
+- **References and rename.** When two components inherit the same property,
+  the tools now look for uses in both templates by default, even if the app
+  renders only one. [VS Code](packages/vscode/README.md#rename) can preview and
+  apply the edits. [MCP and the CLI](packages/mcp/docs/task-comparison.md#explain-and-rename-a-token)
+  return a plan without editing files.
+- **Template checks.** **Aurelia: Check Active File** shows whether the
+  editor included a template. It uses unsaved changes in other files too.
+  MCP’s `aurelia_check` reads saved files and can
+  [compare diagnostics across saves](packages/mcp/release-notes/unreleased.md#what-did-my-edit-change)
+  and show new warnings in templates you didn’t edit.
+- **Shared configuration.** Keep [`aurelia.project.json` at version 1](docs/project-configuration.md)
+  while anyone uses extension 0.5.5 or MCP 0.3.4. They reject the whole
+  version 2 file, including your exclusions. Version 2 lets you set
+  `frameworkProfile`; comparisons don’t require it.
 
 ## VS Code 0.5.5 and MCP 0.3.4
 

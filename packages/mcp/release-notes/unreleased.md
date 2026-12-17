@@ -1,24 +1,14 @@
 # Aurelia MCP and CLI · Unreleased
 
-Your agent can now compare diagnostics across saves, even in templates
-it didn’t edit. You can run the same check in the new CLI.
+`aurelia_check` now compares diagnostics across saves. You can run the
+same check from the new CLI without an MCP client.
 
 ## What did my edit change?
 
-Your API now expects priority codes as strings. If you narrow `priority`
-from `string | number` to `string` in TypeScript, what breaks in HTML?
-
-1. Before editing, call `aurelia_map` with `view: "projects"` and the
-   absolute `workspaceRoot`. In a monorepo, choose the app by directory.
-2. Call `aurelia_check` with that root, the returned `projectKey` and
-   `view: "baseline"`. Omit `filePath` to include the project’s templates.
-3. Save the TypeScript change. Run the returned `compareCall` **on the
-   same connection**. It compares all the findings in scope, not just
-   the first page.
-
-In this example, checking the TypeScript file alone finds nothing.
-The project comparison shows eight unchanged errors and one new
-warning on `priority` in the template:
+You narrow `priority` from `string | number` to `string`. Checking the
+TypeScript file alone finds nothing. In this example, the project
+comparison reports eight unchanged errors and one new warning on
+`priority` in a template you didn’t touch:
 
 ```html
 <select value.bind="priority">
@@ -27,50 +17,58 @@ warning on `priority` in the template:
 </select>
 ```
 
-Choosing **High** writes the number `2` back to the property. The empty
-option used to hide this mismatch from the checker. For the string `"2"`,
-use `value="2"` on the **option**. Save and run the same `compareCall`
-again. No new findings. The eight original errors are still there.
+The clue is `"" | 2 -> string`. **All** writes an empty string, but
+**High** writes the number `2`. The checker used to miss the number
+when the empty option came first.
 
-If the comparison is unavailable, check `templateScope`. A template
-that dropped out of the analysis hasn’t necessarily been fixed.
+For the string `"2"`, use `value="2"` on the **option**. Keep `value.bind`
+on the **select**. Save and compare again: no new warnings, still eight
+unrelated errors.
 
-## Try it from an agent or a terminal
+## Try it from source
 
-[Build the server and CLI from source](../README.md#develop-from-source)
-to try the [eight default tools](../docs/task-comparison.md). They read
-saved files without running your app or applying edits. The 0.3.4
-download doesn’t include them.
-For [terminal comparisons](../docs/task-comparison.md#compare-saved-checks),
-keep one process open with `node packages/mcp/out/query.js --jsonl`.
+[Build the server and CLI](../README.md#develop-from-source) for the
+[eight default tools](../docs/task-comparison.md). They read saved files
+without making edits. The 0.3.4 download doesn’t include them.
 
-Use Node `>=22.13 <25`. The server and CLI now check that they load
-a stable TypeScript API `>=5.9 <7`. Your app can still use TypeScript 7.
-Run the server from this checkout with its own checker. Point
-`workspaceRoot` at your app or monorepo, not the tools checkout.
+Keep `aurelia.project.json` at version 1 while anyone uses MCP 0.3.4 or
+extension 0.5.5. Both reject the whole version 2 file, including exclusions.
 
-## Fixes in projects and examples
+- **MCP client:** run `node` with the absolute path to `packages/mcp/out/server.js`.
+- **Terminal:** run `node packages/mcp/out/query.js --jsonl` from the checkout
+  to [keep the comparison in one process](../docs/task-comparison.md#compare-saved-checks).
 
+1. Call `aurelia_map` with `view: "projects"` and your app or monorepo’s
+   absolute path as `workspaceRoot`. Choose the project by directory.
+2. Before editing, call `aurelia_check` with that root, the returned
+   `projectKey` and `view: "baseline"`. Omit `filePath` to check the project.
+3. Save and run the returned `compareCall` **on the same connection**.
+   Repeat after the repair. You’re comparing with the original check,
+   not a Git revision or the previous save.
+
+If the set of templates changes, the comparison can be unavailable.
+Check `templateScope` before assuming a missing warning means a fix.
+
+## Other changes
+
+- Both launchers now check the TypeScript API they load (stable `>=5.9 <7`).
+  Use Node `>=22.13 <25`. Your app can still use TypeScript 7 when the tools
+  run from their own checkout.
+- A new caller can invalidate a proposed rename even if every edit still
+  matches. Use [`recheckCall` from `aurelia_rename`](../docs/task-comparison.md#explain-and-rename-a-token)
+  before applying edits.
 - MCP now finds a custom element’s declaration when only the HTML
   template imports its linked JavaScript package.
 - If you copied `form.validation-submit` or `form.server-validation-errors`,
   use `& validate:'changeOrBlur'`. Without quotes, Aurelia looks for a
-  property. In these examples a corrected value now clears the error
+  property. In these examples correcting the value now clears the error
   without waiting for another blur.
-- Fixed navigation between sibling routes and broken return links in five
-  router examples. In `router.relative-context-navigation`, **Back to accounts**
-  now takes you from preferences to the account list.
+- Fixed sibling navigation and return links in five router examples,
+  including **Back to accounts** in `router.relative-context-navigation`.
 
 ## Already using 0.3.4?
 
-To use the new default, [update saved instructions and tool permissions](../docs/task-comparison.md#switching-clients),
-including both allow and deny lists. To keep the previous query names,
-add `--expert` after the server script in your
-[client configuration](../docs/providers/README.md). This selects a
-separate menu instead of the eight tasks.
-
-Reconnect and refresh the client’s tools, prompts and resources. Try
-`aurelia_map` on the default menu or `aurelia_workspace_overview` in expert mode.
-
-Keep `aurelia.project.json` at version 1 while anyone uses MCP 0.3.4 or
-extension 0.5.5. Both reject the whole version 2 file, including exclusions.
+To keep the previous query names, add `--expert` after the new server
+script. To use the eight tasks instead, [update saved instructions and
+tool permissions](../docs/task-comparison.md#switching-clients). Reconnect
+and refresh the client’s tools.

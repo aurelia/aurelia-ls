@@ -2,54 +2,57 @@
 
 ## Unreleased
 
-### F2 now updates the watcher, too
+### F2 now checks for lifecycle hooks
 
-In a dispatch form, **F2** could rename `station` in the class and the
-dropdown but miss `@watch('station')`. You could select North and still
-see “Route to: West desk”.
+After a boolean property was renamed from `busy` to `loading`, the
+component still worked inside another view. Opening it at its own URL
+failed with `loading is not a function`.
 
-To review all three edits first, run **Aurelia: Preview Rename** instead
-of F2. The HTML `id="station"` stays put. **Apply Rename** checks again,
-including dependencies outside the preview. If Aurelia refuses a rename,
-F2 no longer falls back to changing just the script or just the HTML.
+The router tried to call the property as a lifecycle hook. **F2** now
+refuses that rename on a routed component. You can still use `loading`
+on a component that’s only embedded, or `isLoading` in both places.
 
-- Renaming `@observable filter` to `searchText` now also renames
-  `filterChanged()` to `searchTextChanged()`.
+The new **Aurelia: Preview Rename** command shows script and template
+edits together. **Apply Rename** rechecks the plan, including route
+declarations outside the diff.
+
+- Renaming a property now updates literal watch keys such as
+  `@watch('station')` and conventional `@observable` handlers such as
+  `stationChanged()`.
 - You can rename an explicit bindable alias like `display-label` in its
   TypeScript declaration without renaming the property it exposes.
-- Aurelia can block a rename that would create or disconnect a lifecycle
-  hook. On a routed component, renaming a boolean from `busy` to `loading`
-  could make the router try to call it. Try `isLoading` instead.
+- If Aurelia refuses a rename, VS Code no longer changes just the script
+  or just the HTML.
 
-### When Problems is empty
+### When a warning disappears
 
-Open the template or script and run **Aurelia: Check Active File**.
-You can see whether the check included the template, which project owns
-it and where to find any errors. This checks current editor text, including
-unsaved changes in other files. It doesn’t refresh the Problems panel.
+After a component switches templates, a warning can disappear without a
+fix. Run **Aurelia: Check Active File** in the old template to see whether
+the check included it and which project owns it. This uses unsaved edits
+in other files too. It doesn’t refresh the Problems panel.
 
-### Before you change dependencies
+### Framework and build reviews
 
 - **Aurelia: Review Framework Version** shows which packages your app
-  resolves. Pick another version to see where it would interpret the same
-  code differently, without changing your editor diagnostics.
+  resolves. Compare versions without changing your editor diagnostics.
 - **Aurelia: Review Router Migration to #2595** compares your app with a
-  snapshot from before the router redesign merged. A link can keep its
-  `href` but open a different page. Check clicks, copied links and old
-  bookmarks separately. On RC.2, look for **Review Change** to preview
-  and apply one edit. For comparisons on hover, set `aurelia.routerComparison`.
+  snapshot from before the router redesign merged. Check clicks, copied
+  links and old bookmarks separately. On RC.2, look for **Review Change**
+  to preview and apply one edit. For comparisons on hover, set
+  `aurelia.routerComparison`.
 - **Aurelia: Review Build Profile** shows what your Vite configuration
-  selects for the default development server and production build,
+  selects for the default development server and production build
   without running either.
 
-**No project file change is required.** Keep `aurelia.project.json` at
-version 1 if anyone uses extension 0.5.5 or MCP 0.3.4. Those versions
-reject the whole version 2 file, including your exclusions.
+You can [try these commands from source](https://github.com/aurelia/aurelia-ls/blob/main/docs/development.md#try-an-edit-in-vs-code)
+without changing `aurelia.project.json`. Keep version 1 while anyone uses
+extension 0.5.5 or MCP 0.3.4. Both reject the entire version 2 file,
+including your exclusions.
 
 ### Other fixes
 
-- A `<select>` can now warn when a numeric option would write into a
-  string property, even if the list starts with `<option value="">All</option>`.
+- A blank first option in a `<select>` no longer hides a warning about
+  a later option writing a number to a string property.
 - Hover and **Go to Definition** (**F12**) now find custom elements from a
   linked JavaScript package even when the only import is in the HTML template.
 - Fixed old diagnostics reappearing after edits to a template or its dependencies.
