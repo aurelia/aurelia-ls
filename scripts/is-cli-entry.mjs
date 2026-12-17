@@ -14,5 +14,6 @@ export function isCliEntry(meta, invocation = process) {
     || ((arg === "-p" || arg === "--print") && args[index + 1]?.startsWith("-") === false))) {
     return false;
   }
-  return existsSync(entry) && realpathSync(entry) === realpathSync(fileURLToPath(meta.url));
+  // Match the loader’s physical path even when Windows argv uses an 8.3 name.
+  return existsSync(entry) && realpathSync.native(entry) === realpathSync.native(fileURLToPath(meta.url));
 }

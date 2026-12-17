@@ -8,7 +8,7 @@ import { isCliEntry } from "./is-cli-entry.mjs";
 
 // Use only arguments which must be rejected before the command can do work.
 export function checkCliEntry(script, args, expectedError) {
-  const physical = realpathSync(fileURLToPath(script));
+  const physical = realpathSync.native(fileURLToPath(script));
   const root = mkdtempSync(join(tmpdir(), "aurelia-cli-"));
   const link = join(root, "linked scripts");
   const alias = join(link, basename(physical));
@@ -19,13 +19,17 @@ export function checkCliEntry(script, args, expectedError) {
     symlinkSync(dirname(physical), link, process.platform === "win32" ? "junction" : "dir");
     try {
       assert.notEqual(alias, physical);
-      assert.equal(realpathSync(alias), physical);
+      assert.equal(realpathSync.native(alias), physical);
       // Exercise the older Node path even when the child processes have import.meta.main.
       const missing = join(root, "missing.mjs");
       const legacy = (entry, ...execArgv) => isCliEntry(
         { url: script.href }, { argv: [process.execPath, entry], execArgv },
       );
       assert.equal(legacy(alias), true);
+      // Exercise a different Windows spelling even without an 8.3 temp directory.
+      if (process.platform === "win32" && /^[A-Z]:/u.test(physical)) {
+        assert.equal(legacy(physical[0].toLowerCase() + physical.slice(1)), true);
+      }
       assert.equal(legacy(missing), false);
       assert.equal(legacy(process.execPath), false);
       assert.equal(legacy(physical, "--eval", "import(...)"), false);
