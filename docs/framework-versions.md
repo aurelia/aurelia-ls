@@ -1,83 +1,86 @@
 # Reviewing an Aurelia framework change
 
-Sam orders a gift for Jo. On Aurelia 2 RC.1 the shipping label says
-**Ship to Jo**. On RC.2 the same template says **Ship to Sam**. A check for
-missing properties finds nothing wrong on either version.
+Your app is on RC.2. The staging build still fails on an HTML import
+that RC.2 was supposed to fix. Did the upgrade miss something?
 
-You can [compare the versions](#compare-before-you-upgrade) while the app
-is still on RC.1. You don't need a second installation or an
-`aurelia.project.json` file. A [development profile](#when-the-package-version-hasnt-changed)
-solves a different problem: you're already running newer code than the
-version number suggests.
+Use the [Aurelia 2 extension](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2)
+for VS Code (0.6.0) or [Aurelia MCP 0.4.0](../packages/mcp/README.md#install-the-published-release)
+to check which packages your app uses and [compare with another release](#compare-before-you-upgrade).
+You don't need a second installation or an `aurelia.project.json` file.
 
-Starting on **RC.0**? You can compare directly with RC.2.
-[Run the order screen on all three releases](rc-upgrades.md) to see
-why a correct name on the label doesn't prove the order recorded a correction.
+[Choose upgrade checks for your app](rc-upgrades.md#choose-checks-for-your-app) · [Run the same example on all three RCs](rc-upgrades.md)
 
-## What should change?
+## Which version is the app using?
 
-Orders normally go to the buyer. For gifts, the template uses a local
-variable to put the recipient's name on the label:
+Look at **who imports the package**. In one Vite app we updated
+`aurelia` from RC.1 to RC.2 and left the plugin pinned to RC.1.
+At the project root, `node_modules/@aurelia/template-compiler` still
+contained RC.1. The app’s runtime resolved a different copy.
 
-```ts
-export class ShippingLabel {
-  recipientName = 'Sam';
-  gift = { recipientName: 'Jo' };
-}
+| Start here | Follow the import to | Version in this app |
+| --- | --- | --- |
+| `@aurelia/runtime-html` | `@aurelia/template-compiler` | RC.2, nested under `aurelia` |
+| `vite.config.ts` | `@aurelia/vite-plugin` | RC.1 |
+| That plugin | `@aurelia/plugin-conventions` | RC.1 |
+
+Check the compiler to explain the name of a local in a template.
+If the build fails to import an HTML file, [check the plugin and the build command](rc-upgrades.md#if-you-use-the-aurelia-vite-plugin).
+Finding the plugin on disk doesn't prove it processed that file.
+
+**In VS Code**, open a file from the app. Run **Aurelia: Review Framework Version**.
+In 0.6.0 choose **Inspect active interpretation**. Under **Installed · by importer**,
+find the import from `@aurelia/runtime-html` to `@aurelia/template-compiler`.
+Check what it requested, which version it found and the manifest path.
+
+**With MCP**, call [`aurelia_map`](../packages/mcp/docs/task-comparison.md)
+with the absolute `workspaceRoot` and `view: "projects"`. Find the app by
+directory. Give `aurelia_framework` the same root and the app’s `projectKey`.
+Look for the importer and package together. Follow `nextCall` in the same
+session if there's another page.
+
+**From the terminal**, run the [CLI](../packages/mcp/README.md#try-the-cli)
+from the app directory. With a local install:
+
+```sh
+node ./node_modules/@aurelia-ls/mcp/au-query.js framework
 ```
+
+Check the project and active profile. **Installed packages** is the
+default. A [development profile](#when-the-package-version-hasnt-changed)
+can select different rules for the same installation. If you have a
+[source build](#when-the-compiler-matches-more-than-one-release), you
+can also compare selected JavaScript entries with the published files.
+
+## Compare before you upgrade
+
+Start from the app that produces today’s behavior. Choose the release
+you plan to install: `2.0.0-rc.0`, `2.0.0-rc.1` or
+`2.0.0-rc.2`. These are comparison targets, not `frameworkProfile` settings.
+The review applies the target's rules to the same source files.
+It won't predict which dependencies your package manager will update.
+
+Take the [shipping screen](rc-upgrades.md#run-the-shipping-screen).
+On RC.1 the label says **Ship to Jo**. On RC.2 the same template says
+**Ship to Sam**. Both the view model and `gift` have a `recipientName`,
+so a missing-property check won't catch the mistake.
 
 ```html
 <let recipient_name.bind="gift.recipientName"></let>
 <p>Ship to ${recipientName}</p>
 ```
 
-The difference is on the **left** of `.bind`:
-
-- RC.0 and RC.1 turn `recipient_name` into `recipientName`. The local takes precedence
-  over the property on the view model, so the label shows Jo.
-- RC.2 keeps the underscore. The local is now `recipient_name`. The
-  interpolation still asks for `recipientName`, and there's a perfectly good
-  property by that name on the view model: Sam.
-
-Without that property, you'd get a missing member diagnostic on RC.2.
-Here the binding succeeds.
-
-To support all three releases, change one character in the declaration. All three
-compilers turn `recipient-name` into `recipientName`.
-
-```html
-<let recipient-name.bind="gift.recipientName"></let>
-<p>Ship to ${recipientName}</p>
-```
-
-Changing the interpolation to `${recipient_name}` instead would fix RC.2 but
-break RC.0 and RC.1. If this is the only use of the local, you could also read
-`${gift.recipientName}` directly.
-
-To test the fix, set `this.gift.recipientName = 'Chris'` while the label
-is visible. It should change from Jo to Chris on each version. If the buyer
-and recipient have the same name, even the original label can look right.
-
-## Compare before you upgrade
-
-Use the [Aurelia 2 extension](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2)
-for VS Code (0.6.0) or [Aurelia MCP 0.4.0](../packages/mcp/README.md#install-the-published-release).
-
-1. [Check the installation](#which-version-is-the-app-using) that produces
-   the behavior today. If you have an explicit profile, check that it's
-   intentional. Keep a working input and the actual output for comparison.
-2. Choose the release you plan to install: `2.0.0-rc.0`, `2.0.0-rc.1` or
-   `2.0.0-rc.2`. These are **comparison targets**, not `frameworkProfile`
-   settings. The published tools have limited coverage of RC.0.
-3. Make edits that work on both versions first. Repeat the review on
-   the edited code, then install the target in a separate copy and
-   [exercise the affected behavior](rc-upgrades.md#choose-checks-for-your-app).
-   Compare back to the original version if you might have to roll back.
+RC.0 and RC.1 create a local called `recipientName`. RC.2 keeps the
+underscore, so the interpolation reads the buyer's `recipientName`
+from the view model instead. Change the declaration to
+`recipient-name.bind` and all three compilers create `recipientName`.
+Changing the interpolation to `${recipient_name}` would fix RC.2
+but break the earlier versions. If the label is the only use of this
+local, you can also read `${gift.recipientName}` directly.
 
 The [implementation table](../packages/semantic-runtime/FRAMEWORK-VERSIONS.md#verified-changes)
-describes this checkout. The extra [package checks](#when-the-compiler-matches-more-than-one-release)
-and [separate readings of a shared line](#what-the-counts-mean) below
-require a source build, not the downloads above.
+describes this checkout. The published tools cover only some of these
+changes. Comparing **RC.0 to RC.2**, they find the spelling change but
+miss a [change to a watch callback in the same component](rc-upgrades.md#what-can-the-tools-tell-you-before-you-install-rc2).
 
 ### In VS Code
 
@@ -91,8 +94,9 @@ require a source build, not the downloads above.
 3. Select the result to see which name each compiler uses. Choose
    **Open Source** to inspect the binding or **Back** to review another
    finding. Longer explanations have a **More** button.
-4. Edit the declaration and run the comparison again. Look for
-   `recipient-name` under **Unchanged behavior**.
+4. Make the hyphen edit and run the comparison again. Look for
+   `recipient-name` under **Unchanged behavior**. [Try changing the recipient](rc-upgrades.md#make-the-order-safe-to-move-in-either-direction)
+   before and after the upgrade.
 
 The review includes unsaved edits. It won't apply changes or put
 hypothetical errors in Problems. The editor checks again before opening
@@ -105,12 +109,8 @@ MCP reads files on disk. Save the template **and its view model**.
 If you use the [Codex example](../packages/mcp/docs/providers/codex.md),
 its four tools don't include version reviews. Check that the client
 permits `aurelia_framework` and `aurelia_migration` or use the
-[CLI](rc-upgrades.md#run-the-shipping-screen). Call
-[`aurelia_map`](../packages/mcp/docs/task-comparison.md) with the absolute
-`workspaceRoot` and `view: "projects"`. Find the app by directory. Give
-`aurelia_framework` the same root and the app's `projectKey` to see which
-packages and rules apply and which targets you can compare. Follow
-`nextCall` in the same connection if the list continues.
+[CLI](../packages/mcp/README.md#try-the-cli). Use the same app and project
+key as in the [installation check](#which-version-is-the-app-using).
 
 For the label example, pass these arguments to `aurelia_migration`, using
 your own root and project key. For an app-wide first pass, omit `area`
@@ -141,27 +141,56 @@ In `--expert` mode, choose the app with `aurelia_workspace_overview`. Use
 `compareTo` for rule observations, or `view: "router-migration"` for
 navigation.
 
-## Which version is the app using?
+## What the counts mean
 
-In a workspace with two versions of Aurelia, the answer can depend on
-**who imports the package**. A tool at the workspace root might find the
-RC.2 template compiler while the app's `@aurelia/runtime-html` resolves
-a nested RC.1 copy. The review should use RC.1 for that import. Check
-that your bundler loads the same copy.
+The first result in VS Code gives project totals. Select it for coverage and
+a breakdown by area. MCP reports the same project totals even if you ask for
+one file or one page.
 
-Run **Aurelia: Review Framework Version**. In the 0.6.0 extension choose
-**Inspect active interpretation**. Under **Installed · by importer**,
-find `@aurelia/template-compiler` and check the import from
-`@aurelia/runtime-html`. Select it to see what the importer requested,
-which version it found and where the package manifest is.
+A **rule site** is one rule at one location. Two rules at the same location
+count twice. The published tools group results at a shared source range.
+If different parents use that template, check the behavior under each
+parent before changing the shared line. See [two findings that disappear
+for different reasons](rc-upgrades.md#why-did-both-findings-disappear).
 
-The compiler settles how the local is spelled. Other rules may also depend
-on the runtime that reads its instructions. A missing package or an
-unrecognized version can leave those questions open while the spelling
-is known. And finding a plugin or router on disk doesn't tell you whether
-the plugin processed this file or the app registered that router.
+| Result | What to check |
+| --- | --- |
+| Changed (`changed`) | What relies on the difference? For the label, look for reads of both names. |
+| Unresolved (`unknown`) | The tools couldn't compare the two sides reliably. For example, seeing a site on only one side doesn't establish that a feature appeared or disappeared. |
+| Unchanged (`unchanged`) | Both versions agree on this rule here. Other uses in the same file can still differ. |
+| Rule gap (`gap`) | The rule differs or is unresolved, but the tools found no site to check. Look for uses outside the review. A file filter omits these project-wide gaps. |
 
-### When the compiler matches more than one release
+When confirmed and uncertain results appear together, the editor offers a
+shortcut to the unresolved sites or gaps. Choose **Back to all results** to
+return. If the review found no sites, coverage stays open. Even a complete
+review covers only the rules and sites it reports. Build and test the app
+after the upgrade.
+
+### When a build fails but the import looks fine
+
+An [HTML import in a Vite library](rc-upgrades.md#if-you-use-the-aurelia-vite-plugin)
+worked in a production build on RC.1 and failed with `--mode staging`.
+Nothing in the app's `vite.config.ts` set the mode. It came from the
+command line.
+
+Comparing RC.1 with RC.2 in a **source build**, the import in
+`src/main.ts` showed up as **unchanged** for the default build. The
+project review also had a **gap** for `vite-command-html`. Filtering
+by `src/main.ts` hid that gap. Running the staging build on both releases
+showed why it mattered: only RC.2 could build that import in staging.
+
+### One shared link, two results
+
+The **source build** can report separate results for the same line
+when it can identify distinct placements. For example, a link in one
+template can have a different destination under each parent. A change
+under one parent and no change under the other count as two findings,
+not two edits. **Open Source** takes you to the shared line.
+**Open Placement**, when offered, takes you to the context used for
+that reading. Check the [other readings](../packages/mcp/docs/task-comparison.md#inspect-the-installation-and-a-shared-location-in-a-source-build)
+before acting on a filtered result.
+
+## When the compiler matches more than one release
 
 RC.0 and RC.1 ship identical production JavaScript for the
 `@aurelia/template-compiler` entry `dist/esm/index.mjs`. In the
@@ -204,42 +233,6 @@ These are checks of the analyzer's selected JavaScript entries, not
 proof that a whole package is unchanged or that the browser ran those
 files. After replacing a package, **Recheck** in the source extension
 or start a fresh MCP review without old cursors.
-
-## What the counts mean
-
-The first result in VS Code gives project totals. Select it for coverage and
-a breakdown by area. MCP reports the same project totals even if you ask for
-one file or one page.
-
-A **rule site** is one rule at one location. Two rules at the same location
-count twice. The published tools group results at a shared source range.
-If different parents use that template, check the behavior under each
-parent before changing the shared line. See [two findings that disappear
-for different reasons](rc-upgrades.md#why-did-both-findings-disappear).
-
-| Result | What to check |
-| --- | --- |
-| Changed (`changed`) | What relies on the difference? For the label, look for reads of both names. |
-| Unresolved (`unknown`) | The tools couldn't compare the two sides reliably. For example, seeing a site on only one side doesn't establish that a feature appeared or disappeared. |
-| Unchanged (`unchanged`) | Both versions agree on this rule here. Other uses in the same file can still differ. |
-| Rule gap (`gap`) | The rule differs or is unresolved, but the tools found no site to check. Look for uses outside the review. A file filter omits these project-wide gaps. |
-
-When confirmed and uncertain results appear together, the editor offers a
-shortcut to the unresolved sites or gaps. Choose **Back to all results** to
-return. If the review found no sites, coverage stays open. Even a complete
-review covers only the rules and sites it reports. Build and test the app
-after the upgrade.
-
-### One shared link, two results
-
-The **source build** can report separate results for the same line
-when it can identify distinct placements. For example, a link in one
-template can have a different destination under each parent. A change
-under one parent and no change under the other count as two findings,
-not two edits. **Open Source** takes you to the shared line.
-**Open Placement**, when offered, takes you to the context used for
-that reading. Check the [other readings](../packages/mcp/docs/task-comparison.md#inspect-the-installation-and-a-shared-location-in-a-source-build)
-before acting on a filtered result.
 
 ## When the package version hasn't changed
 
