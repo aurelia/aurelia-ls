@@ -133,10 +133,12 @@ import {
 import {
   directDependencyRegistrations,
 } from './resource-scope-builder.js';
+import type { TemplateResourceResolverService } from './compiler-world.js';
+import { isRuntimeAuComposeInstruction } from './runtime-composition-compiler-demand.js';
 import {
-  AU_COMPOSE_RESOURCE_NAME,
   AuComposeBindableName,
   isAuComposeFlushMode,
+  isAuComposeFlushModeTarget,
   isAuComposeScopeBehavior,
 } from './au-compose-source.js';
 import {
@@ -304,6 +306,7 @@ export class RuntimeControllerCreationMaterializer {
     measure: RuntimeControllerCreationMeasure = unmeasuredRuntimeControllerCreation,
     projectKey: string | null = null,
     resourceDefinitions: ResourceDefinitionIndex | null = null,
+    resourceResolver: TemplateResourceResolverService | null = null,
   ): RuntimeControllerFrame | null {
     if (!isClosedControllerCreationRequest(creation)) {
       return null;
@@ -387,10 +390,11 @@ export class RuntimeControllerCreationMaterializer {
         records,
         openSeams,
         controllerIssues,
+        resourceResolver,
       )
     );
     measure('au-compose-static-input-issues', () =>
-      this.recordAuComposeStaticInputIssues(creation, frame, definition, source, records, controllerIssues, readController)
+      this.recordAuComposeStaticInputIssues(creation, frame, definition, source, records, controllerIssues, readController, resourceResolver)
     );
     measure('template-controller-construction-issues', () =>
       this.recordTemplateControllerConstructionIssues(creation, frame, source, records, controllerIssues)
@@ -785,8 +789,11 @@ export class RuntimeControllerCreationMaterializer {
     records: KernelStoreRecord[],
     openSeams: OpenSeam[],
     controllerIssues: RuntimeControllerIssue[],
+    resourceResolver: TemplateResourceResolverService | null = null,
   ): void {
-    if (definition == null || definition.bindables.length === 0) {
+    const bindables = definition instanceof CustomElementDefinition && resourceResolver != null
+      ? resourceResolver.elementBindables(definition) : definition?.bindables;
+    if (definition == null || bindables == null || bindables.length === 0) {
       frame.finishObserverSetup(RuntimeControllerObserverSetupState.NotApplicable);
       return;
     }
@@ -830,8 +837,8 @@ export class RuntimeControllerCreationMaterializer {
     let aggregateState = RuntimeControllerObserverSetupState.Complete;
     let setupReachability = RuntimeOperationReachability.Reached;
 
-    for (let index = 0; index < definition.bindables.length; index++) {
-      const bindable = definition.bindables[index]!;
+    for (let index = 0; index < bindables.length; index++) {
+      const bindable = bindables[index]!;
       const requiresCoercer = bindableSetterRequiresCoercer(bindable);
       const hasBindableCallback = runtimePresence(bindable.callback, false);
       const requiresCallback = callbackRequirement(
@@ -1184,10 +1191,11 @@ export class RuntimeControllerCreationMaterializer {
     records: KernelStoreRecord[],
     controllerIssues: RuntimeControllerIssue[],
     readController: (productHandle: ProductHandle) => RuntimeControllerFrame | null,
+    resourceResolver: TemplateResourceResolverService | null,
   ): void {
     if (!(definition instanceof CustomElementDefinition)
-      || definition.name !== AU_COMPOSE_RESOURCE_NAME
-      || !(creation.instruction instanceof HydrateElementInstruction)) {
+      || !(creation.instruction instanceof HydrateElementInstruction)
+      || !isRuntimeAuComposeInstruction(this.publication, creation.instruction)) {
       return;
     }
 
@@ -1196,6 +1204,8 @@ export class RuntimeControllerCreationMaterializer {
       if (!(instruction instanceof SetPropertyInstruction)) {
         return;
       }
+      if (isAuComposeFlushModeTarget(instruction.targetProperty)
+        && resourceResolver?.composeFlushMode?.state === 'unknown') return;
       this.recordAuComposeBindableSetIssue(
         creation,
         frame,
