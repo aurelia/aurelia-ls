@@ -53,13 +53,16 @@ export function routerRegistration(
     row.role === 'router' && row.kind === 'value' && row.specifier === edge.specifier
     && row.mode === edge.mode && row.manifest === edge.manifest && row.runtimeFile === edge.runtimeFile
     && canonicalTypeSystemPath(row.importer) === canonicalTypeSystemPath(edge.importer));
+  const redirected = profile === 'installed' && [owner, ...dependencies].find(row => row?.viteRemap);
   const changed = profile === 'installed' && [owner, ...dependencies].find(row =>
     row?.build?.state === 'unrecognized' || row?.build?.state === 'conflict');
   const version = edge?.version ?? null;
   return {
     installedRouterVersion: version,
-    activeProfile: version == null || preview || changed ? null : selectRouterTarget(version, profile),
-    registrationProblem: conflict ?? (changed
+    activeProfile: version == null || preview || changed || redirected ? null : selectRouterTarget(version, profile),
+    registrationProblem: conflict ?? (redirected
+      ? 'Vite can redirect ' + redirected.specifier + '. Verify the router loaded by the application.'
+      : changed
       ? 'Cannot verify the registered router: ' + changed.specifier + '. ' + changed.build!.reason
       : preview
       ? 'Router registration uses a preview request. The package version does not prove released behavior. Verify the build before selecting a matching frameworkProfile.'

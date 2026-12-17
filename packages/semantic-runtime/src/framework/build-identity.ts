@@ -2,7 +2,7 @@ import path from 'node:path';
 import type { SemanticRuntimeInputReadScope } from '../kernel/project-input.js';
 import type { ProjectPackageEdge } from '../project-analysis/project-module-resolution.js';
 import { entryLayouts, frameworkBuilds } from './build-catalog.js';
-import type { SemanticFrameworkBuild, SemanticFrameworkSelection } from './versions.js';
+import type { SemanticFrameworkBuild, SemanticFrameworkPackage, SemanticFrameworkSelection } from './versions.js';
 
 type Entry = (typeof frameworkBuilds)[string];
 const byPackage = new Map<string, Map<string, Entry>>();
@@ -88,52 +88,56 @@ function publishedEntryLayout(manifest: string | undefined, name: string, versio
   }
 }
 
-/** Vite can select a different development export from the analyzer's
- * production entry. Inspect alternate distributions only on an explicit
- * review. Their absence or drift is a warning, not a change to the live
- * compiler or proof that this app loads the alternative. */
-export function frameworkBuildReview(inputs: SemanticRuntimeInputReadScope, signal?: AbortSignal) {
+/** A conditional export can select a different development file even when
+ * the analyzer resolves the published production entry. Inspect entries
+ * within a single package instance, never execute a resolver or bundler. */
+export function frameworkEntryInspector(inputs: SemanticRuntimeInputReadScope, signal?: AbortSignal) {
   const inspected = new Map<string, readonly string[]>();
-  return (selection: SemanticFrameworkSelection): SemanticFrameworkSelection => {
-    let drift = false;
-    const packages = selection.packages.map(row => {
-      const { name, version, build, manifest, runtimeFile } = row;
-      if (!name || !version || !manifest || !runtimeFile || build?.state !== 'matched') return row;
-      const key = JSON.stringify([manifest, runtimeFile, version]);
-      let issues = inspected.get(key);
-      if (!issues) {
-        const owner = path.dirname(manifest);
-        const found: string[] = [];
-        // Extra conditions may select a new file without changing any of the
-        // four public entry files. Do not follow arbitrary new export targets.
-        if (!publishedEntryLayout(inputs.host.readFile(manifest), name, version)) found.push('package.json');
-        for (const [file, entries] of byPackage.get(name)!) {
-          signal?.throwIfAborted();
-          const candidate = path.join(owner, file);
-          if (candidate === runtimeFile || !Object.values(entries).some(versions => versions.includes(version))) continue;
-          // Don't read through an unexpected redirect outside this owner.
-          if (path.normalize(inputs.host.realpath(candidate)) !== candidate) {
-            found.push(file);
-            continue;
-          }
-          const digest = inputs.readFileContentDigest(candidate);
-          if (!digest || !entries[digest]?.includes(version)) found.push(file);
+  return (row: SemanticFrameworkPackage): SemanticFrameworkPackage => {
+    const { name, version, build, manifest, runtimeFile } = row;
+    if (!name || !version || !manifest || !runtimeFile || build?.state !== 'matched' || build.variantIssues) return row;
+    const key = JSON.stringify([manifest, runtimeFile, version]);
+    let issues = inspected.get(key);
+    if (!issues) {
+      const owner = path.dirname(manifest);
+      const found: string[] = [];
+      // Extra conditions may select a new file without changing any of the
+      // four public entry files. Do not follow arbitrary new export targets.
+      if (!publishedEntryLayout(inputs.host.readFile(manifest), name, version)) found.push('package.json');
+      for (const [file, entries] of byPackage.get(name)!) {
+        signal?.throwIfAborted();
+        const candidate = path.join(owner, file);
+        if (candidate === runtimeFile || !Object.values(entries).some(versions => versions.includes(version))) continue;
+        // Don't read through an unexpected redirect outside this owner.
+        if (path.normalize(inputs.host.realpath(candidate)) !== candidate) {
+          found.push(file);
+          continue;
         }
-        issues = Object.freeze(found);
-        inspected.set(key, issues);
+        const digest = inputs.readFileContentDigest(candidate);
+        if (!digest || !entries[digest]?.includes(version)) found.push(file);
       }
-      if (!issues.length) return row;
-      drift = true;
-      return {
-        ...row,
-        build: {
-          ...build, variantIssues: issues,
-          reason: build.reason + ' Entry settings or other files differ or are missing: ' + issues.join(', ')
-            + '. Check the files selected by the build and dev server.',
-        },
-      };
+      issues = Object.freeze(found);
+      inspected.set(key, issues);
+    }
+    if (!issues.length) return row;
+    return Object.freeze({
+      ...row,
+      build: Object.freeze({
+        ...build, variantIssues: issues,
+        reason: build.reason + ' Entry settings or other files differ or are missing: ' + issues.join(', ')
+          + '. Check the files selected by the build and dev server.',
+      }),
     });
-    return drift ? {
+  };
+}
+
+/** Outside the spelling owner, inspect alternate distributions only in an
+ * explicit review. Drift is not proof the application loaded that file. */
+export function frameworkBuildReview(inputs: SemanticRuntimeInputReadScope, signal?: AbortSignal) {
+  const inspect = frameworkEntryInspector(inputs, signal);
+  return (selection: SemanticFrameworkSelection): SemanticFrameworkSelection => {
+    const packages = selection.packages.map(inspect);
+    return packages.some(row => row.build?.variantIssues?.length) ? {
       ...selection, packages,
       summary: selection.summary + ' Entry settings or alternative files differ. Check which entries actually run.',
     } : selection;

@@ -59,10 +59,13 @@ test('release reviews follow a contextual link and method per authored mount wit
         const link = links.find(row => row.placement?.label === 'App /' + mount)!;
         expect(link).toMatchObject({ status: 'changed', before: expect.stringContaining('click Company'),
           after: expect.stringContaining('writes /' + mount + '/target') });
+        expect(link.after).toContain('Prior href and written URL /target → Company');
         const { start, end } = link.placement!;
         expect(script.slice(start, end)).toBe("{path:'" + mount + "',component:Section}");
         const call = rows.find(row => row.placement?.key === link.placement?.key && row.source?.start === script.indexOf("'/target'"))!;
         expect(call).toMatchObject({ status: 'changed', after: expect.stringContaining('load Local') });
+        expect(call.after).toContain('Prior written URL /target → Company');
+        expect(call.after).not.toContain('Prior href');
         expect(rows.find(row => row.placement?.key === link.placement?.key
           && row.source?.start === script.indexOf("'/target'", script.indexOf('global()')))?.status).toBe('unchanged');
         expect(rows.find(row => row.placement?.key === link.placement?.key
@@ -84,6 +87,72 @@ test('release reviews follow a contextual link and method per authored mount wit
     expect(review(rc2)).toEqual(before);
   } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
 }, 120_000);
+
+test('replay keeps earlier href and written URL distinct, does not navigate a generator, and retires stale targets', async () => {
+  const app = linkedRouterReviewApp();
+  const source = script.replace("{path:'target',component:Company}",
+    "{id:'target',path:'archive',component:Company},{id:'current',path:'target',component:Item}")
+    .replace('class App {}', `class App {
+      router = resolve(IRouter);
+      generated() {return this.router.generatePath('target');}
+    }`);
+  const markup = '<a load="target">Offer</a><au-viewport></au-viewport>';
+  app.save('app.ts', source);
+  app.save('app.html', markup);
+  app.save('section.html', '<au-viewport></au-viewport>');
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
+  try {
+    const projectKey = runtime.workspace.projects[0]!.projectKey;
+    const request = { projectKey, compareTo: 'redesign-2595-a46dfd2565' as const };
+    const rows = () => assessFrameworkMigration(runtime.frameworkReport(request)).rows;
+    const first = rows();
+    const link = first.find(r => r.rule === 'router.link' && r.source?.filePath.endsWith('app.html'))!;
+    expect(link.before).toContain('href /target; click Company');
+    expect(link.after).toContain('copy → Item');
+    expect(link.after).toContain('Prior written URL /archive → Company');
+    const generator = first.find(row => row.source?.start === source.indexOf("'target'", source.indexOf('generated()')))!;
+    expect(generator.after).toContain('Generates');
+    expect(generator.after).not.toContain('Prior ');
+    // Same authored link, different prior address after an unedited
+    // dependency changes. Do not retain it across reads or mutate first.
+    app.save('app.ts', source.replace("path:'archive'", "path:'previous'"));
+    const changed = rows().find(row => row.rule === 'router.link' && row.source?.filePath.endsWith('app.html'))!;
+    expect(changed.after).toContain('Prior written URL /previous → Company');
+    expect(changed.after).not.toContain('/archive');
+    expect(link.after).not.toContain('/previous');
+    app.save('app.ts', source);
+    expect(rows()).toEqual(first);
+    // Same component, address and explicit identity. Opening the address
+    // selects a different mount on the active release, not on the snapshot.
+    const shared = source.replace("path:'archive',component:Company", "path:'archive',component:Item")
+      .replace('generated() {', "show() { return this.router.load({component:'current'}); } generated() {");
+    app.save('app.ts', shared);
+    const reopened = rows().find(row => row.source?.start === shared.indexOf("{component:'current'}"))!;
+    expect(reopened.status).toBe('changed');
+    expect(reopened.before).toContain('reload → Item (different mount, id "target")');
+    expect(reopened.after).not.toContain('different mount');
+  } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
+}, 120_000);
+
+test('returning to older location handling can reinterpret a saved URL twice, not just remove its base once', async () => {
+  const app = linkedRouterReviewApp();
+  const source = script.replace("{path:'target',component:Company}",
+    "{path:'apple',component:Company},{path:'le',component:Item}").replace("basePath:'/'", "basePath:'/app/'");
+  app.save('app.ts', source);
+  app.save('section.html', '<au-viewport></au-viewport>');
+  app.save('app.html', '<a load="/apple">Apple</a><au-viewport></au-viewport>');
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
+  try {
+    const projectKey = runtime.workspace.projects[0]!.projectKey;
+    for (const compareTo of [rc0, rc1] as const) {
+      const { rows } = assessFrameworkMigration(runtime.frameworkReport({ projectKey, compareTo }));
+      const row = rows.find(row => row.rule === 'router.link')!;
+      expect(row.before).toContain('href /app/apple; click Company');
+      expect(row.after).toContain('href /app/le; click Item');
+      expect(row.after).toContain('Prior href and written URL /app/apple → Item');
+    }
+  } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
+}, 90_000);
 
 test('eager recognition ranks the entire chain instead of swallowing a child as a parameter', async () => {
   const app = linkedRouterReviewApp();
