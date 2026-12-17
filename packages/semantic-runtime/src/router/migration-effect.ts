@@ -19,6 +19,8 @@ export interface Effect {
   /** Reopen a URL under this exact interpretation, independently of dispatch.
    * Only a navigation can supply URL evidence, never a generator or native link. */
   readonly enter?: (address: string | null) => Match | null;
+  /** A closed negative is not the same thing as unproved deployment or activation. */
+  readonly misses?: (address: string) => boolean;
 }
 
 function effect(attempt: Attempt, disposition: string, summary: string, fields: Partial<Outcome> = {}): Effect {
@@ -403,14 +405,24 @@ function renderedHref(scope: Placement, path: string, suffix: string, input: Mig
   return address(scope, path, suffix);
 }
 
-function readAddress(resolver: NavigationResolver, root: Placement, value: string, preview: boolean, legacy: boolean): Match | null {
+function readAddress(resolver: NavigationResolver, root: Placement, value: string, preview: boolean, legacy: boolean): Match | 'no-path' | null {
   const prefix = (root.options.basePath ?? '').replace(/\/$/u, '') + (root.options.useUrlFragmentHash ? '/#/' : '/');
   if (!value.startsWith(prefix)) return null;
-  const raw = value.slice(prefix.length);
+  let raw = value.slice(prefix.length);
   if (raw.split(/[?#]/u, 1)[0]!.split('/').some(part => part === '.' || part === '..')) return null;
+  // On startup Router.load receives LocationManager.getPath(), not the
+  // original address. With a non-root history base this result still has
+  // a leading slash. Run the scalar location step just as for an app call.
+  // E.g. /app/apple → /apple → le before #2443, not apple. A fragment
+  // is parsed after base removal and must not itself lose another base.
+  if (!preview && !root.options.useUrlFragmentHash) {
+    raw = location(root, prefix === '/' ? raw : '/' + raw, false).text;
+    if (!raw) return null;
+  }
   try {
     let pick = scalar(resolver, root, raw, preview, null, { browserLegacy: legacy, fallback: !legacy }).attempt;
     if (legacy && pick.kind === 'no-path') pick = scalar(resolver, root, raw, true).attempt;
+    if (pick.kind === 'no-path') return 'no-path';
     return pick.kind === 'match' && !resolver.guarded(pick) && !resolver.implicitChild(pick) ? pick : null;
   } catch (error) {
     if (error instanceof URIError || error instanceof RouteExpressionParseFailure) return null;
@@ -423,9 +435,9 @@ function readAddress(resolver: NavigationResolver, root: Placement, value: strin
  * once per captured root and interpretation, including unresolved entries. */
 function entries(resolver: NavigationResolver, scope: Placement, reading: Reading) {
   const root = rootOf(scope);
-  const reads = resolver.entryReads.get(root) ?? new Map<string, Match | null>();
+  const reads = resolver.entryReads.get(root) ?? new Map<string, Match | 'no-path' | null>();
   resolver.entryReads.set(root, reads);
-  return (value: string | null) => {
+  const lookup = (value: string | null) => {
     if (value == null) return null;
     const key = reading + ':' + value;
     const cached = reads.get(key);
@@ -433,6 +445,13 @@ function entries(resolver: NavigationResolver, scope: Placement, reading: Readin
     const match = readAddress(resolver, root, value, reading !== 'active', reading === 'legacy');
     reads.set(key, match);
     return match;
+  };
+  return {
+    enter: (value: string | null) => {
+      const match = lookup(value);
+      return match === 'no-path' ? null : match;
+    },
+    misses: (value: string) => lookup(value) === 'no-path',
   };
 }
 
@@ -575,7 +594,10 @@ export function evaluate(
     ? 'The redesign is already active. For a release baseline, review the original source with published RC packages and the installed profile.'
     : 'No supported router version is proved at this registration.');
   if (options.registrationProblem != null) return unknown(options.registrationProblem);
-  if (!options.linkOptionsClosed || options.useEagerLoading || options.useUrlFragmentHash == null) {
+  const unsupportedEager = options.useEagerLoading && (inventory || preview || scope.parent || generator(input)
+    || input.slot === 'route' || input.queryParams || input.value.kind !== 'string'
+    || !/^[\w-]+(?:\/[\w-]+)+$/u.test(input.value.value));
+  if (!options.linkOptionsClosed || unsupportedEager || options.useUrlFragmentHash == null) {
     return unknown('Check dynamic router options or the application-wide eager recognizer.');
   }
   if (input.queryParams != null && (input.contract || input.value.kind !== 'string'
@@ -597,13 +619,13 @@ export function evaluate(
   // Entry belongs to the routing context, not to the result of dispatch.
   // A guard can veto this click while a previously issued URL (or a copy
   // under LegacyUrlSyntax) independently selects a different, unguarded page.
-  const enter = generator(input) ? undefined : entries(resolver, scope, reading);
+  const entry = generator(input) ? undefined : entries(resolver, scope, reading);
   try {
-    return enter ? { ...navigation(resolver, input, scope, reading, enter), enter }
+    return entry ? { ...navigation(resolver, input, scope, reading, entry.enter), ...entry }
       : generate(resolver, input, scope, reading);
   } catch (error) {
     if (error instanceof URIError || error instanceof RouteExpressionParseFailure) {
-      return { ...unknown('Malformed or unsupported route expression. Compare the original input at runtime.'), enter };
+      return { ...unknown('Malformed or unsupported route expression. Compare the original input at runtime.'), ...entry };
     }
     throw error;
   }

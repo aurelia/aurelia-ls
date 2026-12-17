@@ -73,10 +73,15 @@ async function bundle(app, { mode, dispatch } = {}) {
     const assets = Object.fromEntries(output.map(file => [file.fileName, digest(file.source ?? file.code)]));
     const proof = { sourceSha256, closure, entrySha256: digest(entry.code), assets };
     if (dispatch) {
-      const editors = chunks.filter(chunk => chunk.isDynamicEntry && chunk.facadeModuleId &&
-        path.normalize(chunk.facadeModuleId) === dispatch.entry);
-      assert.equal(editors.length, 1, 'Expected one lazy entry from the linked shift package');
-      proof.lazy = editors[0].fileName;
+      const editors = chunks.filter(chunk => Object.keys(chunk.modules).some(id => path.normalize(id) === dispatch.entry));
+      assert.equal(editors.length, 1, 'The same physical shift module must occur in exactly one chunk');
+      if (dispatch.onDemand) {
+        assert.ok(editors[0].isDynamicEntry);
+        assert.equal(path.normalize(editors[0].facadeModuleId), dispatch.entry);
+        proof.lazy = editors[0].fileName;
+      } else {
+        assert.ok(editors[0].isEntry);
+      }
     }
     return { output, proof };
   } finally {
@@ -157,6 +162,17 @@ async function dispatchHistory(browser, app, label) {
       if (phase === 'restored') assert.deepEqual(history.restored, history.original);
       else checkShift(label, phase, observed);
     }
+    // The control retains the original editor. Resolve and load it directly
+    // through the package and then relatively, independently of the analyzer.
+    for (const mode of ['linked', 'relative']) {
+      dispatch.start(mode);
+      const { output, proof } = await bundle(app, { dispatch });
+      const observed = await visit(browser, output, page => editShift(page, dispatch.onDemand));
+      checkShift(label, 'original', observed);
+      history[mode] = { proof, ...observed };
+    }
+    assert.notEqual(history.linked.proof.sourceSha256, history.relative.proof.sourceSha256);
+    assert.deepEqual(history.linked.proof.assets, history.relative.proof.assets);
     return history;
   } finally {
     dispatch.dispose();
@@ -194,6 +210,15 @@ function verifyNative(label, { active, disabled, excluded }) {
   const ordinary = [30, null, null];
   const content = [11, 'textContent', true];
   assert.deepEqual(active.text.ops, post ? [content, content, ordinary] : Array(4).fill(ordinary));
+  if (published[label] || label === 'shadow') {
+    // RC.2 detaches the count observer (#2439) but misses the first change
+    // back to the count it cached before detachment. Not a stale app model.
+    const first = { rc0: '2/2/2', rc1: '2/2/2', rc2: '3/3/3', shadow: '2/2/2' }[label];
+    assert.deepEqual(active.counts, [
+      [2, 2, 2, '2/2/2', '2'], [2, 2, 2, null, '2'], [3, 3, 3, null, '3'],
+      [3, 3, 3, '3/3/3', '3'], [2, 2, 2, first, '2'], [1, 1, 1, '1/1/1', '1'],
+    ]);
+  }
   assert.deepEqual(active.array, steps(['a', 'a'], ['a,b', 'a,b'], ['a,b', 'a,b'], [post ? 'a,b,c' : 'a,b', 'a,b,c']));
 }
 

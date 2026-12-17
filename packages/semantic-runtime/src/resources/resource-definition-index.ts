@@ -372,11 +372,11 @@ export class ResourceDefinitionIndex {
     if (reference == null) {
       return null;
     }
-    const byIdentity = this.lookupByTargetIdentity(reference.identityHandle);
-    if (byIdentity != null) {
-      return byIdentity;
-    }
-    return null;
+    if (reference.identityHandle != null) return this.lookupByTargetIdentity(reference.identityHandle);
+    if (reference.moduleKey == null || reference.declarationSourceAddressHandle == null) return null;
+    const matching = this.lookupByModule(reference.moduleKey).filter(definition =>
+      definition.target.declarationSourceAddressHandle === reference.declarationSourceAddressHandle);
+    return matching.length === 1 ? matching[0]! : null;
   }
 
   lookupByDependencyReference(reference: ResourceDependencyReference | null): FullResourceDefinition | null {

@@ -284,7 +284,7 @@ function taskUsage(operations: readonly AureliaToolOperation[]): string {
     '  node au-query.js check --view summary',
     '  node au-query.js check --filePath src/app.html',
     '  node au-query.js framework',
-    '  node au-query.js framework --view packages --packageName @aurelia/router',
+    '  node au-query.js framework --view packages --packageName "@aurelia/router"',
     '  node au-query.js framework --view build',
     '  node au-query.js migration --compareTo 2.0.0-rc.2',
     '  node au-query.js migration --compareTo 2.0.0-rc.2 --area routing --pageSize 0',

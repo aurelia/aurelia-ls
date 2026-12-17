@@ -330,8 +330,8 @@ to `migration`. In expert mode the equivalent detailed views remain on
 
 - Compare a supported release, `installed`, or a named development snapshot
   without changing the project's active profile. The default rule view
-  groups observations by area. Compare one rule at one source range; a
-  rule gap without a source is **not another affected site**. Use
+  groups observations by area. A rule gap without a source is
+  **not another affected site**. Use
   `area`, `status`, or `filePath` to narrow the results. A file selects
   an entire project in `framework`, but filters evidence in `migration`.
   Preserve the selected consumer for an imported source. To inspect a rule
@@ -347,6 +347,43 @@ to `migration`. In expert mode the equivalent detailed views remain on
   A preview package can report the same version as a published RC while
   behaving differently. Inspect the requested and resolved packages, and
   read the [version-selection limits](../../../docs/framework-versions.md).
+
+### Inspect the installation and a shared location in a source build
+
+These selectors require the [source build](../README.md#develop-from-source).
+The 0.4.0 download supports the basic comparison above, not the extra
+package and rule views below.
+
+- **Which package did this import find?** Use `aurelia_framework` with
+  `view: "packages"` and optionally `packageName: "@aurelia/template-compiler"`.
+  The rows describe imports, not unique installations. Check the
+  [matching releases](../../../docs/framework-versions.md#when-the-compiler-matches-more-than-one-release)
+  for the selected JavaScript entry. A blank filtered page doesn't prove
+  the package is absent.
+- **Which rules apply?** The initial framework summary can show a sample.
+  Follow `rulesCall` when offered or ask for `view: "rules"` to page through
+  project rules. An enabled rule doesn't prove that a template uses it.
+- **What else uses this line?** In a release comparison with
+  `aurelia_migration`, use `view: "rules"` and `area: "routing"` for routing
+  results. If a parent changes how a shared link resolves, the same source
+  range can have separate rows with a `placement`. Keep the returned
+  placement with its result. Don't pair rows by label.
+- **Before editing**, compare `selectedCounts` with the project `counts`.
+  A row's `rangeCounts`, when present, includes other readings of that
+  exact range even if a filter hid them. Follow `rangeCall` when offered,
+  or pass `filePath` and an `offset` inside the saved source range without
+  area, status or row filters. That finds all rules covering the offset.
+  Follow `projectCall` to return to the whole project, `packagesCall` for
+  package evidence and `nextCall` for another page of the current selection.
+
+For example, to review the [shipping screen](../../../docs/rc-upgrades.md)
+on RC.0, ask the source CLI what would change on RC.2, then compare
+the reported sites with the behavior after correcting the recipient:
+
+```sh
+node packages/mcp/out/query.js framework --workspaceRoot "/work/store" --view packages --packageName "@aurelia/template-compiler"
+node packages/mcp/out/query.js migration --workspaceRoot "/work/store" --compareTo 2.0.0-rc.2 --status changed
+```
 
 ## Look up offline guidance
 

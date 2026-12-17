@@ -27,17 +27,25 @@ ordinary analysis. Use [the shared release cells](../framework/release-rules.ts)
 
 | Input | Grounded difference |
 |---|---|
-| Bare child with no declared path or id | RC.0 and RC.1 expose a conventional path but no id. RC.2 derives the id too. A child object with an explicit mount path could already derive its id from that path. Static `nav` in the object form is also preserved from RC.2 (#2441). |
-| Deployment base plus hash links | RC.0 excludes the deployment base from rendered `load` and managed `href`; RC.1 applies it to managed `href`; RC.2 applies it to both (#2391, #2443). A copied href is not necessarily the address written after a click. |
+| Bare child with no declared path or id | RC.0 and RC.1 expose a conventional path but no id. RC.2 derives the id too. Even when the URL is unchanged, `getRouteParameters` with `mergeStrategy: 'by-route'` can key the child by id instead of its full context path. A child object with an explicit mount path could already derive its id from that path. Static `nav` in the object form is also preserved from RC.2 (#2441). |
+| Deployment base plus hash links | RC.0 excludes the deployment base from rendered `load` and managed `href`; RC.1 applies it to managed `href`; RC.2 applies it to both (#2368, #2443). Back to the empty hash under a non-root base can also leave the old page visible before RC.2 (#2396). |
+| Rooted string from a child | At base `/`, RC.0/.1 strip the slash from `/target` before selecting the context. A local page can win. RC.2 keeps the root meaning and stops treating `/app` as a prefix of `/apple` (#2443). A generated path or object component bypasses the location-string step. |
+| Encoded parameter in a child URL | For `sales/item/foo%20bar`, the item can receive the same parameter on all three releases. RC.0 can truncate the parent incorrectly; RC.1 can repeat the child segment. RC.2's recognizer keeps child residue encoded (#2401). Check previously issued URLs separately. |
+| Eager loading | RC.0 lacks the option. RC.1 introduces a shared recognizer and a new `parentRoutePath` argument before `traverseChildren` in `createViewportInstructions` (#2355). An exact child may outrank a dynamic parent in the shared graph. |
+| Local context and transition | RC.1 adds `IContextRouter` (#2368). For the same component, path and parameters, an explicit `load` transition plan can start replacing the component or invoking hooks (#2369). This is not a prediction of which guard branch will run. |
+| Component host and lifecycle | A custom `load` receiver gets an instruction tree on RC.0, a string from RC.1 (#2391). RC.2 supports the containerless viewport render location (#2413), restores context nodes after cancellation (#2431), and permits writing `RouteNode.title` in TypeScript (#2427, not a new method). |
 | Empty path parent with configured children | After local id attempts, RC.0/.1 take fallback on full residue; RC.2 can delegate the whole path to the parent layout's child table (#2418). Fallback strings search local ids, then recognized paths (including ancestor paths), before custom elements. |
 | Non-eager, path-backed child component factory | Master at `af62886741` registers parent metadata before invoking the factory (#2556). The factory is deferred until navigation or discovery; its resulting component and hooks may still be unknown. A direct `import()` promise isn't such a factory. |
 | Bare and explicit link strings | Master keeps the RC priority. Only the pinned #2595 proposals (`redesign-2595` at `1f1641b78b` and `redesign-2595-a46dfd2565` at `a46dfd2565`) treat the primary literal as a path and `route:` as identity. An unresolved identity cannot retry as a path. |
 
-`router.link`, `router.convention-id` and `router.lazy-factory` observations use source ranges, not
-handles from another interpretation. A different physical runtime-html instance at the router and
-the app, or a missing/incompatible recognizer, prevents a link prediction. Repair the dependency
-graph first. The comparison covers simple static root links on an unconditional viewport, not
-every factory, alias, redirect, application base, guard, page-history policy or user bookmark.
+Each side of the [release review](navigation-observations.ts) uses its own materialized tables
+and the same placement and dispatch machinery as the inventory. Where the source chain is
+proved, the key uses the registration and every authored mount, not the label, observation
+order or a generation handle. One shared operation can therefore have separate readings even
+when the route labels coincide. A different physical runtime-html instance, an incompatible
+recognizer or conflicting entry evidence prevents automatic predictions for that registration.
+Prefer explicit uncertainty for a live receiver, guard, dynamic input, alias-dependent address,
+or a layout the graph cannot close. The report is not a deployment or bookmark validity check.
 The proposal interprets supported literal slots at the router instruction boundary. It does not
 claim a replacement typecheck or compiler bindable surface; compound and bound inputs requiring
 different lowering remain open. No change to a project's AOT ABI is implied.
@@ -58,7 +66,7 @@ a concrete saved-address reading. Neither pin runs a second cursor-specific reso
 - The [imperative walk](imperative.ts) proves TS/JS receivers, calls and guard return sites without
   executing them. One physical site may occur in multiple [placements](migration-context.ts);
   these are distinct even when owners, friendly labels or source text are identical.
-  With an installed and active RC.2 router, a scalar string `load` may include an explicit
+  With an installed and active published router, a scalar string `load` may include an explicit
   `queryParams` object of literal strings. The router appends these to any existing query
   (including repeated keys) before the fragment. This is URL evidence, not substitution
   for a route parameter. Dynamic bags, mixed history or fragment options, instruction

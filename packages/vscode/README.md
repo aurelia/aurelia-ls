@@ -375,6 +375,10 @@ even if the editor found no place to compare it. Coverage varies by version,
 particularly for RC.0. Comparing doesn't install anything or change the
 diagnostics you see as you edit.
 
+For a [worked RC upgrade and rollback](https://github.com/aurelia/aurelia-ls/blob/main/docs/rc-upgrades.md),
+change the name on a shipping label. One release shows the right name
+but misses the correction. Another records the change but shows the buyer.
+
 In the source build, **Show active file only** lists just the sites located
 in that file. Go **Back to whole app** to check other consumers and gaps.
 The same line can have different effects in two routes. **Open Placement**

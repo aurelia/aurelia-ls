@@ -184,6 +184,15 @@ installs packages or writes source.
    dependency can use a nested compiler, not the one at the workspace root.
    Resolution alone does not establish registration or execution.
 
+   **In a [source build](../README.md#develop-from-source) with `--expert`**,
+   you can also use `view: "packages"` with the workspace and project key
+   and an optional `packageName`, for example `"@aurelia/template-compiler"`.
+   Omit `compareTo` and `sourceFilePaths`. Check the
+   [selected entry](../../../docs/framework-versions.md#when-the-compiler-matches-more-than-one-release)
+   under each importer. The published 0.4.0 expert server uses
+   `view: "framework"` for package resolution and doesn't have this
+   separate view.
+
    `active.profile` is the current **interpretation**. Normally it is
    `installed`, using supported published versions. An explicit development
    profile can be active even when the installed manifest still says RC.2.

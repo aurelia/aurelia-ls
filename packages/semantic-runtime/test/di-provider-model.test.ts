@@ -9,6 +9,8 @@ import {
   type SemanticApp,
   type SemanticRuntime,
 } from '../src/api/runtime.js';
+import type { SemanticRuntimeCompositionResult, SemanticTemplateCompilationResult } from '../src/api/contracts.js';
+import { isStaticCallInvocationOccurrence } from '../src/evaluation/invocation.js';
 import { AppTaskSlot } from '../src/configuration/app-task.js';
 import {
   aureliaContainerEvaluationForValue,
@@ -269,7 +271,7 @@ describe('DI provider model', () => {
     const admissions = app.emission.configuration.readConfiguration().registrationAdmissions;
     const configuration = app.emission.configuration.readConfiguration();
     const world = app.emission.appWorld.diWorld;
-    const defaultRegistration = admissions.find((admission) =>
+    const defaultRegistration = admissions.find((admission): admission is ResolverRegistrationAdmission =>
       admission instanceof ResolverRegistrationAdmission
       && admission.strategy === RegistrationStrategy.Singleton
       && admission.targetKey?.localName === 'IFoo'
@@ -314,7 +316,8 @@ describe('DI provider model', () => {
     const world = app.emission.appWorld.diWorld;
     const callbackSlot = world.resolverSlots.find((slot) => resolverKeyName(slot) === 'callback-service');
     const cachedCallbackSlot = world.resolverSlots.find((slot) => resolverKeyName(slot) === 'cached-callback-service');
-    const admissions = app.emission.configuration.readConfiguration().registrationAdmissions;
+    const admissions = app.emission.configuration.readConfiguration().registrationAdmissions
+      .filter(admission => admission instanceof ResolverRegistrationAdmission);
     const callbackProvider = admissions.find((admission) => admission.targetKey?.localName === 'callback-service')
       ?.registeredValue?.identityHandle ?? null;
     const cachedCallbackProvider = admissions.find((admission) => admission.targetKey?.localName === 'cached-callback-service')
@@ -809,9 +812,10 @@ describe('DI provider model', () => {
       'IValidationMessageProvider',
       'I18nKeyConfiguration',
     ]));
-    expect(world.diWorld.resolverSlots.find((slot) =>
+    const provider = world.diWorld.resolverSlots.find((slot) =>
       resolverKeyName(slot) === 'IValidationMessageProvider'
-    )?.resolver?._state?.localName).toBe('LocalizedValidationMessageProvider');
+    )?.resolver;
+    expect(provider instanceof Resolver && provider._state?.localName).toBe('LocalizedValidationMessageProvider');
     expect(world.diWorld.factorySlots).toHaveLength(1);
     expect(world.diWorld.appTasks).toEqual([
       expect.objectContaining({
@@ -1674,10 +1678,10 @@ describe('DI provider model', () => {
       runtimeChildContainers: expectedChildContainers,
       runtimeChildContextResolverSlots: expectedContextSlots,
     });
-    const templateRows = app.ask({
+    const templateRows = (app.ask({
       kind: 'template-compilations',
       page: { size: 100 },
-    }).value.rows;
+    }).value as SemanticTemplateCompilationResult).rows;
     expect(templateRows).toHaveLength(expectedByDefinition.size);
     for (const row of templateRows) {
       const expected = expectedByDefinition.get(row.definitionName);
@@ -1689,10 +1693,10 @@ describe('DI provider model', () => {
       });
     }
 
-    const compositionRows = app.ask({
+    const compositionRows = (app.ask({
       kind: 'runtime-compositions',
       page: { size: 100 },
-    }).value.rows;
+    }).value as SemanticRuntimeCompositionResult).rows;
     const composedContainers = resources.reduce(
       (total, resource) => total + resource.runtimeAnalysis.runtimeComposition.childContainers.length,
       0,
@@ -1725,6 +1729,7 @@ describe('DI provider model', () => {
 
     expect(contextSlots.length).toBeGreaterThan(0);
     expect(contextSlots.every((slot) => {
+      if (slot.container.productHandle == null) return false;
       const container = containersByProduct.get(slot.container.productHandle) ?? null;
       return container?.readResolverSlots(slot.keyIdentityHandle).includes(slot) === true;
     })).toBe(true);
@@ -1974,7 +1979,7 @@ function assertExactConfigurationCausality(
     }
   }
 
-  expect(producerClaims.filter((claim) => producedProductHandles.includes(claim.objectHandle)))
+  expect(producerClaims.filter((claim) => producedProductHandles.some(handle => handle === claim.objectHandle)))
     .toHaveLength(producedProductHandles.length);
 }
 
@@ -2019,7 +2024,7 @@ function activateNamedSite(
     throw new Error(`Expected an evaluated source for ${name}.`);
   }
   const invocation = source.evaluation.invocations.find((candidate) => candidate.node === sourceNode);
-  if (invocation == null) {
+  if (invocation == null || !isStaticCallInvocationOccurrence(invocation)) {
     throw new Error(`Expected an invocation occurrence for ${name}.`);
   }
   return session.activateInvocationArgument(

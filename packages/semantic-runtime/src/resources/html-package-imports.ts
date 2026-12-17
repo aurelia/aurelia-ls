@@ -40,10 +40,8 @@ export class HtmlPackageImports {
     const name = packageNameForBareModuleSpecifier(specifier);
     if (!name || /[?#:\\!]|\.[^/]+$/u.test(specifier)) return noExports;
     const project = this.project;
-    const host = this.host ??= new FileSystemEvaluationModuleSourceHost(
-      project.rootDir, project.inputGeneration.host, project.compilerOptions.options,
-      this.options.moduleResolutionPolicy, project.authoredSources,
-      fileName => project.compilerOptions.optionsForFile(fileName),
+    const host = this.host ??= FileSystemEvaluationModuleSourceHost.forProject(
+      project, project.inputGeneration.host, this.options.moduleResolutionPolicy,
     );
     const key = host.resolveRuntimePackageSource(template.path, specifier);
     if (key == null) return noExports;

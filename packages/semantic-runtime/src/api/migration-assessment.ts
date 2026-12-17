@@ -493,15 +493,20 @@ export function assessFrameworkMigration(
   if (installed.preview) {
     limitations.push('A dependency requests a PR build. Verify the installed revision before relying on a release or snapshot comparison.');
   }
+  if (installed.remapped?.length) {
+    limitations.push('Vite aliases may redirect ' + installed.remapped.join(', ')
+      + '. Check the modules loaded by the build and dev server, not just the resolved package files.');
+  }
   if (installed.variantIssues) {
-    limitations.push('An alternative package entry is missing or changed. The comparison uses the analyzer’s selection; check which files the app actually loads.');
+    limitations.push('Entry settings or alternative files differ from the published package. The comparison uses the analyzer’s selection; check which files the app actually loads.');
   }
   if (installed.conflicts) limitations.push('Installed implementation does not match the advertised release. Check the resolved entry and its importer.');
   if (installed.unverified) limitations.push('Some package references lack comparable implementation evidence. Check the reported paths.');
   if (installed.unresolved) limitations.push('Missing, unsupported or unresolved package references: ' + installed.unresolved + '.');
   if (answer.coverage === SemanticRuntimeAnswerCoverage.Truncated) limitations.push('The underlying analysis was truncated.');
   const open = answer.coverage !== SemanticRuntimeAnswerCoverage.Complete || !observed.size || total.gap > 0 || total.unknown > 0
-    || installed.unresolved > 0 || installed.conflicts > 0 || installed.preview || !!installed.variantIssues || openRules > 0;
+    || installed.unresolved > 0 || installed.conflicts > 0 || installed.unverified > 0 || installed.multipleCopies.length > 0
+    || installed.preview || !!installed.remapped?.length || !!installed.variantIssues || openRules > 0;
   const findings = observed.size === 0 ? empty
     : total.changed + ' changed, ' + total.unknown + ' unresolved, ' + total.unchanged + ' confirmed unchanged rule sites.';
   const summary = direction + ': ' + findings + ' Rule gaps: ' + total.gap + '. Coverage: '

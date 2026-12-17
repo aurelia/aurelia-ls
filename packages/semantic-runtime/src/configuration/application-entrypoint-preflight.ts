@@ -217,13 +217,10 @@ export function readSemanticApplicationEntrypointSourcePreflight(
     }
 
     const entryModuleKeys = syntax.map((source) => normalizeModuleKey(source.sourcePath));
-    const host = new FileSystemEvaluationModuleSourceHost(
-      project.rootDir,
+    const host = FileSystemEvaluationModuleSourceHost.forProject(
+      project,
       inputReadScope.host,
-      project.compilerOptions.options,
       moduleResolutionPolicy,
-      project.authoredSources,
-      fileName => project.compilerOptions.optionsForFile(fileName),
     );
     const graph = buildEvaluationModuleGraphForEntries(entryModuleKeys, host).graph;
     const reachability = entryModuleKeys.map((entryModuleKey) => ({

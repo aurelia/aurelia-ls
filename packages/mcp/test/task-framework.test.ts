@@ -96,7 +96,7 @@ test('framework task leads with project-wide sites, keeps rule gaps and binds it
   expect(page.text).toContain('JS candidate: app/node_modules/aurelia/index.js');
   expect(page.text).toContain('Build: matched [2.0.0-rc.0, 2.0.0-rc.1]. Shared entry.');
   expect(page.text).toContain('Build: conflict [2.0.0-rc.2]. Other release.');
-  expect(page.text).toContain('preview request');
+  expect(page.text).toContain('preview request; URL withheld');
   expect(page.text).toContain('Type only');
   expect(page.text).not.toContain('sibling.html');
   expect((page.answer.value as typeof evidence.value).active.packages[0]).toEqual(conflict);

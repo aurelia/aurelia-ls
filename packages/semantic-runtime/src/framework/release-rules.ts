@@ -319,20 +319,32 @@ function selectRule(
         && matched.some(parent => parent.runtimeFile === row.importer))
       : [];
     const alteredKernel = kernels.some(row => row.previewRequest || changed(row));
+    // A configured bundler alias can divert either the implementation or
+    // the import that selected it. Never borrow remaps from another root.
+    const remapped = [...matched, ...kernels].find(row => row.viteRemap)
+      ?? (role === 'compiler' && rows.find(row => row.viteRemap && (row.name === 'aurelia' || row.name === html)));
     const versions = new Set(matched.map(row => row.version));
     const version = matched[0]?.version;
     const complete = owners.every(name => matched.some(row => row.name === name))
       && (role !== 'tooling' || matched.every(row => row.runtimeFile != null))
       && matched.every(row => row.status === 'resolved' || row.status === 'unsupported');
-    if (!preview && !conflict && !alteredKernel && complete && versions.size === 1 && version != null) {
+    if (!preview && !conflict && !alteredKernel && !remapped && complete && versions.size === 1 && version != null) {
       enabled = published.get(version)?.[id];
     }
-    basis = preview ? 'preview dependency requested; the advertised version does not establish release behavior'
+    basis = remapped ? 'Vite can redirect ' + remapped.specifier + '; verify the build and dev server'
+      : preview ? 'preview dependency requested; the advertised version does not establish release behavior'
       : conflict ? 'implementation does not match the advertised release; verify the installed build'
       : alteredKernel ? 'the compiler uses an unverified kernel implementation'
       : !complete ? 'missing or unresolved package evidence'
       : versions.size !== 1 ? 'mixed installed versions'
       : enabled == null ? 'unverified installed version' : 'installed ' + version;
+    if (enabled != null && id === 'let-underscores'
+      && [...matched, ...kernels].some(row => row.build?.state === 'unavailable' || row.build?.variantIssues?.length)) {
+      return Object.freeze({
+        ...describeRule(id, enabled, effective, basis),
+        unverifiedTarget: true,
+      });
+    }
   }
   return describeRule(id, enabled, effective, basis);
 }
@@ -393,6 +405,7 @@ function summarize(
     profile, label, revision: frameworkRevision(profile), packages, rules: Object.freeze(selected),
     observations: Object.freeze([]),
     summary: label + '. ' + installed + '; ' + unknown + ' of ' + selected.length + ' rules unresolved.'
+      + (packages.some(row => row.viteRemap) ? ' Vite aliases may redirect imports. Check the build and dev server.' : '')
       + (preview ? ' A dependency requests a PR build. Check the actual revision; the manifest version may describe an older release.' : '')
       + (conflicts ? ' Some implementations differ from the advertised release. Check the owning importers.' : '')
       + (multipleCopies.length === 0 ? '' : ' Found multiple physical copies of ' + multipleCopies.join(', ') + '. Check which modules the build loads.')

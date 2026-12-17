@@ -60,7 +60,7 @@ export interface SemanticFrameworkBuild {
   readonly state: 'matched' | 'conflict' | 'unrecognized' | 'unavailable';
   readonly matches: readonly string[];
   readonly reason: string;
-  /** Review-only: other published entries with different or missing
+  /** Entry settings or other published entries with different or missing
    * content. Not evidence of which branch a bundler executed. */
   readonly variantIssues?: readonly string[];
 }
@@ -76,6 +76,8 @@ export interface SemanticFrameworkPackage {
   readonly requested: string | null;
   /** The importing manifest explicitly requests a PR build. The URL itself is private. */
   readonly previewRequest?: true;
+  /** A reachable bundler alias can divert this particular import. */
+  readonly viteRemap?: 'build' | 'serve' | 'both';
   readonly name: string | null;
   readonly version: string | null;
   readonly manifest: string | null;
@@ -91,6 +93,9 @@ export interface SemanticFrameworkPackage {
 export interface SemanticFrameworkRule {
   readonly id: string;
   readonly basis?: 'installed' | 'explicit';
+  /** The selected spelling can be described, but not used to authorize an
+   * edit when another runtime entry could bind the same name differently. */
+  readonly unverifiedTarget?: true;
   readonly state: 'enabled' | 'disabled' | 'unknown';
   readonly explanation: string;
 }

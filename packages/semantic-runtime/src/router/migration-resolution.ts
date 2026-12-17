@@ -67,7 +67,7 @@ function sourceForMatch(route: RouteConfigModel, match: Destination['match'], pa
 /** Resolve in one placement, against the existing config, endpoint and viewport
  * products. No additional application, checker, DI registration or parser execution. */
 export class NavigationResolver {
-  readonly entryReads = new Map<Placement, Map<string, Match | null>>();
+  readonly entryReads = new Map<Placement, Map<string, Match | 'no-path' | null>>();
   private readonly children = new Map<Placement, Map<RouteConfigModel, Placement[]>>();
   private readonly agentViewports = new Map<IdentityHandle, Set<IdentityHandle | null>>();
 
@@ -227,6 +227,7 @@ export class NavigationResolver {
       const byId = this.identity(scope, text, {}, viewport, preview, false, false);
       if (byId.kind !== 'no-id' && byId.kind !== 'parameters') return byId;
     }
+    if (scope.options.useEagerLoading) return this.eagerPath(scope, text);
     const hit = this.index.app.routeRecognition.matchPrefix(scope.table, text);
     const allResidue = text.length > 0 && hit?.residue === text;
     if (oldGrammar && slash >= 0 && (hit == null || allResidue)) {
@@ -269,6 +270,32 @@ export class NavigationResolver {
       if (fallback != null) return fallback;
     }
     return { kind: 'no-path', reason: `No path "${text}" matches in ${scope.label}.` };
+  }
+
+  /** Only a closed root path enters this lane. Follow the actual shared
+   * recognizer's ranked chain, not the first segment of the input. */
+  private eagerPath(root: Placement, text: string): Attempt {
+    const chain = this.index.app.routeRecognition.matchChain(root.table, text);
+    if (!chain?.length || root.parent) return open('Check the eager recognizer and fallback at runtime.');
+    let scope = root;
+    let guarded = false;
+    for (const part of chain) {
+      const config = this.index.configs.get(part.config);
+      if (!scope.closed || !config || !scope.children.includes(config) || part.residue
+        || (config.viewport != null && config.viewport !== 'default')
+        || scope.viewports.length !== 1 || scope.viewports[0]?.name !== 'default') {
+        return open('The eager recognizer needs a closed mount chain with one ordinary viewport per level.');
+      }
+      const params = Object.fromEntries(part.parameters.flatMap(p => p.value == null ? [] : [[p.name, p.value]]));
+      const pick = this.select(scope, config, 'path', part.endpoint.path, part.path, params, null, false);
+      if (pick.kind !== 'match') return pick;
+      guarded ||= this.guarded(pick);
+      if (part === chain.at(-1)) return { ...pick, guarded, scope: root, path: text };
+      const nested = this.child(pick);
+      if (!nested) return open('The eager match has no single child context.');
+      scope = nested;
+    }
+    return open('No resolved eager destination.');
   }
 
   private descend(

@@ -24,6 +24,9 @@ test('computed factory and watch method type changes are not inferred from spell
     const decorator = runtime.computed('name');
     const generic = make<Person>('name');
     @observe('name', () => {})
+    @observe('name', 'changed')
+    @observe('name', 'noArgs')
+    @observe('name', 'name')
     class Person {
       name = 'Ada';
       @make('name') method() { return this.name; }
@@ -50,7 +53,8 @@ test('computed factory and watch method type changes are not inferred from spell
       const computed = ['Factory>', 'computed(', 'make<Person>', "make('name') method"].map(text => script.indexOf(text));
       expect(offsets(factory)).toEqual(computed);
       expect(offsets(universal)).toEqual(computed);
-      expect(offsets(watch)).toEqual([script.indexOf('observe((vm: Person)')]);
+      expect(offsets(watch)).toEqual([script.indexOf("observe('name', 'changed')"), script.indexOf('observe((vm: Person)')]);
+      expect(sites(watch).some(row => row.before?.includes('named watch callback'))).toBe(true);
       const old = compareTo !== '2.0.0-rc.2';
       expect(sites(watch).concat(sites(universal)).every(row =>
         row.area === 'declarations' && row.status === (old ? 'changed' : 'unchanged'))).toBe(true);

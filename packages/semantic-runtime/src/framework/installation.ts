@@ -8,6 +8,10 @@ export interface SemanticFrameworkInstallation {
   readonly linked: boolean;
   readonly preview: boolean;
   readonly multipleCopies: readonly string[];
+  /** Distinct selected runtime paths also shipped in another RC. */
+  readonly sharedEntries?: number;
+  /** Resolved package names a configured Vite alias can redirect. */
+  readonly remapped?: readonly string[];
   /** Counts refer to importer edges, not unique files or rules. */
   readonly unverified: number;
   readonly conflicts: number;
@@ -22,6 +26,8 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
   const versions = new Set<string>();
   const manifests = new Map<string, string>();
   const copies = new Set<string>();
+  const shared = new Set<string>();
+  const aliases = new Set<string>();
   const variants = new Set<string>();
   let unresolved = 0, unverified = 0, conflicts = 0;
   let linked = false, preview = false;
@@ -30,10 +36,12 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
     if (edge.status !== 'resolved') ++unresolved;
     linked ||= edge.linked;
     preview ||= edge.previewRequest === true;
+    if (edge.viteRemap) aliases.add(edge.specifier);
     if (edge.status === 'mismatch') continue;
     if (edge.version != null) versions.add(edge.version);
     if (edge.build?.state === 'unrecognized' || edge.build?.state === 'conflict') ++conflicts;
     else if (edge.build?.state !== 'matched') ++unverified;
+    else if (edge.runtimeFile && edge.build.matches.length > 1) shared.add(canonicalTypeSystemPath(edge.runtimeFile));
     if (!edge.manifest || !edge.name) continue;
     const owner = canonicalTypeSystemPath(edge.manifest);
     for (const file of edge.build?.variantIssues ?? []) variants.add(JSON.stringify([owner, file]));
@@ -43,6 +51,7 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
   }
   const sorted = [...versions].sort();
   const multipleCopies = [...copies].sort();
+  const remapped = [...aliases].sort();
   const summary = [
     sorted.length === 0 ? 'No established installed version.'
       : sorted.length > 1 ? 'Mixed installed versions: ' + sorted.join(', ') + '.'
@@ -51,8 +60,11 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
     ...(preview ? ['A dependency requests a preview build.'] : []),
     ...(unresolved ? ['Unresolved package references: ' + unresolved + '.'] : []),
     ...(conflicts ? ['Implementation conflicts: ' + conflicts + '.'] : []),
-    ...(variants.size ? ['Other entry files missing or changed: ' + variants.size + '.'] : []),
+    ...(remapped.length ? ['Vite may redirect ' + remapped.join(', ') + '.'] : []),
+    ...(shared.size ? ['Selected JS entries shared across releases: ' + shared.size + '.'] : []),
+    ...(variants.size ? ['Entry settings or alternative files missing or changed: ' + variants.size + '.'] : []),
     ...(unverified ? ['Unverified implementation references: ' + unverified + '.'] : []),
   ].join(' ');
-  return { versions: sorted, multipleCopies, unresolved, linked, preview, unverified, conflicts, variantIssues: variants.size, summary };
+  return { versions: sorted, multipleCopies, unresolved, linked, preview, unverified, conflicts,
+    sharedEntries: shared.size, remapped, variantIssues: variants.size, summary };
 }

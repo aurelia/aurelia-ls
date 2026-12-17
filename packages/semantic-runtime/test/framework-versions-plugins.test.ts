@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test } from 'vitest';
 
@@ -41,6 +42,57 @@ const markup = [
   ...declarations.map(declaration => '<div virtual-repeat.for="' + declaration + '"></div>'),
   '<div repeat.for="ignored of products; gap: 10"></div>',
 ].join('\n');
+
+test('a replaced declaration cannot certify a match by retaining the package version', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'au-plugin-contracts-'));
+  const put = (file: string, value: string | object) => {
+    const target = path.join(root, file);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, typeof value === 'string' ? value : JSON.stringify(value));
+  };
+  put('package.json', { name: 'review', private: true, type: 'module' });
+  put('tsconfig.json', { compilerOptions: { module: 'ESNext', moduleResolution: 'Bundler', types: [] }, include: ['src'] });
+  put('src/main.ts', `
+    import type { DialogOpenPromise } from '@aurelia/dialog';
+    import type { PropertyRule } from '@aurelia/validation';
+    declare const dialog: DialogOpenPromise;
+    declare const rule: PropertyRule<object, number>;
+    dialog.whenClosed();
+    rule.satisfies(n => n > 0);`);
+  const version = '2.0.0-rc.2';
+  for (const name of ['@aurelia/dialog', '@aurelia/validation']) {
+    put('node_modules/' + name + '/package.json', { name, version, types: 'index.d.ts' });
+  }
+  const install = (old: boolean) => {
+    put('node_modules/@aurelia/dialog/index.d.ts', `
+      interface DialogCloseResult { status: string }
+      export interface DialogOpenPromise {
+        ${old ? 'whenClosed<T, U>(done?: (v: DialogCloseResult) => T, reject?: (err: unknown) => U): Promise<T | U>;'
+          : 'whenClosed(): Promise<DialogCloseResult>;'}
+      }`);
+    put('node_modules/@aurelia/validation/index.d.ts', `
+      type RuleCondition<T = object, V = any> = (value: V, object?: T) => boolean;
+      export interface PropertyRule<T, V> {
+        satisfies(test: RuleCondition${old ? '' : '<T, V>'}): this;
+      }`);
+  };
+  install(false);
+  const runtime = await createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root' });
+  const projectKey = runtime.workspace.projects[0]!.projectKey;
+  const inspect = () => assessFrameworkMigration(runtime.frameworkReport({ projectKey, compareTo: version }))
+    .rows.filter(row => row.source).map(row => [row.rule, row.status]).sort();
+  try {
+    const original = inspect();
+    expect(original).toEqual([['dialog-when-closed', 'unchanged'], ['validation-typed-rules', 'unchanged']]);
+    install(true);
+    expect(inspect()).toEqual([['dialog-when-closed', 'unknown'], ['validation-typed-rules', 'unknown']]);
+    install(false);
+    expect(inspect()).toEqual(original);
+  } finally {
+    runtime.retireWorkspaceIncarnation();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 90_000);
 
 test('compare admitted virtual iterator lowering and plugin declarations, not similarly named calls or core repeat', async () => {
   const overlay = new MutableProjectSourceOverlay();

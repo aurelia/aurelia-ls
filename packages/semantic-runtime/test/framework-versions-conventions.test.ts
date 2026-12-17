@@ -4,7 +4,8 @@ import path from 'node:path';
 import { afterEach, expect, test } from 'vitest';
 
 import { createSemanticRuntime, type SemanticApp } from '../src/api/runtime.js';
-import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
+import { MetadataFrameworkHost } from './framework-package-fixture.js';
+import { SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
 import { HydrateAttributeInstruction } from '../src/template/instruction-ir.js';
 import { MutableProjectSourceOverlay } from './support/incremental-conformance.js';
 
@@ -83,7 +84,7 @@ async function fixture(version = rc2, profile: 'installed' | typeof master = 'in
   const overlay = new MutableProjectSourceOverlay();
   const runtime = await createSemanticRuntime({
     workspaceRoot,
-    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(overlay)),
+    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new MetadataFrameworkHost(overlay)),
   });
   return {
     runtime,
