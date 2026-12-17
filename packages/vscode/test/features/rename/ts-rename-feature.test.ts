@@ -735,7 +735,7 @@ describe("RenameFeature", () => {
     expect(h.warnings.at(-1)).toContain("changed");
   });
 
-  test("puts the let-specific next action before clipped details without letting the native provider take over", async () => {
+  test("distinguishes an earlier let veto from a fresh refusal even while the old toast is visible", async () => {
     const h = createContext();
     await activateFeature(h.ctx);
     const provider = h.providers[0]!;
@@ -749,10 +749,17 @@ describe("RenameFeature", () => {
     vi.mocked(h.ctx.lsp.prepareTemplateRename).mockRejectedValueOnce(failure);
     expect(await provider.prepareRename(document, position)).toBeDefined();
     expect(await provider.provideRenameEdits(document, position, "reserveGate")).toEqual(new StubWorkspaceEdit());
-    expect(h.warnings[0]).toMatch(/^No rename: uncertain <let>\. Run Review Framework Version\./u);
+    expect(h.warnings[0]).toMatch(/^First check: uncertain <let>\. Rename blocked for “gateCode”/u);
     expect(h.warnings[0]).toContain(detail);
-    expect(h.warnings.at(-1)).toEqual(h.warnings[0]);
+    expect(h.warnings.at(-1)).toMatch(/^No rename to “reserveGate”: uncertain <let> \(first check\)\./u);
+    expect(h.warnings.at(-1)).toContain("“gateCode” in app.html");
+    expect(h.warnings.at(-1)).toContain("Run Aurelia: Review Framework Version.");
     expect(h.ctx.lsp.renameTemplate).not.toHaveBeenCalled();
+
+    vi.mocked(h.ctx.lsp.renameTemplate).mockRejectedValueOnce(failure);
+    expect(await provider.provideRenameEdits(document, position, "otherGate")).toEqual(new StubWorkspaceEdit());
+    expect(h.warnings.at(-1)).toMatch(/^No rename to “otherGate”: uncertain <let>\. Source: “gateCode”/u);
+    expect(h.warnings.at(-1)).toContain(detail);
   });
 
   test("attributes a declaration veto to its exact subject and remembers it only for that attempt", async () => {
