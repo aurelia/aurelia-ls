@@ -77,7 +77,7 @@ and comparisons see [framework versions](../../docs/framework-versions.md).
 ## Dispatch counter: when the edited field looks right
 
 The [linked editor](dispatch/vendor/shift/) uses explicit component metadata and no
-type declarations. In a temporary child of each published fixture, the [staging helper](../../scripts/release-versions-dispatch.mjs)
+declaration files. In a temporary child of each published fixture, the [staging helper](../../scripts/release-versions-dispatch.mjs)
 links `@dispatch/shift` to `vendor/shift`. Its Aurelia imports resolve through that
 fixture's installation. The harness requires an actual split entry from the linked
 source, absent on page load and requested when the editor opens.
@@ -110,6 +110,14 @@ and `dispatch.relative`). Only the import changes: `@dispatch/shift` versus
 presence in the entry chunk, identical emitted assets and the same edits and
 payload. Do not compare the two source hashes for equality; if those match,
 the test did not switch inputs. Neither startup depends on the click listener.
+
+The service is resolved once and never replaced. Its JS field declares that
+contract with `@readonly`; the annotation does not freeze a value at runtime.
+`save('mutable')` removes just that declaration on the linked startup. The
+browser must still get the same code and writes, but the analyzer must mark
+both readings of the watch **unknown**: a writable field could hold a different
+service by the time the editor starts. `save('original')` restores the contract.
+Do not treat an omitted watch as evidence of that uncertainty.
 
 To replay the inputs with an editor or MCP, import `stageDispatch` from the
 [helper](../../scripts/release-versions-dispatch.mjs) and call it in a fresh,

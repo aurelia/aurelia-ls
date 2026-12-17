@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { activeControls, assertRuns, checkPublishedPackage, nativeMatrix, nativePlan } from './release-versions-matrix.mjs';
 import { checkShift, stageDispatch } from './release-versions-dispatch.mjs';
-import { checkComparison, checkDirections } from './release-versions-compare.mjs';
+import { checkComparison, checkDirections, checkMutableWatch } from './release-versions-compare.mjs';
 
 const versions = ['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2'];
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -112,6 +112,11 @@ test('a linked JS edit can be isolated from the row fix, and both can be undone'
     template: readFileSync(path.join(dispatch.root, 'node_modules/@dispatch/shift/shift.html'), 'utf8'),
   });
   const before = read();
+  assert.match(before.script, /\/\*\* @readonly \*\/\r?\n  observation = resolve\(IObservation\);/);
+  dispatch.save('mutable');
+  assert.deepEqual(read(), { ...before, script: before.script.replace(/  \/\*\* @readonly \*\/\r?\n/, '') });
+  dispatch.save('original');
+  assert.deepEqual(read(), before);
   dispatch.save('tracking');
   assert.deepEqual(read(), { ...before, script: before.script.replace('immediate: false', 'immediate: true') });
   const tracking = read();
@@ -183,4 +188,17 @@ test('a plausible change can still describe a different target than the one inst
   assert.throws(() => checkDirections(pairs.slice(1), native), /Missing or unexpected comparison/);
   pairs[1].repeat.proposed = 'other';
   assert.throws(() => checkDirections(pairs, native), /inconsistent target repeat/);
+});
+
+test('a writable watch reference needs evidence of uncertainty on both sides, not silence or a match', () => {
+  const rule = 'observation-watch-immediate';
+  const source = { filePath: 'index.js', start: 5, end: 100 };
+  const open = { observations: [{ ...source, rule, state: 'unknown' }] };
+  const assessment = { rows: [{ rule, source, status: 'unknown' }] };
+  const report = { active: open, proposed: open, changes: [], unchanged: [] };
+  assert.equal(checkMutableWatch(source, report, assessment).status, 'unknown');
+  const known = { observations: [{ ...source, rule, state: 'known' }] };
+  assert.throws(() => checkMutableWatch(source, { ...report, active: known }, assessment), /Mutable watch/);
+  assert.throws(() => checkMutableWatch(source, { ...report, proposed: { observations: [] } }, assessment), /Expected one/);
+  assert.throws(() => checkMutableWatch(source, { ...report, unchanged: open.observations }, assessment));
 });
