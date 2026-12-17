@@ -159,6 +159,9 @@ test('stdio: discover versions, compare the selected root, reject stale evidence
     const listed = await client.listTools();
     const tool = listed.tools.find(tool => tool.name === projectTool)!;
     expect(tool.description).toContain('view=framework');
+    expect(tool.description).toContain('view=packages');
+    expect(client.getInstructions()).toContain('including for routing');
+    expect(client.getInstructions()).toContain('pre-merge #2595');
     expect(client.getInstructions()).toContain('compareTo');
     const keyByRoot = new Map<string, string>();
     let cursor: string | null | undefined;

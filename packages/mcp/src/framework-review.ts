@@ -60,9 +60,10 @@ function priority(row: SemanticFrameworkPackage) {
 
 export function packageEvidence(row: SemanticFrameworkPackage, file: (path: string) => string = path => path) {
   const { build, runtimeFile, resolvedFile, manifest } = row;
-  const status = [row.status, ...(row.linked ? ['linked'] : []), ...(row.previewRequest ? ['preview request'] : [])];
+  const status = [row.status, ...(row.linked ? ['linked'] : [])];
+  const request = row.previewRequest ? 'preview request; URL withheld' : 'requested ' + (row.requested ?? '?');
   return [
-    `[${row.role}, ${row.kind}, ${row.mode ?? '?'}] ${file(row.importer)} → ${row.specifier} (requested ${row.requested ?? '?'})`
+    `[${row.role}, ${row.kind}, ${row.mode ?? '?'}] ${file(row.importer)} → ${row.specifier} (${request})`
       + ` → ${row.name ?? '?'}@${row.version ?? '?'} [${status.join(', ')}] ${manifest ? file(manifest) : 'no manifest'}`,
     ...(resolvedFile ? ['  Resolved: ' + file(resolvedFile)] : []),
     ...(row.kind === 'type' ? ['  Type only; not a runtime selection.'] : [
@@ -157,7 +158,7 @@ export function pageFrameworkReport(
       installed: frameworkInstallation(active),
       targets: filter ? [] : targets,
       guidance: filter?.view === 'rules' ? 'Project rule settings, unresolved first. A setting is not a verdict on a site. '
-        + 'Use aurelia_migration with an explicit compareTo to inspect actual observations.'
+        + 'Omit view to list targets, then use aurelia_migration with an explicit compareTo to inspect actual observations.'
         : filter?.view === 'packages' ? packageGuidance(page.totalRows) : (activeUnknownRules + proposedUnknownRules > 0
         ? 'Unknown rules can leave sites unobserved. Check package resolution at the importer before acting on one-sided evidence. '
         : 'Check the intended behavior at each changed site. Unobserved behavior is not verified. ')
