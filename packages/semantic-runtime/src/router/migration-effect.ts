@@ -575,7 +575,10 @@ export function evaluate(
     ? 'The redesign is already active. For a release baseline, review the original source with published RC packages and the installed profile.'
     : 'No supported router version is proved at this registration.');
   if (options.registrationProblem != null) return unknown(options.registrationProblem);
-  if (!options.linkOptionsClosed || options.useEagerLoading || options.useUrlFragmentHash == null) {
+  const unsupportedEager = options.useEagerLoading && (inventory || preview || scope.parent || generator(input)
+    || input.slot === 'route' || input.queryParams || input.value.kind !== 'string'
+    || !/^[\w-]+(?:\/[\w-]+)+$/u.test(input.value.value));
+  if (!options.linkOptionsClosed || unsupportedEager || options.useUrlFragmentHash == null) {
     return unknown('Check dynamic router options or the application-wide eager recognizer.');
   }
   if (input.queryParams != null && (input.contract || input.value.kind !== 'string'
