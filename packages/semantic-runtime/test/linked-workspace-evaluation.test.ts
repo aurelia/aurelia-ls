@@ -92,6 +92,10 @@ test('a resolved linked workspace import and relative import expose the same tem
     expect(report()).toEqual([]);
     write(file, template);
     expect(report()).toEqual(linked);
+    // This class imports only its own template. Publishing it as JS does
+    // not require any dependency on the Aurelia runtime.
+    write(path.join(source, 'package.json'), { name, type: 'module', exports: './index.js' });
+    expect(report()).toEqual(linked);
     expect(app.sourceOwnership.admissionForHostPath(path.join(root, 'vendor/shift/index.js'))).toBeNull();
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 90_000);
@@ -228,5 +232,7 @@ test('a root JS layout alone does not open an installed, excluded or out-of-work
   }
   unlinkSync(locator);
   add(locator);
+  await blocked();
+  write(path.join(locator, 'package.json'), { name, type: 'module', exports: './index.js' });
   await blocked();
 }, 60_000);
