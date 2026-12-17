@@ -6,6 +6,7 @@ import {
   SemanticRuntimeAnswerCoverage,
   SemanticRuntimeAnswerResult,
   SemanticRuntimeAnswerSelection,
+  frameworkInstallation,
   type ManagedSemanticWorkspaceOperationContext,
   type SemanticFrameworkReport,
   type SemanticRuntimeAnswer,
@@ -69,10 +70,15 @@ test('framework task leads with project-wide sites, keeps rule gaps and binds it
   const edge = evidence.value.active.packages[0]!;
   const pin = { workspaceRoot, filePath, excludedWorkspaceRoots: ['old'], view: 'packages' as const };
   const install = { ...pin, packageName: 'aurelia' };
-  const build = { state: 'matched', matches: ['2.0.0-rc.0', '2.0.0-rc.1'], reason: 'Shared entry.' } as const;
+  const build = {
+    state: 'matched', matches: ['2.0.0-rc.0', '2.0.0-rc.1'],
+    variantIssues: ['dist/cjs/index.cjs'], reason: 'Shared entry. Check dist/cjs/index.cjs.',
+  } as const;
   const runtimeFile = path.join(projectRoot, 'node_modules/aurelia/index.js');
   const conflict = {
-    ...edge, importer: path.join(projectRoot, 'other.ts'), runtimeFile,
+    ...edge, importer: path.join(projectRoot, 'vendor/other.ts'),
+    runtimeFile: path.join(projectRoot, 'vendor/node_modules/aurelia/index.js'),
+    manifest: path.join(projectRoot, 'vendor/node_modules/aurelia/package.json'),
     build: { state: 'conflict' as const, matches: ['2.0.0-rc.2'], reason: 'Other release.' },
   };
   const selection = { ...evidence.value.active, packages: [
@@ -84,17 +90,21 @@ test('framework task leads with project-wide sites, keeps rule gaps and binds it
   } as unknown as ManagedSemanticWorkspaceOperationContext;
   const zero = frameworkTask(source, 'app', { ...install, page: { size: 0 } });
   expect(zero.answer.value).toMatchObject({
-    view: 'packages', installed: { preview: true, conflicts: 1, unverified: 1 },
+    view: 'packages', installed: { preview: true, conflicts: 1, unverified: 1, variantIssues: 1, multipleCopies: ['aurelia'] },
+    totals: { activePackages: 4, runtimeEdges: 3, matchingEntries: 1 },
     active: { observations: [], packages: [] }, packageName: 'aurelia',
   });
   expect(zero.text).toContain('Page: 0/4 package edges for "aurelia"');
-  expect(zero.text).toContain('Implementation differs');
+  expect(zero.text).toContain(frameworkInstallation(selection).summary);
+  expect(zero.text).toContain('1/3 non-type edges');
   expect(zero.text).not.toContain('other.ts');
   const call = JSON.parse(zero.text.match(/^Next call: (.+)$/m)![1]!);
   expect(call.arguments).toMatchObject({ ...install, projectKey: 'app' });
   const page = frameworkTask(source, 'app', call.arguments);
   expect(page.text).toContain('JS candidate: app/node_modules/aurelia/index.js');
   expect(page.text).toContain('Build: matched [2.0.0-rc.0, 2.0.0-rc.1]. Shared entry.');
+  expect(page.text).toContain('check other conditions');
+  expect(page.text.match(/dist\/cjs\/index\.cjs/gu)).toHaveLength(1);
   expect(page.text).toContain('Build: conflict [2.0.0-rc.2]. Other release.');
   expect(page.text).toContain('preview request; URL withheld');
   expect(page.text).toContain('Type only');

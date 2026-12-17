@@ -8,7 +8,7 @@ import type {
   SemanticRuntimeAnswer,
   SemanticRuntimePageInput,
 } from '@aurelia-ls/semantic-runtime';
-import { isFrameworkReviewPage, packageEvidence, pageFrameworkReport, placementText } from '../framework-review.js';
+import { entrySummary, isFrameworkReviewPage, packageEvidence, pageFrameworkReport, placementText } from '../framework-review.js';
 import { oneLine } from '../router-migration.js';
 import { taskWorkspace, type TaskWorkspace } from './scope.js';
 
@@ -108,6 +108,7 @@ export function frameworkTask(
   const lines = [
     `Saved projectKey=${projectKey} · ${projectRoot} · reported evidence coverage=${answer.coverage}`,
     'Project installation (excluding type-only edges): ' + value.installed.summary,
+    entrySummary(totals),
     `Active: ${pin(active)}. ` + (active.profile === 'installed' ? 'Resolve rules per importer.' : 'Explicit interpretation; installation unchanged.'),
     `Active totals: ${totals.activePackages} package edges, ${totals.activeObservations} observations, ${totals.activeUnknownRules} unknown rules.`,
   ];
