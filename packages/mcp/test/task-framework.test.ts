@@ -104,3 +104,45 @@ test('framework task leads with project-wide sites, keeps rule gaps and binds it
   expect(frameworkTask(source, 'app', { workspaceRoot, page: call.arguments.page }).answer.result).toBe('invalid');
   expect(frameworkTask(source, 'app', { ...pin, packageName: 'other' }).text).toContain('No matching edges');
 });
+
+test('a summary offers bounded examples and a separate active rule table, even with no observed sites', () => {
+  const workspaceRoot = path.resolve('workspace');
+  const rules = Array.from({ length: 60 }, (_, i) => ({
+    id: 'rule-' + i, state: i % 3 ? 'unknown' as const : 'enabled' as const, explanation: 'Reason ' + i,
+  }));
+  const runtime = {
+    frameworkReport: () => ({
+      result: 'answered', coverage: 'open', analysisBasis: { semanticWorkspaceKey: 'work', revision: 'one' },
+      value: {
+        projectKey: 'app', projectRoot: workspaceRoot, changes: [], unchanged: [], proposed: null,
+        active: { profile: 'installed', revision: null, observations: [], packages: [], rules },
+      },
+    }),
+  };
+  const context = { runtime } as unknown as ManagedSemanticWorkspaceOperationContext;
+  const summary = frameworkTask(context, 'app', { workspaceRoot, excludedWorkspaceRoots: ['old'], page: { size: 0 } });
+  expect(summary.answer.value).toMatchObject({
+    totals: { activeRules: 60, activeUnknownRules: 40 },
+    active: { rules: [rules[1], rules[2]] },
+  });
+  expect(summary.text).toContain('Project rules shown: 2/60');
+  expect(summary.text).not.toContain('Reason 59');
+  const call = JSON.parse(summary.text.match(/^All project rules: (.+)$/m)![1]!);
+  expect(call.arguments).toEqual({ workspaceRoot, projectKey: 'app', view: 'rules', excludedWorkspaceRoots: ['old'] });
+  const zero = frameworkTask(context, 'app', { ...call.arguments, page: { size: 0 } });
+  expect(zero.answer.page).toMatchObject({ totalRows: rules.length, returnedRows: 0 });
+  expect(zero.answer.value).toMatchObject({ active: { rules: [] } });
+  const found: typeof rules = [];
+  let next = JSON.parse(zero.text.match(/^Next call: (.+)$/m)![1]!);
+  while (next) {
+    const page = frameworkTask(context, 'app', next.arguments);
+    const value = page.answer.value as { active: { rules: typeof rules }; nextCall: unknown };
+    for (const rule of value.active.rules) expect(page.text).toContain(rule.explanation);
+    found.push(...value.active.rules);
+    expect(found.length).toBeLessThanOrEqual(rules.length);
+    next = value.nextCall;
+  }
+  expect(found).toEqual([...rules.filter(row => row.state === 'unknown'), ...rules.filter(row => row.state !== 'unknown')]);
+  const wrong = frameworkTask(context, 'app', { ...call.arguments, view: 'packages', page: { cursor: zero.answer.page!.nextCursor } });
+  expect(wrong.answer.result).toBe('invalid');
+});
