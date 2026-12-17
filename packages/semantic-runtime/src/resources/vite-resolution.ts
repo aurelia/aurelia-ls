@@ -16,13 +16,48 @@ export interface ViteRemap {
   readonly command: Command;
   readonly source: SemanticBuildSource;
   readonly find: string;
-  readonly match: 'package' | 'exact' | 'prefix' | 'longer';
+  readonly match: 'package' | 'exact' | 'prefix' | 'longer' | 'possible-prefix';
   readonly ignoreCase: boolean;
   readonly identity: boolean;
 }
 
 function member(object: EvaluationObjectValue, key: string): EvaluationValue | null {
   return closedStaticValueMemberValue(readStaticValueProperty(object, key, object.node));
+}
+
+// For *selection* the delimiter may be consumed, captured, or tested
+// without consumption. All three match the bare name and subpaths, not
+// a longer package name. Replacement behavior is intentionally unknown.
+function literalMatch(tail: string): ViteRemap['match'] | undefined {
+  if (!tail) return 'prefix';
+  if (tail === '$') return 'exact';
+  if (/^\((?:\?[:=])?(?:\/\|\$|\$\|\/)\)$/u.test(tail)) return 'package';
+  if (/^(?:\(\.[*+]\)|\.[*+])\$?$/u.test(tail)) return tail.includes('+') ? 'longer' : 'prefix';
+  return undefined;
+}
+
+// Risk hints only, never a proof of matching or non-matching. Consider
+// separately anchored alternatives as well as a leading literal group.
+// In particular ^other$|^@aurelia/... must not be dismissed at ^other.
+function possiblePrefixes(pattern: string) {
+  const prefixes = new Set<string>();
+  const add = (value: string) => {
+    if (/\w/u.test(value)) prefixes.add(value);
+  };
+  for (const arm of pattern.matchAll(/(?:^|\|)\^([@\w/-]*)/gu)) {
+    const literal = arm[1]!;
+    const rest = pattern.slice(arm.index + arm[0].length);
+    // Keep literal choices separate: ^@aurelia/(router|route-recognizer)
+    // does not put every package in the namespace in doubt.
+    const group = /^\((?:\?:)?([@\w/-]+(?:\|[@\w/-]+)*)\)(?![*?{])/u.exec(rest);
+    if (group) {
+      for (const choice of group[1]!.split('|')) add(literal + choice);
+    } else {
+      // A quantifier can make the final character optional.
+      add(/^[?*{]/u.test(rest) ? literal.slice(0, -1) : literal);
+    }
+  }
+  return prefixes;
 }
 
 /** Read the selected export on the command's existing evaluator fork. An
@@ -57,14 +92,20 @@ export function viteRemaps(config: EvaluationObjectValue, root: string, command:
     if (find?.kind === EvaluationValueKind.RegularExpression) {
       // Recognize anchored literal names and prefixes without running
       // project-supplied regular expressions in the language service.
-      const literal = /^\^([@\w/-]+)(\$|(?:\(\.[*+]\)|\.[*+])\$?)?$/u.exec(find.pattern.replaceAll('\\/', '/'));
-      if (literal) {
-        const tail = literal[2];
+      const pattern = find.pattern.replaceAll('\\/', '/');
+      const literal = /^\^([@\w/-]+)(.*)$/u.exec(pattern);
+      const match = literal && literalMatch(literal[2]!);
+      if (literal && match) {
+        entries.push({ command, source, find: literal[1]!, match, ignoreCase: find.flags.includes('i'), identity: false });
+        return;
+      }
+      // Don't turn an opaque pattern or an unanchored expression into a
+      // project-wide veto. Keep the candidate imports distinct from matches.
+      for (const prefix of possiblePrefixes(pattern)) {
         entries.push({
-          command, source, find: literal[1]!, match: tail === '$' ? 'exact' : tail?.includes('+') ? 'longer' : 'prefix',
+          command, source, find: prefix, match: 'possible-prefix',
           ignoreCase: find.flags.includes('i'), identity: false,
         });
-        return;
       }
     }
     unresolved ??= source;
@@ -100,11 +141,19 @@ function matches(rule: ViteRemap, id: string): boolean {
   return rule.match !== 'exact' && name.startsWith(find);
 }
 
-export function viteRemapFor(rules: readonly ViteRemap[], specifier: string): Command | undefined {
+export function viteRemapFor(rules: readonly ViteRemap[], specifier: string) {
   const build = rules.find(rule => rule.command !== 'serve' && matches(rule, specifier));
   const serve = rules.find(rule => rule.command !== 'build' && matches(rule, specifier));
-  const building = build && !build.identity, serving = serve && !serve.identity;
-  return building && serving ? 'both' : building ? 'build' : serving ? 'serve' : undefined;
+  const command = (possible: boolean): Command | undefined => {
+    const applies = (entry?: ViteRemap) => entry && !entry.identity && (entry.match === 'possible-prefix') === possible;
+    const building = applies(build), serving = applies(serve);
+    return building && serving ? 'both' : building ? 'build' : serving ? 'serve' : undefined;
+  };
+  const viteRemap = command(false), viteAliasRisk = command(true);
+  return !viteRemap && !viteAliasRisk ? undefined : {
+    ...(viteRemap ? { viteRemap } : {}),
+    ...(viteAliasRisk ? { viteAliasRisk } : {}),
+  };
 }
 
 // A build profile has no application import graph. Explain only aliases for
@@ -119,7 +168,7 @@ export function viteRemapDiagnostics(
   const affected = new Map<ViteRemap, string[]>();
   if (entries.length) for (const name of publishedNames) {
     const winner = entries.find(rule => matches(rule, name));
-    if (!winner || winner.identity) continue;
+    if (!winner || winner.identity || winner.match === 'possible-prefix') continue;
     const names = affected.get(winner) ?? [];
     names.push(name);
     affected.set(winner, names);

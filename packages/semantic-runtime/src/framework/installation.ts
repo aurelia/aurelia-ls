@@ -28,6 +28,7 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
   const copies = new Set<string>();
   const shared = new Set<string>();
   const aliases = new Set<string>();
+  const risks = new Set<string>();
   const variants = new Set<string>();
   let unresolved = 0, unverified = 0, conflicts = 0;
   let linked = false, preview = false;
@@ -37,6 +38,7 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
     linked ||= edge.linked;
     preview ||= edge.previewRequest === true;
     if (edge.viteRemap) aliases.add(edge.specifier);
+    if (edge.viteAliasRisk) risks.add(edge.specifier);
     if (edge.status === 'mismatch') continue;
     if (edge.version != null) versions.add(edge.version);
     if (edge.build?.state === 'unrecognized' || edge.build?.state === 'conflict') ++conflicts;
@@ -61,6 +63,7 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
     ...(unresolved ? ['Unresolved package references: ' + unresolved + '.'] : []),
     ...(conflicts ? ['Implementation conflicts: ' + conflicts + '.'] : []),
     ...(remapped.length ? ['Vite may redirect ' + remapped.join(', ') + '.'] : []),
+    ...(risks.size ? ['Unverified Vite alias match for ' + [...risks].sort().join(', ') + '.'] : []),
     ...(shared.size ? ['Selected JS entries shared across releases: ' + shared.size + '.'] : []),
     ...(variants.size ? ['Entry settings or alternative files missing or changed: ' + variants.size + '.'] : []),
     ...(unverified ? ['Unverified implementation references: ' + unverified + '.'] : []),
