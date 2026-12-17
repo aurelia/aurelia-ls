@@ -4,14 +4,13 @@ import { z, type ZodRawShape } from 'zod/v4';
 import { LATEST_ROUTER_MIGRATION_TARGET } from '@aurelia-ls/semantic-runtime';
 import {
   aureliaPatternExamples,
-  fetchAureliaDocs,
   getAureliaPatternExample,
   searchAureliaPatternMenuItems,
   searchAureliaDocs,
   type AureliaDocsFetchResult,
   type AureliaDocsSearchResult,
 } from '@aurelia-ls/patterns';
-import { docsSourceText, readAureliaDocsForMcp } from './docs-runtime.js';
+import { docsSourceText, fetchMcpDocs, readAureliaDocsForMcp } from './docs-runtime.js';
 import { AureliaMcpSemanticRuntimeAdapter } from './runtime-adapter.js';
 import { aureliaMcpErrorResult } from './tool-errors.js';
 import {
@@ -319,7 +318,7 @@ export function docsFetch(input: AureliaMcpDocsFetchInput, searchTool: string = 
   const { corpus, source } = readAureliaDocsForMcp();
   let result: AureliaDocsFetchResult;
   try {
-    result = fetchAureliaDocs(corpus, input);
+    result = fetchMcpDocs(corpus, input);
   } catch (error) {
     if (error instanceof Error && searchTool !== aureliaMcpToolNames.docsSearch) {
       throw new Error(error.message.replace('Use aurelia_docs_search first.', `Use ${searchTool} first.`), { cause: error });

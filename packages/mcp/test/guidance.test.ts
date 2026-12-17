@@ -6,6 +6,53 @@ import type { AureliaDocsFetchResult, AureliaDocsSearchResult, AureliaPatternExa
 import { expect, test } from 'vitest';
 import { server } from './support/entries.js';
 
+test.each([
+  ['aurelia_find_guidance', 'aurelia_read_guidance', []],
+  ['aurelia_docs_search', 'aurelia_docs_fetch', ['--expert']],
+] as const)('%s and its reader recommend the Aurelia 2 extension, not the guide’s older one', async (find, read, flags) => {
+  const client = new Client({ name: 'extension-guidance', version: '1' });
+  async function ask<T>(name: string, args: Record<string, unknown>) {
+    const reply = await client.callTool({ name, arguments: args }) as CallToolResult;
+    expect(reply.isError).not.toBe(true);
+    const text = reply.content.map(item => item.type === 'text' ? item.text : '').join('\n');
+    expect(text + JSON.stringify(reply.structuredContent)).not.toMatch(/AureliaEffect\.aurelia(?!-2)|smartAutocomplete|Install \*\*"Aurelia"\*\*/u);
+    return { text, value: reply.structuredContent!.value as T };
+  }
+  try {
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [server, ...flags] }));
+    const search = await ask<AureliaDocsSearchResult>(find, { query: 'VS Code extension' });
+    const { documentPath, sectionAnchor, snippet } = search.value.items[0]!;
+    expect(documentPath).toBe('getting-started/quick-start-guide/bonus.md');
+    expect(sectionAnchor).toBe('installation');
+    expect(search.text).toContain(JSON.stringify({ documentPath, sectionAnchor }));
+    const docs = await ask<AureliaDocsFetchResult>(read, { documentPath, sectionAnchor });
+    const settings = await ask<AureliaDocsFetchResult>(read, { documentPath, sectionAnchor: 'vs-code-settings-for-aurelia' });
+    for (const recommendation of [snippet, docs.text, docs.value.sections[0]!.prose, settings.text]) {
+      expect(recommendation).toContain('AureliaEffect.aurelia-2');
+      expect(recommendation).toContain('Aurelia LS');
+    }
+    expect(docs.text).toContain('code --install-extension AureliaEffect.aurelia-2');
+    expect(settings.text).toContain('not an Aurelia 2 setting');
+    if (flags.length) {
+      // The expert document excerpt can reach Installation. End the
+      // budget exactly where the corrected ID would lose its "-2".
+      const { value: { sections } } = await ask<AureliaDocsFetchResult>(read, { documentPath, maxChars: 12000 });
+      const begin = sections.findIndex(section => section.sectionAnchor === sectionAnchor);
+      expect(begin).toBeGreaterThan(0);
+      const before = sections.slice(0, begin).reduce((sum, section) =>
+        sum + section.prose.length + section.codeFences.reduce((n, fence) => n + fence.code.length, 0), 0);
+      const maxChars = before + sections[begin]!.prose.indexOf('AureliaEffect.aurelia-2') + 'AureliaEffect.aurelia'.length;
+      const partial = await ask<AureliaDocsFetchResult>(read, { documentPath, maxChars });
+      expect(partial.value.truncated).toBe(true);
+      expect(partial.text).toContain('installation');
+    }
+    const other = await ask<AureliaDocsFetchResult>(read, { documentPath, sectionAnchor: 'eslint' });
+    expect(other.text).toContain('code --install-extension dbaeumer.vscode-eslint');
+    expect(other.text).not.toContain('AureliaEffect');
+  } finally {
+    await client.close();
+  }
+}, 60_000);
 
 test('offline text traverses every selected result and exposes the actual reference material', async () => {
   const client = new Client({ name: 'guidance', version: '1' });

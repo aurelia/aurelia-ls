@@ -4,7 +4,11 @@ import { fileURLToPath } from 'node:url';
 import {
   AURELIA_USER_DOCS_SNAPSHOT_ROOT,
   AURELIA_USER_DOCS_MANIFEST_FILE,
+  type AureliaDocsFetchInput,
+  type AureliaDocsFetchResult,
   type DocsCorpus,
+  type MarkdownDocument,
+  fetchAureliaDocs,
   officialAureliaDocsUrl,
   readBundledAureliaUserDocsManifest,
   readDocsCorpusFromFileSystem,
@@ -17,6 +21,50 @@ export interface DocsSource {
 
 let cached: { corpus: DocsCorpus; source: DocsSource } | undefined;
 
+const quickStart = 'getting-started/quick-start-guide/bonus.md';
+const extensionId = 'AureliaEffect.aurelia-2';
+const correction = 'Aurelia LS correction: ';
+
+// Correct this guide in the MCP reading view, before search snippets and
+// excerpt budgets. Keep the snapshot, file hashes, headings and anchors
+// intact. The cited lines identify the replaced advice, not a quoted example.
+function editorGuidance(document: MarkdownDocument): MarkdownDocument {
+  if (document.relativePath !== quickStart) return document;
+  const replaced = new Set<string>();
+  const sections = document.sections.map(section => {
+    if (section.codeFenceIds.length !== 1) return section;
+    const fence = document.codeFences.find(item => item.fenceId === section.codeFenceIds[0]);
+    if (!fence) return section;
+    let prose: string;
+    if (section.heading === 'Installation' && fence.code.trim() === 'code --install-extension AureliaEffect.aurelia') {
+      prose = 'Install the Aurelia 2 VS Code extension with `code --install-extension ' + extensionId + '`.';
+    } else if (section.heading === 'VS Code Settings for Aurelia' && fence.code.includes('"aurelia.featureToggles"')) {
+      prose = '`aurelia.featureToggles` is not an Aurelia 2 setting. Open Extension Settings for `' + extensionId + '`.';
+    } else {
+      return section;
+    }
+    replaced.add(fence.fenceId);
+    return { ...section, prose: correction + prose, codeFenceIds: [] };
+  });
+  return { ...document, sections, codeFences: document.codeFences.filter(fence => !replaced.has(fence.fenceId)) };
+}
+
+function readDocs(root: string): DocsCorpus {
+  const corpus = readDocsCorpusFromFileSystem(root);
+  return { ...corpus, markdownDocuments: corpus.markdownDocuments.map(editorGuidance) };
+}
+
+export function fetchMcpDocs(corpus: DocsCorpus, input: AureliaDocsFetchInput): AureliaDocsFetchResult {
+  const result = fetchAureliaDocs(corpus, input);
+  // Cutting just before "-2" would yield the old, executable command.
+  // Leave the heading available for a direct read instead of quoting a prefix.
+  const last = result.sections.at(-1);
+  if (result.documentPath === quickStart && last?.truncated && last.prose.startsWith(correction)) {
+    return { ...result, sections: result.sections.slice(0, -1) };
+  }
+  return result;
+}
+
 export function readAureliaDocsForMcp(): { corpus: DocsCorpus; source: DocsSource } {
   if (cached != null) return cached;
 
@@ -26,7 +74,7 @@ export function readAureliaDocsForMcp(): { corpus: DocsCorpus; source: DocsSourc
     const revision = fs.existsSync(path.join(packageRoot, AURELIA_USER_DOCS_MANIFEST_FILE))
       ? readBundledAureliaUserDocsManifest(packageRoot).source.sourceRevision ?? null : null;
     return cached = {
-      corpus: readDocsCorpusFromFileSystem(bundledDocsRoot),
+      corpus: readDocs(bundledDocsRoot),
       source: { kind: 'bundled', revision },
     };
   }
@@ -34,7 +82,7 @@ export function readAureliaDocsForMcp(): { corpus: DocsCorpus; source: DocsSourc
   const devDocsRoot = path.resolve(packageRoot, '..', '..', 'aurelia', 'docs', 'user-docs');
   if (fs.existsSync(devDocsRoot)) {
     return cached = {
-      corpus: readDocsCorpusFromFileSystem(devDocsRoot),
+      corpus: readDocs(devDocsRoot),
       source: { kind: 'checkout', revision: null },
     };
   }
