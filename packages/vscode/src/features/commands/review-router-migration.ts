@@ -14,7 +14,7 @@ import { createRouterGuide } from "./router-guide.js";
 import { showGuideAndReturn } from "./router-guide-return.js";
 import { migrationFilters, type MigrationFilter } from "./router-migration-items.js";
 import { routerPick } from "./router-pick.js";
-import { chooseRouterProject, corrected, type RouterApp } from "./router-project-switch.js";
+import { chooseRouterProject, corrected, discoveryOrigin, type RouterApp } from "./router-project-switch.js";
 import { RouterReviewMemory } from "./router-review-memory.js";
 import { readRouterSites, sameRouterInventory, sameRouterSelection } from "./router-review-pages.js";
 import { projectItems } from "./router-site-items.js";
@@ -82,12 +82,8 @@ async function reviewProject(
   const document = vscode.window.activeTextEditor?.document;
   if (!session || !document || !hasSynchronizedLanguage(document)) {
     // An unowned editor can launch discovery, but cannot supply an app identity.
-    const original = vscode.window.activeTextEditor?.document;
-    const version = original?.version;
-    const current = () => !token.isCancellationRequested && !original?.isClosed
-      && original === vscode.window.activeTextEditor?.document && original?.version === version;
-    const selected = await chooseRouterProject(ctx, { current, sameOrigin: current, read: request => request() },
-      token, scope.target, undefined, () => tools.guide("start", current));
+    const origin = discoveryOrigin(ctx, token);
+    const selected = await chooseRouterProject(ctx, origin, token, scope.target, undefined, () => tools.guide("start", origin.current));
     if (!selected) return false;
     scope.app = selected.app;
     scope.filter = {};

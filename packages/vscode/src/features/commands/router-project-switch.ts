@@ -4,7 +4,7 @@ import type { ClientContext } from "../../core/context.js";
 import type { LspFacade } from "../../core/lsp-facade.js";
 import { sameDocumentUri } from "../../core/uri-identity.js";
 import { workspaceFolderContainsUri } from "../../workspace-activation.js";
-import type { projectReviewSession } from "./project-review.js";
+import { openedReviewSourceMatches, type projectReviewSession } from "./project-review.js";
 
 type Session = Pick<NonNullable<ReturnType<typeof projectReviewSession>>, "current" | "sameOrigin" | "read">;
 type Group = Awaited<ReturnType<LspFacade["getRouterProjects"]>>[number];
@@ -26,6 +26,33 @@ export async function chooseRouterProject(
   ctx: ClientContext, session: Session, token: CancellationToken, target: Target, current: RouterApp | undefined,
   showGuide?: () => Promise<boolean>,
 ) {
+  const choice = await chooseProject(ctx, session, token, current, target, showGuide);
+  return choice && { app: choice.app, target: choice.target ?? target };
+}
+
+/** Project discovery lists app candidates, not just apps with routers. Keep
+ * navigation proposals out of the framework chooser, including on re-entry. */
+export async function chooseFrameworkProject(
+  ctx: ClientContext, session: Session, token: CancellationToken, current?: RouterApp,
+) {
+  const result = await chooseProject(ctx, session, token, current);
+  return result?.app ?? null;
+}
+
+/** Discovery may start before there is an app document. Do not steal focus
+ * back from a new editor while waiting for the list. */
+export function discoveryOrigin(ctx: ClientContext, token: CancellationToken): Session {
+  const original = ctx.vscode.window.activeTextEditor?.document;
+  const version = original?.version;
+  const current = () => !token.isCancellationRequested && !original?.isClosed
+    && original === ctx.vscode.window.activeTextEditor?.document && original?.version === version;
+  return { current, sameOrigin: current, read: request => request() };
+}
+
+async function chooseProject(
+  ctx: ClientContext, session: Session, token: CancellationToken, current: RouterApp | undefined,
+  target?: Target, showGuide?: () => Promise<boolean>,
+) {
   const { vscode, lsp, languageClient } = ctx;
   const groups = await session.read(() => lsp.getRouterProjects(token));
   if (!session.current()) return null;
@@ -35,7 +62,7 @@ export async function chooseRouterProject(
   for (const { projects } of groups) {
     for (const app of projects) names.set(app.projectKey, (names.get(app.projectKey) ?? 0) + 1);
   }
-  if (current) {
+  if (current && target) {
     items.push({ action: "separator", kind: vscode.QuickPickItemKind.Separator, label: "Comparison only · active router unchanged" });
     for (const [pin, label, detail] of pins) {
       items.push({ action: "pin", label, detail, pin, description: pin === target ? "Current comparison" : "" });
@@ -60,7 +87,7 @@ export async function chooseRouterProject(
   }
   if (!current && showGuide) items.push({ action: "guide", label: "Open Guide", description: "Local Markdown guide" });
   const picked = await vscode.window.showQuickPick(items, {
-    title: current ? "Choose App or Target" : "Choose the app to review",
+    title: current && target ? "Choose App or Target" : "Choose the app to review",
     placeHolder: "Opening an app uses an owned document. A comparison does not change settings.",
     matchOnDescription: true, matchOnDetail: true,
   }, token);
@@ -69,7 +96,7 @@ export async function chooseRouterProject(
     await showGuide?.();
     return null;
   }
-  if (picked.action === "pin") return { target: picked.pin, app: current! };
+  if (picked.action === "pin") return current && target ? { target: picked.pin, app: current } : null;
   if (picked.action !== "app") return null;
   const { group, app } = picked;
   if (!app.anchor || app.reason) {
@@ -103,9 +130,11 @@ export async function chooseRouterProject(
   const open = vscode.workspace.textDocuments.find(file => sameDocumentUri(vscode, file.uri, uri));
   if ((source.documentVersion == null) !== (open == null)) return lost();
   const document = await vscode.workspace.openTextDocument(uri);
+  const version = document.version;
   if (!owned() || document.isClosed || !sameDocumentUri(vscode, document.uri, uri)
     || (open ? open !== document || document.version !== source.documentVersion : document.isDirty)
-    || aureliaWorkspaceEditContentRevision(document.getText()) !== source.contentRevision) return lost();
+    || !await openedReviewSourceMatches(vscode, source, document, !!open)) return lost();
+  const content = aureliaWorkspaceEditContentRevision(document.getText());
   // Opening a closed model can change its version and authority. Reacquire the
   // project after that handoff, before moving focus to its destination.
   const after = await session.read(() => lsp.getRouterProjects(token, group.workspace.key));
@@ -113,8 +142,9 @@ export async function chooseRouterProject(
     candidate.projectKey === app.projectKey && candidate.projectRootUri === app.projectRootUri);
   if (!owned() || !confirmed || confirmed.scopeKey !== app.scopeKey || confirmed.reason
     || document.isClosed || confirmed.anchor?.uri !== source.uri
-    || confirmed.anchor.documentVersion !== document.version || confirmed.anchor.contentRevision !== source.contentRevision
-    || aureliaWorkspaceEditContentRevision(document.getText()) !== source.contentRevision) return lost();
+    || document.version !== version || (!open && document.isDirty)
+    || confirmed.anchor.documentVersion !== version || confirmed.anchor.contentRevision !== content
+    || aureliaWorkspaceEditContentRevision(document.getText()) !== content) return lost();
   await vscode.window.showTextDocument(document, { preview: false });
   if (token.isCancellationRequested || vscode.window.activeTextEditor?.document !== document
     || languageClient.sessionForUri(uri)?.client !== group.client

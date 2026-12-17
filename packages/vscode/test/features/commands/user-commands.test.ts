@@ -410,7 +410,7 @@ function createHarness(input: {
 
   const uri = stubVscode.Uri.parse("file:///repo/src/my-app.html");
   stubVscode.window.activeTextEditor = {
-    document: { uri, version: 7 },
+    document: { uri, version: 7, languageId: "html" },
     selection: { active: { line: 8, character: 5 } },
   };
   return {

@@ -2,6 +2,7 @@ import type {
   FrameworkMigrationReview, FrameworkReportParams, FrameworkReportResponse, FrameworkReview, RouterMigrationSiteReview,
 } from "@aurelia-ls/language-server/protocol";
 import type { CancellationTokenSource } from "vscode";
+import { hasSynchronizedLanguage } from "../../client-languages.js";
 import type { ClientContext } from "../../core/context.js";
 import type { OwnContribution } from "../../core/feature.js";
 import { unsynchronizedReviewInput } from "../project-inputs.js";
@@ -10,6 +11,7 @@ import { frameworkPick } from "./framework-pick.js";
 import { projectReviewCommand, projectReviewSession } from "./project-review.js";
 import type { createRouterMigrationReview } from "./review-router-migration.js";
 import { showRouterDetails } from "./router-details.js";
+import { chooseFrameworkProject, discoveryOrigin } from "./router-project-switch.js";
 
 const changed = "The source, project or framework evidence changed. Run Review Framework Version again.";
 const unavailable = "Open a template, script or aurelia.project.json in an active Aurelia project.";
@@ -38,16 +40,32 @@ async function readReport(
 /** Command arguments (including command URIs) cannot supply a path, range, profile or previously issued review. */
 export function createFrameworkReview(ctx: ClientContext, own: OwnContribution, inspectRouter: InspectRouter) {
   return projectReviewCommand(ctx, own, failed, async cancellation => {
-    const request: Request = {};
+    let request: Request = {};
     while (!cancellation.token.isCancellationRequested) {
       const session = projectReviewSession(ctx, cancellation, "Reviewing Aurelia framework behavior");
-      if (!session) {
-        await ctx.vscode.window.showInformationMessage(unavailable);
-        return false;
+      const document = ctx.vscode.window.activeTextEditor?.document;
+      if (!session || !document || !hasSynchronizedLanguage(document)) {
+        if (request.app) {
+          await ctx.vscode.window.showInformationMessage("Aurelia cannot read the selected app document. Open a template or script in that app.");
+          return false;
+        }
+        const origin = discoveryOrigin(ctx, cancellation.token);
+        const app = await chooseFrameworkProject(ctx, origin, cancellation.token);
+        if (!app) return false;
+        request = { app };
+        continue;
       }
       const inputs = session.watchProject();
       try {
         const answer = await reviewFramework(ctx, cancellation, session, inputs, inspectRouter, request);
+        if (answer === "choose") {
+          if (!session.current()) return false;
+          inputs.dispose();
+          const app = await chooseFrameworkProject(ctx, session, cancellation.token, request.app);
+          if (!app) return false;
+          request = { app };
+          continue;
+        }
         if (answer !== "recheck") return answer;
         if (!session.sameOrigin()) return false;
       } finally {
@@ -61,7 +79,7 @@ export function createFrameworkReview(ctx: ClientContext, own: OwnContribution, 
 async function reviewFramework(
   ctx: ClientContext, cancellation: CancellationTokenSource, session: Session,
   inputs: Inputs, inspectRouter: InspectRouter, intent: Request,
-): Promise<boolean | "recheck"> {
+): Promise<boolean | "recheck" | "choose"> {
   const { vscode } = ctx;
   const { token } = cancellation;
   const { current, params } = session;
@@ -76,10 +94,12 @@ async function reviewFramework(
     const action = await vscode.window.showInformationMessage(unsynced() ?? changed, { title: "Recheck" });
     return action?.title === "Recheck" && session.sameOrigin() ? "recheck" : false;
   };
-  const refusal = (result: FrameworkReportResponse | null) => {
+  const refusal = async (result: FrameworkReportResponse | null): Promise<"choose" | "recheck" | false> => {
     if (!current() || result?.status === "stale") return retry();
-    if (result?.status === "ambiguous") return notice("Several projects own this source. Open the intended project's aurelia.project.json.");
-    return notice(result?.status === "unowned" ? unavailable : failed);
+    const message = result?.status === "ambiguous" ? "Several projects own this source. Choose the app to review."
+      : result?.status === "unowned" ? unavailable : failed;
+    const choice = await vscode.window.showInformationMessage(message, { title: "Choose App…" });
+    return choice?.title === "Choose App…" && current() ? "choose" : false;
   };
 
   const initial = await read(params);
@@ -101,6 +121,7 @@ async function reviewFramework(
   if (!choice) return false;
   if (choice === "recheck") return choice;
   if (!initialGuard.ready() || observed !== inputs.revision) return retry();
+  if (choice.chooseApp) return "choose";
   // Start with navigation for a router proposal. Rule evidence is a separate
   // view of that same app and pin, never part of its placement counts.
   const compareTo = choice.routerTarget ? null : choice.compareTo;

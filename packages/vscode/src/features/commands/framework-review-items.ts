@@ -14,6 +14,7 @@ interface Choice extends QuickPickItem {
   readonly compareTo: Exclude<FrameworkReportParams["compareTo"], undefined>;
   readonly routerTarget?: RouterMigrationParams["target"];
   readonly packages?: true;
+  readonly chooseApp?: true;
 }
 
 export type FrameworkView = "all" | "uncertain" | "file" | "packages";
@@ -51,6 +52,7 @@ export function frameworkChoices(review: FrameworkReview, unsaved = false): Choi
       label: `Compare with ${target.label}`, compareTo: target.profile,
       ...(target.routerOnly ? { routerTarget: target.profile, detail: "Router sites, placements and rules · read-only" } : {}),
     })),
+    { label: "Choose App…", description: "Switch to another app in this workspace", compareTo: null, chooseApp: true },
   ];
 }
 
