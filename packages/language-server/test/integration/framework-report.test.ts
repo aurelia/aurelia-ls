@@ -122,6 +122,10 @@ test("framework review follows the exact project, captured buffers and nested co
       runtimeFile: null, build: { state: "unavailable", matches: [] },
     });
     expect(first.installed.unverified).toBeGreaterThan(0);
+    // Both names use the same rule and importer. Only the underscored
+    // one depends on which compiler a real build would load.
+    expect(first.active.observations.find(row => row.excerpt === "order_id")?.unverifiedTarget).toBe(true);
+    expect(first.active.observations.find(row => row.excerpt === "plain-name")).not.toHaveProperty("unverifiedTarget");
     expect(first.changes).toContainEqual(expect.objectContaining({
       rule: "let-underscores", before: expect.stringContaining("orderId"), after: expect.stringContaining("order_id"),
     }));
@@ -145,11 +149,12 @@ test("framework review follows the exact project, captured buffers and nested co
     expect(forward.activeKey).toBe(first.activeKey);
     expect(forward.active).not.toHaveProperty("observations");
     expect(forward.rows).toContainEqual(expect.objectContaining({
-      excerpt: "order_id", status: "changed", rule: "let-underscores", area: "templates",
+      excerpt: "order_id", status: "changed", rule: "let-underscores", area: "templates", unverifiedTarget: true,
       before: expect.stringContaining("orderId"), after: expect.stringContaining("order_id"),
       source: first.changes.find(row => row.rule === "let-underscores")?.source,
     }));
     expect(forward.rows).toContainEqual(expect.objectContaining({ excerpt: "plain-name", status: "unchanged" }));
+    expect(forward.rows.find(row => row.excerpt === "plain-name")).not.toHaveProperty("unverifiedTarget");
     expect(forward.counts.changed).toBeGreaterThan(0);
     expect(forward.counts.unchanged).toBeGreaterThan(0);
     expect(JSON.stringify(forward.rows)).not.toContain("filePath");

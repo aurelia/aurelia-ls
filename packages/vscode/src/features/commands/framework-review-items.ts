@@ -31,7 +31,7 @@ function packageLink(review: Review) {
   const { packages } = review.active;
   return {
     label: "Inspect packages by importer",
-    description: importWarnings(review.installed) || `${packages.length} records`,
+    description: importWarnings(review.installed, packages) || `${packages.length} records`,
     detail: "Compare manifest versions with selected JavaScript entries. Type-only imports are separate.",
   };
 }
@@ -57,6 +57,7 @@ export function frameworkChoices(review: FrameworkReview, unsaved = false): Choi
 }
 
 const singleLine = (text: string) => text.replace(/\s+/gu, " ").trim();
+const editCaution = "Not verified for rename. Check which template compiler the app uses.";
 
 // Some router observations already name the exact proposal. Keep that
 // qualifier once; an installed package's more specific version still matters.
@@ -148,7 +149,7 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
       unchanged: [separator("Matching rule observations")],
       gap: [separator("Rule gaps · no observed site")],
     };
-    for (const { status, area, title, rule, source, placement, excerpt, before, after, why, review: followUp } of review.rows) {
+    for (const { status, area, title, rule, source, placement, excerpt, before, after, why, review: followUp, unverifiedTarget } of review.rows) {
       const where = status === "gap" ? "No observed site" : locate(source);
       // Show both readings together or neither. Clipping off just the new
       // spelling hides the change, and an unresolved site is not a delta.
@@ -157,11 +158,12 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
       const state = { changed: "Changed", unknown: "Unresolved", unchanged: "Unchanged", gap: "Rule gap" }[status];
       groups[status].push({
         label: singleLine(excerpt || title),
-        description: [state, placement?.label, where, area, rule].filter(Boolean).join(" · "),
+        description: [state, unverifiedTarget && "not verified for rename", placement?.label, where, area, rule].filter(Boolean).join(" · "),
         source, placement: placement?.source ?? null,
         detail: singleLine(lead ? `${lead} · ${why}` : why),
         explanation: [
           `${state}: ${title} · ${rule} · ${where}`,
+          ...(unverifiedTarget ? [editCaution] : []),
           ...(placement ? [`Placement: ${placement.label} · ${locate(placement.source)}`] : []),
           `Active · ${reading(active.label, before)}`,
           `Comparison · ${reading(review.proposed.label, after)}`,
@@ -185,12 +187,14 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
       if (!rows.length) continue;
       group(`Active · ${state === "known" ? "Observed behavior" : "Needs review"}`);
       const local: ReviewItem[] = [];
-      for (const { source, placement, excerpt, rule, message } of rows) {
+      for (const { source, placement, excerpt, rule, message, unverifiedTarget } of rows) {
         const item = {
-          label: singleLine(excerpt || rule), description: [placement?.label, locate(source)].filter(Boolean).join(" · "),
+          label: singleLine(excerpt || rule),
+          description: [unverifiedTarget && "not verified for rename", placement?.label, locate(source)].filter(Boolean).join(" · "),
           source, placement: placement?.source ?? null, detail: singleLine(message),
           explanation: [
             `Active: ${active.label}\n${rule} · ${locate(source)}`,
+            ...(unverifiedTarget ? [editCaution] : []),
             ...(placement ? [`Placement: ${placement.label} · ${locate(placement.source)}`] : []),
             message,
           ].join("\n\n"),
@@ -225,7 +229,7 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
   }
   packages.push({
     label: "Back to whole app", description: advertised(review.installed),
-    detail: active.packages.length ? importWarnings(review.installed) || "Entries are not proof of runtime execution."
+    detail: active.packages.length ? importWarnings(review.installed, active.packages) || "Entries are not proof of runtime execution."
       : "No importer records available. Check which app is active.",
     show: "all",
   });
