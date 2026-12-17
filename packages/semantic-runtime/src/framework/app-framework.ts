@@ -44,8 +44,8 @@ export function selectAppFramework(
   if (remaps.length) {
     for (const edge of graph.packages) {
       if (edge.kind === 'type' || edge.role === 'tooling') continue;
-      const viteRemap = viteRemapFor(remaps, edge.specifier);
-      if (viteRemap) mapped.set(edge, Object.freeze({ ...edge, viteRemap }));
+      const alias = viteRemapFor(remaps, edge.specifier);
+      if (alias) mapped.set(edge, Object.freeze({ ...edge, ...alias }));
     }
   }
   const annotate = (rows: readonly SemanticFrameworkPackage[]) =>

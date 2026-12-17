@@ -78,6 +78,8 @@ export interface SemanticFrameworkPackage {
   readonly previewRequest?: true;
   /** A reachable bundler alias can divert this particular import. */
   readonly viteRemap?: 'build' | 'serve' | 'both';
+  /** An alias's anchored prefix covers this import but the full match is unproved. */
+  readonly viteAliasRisk?: 'build' | 'serve' | 'both';
   readonly name: string | null;
   readonly version: string | null;
   readonly manifest: string | null;
