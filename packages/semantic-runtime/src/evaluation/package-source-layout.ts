@@ -149,17 +149,21 @@ export function isEvaluationModulePath(fileName: string): boolean {
   return isEvaluationModuleExtension(path.extname(fileName).toLowerCase());
 }
 
-export function isAuthoredPackageSourceModule(fileName: string, packageRoot: string): boolean {
+/** Source-layout candidates must stay in the package and outside known distribution trees. */
+export function packageSourceRelativePath(fileName: string, packageRoot: string): string | null {
   const relativePath = normalizeModuleKey(path.relative(packageRoot, fileName));
   if (relativePath.startsWith('../') || path.isAbsolute(relativePath)) {
-    return false;
+    return null;
   }
   const segments = relativePath.split('/');
-  if (['dist', 'lib', 'umd', 'cjs', 'esm'].some((segment) => segments.includes(segment))) {
-    return false;
-  }
+  return ['dist', 'lib', 'umd', 'cjs', 'esm'].some(segment => segments.includes(segment)) ? null : relativePath;
+}
+
+export function isAuthoredPackageSourceModule(fileName: string, packageRoot: string): boolean {
+  const relativePath = packageSourceRelativePath(fileName, packageRoot);
+  if (relativePath == null) return false;
   const extension = path.extname(fileName).toLowerCase();
-  return segments[0] === 'src'
+  return relativePath.startsWith('src/')
     ? isEvaluationModulePath(fileName)
     : extension === '.ts' || extension === '.tsx' || extension === '.mts' || extension === '.cts';
 }
