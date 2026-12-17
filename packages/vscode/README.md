@@ -226,11 +226,10 @@ locations in the original file.
   CSS validation settings. Embedded JavaScript uses the bundled TypeScript
   compiler, browser types and the HTML provider's jQuery declarations when
   available. Project-specific ambient types belong to the script checker.
-- To turn off **all** embedded CSS and JavaScript findings in a folder's
-  Aurelia templates, set `aurelia.templateDiagnostics.suppressNative` to
-  `true`. This hides real errors too. It doesn't change your global HTML
-  settings. Native messages can appear briefly while the extension identifies
-  a template.
+- Set [Suppress Native](#settings) to `true` to turn off **all** embedded
+  CSS and JavaScript findings in a folder's Aurelia templates. This hides
+  real errors too. It doesn't change your global HTML settings. Native
+  messages can appear briefly while the extension identifies a template.
 - Aurelia HTML retains HTML completions. File icons, snippets, formatters and
   settings scoped to `[html]` can differ. Removing the last relevant
   interpolation normally returns the document to HTML. Files outside
@@ -481,12 +480,17 @@ for examples and how to switch back.
 
 These settings apply per workspace folder.
 
-| Setting | Default | What it controls |
-| --- | --- | --- |
-| `aurelia.activationMode` | `auto` | [Which folders the extension checks](#workspace-activation) |
-| `aurelia.inlayHints.bindingMode` | `false` | [Inline hints for `.bind`](#binding-mode-hints) |
-| `aurelia.routerComparison` | `off` | [Comparison on hover](#review-a-router-link) |
-| `aurelia.templateDiagnostics.suppressNative` | `false` | [Embedded CSS and JavaScript diagnostics](#css-javascript-and-html) |
+[When the extension starts](#workspace-activation)\
+aurelia.activationMode (default: `auto`)
+
+[Show binding modes inline](#binding-mode-hints)\
+aurelia.inlayHints.bindingMode (default: `false`)
+
+[Compare router links on hover](#review-a-router-link)\
+aurelia.routerComparison (default: `off`)
+
+[Suppress native CSS and JavaScript diagnostics](#css-javascript-and-html)\
+aurelia.templateDiagnostics.suppressNative (default: `false`)
 
 ## Commands
 
@@ -517,12 +521,38 @@ Open **View → Output** for the original messages. Select **Aurelia LS
 (Client)** for activation, startup and Worker failures, or **Aurelia
 Language Server (`<workspace-folder-name>`)** for a particular folder.
 
-| Symptom | Where to look |
-| --- | --- |
-| Nothing happens when I open the project | Check [activation](#workspace-activation) and whether your TypeScript or JavaScript project includes the source. The report keeps the first startup failure. `resolve-server-module` with `AURELIA_SERVER_MODULE_UNAVAILABLE` means the server entry point couldn't be found. Check the extension installation. |
-| VS Code says `Request textDocument/diagnostic failed` | Look at `firstDiagnosticFailure` for the error code and incident ID, if present. `nextSuccessfulPull` tells you whether a later check of that file succeeded. |
-| A squiggle still points at text I replaced | In `requests.firstRepeatedStaleDiagnostic`, match `documentId` to the active file. If you see `fileContentMismatch`, include how the component loads its template. `nextSuccessfulSequence` records a later successful check. |
-| The app builds but the editor reports a type error | After analysis, check `analysisCache.cachedApps` → `typeScript` for the editor and workspace compiler versions. Include the relevant Aurelia package version separately. |
+### Nothing happens when I open the project
+
+Check [workspace activation](#workspace-activation) and whether your
+TypeScript or JavaScript project includes the source file.
+
+In the report, look at `firstWorkspaceStartupFailure`. If the stage is
+`resolve-server-module` and the code is `AURELIA_SERVER_MODULE_UNAVAILABLE`,
+VS Code couldn't find the server entry point. Check the extension installation.
+
+### VS Code says `Request textDocument/diagnostic failed`
+
+Look in `firstDiagnosticFailure` for the error code and, if present,
+the incident ID under `serverIncident`. Check `nextSuccessfulPull` to see
+whether the editor accepted a later diagnostic result for the same file.
+
+### A squiggle still points at text I replaced
+
+In the server snapshot, open `requests` → `firstRepeatedStaleDiagnostic`.
+Compare its `documentId` with the one under `workspace` → `activeDocument`
+in the same report.
+
+If the IDs match and `fileContentMismatch` is `true`, include how the
+component loads its template when you report the problem.
+`nextSuccessfulSequence` identifies a later successful check of that file.
+
+### The app builds but the editor reports a type error
+
+After analysis, open `analysisCache` → `cachedApps` in the server snapshot.
+Find your app and compare the editor and workspace compiler versions under
+`typeScript`. Include the Aurelia package version separately.
+
+### Sharing the report
 
 An ID such as `workspaceId` is useful within one report. Each report masks
 names afresh. Log fingerprints help identify repeated failures without

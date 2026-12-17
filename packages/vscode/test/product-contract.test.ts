@@ -675,8 +675,11 @@ describe("VS Code product contract", () => {
     expect(rootReadme).toContain("https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2)");
     expect(rootReadme).toContain("](packages/vscode/README.md)");
     const settings = extensionReadme.split(/^## Settings\s*$/m)[1]?.split(/^## /m)[0] ?? "";
+    // Keep each key copyable as plain text. Inline code and table cells can
+    // push the rest of the entry off the installed Details page in VS Code 1.91.
+    const entries = settings.split(/\r?\n/);
     for (const [key, setting] of Object.entries(manifest.contributes!.configuration!.properties!)) {
-      expect(settings).toContain(`| \`${key}\` | \`${String(setting.default)}\` |`);
+      expect(entries).toContain(`${key} (default: \`${String(setting.default)}\`)`);
     }
     const limitations = extensionReadme.split(/^### Analysis limitations\s*$/m)[1]?.split(/^##+ /m)[0] ?? "";
     expect(limitations).toContain("aurelia.analysis.dynamic-registration-spread");
