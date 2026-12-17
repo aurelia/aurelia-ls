@@ -45,6 +45,7 @@ test('the offline catalog matches each release only within the selected package 
       }
     }
   }
+  expect(probe(compiler, '2.0.0-rc.3', one)).toMatchObject({ state: 'unavailable', matches: [zero, one] });
   expect(probe('aurelia', two, one)?.matches).toEqual([one, two]);
   expect(probe(compiler, one, zero)?.matches).toEqual([zero, one]);
   expect(probe(compiler, one, zero, 'dist/esm/index.dev.mjs')).toMatchObject({ state: 'conflict', matches: [zero] });
@@ -97,7 +98,7 @@ test('a review notes conditional drift without replacing active rules or claimin
     'package.json', 'dist/cjs/index.cjs', 'dist/cjs/index.dev.cjs', 'dist/esm/index.dev.mjs',
   ]);
   expect(inspected.rules).toBe(current.rules);
-  expect(frameworkInstallation(inspected)).toMatchObject({ variantIssues: 4, conflicts: 0 });
+  expect(frameworkInstallation(inspected)).toMatchObject({ variantIssues: 4, sharedEntries: 1, conflicts: 0 });
   expect(frameworkSelectionIsOpen({ ...inspected, rules: [] })).toBe(true);
 });
 

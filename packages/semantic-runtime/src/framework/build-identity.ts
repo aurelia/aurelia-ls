@@ -43,13 +43,22 @@ export function frameworkBuild(
   // an altered file in place. A renamed file can still be byte-identical.
   const matches = candidates ? candidates[digest]
     : [...new Set([...entries.values()].flatMap(entry => entry[digest] ?? []))];
+  if (version == null || !layouts.has(name + '@' + version)) {
+    // A future release can legitimately reuse a file. Without its reference
+    // entry there is no way to establish either a match or a contradiction.
+    return Object.freeze({
+      state: 'unavailable', matches: Object.freeze(matches ?? []),
+      reason: 'No reference files for the advertised version.'
+        + (matches?.length ? ' The same entry was published in ' + matches.join(', ') + '.' : ''),
+    });
+  }
   if (!matches?.length) {
     return Object.freeze({
       state: 'unrecognized', matches: noMatches,
       reason: 'The selected entry differs from every catalogued release. Check for a preview, local build or patch.',
     });
   }
-  if (version == null || !matches.includes(version)) {
+  if (!matches.includes(version)) {
     return Object.freeze({
       state: 'conflict', matches: Object.freeze(matches),
       reason: 'The entry matches ' + matches.join(', ') + ', not the advertised version. Verify the installed build.',
