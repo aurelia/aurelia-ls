@@ -4,7 +4,7 @@ import ts from 'typescript';
 import type { StaticProjectEvaluationResult } from '../evaluation/project-evaluation.js';
 import { ProjectModuleResolutionOpeningKind, type ProjectPackageEdge } from '../project-analysis/project-module-resolution.js';
 import type { SemanticRuntimeInputReadScope } from '../kernel/project-input.js';
-import { frameworkBuild } from './build-identity.js';
+import { frameworkBuild, frameworkEntryInspector } from './build-identity.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import { isFrameworkPreviewRequest, publishedFrameworkTarget, type SemanticFrameworkPackage } from './versions.js';
@@ -115,11 +115,19 @@ export class FrameworkPackageGraph {
     // Resolution reads belong to this capture. Share only probes *from* a
     // selected entry; never skip the importing site's own resolution.
     const probes = new Map<string, ProjectPackageEdge>();
-    const visit = (owner: TypeSystemProject, edge: ProjectPackageEdge, role: Role, kind: Kind): SemanticFrameworkPackage => {
+    const inspect = frameworkEntryInspector(inputs);
+    const visit = (
+      owner: TypeSystemProject, edge: ProjectPackageEdge, role: Role, kind: Kind, fromCompiler = false,
+    ): SemanticFrameworkPackage => {
       const key = JSON.stringify([owner.configFilePath, edge.importer, edge.specifier, edge.mode, kind, role]);
       const prior = rows.get(key);
       if (prior != null) return prior;
-      const row = packageRow(edge, role, kind, inputs);
+      const selectedRow = packageRow(edge, role, kind, inputs);
+      // A spelling decision can change which source a template read edits.
+      // Keep that decision current when *only* a conditional entry changes.
+      const spellingOwner = role === 'compiler' && (edge.name === '@aurelia/template-compiler'
+        || (fromCompiler && edge.name === '@aurelia/kernel'));
+      const row = spellingOwner ? inspect(selectedRow) : selectedRow;
       rows.set(key, row);
       const importer = row.runtimeFile ?? row.resolvedFile;
       // The router's own runtime-html is a skew witness, never the app's compiler authority.
@@ -136,7 +144,7 @@ export class FrameworkPackageGraph {
           // The facade may re-export runtime APIs from a different copy.
           // That edge matters to services but cannot select the renderer.
           const childRole = row.name === 'aurelia' && name === '@aurelia/runtime' ? 'other' : role;
-          return visit(owner, selected, childRole, 'dependency');
+          return visit(owner, selected, childRole, 'dependency', row.name === '@aurelia/template-compiler');
         }));
       }
       return row;

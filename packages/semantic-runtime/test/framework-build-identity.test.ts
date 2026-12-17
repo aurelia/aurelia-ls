@@ -86,6 +86,24 @@ test('the selected compiler and its own kernel must agree with the advertised bu
   expect(rule(edge(compiler, 'runtime-html', two))).toBe('unknown');
 });
 
+test('a rule can describe the selected compiler without authorizing edits under a divergent runtime', () => {
+  const clean = edge(compiler, 'runtime-html');
+  const drift = { ...clean, build: { ...clean.build!, variantIssues: ['dist/esm/index.dev.mjs'] } };
+  const redirected = { ...clean, viteRemap: 'serve' } as const;
+  const helper = edge(kernel, clean.runtimeFile!);
+  const letRule = (...packages: SemanticFrameworkPackage[]) =>
+    frameworkRules('installed', packages).find(row => row.id === 'let-underscores')!;
+  expect(letRule(clean, helper)).not.toHaveProperty('unverifiedTarget');
+  expect(letRule(drift, helper)).toMatchObject({ state: 'disabled', unverifiedTarget: true });
+  expect(letRule(clean, { ...helper, build: drift.build })).toMatchObject({ state: 'disabled', unverifiedTarget: true });
+  expect(letRule({ ...clean, build: { ...clean.build!, state: 'unavailable' } }).unverifiedTarget).toBe(true);
+  expect(letRule(redirected)).toMatchObject({ state: 'unknown', explanation: expect.stringContaining('Vite') });
+  expect(letRule(clean, { ...helper, viteRemap: 'both' }).state).toBe('unknown');
+  expect(letRule(clean, { ...helper, importer: 'unrelated', viteRemap: 'build' }).state).toBe('disabled');
+  expect(frameworkInstallation({ packages: [redirected] }).remapped).toEqual([compiler]);
+  expect(frameworkRules(two, [redirected]).find(row => row.id === 'let-underscores')!.state).toBe('enabled');
+});
+
 test('a review notes conditional drift without replacing active rules or claiming the other entry ran', () => {
   const selected = edge(compiler, 'app');
   const current = selectFramework('installed', [selected, { ...selected, importer: 'sibling' }]);
@@ -132,11 +150,16 @@ test('a replaced registered router is not vouched for by a matching copy at anot
   const recognizer = { ...edge('@aurelia/route-recognizer', router.runtimeFile!), role: 'router' } as const;
   const peer = { ...html, importer: router.runtimeFile!, role: 'router' } as const;
   const another = { ...router, importer: 'another', build: probe('@aurelia/router', one, one) };
-  const edges = [html, another, router, peer, recognizer];
+  const edges: SemanticFrameworkPackage[] = [html, another, router, peer, recognizer];
   const check = (owner: typeof router) => routerRegistration({
     ...owner, locator: root, importerManifest: null, instance: null, opening: null,
     resolution: ProjectModuleResolutionKind.TypeScript,
   }, edges, 'installed');
   expect(check(router)).toMatchObject({ activeProfile: null, registrationProblem: expect.stringContaining('verify') });
+  expect(check(another)).toMatchObject({ activeProfile: one, registrationProblem: null });
+  edges.push({ ...another, importer: 'redirected', viteRemap: 'build' });
+  expect(check({ ...another, importer: 'redirected' })).toMatchObject({
+    activeProfile: null, registrationProblem: expect.stringContaining('Vite'),
+  });
   expect(check(another)).toMatchObject({ activeProfile: one, registrationProblem: null });
 });
