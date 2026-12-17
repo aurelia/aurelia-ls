@@ -1,11 +1,12 @@
 import ts from 'typescript';
+import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import {
   isFrameworkPreviewRequest, selectRouterTarget, type SemanticFrameworkPackage, type SemanticFrameworkProfile,
 } from '../framework/versions.js';
 import type { ProjectPackageEdge } from '../project-analysis/project-module-resolution.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import { NavigationImports } from './imperative-imports.js';
-import type { RouterOptionsValueField } from './model.js';
+import type { RouterOptionsModel, RouterOptionsValueField } from './model.js';
 import { readPropertyName, unwrapExpression } from '../evaluation/ts-syntax.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 
@@ -26,33 +27,69 @@ export function registeredRouterEdge(typeSystem: TypeSystemProject, valueSource:
     ? imports.registry(callee.expression) : null;
 }
 
-/**
- * Registration requires the same runtime services as the app's selected
- * StandardConfiguration. Two copies of runtime-html can supply different DI
- * keys even at equal semver. A registration proof must not borrow a sibling
- * app's package or a router import used only for a decorator.
- */
-export function routerRegistration(
+export function registeredRouterForOptions(app: AureliaAppWorldProjectEmission, options: RouterOptionsModel) {
+  const operation = app.appWorld.diWorld.registrationOperations.find(row =>
+    row.productHandle === options.registrationProductHandle);
+  const source = operation == null ? null
+    : app.appWorld.configuration.evaluationBindings.runtimeValueSourceNodeForProduct(operation.admission.productHandle);
+  return registeredRouterEdge(app.typeSystem, source);
+}
+
+/** Match the exact registered edge and the implementation dependencies
+ * resolved from it. Never borrow a sibling registration or decorator import. */
+function registrationEdges(
   edge: ProjectPackageEdge | null,
   packages: readonly SemanticFrameworkPackage[] | undefined,
-  profile: SemanticFrameworkProfile,
 ) {
   const importer = edge?.runtimeFile ?? edge?.resolvedFile;
   const key = importer == null ? null : canonicalTypeSystemPath(importer);
   const dependencies = key == null || !packages ? [] : packages.filter(row => row.role === 'router' && row.kind === 'dependency'
     && canonicalTypeSystemPath(row.importer) === key && (edge?.runtimeFile != null || row.mode === edge?.mode));
-  const conflict = edge != null && packages != null && key != null ? routerServiceProblem(edge, packages, dependencies) : null;
-
-  // PR tarballs can retain the published version. The request contradicts
-  // automatic release selection, but identifies neither a pin nor a running build.
-  const preview = profile === 'installed' && (isFrameworkPreviewRequest(edge?.requested)
-    || dependencies.some(row => row.previewRequest));
-  // Match the exact registered edge, not another router import in this project.
-  // A known version in package.json cannot vindicate a changed implementation.
   const owner = edge == null || !key ? undefined : packages?.find(row =>
     row.role === 'router' && row.kind === 'value' && row.specifier === edge.specifier
     && row.mode === edge.mode && row.manifest === edge.manifest && row.runtimeFile === edge.runtimeFile
     && canonicalTypeSystemPath(row.importer) === canonicalTypeSystemPath(edge.importer));
+  return { owner, dependencies, importer };
+}
+
+/** The selected JS can justify a scoped comparison. Authorizing an edit is
+ * stronger: a build resolving another condition could reverse the very
+ * destination that the edit purports to preserve. Only explicit edit proofs
+ * probe these additional files. */
+export function routerEditEntryProblem(
+  app: AureliaAppWorldProjectEmission, options: RouterOptionsModel,
+  inspect: (row: SemanticFrameworkPackage) => SemanticFrameworkPackage,
+): string | null {
+  const edge = registeredRouterForOptions(app, options);
+  const root = app.appWorld.configuration.appRoots.find(row => row.productHandle === options.appRoot.productHandle);
+  const packages = root && app.appWorld.framework?.packagesByRoot.get(root);
+  const { owner, dependencies } = registrationEdges(edge, packages);
+  if (!owner && edge?.runtimeFile) return 'Cannot verify the implementation used by this router registration.';
+  for (const row of [owner, ...dependencies]) {
+    if (!row) continue;
+    const issues = inspect(row).build?.variantIssues;
+    if (issues?.length) {
+      return `Cannot prove the same navigation across builds: ${row.specifier} has different or missing entries (${issues.join(', ')}). `
+        + 'Verify the files selected in development and production before changing this site.';
+    }
+  }
+  return null;
+}
+
+/** Registration requires the same runtime services as the app's selected
+ * StandardConfiguration. Two copies of runtime-html can supply different DI
+ * keys even at equal semver. */
+export function routerRegistration(
+  edge: ProjectPackageEdge | null,
+  packages: readonly SemanticFrameworkPackage[] | undefined,
+  profile: SemanticFrameworkProfile,
+) {
+  const { owner, dependencies, importer } = registrationEdges(edge, packages);
+  const conflict = edge != null && packages != null && importer != null ? routerServiceProblem(edge, packages, dependencies) : null;
+  // PR tarballs can retain the published version. The request contradicts
+  // automatic release selection, but identifies neither a pin nor a running build.
+  const preview = profile === 'installed' && (isFrameworkPreviewRequest(edge?.requested)
+    || dependencies.some(row => row.previewRequest));
   const redirected = profile === 'installed' && [owner, ...dependencies].find(row => row?.viteRemap);
   const changed = profile === 'installed' && [owner, ...dependencies].find(row =>
     row?.build?.state === 'unrecognized' || row?.build?.state === 'conflict');
