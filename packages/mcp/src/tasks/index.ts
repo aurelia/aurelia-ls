@@ -110,7 +110,7 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
         page },
       run('aurelia_framework', frameworkTask, validateFramework)),
     operation('aurelia_migration', 'Assess migration to a framework target',
-      'Compare saved code with a target from aurelia_framework without switching. Use area=routing for release evidence. Only router snapshots have a separate navigation inventory. No writes.',
+      'Compare current saved code under active rules and a target from aurelia_framework, not an earlier install. Use area=routing for release evidence. Only router snapshots have a separate navigation inventory. No writes.',
       { ...project, compareTo: z.enum(['installed', ...SEMANTIC_FRAMEWORK_TARGETS])
           .describe('Exact target, not a package range. Newer supported router snapshot (router only): ' + LATEST_ROUTER_MIGRATION_TARGET + '.'),
         area: z.enum(SEMANTIC_MIGRATION_AREAS).optional().describe('Omit for all assessed areas. Router proposals cover routing only.'),
