@@ -49,8 +49,8 @@ function titleDeclarationProblem(
     return 'Cannot verify a public RouteNode.title field in the resolved router declarations. Check the installed types.';
   }
   const checker = types.checker;
-  const value = checker.getTypeOfSymbolAtLocation(title, field);
-  if ((value.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0
+  const value = types.readProgramTypeOfSymbolAtLocation(title, field);
+  if (!value || (value.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0
     || !checkerRawTypeAssignable(checker, checker.getStringType(), value)) {
     return 'The resolved RouteNode.title type does not confirm the published string title contract. Check the installed types.';
   }
