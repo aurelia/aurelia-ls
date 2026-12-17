@@ -30,8 +30,9 @@ If the original command shows only one change, run it again without
 [the watch unresolved](../../../docs/rc-upgrades.md#why-did-both-findings-disappear)
 even when the callback runs.
 
-Add `--area templates` to the command or `"area": "templates"` to the
-request. The watch disappears because it’s under `bindings`. In the
+Back on the printed example with `readonly observation`, add
+`--area templates` to the original command or `"area": "templates"`
+to the request. The watch disappears because it’s under `bindings`. In the
 structured result, `selectedCounts.changed` drops to 1 while
 `counts.changed` stays at 2. Follow `projectCall` to remove the filters.
 
