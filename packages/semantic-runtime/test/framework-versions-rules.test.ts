@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { expect, test } from 'vitest';
 import { targetsNativeTextContent } from '../src/template/template-compiler-text-instruction-staging.js';
-import { frameworkRules, selectFramework } from '../src/framework/release-rules.js';
+import { conventionRules, frameworkRules, selectFramework, withRegisteredRouter } from '../src/framework/release-rules.js';
 import {
   frameworkRuleEnabled, isFrameworkPreviewRequest, isRouterRedesignProfile, SEMANTIC_FRAMEWORK_TARGETS, selectRouterTarget,
   type SemanticFrameworkPackage,
@@ -16,6 +16,47 @@ function edge(name: string, version: string): SemanticFrameworkPackage {
 }
 const compiler = '@aurelia/template-compiler';
 const html = '@aurelia/runtime-html';
+
+test.each(['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2'] as const)('installed and proposed rule owners agree on %s', version => {
+  const tool = (name: string) => ({ ...edge(name, version), role: 'tooling' as const, runtimeFile: '/vite/' + name });
+  const other = (name: string) => ({ ...edge(name, version), role: 'other' as const });
+  const packages = [
+    edge(compiler, version), edge(html, version), edge('@aurelia/runtime', version),
+    edge('@aurelia/expression-parser', version), other('@aurelia/kernel'),
+    tool('@aurelia/vite-plugin'), tool('@aurelia/plugin-conventions'),
+    other('@aurelia/ui-virtualization'), other('@aurelia/validation'), other('@aurelia/dialog'), other('@aurelia/i18n'),
+  ];
+  const active = withRegisteredRouter(selectFramework('installed', packages), version, null);
+  const controls = selectFramework(version, packages);
+  expect(active.rules.map(r => [r.id, r.state])).toEqual(controls.rules.map(r => [r.id, r.state]));
+  expect(active.rules.some(r => r.state === 'unknown')).toBe(false);
+  const state = (id: string) => active.rules.find(rule => rule.id === id)?.state;
+  for (const id of ['compose-flush-mode', 'router.load-receiver', 'computed-method', 'validation-typed-rules', 'vite-explicit-html']) {
+    expect(state(id)).toBe(version === '2.0.0-rc.0' ? 'disabled' : 'enabled');
+  }
+  for (const id of ['di-interface-error', 'virtual-repeat-gap', 'vite-command-html', 'router.path-normalization']) {
+    expect(state(id)).toBe(version === '2.0.0-rc.2' ? 'enabled' : 'disabled');
+  }
+});
+
+test('do not borrow a plugin, runtime or declaration from an unrelated owner', () => {
+  const v1 = '2.0.0-rc.1', v2 = '2.0.0-rc.2';
+  const vite = { ...edge('@aurelia/vite-plugin', v2), role: 'tooling' as const, runtimeFile: '/vite/plugin' };
+  const conventions = { ...edge('@aurelia/plugin-conventions', v1), role: 'tooling' as const, runtimeFile: '/vite/pair' };
+  const rules = conventionRules('installed', [vite, conventions], 'installed');
+  expect(rules.find(r => r.id === 'vite-command-html')?.state).toBe('enabled');
+  expect(rules.find(r => r.id === 'vite-explicit-html')?.state).toBe('unknown');
+  const active = frameworkRules('installed', [
+    { ...edge('@aurelia/runtime', v2), role: 'router' },
+    { ...edge('@aurelia/runtime', v1), role: 'other' },
+    { ...edge('@aurelia/dialog', v2), role: 'other', kind: 'type' },
+    { ...edge('@aurelia/ui-virtualization', v2), role: 'other', kind: 'type' },
+  ]);
+  expect(active.find(r => r.id === 'queue-configuration')?.state).toBe('disabled');
+  expect(active.find(r => r.id === 'dialog-when-closed')?.state).toBe('enabled');
+  expect(active.find(r => r.id === 'virtual-repeat-gap')).toBeUndefined();
+  expect(active.find(r => r.id === 'validation-email-deprecated')).toBeUndefined();
+});
 
 test('only an explicit preview host contradicts the advertised release, not URLs in general or aliases', () => {
   for (const request of [

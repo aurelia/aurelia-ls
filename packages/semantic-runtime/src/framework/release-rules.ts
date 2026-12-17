@@ -18,10 +18,40 @@ const runtime = '@aurelia/runtime';
 const conventions = ['@aurelia/vite-plugin', '@aurelia/plugin-conventions'];
 const router = ['@aurelia/router', '@aurelia/route-recognizer', html];
 const translation = ['@aurelia/i18n'];
+const kernel = ['@aurelia/kernel'];
+const observation = [runtime];
+const vite = ['@aurelia/vite-plugin'];
+const validation = ['@aurelia/validation'];
+const dialog = ['@aurelia/dialog'];
+const virtual = ['@aurelia/ui-virtualization'];
 
 // Evidence cells, not a version ordering. Do not assign a change to an untested later release.
 // One package can select a spelling; an instruction consumed by another package needs the pair.
 const rules = {
+  'compose-flush-mode': [[html], 'Consume flush-mode on au-compose instead of forwarding it (#2376).'],
+  'self-reference-warning': [[compiler], 'Warn on a direct self-reference in the development compiler (#2361).'],
+  'computed-method': [observation, 'Support method observation with @computed and @astTrack (#2382).'],
+  'computed-empty-deps': [observation, 'Treat an explicit empty computed dependency list as an override (#2374).'],
+  'observation-watch-immediate': [observation, 'Subscribe without invoking the initial callback when immediate is false (#2377).'],
+  'computed-deep-cycle': [observation, 'Handle cyclic values during deep observation (#2442).'],
+  'queue-configuration': [observation, 'Expose task queue configuration APIs (#2421).'],
+  'show-detach-guard': [[html], 'Avoid applying a queued show update after detachment (#2421).'],
+  'di-class-local': [kernel, 'Isolate dependency caches and injection metadata between classes (#2440).'],
+  'di-interface-error': [kernel, 'Report an unregistered DI interface distinctly (#2438).'],
+  'vite-explicit-html': [conventions, 'Rewrite explicit default HTML imports via the template hook (#2386).'],
+  'vite-command-html': [vite, 'Choose virtual HTML specifiers by Vite command rather than mode (#2417).'],
+  'vite-dev-resolution': [vite, 'Scope development resolution to bare Aurelia imports (#2419).'],
+  'vite-standard-decorators': [vite, 'Offer a separate standard decorator transform before Oxc (#2449).'],
+  'validation-typed-rules': [validation, 'Retain stronger property and object types in validation rules (#2389).'],
+  'validation-email-deprecated': [validation, 'Deprecate PropertyRule.email() (#2387).'],
+  'dialog-when-closed': [dialog, 'Preserve dialog result types through whenClosed overloads (#2412).'],
+  'virtual-repeat-gap': [virtual, 'Account for static gaps in virtual-repeat (#2409).'],
+  'virtual-repeat-observation': [virtual, 'Use a dedicated virtual repeater and observe inner collection changes (#2410).'],
+  'router.context': [router, 'Support IContextRouter and explicit current-context paths (#2368, #2369).'],
+  'router.eager-loading': [router, 'Support eager route loading (#2355).'],
+  'router.load-receiver': [router, 'Set a string on the custom element\'s load target (#2391).'],
+  'router.path-normalization': [router, 'Preserve rooted paths before context selection and normalize base paths (#2443).'],
+  'router.containerless-viewport': [router, 'Render containerless viewports (#2413).'],
   'let-underscores': [[compiler], 'Preserve underscores in let targets (#2446).'],
   'repeat-object-pattern': [[parser], 'Validate reserved names in repeat object patterns (#2448).'],
   'repeat-object-reactivity': [[parser, runtime, html], 'Expose reactive repeat object properties (#2448).'],
@@ -43,7 +73,31 @@ const rules = {
 type RuleId = keyof typeof rules;
 type Release = Readonly<Partial<Record<RuleId, boolean>>>;
 
-const legacy = {
+const rc0 = {
+  'compose-flush-mode': false,
+  'self-reference-warning': false,
+  'computed-method': false,
+  'computed-empty-deps': false,
+  'observation-watch-immediate': false,
+  'computed-deep-cycle': false,
+  'queue-configuration': false,
+  'show-detach-guard': false,
+  'di-class-local': false,
+  'di-interface-error': false,
+  'vite-explicit-html': false,
+  'vite-command-html': false,
+  'vite-dev-resolution': false,
+  'vite-standard-decorators': false,
+  'validation-typed-rules': false,
+  'validation-email-deprecated': false,
+  'dialog-when-closed': false,
+  'virtual-repeat-gap': false,
+  'virtual-repeat-observation': false,
+  'router.context': false,
+  'router.eager-loading': false,
+  'router.load-receiver': false,
+  'router.path-normalization': false,
+  'router.containerless-viewport': false,
   'let-underscores': false,
   'conventions-static-au': false,
   'conventions-export': false,
@@ -61,9 +115,36 @@ const legacy = {
   'router.lazy-factory': false,
   'router.link': false,
   'router.disabled-href-literal': false,
+} satisfies Record<RuleId, boolean>;
+const rc1 = {
+  ...rc0,
+  'compose-flush-mode': true,
+  'self-reference-warning': true,
+  'computed-method': true,
+  'computed-empty-deps': true,
+  'observation-watch-immediate': true,
+  'vite-explicit-html': true,
+  'validation-typed-rules': true,
+  'router.context': true,
+  'router.eager-loading': true,
+  'router.load-receiver': true,
 };
 const rc2 = {
-  ...legacy,
+  ...rc1,
+  'computed-deep-cycle': true,
+  'queue-configuration': true,
+  'show-detach-guard': true,
+  'di-class-local': true,
+  'di-interface-error': true,
+  'vite-command-html': true,
+  'vite-dev-resolution': true,
+  'vite-standard-decorators': true,
+  'validation-email-deprecated': true,
+  'dialog-when-closed': true,
+  'virtual-repeat-gap': true,
+  'virtual-repeat-observation': true,
+  'router.path-normalization': true,
+  'router.containerless-viewport': true,
   'keyboard-z': true,
   'let-underscores': true,
   'conventions-static-au': true,
@@ -84,12 +165,17 @@ const master = {
   'i18n-text': true,
 };
 const originalRedesign = {
+  'router.context': true,
+  'router.eager-loading': true,
+  'router.load-receiver': true,
+  'router.path-normalization': true,
+  'router.containerless-viewport': true,
   'router.convention-id': true, 'router.lazy-factory': true, 'router.link': true,
   'router.disabled-href-literal': false,
 };
 const releases: Readonly<Record<SemanticFrameworkTarget, Release>> = {
-  '2.0.0-rc.0': legacy,
-  '2.0.0-rc.1': legacy,
+  '2.0.0-rc.0': rc0,
+  '2.0.0-rc.1': rc1,
   '2.0.0-rc.2': rc2,
   'master-af62886741': master,
   'redesign-2595': originalRedesign,
@@ -102,6 +188,25 @@ export function frameworkTargetRule(target: SemanticFrameworkTarget, id: RuleId)
 
 const ruleIds = Object.keys(rules) as RuleId[];
 
+function toolingRule(id: RuleId): boolean {
+  const [owners] = rules[id];
+  return owners === conventions || owners === vite;
+}
+
+function declarationRule(id: RuleId): boolean {
+  return id === 'dialog-when-closed' || id === 'validation-typed-rules' || id === 'validation-email-deprecated';
+}
+
+// Keep optional package gaps out of unrelated projects. An unresolved
+// request is still evidence of demand, even if its owner cannot be proved.
+function relevantRule(id: RuleId, packages: readonly SemanticFrameworkPackage[]): boolean {
+  const [owners] = rules[id];
+  if (owners !== translation && owners !== validation && owners !== dialog && owners !== virtual
+    && owners !== kernel && owners !== vite && id !== 'vite-explicit-html') return true;
+  return owners.some(name => packages.some(row => (row.kind !== 'type' || declarationRule(id))
+    && (row.name === name || row.specifier === name)));
+}
+
 /** A profile cannot supply shared transform reach when command providers disagree. */
 export function conventionRules(
   profile: SemanticFrameworkProfile,
@@ -109,7 +214,7 @@ export function conventionRules(
   base: SemanticFrameworkProfile,
 ): readonly SemanticFrameworkRule[] {
   if (packages.length === 0) return [];
-  return ruleIds.filter(id => rules[id][0] === conventions)
+  return ruleIds.filter(toolingRule)
     .map(id => selectRule(id, profile, packages, publishedRules, base));
 }
 
@@ -121,11 +226,9 @@ export function frameworkRules(
   base: SemanticFrameworkProfile = 'installed',
   tooling?: readonly SemanticFrameworkRule[],
 ): readonly SemanticFrameworkRule[] {
-  // Don't report a missing optional translation provider for apps that never request it.
-  const relevant = ruleIds.filter(id => id !== 'i18n-text'
-    || packages.some(row => row.kind !== 'type' && (row.name === '@aurelia/i18n' || row.specifier === '@aurelia/i18n')));
+  const relevant = ruleIds.filter(id => relevantRule(id, packages));
   return relevant.map(id => {
-    if (rules[id][0] === conventions && tooling != null) {
+    if (toolingRule(id) && tooling != null) {
       // Reuse the convention transform's exact decision. A dormant install
       // must neither override it nor close a missing active provider.
       return tooling.find(rule => rule.id === id) ?? selectRule(id, profile, [], published, base);
@@ -142,8 +245,9 @@ function selectRule(
   base: SemanticFrameworkProfile,
 ): SemanticFrameworkRule {
   const [owners] = rules[id];
-  const role = owners === router ? 'router' : owners === conventions ? 'tooling'
-    : owners === translation ? 'other' : 'compiler';
+  const role = owners === router ? 'router' : toolingRule(id) ? 'tooling'
+    : owners === translation || owners === validation || owners === dialog || owners === virtual ? 'other'
+    : owners === kernel || owners === observation ? 'service' : 'compiler';
   const effective = isRouterRedesignProfile(profile) && role !== 'router'
     ? isRouterRedesignProfile(base) ? 'installed' : base : profile;
   let enabled: boolean | undefined;
@@ -156,7 +260,11 @@ function selectRule(
     // arbitrary combination of package edges establishes a registration.
     basis = 'no verified RouterConfiguration registration';
   } else {
-    const rows = packages.filter(row => row.role === role && row.kind !== 'type');
+    // Framework services can come directly from a package API or via the
+    // app runtime. Neither a router-only dependency nor tooling proves one.
+    const rows = packages.filter(row => (role === 'service'
+      ? row.role === 'other' || row.role === 'compiler' : row.role === role)
+      && (row.kind !== 'type' || declarationRule(id)));
     const matched = owners.flatMap(name => rows.filter(row => row.name === name || row.specifier === name));
     // At the implementing import only: an explicit PR build may advertise
     // a published version without implementing that release's behavior.
