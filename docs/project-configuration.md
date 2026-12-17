@@ -97,6 +97,12 @@ override, the tools use the packages resolved from each importer, not
 the ranges in `package.json`. Missing or incompatible packages can
 leave individual rules unresolved.
 
+If you're using a source build, [check the selected JavaScript entry](framework-versions.md#when-the-compiler-matches-more-than-one-release)
+before choosing a profile. Several matches can mean several releases
+published identical bytes, not that several copies are installed.
+The release targets `2.0.0-rc.0`, `2.0.0-rc.1` and `2.0.0-rc.2`
+belong in a comparison, never in `frameworkProfile`.
+
 What if the app already runs a newer build? At revision `af62886741`,
 for example, the `aurelia` package still reports `2.0.0-rc.2`. If the
 shop uses that exact revision and [everyone can read version 2](#sharing-a-configuration-and-rolling-back),

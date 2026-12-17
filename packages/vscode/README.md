@@ -358,6 +358,18 @@ even if the editor found no place to compare it. Coverage varies by version,
 particularly for RC.0. Comparing doesn't install anything or change the
 diagnostics you see as you edit.
 
+For a [worked RC upgrade and rollback](https://github.com/aurelia/aurelia-ls/blob/main/docs/rc-upgrades.md),
+change the name on a shipping label. One release shows the right name
+but misses the correction. Another records the change but shows the buyer.
+
+**Using a [source build](https://github.com/aurelia/aurelia-ls/blob/main/docs/development.md#try-an-edit-in-vs-code)?**
+Compared with the published 0.6.0 extension, this checkout adds
+**Inspect packages by importer**. An entry can match several releases.
+Use **Choose App…** if the selected project is wrong, or **Show active
+file only** to narrow the results in that project. If a link has a
+separate result for each parent, **Open Placement** goes to that context;
+**Open Source** goes to the link. Use **Recheck** after a change.
+
 If you're developing against an unpublished build that reports the version
 of an earlier release, see [Framework versions](https://github.com/aurelia/aurelia-ls/blob/main/docs/framework-versions.md)
 before setting a profile. An active profile changes ordinary editing. A
