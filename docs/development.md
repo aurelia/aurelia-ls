@@ -96,6 +96,13 @@ A release also needs tests of the actual packages. See the [VS Code workflow](..
 [MCP packaging guide](../packages/mcp/RELEASE.md) and
 [installed editor and MCP checks](../scripts/release-hosts/README.md).
 
+For a Marketplace release, check that the `AureliaEffect` publisher trusts
+`aurelia/aurelia-ls` and `publish-vscode.yml` through Trusted Publishing.
+The workflow uses the VSIX that passed both installed-host tests. Dispatch
+from the matching `vscode-v<version>` tag to publish. With **Publish**
+off, the workflow still attests the package but doesn't test Marketplace
+authorization.
+
 ## Locate a server error in source
 
 A support report can identify a line in a minified language server. Use

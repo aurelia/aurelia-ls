@@ -53,8 +53,7 @@ const semanticPackage = JSON.parse(readFileSync(new URL("../../semantic-runtime/
 const mcpPackage = JSON.parse(readFileSync(new URL("../../mcp/package.json", import.meta.url), "utf8"));
 const lanePackage = JSON.parse(readFileSync(new URL("../../lane-harness/package.json", import.meta.url), "utf8"));
 const extensionRequire = createRequire(extensionPath);
-const vsceRequire = createRequire(extensionRequire.resolve("@vscode/vsce/package.json"));
-const yaml = vsceRequire("js-yaml") as { load(value: string): unknown };
+const yaml = extensionRequire("js-yaml") as { load(value: string): unknown };
 const workflow = yaml.load(workflowText) as Workflow;
 const ci = yaml.load(ciText) as Workflow;
 const jobs = workflow.jobs ?? {};
@@ -132,8 +131,9 @@ describe("VS Code publish workflow contract", () => {
     expect(identity.run).toContain("git status --porcelain=v1 --untracked-files=all --ignore-submodules=none");
     const publish = step(release, "Publish the exact accepted VSIX");
     expect(publish.if).toBe("${{ inputs.publish }}");
-    expect(publish.env).toEqual({ VSCE_PAT: "${{ secrets.VSCE_PAT }}", VSIX_PATH: "${{ github.workspace }}/packages/vscode/.release/${{ needs.candidate.outputs.vsix_name }}" });
-    expect(publish.run).toContain('vsce publish --packagePath "$env:VSIX_PATH"');
+    expect(publish.env).toEqual({ VSIX_PATH: "${{ github.workspace }}/packages/vscode/.release/${{ needs.candidate.outputs.vsix_name }}" });
+    expect(publish.run).toContain('vsce publish --oidc --packagePath "$env:VSIX_PATH"');
+    expect(workflowText).not.toContain("VSCE_PAT");
     expect(publish.run).not.toMatch(/--pat|--skip-duplicate|--target|--pre-release/u);
   });
 
