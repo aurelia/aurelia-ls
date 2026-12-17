@@ -232,6 +232,8 @@ test('stdio: discover versions, compare the selected root, reject stale evidence
     expect(change.before).toContain('reviewName');
     expect(change.after).toContain('review_name');
     expect(head.text).toContain(change.message);
+    expect(change.unverifiedTarget).toBe(true);
+    expect(head.text).toContain('Changed [not verified for rename]');
     expect(head.text).toContain(first.file + '@' + change.start + '..' + change.end);
     const continuation = nextCursor(head);
     const tail = await review(alpha, upgrade, 999, continuation);
@@ -372,6 +374,21 @@ test('a guarded rename preserves open ownership and leads back to the compiler e
     expect(evidence.value).toMatchObject({ view: 'packages', active: { packages: expect.arrayContaining([
       expect.objectContaining({ name: '@aurelia/template-compiler', build: expect.objectContaining({ state: 'unavailable' }) }),
     ]) } });
+    // Both names use the very same project rule; only one changes spelling
+    // between compilers. The assessment stays a matched observation.
+    const compare = (offset: number, size = 1) => ask({ name: 'aurelia_migration', arguments: {
+      ...scope, filePath: app.file, offset, compareTo: rc2, page: { size },
+    } });
+    const affected = await compare(html.indexOf('review_name.bind'));
+    expect(affected.value).toMatchObject({ rows: [{ status: 'unchanged', unverifiedTarget: true }] });
+    expect(affected.text).toContain('[unchanged] [not verified for rename]');
+    expect(affected.summary).toContain('1 selected finding not verified for rename');
+    const zero = await compare(html.indexOf('review_name.bind'), 0);
+    expect(zero.value).toMatchObject({ rows: [] });
+    expect(zero.text).toContain('not verified for rename');
+    const stable = await compare(html.indexOf('review-title.bind'));
+    expect(stable.value).toMatchObject({ rows: [{ status: 'unchanged' }] });
+    expect(stable.text + JSON.stringify(stable.value)).not.toMatch(/unverifiedTarget|not verified for rename|cannot establish the target of an edit/);
   } finally { await client.close(); rmSync(workspaceRoot, { recursive: true, force: true }); }
 }, 90_000);
 

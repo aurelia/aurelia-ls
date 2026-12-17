@@ -99,7 +99,11 @@ const comparisonScope = 'Current saved source under two rule sets, not a compari
   + matchingObservation;
 
 export function ruleExplanation(rule: SemanticFrameworkRule) {
-  return rule.explanation + (rule.unverifiedTarget ? ' This interpretation cannot establish the target of an edit.' : '');
+  return rule.explanation + (rule.unverifiedTarget ? ' Verify rename ownership where compiler spellings differ.' : '');
+}
+
+export function renameNotice(row: Pick<SemanticFrameworkObservation, 'unverifiedTarget'>) {
+  return row.unverifiedTarget ? ' [not verified for rename]' : '';
 }
 
 type PageOrder = 'review' | 'sites-first' | { view: 'packages'; packageName?: string } | { view: 'rules' };
@@ -262,9 +266,9 @@ export function frameworkReviewText(value: FrameworkReviewPage, revision: string
     ...value.changes, ...value.unchanged, ...active.observations, ...(proposed?.observations ?? []),
   ].map(row => row.rule));
   for (const row of value.changes) {
-    lines.push(`${row.kind === 'changed' ? 'Changed' : row.kind === 'added' ? 'Added' : 'Removed'} ${site(row)}: ${row.message}`);
+    lines.push(`${row.kind === 'changed' ? 'Changed' : row.kind === 'added' ? 'Added' : 'Removed'}${renameNotice(row)} ${site(row)}: ${row.message}`);
   }
-  for (const row of value.unchanged) lines.push(`Unchanged ${site(row)}: ${row.message}`);
+  for (const row of value.unchanged) lines.push(`Unchanged${renameNotice(row)} ${site(row)}: ${row.message}`);
   const sharedPackages = proposed != null && JSON.stringify(active.packages) === JSON.stringify(proposed.packages);
   for (const [label, selection] of [['Active', active], ['Proposed', proposed]] as const) {
     if (selection == null) continue;
@@ -273,7 +277,7 @@ export function frameworkReviewText(value: FrameworkReviewPage, revision: string
       for (const row of selection.packages) lines.push(...packageEvidence(row));
     }
     for (const row of selection.observations) {
-      lines.push(`${label} ${row.state} ${site(row)}: ${row.message}`);
+      lines.push(`${label} ${row.state}${renameNotice(row)} ${site(row)}: ${row.message}`);
     }
     for (const row of selection.rules) {
       if (first || cited.has(row.id)) lines.push(`${label} rule ${row.id} [${row.state}]: ${ruleExplanation(row)}`);
