@@ -212,3 +212,50 @@ test('zero navigation sites can still have a changed route factory under the ver
     });
   } finally { await app.close(); }
 }, 90_000);
+
+test('a filtered zero is not a clean project or a successful profile switch', async () => {
+  const app = setup();
+  type Rules = {
+    counts: { changed: number }; selectedCounts: { changed: number };
+    projectCall: { arguments: object }; configurationCall: { arguments: object };
+    guidance: string; nextCall: { arguments: object }; rows: { id: string }[];
+  };
+  const review = (input: object) => app.ask<Rules>('aurelia_migration', input);
+  const compareTo = '2.0.0-rc.1';
+  const filePath = 'app.html';
+  try {
+    app.save(filePath, '<let review_name.bind="x" next_id.bind="y"></let>');
+    app.save('quiet.ts', 'export const value = 1;');
+    app.save('aurelia.project.json', JSON.stringify({ version: 1, frameworkProfile: 'master-af62886741' }));
+    const filter = { filePath, compareTo, area: 'templates', status: 'changed', excludedWorkspaceRoots: ['archive'] };
+    const totals = await review({ ...filter, page: { size: 0 } });
+    expect(totals.value, totals.text).toMatchObject({
+      active: { profile: 'installed' }, configuration: { applicationState: 'rejected' },
+      counts: { changed: 2 }, selectedCounts: { changed: 2 }, rows: [],
+    });
+    expect(totals.text).toContain('0 of 2 evidence rows shown');
+    expect(totals.text).toContain('Selected: 2 changed');
+    expect(totals.text).toContain('effective frameworkProfile=installed');
+    const check = await app.ask('aurelia_check', totals.value.configurationCall.arguments);
+    expect(check.value).toMatchObject({ applicationState: 'rejected' });
+    const replay = await review(totals.value.nextCall.arguments);
+    expect(replay.value.rows).toHaveLength(2);
+    const hidden = await review({ ...filter, status: 'unknown' });
+    expect(hidden.value).toMatchObject({ rows: [], selectedCounts: { changed: 0 }, counts: { changed: 2 } });
+    expect(hidden.text).toContain('No rows match these filters');
+    const quiet = await review({ ...filter, filePath: 'quiet.ts' });
+    expect(quiet.text).toContain('No rule sites observed in this file');
+    const call = JSON.parse(quiet.text.match(/^Whole project: (.+)$/m)![1]!);
+    expect(call).toEqual(quiet.value.projectCall);
+    expect(call.arguments).toMatchObject({ compareTo, excludedWorkspaceRoots: ['archive'], view: 'rules' });
+    for (const key of ['filePath', 'area', 'status', 'page']) expect(call.arguments).not.toHaveProperty(key);
+    const whole = await review(call.arguments);
+    expect(whole.value.selectedCounts).toEqual(whole.value.counts);
+    expect(whole.text).toContain(app.root);
+    app.save('aurelia.project.json', JSON.stringify({ version: 2, frameworkProfile: 'master-af62886741' }));
+    expect((await review(totals.value.nextCall.arguments)).result).toBe('invalid');
+    const active = await review(call.arguments);
+    expect(active.value).toMatchObject({ active: { profile: 'master-af62886741' }, target: { profile: compareTo } });
+    expect(active.value).not.toHaveProperty('configurationCall');
+  } finally { await app.close(); }
+}, 90_000);

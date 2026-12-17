@@ -221,12 +221,16 @@ export const workspaceOverviewInputSchema = {
     .describe('Optional project-row page; omit for counts/app candidates only.'),
 } as const;
 
+export const packageNameSchema = z.string().trim().min(1).optional()
+  .describe('Only with view=packages. Match an exact package name or import specifier, across all importers in this project.');
+
 export const projectConfigurationsInputSchema = {
   ...workspaceShape,
-  view: z.enum(['configurations', 'diagnostics', 'build', 'serve', 'framework', 'router-migration']).nullable().optional()
-    .describe('Native state (default) or diagnostics; static Vite build/serve (no page); framework or router-migration on saved sources.'),
+  view: z.enum(['configurations', 'diagnostics', 'build', 'serve', 'framework', 'packages', 'router-migration']).nullable().optional()
+    .describe('Native state (default) or diagnostics; static Vite build/serve (no page); framework, packages or router-migration on saved sources.'),
+  packageName: packageNameSchema,
   projectKey: z.string().nullable().optional()
-    .describe('From aurelia_workspace_overview projectPage. Required for build/serve, framework and router-migration.'),
+    .describe('From aurelia_workspace_overview projectPage. Required for build/serve, framework, packages and router-migration.'),
   compareTo: z.enum(['installed', ...SEMANTIC_FRAMEWORK_TARGETS]).optional()
     .describe('Hypothetical only. Optional for framework; router-migration requires ' + SEMANTIC_ROUTER_MIGRATION_TARGETS.join(' or ') + '.'),
   kind: z.enum(SEMANTIC_ROUTER_MIGRATION_KINDS).optional()

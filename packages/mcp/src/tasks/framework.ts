@@ -8,18 +8,24 @@ import type {
   SemanticRuntimeAnswer,
   SemanticRuntimePageInput,
 } from '@aurelia-ls/semantic-runtime';
-import { isFrameworkReviewPage, pageFrameworkReport } from '../framework-review.js';
+import { isFrameworkReviewPage, packageEvidence, pageFrameworkReport, placementText } from '../framework-review.js';
 import { oneLine } from '../router-migration.js';
 import { taskWorkspace, type TaskWorkspace } from './scope.js';
 
 interface FrameworkInput extends TaskWorkspace {
   readonly filePath?: string;
-  readonly view?: SemanticBuildProfile['command'];
+  readonly view?: SemanticBuildProfile['command'] | 'packages';
+  readonly packageName?: string;
   readonly page?: SemanticRuntimePageInput;
 }
 
-export function validateFramework({ view, page }: FrameworkInput) {
-  if (view && page) throw new TypeError('Omit page for a Vite build or serve profile.');
+export function validateFramework({ view, page, packageName }: FrameworkInput) {
+  if (packageName != null && view !== 'packages') throw new TypeError('Use packageName with view=packages.');
+  if (view && view !== 'packages' && page) throw new TypeError('Omit page for a Vite build or serve profile.');
+}
+
+export function packageCall(input: TaskWorkspace, projectKey: string) {
+  return { name: 'aurelia_framework', arguments: { ...taskWorkspace(input), projectKey, view: 'packages' } };
 }
 
 function buildText(profile: SemanticBuildProfile, relative: (file: string) => string): string {
@@ -55,15 +61,15 @@ export function frameworkTask(
   projectKey: string,
   input: FrameworkInput,
 ): { answer: SemanticRuntimeAnswer<unknown>; text: string } {
-  const { workspaceRoot, filePath } = input;
+  const { workspaceRoot, filePath, view, packageName } = input;
   const relative = (file: string) => path.relative(workspaceRoot, file).split(path.sep).join('/');
-  if (input.view) {
-    const answer = context.runtime.buildProfile({ projectKey, command: input.view, inquiryProfile: 'mcp-orientation' });
+  if (view === 'build' || view === 'serve') {
+    const answer = context.runtime.buildProfile({ projectKey, command: view, inquiryProfile: 'mcp-orientation' });
     return { answer, text: buildText(answer.value, relative) };
   }
   const answer = pageFrameworkReport(context.runtime.frameworkReport({
     projectKey, inquiryProfile: 'mcp-orientation',
-  }), input.page, { maxSize: 50, maxRowsJsonBytes: 12 * 1024 }, 'sites-first');
+  }), input.page, { maxSize: 50, maxRowsJsonBytes: 12 * 1024 }, view === 'packages' ? { view, packageName } : 'sites-first');
   const { value, page } = answer;
   if (!isFrameworkReviewPage(value) || page == null) return { answer, text: answer.summary };
 
@@ -75,30 +81,31 @@ export function frameworkTask(
     rules: value.active.rules.filter(rule => rule.state === 'unknown' || cited.has(rule.id)),
   };
   const targets = page.cursor == null ? value.targets : [];
+  const packagesCall = view === 'packages' && !packageName ? null : packageCall(input, projectKey);
   const nextCall = page.nextCursor == null ? null : {
     name: 'aurelia_framework',
-    arguments: { ...taskWorkspace(input), filePath, projectKey, page: { size: page.size || 10, cursor: page.nextCursor } },
+    arguments: { ...taskWorkspace(input), filePath, projectKey, view, packageName, page: { size: page.size || 10, cursor: page.nextCursor } },
   };
-  const guidance = 'Rules shown: cited or unresolved. Check each importer. Unknown or absent observations do not verify compatibility. '
+  const guidance = view === 'packages' ? value.guidance
+    : 'Rules shown: cited or unresolved. Check each importer. Unknown or absent observations do not verify compatibility. '
     + 'After saving, repeat without page.cursor. aurelia_check uses the active profile.';
-  const site = (row: Pick<SemanticFrameworkObservation, 'filePath' | 'start' | 'end' | 'rule'>) =>
-    `${relative(row.filePath)}@${row.start}..${row.end} [${row.rule}]`;
+  const site = (row: SemanticFrameworkObservation) =>
+    `${relative(row.filePath)}@${row.start}..${row.end} [${row.rule}]` + placementText(row.placement, relative);
   const pin = (selection: SemanticFrameworkSelection) =>
     selection.profile + (selection.revision == null ? '' : ' at ' + selection.revision);
   const lines = [
-    `Saved projectKey=${projectKey} · ${projectRoot} · coverage=${answer.coverage}`,
-    `Active: ${pin(active)}. ${active.summary}`,
+    `Saved projectKey=${projectKey} · ${projectRoot} · reported evidence coverage=${answer.coverage}`,
+    'Project installation (excluding type-only edges): ' + value.installed.summary,
+    `Active: ${pin(active)}. ` + (active.profile === 'installed' ? 'Resolve rules per importer.' : 'Explicit interpretation; installation unchanged.'),
     `Active totals: ${totals.activePackages} package edges, ${totals.activeObservations} observations, ${totals.activeUnknownRules} unknown rules.`,
   ];
 
-  lines.push(`Unknown observations: ${totals.unknownObservations}. Page: ${page.returnedRows}/${page.totalRows} evidence rows. `
-    + 'Workspace-relative paths @ UTF-16 start..end (exclusive).');
+  if (filePath) lines.push('filePath selected this project; it does not filter evidence.');
+  const subject = view === 'packages' ? 'package edges' + (packageName ? ' for ' + JSON.stringify(packageName) : '') : 'evidence rows';
+  lines.push(`Unknown observations: ${totals.unknownObservations}. Page: ${page.returnedRows}/${page.totalRows} ${subject}. `
+    + (view === 'packages' ? 'Workspace-relative paths.' : 'Workspace-relative paths @ UTF-16 start..end (exclusive).'));
   for (const row of active.observations) lines.push(`Active ${row.state} ${site(row)}: ${row.message}`);
-  for (const row of active.packages) {
-    lines.push(`Installed [${row.role}, ${row.kind}, ${row.mode ?? '?'}] ${relative(row.importer)} → ${row.specifier}`
-      + ` (requested ${row.requested ?? '?'}) → ${row.name ?? '?'}@${row.version ?? '?'} [${row.status}${row.linked ? ', linked' : ''}] `
-      + (row.manifest == null ? 'no manifest' : relative(row.manifest)));
-  }
+  for (const row of active.packages) lines.push(...packageEvidence(row, relative));
   for (const rule of active.rules) {
     lines.push(`Active project rule ${rule.id} [${rule.state}]: ${rule.explanation}`);
   }
@@ -107,9 +114,10 @@ export function frameworkTask(
       ...targets.map(({ profile, label }) => `  ${profile}: ${label}`));
   }
   lines.push(guidance);
+  if (packagesCall) lines.push('All project package edges: ' + JSON.stringify(packagesCall));
   if (nextCall != null) lines.push('Next call: ' + JSON.stringify(nextCall));
   return {
-    answer: { ...answer, value: { ...value, active, targets, guidance, nextCall } },
+    answer: { ...answer, value: { ...value, active, targets, guidance, packagesCall, nextCall } },
     text: lines.map(oneLine).join('\n'),
   };
 }
