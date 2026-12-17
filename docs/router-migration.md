@@ -1,5 +1,9 @@
 # Router migration: which address did you save?
 
+Moving between RC.0, RC.1 and RC.2? [Check the published routers](#moving-between-published-rcs).
+The booking example below compares RC.2 with a **pre-merge snapshot**,
+not another published release.
+
 You send a colleague a link to the agent fares in a booking app and
 bookmark the page yourself. After a router upgrade, your bookmark still
 works. Your colleague sees the public prices.
@@ -388,6 +392,93 @@ Local builds and overrides may leave no such request. Check which
 packages actually load. Use a [development profile](framework-versions.md)
 to study a specific snapshot. To plan the move from RC.2, compare the
 original source on the published packages.
+
+## Moving between published RCs
+
+Choose the exact release in [Review Framework Version](framework-versions.md#compare-before-you-upgrade),
+not **Review Router Migration to #2595**. Check the installed
+`@aurelia/router` and the `@aurelia/route-recognizer` that router imports.
+The results below are from apps with matching packages. They're checks
+to run in your app, not a list of changes the editor promises to find.
+
+### Can a Q3 note turn into a Q4 note?
+
+A rates page copies `next.queryParams.get('period')` into its heading
+in `loading`. The user can type a draft note. Start at
+`/rate-reports?period=Q3`, type **Revisit FX rate** and change just the
+query, keeping the same route and path parameters:
+
+```ts
+await router.load('rate-reports', {
+  queryParams: { period: 'Q4' },
+  transitionPlan: 'replace'
+});
+```
+
+In all three releases, the URL and `ICurrentRoute.query` say Q4.
+Try each call from a fresh Q3 draft:
+
+| Option on this call | RC.0 | RC.1 and RC.2 |
+| --- | --- | --- |
+| Omit `transitionPlan` | Q3 heading, draft stays | Q3 heading, draft stays |
+| `'replace'` | Q3 heading, draft stays | Q4 heading, draft gone |
+| `'invoke-lifecycles'` | Q3 heading, draft stays | Q4 heading, **Q3 draft still present** |
+
+From RC.1 the explicit call option takes effect even on this query-only
+change. A `transitionPlan: 'replace'` on the **route** alone still gives
+the first row here. Before choosing between reuse and replacement, decide
+what the note belongs to. If it belongs to a quarter, save or set it
+aside under Q3 before switching. Test returning to Q3, too.
+
+### Which page did the slash select?
+
+With a base of `/`, give the app root and its `sales` child a route with
+`path: 'target'`. Put `<a load="/target">Open</a>` inside Sales. On RC.0 and
+RC.1 the link opens the local page at `/sales/target`; on RC.2 it opens
+the root page at `/target`. Both destinations exist, so a successful
+navigation alone misses the change.
+
+In this layout, `load="target"` opens the local page on all three.
+`load="../target"` opens the root page on all three because Sales is
+exactly one level down. Recheck each parent before changing a shared link.
+
+### Keep a bookmark from the old build
+
+With `sales` as a parent and `item/:id` as its child, try
+`<a load="sales/item/foo%20bar">Item</a>` at the root. The item page
+receives `foo bar` after the click on every RC. Now bookmark the
+**address bar** and reload:
+
+| Release | Address after the click | Reload in the same app |
+| --- | --- | --- |
+| RC.0 | `/sales/i/item/foo%20bar` | No matching route |
+| RC.1 | `/sales/item/foo%20bar/item/foo%20bar` | No matching route |
+| RC.2 | `/sales/item/foo%20bar` | Opens the item |
+
+In this example **Copy link address** gives the intended path on all
+three. Upgrading fixes the next click. It doesn't rewrite a URL someone
+already saved. Try those old addresses against the new deployment and
+decide which need redirects.
+
+### Check readers of route IDs, not just links
+
+A parent named `booking-desk` mounts the bare class `Reports` with
+`routes: [Reports]`. Its element name is `rate-reports` and it declares
+no route settings. In that child, read the query by route using its
+`IRouteContext` after opening `/rate-reports?period=Q4`:
+
+```ts
+const periods = context.getRouteParameters({
+  mergeStrategy: 'by-route',
+  includeQueryParams: true
+}).period;
+```
+
+The child key in `periods` is `booking-desk/rate-reports` on RC.0 and
+RC.1, but `rate-reports` on RC.2. The address doesn't change. If another
+part of the app uses that key, give the route an explicit ID and update
+the lookup together. For example, `{ id: 'quarterly', path: 'rate-reports',
+component: Reports }` gives the child key `quarterly` on all three.
 
 ## Other LSP clients
 
