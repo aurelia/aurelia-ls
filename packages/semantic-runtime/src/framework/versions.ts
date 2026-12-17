@@ -92,8 +92,19 @@ export interface SemanticFrameworkRule {
   readonly explanation: string;
 }
 
+/** A proven occurrence of a shared source. The key denotes the same
+ * authored context across profiles. Labels are for people, never pairing. */
+export interface SemanticFrameworkPlacement {
+  readonly key: string;
+  readonly label: string;
+  readonly filePath: string;
+  readonly start: number;
+  readonly end: number;
+}
+
 /** A site selected by the semantic owner. Absolute path and half-open UTF-16 offsets. */
 export interface SemanticFrameworkObservation {
+  readonly placement?: SemanticFrameworkPlacement;
   readonly rule: string;
   readonly filePath: string;
   readonly start: number;
