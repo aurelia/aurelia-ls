@@ -9,6 +9,7 @@ import {
 } from '../kernel/publication.js';
 import { localKeyPart } from '../kernel/local-key.js';
 import type { ProjectBootFrame } from '../boot/frames.js';
+import type { SemanticFrameworkSelection } from '../framework/versions.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import {
   RuntimeObservationFrameworkErrorCode,
@@ -33,7 +34,7 @@ import {
 } from './observation-source-issues.js';
 import { sourceSpanAddressForSite } from '../kernel/source-address.js';
 
-/** Materializes source-backed diagnostics for @computed(...) decorators on non-getter/non-method targets. */
+/** Materializes source-backed diagnostics for targets rejected by the selected @computed(...) decorator. */
 export class ComputedDecoratorIssueMaterializer {
   private readonly publisher: ObservationIssuePublisher;
 
@@ -47,8 +48,9 @@ export class ComputedDecoratorIssueMaterializer {
   materialize(
     project: ProjectBootFrame,
     typeSystem: TypeSystemProject,
+    framework?: SemanticFrameworkSelection,
   ): ObservationSourceIssueProjectResult {
-    const publications = readInvalidComputedDecoratorSites(project, typeSystem)
+    const publications = readInvalidComputedDecoratorSites(project, typeSystem, framework)
       .map((site, index) => this.publicationForSite(project, site, index));
 
     const records = publications.flatMap((publication) => publication.records);
@@ -95,7 +97,8 @@ function computedDecoratorIssueMessage(
   const target = site.targetName == null
     ? site.targetKind
     : `${site.targetKind} "${site.targetName}"`;
-  return `Aurelia @${site.decoratorName}(...) can only be applied to getters or methods; found ${target}.`;
+  const supported = site.getterOnly ? 'getters on this release' : 'getters or methods';
+  return `Aurelia @${site.decoratorName}(...) can only be applied to ${supported}; found ${target}.`;
 }
 
 function computedDecoratorIssueLocalKey(

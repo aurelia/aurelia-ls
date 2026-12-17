@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
-import { DeclarationFrameworkHost } from './support/declaration-framework-host.js';
+import { DeclarationFrameworkHost } from './framework-package-fixture.js';
 
 import {
   SemanticAppQueryKind,

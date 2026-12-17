@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
-import { DeclarationFrameworkHost } from './support/declaration-framework-host.js';
+import { DeclarationFrameworkHost } from './framework-package-fixture.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
 import { runtimeEventModifierCatalog } from '../src/template/runtime-event-modifier.js';

@@ -211,6 +211,7 @@ export class RuntimeExpressionAccessMaterializationRequest {
     readonly typeSystem: TypeSystemProject | null,
     readonly expressionWorld: CheckerExpressionTypeWorld,
     readonly reconnectUnchangedArray: boolean,
+    readonly observeDecoratedMethods: boolean = true,
   ) {}
 }
 
@@ -814,7 +815,7 @@ export class RuntimeExpressionAccessMaterializer {
     readonly publications: readonly RuntimeExpressionAccessPublication[];
     readonly effects: readonly RuntimeBindingObservationEffectDraft[];
   } {
-    if (input.typeSystem == null || accessContext.checkerContext == null) {
+    if (!input.observeDecoratedMethods || input.typeSystem == null || accessContext.checkerContext == null) {
       return { publications: [], effects: [] };
     }
     const publications: RuntimeExpressionAccessPublication[] = [];

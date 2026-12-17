@@ -1,0 +1,87 @@
+// An optional editor is imported from a real local package. Use the consumer's
+// pinned installation, not the repo's deps or a second framework in the package.
+import assert from 'node:assert/strict';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const fixture = fileURLToPath(new URL('../fixtures/release-versions/dispatch/', import.meta.url));
+
+export function stageDispatch(parent) {
+  const root = mkdtempSync(path.join(parent, 'dispatch-'));
+  cpSync(fixture, root, { recursive: true, filter: file => path.basename(file) !== 'node_modules' });
+  const dir = path.join(root, 'vendor/shift');
+  const scope = path.join(root, 'node_modules/@dispatch');
+  mkdirSync(scope, { recursive: true });
+  symlinkSync(dir, path.join(scope, 'shift'), process.platform === 'win32' ? 'junction' : 'dir');
+  const resolve = createRequire(path.join(root, 'src/main.js')).resolve;
+  const entry = path.join(dir, 'index.js');
+  const view = path.join(dir, 'shift.html');
+  assert.equal(realpathSync(resolve('@dispatch/shift')), entry);
+
+  const read = file => readFileSync(file, 'utf8');
+  function replace(source, old, value) {
+    assert.equal(source.split(old).length, 2, old);
+    return source.replace(old, value);
+  }
+  const original = [read(entry), read(view)];
+  const watch = replace(original[0], 'immediate: false', 'immediate: true');
+  const explicit = replace(replace(original[1], '{ destination: depot }', 'trip'), 'two-way="depot"', 'two-way="trip.destination"');
+  const sources = { original, tracking: [watch, original[1]], explicit: [watch, explicit] };
+  let current = original;
+  return {
+    root, entry,
+    save(phase) {
+      const next = sources[phase];
+      assert.deepEqual([read(entry), read(view)], current, 'Unexpected edits in linked package');
+      if (next[0] !== current[0]) writeFileSync(entry, next[0]);
+      if (next[1] !== current[1]) writeFileSync(view, next[1]);
+      current = next;
+    },
+    dispose() { rmSync(root, { recursive: true, force: true }); },
+  };
+}
+
+export async function editShift(page) {
+  const driver = page.locator('#driver');
+  const stops = page.locator('.stop');
+  const snapshot = async () => ({
+    driver: await driver.inputValue(),
+    badge: await page.locator('#pending').textContent(),
+    stops: await stops.evaluateAll(inputs => inputs.map(input => input.value)),
+  });
+  const open = page.locator('#open');
+  await open.click();
+  const initial = await snapshot();
+  await driver.fill('Jordan');
+  await stops.nth(1).fill('West');
+  await page.locator('#review').click();
+  const edited = await snapshot();
+  const payload = JSON.parse(await page.locator('output').textContent());
+  await page.locator('#close').click();
+  await driver.waitFor({ state: 'detached' });
+  await open.click();
+  const reopened = await snapshot();
+  assert.deepEqual(reopened, initial);
+  return { initial, edited, payload, reopened };
+}
+
+export function checkShift(label, phase, { initial, edited, payload }) {
+  const tracks = label !== 'rc0' || phase !== 'original';
+  const explicit = phase === 'explicit';
+  // RC.2 projects the row into a local. A changed input is not evidence
+  // of a write to the source object. Read the actual review payload below.
+  const readsRow = label === 'rc2' || explicit;
+  assert.deepEqual(initial, {
+    driver: 'Alex', badge: 'Driver saved', stops: readsRow ? ['North', 'South'] : ['Central', 'Central'],
+  });
+  assert.deepEqual(edited, {
+    driver: 'Jordan', badge: tracks ? 'Driver changed' : 'Driver saved',
+    stops: readsRow ? ['North', 'West'] : ['West', 'West'],
+  });
+  assert.deepEqual(payload, {
+    driver: 'Jordan', fallback: readsRow ? 'Central' : 'West',
+    trips: [{ destination: 'North' }, { destination: explicit ? 'West' : 'South' }],
+  });
+}

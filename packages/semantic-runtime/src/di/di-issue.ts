@@ -123,6 +123,7 @@ export interface DiInjectDecoratorIssueSubject {
 
 export interface DiContainerApiCallIssueSubject {
   readonly kind: DiIssueSubjectKind.ContainerApiCall;
+  readonly missingFreshProvider?: boolean;
   readonly methodKind: DiContainerApiMethodKind;
   readonly keyExpressionText: string | null;
   readonly keyWrapperKind: DiAureliaResolverWrapperKind | null;

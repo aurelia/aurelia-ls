@@ -230,7 +230,9 @@ test.each(["original", "corrected", "app changed", "profile changed", "stale sel
     const active: FrameworkReview = {
       status: "review", projectKey: review.projectKey, projectRootUri: review.projectRootUri,
       documentVersion: 1, configuration: review.configuration, activeKey: "active", evidenceKey: "one",
-      summary: "Active", changes: [], unchanged: [], proposed: null,
+      summary: "Active", changes: [], unchanged: [], proposed: null, coverage: "complete",
+      installed: { versions: [], linked: false, unresolved: 0, unverified: 0, conflicts: 0,
+        preview: false, multipleCopies: [], summary: "Unknown" },
       active: { profile: "installed", label: "Installed", revision: null, packages: [], rules: [], observations: [], summary: "" },
       targets: [
         { profile: "redesign-2595", label: "Original", routerOnly: true },
@@ -292,7 +294,8 @@ test.each(["open", "back", "other project", "active changed", "other pin", "wron
       { id: "native-text", state: "unknown", explanation: "Not part of this comparison" },
     ], summary: "" },
     proposed: { profile: target, label: "Updated #2595", revision: index.targetRevision, rules: [], summary: "" },
-    installed: { versions: ["2.0.0-rc.2"], linked: false, unresolved: 0 }, coverage: "open", areas: [],
+    installed: { versions: ["2.0.0-rc.2"], linked: false, unresolved: 0, unverified: 0, conflicts: 0,
+      preview: false, multipleCopies: [], summary: "Advertised RC.2" }, coverage: "open", areas: [],
     counts: { changed: 1, unknown: 0, gap: 0, unchanged: 0 }, summary: "One changed rule site",
     limitations: ["Do not add counts."], rows: [{
       id: "lazy", status: "changed", rule: "router.lazy-factory", area: "routing", title: "Route factory timing",
@@ -353,6 +356,76 @@ test("the opt-in inventory command remains available in an active workspace with
     command, when: "aurelia.active",
   });
 });
+
+test.each(["chooser", "no editor", "ambiguous", "reassigned", "changed bytes", "dirty", "edit during read", "foreign"])(
+  "framework review switches by app and physical scope, without a router or implicit pin: %s", async outcome => {
+    const h = harness();
+    const { window, workspace } = h.vscode;
+    const show = window.showTextDocument;
+    window.showTextDocument = async (document, options) => {
+      workspace.textDocuments.push(document);
+      const editor = await show(document, options);
+      window.activeTextEditor = editor;
+      return editor;
+    };
+    const raw = "class App {}\r\n// import\n";
+    const visible = raw.replaceAll("\r\n", "\n");
+    const anchor = { ...source("beta/entry.ts"), range: null, contentRevision: aureliaWorkspaceEditContentRevision(raw) };
+    const app = {
+      projectKey: "shop", projectRootUri: "file:///repo/beta", key: "beta", scopeKey: "beta-on-disk", anchor, reason: null,
+    };
+    const other = { ...app, projectRootUri: "file:///repo/app", key: "alpha", scopeKey: "alpha" };
+    const loaded = { ...app, key: "open", anchor: {
+      ...anchor, documentVersion: 1, contentRevision: aureliaWorkspaceEditContentRevision(visible),
+    } };
+    if (outcome === "foreign") app.anchor.uri = "file:///other/entry.ts";
+    const group = { ...h.session, failed: false, projects: [other, app] };
+    h.getRouterProjects.mockResolvedValueOnce([group]).mockResolvedValueOnce([group])
+      .mockResolvedValueOnce([{ ...group, projects: [other, loaded] }]);
+    const document = { ...h.buffer(anchor.uri, 1), getText: () => visible, isDirty: outcome === "dirty" };
+    h.open.mockResolvedValueOnce(document);
+    Object.assign(workspace.fs, { readFile: async () => {
+      if (outcome === "edit during read") document.version++;
+      return Buffer.from(outcome === "changed bytes" ? raw.replace("App", "New") : raw);
+    } });
+    const initial: FrameworkReview = {
+      status: "review", projectKey: "shop", projectRootUri: other.projectRootUri, coverage: "open", documentVersion: 1,
+      installed: { versions: [], linked: false, unresolved: 0, unverified: 0, conflicts: 0,
+        preview: false, multipleCopies: [], summary: "Unknown" },
+      configuration: null, activeKey: "a", evidenceKey: "key", summary: "Active", changes: [], unchanged: [], proposed: null,
+      active: { profile: "installed", label: "Installed", revision: null, packages: [], rules: [], observations: [], summary: "" },
+      targets: [],
+    };
+    if (outcome === "no editor") window.activeTextEditor = null;
+    else if (outcome === "ambiguous") {
+      h.getFrameworkReport.mockResolvedValueOnce({ status: "ambiguous" });
+      h.message.mockImplementationOnce(() => ({ title: "Choose App…" }));
+    } else {
+      h.getFrameworkReport.mockResolvedValueOnce(initial);
+      h.pick.mockImplementationOnce(items => items.find(i => i.label === "Choose App…"));
+    }
+    h.getFrameworkReport.mockResolvedValueOnce(outcome === "reassigned" ? initial
+      : { ...initial, projectRootUri: app.projectRootUri, activeKey: "b" });
+    h.pick.mockImplementationOnce(items => items.find(i => i.description?.includes("file:///repo/beta")));
+    await h.recorded.commandHandlers.get(AureliaCommand.ReviewFramework)!({ compareTo: target, projectKey: "foreign" });
+    const list = h.pick.mock.calls.find(([items]) => items.some(i => i.label === "shop"))?.[0];
+    expect(list?.filter(i => i.label === "shop")).toHaveLength(2);
+    expect(list).not.toContainEqual(expect.objectContaining({ action: "pin" }));
+    expect(h.getRouterMigrationSites).not.toHaveBeenCalled();
+    expect(h.getFrameworkReport.mock.calls.every(([request]) => request.compareTo == null)).toBe(true);
+    if (["chooser", "no editor", "ambiguous", "reassigned"].includes(outcome)) {
+      expect(h.getRouterProjects).toHaveBeenCalledTimes(3);
+      expect(h.getFrameworkReport.mock.calls.at(-1)?.[0]).toEqual({ uri: anchor.uri, documentVersion: 1 });
+      expect(h.recorded.shownDocuments[0]?.doc.uri.toString()).toBe(anchor.uri);
+      if (outcome === "reassigned") expect(h.message.mock.lastCall?.[0]).toContain("no longer identifies");
+      else expect(h.pick.mock.lastCall?.[0][0]?.label).toBe("Inspect active interpretation");
+    } else {
+      expect(h.recorded.shownDocuments).toEqual([]);
+      expect(h.getFrameworkReport).toHaveBeenCalledOnce();
+    }
+    h.dispose();
+  },
+);
 
 test.each(["current", "catalog changed", "other workspace", "content changed", "Worker restarted",
   "old version", "owner changed", "retargeted during open"])(

@@ -56,6 +56,13 @@ test.each(['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2'] as const)('installed and pr
   }
 });
 
+test('direct comparison does not imply a union of adjacent upgrades', () => {
+  const pkg = { ...edge('@aurelia/compat-v1', '2.0.0-rc.0'), kind: 'type' as const, role: 'other' as const };
+  const states = (['installed', '2.0.0-rc.1', '2.0.0-rc.2'] as const).map(profile =>
+    frameworkRules(profile, [pkg]).find(rule => rule.id === 'compat-computed-from-types')?.state);
+  expect(states).toEqual(['disabled', 'enabled', 'disabled']);
+});
+
 test('do not borrow a plugin, runtime or declaration from an unrelated owner', () => {
   const v1 = '2.0.0-rc.1', v2 = '2.0.0-rc.2';
   const vite = { ...edge('@aurelia/vite-plugin', v2), role: 'tooling' as const, runtimeFile: '/vite/plugin' };
