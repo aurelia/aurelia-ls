@@ -1,4 +1,5 @@
 import { SemanticClaim } from '../kernel/claim.js';
+import type { SemanticFrameworkSelection } from '../framework/versions.js';
 import {
   OpenSeamReasonKind,
   OpenSeam,
@@ -1389,6 +1390,7 @@ export class DiWorldConstructor {
     readonly store: KernelStore,
     /** Caller-owned app-generation publication and candidate read view. */
     readonly publication: KernelPublicationContext,
+    private readonly framework?: SemanticFrameworkSelection,
   ) {
     this.keyIdentityEmitter = new DiKeyIdentityEmitter(publication);
     this.resolverPublication = new DiResolverPublicationMaterializer(store, publication, this.keyIdentityEmitter);
@@ -1435,6 +1437,7 @@ export class DiWorldConstructor {
         factorySlots: frame.factorySlots,
       },
       registrationValues,
+      this.framework,
     );
     const activation = providerActivation.createSession();
     const registrationCascade = this.registrationSpendingCascade(
@@ -1489,7 +1492,8 @@ export class DiWorldConstructor {
       openSeamsByAdmissionProduct: registrationAdmissionOpenSeamIndex(configuration),
       registryBodyIndex: buildRegistryBodyStepIndex(configuration),
       activation,
-      issuePublisher: new DiIssuePublisher(this.store),
+      issuePublisher: new DiIssuePublisher(this.store, this.framework == null ? undefined
+        : this.framework.rules.find(rule => rule.id === 'di-interface-error')?.state ?? 'unknown'),
       materializeValue: (admission, carrier) => registrationValues.materialize(admission, carrier),
       parameterElementsFor: (registry) => registrationValues.evaluatedRegistryParameterElements(registry),
       materializeParameterizedRegistryParameters: (registry, ownerKey) =>

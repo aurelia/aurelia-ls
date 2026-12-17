@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import {
   createSemanticRuntime, NodeSemanticRuntimeProjectInputHost, SemanticAppQueryKind, SemanticRuntimeProjectInputAuthority,
-  type SemanticTemplateCursorInfoResult, type SemanticTemplateReferencesResult, type SemanticTemplateRenameResult,
+  type SemanticTemplateCodeActionsResult, type SemanticTemplateCursorInfoResult, type SemanticTemplateReferencesResult, type SemanticTemplateRenameResult,
 } from '../src/index.js';
 
 const root = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern-minimal-app');
@@ -51,11 +51,36 @@ async function appFor(template: string, fields: string, unknown: boolean | 'alte
     const result = app.ask({ kind: SemanticAppQueryKind.TemplateCursorInfo, cursor: cursor(html, marker) });
     return { coverage: result.coverage, ...result.value as SemanticTemplateCursorInfoResult };
   };
-  return { app, rename, refs, lookup, dispose: () => runtime.retireWorkspaceIncarnation() };
+  const actions = (marker: string) => (app.ask({
+    kind: SemanticAppQueryKind.TemplateCodeActions, cursor: cursor(html, marker),
+  }).value as SemanticTemplateCodeActionsResult).rows;
+  return { app, rename, refs, lookup, actions, dispose: () => runtime.retireWorkspaceIncarnation() };
 }
 
 const stop = { status: 'not-available', reason: 'unresolved-candidates', edits: [] };
 const body = '<let gate_code.bind="gate" stable-name.bind="gate"></let>';
+test('do not offer to declare a VM member where the other compiler sees a local', async () => {
+  const { actions, dispose } = await appFor(body + '<p>${gateCode} / ${ordinaryMissing}</p>', "gate = 'A4';");
+  try {
+    expect(actions('ordinaryMissing}').map(row => row.title)).toContain("Declare member 'ordinaryMissing' on App");
+    expect(actions('gateCode}').map(row => row.title)).not.toContain("Declare member 'gateCode' on App");
+  } finally { dispose(); }
+}, 90_000);
+
+test('a member rename under a hidden receiver cannot fall through as TypeScript-only', async () => {
+  const { rename, dispose } = await appFor(
+    '<let gate_info.bind="gate"></let><p>${gateInfo.code}</p>',
+    "gate = { code:'A4' }; gateInfo = { code:'H9' }; other = { code:'Y7' };",
+  );
+  try {
+    for (const token of ["code:'H9'", "code:'A4'"]) {
+      const request = rename(ts, token, 'label');
+      expect(request, request.displayText).toMatchObject(stop);
+    }
+    expect(rename(ts, "code:'Y7'", 'label').reason).toBe('no-aurelia-references');
+  } finally { dispose(); }
+}, 90_000);
+
 test('a later let can affect a listener in the same scope; a child scope cannot affect the parent', async () => {
   const { rename, lookup, dispose } = await appFor([
     '<button click.trigger="gateCode = gate"></button>',
@@ -89,6 +114,11 @@ test.each([false, 'alternate'] as const)('a selected spelling is not an edit gua
     const rule = app.emission.framework.rules.find(r => r.id === 'let-underscores');
     expect(rule?.state).toBe('enabled');
     expect(Boolean(rule?.unverifiedTarget)).toBe(mode === 'alternate');
+    const readings = app.emission.framework.observations.filter(row => row.rule === 'let-underscores');
+    expect(readings.map(row => [row.value, row.unverifiedTarget])).toEqual([
+      ['gate_code', mode === 'alternate' ? true : undefined],
+      ['stableName', undefined],
+    ]);
     const plan = rename(ts, 'gateCode =', 'reserveGate');
     if (mode === 'alternate') expect(plan).toMatchObject(stop);
     else expect(plan.edits).toHaveLength(2);

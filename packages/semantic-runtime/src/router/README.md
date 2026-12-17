@@ -113,7 +113,11 @@ A review alternative compares one spelling under the proposal. It is not a reque
 apply that spelling. `runtime.routerMigrationEdit({projectKey, target, revision, siteId})`
 accepts the **inventory** revision and site id, not a row number, source path or replacement.
 The [planner](migration-edit.ts) restricts eligibility to installed and active RC.2 →
-`redesign-2595-a46dfd2565`. It rechecks the unfiltered placement group, then analyzes the
+`redesign-2595-a46dfd2565`. It checks the [registered package entries](router-package.ts)
+for each affected placement, including the router's own dependencies. A change to a
+conditional entry can invalidate an edit while leaving the static inventory unchanged.
+Those extra reads belong to the proposal, not to unrelated editor queries.
+It rechecks the unfiltered placement group, then analyzes the
 exact replacement in a private application with a [one-source overlay](../api/router-migration-edit.ts)
 on the same captured inputs. The checker compares project errors for script edits: an
 inferred return type can break a caller in a different file.

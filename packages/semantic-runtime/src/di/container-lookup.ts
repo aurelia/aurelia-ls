@@ -1,3 +1,4 @@
+import type { SemanticFrameworkRule } from '../framework/versions.js';
 import type { IdentityHandle } from '../kernel/handles.js';
 import {
   ContainerLookupKeyKind,
@@ -52,6 +53,9 @@ export const enum ContainerResolutionFailureKind {
   /** There is no resolver *or* default for the fresh interface. Before #2438
    * this branch can fail during cleanup, before the normal AUR0017 throw. */
   MissingFreshInterfaceProvider = 'missing-fresh-interface-provider',
+  /** The nominal interface failure came through an implementation that
+   * cannot establish the running provider (for example a Vite alias). */
+  UnverifiedInterfaceProvider = 'unverified-interface-provider',
 }
 
 export class ContainerResolverLookup {
@@ -152,6 +156,7 @@ export class ContainerResourceLookup {
 
 export function frameworkErrorCodeForContainerResolutionFailureKind(
   failureKind: ContainerResolutionFailureKind | null,
+  interfaceError?: SemanticFrameworkRule['state'],
 ): DiFrameworkErrorCodeValue | null {
   switch (failureKind) {
     case ContainerResolutionFailureKind.NoneResolverFound:
@@ -161,7 +166,11 @@ export function frameworkErrorCodeForContainerResolutionFailureKind(
     case ContainerResolutionFailureKind.NoJitIntrinsicType:
       return DiFrameworkErrorCode.NoJitIntrinsicType;
     case ContainerResolutionFailureKind.NoJitInterface:
-      return DiFrameworkErrorCode.NoJitInterface;
+      // Before #2438 this interface hit the non-constructable guard first.
+      return interfaceError === 'unknown' ? null
+        : interfaceError === 'disabled' ? DiFrameworkErrorCode.UnableJitNonConstructor : DiFrameworkErrorCode.NoJitInterface;
+    case ContainerResolutionFailureKind.UnverifiedInterfaceProvider:
+      return null;
     case ContainerResolutionFailureKind.NoConstructNativeFunction:
       return DiFrameworkErrorCode.NoConstructNativeFunction;
     case ContainerResolutionFailureKind.NullUndefinedKey:
@@ -169,8 +178,9 @@ export function frameworkErrorCodeForContainerResolutionFailureKind(
     case ContainerResolutionFailureKind.NullResolverFromRegister:
       return DiFrameworkErrorCode.NullResolverFromRegister;
     case ContainerResolutionFailureKind.InvalidNewInstanceOnInterface:
-    case ContainerResolutionFailureKind.MissingFreshInterfaceProvider:
       return DiFrameworkErrorCode.InvalidNewInstanceOnInterface;
+    case ContainerResolutionFailureKind.MissingFreshInterfaceProvider:
+      return interfaceError === 'disabled' || interfaceError === 'unknown' ? null : DiFrameworkErrorCode.InvalidNewInstanceOnInterface;
     case null:
       return null;
   }

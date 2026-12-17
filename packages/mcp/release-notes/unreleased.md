@@ -25,6 +25,11 @@ switches from the recipient to the buyer on RC.2. The source build also
 reports `observation-watch-immediate`. That watch starts counting
 corrections from RC.1 onward.
 
+If the original command shows only one change, run it again without
+`--status changed`. A writable `observation` field can leave
+[the watch unresolved](../../../docs/rc-upgrades.md#why-did-both-findings-disappear)
+even when the callback runs.
+
 Add `--area templates` to the command or `"area": "templates"` to the
 request. The watch disappears because it’s under `bindings`. In the
 structured result, `selectedCounts.changed` drops to 1 while

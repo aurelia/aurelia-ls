@@ -35,6 +35,14 @@ takes you to the route that puts it under that parent.
 - Use **Recheck** after replacing packages, even if the version number
   didn’t change.
 
+### When a property and a local could share a name
+
+A property rename can change what a template reads even when TypeScript
+accepts the edit. The editor now checks both the old name and the proposed
+one against [locals declared with `<let>`](https://github.com/aurelia/aurelia-ls/blob/main/docs/framework-versions.md#compare-before-you-upgrade).
+If the compiler could bind the name two ways, the editor can refuse the
+rename instead of changing just the TypeScript.
+
 Also fixed a review failure when a base class and a subclass both declared
 a private field with the same name.
 

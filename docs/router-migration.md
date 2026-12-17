@@ -393,6 +393,14 @@ packages actually load. Use a [development profile](framework-versions.md)
 to study a specific snapshot. To plan the move from RC.2, compare the
 original source on the published packages.
 
+**In the source build**, a proposal can be refused even if the selected
+router file matches RC.2. For example, the dev server might load a
+preview from `index.dev.mjs` while the production build still loads
+RC.2 from `index.mjs`. An edit that preserves the production destination
+can switch pages during development. Check the router and its dependencies
+[in both builds](framework-versions.md#when-the-compiler-matches-more-than-one-release).
+After correcting the installation, request a new proposal.
+
 ## Moving between published RCs
 
 Choose the exact release in [Review Framework Version](framework-versions.md#compare-before-you-upgrade),

@@ -6,13 +6,14 @@ import type {
 } from '../api/router-migration.js';
 import { isHostPathWithin, sameHostPath } from '../boot/host-files.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
-import type { SemanticRouterMigrationTarget } from '../framework/versions.js';
+import type { SemanticFrameworkPackage, SemanticRouterMigrationTarget } from '../framework/versions.js';
 import type { KernelStore } from '../kernel/store.js';
 import { readTypeSystemProjectDiagnostics } from '../type-system/diagnostics.js';
 import { collectMigrationGroups, type MigrationReview } from './migration.js';
 import type { Placement } from './migration-context.js';
 import { generator, previousEntries, type Effect } from './migration-effect.js';
 import type { Match, NavigationResolver } from './migration-resolution.js';
+import { routerEditEntryProblem } from './router-package.js';
 
 /** Eligibility is qualified for a particular ruleset, never automatically
  * extended to whatever revision the review menu selects in the future. */
@@ -209,7 +210,8 @@ function sourceErrors(app: AureliaAppWorldProjectEmission, source: Source, edit?
 /** Project detached, source-addressed facts while the private checker and
  * placement products are live. Only the exact proposed text can be replayed. */
 export function inspectMigrationSite(
-  store: KernelStore, app: AureliaAppWorldProjectEmission, entries: readonly Entry[], signal?: AbortSignal, edit?: Edit,
+  store: KernelStore, app: AureliaAppWorldProjectEmission, entries: readonly Entry[],
+  inspectEntry: (row: SemanticFrameworkPackage) => SemanticFrameworkPackage, signal?: AbortSignal, edit?: Edit,
 ): MigrationEditProof | MigrationEditRefusal | string {
   const first = entries[0]!;
   const source = edit ? { ...edit.source, end: edit.source.start + edit.newText.length } : first.source;
@@ -280,6 +282,11 @@ export function inspectMigrationSite(
         : named ? 'The source already selects the record. Check old addresses: the previously written viewport suffix can become parameter data.'
         : 'No direct destination or written address can be repaired here. Check copied links, old addresses and reloads separately.',
     };
+  }
+  for (const options of new Set(group.map(review => review.input.options))) {
+    if (!options) return 'No verified router registration for this change.';
+    const problem = routerEditEntryProblem(app, options, inspectEntry);
+    if (problem) return { placements, reason: problem };
   }
   return {
     edit: edit ?? { source, oldText: first.text, newText: [...proposals][0]! },

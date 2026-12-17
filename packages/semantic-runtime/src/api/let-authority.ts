@@ -1,4 +1,6 @@
 import type { KernelStore } from '../kernel/store.js';
+import type { RuntimeBindingExpressionAccessResolution } from '../runtime-expression/runtime-binding-expression-access-resolution.js';
+import { bindingContextSlotTargetTypeShape } from '../configuration/binding-scope-slot-projector.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
 import { uncertainLetAccess, uncertainLetTargets, type UncertainLetTarget } from '../template/let-target-authority.js';
@@ -63,20 +65,20 @@ export function uncertainLetAtCursor(
   return null;
 }
 
-/** A local under the selected lowering can hide a VM member whose read
- * would need editing under the other lowering. Resolve by receiver and
- * declaration, not just a repeated spelling in another app component. */
-export function letMemberMayParticipate(
-  store: KernelStore, types: CheckerTypeShapeAccess, risk: UncertainLetTarget, name: string,
-  matches: (source: SemanticSourceReference | null) => boolean,
-  exactReceiver = false,
-): boolean {
+function withoutLet(types: CheckerTypeShapeAccess, risk: UncertainLetTarget, name: string, exactReceiver: boolean) {
   const scope = risk.scope.predecessor ?? risk.scope;
   // Removing the possible override exposes the ordinary lookup, which
   // can continue past a repeat scope. A direct writer or $parent jump
   // instead belongs to one exact receiver.
-  const context = risk.writesMember || exactReceiver ? scope.bindingContext
+  return risk.writesMember || exactReceiver ? scope.bindingContext
     : runtimeScopeNamedLookup(types, scope, name)?.context ?? scope.bindingContext;
+}
+
+function letMemberMayParticipate(
+  store: KernelStore, types: CheckerTypeShapeAccess, risk: UncertainLetTarget, name: string,
+  matches: (source: SemanticSourceReference | null) => boolean, exactReceiver = false,
+): boolean {
+  const context = withoutLet(types, risk, name, exactReceiver);
   const slot = context.lookup(name);
   if (slot && matches(describeAddress(store, slot.sourceAddressHandle))) return true;
   if (!context.contextType) return false;
@@ -84,6 +86,42 @@ export function letMemberMayParticipate(
   if (!owner) return false;
   const member = types.memberValueAccess(owner, name, `let-binding-owner:${owner.productHandle}:${name}`).member;
   return !!member && matches(describeAddress(store, checkerTypeMemberSourceAddressHandle(store, member)));
+}
+
+/** A local can hide a VM read, or supply an entirely different receiver
+ * for a member chain. Trace both type origins, not all namesakes in the
+ * project. The ordinary access links describe just the selected one. */
+export function letAccessMayParticipate(
+  store: KernelStore, types: CheckerTypeShapeAccess, risk: UncertainLetTarget, resolution: RuntimeBindingExpressionAccessResolution,
+  name: string, matches: (source: SemanticSourceReference | null) => boolean,
+): boolean {
+  const node = resolution.occurrence.expression;
+  const exact = (resolution.authoredScopeAncestor ?? 0) > 0;
+  if (node.$kind === 'AccessScope' || node.$kind === 'CallScope') {
+    return node.name.name === name && letMemberMayParticipate(store, types, risk, name, matches, exact);
+  }
+  if ((node.$kind !== 'AccessMember' && node.$kind !== 'CallMember') || node.name.name !== name) return false;
+  const path: string[] = [];
+  let root = node.object;
+  while (root.$kind === 'AccessMember') {
+    path.unshift(root.name.name);
+    root = root.object;
+  }
+  // The result of a call or computed receiver may be open.
+  if (root.$kind !== 'AccessScope') return true;
+  const original = withoutLet(types, risk, root.name.name, exact || root.ancestor > 0);
+  const local = risk.writesMember ? risk.scope.bindingContext : risk.scope.overrideContext;
+  const slots = [original.lookup(root.name.name), local.lookup(risk.selected)];
+  for (const slot of slots) {
+    // Lazy checker references do not necessarily have a product yet.
+    let type = slot && bindingContextSlotTargetTypeShape(types.projector, slot,
+      `let-receiver:${slot.sourceAddressHandle ?? risk.declaration}:${slot.name}`);
+    for (const key of path) type = type && types.memberValueType(type, key, `let-receiver:${type.productHandle}:${key}`);
+    if (!type) return true;
+    const member = types.memberValueAccess(type, name, `let-receiver:${type.productHandle}:${name}`).member;
+    if (member && matches(describeAddress(store, checkerTypeMemberSourceAddressHandle(store, member)))) return true;
+  }
+  return false;
 }
 
 /** Before yielding to native TS, check implicit writes even if there are no

@@ -81,7 +81,9 @@ for (const layout of entryLayouts) {
 function publishedEntryLayout(manifest: string | undefined, name: string, version: string): boolean {
   if (!manifest) return false;
   try {
-    const { main, module, browser, exports } = JSON.parse(manifest);
+    const value: unknown = JSON.parse(manifest);
+    if (value == null || typeof value !== 'object' || Array.isArray(value)) return false;
+    const { main, module, browser, exports } = value as Record<string, unknown>;
     return layouts.get(name + '@' + version) === JSON.stringify([main, module, browser, exports]);
   } catch {
     return false;
