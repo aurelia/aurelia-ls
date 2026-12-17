@@ -10,6 +10,7 @@ import {
   type SemanticAuthoredSourceOwner,
 } from '@aurelia-ls/semantic-runtime';
 import type { SemanticRuntimeSessionRegistry } from '../session-registry.js';
+import { packageNameSchema } from '../tool-schemas.js';
 import { defineAureliaOperation as operation, projectAureliaMcpToolResult, type AureliaToolOperation } from '../tools.js';
 import { createCheckTask, validateCheck } from './check.js';
 import { explainTask, renameTask, validateExplain, validateRename } from './source.js';
@@ -58,7 +59,7 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
         } else {
           prepared = await task(context, selected.projectKey, scope, selected.owner);
           if (name === 'aurelia_migration' || (name === 'aurelia_check' && !filePath)
-            || (name === 'aurelia_framework' && !('view' in scope && scope.view))) {
+            || (name === 'aurelia_framework' && (!('view' in scope) || !scope.view || scope.view === 'packages'))) {
             prepared = withConfigurationNotice(context, selected.projectKey, scope, prepared);
           }
         }
@@ -102,9 +103,10 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
         page },
       run('aurelia_check', createCheckTask(), validateCheck)),
     operation('aurelia_framework', 'Identify the active framework',
-      'Inspect installed packages, active rules and comparison targets, or saved Vite build/serve settings. Use aurelia_migration to assess changes.',
+      'Inspect active rules and targets, package evidence by importer (view=packages), or Vite build/serve settings. Use aurelia_migration to assess changes.',
       { ...project, filePath: file.optional().describe('Workspace-relative or absolute. Selects a project, not a row filter.'),
-        view: z.enum(['build', 'serve']).optional().describe('Vite configuration for this command, not actual output. Omit page.'),
+        view: z.enum(['build', 'serve', 'packages']).optional().describe('Packages: installed evidence only. Build/serve: saved Vite configuration, not actual output; omit page.'),
+        packageName: packageNameSchema,
         page },
       run('aurelia_framework', frameworkTask, validateFramework)),
     operation('aurelia_migration', 'Assess migration to a framework target',

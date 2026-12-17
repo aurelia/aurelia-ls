@@ -18,6 +18,7 @@ import {
   type SemanticRuntimePageInput,
 } from '@aurelia-ls/semantic-runtime';
 import { oneLine } from '../router-migration.js';
+import { packageCall } from './framework.js';
 import { routerTask, validateNavigation, type RouterTaskInput } from './router.js';
 import { taskWorkspace, type TaskWorkspace } from './scope.js';
 
@@ -123,8 +124,7 @@ export function migrationTask(
   const location = ({ source }: SemanticMigrationRow) => source
     ? path.relative(workspaceRoot, source.filePath).split(path.sep).join('/') + `@${source.start}..${source.end}`
     : 'project rule';
-  // One advertised version need not be a single build or even a release.
-  const activeSummary = answer.value.active.summary;
+  const packagesCall = packageCall(input, projectKey);
   const evidence = [];
   const seen = new Set<string>();
   for (const row of window.rows) {
@@ -142,8 +142,9 @@ export function migrationTask(
   const selection = `${filters.join(' · ') || 'All areas'}: ${window.rows.length} of ${selected.length} evidence rows shown.`;
   const overall = 'Project rule sites: ' + totals(counts) + '.';
   const lines = [
-    `${projectKey} · ${active.profile} → ${target.profile} · rule comparison only · ${report.coverage}`,
-    `Saved project: ${report.projectRoot}. Active: ${activeSummary}`,
+    `${projectKey} · ${active.profile} → ${target.profile} · rule comparison only · ${report.coverage} for reported evidence`,
+    `Saved project: ${report.projectRoot}. ${report.installed.summary}`,
+    ...(active.profile === 'installed' ? [] : ['Explicit active interpretation: ' + active.label + ' at ' + active.revision + '.']),
     `Target only: ${target.label}${target.revision ? ' at ' + target.revision : ''}.`,
     ...(focused ? [selection, 'Selected: ' + totals(selectedCounts) + '.'] : [overall]),
     ...(focused ? evidence : areas.map(a => `  ${a.area}: ${totals(a.counts)}`)),
@@ -151,6 +152,7 @@ export function migrationTask(
     ...limitations,
     ...(!focused ? evidence : []),
     'Workspace-relative paths @ UTF-16 start..end (exclusive). ' + guidance,
+    'Project package edges: ' + JSON.stringify(packagesCall),
     ...(projectCall ? ['Whole project: ' + JSON.stringify(projectCall)] : []),
     ...(navigationCall ? ['Project navigation sites: ' + JSON.stringify(navigationCall)] : []),
     ...(nextCall ? ['Next call: ' + JSON.stringify(nextCall)] : []),
@@ -158,8 +160,8 @@ export function migrationTask(
   return {
     answer: { ...answer, summary: focused ? selection + ' ' + report.summary : report.summary, page: window.page,
       coverage: answer.coverage === Coverage.Complete && report.coverage === 'open' ? Coverage.Open : answer.coverage,
-      value: { ...report, view: 'rules', activeSummary, filter: scope, selectedCounts, rows: window.rows,
-        guidance, projectCall, nextCall, navigationCall } },
+      value: { ...report, view: 'rules', filter: scope, selectedCounts, rows: window.rows,
+        guidance, projectCall, packagesCall, nextCall, navigationCall } },
     text: lines.map(oneLine).join('\n'),
   };
 }

@@ -87,12 +87,12 @@ export function registerAureliaTaskOrientation(server: McpServer): void {
   }, ({ compareTo, ...scope }) => request([
     'Review a possible migration without changing packages or source. Identify the active interpretation first:',
     JSON.stringify({ name: 'aurelia_framework', arguments: { ...scope, page: { size: 0 } } }),
-    'Resolve any project ambiguity first. Distinguish installed versions from the active rules.',
+    'Resolve any project ambiguity first. Follow packagesCall to inspect actual importers and JS candidates. Advertised versions, entry matches and active rules are different evidence.',
     compareTo
       ? `Requested compareTo: ${JSON.stringify(compareTo)}. If it is not listed, show the available targets and ask.`
       : 'Show the available targets and ask which to compare before proceeding.',
     'Once a listed target is confirmed, use aurelia_migration with the selected projectKey, the same workspaceRoot, hints and exclusions, and that exact compareTo.',
-    'For a router-only target, identify the pre-merge #2595 snapshot. Separate navigation placements from view="rules". Compare the old copied link and written address independently.',
+    'For a release, review the whole project before filtering by area, file or status. Use area="routing" for navigation evidence. For a router-only target, identify the pre-merge #2595 snapshot and separate navigation placements from view="rules". Compare the copied link and written address independently.',
     'Report changes with source locations, unchanged controls and unresolved evidence separately. Missing observations do not prove compatibility.',
   ]));
 }

@@ -65,4 +65,42 @@ test('framework task leads with project-wide sites, keeps rule gaps and binds it
   expect(rejected.answer).toMatchObject({ result: 'invalid', page: { cursorProblem: { kind: 'query-mismatch' } } });
   expect(rejected.text).not.toContain('localName');
   expect(JSON.stringify(first)).not.toContain('aurelia_diagnostic_overview');
+
+  const edge = evidence.value.active.packages[0]!;
+  const pin = { workspaceRoot, filePath, excludedWorkspaceRoots: ['old'], view: 'packages' as const };
+  const install = { ...pin, packageName: 'aurelia' };
+  const build = { state: 'matched', matches: ['2.0.0-rc.0', '2.0.0-rc.1'], reason: 'Shared entry.' } as const;
+  const runtimeFile = path.join(projectRoot, 'node_modules/aurelia/index.js');
+  const conflict = {
+    ...edge, importer: path.join(projectRoot, 'other.ts'), runtimeFile,
+    build: { state: 'conflict' as const, matches: ['2.0.0-rc.2'], reason: 'Other release.' },
+  };
+  const selection = { ...evidence.value.active, packages: [
+    { ...edge, runtimeFile, build }, { ...edge, previewRequest: true as const, requested: null },
+    { ...edge, kind: 'type' as const, runtimeFile: null }, conflict,
+  ] };
+  const source = {
+    runtime: { frameworkReport: () => ({ ...evidence, value: { ...evidence.value, active: selection } }) },
+  } as unknown as ManagedSemanticWorkspaceOperationContext;
+  const zero = frameworkTask(source, 'app', { ...install, page: { size: 0 } });
+  expect(zero.answer.value).toMatchObject({
+    view: 'packages', installed: { preview: true, conflicts: 1, unverified: 1 },
+    active: { observations: [], packages: [] }, packageName: 'aurelia',
+  });
+  expect(zero.text).toContain('Page: 0/4 package edges for "aurelia"');
+  expect(zero.text).toContain('Implementation differs');
+  expect(zero.text).not.toContain('other.ts');
+  const call = JSON.parse(zero.text.match(/^Next call: (.+)$/m)![1]!);
+  expect(call.arguments).toMatchObject({ ...install, projectKey: 'app' });
+  const page = frameworkTask(source, 'app', call.arguments);
+  expect(page.text).toContain('JS candidate: app/node_modules/aurelia/index.js');
+  expect(page.text).toContain('Build: matched [2.0.0-rc.0, 2.0.0-rc.1]. Shared entry.');
+  expect(page.text).toContain('Build: conflict [2.0.0-rc.2]. Other release.');
+  expect(page.text).toContain('preview request');
+  expect(page.text).toContain('Type only');
+  expect(page.text).not.toContain('sibling.html');
+  expect((page.answer.value as typeof evidence.value).active.packages[0]).toEqual(conflict);
+  expect(frameworkTask(source, 'app', { ...pin, page: call.arguments.page }).answer.result).toBe('invalid');
+  expect(frameworkTask(source, 'app', { workspaceRoot, page: call.arguments.page }).answer.result).toBe('invalid');
+  expect(frameworkTask(source, 'app', { ...pin, packageName: 'other' }).text).toContain('No matching edges');
 });

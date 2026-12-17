@@ -159,7 +159,7 @@ function semanticAnswerDisplayText(value: unknown): string | null {
     const revision = isRecord(value.analysisBasis) ? value.analysisBasis.revision : null;
     lines.push(frameworkReviewText(value.value, typeof revision === 'string' ? revision : 'unavailable',
       !isRecord(value.page) || value.page.cursor == null));
-    if (isRecord(value.page) && value.page.nextCursor != null) {
+    if (!value.value.nextCall && isRecord(value.page) && value.page.nextCursor != null) {
       lines.push('More evidence: repeat these selectors with nextCursor as page.cursor and a positive page.size.');
     }
   } else if (isRecord(value.value) && typeof value.value.displayText === 'string') {
