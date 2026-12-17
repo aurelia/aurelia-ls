@@ -41,7 +41,8 @@ export interface SemanticFrameworkReport {
 export function frameworkSelectionIsOpen(selection: SemanticFrameworkSelection): boolean {
   return selection.observations.some(observation => observation.state === 'unknown')
     || selection.rules.some(rule => rule.state === 'unknown')
-    || selection.packages.some(edge => edge.status !== 'resolved');
+    || selection.packages.some(edge => edge.kind !== 'type' && (edge.status !== 'resolved' || edge.previewRequest
+      || edge.build?.state === 'unrecognized' || edge.build?.state === 'conflict'));
 }
 
 export function projectFrameworkReport(

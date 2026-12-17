@@ -1,0 +1,53 @@
+import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
+import type { SemanticFrameworkSelection } from './versions.js';
+
+export interface SemanticFrameworkInstallation {
+  /** Advertised versions on non-type edges; these do not select an app-wide release. */
+  readonly versions: readonly string[];
+  readonly unresolved: number;
+  readonly linked: boolean;
+  readonly preview: boolean;
+  readonly multipleCopies: readonly string[];
+  /** Counts refer to importer edges, not unique files or rules. */
+  readonly unverified: number;
+  readonly conflicts: number;
+  readonly summary: string;
+}
+
+/** One projection for active-only and comparison views. Never count a
+ * declaration import as a runtime or borrow an explicit target's version. */
+export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelection, 'packages'>): SemanticFrameworkInstallation {
+  const versions = new Set<string>();
+  const manifests = new Map<string, string>();
+  const copies = new Set<string>();
+  let unresolved = 0, unverified = 0, conflicts = 0;
+  let linked = false, preview = false;
+  for (const edge of packages) {
+    if (edge.kind === 'type') continue;
+    if (edge.status !== 'resolved') ++unresolved;
+    linked ||= edge.linked;
+    preview ||= edge.previewRequest === true;
+    if (edge.status === 'mismatch') continue;
+    if (edge.version != null) versions.add(edge.version);
+    if (edge.build?.state === 'unrecognized' || edge.build?.state === 'conflict') ++conflicts;
+    else if (edge.build?.state !== 'matched') ++unverified;
+    if (!edge.manifest || !edge.name) continue;
+    const owner = canonicalTypeSystemPath(edge.manifest);
+    const previous = manifests.get(edge.name);
+    if (previous != null && previous !== owner) copies.add(edge.name);
+    else manifests.set(edge.name, owner);
+  }
+  const sorted = [...versions].sort();
+  const multipleCopies = [...copies].sort();
+  const summary = [
+    sorted.length === 0 ? 'No established installed version.'
+      : sorted.length > 1 ? 'Mixed installed versions: ' + sorted.join(', ') + '.'
+      : 'Advertised version ' + sorted[0] + '.',
+    ...(multipleCopies.length ? ['Multiple copies of ' + multipleCopies.join(', ') + '.'] : []),
+    ...(preview ? ['A dependency requests a preview build.'] : []),
+    ...(unresolved ? ['Unresolved package references: ' + unresolved + '.'] : []),
+    ...(conflicts ? ['Implementation differs from the advertised release on ' + conflicts + ' package reference(s).'] : []),
+    ...(unverified ? ['Implementation not verified on ' + unverified + ' package reference(s).'] : []),
+  ].join(' ');
+  return { versions: sorted, multipleCopies, unresolved, linked, preview, unverified, conflicts, summary };
+}
