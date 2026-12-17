@@ -70,7 +70,7 @@ export class GiftOrder {
   recipientName = 'Sam';
   gift = { recipientName: 'Jo' };
   corrections = 0;
-  observation = resolve(IObservation);
+  readonly observation = resolve(IObservation);
   subscription?: ReturnType<IObservation['watch']>;
 
   binding() {
@@ -193,9 +193,22 @@ node packages/mcp/out/query.js migration --workspaceRoot "/work/store" --compare
 ```
 
 Look for `let-underscores` in the template and
-`observation-watch-immediate` in `binding()`. Save both repairs and
-repeat the command. Neither finding appears. Replace `--status changed`
-with `--area templates`, then with `--area bindings --pageSize 20`.
+`observation-watch-immediate` in `binding()`.
+
+**What if the service can change?** Remove just `readonly` from
+`observation`, save `main.ts` and repeat the command. Only the name
+change appears. Replace `--status changed` with
+`--area bindings --status unknown`. The review found the watch, but
+the field could have been reassigned before `binding()` ran.
+
+On RC.0 the first correction still leaves the counter at **0**.
+Restore `readonly`: it tells TypeScript this component keeps the same
+service. It doesn't start the watch. If your app chooses a service at
+runtime, check which one receives the call and test the first edit.
+
+Now save both repairs and repeat the original command. Neither finding
+appears. Replace `--status changed` with `--area templates`, then with
+`--area bindings --pageSize 20`.
 The two findings disappeared for different reasons:
 
 - The local is **unchanged**. The comparison still covers the declaration
