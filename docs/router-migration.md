@@ -16,8 +16,8 @@ first.
 
 You can [review the project in VS Code](#start-with-the-project-not-a-search-for-strings)
 or [ask an agent](#compare-on-hover-or-from-an-agent) about saved files.
-Both reviews are available in a [source build](development.md#build-from-source)
-of the language tools. VS Code extension 0.5.5 and MCP 0.3.4 predate them.
+Use the [Aurelia 2 extension](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2)
+for VS Code (0.6.0) or [Aurelia MCP 0.4.0](../packages/mcp/README.md#install-the-published-release).
 
 ## One name, two destinations
 
@@ -347,7 +347,7 @@ the agent to match the app's directory in `aurelia_map` with
 MCP doesn't write the changes. It sees saved files; VS Code can already
 be showing the effect of an unsaved route declaration. After saving,
 restart without old IDs or cursors. The CLI command is `migration`.
-In the source server's `--expert` mode, use
+In MCP 0.4.0's `--expert` mode, use
 `aurelia_project_configurations` with `view: "router-migration"`.
 
 ## Which router am I comparing?

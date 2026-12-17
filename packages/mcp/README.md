@@ -9,20 +9,21 @@ The Aurelia MCP server answers questions like that from the saved files in
 your project. It runs locally over stdio. It doesn't write to your project
 or run your app. Your coding agent may have other tools that do both.
 
-[Install the release](#install-the-published-release) · [Connect a client](docs/providers/README.md) · [Try the CLI from source](#develop-from-source)
+[Install the release](#install-the-published-release) · [Connect a client](docs/providers/README.md) · [Try the CLI](#try-the-cli) · [Using 0.3.4?](#using-the-query-tools)
 
 ## Install the published release
 
-Use Node.js `>=22.13 <25`. The [0.3.4 release](https://github.com/aurelia/aurelia-ls/releases/tag/mcp-v0.3.4)
-uses the TypeScript compiler API, versions `>=5.9 <7`. If your app uses
-TypeScript 7, [install the tools separately](#if-the-app-uses-typescript-7).
+Use Node.js `>=22.13 <25` and a stable TypeScript API `>=5.9 <7`.
+[Version 0.4.0](https://github.com/aurelia/aurelia-ls/releases/tag/mcp-v0.4.0)
+includes the server and CLI. If your app uses TypeScript 7,
+[install the tools separately](#if-the-app-uses-typescript-7).
 
 Otherwise, run these commands in the app directory. The first installs the
 server from GitHub Releases. The second prints the script path you'll
 give your client, even if npm installed it at the root of a monorepo.
 
 ```sh
-npm i -D https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.3.4/aurelia-ls-mcp-0.3.4.tgz
+npm i -D https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.4.0/aurelia-ls-mcp-0.4.0.tgz
 node -p "require.resolve('@aurelia-ls/mcp/au-mcp.js')"
 ```
 
@@ -42,53 +43,79 @@ See the configuration for [Codex](docs/providers/codex.md),
 
 Why does a date selected in the calendar reach one report but not the
 other? In the [dispatch app](../../docs/getting-started.md#run-the-sample),
-ask your agent to use `aurelia_app_query` on `value` in the opening
-`<date-picker>` tag. These are the arguments for Daily dispatch.
-Replace the root with the absolute path to your copy. Line and
-character start at zero.
+ask your agent to find `date-picker` with `aurelia_map`. Replace the root
+with the absolute path to the saved copy:
 
 ```json
 {
   "workspaceRoot": "/absolute/path/to/report-export",
-  "queryKind": "template-cursor-info",
-  "cursor": { "filePath": "src/daily-report.html", "line": 3, "character": 16 }
+  "query": "date-picker"
 }
 ```
 
-Repeat the call for `src/weekly-report.html` at the same position.
-Look for **Selected bindable** in the text. In the original sample the
-two lines start the same and end differently:
+Two classes declare that tag. Look at the three **Use** lines in the sample:
+the daily report, weekly summary and schedule all select `SharedCalendar`.
+
+Next, give `aurelia_explain` the position of **`value`** in the opening tag.
+Lines and characters start at zero.
+
+```json
+{
+  "workspaceRoot": "/absolute/path/to/report-export",
+  "filePath": "src/daily-report.html",
+  "line": 3,
+  "character": 16
+}
+```
+
+Repeat for `src/weekly-report.html` at the same position. Look for
+**Mode here**. In the original sample, you'll see:
 
 ```text
-Selected bindable: value (default=toView; effective=toView via framework-fallback).
-Selected bindable: value (default=toView; effective=twoWay via explicit-command).
+Daily    toView (framework-fallback)
+Weekly   twoWay (explicit-command)
 ```
 
-Weekly explicitly asks the picker to update the report. If you've
-already fixed Daily, you'll see `twoWay via explicit-command` there too.
+Weekly explicitly asks the picker to update the report. If you've already
+fixed Daily, you'll see `twoWay (explicit-command)` there too.
 
-The text names the tag. To check which class it selected, look at
-`selectedDefinition.targetName` in the structured answer. Both reports
-use `SharedCalendar`.
+Which other callers would notice a change to the default?
+[Find references to `value`](../../docs/agent-workflows.md#check-the-agents-findings)
+with `aurelia_rename` **without** `newName`. One takes you to the
+code that applies the date in Schedule.
 
-Change `queryKind` to `template-references` at the same position to
-find where Schedule reads `value` when you click **Apply date**.
-Move the cursor to the tag name instead (character `5`) to
-[find the templates that use the calendar](../../docs/agent-workflows.md#check-the-agents-findings).
+In a workspace with several apps, call `aurelia_map` with
+`view: "projects"`. Choose the app by directory and pass the returned
+`projectKey` on subsequent calls. File paths are still relative to
+`workspaceRoot`, not the selected app.
 
-In a workspace with several apps, use `aurelia_workspace_overview` to find
-the right `projectKey`. Include it on the next call. Paths still start at
-`workspaceRoot`, not the subfolder containing the selected app.
+### Try the CLI
 
-For a quick trial without adding a dependency, the client can also start
-the server with:
+From the sample folder with the package installed locally, run:
 
 ```sh
-npx -y https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.3.4/aurelia-ls-mcp-0.3.4.tgz
+node ./node_modules/@aurelia-ls/mcp/au-query.js map --query date-picker
+node ./node_modules/@aurelia-ls/mcp/au-query.js explain --filePath src/daily-report.html --line 3 --character 16
 ```
 
-This runs from a temporary package installation. It can pick a different
-TypeScript version from the one inside your project.
+For a hoisted or separate install, run the following in the directory
+containing the installation and substitute the printed path for the
+script above. Run the query from the app or pass `--workspaceRoot`.
+
+```sh
+node -p "require.resolve('@aurelia-ls/mcp/au-query.js')"
+```
+
+### Try the server without adding a dependency
+
+Only the server is an npm bin. A client can launch it with:
+
+```sh
+npx -y https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.4.0/aurelia-ls-mcp-0.4.0.tgz
+```
+
+This temporary installation can resolve a different checker from the
+one in your project.
 
 ### If the app uses TypeScript 7
 
@@ -97,7 +124,7 @@ install the server with its own checker:
 
 ```sh
 npm init -y
-npm i -D typescript@6.0.3 https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.3.4/aurelia-ls-mcp-0.3.4.tgz
+npm i -D typescript@6.0.3 https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.4.0/aurelia-ls-mcp-0.4.0.tgz
 node -p "require.resolve('@aurelia-ls/mcp/au-mcp.js')"
 ```
 
@@ -121,8 +148,7 @@ Even `same-package` doesn't tell you which command built the app. Server
 
 ## Develop from source
 
-The current checkout (`0.4.0`, unreleased) has eight task tools and
-a CLI. From a [prepared checkout](../../docs/development.md#build-from-source),
+From a [prepared checkout](../../docs/development.md#build-from-source),
 try the same lookup without a coding client. Replace `/work/report-export`
 with the path to your [installed sample](../../docs/getting-started.md#run-the-sample).
 
@@ -148,22 +174,41 @@ in both cases.
 
 | If you see… | Start here |
 | --- | --- |
-| `aurelia_app_query` or `aurelia_workspace_overview` | [Query reference](docs/reference-v0.3.0.md). This is the default in 0.3.4. |
-| `aurelia_map` or `aurelia_check` | [Tasks and CLI](docs/task-comparison.md). For a binding lookup, use the [CLI example](#develop-from-source) or, if your client allows it, `aurelia_explain` with `filePath`, `line` and `character`. |
+| `aurelia_map` or `aurelia_check` | [Tasks and CLI](docs/task-comparison.md). These eight tools are the default in 0.4.0. |
+| `aurelia_app_query` or `aurelia_workspace_overview` | [Query tools](#using-the-query-tools). This is the 0.3.4 interface or expert mode on 0.4.0. |
 | Neither | Check the script path and [client permissions](docs/providers/README.md#verify-the-checker). |
 
-The local 0.4 build also supports the query names with `--expert` after
-the script. If you have existing rules or a tool allowlist, see
-[switching clients](docs/task-comparison.md#switching-clients). Only
-`au-mcp` is an npm bin. A local 0.4 package includes `au-query.js` next to
-`au-mcp.js`; 0.3.4 doesn't include the CLI.
+### Using the query tools
+
+If you're staying on [0.3.4](release-notes/mcp-v0.3.4.md#install-after-publication), launch
+`au-mcp.js` without a flag. That version has no CLI. For the query names
+on 0.4.0, put `--expert` **after** the script path, then reconnect.
+Check [permissions and saved instructions](docs/task-comparison.md#switching-clients)
+if you change menus.
+
+For the same calendar lookup with `aurelia_app_query`, use a nested
+`cursor` rather than the top-level task arguments:
+
+```json
+{
+  "workspaceRoot": "/absolute/path/to/report-export",
+  "queryKind": "template-cursor-info",
+  "cursor": { "filePath": "src/daily-report.html", "line": 3, "character": 16 }
+}
+```
+
+Read **effective** in the `Selected bindable` line. The text names the
+tag. Look for `selectedDefinition.targetName` in the structured answer
+to confirm the class. See [the reference lookup](../../docs/agent-workflows.md#with-mcp-034)
+or [the query reference](docs/reference-v0.3.0.md).
 
 ## Check the setup before sharing a report
 
 - **Can't start?** Check Node, the installed package and the TypeScript
-  version the server loads. An incompatible peer can cause npm to stop
-  with `ERESOLVE` or the published server to fail with a `TypeError`
-  before connecting. Don't force the installation. Use [separate tools](#if-the-app-uses-typescript-7).
+  version the server loads. npm can stop with `ERESOLVE`. Both 0.4.0
+  launchers check the TypeScript API at startup. If it's unsupported,
+  use [separate tools](#if-the-app-uses-typescript-7) instead of forcing
+  the installation.
 - **Unexpected results?** [Verify the checker](docs/providers/README.md#verify-the-checker)
   and project. A saved template can depend on an unsaved script. VS Code
   may be reading that draft. Save the changes you want to compare and
@@ -172,4 +217,4 @@ the script. If you have existing rules or a tool allowlist, see
   and what happened when you built the app. Review logs and replies first:
   they can contain file paths, project names and source code.
 
-[Project instructions for agents](docs/ai-authoring.md) · [Project configuration](../../docs/project-configuration.md) · [Framework versions](../../docs/framework-versions.md) · [Router migration](../../docs/router-migration.md) · [0.3.4 release notes](release-notes/mcp-v0.3.4.md)
+[Project instructions for agents](docs/ai-authoring.md) · [Project configuration](../../docs/project-configuration.md) · [Framework versions](../../docs/framework-versions.md) · [Router migration](../../docs/router-migration.md) · [0.4.0 release notes](release-notes/mcp-v0.4.0.md)

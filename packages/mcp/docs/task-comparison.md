@@ -1,16 +1,17 @@
 # Aurelia tasks: MCP and CLI reference
 
-This is the default interface in the **unreleased source build**. If your
-server advertises `aurelia_workspace_overview` instead of `aurelia_map`,
-you're on the [specialist menu](reference-v0.3.0.md), used by the
-published 0.3.4 release and by the new server's `--expert` mode.
+[Aurelia MCP 0.4.0](../README.md#install-the-published-release) offers the
+same eight tasks to your coding agent and on the command line.
+If your server advertises `aurelia_workspace_overview` instead of
+`aurelia_map`, you're on the [query menu](reference-v0.3.0.md):
+0.3.4 or `--expert` mode on 0.4.0.
 
 [Tool index](#calls) · [Switching clients](#switching-clients) · [Workspace boundaries](#workspace-boundaries) · [Diagnostic baselines](#compare-saved-checks) · [Migration](#assess-migration)
 
 ## Launch
 
-[Build locally](../README.md#develop-from-source) or install a
-[locally built tarball](../RELEASE.md). The paths in the last column are
+[Install the release](../README.md#install-the-published-release) or
+[build locally](../README.md#develop-from-source). The paths in the last column are
 relative to the installed package, usually `node_modules/@aurelia-ls/mcp`.
 Run the server from an MCP client and the CLI from a terminal.
 
@@ -91,6 +92,9 @@ reinstall, and restore the old launch command (no `--expert`), permissions,
 project instructions and compatible configuration. If converting back to
 version 1, remove `frameworkProfile` too. Reconnect and repeat the scope
 check. There is no separate CLI in 0.3.4.
+
+For the previous download, see the [0.3.4 install command](../release-notes/mcp-v0.3.4.md#install-after-publication)
+and [query client setup](providers/README.md#upgrade-an-existing-connection).
 
 If you tried the earlier task prototype, replace `au-tasks.js` with
 `au-mcp.js` (`out/task-server.js` → `out/server.js` from source). The CLI

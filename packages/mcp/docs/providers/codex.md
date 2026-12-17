@@ -7,10 +7,12 @@ of the app itself.
 
 ## Connect the published server
 
-This example is for the [published release](../../README.md#install-the-published-release).
-It exposes three tools for discovery, configuration and queries.
-`aurelia_app_query` supports many operations; this is **not** a
-diagnostics-only permission. Keep a narrower existing list if you have one.
+With [Aurelia MCP 0.4.0](../../README.md#install-the-published-release),
+this example allows the [project check](README.md#verify-the-checker)
+and [binding review](../../../../docs/agent-workflows.md).
+`aurelia_rename` can list references or propose edits. It doesn't apply
+them. For project checks alone, use just
+`enabled_tools = ["aurelia_map", "aurelia_check"]`.
 
 ```toml
 [mcp_servers.au-mcp]
@@ -21,31 +23,36 @@ startup_timeout_sec = 30
 tool_timeout_sec = 120
 enabled = true
 required = true
-enabled_tools = ["aurelia_workspace_overview", "aurelia_app_query", "aurelia_project_configurations"]
+enabled_tools = ["aurelia_map", "aurelia_check", "aurelia_explain", "aurelia_rename"]
 ```
 
-On a newer task build, append `"--expert"` **after the script** in
-`args` to keep these calls. Without it this list permits **zero** task
-tools, even if the server connects. Remove the flag if returning to 0.3.4.
+For [framework comparisons](../../../../docs/framework-versions.md),
+review `aurelia_framework` and `aurelia_migration` separately. The
+example above doesn't enable them. For a [source build](../../README.md#develop-from-source),
+use the absolute path to `packages/mcp/out/server.js` instead of the
+installed script.
 
-## Use tasks to find and check saved files
+## Keep an existing query integration
 
-This example runs the [server built from source](../../README.md#develop-from-source)
-and enables just the two tools used by the [checker walkthrough](README.md#verify-the-checker).
-Set `cwd` to your language tools checkout. To use a local 0.4 archive,
-point `node` at that installation's `au-mcp.js` instead.
+To keep query names on 0.4.0, use this **instead**. The `--expert`
+argument goes after the script path. `aurelia_app_query` supports many
+operations, not just diagnostics.
 
 ```toml
 [mcp_servers.au-mcp]
 command = "node"
-args = ["--max-old-space-size=8192", "./packages/mcp/out/server.js"]
-cwd = "C:/absolute/path/to/aurelia-ls"
+args = ["--max-old-space-size=8192", "./node_modules/@aurelia-ls/mcp/au-mcp.js", "--expert"]
+cwd = "C:/absolute/path/to/your/aurelia-app"
 startup_timeout_sec = 30
 tool_timeout_sec = 120
 enabled = true
 required = true
-enabled_tools = ["aurelia_map", "aurelia_check"]
+enabled_tools = ["aurelia_workspace_overview", "aurelia_app_query", "aurelia_project_configurations"]
 ```
+
+If you're staying on [0.3.4](../../release-notes/mcp-v0.3.4.md), use
+the second example **without** the `"--expert"` argument. Don't mix the
+two lists: the 0.4.0 default has none of the query names.
 
 ## Check the active configuration
 

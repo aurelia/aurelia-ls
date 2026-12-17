@@ -11,7 +11,7 @@ tasks. An old instruction to start with `aurelia_pattern_menu` needs the
 specialist menu; it will not switch modes for you. Review permissions and
 [verify the connected client](task-comparison.md#switching-clients).
 
-## Default tasks: new source build
+## Default tasks in MCP 0.4.0
 
 Use this block if the client lists `aurelia_map`. See the [task reference](task-comparison.md).
 
@@ -48,8 +48,8 @@ Use this block if the client lists `aurelia_map`. See the [task reference](task-
 ## Published 0.3.4 or explicit expert mode
 
 Use this block if the client lists `aurelia_workspace_overview`. The
-[expert reference](reference-v0.3.0.md) also marks newer development
-features, which aren't necessarily present on 0.3.4.
+[query reference](reference-v0.3.0.md) marks features that require
+expert mode on 0.4.0 and aren't available on 0.3.4.
 
 ```markdown
 # Aurelia Agent Instructions

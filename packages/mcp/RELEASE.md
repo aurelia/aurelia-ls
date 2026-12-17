@@ -1,9 +1,7 @@
 # Package and verify Aurelia MCP
 
 The repository builds GitHub Release tarballs. The workspace package
-stays private. **The current source version is 0.4.0, not a hosted
-release.** For the existing hosted build and provider setup, see
-[Install the published release](README.md#install-the-published-release).
+stays private. To use the server or CLI, [install the published release](README.md#install-the-published-release).
 
 ## Build a local candidate
 
@@ -122,9 +120,9 @@ or documentation check can still fail.
   [root README](../../README.md), [Getting Started](../../docs/getting-started.md),
   the [package README](README.md) and [provider guides](docs/providers/README.md).
   Update the interface descriptions and examples too, not just the URLs.
-  For the 0.4.0 transition, verify that the first tool call after installing
-  the hosted build is `aurelia_map` or `aurelia_check`, not a query that
-  now needs `--expert`. Review the agent workflow and authoring instructions,
-  the task reference and the current release summary together.
+  Check that the first tool after installation is available on the
+  unflagged server, not just in `--expert` mode.
+  Review the agent workflow, authoring instructions, task reference
+  and current release summary together.
   Re-run `pnpm --filter @aurelia-ls/mcp contract:release-docs`.
   Preserve the instructions for users still on the previous release.

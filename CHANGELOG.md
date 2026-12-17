@@ -4,8 +4,7 @@
 
 [VS Code changelog](packages/vscode/CHANGELOG.md) · [MCP and CLI changes](packages/mcp/release-notes/mcp-v0.4.0.md) · [Earlier MCP releases](packages/mcp/release-notes/)
 
-These notes cover the builds prepared for release. See the [project README](README.md)
-for current downloads.
+For current downloads, see the [project README](README.md).
 
 ### Which template compiler does this app use?
 

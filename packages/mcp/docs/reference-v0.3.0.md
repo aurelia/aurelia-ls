@@ -1,6 +1,10 @@
 # Aurelia MCP 0.3.0 Protocol Reference
 
-This document describes the public MCP transport for the 0.3 release line.
+This is the query interface used by [0.3.4](../release-notes/mcp-v0.3.4.md)
+and by [0.4.0](../README.md#install-the-published-release) in `--expert`
+mode. The [default tasks in 0.4.0](task-comparison.md) have different
+names and selectors. Sections marked **0.4.0** require that newer server,
+even when both versions offer a tool with the same name.
 The schemas registered by the running server and the static
 `aurelia_app_query_catalog` tool/resource are the machine-readable authorities.
 
@@ -143,15 +147,14 @@ using defaults without a native file have no inventory row.
 Project Configuration V1 is documented in
 [`docs/project-configuration.md`](../../../docs/project-configuration.md).
 
-### Review framework versions (development preview)
+### Review framework versions (0.4.0)
 
-On a **development build**, launch the server with `--expert` for the
-tools in this reference, including the development previews below. The
-[new default tasks](task-comparison.md) use different names and selectors.
-The published 0.3.4 server already uses the 19-tool menu, without a flag.
+On 0.4.0 put `--expert` **after** the script path to select the query
+tools on this page. On 0.3.4 the 19 query tools need no flag, but
+the framework review isn't available.
 
 Check `tools/list` for `view: "framework"`
-on `aurelia_project_configurations`; this is not in the published 0.3.4 archive.
+on `aurelia_project_configurations`.
 Unlike the native inventory and Vite settings, a review analyzes an app.
 It reads saved files, not editor buffers. It never runs project configuration,
 installs packages or writes source.
@@ -212,7 +215,7 @@ installs packages or writes source.
    Both interpretations read the **same captured sources**. The comparison
    is `proposed`, not a profile change. A target's `revision` identifies the
    modeled framework source, not a fingerprint of installed bytes.
-   See [router migration](#review-router-migration-development-preview) for
+   See [router migration](#review-router-migration-040) for
    the two distinct pins of proposal #2595, **not** master or GA.
    RC.0 is a historical control with limited coverage. No result certifies a
    full upgrade, arbitrary package combinations, build output or AOT support.
@@ -251,7 +254,7 @@ installs packages or writes source.
    remove the override or set `"frameworkProfile": "installed"` to restore
    automatic selection. Invalid configuration? Check `view: "diagnostics"`.
 
-### Review router migration (development preview)
+### Review router migration (0.4.0)
 
 This saved-project inventory is a separate, opt-in comparison with **router
 proposal #2595**. Prefer `redesign-2595-a46dfd2565` (revision `a46dfd2565`).
@@ -262,11 +265,11 @@ It does not run the project or apply edits. See the [migration guide](../../../d
 for the scope of the modeled behavior.
 
 1. Check `tools/list` for `view=router-migration` on
-   `aurelia_project_configurations`. Use the development build in `--expert`
-   mode, not the published 0.3.4 archive. Call `aurelia_workspace_overview` with
+   `aurelia_project_configurations`. Start 0.4.0 in `--expert` mode.
+   Call `aurelia_workspace_overview` with
    `projectPage: {"size": 10}`, match the intended root, and preserve the
    workspace descriptor inputs. For installed package evidence first use
-   [`view=framework`](#review-framework-versions-development-preview).
+   [`view=framework`](#review-framework-versions-040).
 2. Ask `aurelia_project_configurations` for the whole project's counts.
    Replace the example root and key with your own:
 
@@ -356,7 +359,7 @@ for the scope of the modeled behavior.
    `manualChecks`. Verify old public URLs and actual activation separately.
    Do not migrate a `not-ours` namesake. An `unknown` or a coverage `gap`,
    an empty selection or an app already using the proposal does **not**
-   prove compatibility. Ordinary router samples, [link cursor review](#review-a-router-link-development-preview)
+   prove compatibility. Ordinary router samples, [link cursor review](#review-a-router-link-040)
    and active diagnostics remain separate.
 
 6. After saving a source, route, configuration or package change, start
@@ -371,7 +374,7 @@ for the scope of the modeled behavior.
 
 #### Review one source change without writing
 
-On the development build, pass only `siteId` alongside the workspace,
+On 0.4.0, pass only `siteId` alongside the workspace,
 project, view and target. Use a fresh page large enough for every placement.
 Check `structuredContent.value.value.editReview`:
 
@@ -404,9 +407,9 @@ and exact source text immediately before editing externally, then save and
 start a fresh comparison. A second edit needs its own fresh review. Check
 real activation, Back, reloads and the previously recorded URLs in the app.
 
-### Inspect Vite build and development settings (development preview)
+### Inspect Vite build and development settings (0.4.0)
 
-In the unreleased build with `--expert`, `aurelia_project_configurations` also accepts
+In 0.4.0 with `--expert`, `aurelia_project_configurations` also accepts
 two **single-project** Vite views. This is separate from the native
 file inventory above. Use `aurelia_workspace_overview` with
 `"projectPage": {"size": 10}` to find the intended root and copy its
@@ -490,7 +493,7 @@ selectors return `result=unsupported` with the accepted affordance.
 related queries. `includeAppProfile` and `includeAppQueryClaimProfiles` are
 profiling fields and are normally omitted.
 
-### Diagnostic coverage and paging (development build)
+### Diagnostic coverage and paging (0.4.0)
 
 Read `coverage` on the diagnostic answer itself. For a batch, inspect each
 `structuredContent.value.value.rows[i].answer`; a complete batch can contain
@@ -518,7 +521,7 @@ keeps its own evidence. Invalid cursors must be retried without the cursor.
 More than one cause can apply. The field is optional: its absence is
 not proof that an answer is complete.
 
-### Review a router link (development preview)
+### Review a router link (0.4.0)
 
 On a saved template, put the cursor **inside the value** of a root link.
 For example, for `<a load="reports">Reports</a>` on line 1:
@@ -540,7 +543,7 @@ follow-up for this comparison.
 
 `value.routerComparison` on the semantic answer compares a supported active
 registration with the **original** unpublished #2595 rules at `1f1641b78b`,
-not a second compilation. For `a46dfd2565` use the [inventory](#review-router-migration-development-preview).
+not a second compilation. For `a46dfd2565` use the [inventory](#review-router-migration-040).
 Check `installedVersion` separately from `activeProfile`. The legacy
 `installed` outcome names the baseline under that profile. If the redesign
 is already active, compare back with `view: "framework", compareTo: "installed"`

@@ -41,16 +41,16 @@ and [`weekly-report.html`](../fixtures/report-export/src/weekly-report.html).
 Check where each report binds to the picker, not the input inside it.
 
 **In VS Code**, install [Aurelia 2](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2)
-(`AureliaEffect.aurelia-2`) and open your copy of `report-export`.
+(`AureliaEffect.aurelia-2`, version 0.6.0) and open your copy of `report-export`.
 Press **F12** on `date-picker` to find its class. Go back and hover
 over `value` to see the **effective mode** at that use.
 
-**Prefer a coding agent?** [Install Aurelia MCP 0.3.4](../packages/mcp/README.md#install-the-published-release)
+**Prefer a coding agent?** [Install Aurelia MCP 0.4.0](../packages/mcp/README.md#install-the-published-release)
 and [connect your client](../packages/mcp/docs/providers/README.md).
-Ask for [a binding lookup](../packages/mcp/README.md#ask-about-a-binding)
-with `aurelia_app_query` on `value` in both saved templates. The text
-shows the effective mode. The structured result's `selectedDefinition`
-identifies the class.
+Ask the agent to find `date-picker` with `aurelia_map`, then use
+[`aurelia_explain` on `value`](../packages/mcp/README.md#ask-about-a-binding)
+in each saved template. Look for the component and **Mode here**.
+[Still using 0.3.4?](agent-workflows.md#with-mcp-034)
 
 Both tags resolve to [`SharedCalendar`](../fixtures/report-export/src/shared-calendar.ts).
 Clicking an arrow changes its `value`. Does the report get the new date?
@@ -88,8 +88,11 @@ locally. Its `value` was two-way by default. Without that registration,
 the same tag picks up `SharedCalendar` from [`main.ts`](../fixtures/report-export/src/main.ts).
 That class leaves `value` at Aurelia's default for a bindable, **to view**.
 `.bind` follows the selected component's default. Both bindings are valid.
-The TypeScript check (`npm run check`) passes even with the wrong shipment
-in the CSV.
+With `daily-report.html` open, run **Aurelia: Check Active File**.
+In MCP, give `aurelia_check` the same `workspaceRoot` and
+`filePath: "src/daily-report.html"`. Both tools include the template
+without flagging this binding. The TypeScript check (`npm run check`)
+passes too. None of them knows which day's shipments you meant to export.
 
 Press **Shift+F12** on `date-picker` in the daily template. Now put the
 two lines back in the script. Return to the unchanged HTML and press

@@ -10,7 +10,7 @@ import { AURELIA_MCP_SERVER_VERSION } from '../out/tool-contracts.js';
 
 // This is the last published asset, not the version being built. Do not
 // promote the link just because packaging produced a new local tarball.
-const publishedReleaseVersion = '0.3.4';
+const publishedReleaseVersion = '0.4.0';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const file = name => path.resolve(root, name);
 const read = name => fs.readFile(file(name), 'utf8');
@@ -142,14 +142,15 @@ for (const notice of ['--expert', 'aurelia_map', 'aurelia_workspace_overview']) 
 const session = createAureliaToolSession();
 const operations = new Map(session.operations.map(operation => [operation.name, operation]));
 const development = await read('../../docs/development.md');
-const examples = [readme, tasks, await read('../../docs/agent-workflows.md'), development];
+const examples = [readme, tasks, await read('../../docs/agent-workflows.md'), development,
+  await read('../../docs/project-configuration.md')];
 const illustrated = new Set();
 const migrationExamples = [await read('../../docs/framework-versions.md'), await read('../../docs/router-migration.md')];
 let checked = 0;
 try {
   assert.deepEqual([...operations.keys()].sort(), documentedTasks.map(([name]) => name));
   for (const text of examples) {
-    for (const [, command, tail = ''] of text.matchAll(/^node (?:packages\/mcp\/out\/query|\/path\/to\/au-query)\.js (\S+)(?: (.+))?\r?$/gm)) {
+    for (const [, command, tail = ''] of text.matchAll(/^node (?:packages\/mcp\/out\/query|(?:\/path\/to|\.\/node_modules\/@aurelia-ls\/mcp)\/au-query)\.js (\S+)(?: (.+))?\r?$/gm)) {
       if (command === 'list' || command === '--help' || (command === '--jsonl' && !tail)) continue;
       const match = documentedTasks.find(([, alias]) => command === alias);
       assert.ok(match, `Unknown default command in example: ${command}`);

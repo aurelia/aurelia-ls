@@ -1,7 +1,7 @@
 # Connect your coding agent to Aurelia
 
-First [install Aurelia MCP](../../README.md#install-the-published-release).
-Then choose your client:
+First [install Aurelia MCP 0.4.0](../../README.md#install-the-published-release).
+Choose your client, then check whether it can find your app with `aurelia_map`.
 
 [Codex](codex.md) · [Claude Code](claude-code.md) · [Claude Desktop](claude-desktop.md) · [Cursor](cursor.md) · [VS Code](vscode.md)
 
@@ -37,8 +37,8 @@ call. The server name alone won't tell you.
 
 | Tools available | First check |
 | --- | --- |
-| `aurelia_workspace_overview` and `aurelia_app_query` | Find your app with the overview. Pass its `projectKey` and the same `workspaceRoot` to `aurelia_app_query` with `queryKind: "typescript-diagnostic-summary"`. |
-| `aurelia_map` and `aurelia_check` | Call `aurelia_map` with `view: "projects"`. Use the same root and the returned `projectKey` with `aurelia_check` and `view: "summary"`. Omit `filePath` to check the project. |
+| `aurelia_map` and `aurelia_check` | On 0.4.0, call `aurelia_map` with `view: "projects"`. Use the same root and the returned `projectKey` with `aurelia_check` and `view: "summary"`. Omit `filePath` to check the project. |
+| `aurelia_workspace_overview` and `aurelia_app_query` | On 0.3.4 or in expert mode, find your app with the overview. Pass its `projectKey` and the same `workspaceRoot` to `aurelia_app_query` with `queryKind: "typescript-diagnostic-summary"`. |
 
 Check the root in the reply. If a folder should stay out of the analysis,
 supply `excludedWorkspaceRoots` from the **first** call and keep it on
@@ -53,18 +53,18 @@ means they share an installation, not merely a version number. If you
 installed the server with TypeScript 6 alongside a TypeScript 7 app,
 `different-version` is expected. Check [what that can change](../../README.md#why-the-checker-matters).
 
-Once you've found your app, [ask about a binding](../../README.md#ask-about-a-binding)
-on the published server or [trace a component across screens](../../../../docs/agent-workflows.md)
-on the source build.
+To [trace a component across screens](../../../../docs/agent-workflows.md),
+check that the client offers `aurelia_explain` and `aurelia_rename` too.
+For 0.3.4 or expert mode, use [the query example](../../README.md#using-the-query-tools).
 
 ## Upgrade an existing connection
 
 If the server connects but offers no tools, check your client filters
 before changing the project. An allowlist of query names can hide all
-eight tasks in a source build. Conversely, denying those query names
+eight tasks in 0.4.0. Conversely, denying those query names
 doesn't block the new tools.
 
-To keep query calls on the new build, append `--expert` after the script
+To keep query calls on 0.4.0, append `--expert` after the script
 as a separate argument. Otherwise [switch the instructions and permissions](../task-comparison.md#switching-clients)
 to the new tools. Don't clear restrictions to make the list longer.
 Restart the server and check both an included file and a file you expect

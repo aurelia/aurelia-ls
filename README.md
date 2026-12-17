@@ -4,7 +4,7 @@ Follow a binding from HTML into JavaScript or TypeScript, or start with a
 component and find the templates that use it. The VS Code extension and
 the local MCP server for coding agents share the same analyzer.
 
-[Install the VS Code extension (0.5.5)](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2) · [Set up MCP (0.3.4)](packages/mcp/README.md#install-the-published-release) · [In your own app](#in-your-own-app)
+[Install the VS Code extension (0.6.0)](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2) · [Set up MCP (0.4.0)](packages/mcp/README.md#install-the-published-release) · [In your own app](#in-your-own-app)
 
 ## Friday on screen, Thursday in the CSV
 
@@ -35,9 +35,10 @@ The shared calendar takes its starting date from `day`. Picking Friday
 changes the calendar's `value`, but the [exporter](fixtures/report-export/src/daily-report.ts)
 still reads Thursday from `day`.
 
-Ask your agent to [find references to **`value`**](docs/agent-workflows.md#check-the-agents-findings)
-on that same line. One of the results from Aurelia MCP points to this
-assignment in [`Schedule.apply()`](fixtures/report-export/src/schedule.ts):
+Ask your agent to find `date-picker` with `aurelia_map`. Then
+[look up references to **`value`**](docs/agent-workflows.md#check-the-agents-findings)
+on that same line using `aurelia_rename` without `newName`.
+One leads to [`Schedule.apply()`](fixtures/report-export/src/schedule.ts):
 
 ```ts
 this.nextRun = this.picker.value;
@@ -54,11 +55,14 @@ clicking **Apply date** passes either way.
 
 - **VS Code:** Press **Shift+F12** on a tag and hover over the bound
   attribute at each use. Turn on `aurelia.inlayHints.bindingMode` to see
-  binding directions inline. You can also rename across files and see
-  binding errors as you edit.
+  binding directions inline. Before renaming a property across files,
+  [preview the edits](packages/vscode/README.md#rename). If a warning
+  disappears, run **Aurelia: Check Active File** to see whether the
+  editor still checks the template.
 - **MCP:** [Connect your client](packages/mcp/docs/providers/README.md)
-  and ask your agent which callers inherit the component's default
-  and which override it. The [server](packages/mcp/README.md) reads
+  and use `aurelia_explain` to check which callers inherit the default
+  and which override it. You can also [use the CLI](packages/mcp/README.md#try-the-cli).
+  The [server](packages/mcp/README.md) reads
   saved files without editing them or running your app. VS Code sees
   unsaved changes too.
 
@@ -68,21 +72,17 @@ but both components can still change `address.city` on the same object.
 
 [VS Code reference](packages/vscode/README.md) · [Extension changelog](packages/vscode/CHANGELOG.md) · [Project configuration](docs/project-configuration.md)
 
+## Before you upgrade
+
+[Compare framework versions](docs/framework-versions.md) without
+changing the app's dependencies. Run **Aurelia: Review Framework Version**
+in VS Code or use `aurelia_framework` and `aurelia_migration` in MCP.
+A [router comparison](docs/router-migration.md#check-all-placements-before-changing-a-shared-source)
+can show why a shared link would break under just one parent.
+
 ## Working from source
 
-[Build the tools](docs/development.md) to try changes that aren't in the
-downloads above:
-
-- [Map component uses](docs/agent-workflows.md) with `aurelia_map` in your
-  MCP client or `map` in the [CLI](packages/mcp/docs/task-comparison.md#launch).
-- [Preview a rename](packages/vscode/README.md#rename) across files in VS Code.
-  If a warning disappears, **Aurelia: Check Active File** tells you
-  whether the editor still checks the template.
-- [Compare framework versions](docs/framework-versions.md) without
-  changing dependencies. See how a router upgrade can
-  [break a shared link under just one parent](docs/router-migration.md#check-all-placements-before-changing-a-shared-source).
-
-[Architecture](docs/architecture.md) · [Choosing a test](docs/testing.md) · [Changelog](CHANGELOG.md)
+[Build the tools](docs/development.md) · [Architecture](docs/architecture.md) · [Choosing a test](docs/testing.md) · [Changelog](CHANGELOG.md)
 
 ## License
 

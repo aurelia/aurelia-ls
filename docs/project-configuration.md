@@ -132,8 +132,9 @@ current profile in effect for non-router rules.
 ## Sharing a configuration and rolling back
 
 **Version 1 is enough for exclusions and findings.** You can upgrade the
-tools without changing your project file. The source builds also read
-version 2. VS Code extension 0.5.5 and MCP 0.3.4 reject the **whole file**
+tools without changing your project file. VS Code extension 0.6.0
+and MCP 0.4.0 also read version 2. Keep version 1 while anyone
+still uses extension 0.5.5 or MCP 0.3.4. They reject the **whole file**
 if it says version 2, even if you didn't set a profile. In the shop,
 `generated/api.ts` would reappear in the source list and the registration
 warning would revert to information.
@@ -200,19 +201,19 @@ Save the configuration before comparing a result in VS Code with MCP.
 The editor can see unsaved changes; MCP reads files on disk.
 
 **In VS Code**, open `aurelia.project.json` and check Problems for errors
-in the file. If you built the extension from this checkout, you can also
-open each script and run **Aurelia: Check Active File**. In the shop,
+in the file. With extension 0.6.0, open each script and run
+**Aurelia: Check Active File**. In the shop,
 the command checks `src/price.ts` but reports **No Aurelia project owns
 this file** for `generated/api.ts`. That's the expected result for an
 excluded file.
 
-With the [CLI built from this checkout](../packages/mcp/README.md#develop-from-source),
-run these commands from the shop directory. Replace `/path/to/aurelia-ls`
-with the path to your checkout:
+With [MCP 0.4.0 installed](../packages/mcp/README.md#install-the-published-release),
+run the CLI from the shop directory. If you installed the tools elsewhere,
+substitute the absolute path to `au-query.js` in that installation.
 
 ```sh
-node /path/to/aurelia-ls/packages/mcp/out/query.js check --filePath aurelia.project.json
-node /path/to/aurelia-ls/packages/mcp/out/query.js map --view files
+node ./node_modules/@aurelia-ls/mcp/au-query.js check --filePath aurelia.project.json
+node ./node_modules/@aurelia-ls/mcp/au-query.js map --view files
 ```
 
 The first command checks the configuration, **not the templates**.
@@ -221,13 +222,13 @@ The second lists project files. Look for `src/price.ts` and check that
 workspace contains several projects, select the right `--projectKey`.
 Run `check` without `--filePath` to check the project itself.
 
-In the [source build of MCP](../packages/mcp/docs/task-comparison.md),
+In an [MCP client](../packages/mcp/docs/task-comparison.md),
 use `aurelia_check` and `aurelia_map` with the app's absolute
 `workspaceRoot`. If a project check or framework report returns a
 `configurationCall`, follow it to the configuration issue.
 
 For the exact settings in use, inspect the structured result of
-`aurelia_project_configurations` in the source server's `--expert` mode.
+`aurelia_project_configurations` in MCP 0.4.0's `--expert` mode.
 Look for `applicationState`, `appliedExcludedSourceRootDirs` and
 `effectiveFindingPolicies`. Use `view: "diagnostics"` for messages and
 locations. The default inventory lists existing files only.
@@ -242,4 +243,4 @@ rather than adding keys to the project file.
 | Turn off the extension for a workspace folder and its subtree | `aurelia.activationMode` set to `"off"`. A separately launched MCP server still has its own workspace settings. |
 | Show the binding mode of an implicit `.bind` | `aurelia.inlayHints.bindingMode` |
 | Suppress embedded CSS and JavaScript diagnostics in Aurelia templates | `aurelia.templateDiagnostics.suppressNative`. This also hides genuine errors. See [Diagnostics](../packages/vscode/README.md#diagnostics). |
-| Compare router behavior on hover in the source build | `aurelia.routerComparison` |
+| Compare router behavior on hover in extension 0.6.0 | `aurelia.routerComparison` |

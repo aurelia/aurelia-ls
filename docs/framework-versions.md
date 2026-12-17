@@ -56,8 +56,8 @@ and recipient have the same name, even the original label can look right.
 
 ## Compare before you upgrade
 
-This review is available in the [source build](development.md#build-from-source).
-VS Code extension 0.5.5 and MCP 0.3.4 predate it.
+Use the [Aurelia 2 extension](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2)
+for VS Code (0.6.0) or [Aurelia MCP 0.4.0](../packages/mcp/README.md#install-the-published-release).
 
 You can compare with `2.0.0-rc.1`, `2.0.0-rc.2` or, with limited coverage,
 `2.0.0-rc.0`. These are comparison targets, not `frameworkProfile` settings.

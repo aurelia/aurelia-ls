@@ -25,23 +25,21 @@ For the string `"2"`, use `value="2"` on the **option**. Keep `value.bind`
 on the **select**. Save and compare again: no new warnings, still eight
 unrelated errors.
 
-## Install from the 0.4.0 archive
+## Install 0.4.0
 
 Use Node.js `>=22.13 <25`. Both launchers now check the TypeScript API
 they load (stable `>=5.9 <7`). Stop any running server before replacing it.
 
-Look for `aurelia-ls-mcp-0.4.0.tgz` under **Assets** on the 0.4.0
-GitHub release. For an app on TypeScript 5.9 or 6, put the archive in
-the app directory.
+For TypeScript 5.9 or 6, run these commands in your app directory.
+The first installs the GitHub release. The second prints the path to give
+your MCP client.
 
-**App on TypeScript 7?** Keep your compiler. Put the archive in an empty
-directory outside the workspace instead. Run `npm init -y` and
+**App on TypeScript 7?** Keep your compiler. Use an empty directory
+outside the workspace instead. Run `npm init -y` and
 `npm install --save-dev typescript@6.0.3` there first.
 
-In the directory with the archive, run:
-
 ```sh
-npm install --save-dev ./aurelia-ls-mcp-0.4.0.tgz
+npm install --save-dev https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.4.0/aurelia-ls-mcp-0.4.0.tgz
 node -p "require.resolve('@aurelia-ls/mcp/au-mcp.js')"
 ```
 

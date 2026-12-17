@@ -29,8 +29,8 @@ and what the caller does with the date.
 Compare these two results for `value` on the proposed branch:
 
 ```text
-Weekly summary   effective=twoWay via explicit-command
-Schedule         effective=twoWay via bindable-default
+Weekly summary   Mode here: twoWay (explicit-command)
+Schedule         Mode here: twoWay (bindable-default)
 ```
 
 [Weekly summary](../fixtures/report-export/src/weekly-report.html)
@@ -45,7 +45,7 @@ If you [already fixed the caller](getting-started.md#who-else-uses-the-calendar)
 with `value.two-way`, the **only** behavior this patch changes is Schedule.
 
 Why insist on the class name? The [old daily report](getting-started.md#how-did-the-daily-report-ever-work)
-would also give you `twoWay via bindable-default`. But that default came
+would also give you `twoWay (bindable-default)`. But that default came
 from `ReportCalendar`. This patch doesn't touch it.
 
 ## Would you merge it?
@@ -81,11 +81,68 @@ as they are, then with the patch to `shared-calendar.ts`, then with the
 extra edit to Schedule. Use the browser to check the downloads and
 when **Next run** changes.
 
+### With MCP 0.4.0
+
+After [installation](../packages/mcp/README.md#install-the-published-release),
+give the agent the absolute path to the sample as `workspaceRoot`.
+Use the copy you actually edited.
+
+1. Ask for `aurelia_map` with `query: "date-picker"`. Of the five matches,
+   three are uses. The other two are declarations. Check which class
+   each `Use` line points to. In the sample, all three select
+   `SharedCalendar`. If Daily selects `ReportCalendar` instead, check
+   whether you restored the local registration.
+2. On `value` in the daily report, ask for **references**. Call
+   `aurelia_rename` **without** `newName`, using these arguments:
+
+   ```json
+   {
+     "workspaceRoot": "/work/report-export",
+     "filePath": "src/daily-report.html",
+     "line": 3,
+     "character": 16
+   }
+   ```
+
+   Follow `nextCall` while there are more rows. With Daily using
+   `SharedCalendar`, the sample returns ten references in two pages
+   (eight, then two). Open the
+   [`src/schedule.ts`](../fixtures/report-export/src/schedule.ts) result.
+   That's where `apply()` reads `this.picker.value`.
+3. Give `aurelia_explain` the original arguments above to check the mode.
+   Repeat for `src/weekly-report.html` and `src/schedule.html`.
+   The position is the same in all three files. Lines and characters
+   start at zero.
+
+In Schedule, **Mode here** goes from `toView` to `twoWay` with the shared
+change, then back to `toView` when you make the exception explicit.
+
+### From the terminal
+
+The [installed CLI](../packages/mcp/README.md#try-the-cli) can answer the
+same questions. From the sample directory with a local installation:
+
+```sh
+node ./node_modules/@aurelia-ls/mcp/au-query.js map --query date-picker
+node ./node_modules/@aurelia-ls/mcp/au-query.js explain --filePath src/schedule.html --line 3 --character 16
+```
+
+For references, start `node ./node_modules/@aurelia-ls/mcp/au-query.js --jsonl`
+and send this line:
+
+```json
+{"name":"rename","arguments":{"filePath":"src/daily-report.html","line":3,"character":16}}
+```
+
+Send the returned `value.value.nextCall` object as one line in the same
+session to get the rest of the references.
+
 ### With MCP 0.3.4
 
-After [setup](../packages/mcp/README.md#install-the-published-release), ask
-your agent to use `aurelia_app_query` on the **tag name**. Replace the
-root with the absolute path to your copy. Lines and characters start at zero.
+Use this route if your client lists `aurelia_app_query`, including
+[expert mode on 0.4.0](../packages/mcp/docs/task-comparison.md#switching-clients).
+Give that tool the following arguments for the **tag name**. Replace
+the root with your absolute path. Line and character start at zero.
 
 ```json
 {
@@ -105,29 +162,10 @@ Now you get references to **`value`**. One takes you to `this.picker.value`
 in [`Schedule.apply()`](../fixtures/report-export/src/schedule.ts).
 
 To see the mode, keep the cursor on `value` and change `queryKind` to
-[`template-cursor-info`](../packages/mcp/README.md#ask-about-a-binding).
+[`template-cursor-info`](../packages/mcp/README.md#using-the-query-tools).
 Repeat at the same position in `src/weekly-report.html` and `src/schedule.html`.
 Look for the reason after `via`. The structured result's `selectedDefinition`
 identifies the class. If your client only shows text, verify the callers
 and their registrations in the source or use **F12** on each tag in VS Code.
-
-### With the source build
-
-[Build the tools](../packages/mcp/README.md#develop-from-source).
-Give the agent the absolute path to the sample as `workspaceRoot`.
-Use `aurelia_map` with `query: "date-picker"`, then `aurelia_explain`
-on `value` at each use. Or run the CLI from the language tools checkout,
-substituting the path to your copy:
-
-```sh
-node packages/mcp/out/query.js map --workspaceRoot "/work/report-export" --query date-picker
-node packages/mcp/out/query.js explain --workspaceRoot "/work/report-export" --filePath src/schedule.html --line 3 --character 16
-```
-
-Look for the three `Use` lines among the five matches. The other two
-are declarations. Repeat `explain` for `src/weekly-report.html` and
-`src/daily-report.html` at the same zero-based position. In Schedule,
-`Mode here` goes from `toView` to `twoWay` with the shared change, then
-back to `toView` when you make the exception explicit.
 
 [CLI and MCP reference](../packages/mcp/docs/task-comparison.md#calls) · [Project instructions for agents](../packages/mcp/docs/ai-authoring.md) · [Comparing saved checks](../packages/mcp/docs/task-comparison.md#compare-saved-checks)
