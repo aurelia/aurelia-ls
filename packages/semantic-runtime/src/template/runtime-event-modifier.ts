@@ -1,8 +1,24 @@
 import { frameworkRuleEnabled, type SemanticFrameworkRule } from '../framework/versions.js';
+import type { SourceSpanAddress } from '../kernel/address.js';
+import { decodedSubspanSite } from '../kernel/source-address.js';
 import type {
   AddressHandle,
   ProvenanceHandle,
 } from '../kernel/handles.js';
+
+/** Match the runtime's split(/[:+.]/), preserving repeated tokens and escaped source offsets. */
+export function listenerModifierTokens(modifier: string, source: SourceSpanAddress) {
+  const tokens: { name: string; start: number; end: number }[] = [];
+  const length = source.decodedOffsets == null ? source.end - source.start : source.decodedOffsets.length - 1;
+  if (length !== modifier.length) return tokens;
+  let start = 0;
+  for (const name of modifier.split(/[:+.]/u)) {
+    const site = decodedSubspanSite(source, start, start + name.length);
+    if (site != null) tokens.push({ name, start: site.start, end: site.end });
+    start += name.length + 1;
+  }
+  return tokens;
+}
 
 /**
  * Built-in modifier tokens registered by runtime-html's EventModifierRegistration.

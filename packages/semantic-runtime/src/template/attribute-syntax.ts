@@ -14,7 +14,7 @@ import type {
   AttributePatternDefinitionEntry,
 } from '../resources/attribute-pattern-definition.js';
 import type { ResourceTargetReference } from '../resources/resource-reference.js';
-import { ResourceDefinitionKind } from '../resources/resource-kind.js';
+import type { ResourceDefinitionKind } from '../resources/resource-kind.js';
 import type { BindingCommandExecutableReference } from './binding-command-reference.js';
 import type { HtmlAttributeReference, HtmlNodeReference } from './html-ir.js';
 import {
@@ -596,6 +596,8 @@ export class AttributePatternPartReference {
     readonly partIndex: number,
     readonly value: string,
     readonly sourceAddressHandle: AddressHandle,
+    /** Index after a handler inserts a synthetic part (e.g. trigger in @event:mod). */
+    readonly executionPartIndex: number = partIndex,
   ) {}
 }
 
