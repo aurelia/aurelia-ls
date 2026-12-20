@@ -134,7 +134,7 @@ const comparisonScope = 'Current saved source under two rule sets, not a compari
   + matchingObservation;
 
 export function ruleExplanation(rule: SemanticFrameworkRule) {
-  return rule.explanation + (rule.unverifiedTarget ? ' Verify rename ownership where compiler spellings differ.' : '');
+  return rule.explanation + (rule.unverifiedTarget ? ' Verify rename ownership where compiler behavior differs.' : '');
 }
 
 export function renameNotice(row: Pick<SemanticFrameworkObservation, 'unverifiedTarget'>) {

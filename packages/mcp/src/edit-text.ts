@@ -19,6 +19,12 @@ export function referenceLine(row: SemanticTemplateReferenceRow): string {
   return `${sourceLocation(row.source)} ${row.referenceKind} ${JSON.stringify(row.name)}${form}${caveat}`;
 }
 
+// Other unresolved candidates (including dynamic resource ownership)
+// are not necessarily compiler-version questions.
+export function needsCompilerReview(editBlocker: unknown) {
+  return editBlocker === 'let-target-unverified' || editBlocker === 'listener-target-unverified';
+}
+
 export function renameLines(result: SemanticTemplateRenameResult, maxEdits = 20): string[] {
   const { status, reason, targetSource, edits, preservedAliases, candidateRows } = result;
   const lines = [

@@ -17,7 +17,7 @@ import {
   type SemanticTemplateReferencesResult,
   type SemanticTemplateRenameResult,
 } from '@aurelia-ls/semantic-runtime';
-import { referenceLines, renameLines, sourceLocation } from '../edit-text.js';
+import { needsCompilerReview, referenceLines, renameLines, sourceLocation } from '../edit-text.js';
 import { diagnosticMessage } from '../result-text.js';
 import { bindableTarget, inspectBindables } from './bindables.js';
 import { packageCall } from './framework.js';
@@ -183,7 +183,7 @@ export async function renameTask(
   } : null;
   const partial = edits.length > window.rows.length;
   const editKinds = [...new Set(edits.map(edit => edit.editKind))];
-  const packagesCall = plan.value.editBlocker === 'let-target-unverified' ? packageCall(input, projectKey) : null;
+  const packagesCall = needsCompilerReview(plan.value.editBlocker) ? packageCall(input, projectKey) : null;
   const value = {
     ...plan.value, origin: refs.value.origin, edits: window.rows, editCount: edits.length,
     ...(packagesCall ? { packagesCall } : {}),
@@ -204,7 +204,8 @@ export async function renameTask(
   const heading = edits.length
     ? `Selected ${JSON.stringify(selectedText ?? plan.value.placeholder)} → ${JSON.stringify(newName)} · ${window.rows.length} of ${edits.length} edits shown`
       + ` · projectKey=${projectKey} · coverage=${plan.coverage}.`
-    : undefined;
+    : packagesCall ? `No rename to ${JSON.stringify(newName)} · projectKey=${projectKey} · coverage=${plan.coverage}.`
+      : undefined;
   if (edits.length) {
     lines.unshift(`Verify declaration/scope at ${sourceLocation(plan.value.targetSource)}, not just spelling. Use saved UTF-16 positions including BOM and original line endings.`);
   }

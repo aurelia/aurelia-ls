@@ -1,7 +1,7 @@
 import type { AureliaDocsFetchResult, AureliaPatternExample, AureliaPatternMenuItem } from '@aurelia-ls/patterns';
 import { isRouterMigrationTarget, semanticFrameworkProfileLabel } from '@aurelia-ls/semantic-runtime';
 import { frameworkReviewText, isFrameworkReviewPage } from './framework-review.js';
-import { editEvidence } from './edit-text.js';
+import { editEvidence, needsCompilerReview } from './edit-text.js';
 import { isRouterMigration, oneLine, routerMigrationText } from './router-migration.js';
 
 export function aureliaMcpResultText(value: unknown): string {
@@ -259,7 +259,7 @@ function nestedPageHints(body: Record<string, unknown>): string[] {
 }
 
 function editFollowUp(answer: Record<string, unknown>): string[] {
-  if (isRecord(answer.value) && answer.value.editBlocker === 'let-target-unverified') {
+  if (isRecord(answer.value) && needsCompilerReview(answer.value.editBlocker)) {
     return ['Check the compiler and its imports with aurelia_project_configurations, view=packages and the same workspace scope and projectKey.'];
   }
   if (!Array.isArray(answer.continuations)) return [];
