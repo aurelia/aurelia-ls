@@ -50,11 +50,18 @@ function matches(rows, file, expected) {
   });
 }
 
+// A page can still point at the right file and span but describe the
+// previous provider's rule reading. Compare facts, not transient IDs.
+function sameReading(actual, current) {
+  return actual.status === current.status && actual.before === current.before && actual.after === current.after;
+}
+
 /** Follow actual issued pages, including when a link stops selecting the
  * source but both projects and both template files remain on disk. */
 export async function replay(steps) {
   const world = createDispatchWorld();
   const evidence = [];
+  const views = { day: request(world, 'day', 1).arguments.filePath, night: request(world, 'night', 1).arguments.filePath };
   let client, held;
   const fail = signature => ({ status: 'fail', signature: 'migration:' + signature, evidence });
   const invalid = () => ({ status: 'invalid', evidence });
@@ -64,7 +71,10 @@ export async function replay(steps) {
     if (reply.isError || !reply.structuredContent?.value) throw new Error('Migration request did not produce an answer');
     const { result, selection, value } = reply.structuredContent.value;
     evidence.push({ action, provider, active: state.provider, input: state.digest, result, selection,
-      rules: value.rows?.map(row => row.rule) ?? [], more: !!value.nextCall });
+      rules: value.rows?.map(row => ({
+        rule: row.rule, status: row.status,
+        source: row.source?.filePath === views.day ? 'day' : row.source?.filePath === views.night ? 'night' : 'other',
+      })) ?? [], more: !!value.nextCall });
     if (observeDispatch(world).digest !== state.digest) throw new Error('Application changed during a read');
     return { result, selection, ...value };
   }
@@ -90,10 +100,12 @@ export async function replay(steps) {
           return fail('hold:wrong-source');
         }
         const next = answer.nextCall;
-        if (!next?.arguments.page?.cursor || next.name !== first.name
+        if (!next?.arguments?.page?.cursor || next.name !== first.name
           || next.arguments.filePath !== file || next.arguments.workspaceRoot !== world.root
+          || next.arguments.compareTo !== first.arguments.compareTo || next.arguments.view !== first.arguments.view
+          || next.arguments.area !== first.arguments.area
           || next.arguments.projectKey !== first.arguments.projectKey) return fail('hold:bad-continuation');
-        held = { provider: state.provider, next, digest: state.digest, changed: false };
+        held = { provider: state.provider, first: answer.rows[0], next, digest: state.digest, changed: false };
         continue;
       }
       if (action === 'page' && !held) return invalid();
@@ -122,6 +134,9 @@ export async function replay(steps) {
         if (page.result === 'invalid' && held.changed && !page.rows?.length && !page.nextCall) continue;
         if (page.result !== 'answered' || page.nextCall || !matches(page.rows, file, expected.slice(1))) {
           return fail('page:wrong-continuation');
+        }
+        if (!sameReading(held.first, fresh.rows[0]) || !sameReading(page.rows[0], fresh.rows[1])) {
+          return fail('page:mixed-readings');
         }
       }
     }
