@@ -11,6 +11,7 @@ import { runtimeAttributeName, runtimeElementLookupName } from '../template/runt
 import { isTemplateSpecialAttributeName, TemplateSpecialAttributeName } from '../template/special-attribute-source.js';
 import { resourceLocalEffectiveTemplateExpressionParses } from '../template/template-expression-selection.js';
 import { globalDeclaredType } from '../type-system/dom-node-type.js';
+import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
 import { describeAddress } from './source-reference.js';
 
 /** Replacing a registration can capture a site absent from the rename rows.
@@ -32,7 +33,7 @@ export function resourceRenameDestinationConflict(
   }
   if (kind === ResourceDefinitionKind.CustomElement) {
     const tags = globalDeclaredType(emission.typeSystem, 'HTMLElementTagNameMap');
-    if (isHtmlVoidElement(destination) || (tags && emission.typeSystem.checker.getPropertyOfType(tags, destination))) {
+    if (isHtmlVoidElement(destination) || (tags && checkerPropertySymbol(emission.typeSystem.checker, tags, destination))) {
       return `'${destination}' is an HTML element name. Renaming '${target.selectedName}' could change parsing or native behavior.`;
     }
   }
@@ -45,14 +46,23 @@ export function resourceRenameDestinationConflict(
       if (origin.kind !== 'template') scopes.add(origin.resourceScope);
     }
     let relevant = false;
+    let winsSource = false;
     for (const scope of scopes) {
-      const owns = scope.lookups.some(row => row.lookupKey === from && row.winner.definitionProductHandle === selected);
+      const current = scope.lookups.find(row => row.lookupKey === from);
+      const owns = current?.winner.definitionProductHandle === selected;
       const masked = scope.exclusions.some(row => row.loser.definitionProductHandle === selected && row.lookupKeys.includes(from));
       if (!owns && !masked) continue;
       relevant = visible = true;
+      winsSource ||= owns;
       const occupied = scope.lookups.find(row => row.lookupKey === to)
         ?? scope.blockedLookups.find(row => row.lookupKey === to);
-      const competing = scope.exclusions.find(row => row.lookupKeys.includes(from) || row.lookupKeys.includes(to));
+      // A component-local winner can deliberately mask the global name.
+      // Renaming the loser doesn't move those uses; renaming the winner
+      // moves its uses with it. Both scopes still constrain the destination.
+      const competing = scope.exclusions.find(row => row.lookupKeys.includes(to)
+        || (row.lookupKeys.includes(from) && (!current || row.winner.definitionProductHandle == null
+          || row.winner.definitionProductHandle !== current.winner.definitionProductHandle
+          || row.loser.definitionProductHandle == null)));
       if (occupied || competing) {
         const where = describeAddress(store, occupied?.sourceAddressHandle ?? competing?.winnerKeySourceAddressHandle ?? null);
         return `Renaming '${target.selectedName}' to '${destination}' conflicts with another registration in '${compilation.definition.name}'`
@@ -66,9 +76,19 @@ export function resourceRenameDestinationConflict(
       for (const owner of htmlElementAttributeOwnersByElementProduct(nodes, attributes).values()) {
         const asElement = owner.attributes.find(attr =>
           runtimeAttributeName(attr.rawName, owner.namespace) === String(TemplateSpecialAttributeName.AsElement));
-        if (runtimeElementLookupName(owner.tagName, owner.namespace, asElement?.value ?? null) === destination) {
+        const lookup = runtimeElementLookupName(owner.tagName, owner.namespace, asElement?.value ?? null);
+        if (lookup === destination) {
           const handle = asElement?.valueAddressHandle ?? owner.element.tagNameAddressHandle;
           return captures(describeAddress(store, handle)?.label ?? owner.tagName);
+        }
+        // The DOM supplies the decoded value even when there is no
+        // hydration row for that spelling. The edit list only moves
+        // authored name matches. An untouched lookup could expose a
+        // shadowed definition; moving the loser cannot cause that.
+        if (winsSource && lookup === target.selectedName && asElement
+          && asElement.rawValue.toLowerCase() !== target.selectedName.toLowerCase()) {
+          const where = describeAddress(store, asElement.valueAddressHandle)?.label ?? owner.tagName;
+          return `The as-element use at ${where} would be left behind. Spell '${target.selectedName}' directly before renaming.`;
         }
       }
     } else if (kind === ResourceDefinitionKind.CustomAttribute) {
