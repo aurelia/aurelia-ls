@@ -198,6 +198,48 @@ export class BoardApp {
   await both(result);
 });
 
+test('first use captures class metadata as well as $au, including writes reached through a different module', async t => {
+  const { write, deliver, both } = await stage(t);
+  await write('board-app.ts', "import './setup';\n" + app);
+  const control = "import { Badge as Type } from './stamp'; Type.unrelated={mode:'open'};";
+  const typed = badge("['other']");
+  const merged = expected(['other', 'caption'], true);
+  await write('stamp.ts', typed.replace('class Badge {', "class Badge { static bindables=['caption'];"));
+  await write('setup.ts', control);
+  await both(merged);
+
+  // The same declared keys at first use do not imply the same keys when
+  // a strict build materializes the definition immediately after the class.
+  await write('stamp.ts', typed + "Badge.bindables=['caption'];");
+  assert.deepEqual(await deliver('jit'), merged);
+  await assert.rejects(deliver('strict'), /stamp\.ts:\d+:\d+.*Badge\.\$au/);
+
+  await write('stamp.ts', badge("['caption']"));
+  await write('install.ts', "export function install(meta){ meta.shadowOptions={mode:'open'}; }");
+  for (const edit of [
+    "Type.shadowOptions={mode:'open'};",
+    "import {install} from './install'; install(Type.$au);",
+  ]) {
+    await write('setup.ts', "import {Badge as Type} from './stamp'; " + edit);
+    assert.deepEqual(await deliver('jit'), expected(['caption'], true, true), edit);
+    await assert.rejects(deliver('strict'), /(?:install|setup)\.ts:\d+:\d+.*Badge\.\$au/);
+  }
+
+  await write('setup.ts', control);
+  for (const edit of [
+    "const property='bindables'; Badge.$au[property][0]='other';",
+    "let target=Badge.$au.bindables; target[0]='other'; target=[];",
+  ]) {
+    await write('stamp.ts', badge("['caption']") + edit);
+    assert.deepEqual(await deliver('jit'), expected(['other'], false), edit);
+    await assert.rejects(deliver('strict'), /stamp\.ts:\d+:\d+.*Badge\.\$au/);
+  }
+
+  await write('ids.ts', "export const keys=['other']; keys[0]='caption';");
+  await write('stamp.ts', "import {keys} from './ids';" + badge('keys'));
+  await both(expected(['caption'], true));
+});
+
 test('the restore control changes the consumed definition, not an inert field of a rendered patch', async t => {
   const { root, file, write, browser } = await stage(t);
   await write('board-app.ts', board('', '<p>${text}</p>', '[]'));
