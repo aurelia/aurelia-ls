@@ -11,10 +11,7 @@ import type {
   ProductHandle,
   ProvenanceHandle,
 } from '../kernel/handles.js';
-import {
-  CompilerIdentity,
-  InterfaceDiKeyIdentity,
-} from '../kernel/identity.js';
+import { CompilerIdentity } from '../kernel/identity.js';
 import { MaterializedProduct } from '../kernel/materialization.js';
 import { ProvenanceRecord } from '../kernel/provenance.js';
 import {
@@ -25,7 +22,6 @@ import {
 import {
   KernelStoreBatch,
   type KernelStore,
-  type KernelStoreReadView,
   type KernelStoreRecord,
 } from '../kernel/store.js';
 import { KernelVocabulary } from '../kernel/vocabulary.js';
@@ -95,6 +91,7 @@ export class RuntimeValueConverterMaterializationRequest {
     readonly runtimeRendering: RuntimeRenderingEmission,
     readonly expressionResourcePlan: RuntimeExpressionResourcePlan,
     readonly sourceValueEvaluator: RuntimeBindingSourceValueEvaluator | null,
+    readonly sanitizerService: (container: Container) => 'registered' | 'default' | 'open',
   ) {}
 }
 
@@ -260,7 +257,7 @@ export class RuntimeValueConverterMaterializer {
           message: `Value converter '${converter.name.name}' was not resolved through the current compiler resource scope.`,
           frameworkErrorCode: RuntimeHtmlAstFrameworkErrorCode.AstConverterNotFound,
         }
-      : this.issueForValueConverter(entry, container);
+      : this.issueForValueConverter(input, entry, container);
     const issueProduct = issue == null || issueApplication == null
       ? null
       : this.issueProduct(
@@ -454,15 +451,18 @@ export class RuntimeValueConverterMaterializer {
   }
 
   private issueForValueConverter(
+    input: RuntimeValueConverterMaterializationRequest,
     entry: RuntimeValueConverterPlanEntry,
     container: Container,
   ): RuntimeValueConverterIssueDraft | null {
     switch (entry.builtInResource?.name) {
       case BuiltInValueConverterName.Sanitize: {
+        const service = input.sanitizerService(container);
+        if (service === 'open') return null;
         let value = entry.expression.expression;
         while (value.$kind === 'Paren') value = value.expression;
         return this.sanitize.toView({
-          hasCustomSanitizer: hasResolverForInterface(this.publication, container, 'ISanitizer'),
+          hasCustomSanitizer: service === 'registered',
           nullishInput: value.$kind === 'PrimitiveLiteral' && value.value == null,
         });
       }
@@ -715,29 +715,4 @@ function openValueConverterLifecycle(
     ),
     [],
   );
-}
-
-function hasResolverForInterface(
-  store: KernelStoreReadView,
-  container: Container,
-  interfaceName: string,
-): boolean {
-  let current: Container | null = container;
-  while (current != null) {
-    if (current.readResolverSlots().some((slot) =>
-      isInterfaceIdentity(store.read(slot.keyIdentityHandle), interfaceName)
-    )) {
-      return true;
-    }
-    current = current.parent;
-  }
-  return false;
-}
-
-function isInterfaceIdentity(
-  identity: ReturnType<KernelStoreReadView['read']>,
-  interfaceName: string,
-): boolean {
-  return identity instanceof InterfaceDiKeyIdentity
-    && identity.interfaceName === interfaceName;
 }

@@ -1,5 +1,5 @@
 import type { ComputationRun } from '../kernel/computation-lifecycle.js';
-import type { AddressHandle, ProductHandle } from '../kernel/handles.js';
+import type { AddressHandle, IdentityHandle, ProductHandle } from '../kernel/handles.js';
 import {
   configuredSyntaxForOperations,
   resourceRegistrationAdmissionsForOperations,
@@ -7,6 +7,14 @@ import {
 } from '../configuration/app-world-composer.js';
 import { AppWorldResourceVisibilityComposer } from '../configuration/app-world-resource-visibility.js';
 import type { Container } from '../di/container.js';
+import { ContainerLookupKey, ContainerLookupKeyKind } from '../di/container-key.js';
+import { frameworkRegistrationKindForOperation } from '../di/container-registration.js';
+import { DiKeyIdentityEmitter } from '../di/di-key-identity-emitter.js';
+import { registrationHidingOpenPressureAtContainerLoci, registrationOpenSeamCanHideDirectKey } from '../di/registration-open-pressure.js';
+import { FrameworkRegistrationKind } from '../registration/registration-reference.js';
+import { implementationContradicted } from '../framework/service-provider.js';
+import type { TypeSystemProject } from '../type-system/project.js';
+import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import { registrationOperationsVisibleToContainer } from '../di/world-construction.js';
 import { MaterializedProduct } from '../kernel/materialization.js';
 import type { ProductDetailSlot } from '../kernel/product-details.js';
@@ -74,6 +82,38 @@ export class TemplateRuntimeAnalysisProjectContext {
 
   get compilerReadProjection() {
     return this.publication.domainReadProjection;
+  }
+
+  /** The built-in converter resolves the exported token, not another
+   * DI.createInterface with the same description. Do not spend a merged
+   * declaration identity across conflicting runtime implementations. */
+  sanitizerService(requestor: Container, types: TypeSystemProject | null): 'registered' | 'default' | 'open' {
+    if (!types || this.authoringRoot) return 'open';
+    const providers = this.appWorld.framework?.project.packages.filter(edge =>
+      edge.kind !== 'type' && edge.name === '@aurelia/runtime-html') ?? [];
+    if (providers.some(edge => implementationContradicted(edge) || edge.viteAliasRisk)
+      || new Set(providers.map(edge => canonicalTypeSystemPath(edge.runtimeFile ?? edge.manifest ?? ''))).size > 1) {
+      return 'open';
+    }
+    const token = new DiKeyIdentityEmitter(this.publication).emitExportedKeyIdentity(
+      [], this.publication, types, ['@aurelia/runtime-html', 'aurelia'], 'ISanitizer',
+      this.publication.handles.identity('sanitize:unresolved-interface'), null,
+    );
+    if (token.lookupKeyKind !== ContainerLookupKeyKind.Interface) return 'open';
+    const key = new ContainerLookupKey(token.identityHandle, token.lookupKeyKind, 'ISanitizer');
+    if (requestor.has(key, true)) return 'registered';
+    const consulted = new Set<IdentityHandle>();
+    for (let current: Container | null = requestor; current; current = current.parent) {
+      consulted.add(current.identityHandle);
+    }
+    const hidden = registrationHidingOpenPressureAtContainerLoci(
+      this.appWorld.diWorld, this.appWorld.configuration.openSeamScopes, consulted,
+      operation => operation === null || (
+        frameworkRegistrationKindForOperation(operation) !== FrameworkRegistrationKind.StandardConfiguration
+        && registrationOpenSeamCanHideDirectKey(operation, key)
+      ),
+    );
+    return hidden.length ? 'open' : 'default';
   }
 
   /** Reuse compiler service authority while selecting resources from the exact runtime consulting container. */

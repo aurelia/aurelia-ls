@@ -965,9 +965,10 @@ products; target JavaScript emission remains outside this substrate.
   `fromView` return-type projection and assignment strictness, while this materializer owns phase publication and
   converter-owned framework issues. The first modeled issue path is
   `SanitizeValueConverter.toView`: when the compiler resource scope resolves the built-in `sanitize` converter and the
-  active container tree has no modeled `ISanitizer` resolver, semantic-runtime spends runtime-html
-  `method_not_implemented` (`AUR0099`) for the default throwing sanitizer. A modeled app `ISanitizer` registration
-  suppresses that issue. Converter application and issue products source to the exact converter name span when possible,
+  active container chain has no resolver for the **exported** `ISanitizer` token, semantic-runtime spends runtime-html
+  `method_not_implemented` (`AUR0099`) for the default throwing sanitizer. The same description on a different
+  DI token does not count. An unresolved registration that could install this key, a disputed provider or an
+  authoring-only cohort cannot prove the default either. Converter application and issue products source to the exact converter name span when possible,
   including converter uses inside interpolation holes.
   Source-value consumers are downstream of the same compiler resource scope: repeat locals, let values, router
   instructions, and composition requests pass that scope into `RuntimeBindingSourceValueEvaluationContext` so static

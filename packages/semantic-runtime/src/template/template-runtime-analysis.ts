@@ -749,6 +749,7 @@ class TemplateRuntimeAnalysisFrame {
       runtimeRendering,
       expressionResourcePlan,
       sourceValueEvaluator,
+      container => this.request.projectContext.sanitizerService(container, this.request.typeSystem),
     ));
   }
 

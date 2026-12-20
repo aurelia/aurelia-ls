@@ -1258,8 +1258,9 @@ surface rejected or conflicting applications.
 Runtime value-converter diagnostics are owned below the API by `RuntimeValueConverterIssue`. Missing converter lookup
 is a bind-phase AUR0103 issue attached to an application whose resource is null. Built-in `sanitize`
 invocation now spends runtime-html `method_not_implemented` (`AUR0099`) only when the converter resource is visible and
-the active container tree has no modeled `ISanitizer` resolver; app-provided sanitizer registrations suppress the
-diagnostic. Template diagnostics surface that row as `runtime-value-converter-framework-error` with service-registration
+the active container chain can be shown to lack a resolver for runtime-html's exported `ISanitizer`. A different
+interface with that same label does not override the default. Open provider evidence is not proof of the default.
+Template diagnostics surface that row as `runtime-value-converter-framework-error` with service-registration
 repair guidance.
 Current weak-owner diagnostics use `diagnosticAuthority: "semantic-authoring-policy"` because they represent repair
 guidance for weak or incomplete app types. Assignment strictness diagnostics use
