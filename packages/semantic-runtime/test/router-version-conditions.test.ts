@@ -66,6 +66,9 @@ test('alternate router entries veto only the affected edit and are not ordinary 
     const before = await inspect('second.html');
     expect(before.value.status, before.value.reason).toBe('proposed');
     expect(reads).toBeGreaterThan(0);
+    expect(before.value.packageInputs?.map(file => path.normalize(file))).toContain(alternate);
+    expect(before.value.packageInputs?.map(file => path.normalize(file))).toContain(path.join(inner, 'package.json'));
+    expect(outer.value.packageInputs?.map(file => path.normalize(file))).not.toContain(alternate);
     expect((await inspect('second.html')).value).toEqual(before.value);
     writeFileSync(alternate, '!' + original.slice(1));
     reads = 0;
@@ -78,6 +81,7 @@ test('alternate router entries veto only the affected edit and are not ordinary 
       status: 'refused', edit: null, proposalId: null, reason: expect.stringContaining('@aurelia/router'),
     });
     expect(denied.value.reason).toContain('dist/esm/index.dev.mjs');
+    expect(denied.value.packageInputs).toBeUndefined();
     expect((await inspect('app.html')).value.status).toBe('proposed');
     writeFileSync(alternate, original);
     expect(await session.run(({ tryAbsorbReceipt }) => tryAbsorbReceipt(denied.receipt))).toBe(false);

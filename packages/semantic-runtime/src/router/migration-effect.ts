@@ -1,7 +1,7 @@
 import type { SemanticRouterMigrationOutcome as Outcome, SemanticRouterMigrationDestination as Destination } from '../api/router-migration.js';
 import type { ImperativeNavigationValue as Value } from './imperative-types.js';
 import { routerInterpretation } from './interpretation.js';
-import { publishedFrameworkTarget } from '../framework/versions.js';
+import { FREEZE_PROFILE, publishedFrameworkTarget } from '../framework/versions.js';
 import { joinRoutePath, rootOf, type Placement } from './migration-context.js';
 import type { MigrationInput } from './migration-input.js';
 import { type NavigationResolver, open, type Attempt, type Match } from './migration-resolution.js';
@@ -92,8 +92,12 @@ function identity(
   const result = resolver.identity(scope, token, params, viewport, preview, false, preview && !local);
   if (!preview || local || result.kind !== 'no-id' || !/^(?:\.\.?\/)+[^/]+$/u.test(token)) return result;
   // #2595 tries an exact id, including punctuation, before interpreting a deprecated prefix.
-  const selected = prefixed(scope, token);
-  return resolver.identity(selected.scope, selected.text, params, viewport, true);
+  const rest = token.replace(/^(?:\.\.?\/)+/u, '');
+  if (rest === '.' || rest === '..') return result;
+  for (const prefix of token.slice(0, -rest.length).split('/')) {
+    if (prefix === '..') scope = scope.parent ?? scope;
+  }
+  return resolver.identity(scope, rest, params, viewport, true);
 }
 
 /** Child and array strings enter RC as individual viewport instructions.
@@ -166,6 +170,10 @@ function structured(
       }
       if (value.hasParams || Object.keys(params).length > 0) return fillPath(resolver, scope, value.value, params, viewport);
       const selected = location(scope, value.value);
+      if (!selected.text || /^[?#]/u.test(selected.text)
+        || selected.text.split(/[?#]/u, 1)[0]!.split('/').some(part => part === '.' || part === '..')) {
+        return failed(scope, open('Check the displayed page, path traversal and query or fragment navigation.'));
+      }
       return scalar(resolver, selected.scope, selected.text, true, viewport);
     }
     if (!preview && !local) {
@@ -460,11 +468,14 @@ export function previousEntries(effect: Effect, original: Outcome) {
   const previousAddress = effect.enter?.(original.address)?.destination ?? null;
   const saved = original.href != null ? previousHref : previousAddress;
   const distinct = original.href != null && original.address != null && original.href !== original.address;
+  const describe = (address: string, value: Destination | null) => value ? label(value)
+    : effect.misses?.(address) ? 'no matching route' : 'unresolved';
+  const address = original.href ?? original.address;
   const summary = [
     effect.outcome.summary,
-    distinct ? `Prior href ${original.href} → ${previousHref ? label(previousHref) : 'unresolved'}.` : '',
-    distinct ? `Prior written URL ${original.address} → ${previousAddress ? label(previousAddress) : 'unresolved'}.`
-      : saved ? `Prior address → ${label(saved)}.` : '',
+    distinct ? `Prior href ${original.href} → ${describe(original.href, previousHref)}.` : '',
+    distinct ? `Prior written URL ${original.address} → ${describe(original.address, previousAddress)}.`
+      : address && (saved || effect.misses?.(address)) ? `Prior address → ${describe(address, saved)}.` : '',
   ].filter(Boolean).join(' ');
   return { previousHref, previousAddress, summary, saved, distinct };
 }
@@ -555,6 +566,31 @@ function navigation(
   return effect(pick, 'planned', summary, { href, address: written, reload, copied });
 }
 
+/** The source owner does not necessarily own the call. A leading slash
+ * can rebase a path, and a route id can be found above the starting table.
+ * Describe the resolver's actual result rather than counting URL segments. */
+function withLookup(input: MigrationInput, start: Placement, navigation: Effect): Effect {
+  const match = navigation.attempt;
+  if (match.kind !== 'match') return navigation;
+  const { selected, destination } = match;
+  const receiver = input.kind === 'guard' ? 'Guard redirect'
+    : input.call?.receiver ? input.call.receiver + '.' + input.operation : input.operation;
+  const initial = start.parent ? start.label : start.label + ' (root)';
+  const where = selected === start ? 'here' : 'in ' + selected.label;
+  const upward = destination.match === 'id' && start !== selected
+    && start === input.placement && input.options?.activeProfile === FREEZE_PROFILE;
+  // Do not call a nested child or an explicit context switch an ancestor lookup.
+  let ancestor = false;
+  if (upward) {
+    for (let cursor = start.parent; cursor; cursor = cursor.parent) {
+      if (cursor === selected) ancestor = true;
+    }
+  }
+  const lookup = `${receiver} starts at ${initial}. Matched by ${destination.match} ${where}`
+    + (ancestor ? ' (ancestor).' : '.');
+  return { ...navigation, outcome: { ...navigation.outcome, lookup } };
+}
+
 export function evaluate(
   resolver: NavigationResolver, input: MigrationInput, reading: Reading,
 ): Effect {
@@ -564,9 +600,12 @@ export function evaluate(
     : input.context === 'parent' ? input.placement.parent ?? input.placement : input.placement;
   const options = scope.options;
   const rules = routerInterpretation(options.activeProfile);
+  const syntax = resolver.index.entrySyntax(options);
+  if (syntax.problem) return unknown(syntax.problem);
+  if (syntax.legacy && reading === 'proposal') reading = 'legacy';
   // A framework comparison evaluates two independent, committed interpretations.
   // Only an inventory overlays the historical redesign on one active app.
-  const inventory = resolver.index.target != null;
+  const inventory = resolver.index.target != null && options.activeProfile !== FREEZE_PROFILE;
   if (input.native === 'disabled-href' && rules != null && options.linkOptionsClosed
     && options.registrationProblem == null && (!inventory || !rules.splitPathAndIdentity)) {
     const active = preview && inventory ? routerInterpretation(resolver.index.target) : rules;
@@ -601,9 +640,9 @@ export function evaluate(
     return unknown('Check dynamic router options or the application-wide eager recognizer.');
   }
   if (input.queryParams != null && (input.contract || input.value.kind !== 'string'
-    || publishedFrameworkTarget(options.activeProfile) == null
+    || (options.activeProfile !== FREEZE_PROFILE && publishedFrameworkTarget(options.activeProfile) == null)
     || (inventory && options.installedRouterVersion !== options.activeProfile))) {
-    return unknown('Review queryParams separately. Only a registered published router loading a string is supported.');
+    return unknown('Review queryParams separately. Only a registered release or freeze router loading a string is supported.');
   }
   if (input.operation === 'isActive') return unknown(preview
     ? 'Check the proposed active match against the displayed page, including its parameters and nested children. A planned destination is not proof of an active link.'
@@ -621,8 +660,12 @@ export function evaluate(
   // under LegacyUrlSyntax) independently selects a different, unguarded page.
   const entry = generator(input) ? undefined : entries(resolver, scope, reading);
   try {
-    return entry ? { ...navigation(resolver, input, scope, reading, entry.enter), ...entry }
-      : generate(resolver, input, scope, reading);
+    if (!entry) return generate(resolver, input, scope, reading);
+    const result = { ...navigation(resolver, input, scope, reading, entry.enter), ...entry };
+    if (syntax.legacy) {
+      result.outcome = { ...result.outcome, summary: result.outcome.summary + ' LegacyUrlSyntax is registered for URL entry.' };
+    }
+    return resolver.index.target === FREEZE_PROFILE ? withLookup(input, scope, result) : result;
   } catch (error) {
     if (error instanceof URIError || error instanceof RouteExpressionParseFailure) {
       return { ...unknown('Malformed or unsupported route expression. Compare the original input at runtime.'), ...entry };

@@ -37,6 +37,9 @@ export interface SemanticRouterMigrationOutcome {
    * the proposal and legacy arms. Present null means no proved destination. */
   readonly previousHref?: SemanticRouterMigrationDestination | null;
   readonly previousAddress?: SemanticRouterMigrationDestination | null;
+  /** Static starting point and selected route table, independent of the
+   * hosting class and of the length or directory of a browser URL. */
+  readonly lookup?: string;
   readonly disposition: string;
   readonly summary: string;
 }
@@ -208,6 +211,9 @@ export interface SemanticRouterMigrationEditResult extends Pick<SemanticRouterMi
   readonly siteId: string;
   readonly status: 'proposed' | 'refused' | 'stale';
   readonly proposalId: string | null;
+  /** Watch hints for an open proposal only. These paths never replace
+   * revalidation of the original site, target and proposal. */
+  readonly packageInputs?: readonly string[];
   readonly reason: string;
   readonly edit: SemanticRouterMigrationEdit | null;
   readonly preserves: readonly string[];
