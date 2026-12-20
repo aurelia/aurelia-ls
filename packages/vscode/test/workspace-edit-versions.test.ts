@@ -1,9 +1,9 @@
 import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import {
   AURELIA_WORKSPACE_EDIT_TRANSACTION_SCHEMA,
   aureliaWorkspaceEditContentRevision,
@@ -11,8 +11,14 @@ import {
 import { canonicalWorkspaceHostPath } from "../out/core/uri-identity.js";
 import { workspaceEditTransactionMismatches } from "../out/workspace-edit-versions.js";
 
+vi.mock("node:fs/promises", async importOriginal => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...fs, stat: vi.fn(fs.stat) };
+});
+
 const temporaryRoots: string[] = [];
 afterEach(() => {
+  vi.mocked(stat).mockReset();
   for (const root of temporaryRoots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -142,6 +148,15 @@ test("a missing versioned target cannot silently fall back to identical disk con
   expect(await check()).toContainEqual(expect.stringContaining("open document identity"));
 });
 
+test("a second buffer present at capture still vetoes the edit if it disappears during the disk read", async () => {
+  const { check, buffer, documents, open } = fixture();
+  // Keeping only the last buffer per URI would hide the duplicate at both reads.
+  documents.unshift({ ...buffer });
+  const failures = await check(() => documents.shift());
+  expect(failures).toEqual([`${open.uri} has multiple open editors for the same document identity`]);
+  expect(await check()).toEqual([]);
+});
+
 test("a real alias opened during disk verification vetoes the edit, unlike a virtual preview", async () => {
   const { check, root, source, buffer, documents, closed } = fixture();
   documents.push({ ...buffer, uri: { ...parse(closed.uri), scheme: "git" } });
@@ -195,6 +210,17 @@ test.each(["open", "closed"])("a missing %s file invalidates its physical eviden
   const failures = await check(() => unlinkSync(fileURLToPath((state === "closed" ? closed : open).uri)));
   expect(failures).toContainEqual(expect.stringContaining("physical identity is no longer readable"));
   if (state === "closed") expect(failures).toContainEqual(expect.stringContaining("is no longer readable"));
+});
+
+test("a resolved path and intact buffer cannot replace a failed link-count check", async () => {
+  const { check, open, edit } = fixture();
+  // Keep one target: its content, open version and real path all still agree.
+  edit.documentChanges.pop();
+  edit.aureliaWorkspaceEditTransaction.documents.pop();
+  expect(await check()).toEqual([]);
+  vi.mocked(stat).mockRejectedValueOnce(new Error("file metadata unavailable"));
+  expect(await check()).toEqual([`${open.uri} physical identity is no longer readable`]);
+  expect(await check()).toEqual([]);
 });
 
 test.each(["editor", "duplicate", "virtual"])("notices a late %s after the alias scan has taken its file list", async state => {
