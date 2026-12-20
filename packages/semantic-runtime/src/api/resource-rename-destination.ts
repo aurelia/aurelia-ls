@@ -6,7 +6,9 @@ import type { TemplateResourceScope } from '../template/compiler-world.js';
 import { expressionResourceOccurrences } from '../template/expression-resource-occurrence.js';
 import { runtimeAcceptedBindingExpressionAstForParse } from '../template/expression-parse-projection.js';
 import { isHtmlVoidElement } from '../template/html-elements.js';
-import { HtmlElement } from '../template/html-ir.js';
+import { htmlElementAttributeOwnersByElementProduct } from '../template/html-ir.js';
+import { runtimeAttributeName, runtimeElementLookupName } from '../template/runtime-dom-name.js';
+import { isTemplateSpecialAttributeName, TemplateSpecialAttributeName } from '../template/special-attribute-source.js';
 import { resourceLocalEffectiveTemplateExpressionParses } from '../template/template-expression-selection.js';
 import { globalDeclaredType } from '../type-system/dom-node-type.js';
 import { describeAddress } from './source-reference.js';
@@ -25,6 +27,9 @@ export function resourceRenameDestinationConflict(
   const from = runtimeResourceKeyForKind(kind, target.selectedName);
   const to = runtimeResourceKeyForKind(kind, destination);
   if (!from || !to) return 'Cannot verify the resource lookup keys.';
+  if (kind === ResourceDefinitionKind.CustomAttribute && isTemplateSpecialAttributeName(destination)) {
+    return `'${destination}' is consumed by the template compiler before ordinary attribute lookup.`;
+  }
   if (kind === ResourceDefinitionKind.CustomElement) {
     const tags = globalDeclaredType(emission.typeSystem, 'HTMLElementTagNameMap');
     if (isHtmlVoidElement(destination) || (tags && emission.typeSystem.checker.getPropertyOfType(tags, destination))) {
@@ -57,14 +62,13 @@ export function resourceRenameDestinationConflict(
     if (!relevant) continue;
     const captures = (where: string) => `'${destination}' would capture an existing use at ${where} in '${compilation.definition.name}'.`;
     if (kind === ResourceDefinitionKind.CustomElement) {
-      for (const node of compilation.html.nodes) {
-        if (node instanceof HtmlElement && node.tagName.toLowerCase() === destination) {
-          return captures(describeAddress(store, node.tagNameAddressHandle)?.label ?? node.tagName);
-        }
-      }
-      for (const attr of compilation.html.attributes) {
-        if (attr.rawName === 'as-element' && attr.value === destination) {
-          return captures(describeAddress(store, attr.valueAddressHandle)?.label ?? attr.rawName);
+      const { nodes, attributes } = compilation.html;
+      for (const owner of htmlElementAttributeOwnersByElementProduct(nodes, attributes).values()) {
+        const asElement = owner.attributes.find(attr =>
+          runtimeAttributeName(attr.rawName, owner.namespace) === String(TemplateSpecialAttributeName.AsElement));
+        if (runtimeElementLookupName(owner.tagName, owner.namespace, asElement?.value ?? null) === destination) {
+          const handle = asElement?.valueAddressHandle ?? owner.element.tagNameAddressHandle;
+          return captures(describeAddress(store, handle)?.label ?? owner.tagName);
         }
       }
     } else if (kind === ResourceDefinitionKind.CustomAttribute) {

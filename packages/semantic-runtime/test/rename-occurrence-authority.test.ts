@@ -224,6 +224,9 @@ test('resource renames check other registrations, aliases and formerly native ta
   const markup = [
     '<invoice-card></invoice-card><payment-card></payment-card>',
     '<button type="button" mark-up></button><button mark-alt></button>',
+    '<section AS-ELEMENT="depart-card"></section><section as-element="dep&#97;rt-two"></section>',
+    '<section DOCK-HOLD></section><section DOCK-RIGHT.bind="amount"></section>',
+    '<section data-limit="sales-card" class="mark-sale"></section>',
     '<span>${amount | dollars} ${amount | pounds}</span><plain-card></plain-card>',
   ].join('\n');
   const resources = `import {customAttribute, valueConverter} from 'aurelia';
@@ -240,7 +243,9 @@ test('resource renames check other registrations, aliases and formerly native ta
     for (const [from,to] of [
       ['invoice-card','payment-card'], ['invoice-card','cash-card'], ['invoice-card','button'],
       ['invoice-card','input'], ['invoice-card','plain-card'], ['dollars','pounds'],
-      ['mark-up','mark-alt'], ['mark-up','type'],
+      ['invoice-card','depart-card'],['invoice-card','depart-two'],
+      ['mark-up','mark-alt'], ['mark-up','type'],['mark-up','as-element'],['mark-up','containerless'],
+      ['mark-up','dock-hold'],['mark-up','dock-right'],
     ]) {
       const plan = f.plan(view,from,to);
       expect(plan, from + ' → ' + to + ': ' + plan.displayText).toMatchObject({status:'not-available',reason:'name-conflict', edits:[]});
