@@ -398,9 +398,9 @@ class FrameworkDiWorldBuilder {
       this.open(owner, "Register function is already active on this invocation path.", sourceRangeForValue(this.sourceProject, register));
       return;
     }
-    const environment = caller?.frame.hasLexicalScope(register.environment)
-      ? register.environment : register.environment.clone(`${owner}:di-register`);
-    const frame = environment.child();
+    const environment = caller?.frame.capture(register.environment)
+      ?? register.environment.clone(`${owner}:di-register`);
+    const frame = environment.callFrame();
     const container = caller?.container ?? new EvaluationUnknownValue("Abstract registration container.", register.declaration, true);
     frame.initializeBinding("$container", container, EvaluationBindingKind.Parameter, false, register.declaration);
     register.declaration.parameters.forEach((parameter, index) => {
@@ -439,6 +439,7 @@ class FrameworkDiWorldBuilder {
     statement: ts.Statement,
     frame: EvaluationEnvironment,
     owner: string,
+    path: readonly string[],
   ): void {
     if (!ts.isVariableStatement(statement)) {
       return;
@@ -451,17 +452,26 @@ class FrameworkDiWorldBuilder {
           : EvaluationBindingKind.Var;
     const mutable = bindingKind !== EvaluationBindingKind.Const;
     for (const declaration of statement.declarationList.declarations) {
+      const init = declaration.initializer && unwrapExpression(declaration.initializer);
+      const spend = init && (ts.isCallExpression(init) || containsRegisterCall(init));
       if (!ts.isIdentifier(declaration.name)) {
+        if (spend) this.spendRegisterExpression(init, frame, owner, path);
         continue;
       }
-      const value =
-        declaration.initializer === undefined
-          ? new EvaluationUnknownValue("Local declaration has no initializer.", declaration)
-          : this.#evaluator.evaluateExpressionInEnvironment(
-              declaration.initializer,
-              frame,
-              owner,
-            ).value;
+      let resultFrame = frame;
+      if (init && ts.isCallExpression(init)) {
+        // Registration spending visits a captured helper's body. Don't
+        // publish its writes once for the result and again for the effects.
+        const target = unwrapExpression(init.expression);
+        const callee = ts.isIdentifier(target)
+          ? frame.readValue(target.text)
+          : this.#evaluator.evaluateExpressionInEnvironment(target, frame.clone(), owner).value;
+        if (callee?.kind === EvaluationValueKind.Function && callee.declaration.body) resultFrame = frame.clone();
+      }
+      const value = init === undefined
+        ? new EvaluationUnknownValue("Local declaration has no initializer.", declaration)
+        : this.#evaluator.evaluateExpressionInEnvironment(init, resultFrame, owner).value;
+      if (spend) this.spendRegisterExpression(init, frame, owner, path);
       frame.initializeBinding(
         declaration.name.text,
         value,
@@ -507,12 +517,7 @@ class FrameworkDiWorldBuilder {
       return false;
     }
     if (ts.isVariableStatement(statement)) {
-      this.evaluateLocalStatement(statement, frame, owner);
-      for (const declaration of statement.declarationList.declarations) {
-        if (declaration.initializer && (ts.isCallExpression(unwrapExpression(declaration.initializer)) || containsRegisterCall(declaration.initializer))) {
-          this.spendRegisterExpression(declaration.initializer, frame, owner, path);
-        }
-      }
+      this.evaluateLocalStatement(statement, frame, owner, path);
       return true;
     }
     if (ts.isExpressionStatement(statement)) {
@@ -558,7 +563,8 @@ class FrameworkDiWorldBuilder {
     if (!isContainerRegisterCall(current)) {
       const container = frame.readValue("$container");
       const callee = this.#evaluator.evaluateExpressionInEnvironment(current.expression, frame, owner).value;
-      const capturesFrame = callee.kind === EvaluationValueKind.Function && frame.hasLexicalScope(callee.environment);
+      const capturesFrame = callee.kind === EvaluationValueKind.Function && callee.declaration.body !== undefined &&
+        frame.capture(callee.environment) !== null;
       const passesContainer = current.arguments.some(arg => ts.isIdentifier(arg) && frame.readValue(arg.text) === container);
       if (container !== null && (capturesFrame || passesContainer)) {
         if (callee.kind === EvaluationValueKind.Function && current.arguments.every(arg => !ts.isSpreadElement(arg))) {

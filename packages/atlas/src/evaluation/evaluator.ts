@@ -28,6 +28,7 @@ import {
   EvaluationArrayValue,
   EvaluationBigIntValue,
   EvaluationBooleanValue,
+  EvaluationBuiltinValue,
   EvaluationClassValue,
   EvaluationFunctionValue,
   EvaluationNullValue,
@@ -36,6 +37,7 @@ import {
   EvaluationObjectValue,
   EvaluationModuleNamespaceValue,
   EvaluationStringValue,
+  EvaluationSymbolValue,
   EvaluationUndefined,
   EvaluationUndefinedValue,
   EvaluationUnknownValue,
@@ -727,6 +729,11 @@ export class StaticEvaluator {
     moduleKey: string,
     depth: number,
   ): EvaluationValue {
+    const base = skipOuterExpression(expression.expression);
+    if (ts.isIdentifier(base) && !environment.readBinding(base.text)) {
+      if (base.text === "Object" && expression.name.text === "freeze") return new EvaluationBuiltinValue("Object.freeze", expression);
+      if (base.text === "Symbol" && expression.name.text === "for") return new EvaluationBuiltinValue("Symbol.for", expression);
+    }
     const receiver = this.evaluateExpression(expression.expression, environment, moduleKey, depth + 1);
     if (receiver.kind === EvaluationValueKind.Object) {
       return receiver.properties.get(expression.name.text)?.value
@@ -785,10 +792,6 @@ export class StaticEvaluator {
       environment,
       moduleKey,
     };
-    const builtIn = evaluateBuiltInCall(call, args);
-    if (builtIn !== null) {
-      return builtIn;
-    }
     for (const intrinsic of this.#intrinsics) {
       const result = intrinsic.evaluate({ call, args, context });
       if (result !== null) {
@@ -797,16 +800,24 @@ export class StaticEvaluator {
     }
 
     const callee = this.evaluateExpression(call.expression, environment, moduleKey, depth + 1);
+    if (callee.kind === EvaluationValueKind.Builtin) {
+      const first = args[0];
+      if (callee.method === "Object.freeze") return first ?? new EvaluationUndefinedValue(call);
+      return first?.kind === EvaluationValueKind.String
+        ? new EvaluationSymbolValue(first.value, call)
+        : this.unknown(EvaluationOpenKind.UnsupportedExpression, "Symbol.for key did not reduce to a string.", call, moduleKey);
+    }
     if (callee.kind !== EvaluationValueKind.Function) {
       return this.unknown(EvaluationOpenKind.DynamicCall, "Call expression callee did not reduce to a supported function value.", call.expression, moduleKey);
     }
-    return this.callFunction(callee, args, call, moduleKey, depth + 1);
+    return this.callFunction(callee, args, call, environment, moduleKey, depth + 1);
   }
 
   private callFunction(
     value: EvaluationFunctionValue,
     args: readonly EvaluationValue[],
     call: ts.CallExpression,
+    caller: EvaluationEnvironment,
     moduleKey: string,
     depth: number,
   ): EvaluationValue {
@@ -815,7 +826,10 @@ export class StaticEvaluator {
       return this.unknown(EvaluationOpenKind.DepthLimit, "Local function call depth limit reached.", call, moduleKey);
     }
     try {
-      const frame = value.environment.clone(`${moduleKey}:call:${this.#callDepth}`).child();
+      // Local callers and their closures share live lexical cells. Keep
+      // detached environments (e.g. another module's boot facts) isolated.
+      const capture = caller.capture(value.environment) ?? value.environment.clone();
+      const frame = capture.callFrame(`${moduleKey}:call:${this.#callDepth}`);
       value.declaration.parameters.forEach((parameter, index) => {
         if (!ts.isIdentifier(parameter.name)) {
           this.open(EvaluationOpenKind.UnsupportedBindingPattern, "Function parameter binding pattern is not represented yet.", parameter.name, moduleKey);
@@ -930,7 +944,11 @@ export class StaticEvaluator {
         if (!strict && ((typeof a === "object" && a !== null) !== (typeof b === "object" && b !== null)) && a != null && b != null) {
           return this.unknown(EvaluationOpenKind.UnsupportedExpression, "Loose equality would require object-to-primitive conversion.", expression, moduleKey);
         }
-        const equal = strict ? a === b : a == b;
+        const equal = left.kind === EvaluationValueKind.Symbol && right.kind === EvaluationValueKind.Symbol
+          ? left.registryKey === right.registryKey
+          : left.kind === EvaluationValueKind.Builtin && right.kind === EvaluationValueKind.Builtin
+            ? left.method === right.method
+            : strict ? a === b : a == b;
         return new EvaluationBooleanValue(op === ts.SyntaxKind.ExclamationEqualsToken || op === ts.SyntaxKind.ExclamationEqualsEqualsToken ? !equal : equal, expression);
       }
     }
@@ -955,7 +973,10 @@ export class StaticEvaluator {
         return new EvaluationStringValue("bigint", expression);
       case EvaluationValueKind.String:
         return new EvaluationStringValue("string", expression);
+      case EvaluationValueKind.Symbol:
+        return new EvaluationStringValue("symbol", expression);
       case EvaluationValueKind.Function:
+      case EvaluationValueKind.Builtin:
       case EvaluationValueKind.Class:
         return new EvaluationStringValue("function", expression);
       case EvaluationValueKind.Null:
@@ -1031,8 +1052,18 @@ export class StaticEvaluator {
   }
 
   /** Invalidate local cells which an unexecuted branch or unsupported mutation may have changed. */
-  invalidatePossibleWrites(node: ts.Node, environment: EvaluationEnvironment): void {
+  invalidatePossibleWrites(node: ts.Node, environment: EvaluationEnvironment, seen = new Set<ts.Node>()): void {
     if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      const callee = environment.readValue(node.expression.text);
+      if (callee?.kind === EvaluationValueKind.Function && callee.declaration.body && !seen.has(callee.declaration)) {
+        const captured = environment.capture(callee.environment);
+        if (captured) {
+          seen.add(callee.declaration);
+          this.invalidatePossibleWrites(callee.declaration.body, captured, seen);
+        }
+      }
+    }
     let target: ts.Expression | undefined;
     if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) target = node.left;
     if ((ts.isPostfixUnaryExpression(node) || ts.isPrefixUnaryExpression(node)) &&
@@ -1048,7 +1079,7 @@ export class StaticEvaluator {
         this.invalidateObjectAliases(environment, receiver, value);
       }
     }
-    ts.forEachChild(node, child => this.invalidatePossibleWrites(child, environment));
+    ts.forEachChild(node, child => this.invalidatePossibleWrites(child, environment, seen));
   }
 
   /** Forget local object facts that an opaque call or write can mutate through this reference. */
@@ -1110,44 +1141,6 @@ function skipOuterExpression(expression: ts.Expression): ts.Expression {
     current = current.expression;
   }
   return current;
-}
-
-function evaluateBuiltInCall(
-  call: ts.CallExpression,
-  args: readonly EvaluationValue[],
-): EvaluationValue | null {
-  const expression = skipOuterExpression(call.expression);
-  if (ts.isIdentifier(expression)) {
-    switch (expression.text) {
-      case "objectFreeze":
-      case "tcObjectFreeze":
-        return args[0] ?? new EvaluationUndefinedValue(call);
-      default:
-        return null;
-    }
-  }
-  if (!ts.isPropertyAccessExpression(expression)) {
-    return null;
-  }
-  const receiver = skipOuterExpression(expression.expression);
-  if (
-    ts.isIdentifier(receiver) &&
-    receiver.text === "Object" &&
-    expression.name.text === "freeze"
-  ) {
-    return args[0] ?? new EvaluationUndefinedValue(call);
-  }
-  if (
-    ts.isIdentifier(receiver) &&
-    receiver.text === "Symbol" &&
-    expression.name.text === "for"
-  ) {
-    const key = args[0];
-    return key?.kind === EvaluationValueKind.String
-      ? new EvaluationStringValue(`symbol:${key.value}`, call)
-      : new EvaluationUnknownValue("Symbol.for key did not reduce to a string.", call);
-  }
-  return null;
 }
 
 function bindingElementPropertyKey(

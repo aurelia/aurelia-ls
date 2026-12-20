@@ -215,3 +215,138 @@ test("the framework world keeps declaration identity, configuration reachability
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("DI guards retain lexical writes once without confusing symbols, strings or local helpers", t => {
+  const root = mkdtempSync(path.join(tmpdir(), "atlas-di-guards-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const rootPath = "aurelia/packages/runtime-html";
+  const pkg = path.join(root, rootPath);
+  mkdirSync(path.join(pkg, "src"), { recursive: true });
+  writeFileSync(path.join(pkg, "tsconfig.json"), JSON.stringify({
+    compilerOptions: { target: "ES2022", module: "esnext", moduleResolution: "bundler", strict: true }, include: ["src"]
+  }));
+  writeFileSync(path.join(pkg, "src/index.ts"), `
+    export class Enabled {}
+    export class Disabled {}
+    export class Always {}
+    interface Target { register(key: typeof Enabled): void }
+
+    let enabled = true;
+    function disable() { enabled = false; }
+    disable();
+    export const afterDisable = enabled;
+    function local() { var enabled = true; return enabled; }
+    local();
+    export const afterLocal = enabled;
+
+    const key: unknown = Symbol.for('slot');
+    export const kind = typeof key;
+    function remember() {
+      let state = true;
+      return () => { state = !state; return state; };
+    }
+    const change = remember();
+    export const first = change();
+    export const second = change();
+    const registry = Symbol.for;
+    export const sameRegistry = key === registry('slot');
+    export const sameFreeze = Object.freeze === Object.freeze;
+    export const concat = 'prefix' + key;
+    function objectFreeze(_value: boolean) { return false; }
+    const tcObjectFreeze = Object.freeze;
+
+    export const StandardConfiguration = { register(c: Target) {
+      if (enabled) c.register(Enabled); else c.register(Disabled);
+    }};
+    export const Nested = { register(c: Target) {
+      let active = true;
+      function flip() { active = false; }
+      if (changed()) c.register(Enabled); else c.register(Disabled);
+      function changed() { flip(); return active; }
+    }};
+    export const Once = { register(c: Target) {
+      let active = true;
+      function toggle() { active = !active; return active; }
+      const result = toggle();
+      if (result) c.register(Enabled); else c.register(Disabled);
+      if (active) c.register(Always);
+    }};
+    export const Mutated = { register(c: Target) {
+      const assign = () => { enabled = true; return enabled; };
+      if (assign() && enabled) c.register(Enabled);
+    }};
+    export const Intern = { register(c: Target) {
+      if (key === Symbol.for("slot") && key !== Symbol.for("other")) c.register(Enabled);
+      if (key === 'symbol:slot') c.register(Disabled);
+      if (typeof key === 'symbol') c.register(Always);
+    }};
+    export const Builtins = { register(c: Target) {
+      const Symbol = { for(s: string) { return s; } };
+      const Object = { freeze(_value: boolean) { return false; } };
+      if (objectFreeze(true) || Object.freeze(true)) c.register(Enabled);
+      if (Symbol.for('slot') === 'slot') c.register(Disabled);
+      if (tcObjectFreeze(true)) c.register(Always);
+    }};
+    export const InitializerIsolation = { register(c: Target) {
+      let active = true;
+      const result = (() => { active = !active; return active; })();
+      if (result || active) c.register(Enabled);
+      const helper = { toggle() { active = !active; return active; } };
+      const next = helper.toggle();
+      if (next && active) c.register(Always);
+    }};
+    export const Initializer = { register(c: Target) {
+      let active = false;
+      function install() { active = !active; c.register(Always); }
+      const ignored = install();
+      if (active) c.register(Enabled);
+    }};
+    export const Uncertain = { register(c: Target) {
+      let active = true;
+      function change() { active = false; }
+      if (Math.random()) change();
+      if (active) c.register(Enabled);
+    }};
+  `);
+  const project = createSourceProject({ repoRoot: root, packages: [
+    { id: "runtime-html", packageName: "@aurelia/runtime-html", rootPath, tsconfigPath: rootPath + "/tsconfig.json" }
+  ] });
+  try {
+    const file = project.ownedSourceFilesForPackage("runtime-html").find(f => f.fileName.endsWith("index.ts"));
+    assert.deepEqual(project.program.getSemanticDiagnostics(file).map(issue => issue.messageText), []);
+    const boot = readFrameworkModuleBootIndex(project).readPackage("runtime-html");
+    const slots = configurationExportName => {
+      const answer = answerFrameworkDi({
+        lens: "framework.di", locus: { kind: "repo" }, projection: "world",
+        filters: { configurationExportName }, budget: { rows: 50 }
+      }, project);
+      return [answer.outcome, answer.value.configurationWorld.resolverSlots.map(slot => slot.key.name)];
+    };
+    assert.deepEqual({
+      afterDisable: boot.readExportValue("afterDisable").value,
+      afterLocal: boot.readExportValue("afterLocal").value,
+      kind: boot.readExportValue("kind").value,
+      first: boot.readExportValue("first").value,
+      second: boot.readExportValue("second").value,
+      sameRegistry: boot.readExportValue("sameRegistry").value,
+      sameFreeze: boot.readExportValue("sameFreeze").value,
+      concat: boot.readExportValue("concat").kind,
+      mutated: slots("Mutated"),
+      later: slots("StandardConfiguration"),
+      nested: slots("Nested"),
+      once: slots("Once"),
+      intern: slots("Intern"),
+      builtins: slots("Builtins"),
+      initializer: slots("Initializer"),
+      isolated: slots("InitializerIsolation"),
+      uncertain: slots("Uncertain")
+    }, {
+      afterDisable: false, afterLocal: false, kind: "symbol", concat: "unknown",
+      first: false, second: true, sameRegistry: true, sameFreeze: true, isolated: ["hit", ["Always"]],
+      mutated: ["hit", ["Enabled"]], later: ["hit", ["Disabled"]],
+      nested: ["hit", ["Disabled"]], once: ["hit", ["Disabled"]],
+      intern: ["hit", ["Enabled", "Always"]], builtins: ["hit", ["Disabled", "Always"]],
+      initializer: ["hit", ["Always", "Enabled"]], uncertain: ["open", []]
+    });
+  } finally { project.dispose(); }
+});

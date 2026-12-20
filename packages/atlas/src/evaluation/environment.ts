@@ -55,21 +55,42 @@ export class EvaluationBinding {
 /** ECMAScript-like environment record for one module or evaluator-local call frame. */
 export class EvaluationEnvironment {
   readonly #bindings = new Map<string, EvaluationBinding>();
+  readonly #root: EvaluationEnvironment;
 
   constructor(
     /** Module or call-frame key that owns this environment. */
     readonly moduleKey: string,
     private readonly parent: EvaluationEnvironment | null = null,
-  ) {}
+    private readonly functionScope = false,
+    private readonly copiedFrom: EvaluationEnvironment | null = null,
+  ) {
+    this.#root = parent === null ? this : parent.#root;
+  }
 
   /** A block owns its declarations and can assign visible bindings in its surrounding scope. */
   child(moduleKey = this.moduleKey): EvaluationEnvironment {
     return new EvaluationEnvironment(moduleKey, this);
   }
 
-  /** Whether a closure captures this evaluation's live lexical chain. */
+  /** Function-local var declarations stop here; outer cells remain writable. */
+  callFrame(moduleKey = this.moduleKey): EvaluationEnvironment {
+    return new EvaluationEnvironment(moduleKey, this, true);
+  }
+
+  /** Whether a closure directly captures this lexical chain. */
   hasLexicalScope(candidate: EvaluationEnvironment): boolean {
     return this === candidate || this.parent?.hasLexicalScope(candidate) === true;
+  }
+
+  /** A DI read takes a private snapshot of a module. Re-entering a helper
+   * declared in that module must use this snapshot, not mutate the boot index. */
+  capture(candidate: EvaluationEnvironment): EvaluationEnvironment | null {
+    // A closure returned to a caller can still reach its detached locals.
+    if (this.#root === candidate.#root) return candidate;
+    for (let cursor: EvaluationEnvironment | null = this; cursor; cursor = cursor.parent) {
+      if (cursor.copiedFrom === (candidate.copiedFrom ?? candidate)) return cursor;
+    }
+    return null;
   }
 
   /** Declare or replace a binding cell. */
@@ -101,7 +122,7 @@ export class EvaluationEnvironment {
     /** Source node that declared this binding, when known. */
     declaration: ts.Node | null,
   ): EvaluationBinding {
-    if (bindingKind === EvaluationBindingKind.Var && this.parent !== null) {
+    if (bindingKind === EvaluationBindingKind.Var && this.parent !== null && !this.functionScope) {
       return this.parent.initializeBinding(name, value, bindingKind, mutable, declaration);
     }
     const binding = this.#bindings.get(name) ?? this.declareBinding(name, bindingKind, mutable, declaration);
@@ -159,8 +180,8 @@ export class EvaluationEnvironment {
     /** Module or call-frame key for the cloned environment. */
     moduleKey: string = this.moduleKey,
   ): EvaluationEnvironment {
-    const clone = new EvaluationEnvironment(moduleKey);
-    for (const binding of this.readBindings()) {
+    const clone = new EvaluationEnvironment(moduleKey, this.parent?.clone(moduleKey), this.functionScope, this.copiedFrom ?? this);
+    for (const binding of this.#bindings.values()) {
       clone.#bindings.set(
         binding.name,
         new EvaluationBinding(

@@ -14,6 +14,10 @@ export const enum EvaluationValueKind {
   Number = "number",
   /** BigInt literal represented as source text. */
   BigInt = "bigint",
+  /** An evaluator-supported platform function or an alias of it. */
+  Builtin = "builtin",
+  /** Symbol.for identity, separate from ordinary strings. */
+  Symbol = "symbol",
   /** String primitive. */
   String = "string",
   /** Array value with evaluator-local element values. */
@@ -101,6 +105,26 @@ export class EvaluationBigIntValue {
     readonly text: string,
     /** Syntax node that produced the value, when one exists. */
     readonly node: ts.Node | null = null,
+  ) {}
+}
+
+/** A known platform function, not arbitrary source with a familiar name. */
+export class EvaluationBuiltinValue {
+  readonly kind = EvaluationValueKind.Builtin;
+
+  constructor(
+    readonly method: "Object.freeze" | "Symbol.for",
+    readonly node: ts.Node,
+  ) {}
+}
+
+/** Registered symbol. The key is not a JavaScript string value or property name. */
+export class EvaluationSymbolValue {
+  readonly kind = EvaluationValueKind.Symbol;
+
+  constructor(
+    readonly registryKey: string,
+    readonly node: ts.Node,
   ) {}
 }
 
@@ -224,6 +248,8 @@ export type EvaluationValue =
   | EvaluationBooleanValue
   | EvaluationNumberValue
   | EvaluationBigIntValue
+  | EvaluationBuiltinValue
+  | EvaluationSymbolValue
   | EvaluationStringValue
   | EvaluationArrayValue
   | EvaluationObjectValue
@@ -253,6 +279,8 @@ export function readEvaluationTruthiness(
       return evaluationBigInt(value) !== 0n;
     case EvaluationValueKind.String:
       return value.value.length > 0;
+    case EvaluationValueKind.Symbol:
+    case EvaluationValueKind.Builtin:
     case EvaluationValueKind.Array:
     case EvaluationValueKind.Object:
     case EvaluationValueKind.Function:
