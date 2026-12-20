@@ -929,6 +929,7 @@ export class RuntimeBindingSourceValueEvaluator {
       expression.ancestor,
       context,
       scopeOptionalAncestor(expression),
+      expression.forgivingMissingAncestor,
     );
   }
 
@@ -971,11 +972,12 @@ export class RuntimeBindingSourceValueEvaluator {
     ancestor: number,
     context: RuntimeBindingSourceValueEvaluationContext,
     optionalAncestor: number | undefined,
+    forgivingMissingAncestor: boolean,
   ): RuntimeBindingSourceValueEvaluation {
     const scope = context.scope;
     const lookup = scope.locate(name, ancestor);
     if (lookup.lookupKind === BindingScopeLookupKind.MissingAncestor) {
-      if (scope.missesOptionalAncestor(optionalAncestor)) {
+      if (scope.missesOptionalAncestor(optionalAncestor) || (forgivingMissingAncestor && context.strictBinding === false)) {
         return RuntimeBindingSourceValueEvaluation.value(EvaluationUndefined);
       }
       return openBindingSourceSlotNoStaticValue(`Could not resolve ancestor ${ancestor} for '${name}'.`);

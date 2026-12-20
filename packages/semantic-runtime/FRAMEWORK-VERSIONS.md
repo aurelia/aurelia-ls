@@ -21,6 +21,11 @@ This note describes which claims the runtime can make. It is not a minimum-versi
    (a file matching several releases) from multiple copies (separate installations). A divergent
    alternate entry or export condition calls for checking both serve and build. It doesn't
    automatically change which implementation the analyzer selected.
+   The build state is relative to the **advertised release**. Matching only the freeze is
+   evidence against an advertised RC.2 implementation, not evidence that the file is broken.
+   `freezeDifferences` reviews files against the **other reference**. Replacing just one file
+   with its published counterpart can improve agreement with RC.2 while breaking agreement
+   with the freeze. Neither result selects an active preview.
 2. **Select the owner.** [Installed packages](src/framework/installed-packages.ts) reads ordinary imports
    and re-exports from the captured app and tooling graphs. The registrar can live in another package.
    [StandardConfiguration provenance](src/framework/standard-configuration.ts) follows admitted values,
@@ -36,6 +41,12 @@ This note describes which claims the runtime can make. It is not a minimum-versi
    to resolve it. A known spelling can still be useful for comparison while the binding is
    unverified for rename. That qualification follows the affected declaration and app, not all
    `<let>` sites. Opaque plugins and dynamically constructed aliases still need a build check.
+   **Declarations are separate.** A type entry can re-export a different leaf through an
+   identical index. TypeScript can also redirect a second package with the same package ID
+   to an earlier syntax tree. Check the physical declaration edge and the declaration selected
+   at the site; `declarationIssues` refers to the package's advertised release. A declaration
+   disagreement need not invalidate an unrelated JS rule (or vice versa). Type-only imports
+   never prove registration. Source comparisons cannot recover a previously shipped bundle.
 3. **Choose rules, not a global era.** [Release cells](src/framework/release-rules.ts) require evidence for
    each operation's owners. A change to the compiler's own kernel implementation can affect let names
    even when the compiler entry did not change. A root gets its own [compiler context](src/framework/app-framework.ts); the project
@@ -64,13 +75,16 @@ an editor profile does not make an RC.0 or RC.1 application a supported AOT inpu
 ## Verified changes
 
 These are **behavior boundaries for the tested releases**, not open-ended semver ranges. The published
-controls are 2.0.0-rc.0, .1 and .2. The development column denotes only `af62886741`. See the exact
+controls are 2.0.0-rc.0, .1 and .2. In the table, **development** denotes the historical
+`master-af62886741` pin. The full **freeze** (`freeze-5ca34bb1f0`) is a separate, unreleased
+interpretation. Both include the non-router development behaviors in this table. See the exact
 [revision catalog](src/framework/versions.ts), [native fixtures](../../fixtures/release-versions/README.md)
 and [router rules](src/router/README.md). The development snapshot predates the
 [#2595 merge](https://github.com/aurelia/aurelia/pull/2595). The two router snapshots
 (`1f1641b78b`, then `a46dfd2565`) are earlier PR revisions, not the merged result.
 The latter changes how a disabled `href` handler writes attributes (`00469d984e`).
-Neither pin changes non-router behavior.
+Neither router pin changes non-router behavior. The freeze includes subsequent integration and
+other non-router changes; it is not either proposal applied over the installed packages.
 
 Read each line as a specific operation, **not** a verdict that the application changed. A comparison
 evaluates the same source twice. It neither installs a second set of declarations nor executes a
@@ -99,10 +113,10 @@ set of TypeScript diagnostics on the proposed packages.
 | RC.0/.1 → RC.2 | [Keyboard maps](test/framework-versions-keys.test.ts) (#2445): `z`, `90` and `122` enter the default key map before application customization. This changes modifier candidates, not a promise of event dispatch. |
 | RC.0/.1 → RC.2 → development | [Official Vite conventions](src/resources/README.md) (#2450, #2455): distinguish incidental `$au` text from a static definition, then require export for convention discovery. Skipping a private peer is different from rejecting a private paired component. Exports, disabled/excluded transforms and command reach have [controls](test/framework-versions-conventions.test.ts). |
 | RC.2 → development | [Linked branches](test/framework-versions-linked.test.ts) (#2453): the selected adjacent controllers, not a textual search for `else`, fund the chain. Retain the remaining type after each false branch. A controller-free sibling does not necessarily break runtime adjacency. |
-| RC.2 → development | [Native text](test/framework-versions-native.test.ts) (#2563): element content replaces per-hole text targets for native HTML textarea/title, preserving each expression and its [scope](test/framework-versions-native-scope.test.ts). SVG title, ordinary content, properties and a resolved custom element are controls. This does not certify SSR or hydration. |
+| RC.2 → development | [Native text](test/framework-versions-native.test.ts) (#2563): element content replaces per-hole text targets for native HTML textarea/title, preserving each expression and its [scope](test/framework-versions-native-scope.test.ts). SVG title, ordinary content, properties and a resolved custom element are controls. See the round-trip check below. |
 | RC.2 → development | [Named ancestors](test/framework-versions-optional.test.ts) (#2471): a guard on the ancestor is not a guard on the call. The parser also changes [nested bare constructors](test/framework-versions-optional-constructor.test.ts) and compact array repeat declarations. Use explicit constructor parentheses or spaces around `of` for the older controls; not a bulk rewrite rule. |
 | RC.2 → development | [Content refresh](test/framework-versions-reactivity.test.ts) (#2469): array results reconnect even when unchanged. Don't remove the array guard or generalize this change to every interpolation. |
-| RC.2 → development | [Translation text](src/i18n/README.md) (#2424, #2562): static tag-like catalog values can appear literally. Only admitted text targets with tag-like content are checked. Entity-only strings can also differ but are not detected. Neither locale selection nor a switch to an HTML target is inferred. |
+| RC.2 → development | [Translation text](src/i18n/README.md) (#2424, #2562): static tags **and decodable character references** such as `&amp;` can appear literally on text targets. Explicit HTML is separate. A nonempty plain text node can be reused. No inference of locale or advice to switch to HTML. |
 
 ### A resubscribed collection count can go stale in RC.2
 
@@ -120,6 +134,11 @@ still display 3 even though the model has 2**. A further pop shows 1 in all thre
 `Map.size` and `Set.size` the same way, and callback delivery if a watch is stopped and
 recreated. Returning to the **old count** matters; if the next count is 4, the display
 can look correct even when the previous value delivered to a listener is stale.
+
+The freeze and the historical development pin refresh the comparison value on
+resubscription (#2584). The freeze agrees with .0 and .1 on **delivery** in this sequence,
+not on subscription lifetime: those releases kept the owner subscription. Consequently
+the .0 → freeze result for this observation is not the sum of two adjacent changes.
 
 The [template review](test/framework-versions-collection-count.test.ts) uses tracked,
 checker-backed count reads in a built-in `if` view or conditional expression, including a
@@ -163,17 +182,92 @@ doesn't establish whether a user's task sequence would have tripped the previous
 | Public type scope | `isInstruction` lost an internal annotation at `24c50ef00b`, but was already present in all three packages' runtime and declarations. No new availability finding. Check custom connectables and testing mocks implementing `observeExpression` after #2382. Check overloads, custom decorators, legacy emit and wrappers with the actual application compiler. |
 | Mixed and dynamic apps | Manually verify duplicate DI keys, independent virtual-repeat plugin/runtime installations, inherited defaults, dynamic mode selection, computed names, wrappers, and registration or configuration that cannot be established statically. Recovery semantics or zero observed sites are not evidence of compatibility. |
 
-### Beyond the published controls
+### RCs ↔ the API freeze
 
-These are not further published-version claims. Before adding an author-facing rule, pair a
-changed upstream test with a concrete producer and an unchanged control.
+The [frozen inputs](../../scripts/framework-freeze.json) identify 31 archives and 157 internal
+edges from `5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d`. They still advertise RC.2.
+Nine packages, including `aurelia`, share their production ESM entry with RC.2.
+`@aurelia/state` is one of the nine but its declarations differ. Check the actual owner of
+each operation. Selecting the freeze explicitly changes interpretation, not the installed code.
 
-| Area | Disposition |
+Of **85** first-parent commits after RC.2, **59** touch the source of a public workspace.
+Include a 60th in the behavior audit: #2618 changes production validation with build
+configuration, not package source. Ten of these 60 concern routing; use the [router
+review](src/router/README.md) for merged navigation behavior including the later fixes,
+not either pre-merge router snapshot. The remaining 50 include changes already present
+at the older development pin and changes with **no** new site rule. For example, #2539
+skips unnecessary static interpolation parsing, #2475 includes optimizations partly
+reversed by #2473, and #2622 preserves projection after `processContent` and first-row
+`$previous` semantics. Conversely, #2623's build title hides Portal and compatibility changes.
+The other 25 commits concern tests, documentation and tooling; shorthand registration
+guidance (#2582) does not make a shorthand active.
+
+#### Compiler and expression checks
+
+These are paired checks against **each** RC, not inferred from a current package version.
+Use [the parser and app fixtures](test/framework-freeze-expressions.test.ts) to distinguish
+input that fails, input that changes meaning silently, and controls.
+
+| Input | RC.0, .1, .2 | Freeze |
+| --- | --- | --- |
+| `${[1,2].length} of books` | AUR0170: iterator lookahead reaches outside the interpolation hole. | Renders `2 of books`. Moving “ of ” before the array is a control. |
+| `[key,,value,]of[[label,0,count]]` in a repeat | Does not assign the intended locals. | Destructures the row. Check what each row actually reads. |
+| `pass(new Entry)` / `new Entry instanceof Entry` | Lost delimiter (AUR0167) / unconsumed operand (AUR0156). | Preserves the following token. |
+| `arity(new Entry, -n)` | One argument. | Two arguments. `new Entry()` disambiguates on both sides. A stray separator in `new Entry;` can now produce AUR0156. |
+| `$parent.label` with no parent in a tracked text binding | Can fail even outside strict mode (AUR0199). | Undefined outside strict mode, AUR0114 in strict mode. Raw evaluation without observation can fail differently. |
+| `$parent?.label` at the same site | The named lookup loses the receiver guard. | No name lookup when that ancestor is missing. A typo on an existing parent still matters. `$parent?.$parent.label` guards only the first step. |
+| `if`, then `else if` on one sibling, then `else` | Later `else` can be orphaned (AUR0810). | Test all three paths. A plain element between branches need not reset controller adjacency. |
+
+For #2471, also test any stored expression trees. In an `@aurelia/validation`
+`Serializer.serialize` → `Deserializer.deserialize` round trip, even `run?.()` can
+return as `run()` when **either** endpoint is an RC. A new reader cannot reconstruct a
+guard that a writer dropped. Compare the original syntax, the encoded fields and the
+unparsed result. This concerns validation ASTs, not the language tools' detached AOT format.
+
+For #2563, browser rendering alone can pass on every release. Preserve the server
+markers, serialize, parse as HTML again and hydrate with matching packages. In the
+native textarea/title controls, the RC marker inside the element became literal text
+on reparse and hydration failed. The freeze targets the element instead. A textarea
+was reused: changing the model updated its default value without overwriting dirty
+input; resetting its form showed the new default. Ordinary text and SVG title worked
+on both sides. Test **nested targets** separately: #2613 changes which view owns a
+hydrated binding. Edit two nested inputs independently and inspect both model values.
+These checks do not certify an SSR stack.
+
+#### Build inputs and convention owners
+
+* [Direct preprocessing](test/framework-versions-preprocess.test.ts) (#2452, #2468):
+  `preprocess` needs a third `IFileUnitHost` instead of optional separate callbacks.
+  `nodeFileUnitHost` comes from `@aurelia/plugin-conventions/node` for Node callers,
+  not browser code. In contrast, the **fourth** argument to `preprocessHtmlTemplate`
+  remains a callback; omission can now leave an extensionless import unresolved.
+  Check emitted modules when `transformHtml(html, unit)` returns imports and a template
+  expression. Direct hot-code generation reads `isDev` (defaults to true), not `NODE_ENV`.
+  A Vite adapter supplies its own host; it is not evidence that a direct caller does.
+* [Class pairing](src/resources/resource-convention.ts) (#2455): when two plain classes
+  match a component file, the last matching **export** can replace a later private
+  match. No eligible export can fail the transform. Do not equate this with a private
+  resource elsewhere in the file that is simply no longer discovered.
+* [Vite](test/framework-freeze-vite.test.ts) (#2452, #2466, #2468, #2473):
+  distinguish the command, fallback mode and `NODE_ENV`. With Vite 7 and no explicit
+  mode, a build that selected development Aurelia code can now select production.
+  Hot-code generation follows command rather than `NODE_ENV`; transport is separate.
+  Check relative image URLs, source sets, fragments and missing files under the deployed
+  base. A bundled file may load where a page-relative URL failed, or duplicate an
+  existing copy strategy. Compare `templateAssets: false`, bound URLs and exclusions.
+  Custom transforms, non-Vite adapters and arbitrary wrappers need native checks.
+
+#### Other source reviews and manual boundaries
+
+| Area | What to exercise |
 | --- | --- |
-| Keyed calls (#2472) | `packages/runtime/src/ast.eval.ts` at `ae44897b38` changes the keyed receiver, tracked calls and bound callbacks without introducing a different parsed call kind. Check `object[key]()` and references passed to listeners separately from free functions. A property-read or parser match alone cannot certify receiver preservation or collection observation. |
-| Decorators and resources | A declaration of a watch does not prove which instance initializes it. Check inherited watches and subclass isolation (#2577, `decorator-watch.inheritance.spec.ts`), instance fields and decorator typing (#2548, #2457), nullable computed paths and getter normalization (#2476, #2456), null-prototype records (#2470) and owner-scoped resolver disposal (#2557) with actual construction, teardown or type checks. No registration or rename advice from these deltas. |
-| Observation and lifecycle | Batching, sparse writes and resubscription (#2541, #2558, #2584) require update sequences. Start/stop, view reuse, detach, hydration, portal movement and pending settlements (#2461, #2464, #2561, #2569, #2570, #2572, #2573) require lifecycle traces. Class/style removal (#2564), dialog cancellation (#2579) and aborted retries (#2554) need host effects. Static coverage cannot establish them. |
-| Build, performance and documentation | File-host APIs, Vite modes and relative assets (#2452, #2466, #2468, #2473) need the actual build pipeline. Static interpolation fast paths and optimizations (#2539, #2475), benchmark, CI and documentation changes are not new author syntax. In particular shorthand registration guidance (#2582) does not imply a new minimum version. |
+| Events and local elements | #2616 changes fallback handling of modifier lists. Verify the selected command, key aliases including space and tab (#2614), custom registrations and real dispatch. Check local bindables for duplicate public attribute names (AUR0712, #2621); plugin instruction recognition (#2619) is not a guarantee of renderer support. |
+| Inheritance and lifetime | Declare siblings in both orders. Check inherited bindables, children/slotted callbacks (#2612), inherited watches (#2577), per-instance observable field initializers (#2548) and the actual decorator overload (#2457). Retiring an uncached view is not permission to dispose a borrowed resolver (#2557). |
+| Reads and updates | Check `object[key]()` and listener callbacks separately from free functions (#2472), computed options and nullable dependencies (#2456, #2476), null-prototype and special own keys (#2470, #2608), proxy-observed array method arguments (#2611), batch boundaries and index writes **through Aurelia** (#2541, #2558). Do not assume arbitrary JS assignments are observed. |
+| Reopened editors | For #2610, hide an editor for row 0, prepend B while hidden, reopen and remove B. RCs can show B while a keystroke changes A. The freeze fixes the single-listener case. **Another live listener plus a new one opened on an interim B inside a nested batch can still show B and write A.** Check submitted records, not just displayed text. |
+| Views | Exercise uncached disposal (#2464), repeated rows and `with` reattachment (#2570, #2603), late promise settlement (#2572), virtual row detach (#2573) and hydration start/stop (#2561). Check overlapping lifecycles (#2461), class/style removal (#2564), serialized Portal moves and callback targets (#2569, #2623) in the real host. No inferred user interaction or scheduling. |
+| Services | Test whole-form validation of two rows sharing a rule, first-event triggers (#2602) and protected fallback keys in a **production** custom rule (#2618). Check a descendant's cancel event in a standard dialog (#2579), aborted and non-idempotent request retries (#2554), and form body content types under JSON defaults (#2555). Do not infer server outcomes. |
+| Consumers | #2620 includes compiler result types, virtual-repeat consistency, compatibility listener exports, state and translation renderer declarations. Check declaration emission in the actual consumer: this is not a package-wide type guarantee. A renderer may have been available in JS despite a missing declaration. Fewer compatibility warnings (#2623) do not reverse deprecation. |
 
 ## Reproduce
 
@@ -185,6 +279,8 @@ node scripts/run-vitest.mjs packages/semantic-runtime/test/framework-versions- p
 git -C aurelia diff v2.0.0-rc.0..v2.0.0-rc.1 -- packages packages-tooling
 git -C aurelia diff v2.0.0-rc.1..v2.0.0-rc.2 -- packages/template-compiler/src packages/runtime-html/src
 git -C aurelia log --oneline v2.0.0-rc.2..af62886741 -- packages packages-tooling
+git -C aurelia log --first-parent --oneline v2.0.0-rc.2..5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d
+node scripts/run-vitest.mjs packages/semantic-runtime/test/framework-freeze- packages/semantic-runtime/test/framework-versions-preprocess.test.ts
 ```
 
 The history commands require the corresponding refs, not a checkout switch. To independently

@@ -44,6 +44,7 @@ import {
   type AuthoredSourceText,
 } from '../kernel/authored-source-text.js';
 import { SourceSpan } from '../expression/source-span.js';
+import { AuthoredScopePathKind, scopeOptionalAncestor } from '../expression/ast.js';
 import { isAureliaExpressionGlobalName } from '../expression/global-names.js';
 import { ExpressionParseResultKind } from '../expression/parse-result-algebra.js';
 import {
@@ -54,6 +55,7 @@ import {
 import type { KernelStore } from '../kernel/store.js';
 import { projectOwnsTemplateEditSourceFile } from '../boot/source-ownership.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
+import { ConfigurationProductDetails } from '../configuration/product-details.js';
 import { BindingContextSlotAssignmentAccessKind } from '../configuration/scope.js';
 import {
   SemanticAppAnalysisDepth,
@@ -437,6 +439,7 @@ interface ExpressionMemberDiagnosticSite {
 interface ExpressionRootDiagnosticSite {
   readonly access: ExpressionScopeAccess;
   readonly parse: TemplateExpressionParse;
+  readonly inCallback: boolean;
 }
 
 export function readSemanticTemplateCompletions(
@@ -2628,6 +2631,19 @@ function expressionRootDiagnosticRowsForSelection(
     ) {
       return [];
     }
+    // Absent parent and absent member are different failures. A lowered
+    // receiver guard can short-circuit before the name is ever looked up.
+    // The template scope does not include nested arrow activation frames.
+    const scopeHandle = cursorContext.query.bindingScopeProductHandle;
+    const scope = !site.inCallback && scopeHandle != null
+      && site.access.authoredScopePath?.pathKind === AuthoredScopePathKind.AncestorBindingContext
+      ? store.productDetails.read(ConfigurationProductDetails.BindingScope, scopeHandle) : null;
+    const missingAncestor = scope?.locateThis(site.access.ancestor).scope === null;
+    if (missingAncestor && scope?.missesOptionalAncestor(scopeOptionalAncestor(site.access))
+      && selection.resource.compilation.compilerWorld.frameworkRules?.some(rule =>
+        rule.id === 'optional-ancestor' && rule.state === 'enabled')) {
+      return [];
+    }
     const ownerHandle = cursorContext.query.memberOwnerTypeProductHandle
       ?? cursorContext.selectedScopeLookup?.context?.contextType?.productHandle;
     const ownerType = ownerHandle == null ? null : store.productDetails.read(TypeSystemProductDetails.TypeShape, ownerHandle);
@@ -2657,7 +2673,8 @@ function expressionRootDiagnosticRowsForSelection(
     const origin = templateDiagnosticRelations(selection, context).scopeOriginForAccess(
       cursorContext.query.bindingScopeProductHandle, site.access, true,
     );
-    const diagnostic = origin?.kind === 'open-repeat-local' ? openRepeatLocalDiagnostic(rootName, source)
+    const diagnostic = missingAncestor ? missingExpressionRootDiagnostic(rootName, source, undefined, site.access.ancestor)
+      : origin?.kind === 'open-repeat-local' ? openRepeatLocalDiagnostic(rootName, source)
       : typeSystemGlobalThisValueExists(emission.typeSystem, rootName) && !isAureliaExpressionGlobalName(rootName)
         ? unsupportedExpressionGlobalDiagnostic(rootName, source)
         : missingExpressionRootDiagnostic(rootName, source, shared ? owner?.resourceName : undefined);
@@ -2726,7 +2743,7 @@ function expressionRootDiagnosticSites(
         continue;
       }
       seen.add(key);
-      sites.push({ access, parse });
+      sites.push({ access, parse, inCallback: matchingAccessUses.some(use => !!use.callbackScopeDepth) });
     }
   }
   return sites.sort((left, right) =>

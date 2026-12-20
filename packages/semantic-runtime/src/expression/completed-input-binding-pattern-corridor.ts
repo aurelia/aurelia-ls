@@ -106,7 +106,7 @@ export class CompletedInputBindingPatternCorridor {
     // The RC parser searches the entire input (including the RHS) for whitespace
     // around "of". Without it the declaration uses array literal grammar, and
     // Repeat sees an ArrayBindingPattern, not an ArrayDestructuring assignment.
-    const unspacedOf = this.state.source.search(/\sof\s/) > open.end ? undefined
+    const unspacedOf = this.state.iteratorMarker > open.end ? undefined
       : frameworkRuleEnabled(this.state.frameworkRules, 'repeat-array-adjacent-of', false)
         ? 'array-destructuring' : 'array-binding';
 
