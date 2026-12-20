@@ -5,37 +5,42 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
-import { checkPublishedPackage, nativePlan, published } from './release-versions-matrix.mjs';
-import { install, read, sha, write } from './release-hosts/install.mjs';
+import { published } from './release-versions-matrix.mjs';
+import { toolingMatrix } from './release-versions-tooling.mjs';
+import { sha, write } from './release-hosts/install.mjs';
 
-const censusFile = new URL('./release-census.json', import.meta.url);
-const census = read(censusFile);
-nativePlan(census);
+const matrix = toolingMatrix();
 const loader = '@aurelia/webpack-loader';
 const tools = { webpack: '5.109.2', 'ts-loader': '9.5.4', typescript: '5.9.3' };
 
-function stage(dir, version, loaderVersion, offline) {
+function stage(dir, label, version, loaderVersion) {
   // Pin the browser graph as well. In the skew control, only the loader and
   // its build-time dependencies may come from the older release.
-  const runtime = census.releases[version].packages.aurelia.manifest.dependencies;
+  const runtime = matrix.census.releases[version].packages.aurelia.manifest.dependencies;
   const dependencies = { aurelia: version, ...runtime, [loader]: loaderVersion, ...tools };
+  if (label === 'freeze') {
+    for (const name of ['aurelia', ...Object.keys(runtime), loader, '@aurelia/plugin-conventions']) {
+      dependencies[name] = matrix.dependency(label, name, version);
+    }
+  }
   write(path.join(dir, 'package.json'), { name: 'webpack-probe', private: true, dependencies });
-  install(dir, offline, ['--strict-peer-deps']);
+  const packages = matrix.install(dir, label);
   const lock = path.join(dir, 'package-lock.json');
-  const { packages } = read(lock);
-  for (const [name, wanted] of Object.entries(dependencies)) assert.equal(packages['node_modules/' + name].version, wanted);
+  for (const [name, wanted] of Object.entries(dependencies)) {
+    assert.equal(packages['node_modules/' + name].version, wanted.startsWith('file:') ? version : wanted);
+  }
   for (const [id, entry] of Object.entries(packages)) {
     const name = id.split('node_modules/').at(-1);
     if (!name.startsWith('@aurelia/') && name !== 'aurelia') continue;
     const browserPackage = id === 'node_modules/' + name && (name === 'aurelia' || Object.hasOwn(runtime, name));
     assert.equal(entry.version, browserPackage ? version : loaderVersion);
-    const directory = path.join(dir, id);
-    checkPublishedPackage(census, directory, {
-      name, ...entry, esmSha256: sha(path.join(directory, 'dist/esm/index.mjs')),
-    });
   }
   const conventions = createRequire(path.join(dir, 'node_modules', loader, 'dist/cjs/index.cjs')).resolve('@aurelia/plugin-conventions');
-  assert.equal(sha(conventions), census.releases[loaderVersion].packages['@aurelia/plugin-conventions'].files['dist/cjs/index.cjs']);
+  if (label === 'freeze') {
+    assert.equal(conventions, path.join(dir, 'node_modules/@aurelia/plugin-conventions/dist/cjs/index.cjs'));
+  } else {
+    assert.equal(sha(conventions), matrix.census.releases[loaderVersion].packages['@aurelia/plugin-conventions'].files['dist/cjs/index.cjs']);
+  }
   write(path.join(dir, 'tsconfig.json'), { compilerOptions: { module: 'esnext', target: 'es2021', moduleResolution: 'node' } });
   writeFileSync(path.join(dir, 'app.html'), '<h1>${heading}</h1><input value.bind="query"><output>${query}</output>');
   writeFileSync(path.join(dir, 'index.ts'), `
@@ -146,22 +151,33 @@ async function probe(page, dir, loaderVersion) {
 process.env.NODE_ENV = 'development';
 const base = realpathSync.native(tmpdir());
 assert.notEqual(path.parse(base).root, base);
-const relative = path.relative(realpathSync.native(new URL('../', censusFile)), base);
+const relative = path.relative(realpathSync.native(new URL('../', matrix.censusFile)), base);
 assert.ok(path.isAbsolute(relative) || relative.split(path.sep)[0] === '..', 'Use a temporary directory outside the checkout');
 const root = mkdtempSync(path.join(base, 'aurelia-rc-webpack-'));
 console.error(root);
 const browser = await chromium.launch();
-const receipt = { node: process.version, browser: browser.version(), tools, script: sha(import.meta.filename), census: sha(censusFile), rows: {} };
+const receipt = { node: process.version, browser: browser.version(), tools, script: sha(import.meta.filename), ...matrix.identity, rows: {} };
 try {
-  for (const [label, version] of Object.entries({ ...published, skew: published.rc2 })) {
+  for (const [label, version] of Object.entries({ ...matrix.versions, skew: published.rc2 })) {
     const loaderVersion = label === 'skew' ? published.rc0 : version;
     const dir = path.join(root, label);
     mkdirSync(dir);
-    const lockSha256 = stage(dir, version, loaderVersion, process.argv.includes('--offline'));
+    const lockSha256 = stage(dir, label, version, loaderVersion);
     const page = await browser.newPage({ serviceWorkers: 'block' });
     try {
       const edits = await probe(page, dir, loaderVersion);
-      receipt.rows[label] = { version, loaderVersion, lockSha256, edits };
+      assert.equal(sha(path.join(dir, 'package-lock.json')), lockSha256);
+      const loaded = {};
+      if (label === 'freeze') {
+        const require = createRequire(path.join(dir, 'index.ts'));
+        for (const file of ['webpack-loader/dist/cjs/index.cjs',
+          'plugin-conventions/dist/cjs/index.cjs', 'plugin-conventions/dist/cjs/node.cjs']) {
+          const entry = path.join(dir, 'node_modules/@aurelia', file);
+          assert.ok(require.cache[entry]?.loaded, 'Expected a loaded CJS build module: ' + file);
+          loaded[file] = sha(entry);
+        }
+      }
+      receipt.rows[label] = { version, loaderVersion, lockSha256, edits, loaded };
       write(path.join(root, 'result.json'), receipt);
     } finally { await page.close(); }
   }

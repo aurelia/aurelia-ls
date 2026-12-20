@@ -204,6 +204,14 @@ node scripts/release-versions-vite.mjs
 node scripts/release-versions-webpack.mjs
 ```
 
+Pass `--freeze "/absolute/path/to/preview.json"` to either command to add
+the verified preview to that tool's published controls. This pins the build
+and runtime packages, not just `aurelia`. In the Vite cases the app runs the
+TypeScript 7 checker while frozen conventions use the TypeScript 6 API. The
+webpack check records the loaded CommonJS loader and both the default and
+`/node` conventions modules. The new rows use a separate `freeze` label even
+though their packages advertise RC.2.
+
 Type a draft, change a visible heading in the component class, then repeat with different text and
 a second heading. Check **both** the new heading and the latest draft. In these development fixtures:
 
@@ -211,6 +219,7 @@ a second heading. Check **both** the new heading and the latest draft. In these 
 | --- | --- | --- |
 | RC.0 | Reloads the page. New heading, empty draft. | Aborts the update. Old heading, latest draft. |
 | RC.1 / RC.2 | New heading and latest draft. | New heading and latest draft. |
+| Frozen 5ca34bb1f0 | New heading and latest draft. | New heading and latest draft. |
 
 The webpack control applies hot updates directly, without a dev server's fallback reload. RC.2
 runtime with the RC.0 loader still aborts. The Vite 7 control uses `esbuild.target: 'es2022'`.
@@ -218,7 +227,7 @@ A `tsconfig` target alone leaves a raw decorator in this setup. Inspect the serv
 conventions can add `@customElement` to a plain class that has a companion template.
 
 The Vite probe checks the first render separately on Vite 7 and 8. With Vite 8.2.2, npm accepts all
-three installs. RC.0 and RC.1 pull in a nested Vite 7 and fail to render this screen. RC.2 renders
+three published installs. RC.0 and RC.1 pull in a nested Vite 7 and fail to render this screen. RC.2 and the freeze render
 by default, but not with `transformStandardDecorators: false` and no replacement transform. The
 probe records which TypeScript API conventions used separately from the application's `tsc`.
 It also checks include **and** exclude filters under changed drive-letter case on Windows. The
