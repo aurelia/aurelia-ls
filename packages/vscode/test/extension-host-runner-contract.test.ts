@@ -101,6 +101,7 @@ interface MutableAmbiguityScope {
   navigationUnavailableIdentityKeys: string[];
   navigationUnavailableReason: string;
   resourceIdentityKeys: string[];
+  mustExcludeResourceIdentityKeys: string[];
 }
 
 const runnerPath = fileURLToPath(
@@ -1217,6 +1218,18 @@ describe("Extension Host support runner", () => {
         .toThrow(/No Resource Discovery generator is registered/u);
 
       const baseline = JSON.parse(readFileSync(committedFixturePath, "utf8"));
+      const raceOf = (manifest: MutableFixtureManifest) =>
+        manifest.witnesses.shiftedAndRemovedNavigation!.availabilityRace as {
+          baseline: { rows: { visibilityKind: string }[] };
+          scopeEdit: { expectedAvailability: { scopeIdentityKey: string } };
+          afterRemoval: {
+            retiredRightOnlyScopeReproof: { response: { candidates: { scopeIdentityKey: string }[]; selection: string } };
+            restartWithoutSelection: { response: {
+              selectedTemplate: { scopeIdentityKey: string };
+              candidates: { scopeIdentityKey: string }[];
+            } };
+          };
+        };
       const cases: readonly [string, (manifest: MutableFixtureManifest) => void, RegExp][] = [
         ["unknown-generator", (manifest) => { manifest.generatedInputs[0].id = "unknown-generator"; }, /No Resource Discovery generator is registered/u],
         ["inherited-generator", (manifest) => { manifest.generatedInputs[0].id = "constructor"; }, /No Resource Discovery generator is registered/u],
@@ -1230,7 +1243,7 @@ describe("Extension Host support runner", () => {
           ambiguityScope(manifest, 0, 0).rowCount = 36;
         }, /projectTemplateAmbiguity\.projects\[0\]\.scopes\[0\]\.rowCount/u],
         ["ambiguity-selectable-count", (manifest) => {
-          ambiguityScope(manifest, 0, 0).selectableRowCount = 1;
+          ambiguityScope(manifest, 0, 0).selectableRowCount = 0;
         }, /projectTemplateAmbiguity\.projects\[0\]\.scopes\[0\]\.selectableRowCount/u],
         ["ambiguity-unavailable-reason", (manifest) => {
           ambiguityScope(manifest, 0, 0).navigationUnavailableReason = "self-attested";
@@ -1242,6 +1255,37 @@ describe("Extension Host support runner", () => {
           ambiguityScope(manifest, 0, 0).resourceIdentityKeys[0] =
             "typescript-resource:v1:not-the-admitted-resource";
         }, /selectable identity partition/u],
+        ["ambiguity-i18n-leak", (manifest) => {
+          const plain = ambiguityScope(manifest, 0, 0);
+          plain.resourceIdentityKeys[1] = plain.navigationUnavailableIdentityKeys[0] =
+            plain.mustExcludeResourceIdentityKeys[0]!;
+        }, /admits an identity that it must exclude/u],
+        ["ambiguity-i18n-substitution", (manifest) => {
+          const localized = ambiguityScope(manifest, 1, 1);
+          localized.resourceIdentityKeys[35] = localized.navigationUnavailableIdentityKeys[34] =
+            "framework-resource:v1:not-an-i18n-resource";
+        }, /i18n extension/u],
+        ["ambiguity-cross-project-substitution", (manifest) => {
+          for (const index of [0, 1]) {
+            const scope = ambiguityScope(manifest, 1, index);
+            scope.resourceIdentityKeys[1] = scope.navigationUnavailableIdentityKeys[0] =
+              "framework-resource:v1:not-the-shared-catalog";
+          }
+        }, /shared owner catalog/u],
+        ["lookup-owner-replaced", (manifest) => {
+          raceOf(manifest).baseline.rows[0]!.visibilityKind = "local";
+        }, /owner visibility/u],
+        ["retired-scope-auto-selected", (manifest) => {
+          raceOf(manifest).afterRemoval.retiredRightOnlyScopeReproof.response.selection = "exact";
+        }, /retiredRightOnlyScopeReproof\.response\.selection/u],
+        ["winner-changed-but-selector-reused", (manifest) => {
+          const { scopeEdit, afterRemoval } = raceOf(manifest);
+          const old = scopeEdit.expectedAvailability.scopeIdentityKey;
+          const current = afterRemoval.restartWithoutSelection.response;
+          current.selectedTemplate.scopeIdentityKey = old;
+          current.candidates[0]!.scopeIdentityKey = old;
+          afterRemoval.retiredRightOnlyScopeReproof.response.candidates[0]!.scopeIdentityKey = old;
+        }, /current scope identity must be new/u],
       ];
       for (const [name, mutate, expected] of cases) {
         const manifest = structuredClone(baseline) as MutableFixtureManifest;
@@ -3038,114 +3082,89 @@ describe("Extension Host support runner", () => {
     const race = manifest.witnesses.shiftedAndRemovedNavigation.availabilityRace;
     const digest = (rows: readonly { identityKey: string }[]) =>
       runner.resourceIdentitySetSha256(rows.map((row) => row.identityKey));
-    expect(digest(race.baseline.rows))
-      .toBe("da49710569cbb98fd90a1f70baa120dfe502b16298b5f9a0e7e4bb5800154a26");
-    expect(digest(race.scopeEdit.restartWithoutSelection.response.rows))
-      .toBe("446c47031c1ed9b0d8553140a40ad6644ebe1c9226cceee93d0aab984d3db978");
-    expect(digest(race.afterRemoval.restartWithoutSelection.response.rows))
-      .toBe("da49710569cbb98fd90a1f70baa120dfe502b16298b5f9a0e7e4bb5800154a26");
+    // The dependency sets still have the original Stage 6D digests. The
+    // current wire receipts include exactly one more row: the recursive owner.
+    const left = [race.baseline.rows, race.afterRemoval.restartWithoutSelection.response.rows];
+    for (const rows of left) {
+      expect(digest(rows.slice(1))).toBe("da49710569cbb98fd90a1f70baa120dfe502b16298b5f9a0e7e4bb5800154a26");
+      expect(digest(rows)).toBe("a80c1585be956bec2899d73e16ce07645786186b852f9e30e2cf475bb9e37e3f");
+    }
+    const right = race.scopeEdit.restartWithoutSelection.response.rows;
+    expect(digest(right.slice(1))).toBe("446c47031c1ed9b0d8553140a40ad6644ebe1c9226cceee93d0aab984d3db978");
+    expect(digest(right)).toBe("aefe1114f11b8cf017acee13575dc078b61ac6e0ce1f0d64b4fb2bc064d4146f");
     expect(runner.resourceIdentitySetSha256([]))
       .toBe("327fd628cccfccf19e15da66a13fecc7d024224d58d78510a9677f3f10256d3a");
   });
 
-  test("keeps the host availability witnesses aligned with the Stage 6D owner contract", async () => {
+  test("binds the recursive owner, external catalog and winner to each effective scope", async () => {
     const runner = await import(pathToFileURL(runnerPath).href);
-    const manifest = JSON.parse(readFileSync(committedFixturePath, "utf8"));
-    const race = manifest.witnesses.shiftedAndRemovedNavigation.availabilityRace;
-    const excludedIdentity = "typescript-resource:v1:b079pogsRRexNF_ZxBe0Wk";
-    const answerRows = [
-      race.baseline.rows,
-      race.scopeEdit.restartWithoutSelection.response.rows,
-      race.afterRemoval.restartWithoutSelection.response.rows,
-    ];
-    expect(race.excludedAppRootIdentityKey).toBe(excludedIdentity);
-    expect(answerRows.map((rows: readonly { identityKey: string }[]) => rows.length))
-      .toEqual([28, 28, 28]);
-    expect(answerRows.every((rows: readonly { identityKey: string }[]) =>
-      rows.every((row) => row.identityKey !== excludedIdentity)))
-      .toBe(true);
-    expect([
-      race.baseline.selectableRowCount,
-      race.scopeEdit.restartWithoutSelection.response.selectableRowCount,
-      race.afterRemoval.restartWithoutSelection.response.selectableRowCount,
-    ]).toEqual([1, 1, 1]);
-
-    // Commit 646454bbc is the semantic owner of this contextual-app exclusion. Reprove
-    // that all three owner constants still omit the exact identity before trusting the
-    // separately serialized Electron-host witness.
+    const { witnesses } = JSON.parse(readFileSync(committedFixturePath, "utf8"));
     const ownerSource = readFileSync(availabilityOwnerContractPath, "utf8");
-    expect(runner.openCoverageSelectableResourceCount).toBe(0);
-    for (const constantName of [
-      "LONG_SUFFIX_BASELINE_AVAILABILITY_ROWS",
-      "LONG_SUFFIX_RIGHT_ONLY_AVAILABILITY_ROWS",
-      "LONG_SUFFIX_AFTER_REMOVAL_AVAILABILITY_ROWS",
-    ]) {
-      const start = ownerSource.indexOf(`const ${constantName} = [`);
+    // Match the exact independently pinned lists, not just their lengths.
+    const catalogKeys = (name: string, count: number) => {
+      const start = ownerSource.indexOf(`const ${name} = [`);
       const end = ownerSource.indexOf("] as const;", start);
-      expect(start, `${constantName} must remain present in the LS owner contract`).toBeGreaterThanOrEqual(0);
-      expect(end, `${constantName} must remain a bounded constant block`).toBeGreaterThan(start);
-      expect(ownerSource.slice(start, end)).not.toContain(excludedIdentity);
-    }
-    expect(ownerSource).toMatch(
-      /const LONG_SUFFIX_AVAILABILITY_NAVIGATION_FACTS = \{\s*rowCount: 28,\s*selectableRowCount: 1,/u,
-    );
-
-    const ambiguity = manifest.witnesses.projectTemplateAmbiguity;
-    const ambiguityExcludedIdentity = "typescript-resource:v1:5EsohJa8ZPz7ZfvI5o74H5";
-    const scopes = ambiguity.projects.flatMap((project: {
-      scopes: readonly {
-        rowCount: number;
-        selectableRowCount: number;
-        resourceIdentityKeys: readonly string[];
-        navigationUnavailableIdentityKeys: readonly string[];
-      }[];
-    }) => project.scopes);
-    expect(ambiguity.excludedAppRootIdentityKey).toBe(ambiguityExcludedIdentity);
-    expect(scopes.map((scope: { rowCount: number }) => scope.rowCount)).toEqual([35, 27, 27, 35]);
-    expect(scopes.map((scope: { selectableRowCount: number }) => scope.selectableRowCount))
-      .toEqual([0, 0, 0, 0]);
-    for (const scope of scopes) {
-      expect(scope.resourceIdentityKeys).toEqual(scope.navigationUnavailableIdentityKeys);
-      expect(scope.resourceIdentityKeys).not.toContain(ambiguityExcludedIdentity);
+      expect(start).toBeGreaterThanOrEqual(0);
+      expect(end).toBeGreaterThan(start);
+      const keys = Array.from(ownerSource.slice(start, end).matchAll(/"(framework-resource:v1:[^"]+)"/gu), match => match[1]!);
+      expect(keys).toHaveLength(count);
+      return keys;
+    };
+    const catalog = catalogKeys("OVERLAP_BASE_RESOURCE_IDENTITY_KEYS", 27);
+    const i18n = catalogKeys("OVERLAP_I18N_RESOURCE_IDENTITY_KEYS", 8);
+    const shared = "typescript-resource:v1:5EsohJa8ZPz7ZfvI5o74H5";
+    const ambiguity = witnesses.projectTemplateAmbiguity;
+    expect(ambiguity.appRootIdentityKey).toBe(shared);
+    expect(ambiguity.projectKeys).toEqual(["host-alpha", "host-beta"]);
+    const scopes = ambiguity.projects.flatMap((project: { scopes: MutableAmbiguityScope[] }) => project.scopes);
+    expect(scopes).toHaveLength(4);
+    for (const [i, scope] of scopes.entries()) {
+      const external = i % 2 === 0 ? catalog : [...catalog, ...i18n];
+      expect(scope.resourceIdentityKeys).toEqual([shared, ...external]);
+      expect(scope.rowCount).toBe(external.length + 1);
+      expect(scope.navigationUnavailableIdentityKeys).toEqual(external);
+      expect(scope.mustExcludeResourceIdentityKeys).toEqual(i % 2 === 0 ? i18n : []);
+      expect(scope.selectableRowCount).toBe(1);
     }
 
-    // The same Stage 6D owner commit removed the contextual app-root row from every
-    // opposing compiler scope. Keep the Electron witness tied to its 27-row base,
-    // optional 8-row i18n extension, and zero-selectable navigation projection.
-    const ownerBaseStart = ownerSource.indexOf("const OVERLAP_BASE_RESOURCE_IDENTITY_KEYS = [");
-    const ownerBaseEnd = ownerSource.indexOf("] as const;", ownerBaseStart);
-    const ownerI18nStart = ownerSource.indexOf("const OVERLAP_I18N_RESOURCE_IDENTITY_KEYS = [");
-    const ownerI18nEnd = ownerSource.indexOf("] as const;", ownerI18nStart);
-    expect(ownerBaseStart).toBeGreaterThanOrEqual(0);
-    expect(ownerBaseEnd).toBeGreaterThan(ownerBaseStart);
-    expect(ownerI18nStart).toBeGreaterThanOrEqual(0);
-    expect(ownerI18nEnd).toBeGreaterThan(ownerI18nStart);
-    const ownerBaseBlock = ownerSource.slice(ownerBaseStart, ownerBaseEnd);
-    const ownerI18nBlock = ownerSource.slice(ownerI18nStart, ownerI18nEnd);
-    expect(ownerBaseBlock).not.toContain(ambiguityExcludedIdentity);
-    expect(ownerI18nBlock).not.toContain(ambiguityExcludedIdentity);
-    expect(ownerBaseBlock.match(/"framework-resource:v1:[^"]+"/gu)).toHaveLength(27);
-    expect(ownerI18nBlock.match(/"framework-resource:v1:[^"]+"/gu)).toHaveLength(8);
-    expect(ownerSource).toMatch(
-      /rowCount: includesI18n \? 35 : 27,\s*selectableRowCount: 0,/u,
-    );
-    expect({
-      openInventoryRows: manifest.witnesses.openCoverage.rowCount,
-      openAvailabilityRows: manifest.witnesses.openCoverage.availability.rowCount,
-      guardrailInventoryRows: manifest.witnesses.guardrail.rowCount,
-      guardrailAvailabilityRows: manifest.witnesses.guardrail.availability.rowCount,
-    }).toEqual({
-      openInventoryRows: 28,
-      openAvailabilityRows: 27,
-      guardrailInventoryRows: 28,
-      guardrailAvailabilityRows: 27,
-    });
-    expect(ownerSource).toMatch(
-      /coverage: preflight\.openAvailability\.coverage,\s*rows: preflight\.openAvailability\.value\.rows\.length,[\s\S]{0,180}coverage: "open",\s*rows: 27,/u,
-    );
-    expect(ownerSource).toMatch(
-      /coverage: preflight\.availability\.coverage,\s*rows: preflight\.availability\.value\.rows\.length,[\s\S]{0,180}coverage: "truncated",\s*rows: 27,/u,
-    );
+    const race = witnesses.shiftedAndRemovedNavigation.availabilityRace;
+    const owner = "typescript-resource:v1:b079pogsRRexNF_ZxBe0Wk";
+    const left = "typescript-resource:v1:9FI9Lgdc9qpJlcrJE8OVgA";
+    const right = "typescript-resource:v1:azpBidTgEqjH8hleJeG8v2";
+    const current = [
+      race.baseline,
+      race.scopeEdit.restartWithoutSelection.response,
+      race.afterRemoval.restartWithoutSelection.response,
+    ];
+    expect(race.appRootIdentityKey).toBe(owner);
+    expect(current.map(row => row.selectedTemplate?.scopeIdentityKey ?? row.scopeIdentityKey)).toEqual([
+      "template-resource-scope-variant:v1:0dKwuntQF7uCnAgWd9xL-e",
+      "template-resource-scope-variant:v1:k8BFGC7S1nzFqrypfltxYl",
+      "template-resource-scope-variant:v1:xFoWw15ama1DCntk9IIP7X",
+    ]);
+    const identities = [
+      [owner, left, ...catalog],
+      [owner, right, ...catalog],
+      [owner, ...catalog, left],
+    ];
+    for (const [i, answer] of current.entries()) {
+      expect(answer.rows.map((row: { identityKey: string }) => row.identityKey)).toEqual(identities[i]);
+      expect(answer.rows[0]).toEqual({ identityKey: owner, state: "available", visibilityKind: "app-root" });
+      expect(answer.navigationUnavailableIdentityKeys).toEqual(catalog);
+      expect([answer.rowCount, answer.selectableRowCount]).toEqual([29, 2]);
+    }
+    const retired = [race.scopeEdit.retiredBaselineScopeReproof, race.afterRemoval.retiredRightOnlyScopeReproof];
+    for (const [i, request] of retired.entries()) {
+      expect(request.requestedScopeIdentityKey).toBe(current[i].selectedTemplate?.scopeIdentityKey ?? current[i].scopeIdentityKey);
+      expect(request.response).toMatchObject({ rows: [], selectedTemplate: null, selection: "absent" });
+      expect(request.response.candidates).toEqual([current[i + 1].selectedTemplate]);
+    }
+
+    expect(runner.openCoverageSelectableResourceCount).toBe(1);
+    for (const [witness, coverage] of [[witnesses.openCoverage, "open"], [witnesses.guardrail, "truncated"]]) {
+      expect(witness.rowCount).toBe(28);
+      expect(witness.availability).toMatchObject({ rowCount: 28, coverage, selection: "exact" });
+    }
   });
 
   test("rejects unknown and lane-inapplicable facts before trusting values", async () => {

@@ -4180,17 +4180,13 @@ suite("extension-host product surface", () => {
     const selectableResourceIdentities = assertAmbiguityScopeModelPartition(selectedScope);
     assert.deepStrictEqual(
       selectableResourceIdentities,
-      [],
+      [ambiguity.appRootIdentityKey],
       "The selected exclusion-bearing scope must not union in a resource from another compiler context.",
     );
     assert.strictEqual(
-      ambiguity.excludedAppRootIdentityKey,
+      ambiguity.appRootIdentityKey,
       "typescript-resource:v1:5EsohJa8ZPz7ZfvI5o74H5",
-      "The ambiguity witness must pin the Stage 6D app-root exclusion.",
-    );
-    assert(
-      !selectedScope.resourceIdentityKeys.includes(ambiguity.excludedAppRootIdentityKey),
-      "The selected exact scope must exclude the contextual app-root resource.",
+      "Each exact compiler scope must pin its recursive owner.",
     );
     const templateOrdinal = selectedProject.scopes.indexOf(selectedScope);
     assert(templateOrdinal >= 0, "The selected exclusion-bearing scope must retain its manifest model ordinal.");
@@ -4230,15 +4226,15 @@ suite("extension-host product surface", () => {
     assert.strictEqual(resourceResponse.templateSelection, "exact");
     assert.strictEqual(resourceResponse.resourceCount, selectedScope.rowCount);
     assert.strictEqual(resourceModel.ready.itemCount, selectedScope.selectableRowCount);
-    assert.deepStrictEqual(resourceModel.items, [], "The exact final scope must publish a complete empty model.");
+    assert.deepStrictEqual(resourceModel.items.map(item => item.label), [selectedScope.definitionName]);
     assert.strictEqual(
       resourceModel.ready.placeholder,
-      `No navigable supported resources are available to ${selectedScope.definitionName}`,
+      "Search resources available to this exact template scope",
     );
     assert(resourceModel.ready.title.startsWith(`Resources available to ${selectedScope.definitionName} — `));
     assert.strictEqual(resourceModel.ready.step, 3);
     assert.strictEqual(resourceModel.ready.totalSteps, 3);
-    assert.strictEqual(resourceModel.ready.buttonCount, 1, "Only Back may remain actionable in the empty exact scope.");
+    assert.strictEqual(resourceModel.ready.buttonCount, 1, "The owner-only model keeps Back as its sole title action.");
 
     const resourceCancelStart = extensionHostObservations.length;
     void vscode.commands.executeCommand("workbench.action.closeQuickOpen").then(undefined, () => undefined);
@@ -4248,7 +4244,7 @@ suite("extension-host product surface", () => {
         && event.observationId === resourceModel.ready.observationId
         && event.phase === "cancelled"
         && event.modelOrdinal === 5,
-      "the complete empty resource model should cancel quietly",
+      "the complete owner-only resource model should cancel quietly",
       flow.settled,
     );
     const resourceDisposed = await waitForExtensionHostObservation(
@@ -4257,17 +4253,17 @@ suite("extension-host product surface", () => {
         && event.observationId === resourceModel.ready.observationId
         && event.phase === "disposed"
         && event.modelOrdinal === 5,
-      "the cancelled empty resource model should dispose",
+      "the cancelled owner-only resource model should dispose",
       flow.settled,
     );
-    await settleObservedCommand(flow, "the exact empty-scope ambiguity flow should settle after cancellation");
+    await settleObservedCommand(flow, "the exact owner-only ambiguity flow should settle after cancellation");
     const resourceCommandCancelled = extensionHostObservations.slice(resourceCancelStart).find((event) =>
       event.source === "go-to-available-resource"
         && event.observationId === resourceModel.ready.observationId
         && event.phase === "cancelled"
         && event.stage === "selection"
     );
-    assert(resourceCommandCancelled, "The empty exact scope must terminate as a selection-stage cancellation.");
+    assert(resourceCommandCancelled, "The owner-only scope must terminate as a selection-stage cancellation.");
     const resourceTrace = extensionHostObservations.filter((event) =>
       event.observationId === resourceModel.ready.observationId
     );
@@ -4275,29 +4271,29 @@ suite("extension-host product surface", () => {
       event.source === "resource-quick-pick"
         && event.phase === "accept"
         && event.modelOrdinal === 5
-    ).length, 0, "The empty exact scope must not accept a resource row.");
+    ).length, 0, "Cancelling the owner model must not accept a resource row.");
     assert.strictEqual(resourceTrace.filter((event) =>
       event.source === "go-to-available-resource"
         && event.phase === "availability-selection"
         && event.selectionKind === "resource"
-    ).length, 0, "The empty exact scope must not select a resource.");
-    const emptyModelNavigationWindow = extensionHostObservations.slice(
+    ).length, 0, "Cancelling the owner model must not select a resource.");
+    const ownerModelNavigationWindow = extensionHostObservations.slice(
       extensionHostObservations.indexOf(resourceModel.ready) + 1,
       extensionHostObservations.indexOf(resourceCommandCancelled),
     );
-    assert.strictEqual(emptyModelNavigationWindow.filter((event) =>
+    assert.strictEqual(ownerModelNavigationWindow.filter((event) =>
       event.source === "resource-navigation"
         && (event.phase === "start" || event.phase === "opened")
-    ).length, 0, "The empty exact scope must not start or open resource navigation.");
+    ).length, 0, "Cancelling the owner model must not start or open resource navigation.");
     assert.strictEqual(resourceTrace.filter((event) =>
       event.source === "go-to-available-resource" && event.phase === "navigation-complete"
-    ).length, 0, "The empty exact scope must not complete resource navigation.");
+    ).length, 0, "Cancelling the owner model must not complete resource navigation.");
     assert(
       extensionHostObservations.indexOf(resourceResponse) < extensionHostObservations.indexOf(resourceModel.ready)
         && extensionHostObservations.indexOf(resourceModel.ready) < extensionHostObservations.indexOf(resourceCancelled)
         && extensionHostObservations.indexOf(resourceCancelled) < extensionHostObservations.indexOf(resourceDisposed)
         && extensionHostObservations.indexOf(resourceDisposed) < extensionHostObservations.indexOf(resourceCommandCancelled),
-      "The exact response, empty model, picker cancellation/disposal, and command cancellation must remain ordered.",
+      "The exact response, owner-only model, picker cancellation/disposal, and command cancellation must remain ordered.",
     );
 
     resourceDiscoveryEvidence.facts.quickPick.projectModel = {
@@ -4322,7 +4318,7 @@ suite("extension-host product surface", () => {
       commandCancelled: resourceCommandCancelled,
       modelOrdinal: 5,
       itemCount: resourceModel.ready.itemCount,
-      excludedAppRootIdentityKey: ambiguity.excludedAppRootIdentityKey,
+      appRootIdentityKey: ambiguity.appRootIdentityKey,
     };
     resourceDiscoveryEvidence.facts.quickPick.back = { event: back };
 
@@ -4343,6 +4339,8 @@ suite("extension-host product surface", () => {
     assert.strictEqual(openAvailability.projectSelection, "exact");
     assert.strictEqual(openAvailability.templateSelection, "exact");
     assert.strictEqual(openAvailability.resourceCount, fixture.witnesses.openCoverage.availability.rowCount);
+    assert.strictEqual(openAvailability.count, 1);
+    assert.deepStrictEqual(openModel.items.map(item => item.label), [fixture.witnesses.openCoverage.appRow.name]);
     const openCancelStart = extensionHostObservations.length;
     void vscode.commands.executeCommand("workbench.action.closeQuickOpen").then(undefined, () => undefined);
     const quickPickCancel = await waitForExtensionHostObservation(
@@ -4603,7 +4601,7 @@ suite("extension-host product surface", () => {
           candidates: [{ scopeIdentityKey: race.baseline.scopeIdentityKey }],
           rows: race.baseline.rows,
         },
-        excludedAppRootIdentityKey: race.excludedAppRootIdentityKey,
+        appRootIdentityKey: race.appRootIdentityKey,
         controlId: "c2-availability-scope",
         expectedInventoryPresence: "present",
         includedCurrentRow: rightRow,
@@ -4626,7 +4624,7 @@ suite("extension-host product surface", () => {
       assert.strictEqual(templateDocument.getText(), editedTemplate);
       resourceDiscoveryEvidence.facts.navigation.declarationRestart = await runAvailabilityRestartRace({
         baselineResponse: race.scopeEdit.restartWithoutSelection.response,
-        excludedAppRootIdentityKey: race.excludedAppRootIdentityKey,
+        appRootIdentityKey: race.appRootIdentityKey,
         controlId: "c2-availability-removed",
         expectedInventoryPresence: "unconfirmed",
         includedCurrentRow: leftRow,
@@ -5504,7 +5502,7 @@ function assertResourceDiscoveryFactsReady(facts) {
     "commandCancelled",
     "modelOrdinal",
     "itemCount",
-    "excludedAppRootIdentityKey",
+    "appRootIdentityKey",
   ]);
   assertExactHostKeys(facts.quickPick.unownedCursor, ["ready", "response"]);
   assertExactHostKeys(facts.quickPick.noCursor, ["ready", "response"]);
@@ -6251,7 +6249,7 @@ async function replaceUniqueDocumentSubstringAndSave(document, before, after, cu
 async function runAvailabilityRestartRace({
   baselineResponse,
   controlId,
-  excludedAppRootIdentityKey,
+  appRootIdentityKey,
   expectedInventoryPresence,
   includedCurrentRow,
   mutate,
@@ -6286,14 +6284,10 @@ async function runAvailabilityRestartRace({
   assert.strictEqual(restartResponse.selection, "exact");
   assert.strictEqual(restartResponse.coverage, "complete");
   const currentSelectableRows = assertAvailabilityModelPartition(restartResponse);
-  assert(
-    !baselineResponse.rows.some((row) => row.identityKey === excludedAppRootIdentityKey),
-    "The Stage 6D contextual app root must not appear as a selectable resource in its own baseline scope.",
-  );
-  assert(
-    !restartResponse.rows.some((row) => row.identityKey === excludedAppRootIdentityKey),
-    "The Stage 6D contextual app root must not appear as a selectable resource after restart.",
-  );
+  for (const rows of [baselineSelectableRows, currentSelectableRows]) {
+    assert.deepStrictEqual(rows.filter(row => row.visibilityKind === "app-root").map(row => row.identityKey),
+      [appRootIdentityKey], "The recursive owner must remain selectable independently of the dependency winner.");
+  }
   assert.deepStrictEqual(
     restartResponse.navigationUnavailableIdentityKeys,
     baselineResponse.navigationUnavailableIdentityKeys,
@@ -6359,8 +6353,8 @@ async function runAvailabilityRestartRace({
     model.items.filter((item) =>
       item.itemKind === "item" && item.label === baselineResponse.selectedTemplate.definitionName
     ).length,
-    0,
-    "The contextual app root must remain absent from its own exact one-item baseline model.",
+    1,
+    "The baseline must show the recursive owner alongside the selected duplicate.",
   );
   const targetOrdinal = exactQuickPickOrdinal(
     model,
@@ -6574,8 +6568,8 @@ async function runAvailabilityRestartRace({
     currentModel.items.filter((item) =>
       item.itemKind === "item" && item.label === restartResponse.selectedTemplate.definitionName
     ).length,
-    0,
-    "The contextual app root must remain absent from its own exact one-item restarted model.",
+    1,
+    "The restarted model must retain the recursive owner, not the retired duplicate.",
   );
 
   const cancelStart = extensionHostObservations.length;
@@ -6690,7 +6684,7 @@ function resourceIdentityKeysSha256(identityKeys) {
 
 function assertAmbiguityScopeModelPartition(scope) {
   assert.strictEqual(scope.rowCount, scope.resourceIdentityKeys.length);
-  assert.strictEqual(scope.selectableRowCount, 0);
+  assert.strictEqual(scope.selectableRowCount, 1);
   assert(Array.isArray(scope.navigationUnavailableIdentityKeys));
   assert.strictEqual(
     scope.rowCount,
@@ -6715,9 +6709,9 @@ function assertAmbiguityScopeModelPartition(scope) {
 }
 
 function assertAvailabilityModelPartition(response) {
-  assert.strictEqual(response.rowCount, 28);
+  assert.strictEqual(response.rowCount, 29);
   assert.strictEqual(response.rows.length, response.rowCount);
-  assert.strictEqual(response.selectableRowCount, 1);
+  assert.strictEqual(response.selectableRowCount, 2);
   assert(Array.isArray(response.navigationUnavailableIdentityKeys));
   assert.strictEqual(response.navigationUnavailableIdentityKeys.length, 27);
   assert.strictEqual(

@@ -99,31 +99,31 @@ const resourceDiscoveryFixtureWitnessIds = Object.freeze([
   "pageDrain",
   "shiftedAndRemovedNavigation",
 ]);
-const ambiguityExcludedAppRootIdentity =
+const ambiguityAppRootIdentity =
   "typescript-resource:v1:5EsohJa8ZPz7ZfvI5o74H5";
-export const openCoverageSelectableResourceCount = 0;
+export const openCoverageSelectableResourceCount = 1;
 const ambiguityScopeContracts = Object.freeze({
   "host-alpha": Object.freeze([
     Object.freeze({
-      scopeIdentityKey: "template-resource-scope:v1:kQWeKrSZ95gLvmXbZfgHGV",
-      rowCount: 35,
-      mustExcludeCount: 0,
+      scopeIdentityKey: "template-resource-scope-variant:v1:4NShGb9sELhKX8di9Me76k",
+      rowCount: 28,
+      mustExcludeCount: 8,
     }),
     Object.freeze({
-      scopeIdentityKey: "template-resource-scope:v1:sYGd8lgb0DmojJtGcGvScL",
-      rowCount: 27,
-      mustExcludeCount: 8,
+      scopeIdentityKey: "template-resource-scope-variant:v1:Fn8sz2YrW25wCrNiKwug5d",
+      rowCount: 36,
+      mustExcludeCount: 0,
     }),
   ]),
   "host-beta": Object.freeze([
     Object.freeze({
-      scopeIdentityKey: "template-resource-scope:v1:DyenXVI3F4LdZsCEbczI_4",
-      rowCount: 27,
+      scopeIdentityKey: "template-resource-scope-variant:v1:Rcs6HOIhpFWgvIqNhPXYM3",
+      rowCount: 28,
       mustExcludeCount: 8,
     }),
     Object.freeze({
-      scopeIdentityKey: "template-resource-scope:v1:yNEIWOdR2n--gCE9MlTL-T",
-      rowCount: 35,
+      scopeIdentityKey: "template-resource-scope-variant:v1:rZ9MDoECLVYAUWGFjfPWRj",
+      rowCount: 36,
       mustExcludeCount: 0,
     }),
   ]),
@@ -3087,7 +3087,7 @@ function validateQuickPickFacts(value, context) {
   }
   requireEqual(
     selectedScope.scopeIdentityKey,
-    "template-resource-scope:v1:sYGd8lgb0DmojJtGcGvScL",
+    "template-resource-scope-variant:v1:4NShGb9sELhKX8di9Me76k",
     `${label}.templateModel selected exclusion-bearing scope`,
   );
   requireEqual(
@@ -3108,7 +3108,7 @@ function validateQuickPickFacts(value, context) {
     `${label}.templateModel.accept`,
   );
 
-  const resource = validateAmbiguityEmptyResourceModel(
+  const resource = validateAmbiguityResourceModel(
     facts.resourceModel,
     `${label}.resourceModel`,
     context,
@@ -3239,7 +3239,7 @@ export function validateQuickPickCancelCorrelation(cancel, availability, context
   requireStrictOrdinalOrder([availability, models[0], cancel], label);
 }
 
-function validateAmbiguityEmptyResourceModel(value, label, context, selectedProject, selectedScope) {
+function validateAmbiguityResourceModel(value, label, context, selectedProject, selectedScope) {
   const fact = exactObject(value, [
     "ready",
     "response",
@@ -3248,19 +3248,19 @@ function validateAmbiguityEmptyResourceModel(value, label, context, selectedProj
     "commandCancelled",
     "modelOrdinal",
     "itemCount",
-    "excludedAppRootIdentityKey",
+    "appRootIdentityKey",
   ], label);
   requireEqual(fact.modelOrdinal, 5, `${label}.modelOrdinal`);
-  requireEqual(fact.itemCount, 0, `${label}.itemCount`);
+  requireEqual(fact.itemCount, 1, `${label}.itemCount`);
   requireEqual(
-    fact.excludedAppRootIdentityKey,
-    ambiguityExcludedAppRootIdentity,
-    `${label}.excludedAppRootIdentityKey`,
+    fact.appRootIdentityKey,
+    ambiguityAppRootIdentity,
+    `${label}.appRootIdentityKey`,
   );
   requireEqual(
-    fact.excludedAppRootIdentityKey,
-    context.fixture.witnesses.projectTemplateAmbiguity.excludedAppRootIdentityKey,
-    `${label}.fixture excludedAppRootIdentityKey`,
+    fact.appRootIdentityKey,
+    context.fixture.witnesses.projectTemplateAmbiguity.appRootIdentityKey,
+    `${label}.fixture appRootIdentityKey`,
   );
   const readEvent = ledgerReader(context, fact, label);
   const response = readEvent("response", "go-to-available-resource", "initial-request-response");
@@ -3277,11 +3277,11 @@ function validateAmbiguityEmptyResourceModel(value, label, context, selectedProj
   }
   requireEqual(commandCancelled.event.stage, "selection", `${label}.commandCancelled.stage`);
   requireEventFields(ready, `${label}.ready`, {
-    itemCount: 0,
+    itemCount: 1,
     step: 3,
     totalSteps: 3,
     buttonCount: 1,
-    placeholder: `No navigable supported resources are available to ${selectedScope.definitionName}`,
+    placeholder: "Search resources available to this exact template scope",
   });
   requireNonemptyString(ready.event.title, `${label}.ready.title`);
   if (!ready.event.title.startsWith(`Resources available to ${selectedScope.definitionName} — `)) {
@@ -3294,7 +3294,7 @@ function validateAmbiguityEmptyResourceModel(value, label, context, selectedProj
     answerSelection: "exact",
     projectSelection: "exact",
     templateSelection: "exact",
-    status: "empty",
+    status: "ready",
     selectedProjectKey: selectedProject.projectKey,
     selectedTemplateScopeIdentity: selectedScope.scopeIdentityKey,
     templateCandidateCount: 1,
@@ -3304,17 +3304,22 @@ function validateAmbiguityEmptyResourceModel(value, label, context, selectedProj
     resourceIdentitySetSha256: resourceIdentitySetSha256(selectedScope.resourceIdentityKeys),
   });
   requireNonemptyString(response.event.fingerprint, `${label}.response.fingerprint`);
-  requireArrayEqual(selectedScope.resourceIdentityKeys, selectedScope.navigationUnavailableIdentityKeys, `${label} exact unavailable scope`);
-  if (selectedScope.resourceIdentityKeys.includes(fact.excludedAppRootIdentityKey)) {
-    throw new Error(`${label} re-admits the Stage 6D excluded app-root identity.`);
-  }
+  requireArrayEqual(
+    selectedScope.resourceIdentityKeys,
+    [fact.appRootIdentityKey, ...selectedScope.navigationUnavailableIdentityKeys],
+    `${label} exact owner and external catalog`,
+  );
   const modelItems = context.ledgerRecords.filter((record) => (
     record.event.source === "resource-quick-pick"
       && record.event.observationId === flowObservationId
       && record.event.phase === "model-item"
       && record.event.modelOrdinal === 5
   ));
-  requireEqual(modelItems.length, 0, `${label} model-item count`);
+  requireEqual(modelItems.length, 1, `${label} model-item count`);
+  requireEventFields(modelItems[0], `${label}.owner`, {
+    itemKind: "item", itemOrdinal: 0, label: selectedScope.definitionName,
+  });
+  requireStrictOrdinalOrder([response, modelItems[0], cancelled], `${label} owner item`);
   const accepts = context.ledgerRecords.filter((record) => (
     record.event.source === "resource-quick-pick"
       && record.event.observationId === flowObservationId
@@ -3344,7 +3349,7 @@ function validateAmbiguityEmptyResourceModel(value, label, context, selectedProj
   requireEqual(navigationCompletions.length, 0, `${label} navigation completion count`);
   requireStrictOrdinalOrder(
     [response, ready, cancelled, disposed, commandCancelled],
-    `${label} exact empty cancellation flow`,
+    `${label} exact owner cancellation flow`,
   );
   return { fact, response, ready, cancelled, disposed, commandCancelled };
 }
@@ -5694,7 +5699,7 @@ function validateProjectTemplateAmbiguityWitness(value) {
     "admission",
     "relativePath",
     "source",
-    "excludedAppRootIdentityKey",
+    "appRootIdentityKey",
     "projectKeys",
     "projects",
   ]);
@@ -5712,9 +5717,9 @@ function validateProjectTemplateAmbiguityWitness(value) {
   requireNonNegativeInteger(cursor.line, `${label}.source.cursor.line`);
   requireNonNegativeInteger(cursor.character, `${label}.source.cursor.character`);
   requireEqual(
-    witness.excludedAppRootIdentityKey,
-    ambiguityExcludedAppRootIdentity,
-    `${label}.excludedAppRootIdentityKey`,
+    witness.appRootIdentityKey,
+    ambiguityAppRootIdentity,
+    `${label}.appRootIdentityKey`,
   );
   requireUniqueStringArray(witness.projectKeys, `${label}.projectKeys`, 2);
   requireObjectArray(witness.projects, `${label}.projects`, witness.projectKeys.length);
@@ -5757,7 +5762,7 @@ function validateProjectTemplateAmbiguityWitness(value) {
         `${scopeLabel}.scopeIdentityKey`,
       );
       requireEqual(scope.rowCount, expectedScope.rowCount, `${scopeLabel}.rowCount`);
-      requireEqual(scope.selectableRowCount, 0, `${scopeLabel}.selectableRowCount`);
+      requireEqual(scope.selectableRowCount, 1, `${scopeLabel}.selectableRowCount`);
       requireEqual(
         scope.navigationUnavailableReason,
         "external-catalog",
@@ -5795,16 +5800,16 @@ function validateProjectTemplateAmbiguityWitness(value) {
       const selectable = scope.resourceIdentityKeys.filter((identity) => !unavailable.has(identity));
       requireArrayEqual(
         selectable,
-        [],
+        [ambiguityAppRootIdentity],
         `${scopeLabel} selectable identity partition`,
       );
       requireArrayEqual(
         scope.navigationUnavailableIdentityKeys,
-        scope.resourceIdentityKeys,
+        scope.resourceIdentityKeys.slice(1),
         `${scopeLabel}.navigationUnavailableIdentityKeys order`,
       );
-      if (scope.resourceIdentityKeys.includes(ambiguityExcludedAppRootIdentity)) {
-        throw new Error(`${scopeLabel} re-admits the Stage 6D excluded app-root identity.`);
+      if (scope.navigationUnavailableIdentityKeys.some((key) => !key.startsWith("framework-resource:v1:"))) {
+        throw new Error(`${scopeLabel} must reserve the unavailable partition for the external catalog.`);
       }
       requireEqual(
         scope.mustExcludeResourceIdentityKeys.length,
@@ -5814,6 +5819,20 @@ function validateProjectTemplateAmbiguityWitness(value) {
       const admitted = new Set(scope.resourceIdentityKeys);
       if (scope.mustExcludeResourceIdentityKeys.some((identity) => admitted.has(identity))) {
         throw new Error(`${scopeLabel} admits an identity that it must exclude.`);
+      }
+    }
+    // Both projects load the same owner. Only the opted-in world adds
+    // the eight i18n roles; neither inherits the other world's catalog.
+    const [plain, withI18n] = project.scopes;
+    requireArrayEqual(
+      withI18n.resourceIdentityKeys,
+      [...plain.resourceIdentityKeys, ...plain.mustExcludeResourceIdentityKeys],
+      `${projectLabel} i18n extension`,
+    );
+    if (projectIndex > 0) {
+      for (const [index, scope] of project.scopes.entries()) {
+        requireArrayEqual(scope.resourceIdentityKeys, witness.projects[0].scopes[index].resourceIdentityKeys,
+          `${projectLabel}.scopes[${index}] shared owner catalog`);
       }
     }
     projectKeys.push(project.projectKey);
@@ -6128,7 +6147,7 @@ function validateGuardrailWitness(value) {
   requireEqual(witness.excludedDefinitionName, "over-limit", `${label}.excludedDefinitionName`);
   validateAvailabilityReceipt(witness.availability, `${label}.availability`, {
     coverage: "truncated",
-    rowCount: 27,
+    rowCount: 28,
   });
 }
 
@@ -6173,7 +6192,7 @@ function validateOpenCoverageWitness(value) {
   });
   validateAvailabilityReceipt(witness.availability, `${label}.availability`, {
     coverage: "open",
-    rowCount: 27,
+    rowCount: 28,
   });
 }
 
@@ -6282,7 +6301,7 @@ function validateShiftedAndRemovedWitness(value) {
 function validateAvailabilityRaceWitness(value, label, removedIdentityKey) {
   const race = exactObject(value, [
     "template",
-    "excludedAppRootIdentityKey",
+    "appRootIdentityKey",
     "baseline",
     "scopeEdit",
     "afterRemoval",
@@ -6303,12 +6322,12 @@ function validateAvailabilityRaceWitness(value, label, removedIdentityKey) {
   const cursor = exactObject(template.cursor, ["line", "character"], `${label}.template.cursor`);
   requireNonNegativeInteger(cursor.line, `${label}.template.cursor.line`);
   requireNonNegativeInteger(cursor.character, `${label}.template.cursor.character`);
-  // Stage 6D commit 646454bbc made the app subject contextual rather than a selectable
-  // resource in its own compiler scope. Keep the host witness tied to that owner contract.
+  // The recursively available app is a separate, stable row while the
+  // dependency winner and therefore the effective scope change.
   requireEqual(
-    race.excludedAppRootIdentityKey,
+    race.appRootIdentityKey,
     "typescript-resource:v1:b079pogsRRexNF_ZxBe0Wk",
-    `${label}.excludedAppRootIdentityKey`,
+    `${label}.appRootIdentityKey`,
   );
   const baseline = validateAvailabilitySelectionWitness(
     race.baseline,
@@ -6321,15 +6340,15 @@ function validateAvailabilityRaceWitness(value, label, removedIdentityKey) {
     template.relativePath,
     `${label}.baseline.templateSource.relativePath`,
   );
-  requireObjectArray(baseline.rows, `${label}.baseline.rows`, 28);
+  requireObjectArray(baseline.rows, `${label}.baseline.rows`, 29);
   const baselineIdentities = new Set();
   for (const [index, rowValue] of baseline.rows.entries()) {
     const row = validateAvailabilityIdentityRow(rowValue, `${label}.baseline.rows[${index}]`);
     requireUnique(baselineIdentities, row.identityKey, `${label}.baseline.rows[${index}].identityKey`);
   }
-  if (baselineIdentities.has(race.excludedAppRootIdentityKey)) {
-    throw new Error(`${label}.baseline.rows must exclude the Stage 6D contextual app-root identity.`);
-  }
+  requireEqual(baseline.rows[0].identityKey, race.appRootIdentityKey, `${label}.baseline owner identity`);
+  requireEqual(baseline.rows[0].state, "available", `${label}.baseline owner state`);
+  requireEqual(baseline.rows[0].visibilityKind, "app-root", `${label}.baseline owner visibility`);
   validateAvailabilityNavigationCounts(baseline, baseline.rows, `${label}.baseline`);
   const scopeEdit = exactObject(race.scopeEdit, [
     "relativePath",
@@ -6374,7 +6393,7 @@ function validateAvailabilityRaceWitness(value, label, removedIdentityKey) {
     template.relativePath,
     `${label}.scopeEdit.expectedAvailability.templateSource.relativePath`,
   );
-  requireEqual(expected.rowCount, 28, `${label}.scopeEdit.expectedAvailability.rowCount`);
+  requireEqual(expected.rowCount, 29, `${label}.scopeEdit.expectedAvailability.rowCount`);
   const removed = validateAvailabilityIdentityRow(
     expected.removed,
     `${label}.scopeEdit.expectedAvailability.removed`,
@@ -6383,7 +6402,7 @@ function validateAvailabilityRaceWitness(value, label, removedIdentityKey) {
     expected.added,
     `${label}.scopeEdit.expectedAvailability.added`,
   );
-  if (!baselineIdentities.has(removed.identityKey) || baselineIdentities.has(added.identityKey)) {
+  if (removed.identityKey !== baseline.rows[1].identityKey || baselineIdentities.has(added.identityKey)) {
     throw new Error(`${label}.scopeEdit removed/added identities do not describe the baseline delta.`);
   }
   requireUniqueIdentityArray(
@@ -6423,11 +6442,11 @@ function validateAvailabilityRaceWitness(value, label, removedIdentityKey) {
       requestedProjectKey: null,
       requestedScopeIdentityKey: null,
       selection: "exact",
-      rowCount: 28,
+      rowCount: 29,
       completeness: availabilityCompleteness(30),
       selectedTemplate: expectedScopeCandidate,
       candidate: expectedScopeCandidate,
-      displayText: "long-suffix-app: 28 available runtime resource(s).",
+      displayText: "long-suffix-app: 29 available runtime resource(s).",
       selectableModel: true,
     },
   );
@@ -6436,22 +6455,13 @@ function validateAvailabilityRaceWitness(value, label, removedIdentityKey) {
     JSON.stringify(scopeRestart.response.selectedTemplate),
     `${label}.scopeEdit retired/current candidate`,
   );
-  const baselineRowByIdentity = new Map(baseline.rows.map((row) => [row.identityKey, row]));
-  const expectedScopeRows = [
-    expected.added,
-    ...expected.retainedIdentityKeys.map((identityKey) => baselineRowByIdentity.get(identityKey)),
-  ];
-  if (expectedScopeRows.some((row) => row == null)) {
-    throw new Error(`${label}.scopeEdit retained identities do not resolve to baseline rows.`);
-  }
+  const [owner, initialWinner, ...catalog] = baseline.rows;
+  const expectedScopeRows = [owner, expected.added, ...catalog];
   requireEqual(
     JSON.stringify(scopeRestart.response.rows),
     JSON.stringify(expectedScopeRows),
     `${label}.scopeEdit.restartWithoutSelection.response.rows`,
   );
-  if (scopeRestart.response.rows.some((row) => row.identityKey === race.excludedAppRootIdentityKey)) {
-    throw new Error(`${label}.scopeEdit restart rows must exclude the Stage 6D contextual app-root identity.`);
-  }
 
   const afterRemoval = exactObject(race.afterRemoval, [
     "inventory",
@@ -6517,11 +6527,11 @@ function validateAvailabilityRaceWitness(value, label, removedIdentityKey) {
       requestedProjectKey: null,
       requestedScopeIdentityKey: null,
       selection: "exact",
-      rowCount: 28,
+      rowCount: 29,
       completeness: availabilityCompleteness(29),
       selectedTemplate: afterRemovalCandidateValue,
       candidate: afterRemovalCandidateValue,
-      displayText: "long-suffix-app: 28 available runtime resource(s).",
+      displayText: "long-suffix-app: 29 available runtime resource(s).",
       selectableModel: true,
     },
   );
@@ -6536,13 +6546,10 @@ function validateAvailabilityRaceWitness(value, label, removedIdentityKey) {
     `${label}.afterRemoval retired/current candidate`,
   );
   const afterRows = afterRemovalRestart.response.rows;
-  if (afterRows.some((row) => row.identityKey === race.excludedAppRootIdentityKey)) {
-    throw new Error(`${label}.afterRemoval restart rows must exclude the Stage 6D contextual app-root identity.`);
-  }
   if (afterRows.some((row) => row.identityKey === removedIdentityKey)) {
     throw new Error(`${label}.afterRemoval restart rows retain the removed identity.`);
   }
-  const expectedAfterRemovalRows = [...baseline.rows.slice(1), baseline.rows[0]];
+  const expectedAfterRemovalRows = [owner, ...catalog, initialWinner];
   requireEqual(
     JSON.stringify(afterRows),
     JSON.stringify(expectedAfterRemovalRows),
@@ -6649,9 +6656,9 @@ function validateAvailabilityResponseWitness(value, label, expected) {
 }
 
 function validateAvailabilityNavigationCounts(value, rows, label) {
-  requireEqual(value.rowCount, 28, `${label}.rowCount`);
+  requireEqual(value.rowCount, 29, `${label}.rowCount`);
   requireEqual(value.rowCount, rows.length, `${label}.rowCount rows`);
-  requireEqual(value.selectableRowCount, 1, `${label}.selectableRowCount`);
+  requireEqual(value.selectableRowCount, 2, `${label}.selectableRowCount`);
   requireUniqueIdentityArray(
     value.navigationUnavailableIdentityKeys,
     `${label}.navigationUnavailableIdentityKeys`,

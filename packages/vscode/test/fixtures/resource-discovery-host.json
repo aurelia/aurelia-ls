@@ -212,7 +212,7 @@
           "character": 10
         }
       },
-      "excludedAppRootIdentityKey": "typescript-resource:v1:5EsohJa8ZPz7ZfvI5o74H5",
+      "appRootIdentityKey": "typescript-resource:v1:5EsohJa8ZPz7ZfvI5o74H5",
       "projectKeys": [
         "host-alpha",
         "host-beta"
@@ -223,9 +223,90 @@
           "templateIdentityKey": "template-source:v1:ydeLXlnc_mBAQZBxX7Utun",
           "scopes": [
             {
-              "scopeIdentityKey": "template-resource-scope:v1:kQWeKrSZ95gLvmXbZfgHGV",
-              "rowCount": 35,
-              "selectableRowCount": 0,
+              "scopeIdentityKey": "template-resource-scope-variant:v1:4NShGb9sELhKX8di9Me76k",
+              "rowCount": 28,
+              "selectableRowCount": 1,
+              "navigationUnavailableIdentityKeys": [
+                "framework-resource:v1:ao3wTTlYz7gkydrxZPeA8g",
+                "framework-resource:v1:XFZvawNY8tSHKfMrkPYlVR",
+                "framework-resource:v1:JmEwA1AmCPgbpnvMLPw58D",
+                "framework-resource:v1:RALZMjfBSmX4ddzovn5609",
+                "framework-resource:v1:UL6PxX66V_s24aIUucaLCa",
+                "framework-resource:v1:DwQXc67bKMgBxSqvewUPt7",
+                "framework-resource:v1:5Cw0YndFzEBfg1QqTZ3THf",
+                "framework-resource:v1:eKzi7MC8mjUYcxn3I_l2QF",
+                "framework-resource:v1:vHWQn-abkAkcdMFER7dheM",
+                "framework-resource:v1:MbyOB0rd7zRpAU1zntucZZ",
+                "framework-resource:v1:12x4HoZx9h_bPJr4W8YG7k",
+                "framework-resource:v1:mAcTTtBp28SDAMHflblLj8",
+                "framework-resource:v1:D_YoVx1_tZjK_HsBt6baFQ",
+                "framework-resource:v1:rPJTn6pYcjOQz7CXSVpuKX",
+                "framework-resource:v1:yvoliOYVJchBwlnUvNp1aD",
+                "framework-resource:v1:_g9f2vA2KLEKUxsOwmKiES",
+                "framework-resource:v1:4IB3hhpkPsBLdXPWhYVTYa",
+                "framework-resource:v1:jFAQaLC0jv5WKRUG0VbxXT",
+                "framework-resource:v1:R_Xe8kqyXWDMIrY8BVI6IK",
+                "framework-resource:v1:4wil6_SwjRTRbF2z3xrkna",
+                "framework-resource:v1:6C6s6QIhanOjNwqYdwlihR",
+                "framework-resource:v1:A06kH3i292JXWo0jcEDbjL",
+                "framework-resource:v1:QM8wgkWsK5FwRJzQ1PtXju",
+                "framework-resource:v1:0De9lC7RwXvUG4SG4zs2i9",
+                "framework-resource:v1:Ou0ahKqK7IJu4ET65i4CiB",
+                "framework-resource:v1:K4dO4eL0tOG7gaAHMXbADm",
+                "framework-resource:v1:UFcH3lWbZSCC8WaY_-LROr"
+              ],
+              "navigationUnavailableReason": "external-catalog",
+              "definitionName": "shared-plugin-app",
+              "compilationLane": "app-runtime",
+              "source": {
+                "start": 0,
+                "end": 52
+              },
+              "resourceIdentityKeys": [
+                "typescript-resource:v1:5EsohJa8ZPz7ZfvI5o74H5",
+                "framework-resource:v1:ao3wTTlYz7gkydrxZPeA8g",
+                "framework-resource:v1:XFZvawNY8tSHKfMrkPYlVR",
+                "framework-resource:v1:JmEwA1AmCPgbpnvMLPw58D",
+                "framework-resource:v1:RALZMjfBSmX4ddzovn5609",
+                "framework-resource:v1:UL6PxX66V_s24aIUucaLCa",
+                "framework-resource:v1:DwQXc67bKMgBxSqvewUPt7",
+                "framework-resource:v1:5Cw0YndFzEBfg1QqTZ3THf",
+                "framework-resource:v1:eKzi7MC8mjUYcxn3I_l2QF",
+                "framework-resource:v1:vHWQn-abkAkcdMFER7dheM",
+                "framework-resource:v1:MbyOB0rd7zRpAU1zntucZZ",
+                "framework-resource:v1:12x4HoZx9h_bPJr4W8YG7k",
+                "framework-resource:v1:mAcTTtBp28SDAMHflblLj8",
+                "framework-resource:v1:D_YoVx1_tZjK_HsBt6baFQ",
+                "framework-resource:v1:rPJTn6pYcjOQz7CXSVpuKX",
+                "framework-resource:v1:yvoliOYVJchBwlnUvNp1aD",
+                "framework-resource:v1:_g9f2vA2KLEKUxsOwmKiES",
+                "framework-resource:v1:4IB3hhpkPsBLdXPWhYVTYa",
+                "framework-resource:v1:jFAQaLC0jv5WKRUG0VbxXT",
+                "framework-resource:v1:R_Xe8kqyXWDMIrY8BVI6IK",
+                "framework-resource:v1:4wil6_SwjRTRbF2z3xrkna",
+                "framework-resource:v1:6C6s6QIhanOjNwqYdwlihR",
+                "framework-resource:v1:A06kH3i292JXWo0jcEDbjL",
+                "framework-resource:v1:QM8wgkWsK5FwRJzQ1PtXju",
+                "framework-resource:v1:0De9lC7RwXvUG4SG4zs2i9",
+                "framework-resource:v1:Ou0ahKqK7IJu4ET65i4CiB",
+                "framework-resource:v1:K4dO4eL0tOG7gaAHMXbADm",
+                "framework-resource:v1:UFcH3lWbZSCC8WaY_-LROr"
+              ],
+              "mustExcludeResourceIdentityKeys": [
+                "framework-resource:v1:GmDIWXEaclFXDfPZCc5TTZ",
+                "framework-resource:v1:q62Q2pjVSKinxBFgCjCl5s",
+                "framework-resource:v1:vfuHn1iT2Tv8E05WAiRfz9",
+                "framework-resource:v1:aHxO4elfWRr5A7wif0kkIE",
+                "framework-resource:v1:nIsAFXiPczseixTncQhn66",
+                "framework-resource:v1:nZJdZSlr_4dcfHiC5Te-q8",
+                "framework-resource:v1:wLF9HAV7CnLAGIlNstI5lU",
+                "framework-resource:v1:yGFE27i0AA4ZP_MkERXG5F"
+              ]
+            },
+            {
+              "scopeIdentityKey": "template-resource-scope-variant:v1:Fn8sz2YrW25wCrNiKwug5d",
+              "rowCount": 36,
+              "selectableRowCount": 1,
               "navigationUnavailableIdentityKeys": [
                 "framework-resource:v1:ao3wTTlYz7gkydrxZPeA8g",
                 "framework-resource:v1:XFZvawNY8tSHKfMrkPYlVR",
@@ -271,6 +352,7 @@
                 "end": 52
               },
               "resourceIdentityKeys": [
+                "typescript-resource:v1:5EsohJa8ZPz7ZfvI5o74H5",
                 "framework-resource:v1:ao3wTTlYz7gkydrxZPeA8g",
                 "framework-resource:v1:XFZvawNY8tSHKfMrkPYlVR",
                 "framework-resource:v1:JmEwA1AmCPgbpnvMLPw58D",
@@ -308,86 +390,6 @@
                 "framework-resource:v1:yGFE27i0AA4ZP_MkERXG5F"
               ],
               "mustExcludeResourceIdentityKeys": []
-            },
-            {
-              "scopeIdentityKey": "template-resource-scope:v1:sYGd8lgb0DmojJtGcGvScL",
-              "rowCount": 27,
-              "selectableRowCount": 0,
-              "navigationUnavailableIdentityKeys": [
-                "framework-resource:v1:ao3wTTlYz7gkydrxZPeA8g",
-                "framework-resource:v1:XFZvawNY8tSHKfMrkPYlVR",
-                "framework-resource:v1:JmEwA1AmCPgbpnvMLPw58D",
-                "framework-resource:v1:RALZMjfBSmX4ddzovn5609",
-                "framework-resource:v1:UL6PxX66V_s24aIUucaLCa",
-                "framework-resource:v1:DwQXc67bKMgBxSqvewUPt7",
-                "framework-resource:v1:5Cw0YndFzEBfg1QqTZ3THf",
-                "framework-resource:v1:eKzi7MC8mjUYcxn3I_l2QF",
-                "framework-resource:v1:vHWQn-abkAkcdMFER7dheM",
-                "framework-resource:v1:MbyOB0rd7zRpAU1zntucZZ",
-                "framework-resource:v1:12x4HoZx9h_bPJr4W8YG7k",
-                "framework-resource:v1:mAcTTtBp28SDAMHflblLj8",
-                "framework-resource:v1:D_YoVx1_tZjK_HsBt6baFQ",
-                "framework-resource:v1:rPJTn6pYcjOQz7CXSVpuKX",
-                "framework-resource:v1:yvoliOYVJchBwlnUvNp1aD",
-                "framework-resource:v1:_g9f2vA2KLEKUxsOwmKiES",
-                "framework-resource:v1:4IB3hhpkPsBLdXPWhYVTYa",
-                "framework-resource:v1:jFAQaLC0jv5WKRUG0VbxXT",
-                "framework-resource:v1:R_Xe8kqyXWDMIrY8BVI6IK",
-                "framework-resource:v1:4wil6_SwjRTRbF2z3xrkna",
-                "framework-resource:v1:6C6s6QIhanOjNwqYdwlihR",
-                "framework-resource:v1:A06kH3i292JXWo0jcEDbjL",
-                "framework-resource:v1:QM8wgkWsK5FwRJzQ1PtXju",
-                "framework-resource:v1:0De9lC7RwXvUG4SG4zs2i9",
-                "framework-resource:v1:Ou0ahKqK7IJu4ET65i4CiB",
-                "framework-resource:v1:K4dO4eL0tOG7gaAHMXbADm",
-                "framework-resource:v1:UFcH3lWbZSCC8WaY_-LROr"
-              ],
-              "navigationUnavailableReason": "external-catalog",
-              "definitionName": "shared-plugin-app",
-              "compilationLane": "app-runtime",
-              "source": {
-                "start": 0,
-                "end": 52
-              },
-              "resourceIdentityKeys": [
-                "framework-resource:v1:ao3wTTlYz7gkydrxZPeA8g",
-                "framework-resource:v1:XFZvawNY8tSHKfMrkPYlVR",
-                "framework-resource:v1:JmEwA1AmCPgbpnvMLPw58D",
-                "framework-resource:v1:RALZMjfBSmX4ddzovn5609",
-                "framework-resource:v1:UL6PxX66V_s24aIUucaLCa",
-                "framework-resource:v1:DwQXc67bKMgBxSqvewUPt7",
-                "framework-resource:v1:5Cw0YndFzEBfg1QqTZ3THf",
-                "framework-resource:v1:eKzi7MC8mjUYcxn3I_l2QF",
-                "framework-resource:v1:vHWQn-abkAkcdMFER7dheM",
-                "framework-resource:v1:MbyOB0rd7zRpAU1zntucZZ",
-                "framework-resource:v1:12x4HoZx9h_bPJr4W8YG7k",
-                "framework-resource:v1:mAcTTtBp28SDAMHflblLj8",
-                "framework-resource:v1:D_YoVx1_tZjK_HsBt6baFQ",
-                "framework-resource:v1:rPJTn6pYcjOQz7CXSVpuKX",
-                "framework-resource:v1:yvoliOYVJchBwlnUvNp1aD",
-                "framework-resource:v1:_g9f2vA2KLEKUxsOwmKiES",
-                "framework-resource:v1:4IB3hhpkPsBLdXPWhYVTYa",
-                "framework-resource:v1:jFAQaLC0jv5WKRUG0VbxXT",
-                "framework-resource:v1:R_Xe8kqyXWDMIrY8BVI6IK",
-                "framework-resource:v1:4wil6_SwjRTRbF2z3xrkna",
-                "framework-resource:v1:6C6s6QIhanOjNwqYdwlihR",
-                "framework-resource:v1:A06kH3i292JXWo0jcEDbjL",
-                "framework-resource:v1:QM8wgkWsK5FwRJzQ1PtXju",
-                "framework-resource:v1:0De9lC7RwXvUG4SG4zs2i9",
-                "framework-resource:v1:Ou0ahKqK7IJu4ET65i4CiB",
-                "framework-resource:v1:K4dO4eL0tOG7gaAHMXbADm",
-                "framework-resource:v1:UFcH3lWbZSCC8WaY_-LROr"
-              ],
-              "mustExcludeResourceIdentityKeys": [
-                "framework-resource:v1:GmDIWXEaclFXDfPZCc5TTZ",
-                "framework-resource:v1:q62Q2pjVSKinxBFgCjCl5s",
-                "framework-resource:v1:vfuHn1iT2Tv8E05WAiRfz9",
-                "framework-resource:v1:aHxO4elfWRr5A7wif0kkIE",
-                "framework-resource:v1:nIsAFXiPczseixTncQhn66",
-                "framework-resource:v1:nZJdZSlr_4dcfHiC5Te-q8",
-                "framework-resource:v1:wLF9HAV7CnLAGIlNstI5lU",
-                "framework-resource:v1:yGFE27i0AA4ZP_MkERXG5F"
-              ]
             }
           ]
         },
@@ -396,9 +398,9 @@
           "templateIdentityKey": "template-source:v1:aXAp9VL3Etbnnw5m7uZlUx",
           "scopes": [
             {
-              "scopeIdentityKey": "template-resource-scope:v1:DyenXVI3F4LdZsCEbczI_4",
-              "rowCount": 27,
-              "selectableRowCount": 0,
+              "scopeIdentityKey": "template-resource-scope-variant:v1:Rcs6HOIhpFWgvIqNhPXYM3",
+              "rowCount": 28,
+              "selectableRowCount": 1,
               "navigationUnavailableIdentityKeys": [
                 "framework-resource:v1:ao3wTTlYz7gkydrxZPeA8g",
                 "framework-resource:v1:XFZvawNY8tSHKfMrkPYlVR",
@@ -436,6 +438,7 @@
                 "end": 52
               },
               "resourceIdentityKeys": [
+                "typescript-resource:v1:5EsohJa8ZPz7ZfvI5o74H5",
                 "framework-resource:v1:ao3wTTlYz7gkydrxZPeA8g",
                 "framework-resource:v1:XFZvawNY8tSHKfMrkPYlVR",
                 "framework-resource:v1:JmEwA1AmCPgbpnvMLPw58D",
@@ -476,9 +479,9 @@
               ]
             },
             {
-              "scopeIdentityKey": "template-resource-scope:v1:yNEIWOdR2n--gCE9MlTL-T",
-              "rowCount": 35,
-              "selectableRowCount": 0,
+              "scopeIdentityKey": "template-resource-scope-variant:v1:rZ9MDoECLVYAUWGFjfPWRj",
+              "rowCount": 36,
+              "selectableRowCount": 1,
               "navigationUnavailableIdentityKeys": [
                 "framework-resource:v1:ao3wTTlYz7gkydrxZPeA8g",
                 "framework-resource:v1:XFZvawNY8tSHKfMrkPYlVR",
@@ -524,6 +527,7 @@
                 "end": 52
               },
               "resourceIdentityKeys": [
+                "typescript-resource:v1:5EsohJa8ZPz7ZfvI5o74H5",
                 "framework-resource:v1:ao3wTTlYz7gkydrxZPeA8g",
                 "framework-resource:v1:XFZvawNY8tSHKfMrkPYlVR",
                 "framework-resource:v1:JmEwA1AmCPgbpnvMLPw58D",
@@ -1006,7 +1010,7 @@
         "result": "answered",
         "selection": "exact",
         "coverage": "truncated",
-        "rowCount": 27
+        "rowCount": 28
       }
     },
     "openCoverage": {
@@ -1038,7 +1042,7 @@
         "result": "answered",
         "selection": "exact",
         "coverage": "open",
-        "rowCount": 27
+        "rowCount": 28
       }
     },
     "pageDrain": {
@@ -1086,14 +1090,14 @@
           "anchorOffset": 264,
           "cursor": { "line": 6, "character": 29 }
         },
-        "excludedAppRootIdentityKey": "typescript-resource:v1:b079pogsRRexNF_ZxBe0Wk",
+        "appRootIdentityKey": "typescript-resource:v1:b079pogsRRexNF_ZxBe0Wk",
         "baseline": {
           "projectKey": "host-alpha",
           "result": "answered",
           "selection": "exact",
           "coverage": "complete",
-          "rowCount": 28,
-          "selectableRowCount": 1,
+          "rowCount": 29,
+          "selectableRowCount": 2,
           "navigationUnavailableIdentityKeys": [
             "framework-resource:v1:ao3wTTlYz7gkydrxZPeA8g",
             "framework-resource:v1:XFZvawNY8tSHKfMrkPYlVR",
@@ -1124,7 +1128,7 @@
             "framework-resource:v1:UFcH3lWbZSCC8WaY_-LROr"
           ],
           "templateIdentityKey": "template-source:v1:Tkv7BxS6oxVmzjOgIRC496",
-          "scopeIdentityKey": "template-resource-scope:v1:jrk2dmORqV2AsPAQBBOVBN",
+          "scopeIdentityKey": "template-resource-scope-variant:v1:0dKwuntQF7uCnAgWd9xL-e",
           "definitionName": "long-suffix-app",
           "compilationLane": "app-runtime",
           "templateSource": {
@@ -1133,6 +1137,7 @@
             "end": 297
           },
           "rows": [
+            { "identityKey": "typescript-resource:v1:b079pogsRRexNF_ZxBe0Wk", "state": "available", "visibilityKind": "app-root" },
             { "identityKey": "typescript-resource:v1:9FI9Lgdc9qpJlcrJE8OVgA", "state": "available", "visibilityKind": "local" },
             { "identityKey": "framework-resource:v1:ao3wTTlYz7gkydrxZPeA8g", "state": "available", "visibilityKind": "local" },
             { "identityKey": "framework-resource:v1:XFZvawNY8tSHKfMrkPYlVR", "state": "available", "visibilityKind": "local" },
@@ -1180,7 +1185,7 @@
             "selection": "exact",
             "coverage": "complete",
             "templateIdentityKey": "template-source:v1:Tkv7BxS6oxVmzjOgIRC496",
-            "scopeIdentityKey": "template-resource-scope:v1:117AGAh7rKTCWxZX1Ks9NB",
+            "scopeIdentityKey": "template-resource-scope-variant:v1:k8BFGC7S1nzFqrypfltxYl",
             "definitionName": "long-suffix-app",
             "compilationLane": "app-runtime",
             "templateSource": {
@@ -1188,7 +1193,7 @@
               "start": 264,
               "end": 297
             },
-            "rowCount": 28,
+            "rowCount": 29,
             "removed": {
               "identityKey": "typescript-resource:v1:9FI9Lgdc9qpJlcrJE8OVgA",
               "state": "available",
@@ -1200,6 +1205,7 @@
               "visibilityKind": "local"
             },
             "retainedIdentityKeys": [
+              "typescript-resource:v1:b079pogsRRexNF_ZxBe0Wk",
               "framework-resource:v1:ao3wTTlYz7gkydrxZPeA8g",
               "framework-resource:v1:XFZvawNY8tSHKfMrkPYlVR",
               "framework-resource:v1:JmEwA1AmCPgbpnvMLPw58D",
@@ -1231,7 +1237,7 @@
           },
           "retiredBaselineScopeReproof": {
             "requestedProjectKey": "host-alpha",
-            "requestedScopeIdentityKey": "template-resource-scope:v1:jrk2dmORqV2AsPAQBBOVBN",
+            "requestedScopeIdentityKey": "template-resource-scope-variant:v1:0dKwuntQF7uCnAgWd9xL-e",
             "response": {
               "projectKey": "host-alpha",
               "result": "answered",
@@ -1242,7 +1248,7 @@
               "candidates": [
                 {
                   "templateIdentityKey": "template-source:v1:Tkv7BxS6oxVmzjOgIRC496",
-                  "scopeIdentityKey": "template-resource-scope:v1:117AGAh7rKTCWxZX1Ks9NB",
+                  "scopeIdentityKey": "template-resource-scope-variant:v1:k8BFGC7S1nzFqrypfltxYl",
                   "definitionName": "long-suffix-app",
                   "compilationLane": "app-runtime",
                   "source": {
@@ -1273,9 +1279,9 @@
               "result": "answered",
               "selection": "exact",
               "coverage": "complete",
-              "displayText": "long-suffix-app: 28 available runtime resource(s).",
-              "rowCount": 28,
-              "selectableRowCount": 1,
+              "displayText": "long-suffix-app: 29 available runtime resource(s).",
+              "rowCount": 29,
+              "selectableRowCount": 2,
               "navigationUnavailableIdentityKeys": [
                 "framework-resource:v1:ao3wTTlYz7gkydrxZPeA8g",
                 "framework-resource:v1:XFZvawNY8tSHKfMrkPYlVR",
@@ -1307,7 +1313,7 @@
               ],
               "selectedTemplate": {
                 "templateIdentityKey": "template-source:v1:Tkv7BxS6oxVmzjOgIRC496",
-                "scopeIdentityKey": "template-resource-scope:v1:117AGAh7rKTCWxZX1Ks9NB",
+                "scopeIdentityKey": "template-resource-scope-variant:v1:k8BFGC7S1nzFqrypfltxYl",
                 "definitionName": "long-suffix-app",
                 "compilationLane": "app-runtime",
                 "source": {
@@ -1319,7 +1325,7 @@
               "candidates": [
                 {
                   "templateIdentityKey": "template-source:v1:Tkv7BxS6oxVmzjOgIRC496",
-                  "scopeIdentityKey": "template-resource-scope:v1:117AGAh7rKTCWxZX1Ks9NB",
+                  "scopeIdentityKey": "template-resource-scope-variant:v1:k8BFGC7S1nzFqrypfltxYl",
                   "definitionName": "long-suffix-app",
                   "compilationLane": "app-runtime",
                   "source": {
@@ -1330,6 +1336,7 @@
                 }
               ],
               "rows": [
+                { "identityKey": "typescript-resource:v1:b079pogsRRexNF_ZxBe0Wk", "state": "available", "visibilityKind": "app-root" },
                 { "identityKey": "typescript-resource:v1:azpBidTgEqjH8hleJeG8v2", "state": "available", "visibilityKind": "local" },
                 { "identityKey": "framework-resource:v1:ao3wTTlYz7gkydrxZPeA8g", "state": "available", "visibilityKind": "local" },
                 { "identityKey": "framework-resource:v1:XFZvawNY8tSHKfMrkPYlVR", "state": "available", "visibilityKind": "local" },
@@ -1394,7 +1401,7 @@
           },
           "retiredRightOnlyScopeReproof": {
             "requestedProjectKey": "host-alpha",
-            "requestedScopeIdentityKey": "template-resource-scope:v1:117AGAh7rKTCWxZX1Ks9NB",
+            "requestedScopeIdentityKey": "template-resource-scope-variant:v1:k8BFGC7S1nzFqrypfltxYl",
             "response": {
               "projectKey": "host-alpha",
               "result": "answered",
@@ -1405,7 +1412,7 @@
               "candidates": [
                 {
                   "templateIdentityKey": "template-source:v1:Tkv7BxS6oxVmzjOgIRC496",
-                  "scopeIdentityKey": "template-resource-scope:v1:b_7B4CPaLeGYVX6iYBfdsJ",
+                  "scopeIdentityKey": "template-resource-scope-variant:v1:xFoWw15ama1DCntk9IIP7X",
                   "definitionName": "long-suffix-app",
                   "compilationLane": "app-runtime",
                   "source": {
@@ -1436,9 +1443,9 @@
               "result": "answered",
               "selection": "exact",
               "coverage": "complete",
-              "displayText": "long-suffix-app: 28 available runtime resource(s).",
-              "rowCount": 28,
-              "selectableRowCount": 1,
+              "displayText": "long-suffix-app: 29 available runtime resource(s).",
+              "rowCount": 29,
+              "selectableRowCount": 2,
               "navigationUnavailableIdentityKeys": [
                 "framework-resource:v1:ao3wTTlYz7gkydrxZPeA8g",
                 "framework-resource:v1:XFZvawNY8tSHKfMrkPYlVR",
@@ -1470,7 +1477,7 @@
               ],
               "selectedTemplate": {
                 "templateIdentityKey": "template-source:v1:Tkv7BxS6oxVmzjOgIRC496",
-                "scopeIdentityKey": "template-resource-scope:v1:b_7B4CPaLeGYVX6iYBfdsJ",
+                "scopeIdentityKey": "template-resource-scope-variant:v1:xFoWw15ama1DCntk9IIP7X",
                 "definitionName": "long-suffix-app",
                 "compilationLane": "app-runtime",
                 "source": {
@@ -1482,7 +1489,7 @@
               "candidates": [
                 {
                   "templateIdentityKey": "template-source:v1:Tkv7BxS6oxVmzjOgIRC496",
-                  "scopeIdentityKey": "template-resource-scope:v1:b_7B4CPaLeGYVX6iYBfdsJ",
+                  "scopeIdentityKey": "template-resource-scope-variant:v1:xFoWw15ama1DCntk9IIP7X",
                   "definitionName": "long-suffix-app",
                   "compilationLane": "app-runtime",
                   "source": {
@@ -1493,6 +1500,7 @@
                 }
               ],
               "rows": [
+                { "identityKey": "typescript-resource:v1:b079pogsRRexNF_ZxBe0Wk", "state": "available", "visibilityKind": "app-root" },
                 { "identityKey": "framework-resource:v1:ao3wTTlYz7gkydrxZPeA8g", "state": "available", "visibilityKind": "local" },
                 { "identityKey": "framework-resource:v1:XFZvawNY8tSHKfMrkPYlVR", "state": "available", "visibilityKind": "local" },
                 { "identityKey": "framework-resource:v1:JmEwA1AmCPgbpnvMLPw58D", "state": "available", "visibilityKind": "local" },
