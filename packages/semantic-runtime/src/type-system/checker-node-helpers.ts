@@ -54,6 +54,12 @@ export function firstSymbolDeclaration(symbol: ts.Symbol): ts.Declaration | null
   return symbol.valueDeclaration ?? symbol.declarations?.[0] ?? null;
 }
 
+/** Use the checker that supplied this access, not an importing project's
+ * potentially different view of a getter inherited from another package. */
+export function checkerPropertyReceiverType(checker: ts.TypeChecker, access: ts.PropertyAccessExpression): ts.Type {
+  return checker.getTypeAtLocation(access.expression);
+}
+
 /** Resolve a property symbol through the declared type first, then TypeScript's apparent-type surface. */
 export function checkerPropertySymbol(
   checker: ts.TypeChecker,
