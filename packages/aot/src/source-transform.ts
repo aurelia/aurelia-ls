@@ -23,9 +23,11 @@ export const AOT_RUNTIME_MODULE_SPECIFIER = AOT_COMPILER_PATCH_RUNTIME_MODULE_ID
  */
 export function resourceImportBindingsMatch(
   path: string, source: string, output: string, specifiers: ReadonlySet<string>,
+  requiredLocals: readonly string[] = [],
 ): boolean {
   const expected = importBindings(path, source);
   const actual = importBindings('output.js', output);
+  if (requiredLocals.some(local => !expected.has(local) || !actual.has(local))) return false;
   const matched = new Set<string>();
   for (const [local, binding] of expected) {
     if (!specifiers.has(binding.specifier)) continue;

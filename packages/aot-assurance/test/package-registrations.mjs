@@ -225,6 +225,58 @@ test('a late import rewrite or replacement source fails after package resolution
   await assert.rejects(deliver(app, 'strict', { plugin: replaceSource }), /differs from the admitted AOT build input/u);
 });
 
+test('a live sibling import does not stand in for the selected registration binding', async t => {
+  const app = await stage(t, false);
+  await app.author('named');
+  await writeFile(app.entry, app.original + "\nexport const info = 'card kit';");
+  const carrier = app.file('board-app.ts');
+  await writeFile(carrier, (await readFile(carrier, 'utf8'))
+    .replace('{ ReleaseCard }', '{ ReleaseCard, info }') + '\ndocument.title = info;');
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  await deliver(app, 'strict');
+  assert.deepEqual((await read(browser, app.root)).owner, ['Package card']);
+  const plugin = {
+    name: 'retain-info-only',
+    enforce: 'post',
+    transform(code, id) {
+      if (resolve(id) === carrier) {
+        return "import { ReleaseCard as Alternate } from " + JSON.stringify(app.other.replaceAll('\\', '/')) + ";\n"
+          + code.replace(/ReleaseCard\s*,/u, '').replaceAll('ReleaseCard', 'Alternate');
+      }
+    },
+  };
+  await deliver(app, 'jit', { plugin });
+  assert.deepEqual((await read(browser, app.root)).owner, ['']);
+  await assert.rejects(deliver(app, 'strict', { plugin }), /emitted binding of a package resource changed/u);
+});
+
+test('a resource inside a package uses the same name producer in the evaluator and Vite', async t => {
+  const app = await stage(t, false);
+  await app.author('named');
+  await writeFile(app.file('board-app.html'), '<release-card></release-card><other-card></other-card>');
+  const manifest = resolve(app.kit, 'package.json');
+  const pkg = JSON.parse(await readFile(manifest, 'utf8'));
+  const ids = resolve(app.kit, 'src/ids.js');
+  const alt = resolve(app.kit, 'src/alt.js');
+  await writeFile(ids, "export const key='release-card';");
+  await writeFile(alt, "export const key='other-card';");
+  await writeFile(app.entry, "import { key } from './ids.js';\n" + app.original.replace("'release-card'", 'key'));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const mode of ['jit', 'strict']) {
+    await deliver(app, mode);
+    assert.deepEqual((await read(browser, app.root)).owner, ['Package card', '']);
+  }
+  for (const browserMap of [false, true]) {
+    if (browserMap) await writeFile(manifest, JSON.stringify({ ...pkg, browser: { './src/ids.js': './src/alt.js' } }));
+    const alias = browserMap ? {} : { './ids.js': alt };
+    await deliver(app, 'jit', { alias });
+    assert.deepEqual((await read(browser, app.root)).owner, ['', 'Package card']);
+    await assert.rejects(deliver(app, 'strict', { alias }), /Cannot verify resource '\.\/ids\.js'.*index\.js.*ids\.js.*alt\.js/u);
+  }
+});
+
 test('a barrel cannot authorize its leaf and a no-op registration cannot conceal a replacement', async t => {
   const app = await stage(t);
   await app.author('namespace');

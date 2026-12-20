@@ -154,6 +154,12 @@ export class StaticProjectEvaluationSourceResult {
     readonly origins: readonly StaticProjectEvaluationSourceOrigin[] = [],
     /** Resolver-owned package identity; independent from authored project ownership and editability. */
     readonly packageOrigin: ResolvedEvaluationModuleOrigin | null = null,
+    /** Resolved runtime bindings, not the checker's declaration targets or another host's guesses. */
+    readonly linkedImports: readonly {
+      readonly localName: string;
+      readonly moduleSpecifier: string;
+      readonly targetModuleKey: string;
+    }[] = [],
   ) {}
 }
 
@@ -285,6 +291,7 @@ export class StaticProjectEvaluationResult {
           source.unresolvedModules,
           source.origins,
           source.packageOrigin,
+          source.linkedImports,
         )
       : source);
     const forkedInvocationsBySourceIdentity = new Map<StaticInvocationOccurrence, StaticInvocationOccurrence>();
@@ -1389,7 +1396,7 @@ class StaticProjectEvaluationFrame {
       ).evaluateEntries(entryModuleKeys),
       (result) => result.modules.size,
     );
-    this.publishGraphResults(graphEvaluation, build.graph.readModules(), unresolvedByEntry);
+    this.publishGraphResults(graphEvaluation, build.graph, unresolvedByEntry);
     this.publishMissingEntryResults(entries, build, unresolvedByEntry);
     return new StaticProjectEvaluationResult(this.project, this.sources, [...graphEvaluation.modules.keys()], {
       totalMilliseconds: performance.now() - this.started,
@@ -1425,15 +1432,16 @@ class StaticProjectEvaluationFrame {
 
   private publishGraphResults(
     graphEvaluation: StaticModuleGraphEvaluationResult,
-    graphModules: readonly EvaluationModuleRecord[],
+    graph: EvaluationModuleGraph,
     unresolvedByEntry: ReadonlyMap<string, readonly EvaluationModuleResolutionOpen[]>,
   ): void {
+    const graphModules = graph.readModules();
     measureStaticProjectEvaluationPhase(
       this.phases,
       'result-publication',
       () => {
         for (const graphRecord of graphModules) {
-          this.publishGraphRecord(graphEvaluation, graphRecord, unresolvedByEntry);
+          this.publishGraphRecord(graphEvaluation, graph, graphRecord, unresolvedByEntry);
         }
       },
       () => graphModules.length,
@@ -1442,6 +1450,7 @@ class StaticProjectEvaluationFrame {
 
   private publishGraphRecord(
     graphEvaluation: StaticModuleGraphEvaluationResult,
+    graph: EvaluationModuleGraph,
     graphRecord: EvaluationModuleRecord,
     unresolvedByEntry: ReadonlyMap<string, readonly EvaluationModuleResolutionOpen[]>,
   ): void {
@@ -1484,6 +1493,11 @@ class StaticProjectEvaluationFrame {
       unresolvedByEntry.get(graphModuleKey) ?? [],
       this.originsForModule(graphModuleKey),
       this.host.readPackageOrigin(graphModuleKey),
+      graphRecord.imports.flatMap(({ localName, moduleSpecifier, resolutionMode }) => {
+        if (localName == null) return [];
+        const targetModuleKey = graph.readLinkedModule(graphRecord.moduleKey, moduleSpecifier, resolutionMode);
+        return targetModuleKey == null ? [] : [{ localName, moduleSpecifier, targetModuleKey }];
+      }),
     ));
   }
 
@@ -1621,6 +1635,7 @@ class StaticProjectEvaluationFrame {
       existing.unresolvedModules,
       this.originsForModule(moduleKey),
       existing.packageOrigin,
+      existing.linkedImports,
     );
     const index = this.sources.indexOf(existing);
     if (index !== -1) {

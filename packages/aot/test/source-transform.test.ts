@@ -20,6 +20,13 @@ describe('AOT source transform', () => {
     expect(match(emitted.replace('Card as C', 'Other as C'))).toBe(false);
     expect(match(emitted.replace('* as kit from ', ''))).toBe(false);
     expect(match(emitted.replace('@demo/kit', 'replacement') + "import '@demo/kit';")).toBe(false);
+    const cohort = (delivery: string) => resourceImportBindingsMatch(
+      'board.ts', "import {Card as C, info, Options} from '@demo/cards'; let x: Options;",
+      delivery, new Set(['@demo/cards']), ['C'],
+    );
+    expect(cohort("import {Card as C, info} from '@demo/cards';")).toBe(true);
+    expect(cohort("import {info} from '@demo/cards';")).toBe(false);
+    expect(cohort("import {Card as C} from '@other'; import {info} from '@demo/cards';")).toBe(false);
   });
 
   it('attaches distinct compiler payloads after decorator and static targets without rewriting metadata', () => {

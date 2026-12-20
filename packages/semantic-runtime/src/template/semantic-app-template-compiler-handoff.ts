@@ -14,6 +14,8 @@ import {
 import type { KernelStore } from '../kernel/store.js';
 import type { AddressHandle, IdentityHandle, ProductHandle } from '../kernel/handles.js';
 import { SourceFileRole } from '../kernel/address.js';
+import { OpenSeamReasonKind } from '../kernel/open-seam.js';
+import { compilerResourceOperands, type CompilerResourceImport } from './compiler-resource-operands.js';
 import { ResourceProductDetails } from '../resources/product-details.js';
 import { ResourceDefinitionKind } from '../resources/resource-kind.js';
 import type { HtmlTemplateDefinitionDeclaration } from '../resources/html-template-metadata.js';
@@ -157,11 +159,7 @@ export class SemanticAppTemplateCompilerHandoffBatch {
       readonly demand: string;
     } | null,
     /** Script imports required by compiler registrations. No specifier means a direct edge was not proven. */
-    readonly compilerResourceImports: readonly {
-      readonly importer: string;
-      readonly specifier: string | null;
-      readonly sourcePath: string;
-    }[],
+    readonly compilerResourceImports: readonly CompilerResourceImport[],
     /** Controller.createWatchers parser calls that remain after template compilation. */
     readonly watcherExpressions: readonly TemplateCompilerRuntimeExpressionEntry[],
   ) {}
@@ -272,6 +270,12 @@ export function materializeSemanticAppTemplateCompilerHandoffs(
   const matchedPaths = new Set(requestedPaths.filter((filePath) =>
     selectedResources.some((resource) => resourceMatchesPath(app, resource, filePath, store))
   ));
+  const inputs = compilerResourceInputs(emission, selectedResources, store);
+  const unavailableInput = refusal ?? (!inputs.open ? null : {
+    state: TemplateCompilerCompiledHandoffState.Open,
+    kind: 'resource-input-open',
+    summary: inputs.open,
+  } as const);
   const run = app.runtime.computationLifecycle.begin({
     kind: 'semantic-app-template-compiler-handoff',
     reconciliationKey: `${app.project.projectKey}:template-compiler-handoff`,
@@ -280,7 +284,7 @@ export function materializeSemanticAppTemplateCompilerHandoffs(
   try {
     const hasRegistry = ownerRegistryLookup(emission.typeSystem.evaluation);
     const preparations = resources.map((resource, ordinal) => {
-      const blocked = refusal ?? (hasRegistry(resource.compilation.definition) ? {
+      const blocked = unavailableInput ?? (hasRegistry(resource.compilation.definition) ? {
         state: TemplateCompilerCompiledHandoffState.Open,
         kind: 'owner-registry-unverified',
         summary: 'The component provides a custom register function. Verify its compiler resources before precompiling this template.',
@@ -310,11 +314,11 @@ export function materializeSemanticAppTemplateCompilerHandoffs(
       });
     }
     // With no resource to carry the refusal, compiler replacement still needs the negative evidence.
-    if (resources.length === 0 && refusal != null) {
+    if (resources.length === 0 && unavailableInput != null) {
       cohortReasons.push({
         reasonKind: RuntimeRegistrationRequirementReasonKind.CompilerHandoffUnavailable,
-        summary: refusal.summary,
-        stableKeys: [refusal.kind],
+        summary: unavailableInput.summary,
+        stableKeys: [unavailableInput.kind],
       });
     }
     const { requirements, watcherExpressions } = projectSemanticAppRuntimeRegistrationRequirements(
@@ -323,7 +327,8 @@ export function materializeSemanticAppTemplateCompilerHandoffs(
       store,
       cohortReasons,
     );
-    const inputs = compilerResourceInputs(emission, selectedResources, store, requirements);
+    const runtimeDemand = requirements.resources.reasons.find(reason =>
+      reason.reasonKind === RuntimeRegistrationRequirementReasonKind.RuntimeTemplateCompilationRequired);
     const batch = new SemanticAppTemplateCompilerHandoffBatch(
       materialized.map((entry): SemanticAppTemplateCompilerHandoffResource => ({
         ...entry.handoff,
@@ -335,7 +340,8 @@ export function materializeSemanticAppTemplateCompilerHandoffs(
       requestedPaths.filter((filePath) => !matchedPaths.has(filePath)),
       requirements,
       inputs.sourcePaths,
-      inputs.potentialRuntimeContentHook,
+      runtimeDemand && inputs.potentialRuntimeContentHook
+        ? { ...inputs.potentialRuntimeContentHook, demand: runtimeDemand.summary } : null,
       inputs.packageImports,
       watcherExpressions,
     );
@@ -352,7 +358,7 @@ function* reachedRegistrations(emission: AureliaAppWorldProjectEmission) {
       if (step.executionOrdinal == null) continue;
       for (const admission of step.registrationAdmissions) {
         const value = admission.registeredValue?.evaluatedValue;
-        if (value != null) yield { source: source.admission.path, value };
+        yield { source: source.admission.path, value, admission };
       }
     }
   }
@@ -367,8 +373,15 @@ function compilerInputRefusal(app: SemanticApp, emission: AureliaAppWorldProject
   } as const;
   // An unknown global key can also turn a plain element into a resource in
   // another component. Do not rely on a positive lookup to detect this case.
-  for (const { source, value } of reachedRegistrations(emission)) {
-    if (value.kind !== EvaluationValueKind.Class || !registrationKeyPressure(value).length) continue;
+  for (const { source, value, admission } of reachedRegistrations(emission)) {
+    if (admission.openSeams.some(open => open.reasonKinds.includes(OpenSeamReasonKind.StaticEvaluationDynamicMutation))) {
+      return {
+        state: TemplateCompilerCompiledHandoffState.Open,
+        kind: 'registration-key-open',
+        summary: `A possible write leaves a registration in '${source}' open. Use a static registration or JIT.`,
+      } as const;
+    }
+    if (value?.kind !== EvaluationValueKind.Class || !registrationKeyPressure(value).length) continue;
     return {
       state: TemplateCompilerCompiledHandoffState.Open,
       kind: 'registration-key-open',
@@ -420,7 +433,6 @@ function compilerResourceInputs(
   emission: AureliaAppWorldProjectEmission,
   resources: readonly TemplateResourceRuntimeAnalysisEmission[],
   store: KernelStore,
-  requirements: SemanticAppRuntimeRegistrationRequirements,
 ) {
   const scopes = new Set<TemplateResourceScope>();
   const definitions = new Set<ProductHandle>();
@@ -463,10 +475,15 @@ function compilerResourceInputs(
   }
   // A registered element with no template of its own can still run processContent. Look up
   // visible application definitions, not just emitted handoffs or similarly named source methods.
-  const runtimeDemand = requirements.resources.reasons.find(reason =>
-    reason.reasonKind === RuntimeRegistrationRequirementReasonKind.RuntimeTemplateCompilationRequired);
-  let potentialRuntimeContentHook: SemanticAppTemplateCompilerHandoffBatch['potentialRuntimeContentHook'] = null;
-  const imports = new Map<string, SemanticAppTemplateCompilerHandoffBatch['compilerResourceImports'][number]>();
+  let potentialRuntimeContentHook: { resourceName: string; source: SemanticSourceReference | null } | null = null;
+  const imports = new Map<string, CompilerResourceImport>();
+  const addImport = (edge: CompilerResourceImport) => {
+    const key = JSON.stringify([edge.importer, edge.specifier, edge.sourcePath]);
+    const previous = imports.get(key);
+    if (!previous || !previous.localName) imports.set(key, edge);
+    else if (edge.localName && previous.localName !== edge.localName) imports.set(key + edge.localName, edge);
+  };
+  const operands = compilerResourceOperands(emission.preTemplate.evaluation, emission.resources, paths, addImport);
   // Associate a shipped resource with the consuming registration, not every
   // import of its module. Sibling consumers can import the same type solely
   // for annotations; that import need not survive the build.
@@ -487,16 +504,12 @@ function compilerResourceInputs(
     // A package barrel may supply a class from another module. Absence of
     // direct import evidence must not silently authorize that leaf.
     for (const specifier of edges.length ? edges.map(edge => edge.moduleSpecifier) : [null]) {
-      imports.set(JSON.stringify([importer, specifier, sourcePath]), { importer, specifier, sourcePath });
+      addImport({ importer, specifier, sourcePath });
     }
   };
-  for (const { source, value } of reachedRegistrations(emission)) {
-    if (value.kind === EvaluationValueKind.ModuleNamespace) {
-      requireImport(path.resolve(emission.project.rootDir, source), path.resolve(emission.project.rootDir, value.moduleKey));
-    }
-  }
   for (const attachment of emission.resources.readDefinitionSourceAttachments()) {
     if (!definitions.has(attachment.definitionProductHandle) && !headers.has(attachment.headerProductHandle)) continue;
+    operands.definition(attachment);
     const definition = store.readProductDetail(ResourceProductDetails.Definition, attachment.definitionProductHandle);
     if (attachment.carrier != null) {
       const owner = attachment.carrier.sourceFilePath;
@@ -514,12 +527,11 @@ function compilerResourceInputs(
         }
       }
     }
-    if (runtimeDemand != null && potentialRuntimeContentHook == null) {
+    if (potentialRuntimeContentHook == null) {
       if (definition?.type === ResourceDefinitionKind.CustomElement && definition.processContent != null) {
         potentialRuntimeContentHook = {
           resourceName: definition.name,
           source: sourceReference(store, definition.processContent.addressHandle ?? definition.sourceAddressHandle),
-          demand: runtimeDemand.summary,
         };
       }
     }
@@ -528,7 +540,13 @@ function compilerResourceInputs(
       if (span != null) paths.add(span.sourceFilePath);
     }
   }
-  return { sourcePaths: [...paths].sort(), packageImports: [...imports.values()], potentialRuntimeContentHook };
+  for (const { source, value, admission } of reachedRegistrations(emission)) {
+    if (value != null) operands.registration(admission.sourceNode, value);
+    if (value?.kind === EvaluationValueKind.ModuleNamespace) {
+      requireImport(path.resolve(emission.project.rootDir, source), path.resolve(emission.project.rootDir, value.moduleKey));
+    }
+  }
+  return { sourcePaths: [...paths].sort(), packageImports: [...imports.values()], potentialRuntimeContentHook, open: operands.open };
 }
 
 function resourceAddress(

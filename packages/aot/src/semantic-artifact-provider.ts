@@ -469,7 +469,10 @@ export class SemanticAotBuildSession {
   }
 
   /** Runtime edges whose resolution the delivery host must corroborate before publishing. */
-  public packageImportsFor(request: SemanticAotTemplateRequest) {
+  public packageImportsFor(request: SemanticAotTemplateRequest): {
+    readonly imports: readonly CompilerResourceImport[];
+    matchesScriptBindings(code: string): boolean;
+  } | null {
     if (!this.#packageImports.size) return null;
     const key = canonicalPath(request.sourcePath);
     const imports = this.#packageImports.get(key);
@@ -479,7 +482,8 @@ export class SemanticAotBuildSession {
     return {
       imports: Object.freeze(imports),
       matchesScriptBindings: (code: string) => source != null
-        && resourceImportBindingsMatch(request.sourcePath, source, code, specifiers),
+        && resourceImportBindingsMatch(request.sourcePath, source, code, specifiers,
+          imports.flatMap(edge => edge.localName == null ? [] : [edge.localName])),
     };
   }
 
