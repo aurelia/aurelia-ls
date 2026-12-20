@@ -176,6 +176,28 @@ test('do not freeze a static header before its authored writes; inspect controll
   }
 });
 
+test('an aliased template still needs an independent text input when the app reads the markup', async t => {
+  const { write, deliver, both } = await stage(t);
+  const template = '<p>Dispatch: ${text}</p>';
+  await write('card.html', template);
+  const source = `import {customElement} from 'aurelia';
+import view from './card.html';
+const template = view;
+@customElement({name:'board-app', template})
+export class BoardApp {
+  text='App';
+  attached() { window.keys = [typeof template, template.slice(0, 3)]; }
+}`;
+  const view = text => ({ light: 'Dispatch: ' + text, shadow: null, keys: ['string', '<p>'] });
+  const result = { initial: view('App'), updated: view('Changed') };
+  await write('board-app.ts', source);
+  assert.deepEqual(await deliver('jit'), result);
+  await assert.rejects(deliver('strict'), /board-app\.ts:\d+:\d+.*DOM template.*\?raw/);
+  await write('board-app.ts', "import raw from './card.html?raw';\n"
+    + source.replace('typeof template, template.slice', 'typeof raw, raw.slice'));
+  await both(result);
+});
+
 test('the restore control changes the consumed definition, not an inert field of a rendered patch', async t => {
   const { root, file, write, browser } = await stage(t);
   await write('board-app.ts', board('', '<p>${text}</p>', '[]'));

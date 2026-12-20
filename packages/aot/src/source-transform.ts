@@ -1,18 +1,11 @@
 import { createHash } from 'node:crypto';
-import path from 'node:path';
 
-import type { SemanticApp } from '@aurelia-ls/semantic-runtime';
-import {
-  CustomElementTemplateModuleRole,
-  ResourceCarrierKind,
-  type TemplateCompilerCompiledHandoffValue,
-} from '@aurelia-ls/semantic-runtime/browser-template';
+import { ResourceCarrierKind } from '@aurelia-ls/semantic-runtime/browser-template';
 import MagicString from 'magic-string';
 import ts from 'typescript';
 
 import { AOT_COMPILER_PATCH_RUNTIME_MODULE_ID } from './compiler-patch-runtime-module.js';
-import { diagnosticSiteForText } from './compilation-diagnostics.js';
-import { AotArtifactError, type AotRawSourceMap } from './template-module-emitter.js';
+import type { AotRawSourceMap } from './template-module-emitter.js';
 
 export const AOT_RUNTIME_MODULE_SPECIFIER = AOT_COMPILER_PATCH_RUNTIME_MODULE_ID;
 
@@ -55,68 +48,6 @@ function importBindings(path: string, text: string) {
     }
   }
   return result;
-}
-
-/**
- * The bridge's default export is a DOM template, not the HTML loader's string. Check additional
- * consumers of the exact carrier import on the owning checker before retiring that generation.
- */
-export function assertTemplateValueUse(
-  typeSystem: SemanticApp['emission']['typeSystem'],
-  handoff: TemplateCompilerCompiledHandoffValue,
-): void {
-  const attachment = handoff.address.sourceAttachment;
-  if (attachment?.templateModuleRole !== CustomElementTemplateModuleRole.TemplateValue
-    || attachment.templateSource == null) return;
-  const file = attachment.carrier.sourceFilePath;
-  const owner = typeSystem.forSourceFile(file);
-  const source = owner.readProgramSourceFileByHostPath(file);
-  if (source == null) return;
-  const imports = new Map<string, ts.Symbol>();
-  for (const statement of source.statements) {
-    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)
-      || statement.importClause?.isTypeOnly !== false) continue;
-    const specifier = statement.moduleSpecifier.text;
-    if (!specifier.startsWith('.') && !path.isAbsolute(specifier)) continue;
-    if (path.relative(attachment.templateSource.sourceFilePath, path.resolve(path.dirname(file), specifier))) continue;
-    const { name, namedBindings } = statement.importClause;
-    const local = name ?? (namedBindings != null && ts.isNamedImports(namedBindings)
-      ? namedBindings.elements.find(element => !element.isTypeOnly && element.propertyName?.text === 'default')?.name
-      : undefined);
-    if (local == null) continue;
-    const symbol = owner.checker.getSymbolAtLocation(local);
-    if (symbol != null) imports.set(local.text, symbol);
-  }
-  if (imports.size === 0) return;
-
-  const { carrier } = attachment;
-  let templateUse = false;
-  let additional: ts.Identifier | undefined;
-  const visit = (node: ts.Node): void => {
-    if (ts.isImportDeclaration(node) || ts.isTypeNode(node)) return;
-    if (ts.isIdentifier(node) && imports.has(node.text)) {
-      const parent = node.parent;
-      const symbol = ts.isShorthandPropertyAssignment(parent)
-        ? owner.checker.getShorthandAssignmentValueSymbol(parent)
-        : owner.checker.getSymbolAtLocation(node);
-      if (symbol !== imports.get(node.text)) return;
-      if (node.getStart(source) >= carrier.start && node.end <= carrier.end
-        && (ts.isShorthandPropertyAssignment(parent) || ts.isPropertyAssignment(parent) && parent.initializer === node)
-        && (ts.isIdentifier(parent.name) || ts.isStringLiteral(parent.name)) && parent.name.text === 'template') {
-        templateUse = true;
-      } else {
-        additional ??= node;
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  if (!templateUse || additional == null) return;
-  const site = diagnosticSiteForText(file, source.text, additional.getStart(source), additional.end);
-  throw new AotArtifactError('AOT_ARTIFACT_UNSUPPORTED_VALUE',
-    `${site.label}: '${additional.text}' also consumes the compiled template for '${handoff.resourceName}'. `
-      + 'Its default export is a DOM template, not an HTML string. Use a separate ?raw import for independent text.',
-    file, site);
 }
 
 export type AotSourceTransformErrorCode =

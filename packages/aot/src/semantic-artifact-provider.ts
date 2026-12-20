@@ -53,13 +53,13 @@ import {
 import {
   AotSourceTransformEmitter,
   AotSourceTransformError,
-  assertTemplateValueUse,
   resourceImportBindingsMatch,
   type AotSourceTransformArtifact,
   type AotSourceTransformBrowserFacadePlan,
   type AotSourceTransformConfigurationPlan,
   type AotSourceTransformResourcePlan,
 } from './source-transform.js';
+import { assertTemplateValueUse } from './template-value-uses.js';
 import {
   emitRuntimeConfiguration,
   AotRuntimeConfigurationPlan,
