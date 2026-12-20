@@ -77,6 +77,11 @@ test.each(['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2', 'master-af62886741', FREEZE
     for (const suffix of ['extra', 'other()', ')', '+']) {
       expect(ExpressionParseResultInspector.isCompleted(parser.parse('new Entry ' + suffix)), suffix).toBe(!modern);
     }
+    expect(parser.parse('new Entry @')).toMatchObject({ frameworkErrorCode: 'AUR0168' });
+    expect(parser.parse('new Entry "unfinished')).toMatchObject({ frameworkErrorCode: 'AUR0165' });
+    for (const partial of ['new Entry(', 'new Entry(a, b', '[x,,', '[x,,y].join(" of "']) {
+      expect(ExpressionParseResultInspector.isCompleted(parser.parse(partial)), partial).toBe(false);
+    }
     expect(parser.parse('new Entry && (fallback)')).toMatchObject({
       ast: { $kind: modern ? 'Binary' : 'CallFunction' },
     });

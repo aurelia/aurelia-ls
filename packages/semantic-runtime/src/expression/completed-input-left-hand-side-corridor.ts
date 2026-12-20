@@ -122,6 +122,14 @@ export class CompletedInputLeftHandSideCorridor {
 
     let args: IsAssign[] = [];
     const tail = this.state.peekToken();
+    // RC's extra advance consumes a token, not a scanner failure.
+    if (tail.type === TokenType.Unknown || tail.unterminated) {
+      return this.state.failures.error(
+        tail.unterminated ? 'Unterminated string literal' : 'Unexpected character after constructor',
+        tail,
+        tail.unterminated ? ExpressionFrameworkErrorCode.ParseUnterminatedString : ExpressionFrameworkErrorCode.ParseUnexpectedCharacter,
+      );
+    }
     const consequence = this.bareConstructorConsequence(tail);
     if (tail.type === TokenType.OpenParen) {
       const parsedArgs = this.parseArguments();
@@ -195,8 +203,9 @@ export class CompletedInputLeftHandSideCorridor {
     this.state.restoreCheckpoint(checkpoint);
     if (owner == null && next.type === TokenType.EOF && binary) return 'trailing-operator';
     const iteratorSeparator = !this.deps.propertyInput() && token.type === TokenType.Semicolon && owner == null;
-    if (owner == null && !iteratorSeparator && !conditional && !binary
-      && token.type !== TokenType.Question && token.type !== TokenType.Bar && token.type !== TokenType.Ampersand
+    const stray = separator || token.type === TokenType.Identifier || hasTokenFlag(token.type, TokenFlags.Literal)
+      || token.type === TokenType.CloseParen || token.type === TokenType.CloseBracket || token.type === TokenType.CloseBrace;
+    if (owner == null && stray && !iteratorSeparator
       && (next.type === TokenType.EOF || next.type === TokenType.OpenParen)) return 'trailing-token';
     if (!separator && !conditional && !binary && token.type !== TokenType.Question
       && token.type !== TokenType.Bar && token.type !== TokenType.Ampersand) return null;
