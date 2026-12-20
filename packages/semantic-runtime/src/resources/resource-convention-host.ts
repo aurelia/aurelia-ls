@@ -53,17 +53,24 @@ export function collectPreprocessHostSites(
       if (!edge || edge.name !== conventions || !edge.manifest) return null;
       const method = owner.readProgramResolvedSignature(call)?.getDeclaration();
       if (!method || !ts.isFunctionDeclaration(method) || method.name?.text !== api) return null;
-      const root = path.dirname(edge.manifest);
       const declared = canonicalTypeSystemPath(method.getSourceFile().fileName);
-      if (declared !== canonicalTypeSystemPath(path.join(root, 'dist/types', stem + '.d.ts'))
-        && declared !== canonicalTypeSystemPath(path.join(root, 'src', stem + '.ts'))) return null;
-      return { api, edge, method };
+      function declares(manifest: string) {
+        const root = path.dirname(manifest);
+        return declared === canonicalTypeSystemPath(path.join(root, 'dist/types', stem + '.d.ts'))
+          || declared === canonicalTypeSystemPath(path.join(root, 'src', stem + '.ts'));
+      }
+      // TS may use the first declaration tree for every package with the
+      // same package ID. Retain the authored call, not the peer's signature.
+      const redirected = !declares(edge.manifest);
+      if (redirected && !edges.some(peer => peer.name === conventions && peer.version === edge.version
+        && peer.manifest && declares(peer.manifest))) return null;
+      return { api, edge, method, redirected };
     }
 
     function inspect(call: ts.CallExpression): void {
       const direct = provider(call);
       if (!direct || direct.api === 'preprocessOptions') return;
-      const { api, edge, method } = direct;
+      const { api, edge, method, redirected } = direct;
       function selected(id: string) {
         const rule = selection.rules.find(row => row.id === id);
         if (rule?.basis !== 'installed' || rule.state !== 'unknown') return rule;
@@ -78,7 +85,10 @@ export function collectPreprocessHostSites(
       ): void {
         const rule = selected(id);
         if (!rule) return;
-        const open = uncertain ?? (rule.state === 'unknown' ? rule.explanation : null);
+        const open = uncertain ?? (rule.state === 'unknown' ? rule.explanation
+          : redirected && rule.basis === 'installed' && edge.build?.state !== 'matched'
+            ? 'The checker selected a different copy of plugin-conventions. Verify this importer’s implementation.'
+            : null);
         const value = open == null ? rule.state : 'unknown';
         rows.push({
           rule: id, filePath, start: site.getStart(), end: site.end, value,
@@ -97,7 +107,10 @@ export function collectPreprocessHostSites(
           && third.type.typeName.text === 'IFileUnitHost' && !third.questionToken ? true
           : third && (third.questionToken || third.initializer) && method.parameters.length === 4 ? false : null;
         const rule = selected('conventions-file-host');
-        const conflict = rule?.basis === 'installed' && rule.state !== 'unknown' && host !== (rule.state === 'enabled');
+        const conflict = rule?.basis === 'installed' && rule.state !== 'unknown'
+          && (redirected ? edge.build?.state === 'matched' && edge.declarationIssues?.some(file =>
+            file === 'dist/types/index.d.ts' || file === 'dist/types/preprocess.d.ts')
+            : host !== (rule.state === 'enabled'));
         emit('conventions-file-host', site,
           omitted ? 'preprocess uses the default Node file checks when no third argument is supplied.'
             : viaNode ? 'The /node subpath is unavailable. preprocess expects fileExists and readFile callbacks, not a host.'
