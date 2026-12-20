@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { z } from 'zod/v4';
-import { LATEST_ROUTER_MIGRATION_TARGET } from '@aurelia-ls/semantic-runtime';
+import { FREEZE_PROFILE } from '@aurelia-ls/semantic-runtime';
 import { createAureliaToolSession } from './surface.js';
 import { serializeAureliaMcpError, type SerializedAureliaMcpError } from './tool-errors.js';
 import type { AureliaToolOperation } from './tools.js';
@@ -288,6 +288,8 @@ function taskUsage(operations: readonly AureliaToolOperation[]): string {
     '  node au-query.js framework --view build',
     '  node au-query.js migration --compareTo 2.0.0-rc.2',
     '  node au-query.js migration --compareTo 2.0.0-rc.2 --area routing --pageSize 0',
+    `  node au-query.js migration --compareTo ${FREEZE_PROFILE}`,
+    `  node au-query.js migration --compareTo ${FREEZE_PROFILE} --view navigation --pageSize 0`,
     '  node au-query.js explain --filePath src/app.html --line 2 --character 12',
     '  node au-query.js rename --filePath src/item.ts --line 5 --character 4 --newName title',
     '  node au-query.js find-guidance --query "custom element"',
@@ -303,8 +305,8 @@ function usage(): string {
     'Usage: node au-query.js --expert <command> [--workspaceRoot <path>] [options]',
     'Use --expert list for the operation menu, or --expert <command> --help for its input schema.',
     'Public tool names such as aurelia_app_query and aurelia_app_diagnostics are accepted as aliases.',
-    'For framework versions, use --expert project-configurations --view framework --projectKey <key from workspace-overview --projectPageSize 10> [--compareTo <target>].',
-    `For router migration, use --expert project-configurations --view router-migration --projectKey <key> --compareTo ${LATEST_ROUTER_MIGRATION_TARGET}. Filters: --kind, --status, --owner, --source.filePath, --source.offset, --rowId, --siteId.`,
+    'For framework versions, use --expert project-configurations --workspaceRoot <path> --view framework --projectKey <key from workspace-overview --projectPageSize 10> [--compareTo <target>].',
+    `For navigation only, use --expert project-configurations --workspaceRoot <path> --view router-migration --projectKey <key> --compareTo ${FREEZE_PROFILE}. Filters: --kind, --status, --owner, --source.filePath, --source.offset, --rowId, --siteId.`,
     'Use --text for the same text as MCP, --json for structured content, --input - to read a JSON object from stdin.',
     'Use --expert --jsonl for a retained session: one {"name":"…","arguments":{…}} per line, one structured response per line.',
     'Use --input <json> or a positional JSON object for nested arguments. Use --field value for scalar fields, --flag [true|false] for booleans.',

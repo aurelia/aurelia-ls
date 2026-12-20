@@ -3,6 +3,7 @@ import {
   FREEZE_PROFILE,
   SEMANTIC_ROUTER_MIGRATION_TARGETS,
   SemanticRuntimeAnswerResult,
+  isRouterEditTarget,
   isRouterMigrationTarget,
   type ManagedSemanticWorkspaceOperationContext,
   type SemanticRouterMigrationEditResult,
@@ -82,7 +83,9 @@ function readEdit(
 ): EditReview | null {
   const { projectKey, target, revision, rows } = answer.value;
   const result = context.runtime.routerMigrationEdit({ projectKey, target, siteId, revision, inquiryProfile: 'mcp-orientation' });
-  const review = result.value;
+  // packageInputs are editor file-watch hints. The caller must re-read
+  // the site, not watch those paths in place of revalidating the proof.
+  const { packageInputs: _watch, ...review } = result.value;
   if (result.result !== SemanticRuntimeAnswerResult.Answered || review.status === 'stale'
     || review.revision !== revision || review.inventoryBasisRevision !== answer.analysisBasis?.revision
     || review.projectKey !== projectKey || review.target !== target || review.siteId !== siteId
@@ -167,17 +170,21 @@ function migrationGuidance(
   value: SemanticRouterMigrationResult, hasNext: boolean,
   review: 'reviewed' | 'inspect' | 'continuation' | 'placements' | 'bytes', limit: number, hasSiteCall: boolean,
 ): string {
-  const restart = 'After saving, restart without IDs or cursor. An empty result does not verify compatibility.';
+  const comparisonOnly = value.activeProfile === value.target
+    ? 'Same profile on both sides. Inspect placements; no migration edit.'
+    : isRouterEditTarget(value.target) ? null : 'This snapshot is comparison-only; no migration edit.';
+  const restart = (comparisonOnly ? comparisonOnly + ' ' : '')
+    + 'After saving, restart without IDs or cursor. An empty result does not verify compatibility.';
   if (value.totals.rows === 0) return restart;
   if (value.selected.rows === 0) return 'No matches. Remove the filters to see other sites. ' + restart;
   if (value.pageCounts.rows === 0) {
     const rows = hasNext ? 'Follow nextCall to inspect the selected rows. ' : 'End of selected rows. ';
-    return rows + (hasSiteCall ? 'Use siteCall instead to request a change review. ' : '') + restart;
+    return rows + (hasSiteCall ? 'Use siteCall instead for a fresh read of all placements. ' : '') + restart;
   }
   let focus = '';
   if (review === 'inspect') {
     focus = 'Keep projectKey and compareTo. Replace filters and paging with siteId to inspect every placement. '
-      + 'A read-only change review requires all placements on one fresh page. '
+      + (comparisonOnly ? '' : 'A read-only change review requires all placements on one fresh page. ')
       + 'A rowId selects only one placement. Alternatives are not verified edits. ';
   } else if (review !== 'reviewed') {
     focus = review === 'continuation' ? 'No change review on a continuation. '
@@ -217,8 +224,12 @@ function destination(value: SemanticRouterMigrationDestination, format: typeof l
     + (declaration == null ? '' : ` at ${format(declaration)}`);
 }
 
+export function outcomeHeadline(label: string, value: SemanticRouterMigrationOutcome) {
+  return `${label} [${value.disposition}]: ${value.summary}` + (value.lookup ? ' ' + value.lookup : '');
+}
+
 export function outcomeLines(label: string, value: SemanticRouterMigrationOutcome, format = location): string[] {
-  const lines = [`${label} [${value.disposition}]: ${value.summary}`];
+  const lines = [outcomeHeadline(label, value)];
   const addresses = [];
   if (value.href != null) addresses.push('rendered href=' + JSON.stringify(value.href));
   if (value.address != null) addresses.push('address=' + JSON.stringify(value.address));
@@ -262,7 +273,7 @@ export function editReviewLines(review: EditReview | null, format = location): s
       for (const [label, outcome] of [
         ['Active', row.editedBefore], ['Proposal', row.editedAfter], ['Proposal + LegacyUrlSyntax', row.editedLegacy],
       ] as const) {
-        if (outcome) lines.push(`  ${label} [${outcome.disposition}]: ${outcome.summary}`);
+        if (outcome) lines.push('  ' + outcomeHeadline(label, outcome));
       }
     }
   }

@@ -108,7 +108,7 @@ export function frameworkTask(
   const lines = [
     `Saved projectKey=${projectKey} · ${projectRoot} · reported evidence coverage=${answer.coverage}`,
     'Project installation (type-only edges count only for declarations): ' + value.installed.summary,
-    entrySummary(totals),
+    entrySummary(value),
     `Active: ${pin(active)}. ` + (active.profile === 'installed' ? 'Rules follow the selected importers.' : 'Explicit interpretation; installation unchanged.'),
     `Active totals: ${totals.activePackages} package edges, ${totals.activeObservations} observations, ${totals.activeUnknownRules} unknown rules.`,
   ];
