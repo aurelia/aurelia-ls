@@ -334,7 +334,8 @@ describe('hover selected call signatures', () => {
       sourceFile: { filePath: 'src/app.html' },
     }).value as SemanticTemplateDiagnosticsResult;
     expect(broadDiagnostics.rows.some((row) =>
-      (row.typeScriptDiagnosticCode === 18046 || row.typeScriptDiagnosticCode === 2339)
+      (row.typeScriptDiagnosticCode === 18046 || row.typeScriptDiagnosticCode === 2339
+        || row.diagnosticKind === 'missing-expression-member')
       && row.source?.start != null
       && row.source.end != null
       && row.source.start < broadCallEnd

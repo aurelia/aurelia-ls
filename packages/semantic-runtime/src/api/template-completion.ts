@@ -71,6 +71,7 @@ import {
   registrationOpenSeamCanHideResource,
 } from '../di/registration-open-pressure.js';
 import type { RuntimeBindingScopeIssue } from '../template/runtime-binding-scope-issue.js';
+import { RuntimeScopeNamedLookupStatus } from '../template/runtime-scope-named-lookup.js';
 import type { RuntimeBindingIssue } from '../template/runtime-binding-issue.js';
 import type { RuntimeBindingDataFlow } from '../observation/runtime-binding-observation.js';
 import {
@@ -2626,6 +2627,9 @@ function expressionRootDiagnosticRowsForSelection(
     );
     if (
       cursorContext.bindingSourceContextOpenReason != null
+      // Scope.getContext may choose a structural receiver or its parent. An
+      // unproved winner is not proof of absence (or permission to declare it).
+      || cursorContext.selectedScopeLookup?.status === RuntimeScopeNamedLookupStatus.Open
       || cursorContext.selectedScopeSlot != null
       || cursorInfo.selectedMember != null
     ) {
