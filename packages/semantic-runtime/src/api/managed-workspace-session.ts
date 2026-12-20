@@ -13,6 +13,7 @@ import type {
   SemanticRuntimeAnalysisReceiptValidation,
 } from './analysis-receipt.js';
 import {
+  compareReceiptReadKeys,
   revokeSemanticRuntimeAnalysisReceiptFor,
   semanticRuntimeAnalysisReceiptFor,
 } from './analysis-receipt.js';
@@ -135,7 +136,7 @@ export class ManagedSemanticWorkspaceOperationReceipt {
     let end = reads.length;
     while (first < end) {
       const middle = first + Math.floor((end - first) / 2);
-      const order = reads[middle]!.readKey.localeCompare(readKey);
+      const order = compareReceiptReadKeys(reads[middle]!.readKey, readKey);
       if (order === 0) return true;
       if (order < 0) first = middle + 1;
       else end = middle;
@@ -629,53 +630,44 @@ export class ManagedSemanticWorkspaceSession {
       }
 
       const runtime = await SemanticRuntime.openResolvedSourceWorld(candidate, this.allocateStoreKey());
-      let publishedSourceWorld = candidate;
-      for (;;) {
-        if (this.isClosing) {
-          retireRuntime(runtime);
-          return;
-        }
-        const currentness = publishedSourceWorld.resolveCurrent();
-        if (currentness.kind === SemanticSourceWorldCurrentnessKind.Current) {
-          const replacement = createIncarnation(runtime, publishedSourceWorld);
-          if (incumbent != null) {
-            try {
-              retireIncarnation(incumbent);
-            } catch (retirementError) {
-              // Retirement closes the incumbent before its fallible cleanup. It can no longer serve work, so do not
-              // retain that partially cleared terminal runtime as the session's published incarnation while reporting
-              // the transition failure. A later operation boots a wholly fresh incarnation instead of retiring it again.
-              if (this.activeIncarnation === incumbent) {
-                this.activeIncarnation = null;
-              }
+      // The unpublished runtime is ours until the handoff. Final validation
+      // and equivalent-world rebinding can both fail after construction.
+      try {
+        let world = candidate;
+        while (!this.isClosing) {
+          const currentness = world.resolveCurrent();
+          if (currentness.kind === SemanticSourceWorldCurrentnessKind.Current) {
+            const replacement = createIncarnation(runtime, world);
+            if (incumbent != null) {
               try {
-                retireRuntime(runtime);
-              } catch (replacementRetirementError) {
-                throw new AggregateError(
-                  [retirementError, replacementRetirementError],
-                  'Failed to retire both the stale and unpublished semantic-runtime incarnations.',
-                );
+                retireIncarnation(incumbent);
+              } finally {
+                // Retirement closes the incumbent before fallible cleanup.
+                // Never re-enter or retire a partially cleared instance again.
+                if (this.activeIncarnation === incumbent) this.activeIncarnation = null;
               }
-              throw retirementError;
             }
+            this.activeIncarnation = replacement;
+            return;
           }
-          this.activeIncarnation = replacement;
-          return;
+          const next = await stabilizeSourceWorld(currentness.sourceWorld, () => this.isClosing);
+          if (next == null) break;
+          if (next.sourceWorldRevision !== world.sourceWorldRevision) {
+            candidate = next;
+            break;
+          }
+          runtime.rebindEquivalentSourceWorld(next);
+          world = next;
         }
-        const nextCandidate = await stabilizeSourceWorld(currentness.sourceWorld, () => this.isClosing);
-        if (nextCandidate == null) {
+      } catch (error) {
+        try {
           retireRuntime(runtime);
-          return;
+        } catch (cleanupError) {
+          throw new AggregateError([error, cleanupError], 'Failed to publish and retire a replacement semantic runtime.');
         }
-        if (nextCandidate.sourceWorldRevision === publishedSourceWorld.sourceWorldRevision) {
-          runtime.rebindEquivalentSourceWorld(nextCandidate);
-          publishedSourceWorld = nextCandidate;
-          continue;
-        }
-        retireRuntime(runtime);
-        candidate = nextCandidate;
-        break;
+        throw error;
       }
+      retireRuntime(runtime);
     }
   }
 
