@@ -24,6 +24,49 @@ function follow(text: string, kind: string) {
   return JSON.parse(text.split('\n').find(line => line.startsWith(kind + ' call: '))!.slice(kind.length + 7));
 }
 
+test('a renamed package cannot substitute a new sole project for a held check or feature page', async () => {
+  const app = routerReviewApp();
+  const api = client(app.root);
+  const save = (name: string) => app.save('package.json', JSON.stringify({
+    name, dependencies: { '@aurelia/runtime-html': '2.0.0-rc.2' },
+  }));
+  const scope = { projectKey: 'warehouse' };
+  try {
+    save('warehouse');
+    const first = await api.call('aurelia_check', { ...scope, view: 'baseline' });
+    const compare = JSON.parse(first.text.match(/^After saving: (.+)$/m)![1]!);
+    const page = await api.map({ ...scope, view: 'files', page: { size: 1 } });
+    const next = follow(page.text, 'Next');
+
+    save('deliveries');
+    const lost = await api.call(compare.name, compare.arguments);
+    expect(lost.answer).toMatchObject({
+      result: 'answered', selection: 'absent', coverage: 'not-applicable',
+      value: { view: 'projects', choices: [{ projectKey: 'deliveries' }] },
+    });
+    expect(lost.text).toContain('aurelia_check was not run');
+    expect(lost.text).not.toContain('No projects found');
+    expect(lost.answer).not.toHaveProperty('value.totals');
+    const choice = follow(lost.text, 'Map');
+    expect(choice.arguments).toMatchObject({ workspaceRoot: app.root, projectKey: 'deliveries' });
+    expect(choice.arguments).not.toHaveProperty('since');
+    expect((await api.call(choice.name, choice.arguments)).answer).toMatchObject({
+      result: 'answered', value: { view: 'features', projectKey: 'deliveries' },
+    });
+    const stale = await api.call(next.name, next.arguments);
+    expect(stale.answer).toMatchObject({ result: 'invalid', value: { nextCall: null } });
+    expect(stale.answer).not.toHaveProperty('value.choices');
+    expect((await api.map({ ...scope, filePath: 'app.html' })).answer).toMatchObject({ selection: 'absent' });
+    expect((await api.call('aurelia_migration', { ...scope, filePath: 'app.html', compareTo: 'installed' })).answer)
+      .toMatchObject({ selection: 'absent' });
+
+    save('warehouse');
+    expect((await api.call(compare.name, compare.arguments)).answer).toMatchObject({
+      result: 'answered', value: { ...scope, comparison: 'reported', rows: [] },
+    });
+  } finally { await api.dispose(); app.dispose(); }
+}, 60_000);
+
 test.each([true, false])('a blocked task can reach project 13 (first row is an app: %s)', async firstApp => {
   const seed = routerReviewApp();
   const root = mkdtempSync(path.join(tmpdir(), 'map-projects-'));

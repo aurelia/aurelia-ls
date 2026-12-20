@@ -70,6 +70,8 @@ export type ManagedSemanticWorkspaceRuntimeReadFacade = Pick<
 export interface ManagedSemanticWorkspaceOperationContext {
   /** Portable resolved semantic-plan revision pinned for this complete consumer operation. */
   readonly sourceWorldRevision: string;
+  /** Exact membership in this operation's admission, not file ownership or an app selection. */
+  hasProject(projectKey: string): boolean;
   /**
    * Facade calls auto-compose their answer receipts and any still-pending promise is drained before egress.
    * Answer proofs are borrowed only for this callback and revoked at its close; retained envelopes keep portable data.
@@ -850,12 +852,18 @@ class ManagedSemanticWorkspaceOperationContextScope implements ManagedSemanticWo
   private readonly autoObservedReceipts = new WeakSet<SemanticRuntimeAnalysisReceipt>();
   private readonly borrowedLoans = new Set<SemanticRuntimeAnswerLoan>();
   readonly runtime: ManagedSemanticWorkspaceRuntimeReadFacade;
+  readonly hasProject: (projectKey: string) => boolean;
 
   constructor(
     runtime: SemanticRuntime,
     private readonly receiptBuilder: SemanticRuntimeAnalysisReceiptBuilder,
     readonly sourceWorldRevision: string,
   ) {
+    const projects = runtime.workspace.projects;
+    this.hasProject = projectKey => {
+      this.requireOpen('check project membership');
+      return projects.some(project => project.projectKey === projectKey);
+    };
     this.runtime = managedSemanticWorkspaceRuntimeReadFacade(
       runtime,
       (action) => this.requireOpen(action),

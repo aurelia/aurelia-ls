@@ -228,6 +228,12 @@ intended app from the first item or a package name. App candidates are a
 subset of all project frames. A project chooser returned by another task
 means that task has **not** run. Repeat it with the chosen key.
 
+After a package rename, an earlier project key can disappear even when
+the app hasn't moved. In a source build, a fresh check for that key can
+return a project chooser instead of a comparison. Confirm the new owner
+and take a new baseline. Don't transfer a cursor or a baseline just
+because only one project remains.
+
 In one project, use `map --query dispatch` or pass a known `filePath`. The
 feature view ties routes, template owners, element uses and registration
 evidence to source locations. Paths are not complete navigation URLs.

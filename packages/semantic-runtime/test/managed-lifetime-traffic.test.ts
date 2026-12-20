@@ -9,6 +9,28 @@ function lazy<T>(work: () => T): PromiseLike<T> {
   return { then(fulfilled, rejected) { return Promise.resolve().then(work).then(fulfilled, rejected); } };
 }
 
+test('membership is pinned to one operation even if the package changes while choosing a project', async () => {
+  const app = routerReviewApp();
+  const session = new ManagedSemanticWorkspaceSession({ workspaceRoot: app.root });
+  const save = (name: string) => app.save('package.json', JSON.stringify({ name }));
+  try {
+    save('warehouse');
+    const old = await session.runWithReceipt(({ hasProject }) => hasProject);
+    expect(() => old.value('warehouse')).toThrow(/operation has closed/);
+    await expect(session.run(({ hasProject }) => {
+      expect(hasProject('warehouse')).toBe(true);
+      save('deliveries');
+      expect(hasProject('warehouse')).toBe(true);
+      expect(hasProject('deliveries')).toBe(false);
+    })).rejects.toMatchObject({ reason: 'source-world-changed' });
+    await session.run(({ hasProject, tryAbsorbReceipt }) => {
+      expect(hasProject('deliveries')).toBe(true);
+      expect(hasProject('warehouse')).toBe(false);
+      expect(tryAbsorbReceipt(old.receipt)).toBe(false);
+    });
+  } finally { await session.dispose(); app.dispose(); }
+});
+
 test.each(['reader', 'overview', 'clear'])('a lazy %s cannot enqueue work behind its own lease', async kind => {
   const app = routerReviewApp();
   const session = new ManagedSemanticWorkspaceSession({ workspaceRoot: app.root });

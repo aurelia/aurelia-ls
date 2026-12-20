@@ -70,12 +70,14 @@ export function selectProject(context: Context, input: ProjectInput, task: strin
     const native = configurationCheck(context, input);
     if (native) return native;
   }
-  // An assessment may show evidence in a dependency the app doesn't
-  // author. Both migration views validate that relationship themselves.
-  if (task === 'aurelia_migration' && projectKey) return { projectKey };
+  // An issued project key can disappear between saves. Check the pinned
+  // admission, not the current app candidate or one page of projects.
+  const admitted = projectKey != null && context.hasProject(projectKey);
+  // A migration can show evidence in a dependency the app doesn't
+  // author. Both views validate that relationship themselves.
+  if (admitted && (task === 'aurelia_migration' || !filePath)) return { projectKey };
   const map: MapInput | undefined = task === 'aurelia_map' ? input : undefined;
   const browse = map?.view === 'projects';
-  if (projectKey && !filePath) return { projectKey };
 
   const pageInput = { size: map?.page?.size ?? choicePolicy.maxSize, cursor: map?.page?.cursor };
   // File admission is independent of candidate shape and template compilation.
@@ -89,7 +91,7 @@ export function selectProject(context: Context, input: ProjectInput, task: strin
     if (owner) return { projectKey: owner.projectKey, owner };
     // A dependency can belong to another project or have no authored owner.
     // A named consumer must still prove an exact link before showing a match.
-    if (map && projectKey) return { projectKey };
+    if (map && admitted) return { projectKey };
   }
   const policy = mapSelectorBudget(input, choicePolicy);
   const projects = source ? undefined : context.runtime.summary({
@@ -97,7 +99,7 @@ export function selectProject(context: Context, input: ProjectInput, task: strin
   });
   // appCandidates is complete; projects is a page of a different collection.
   // Use candidates only for automatic selection, not for rendering the page.
-  if (projects && !browse) {
+  if (projects && !browse && projectKey == null) {
     const [only] = projects.value.appCandidates;
     if (only && projects.value.appCandidates.length === 1) return { projectKey: only.projectKey };
     if (!only && projects.page?.totalRows === 1 && !projects.page.cursorProblem) {
@@ -142,7 +144,8 @@ export function selectProject(context: Context, input: ProjectInput, task: strin
   const scope = filePath ? 'authored file owners' : 'workspace projects';
   const summary = browse ? `Browsing ${scope}.`
     : missing ? filePath ? 'No matching authored source owner. Check the workspace-relative file and project key.'
-      : 'No projects found in this workspace.'
+      : page.totalRows ? 'No matching project key. Choose a current project.'
+        : 'No projects found in this workspace.'
     : 'Choose a project. Retry with projectKey or a workspace-relative filePath.';
   const lines = [
     map ? summary : `${task} was not run. ${summary}`,
