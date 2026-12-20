@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFile, readdir } from 'node:fs/promises';
+import { lstat, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
@@ -72,7 +72,9 @@ async function listFiles(repositoryRoot: string, relativeRoot: string): Promise<
     const absolute = path.join(absoluteRoot, entry.name);
     const relative = toPosixPath(path.relative(repositoryRoot, absolute));
     if (entry.isDirectory()) files.push(...await listFiles(repositoryRoot, relative));
-    else if (entry.isFile()) files.push(relative);
+    // An optimized regular file can have an ambiguous directory entry on Windows.
+    // Recheck the entry itself, never the target of an actual link.
+    else if (entry.isFile() || (await lstat(absolute)).isFile()) files.push(relative);
   }
   return files;
 }
