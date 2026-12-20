@@ -14,6 +14,7 @@ import {
 } from "../evaluation/index.js";
 import type { SourceRange } from "../inquiry/locus.js";
 import {
+  readAureliaFrameworkPackageNames,
   readTypeScriptCallSiteEntry,
   readTypeScriptExpressionFact,
   isAssignmentOperator,
@@ -1053,10 +1054,14 @@ class FrameworkDiWorldBuilder {
     containerScope: FrameworkDiContainerScanScope,
   ): void {
     const expression = unwrapExpression(call.expression);
-    if (ts.isIdentifier(expression) && expression.text === "resolve") {
-      const resolved = dependencyArgumentForResolveCall(call);
-      if (resolved !== null) {
-        this.addDependency(slot, resolved.keyExpression, environment, resolved.access, path, call);
+    if (kernelExportName(this.sourceProject, expression) === "resolve") {
+      for (const argument of call.arguments) {
+        if (ts.isSpreadElement(argument)) {
+          this.addVariableDependency(slot, argument.expression, "resolve", path, call, "Spread dependency keys are not individually known.");
+          continue;
+        }
+        const { keyExpression, access } = dependencyArgumentForResolve(this.sourceProject, argument);
+        this.addDependency(slot, keyExpression, environment, access, path, call);
       }
       return;
     }
@@ -2133,31 +2138,38 @@ interface ResolveDependencyArgument {
   readonly access: FrameworkDiDependencyAccess;
 }
 
-function dependencyArgumentForResolveCall(
-  call: ts.CallExpression,
-): ResolveDependencyArgument | null {
-  const argument = call.arguments[0];
-  if (argument === undefined || ts.isSpreadElement(argument)) {
-    return null;
-  }
+// Only unwrap the kernel's own resolver factories. A local helper can
+// choose a different key from the argument it was given.
+function kernelExportName(project: SourceProject, expression: ts.Expression): string | null {
+  const target = unwrapExpression(expression);
+  const name = ts.isPropertyAccessExpression(target) ? target.name : target;
+  if (!ts.isIdentifier(name)) return null;
+  const symbol = resolvedSymbolAtLocation(project, name);
+  const declaration = preferredSymbolDeclaration(symbol);
+  if (!symbol || !declaration || !isModuleScopeDeclaration(declaration)) return null;
+  const owner = project.sourceFileIdentity(declaration.getSourceFile())?.packageId;
+  return owner && readAureliaFrameworkPackageNames(project).get(owner) === "@aurelia/kernel"
+    ? symbol.getName() : null;
+}
+
+const kernelResolverFactories = new Set([
+  "all", "allResources", "last", "lazy", "optional", "factory", "own", "resource", "optionalResource",
+  "newInstanceForScope", "newInstanceOf", "transient", "singleton",
+]);
+
+function dependencyArgumentForResolve(
+  project: SourceProject,
+  argument: ts.Expression,
+): ResolveDependencyArgument {
   const unwrapped = unwrapExpression(argument);
   if (ts.isCallExpression(unwrapped)) {
-    const wrapper = propertyOrIdentifierName(unwrapped.expression);
+    const wrapper = kernelExportName(project, unwrapped.expression);
     const keyExpression = unwrapped.arguments[0];
-    if (keyExpression !== undefined && !ts.isSpreadElement(keyExpression)) {
-      return {
-        keyExpression,
-        access:
-          wrapper === "all" || wrapper === "allResources"
-            ? "get-all"
-            : "resolve",
-      };
+    if (wrapper && kernelResolverFactories.has(wrapper) && keyExpression && !ts.isSpreadElement(keyExpression)) {
+      return { keyExpression, access: wrapper === "all" || wrapper === "allResources" ? "get-all" : "resolve" };
     }
   }
-  return {
-    keyExpression: argument,
-    access: "resolve",
-  };
+  return { keyExpression: argument, access: "resolve" };
 }
 
 function functionNameText(declaration: ts.FunctionLikeDeclaration): string | null {
@@ -2296,7 +2308,7 @@ function isContainerLikeExpression(
   if (ts.isBinaryExpression(current) && isAssignmentOperator(current.operatorToken.kind)) {
     return isContainerLikeExpression(sourceProject, current.right, containerScope);
   }
-  if (ts.isCallExpression(current) && isResolveIContainerCall(current)) {
+  if (ts.isCallExpression(current) && isResolveIContainerCall(sourceProject, current)) {
     return true;
   }
   if (ts.isCallExpression(current)) {
@@ -2305,16 +2317,10 @@ function isContainerLikeExpression(
   return false;
 }
 
-function isResolveIContainerCall(call: ts.CallExpression): boolean {
-  const expression = unwrapExpression(call.expression);
-  if (!ts.isIdentifier(expression) || expression.text !== "resolve") {
-    return false;
-  }
-  const resolved = dependencyArgumentForResolveCall(call);
-  if (resolved === null) {
-    return false;
-  }
-  return expressionText(resolved.keyExpression) === "IContainer";
+function isResolveIContainerCall(project: SourceProject, call: ts.CallExpression): boolean {
+  return call.arguments.length === 1 &&
+    kernelExportName(project, call.expression) === "resolve" &&
+    kernelExportName(project, call.arguments[0]!) === "IContainer";
 }
 
 function isThisPropertyAccess(

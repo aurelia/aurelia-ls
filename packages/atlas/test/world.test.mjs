@@ -10,6 +10,7 @@ import {
   createSourceProject,
   readEvaluationEffectTrace,
   readFrameworkMaterializationIndex,
+  readFrameworkConfigurationDiWorld,
   readFrameworkModuleBootIndex,
 } from "@aurelia-ls/atlas/analysis";
 
@@ -348,5 +349,65 @@ test("DI guards retain lexical writes once without confusing symbols, strings or
       intern: ["hit", ["Enabled", "Always"]], builtins: ["hit", ["Disabled", "Always"]],
       initializer: ["hit", ["Always", "Enabled"]], uncertain: ["open", []]
     });
+  } finally { project.dispose(); }
+});
+
+test("provider scans only follow kernel resolve and its actual arguments", t => {
+  const root = mkdtempSync(path.join(tmpdir(), "atlas-di-providers-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const files = {
+    kernel: `
+      export function resolve(...keys: unknown[]) { return keys; }
+      export const all = (key: unknown) => ({ key });
+    `,
+    "runtime-html": `
+      import { resolve as inject, all as every } from "@aurelia/kernel";
+      import * as kernel from "@aurelia/kernel";
+      class First {}
+      class Second {}
+      class All {}
+      class Other {}
+      class Decoy {}
+      function choose(_key: unknown) { return Other; }
+      class Unused { first = kernel.resolve(Decoy); }
+      class Consumer {
+        primary = inject(First, Second);
+        collection = kernel.resolve(every(All));
+        selected = inject(choose(Decoy));
+        fromKeys(keys: unknown[]) {
+          inject(...keys);
+        }
+        constructor() {
+          const resolve = (_value: unknown) => undefined;
+          resolve(Decoy);
+        }
+      }
+      export const StandardConfiguration = { register(c: { register(key: typeof Consumer): void }) {
+        c.register(Consumer);
+      }};
+    `
+  };
+  const packages = Object.keys(files).map(id => ({
+    id, packageName: "@aurelia/" + id, rootPath: id, tsconfigPath: id + "/tsconfig.json"
+  }));
+  for (const pkg of packages) {
+    mkdirSync(path.join(root, pkg.id, "src"), { recursive: true });
+    writeFileSync(path.join(root, pkg.id, "src/index.ts"), files[pkg.id]);
+    writeFileSync(path.join(root, pkg.tsconfigPath), JSON.stringify({
+      compilerOptions: { target: "ES2022", module: "esnext", moduleResolution: "bundler", strict: true,
+        paths: { "@aurelia/kernel": [path.join(root, "kernel/src/index.ts")] } }, include: ["src"]
+    }));
+  }
+  const project = createSourceProject({ repoRoot: root, packages });
+  try {
+    const file = project.ownedSourceFilesForPackage("runtime-html").find(f => f.fileName.endsWith("index.ts"));
+    assert.deepEqual(project.program.getSemanticDiagnostics(file).map(issue => issue.messageText), []);
+    const world = readFrameworkConfigurationDiWorld(project);
+    assert.deepEqual(world.resolverSlots.map(slot => slot.provider.name), ["Consumer"]);
+    assert.deepEqual(world.variableDependencies.map(dep => [dep.access, dep.variableKey.expressionText]), [["resolve", "keys"]]);
+    assert.deepEqual(world.dependencies.map(dep => [dep.ownerProvider.name, dep.access, dep.dependencyKey.name]), [
+      ["Consumer", "resolve", "First"], ["Consumer", "resolve", "Second"],
+      ["Consumer", "get-all", "All"], ["Consumer", "resolve", "Other"]
+    ]);
   } finally { project.dispose(); }
 });
