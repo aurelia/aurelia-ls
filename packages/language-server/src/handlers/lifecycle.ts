@@ -73,7 +73,7 @@ function sourceFileStructuralChangePaths(
   return filePaths;
 }
 
-function closedAnalyzedSourceContentPaths(
+function watchedAnalyzedSourceContentPaths(
   ctx: ServerContext,
   changes: readonly FileEvent[],
 ): readonly string[] {
@@ -81,13 +81,13 @@ function closedAnalyzedSourceContentPaths(
   for (const change of changes) {
     if (change.type !== FileChangeType.Changed) continue;
     if (!isAnalyzedSourceDocumentUri(change.uri)) continue;
-    // Open-document text is already authoritative through didChange. Replaying
-    // the ensuing filesystem save would invalidate the same source generation
-    // twice and enqueue a second all-document diagnostics wave.
-    if (ctx.openWorkspaceDocument(change.uri) != null) continue;
+    // didChange covers ordinary open files. A watcher can report a link
+    // replacement or its reversal while the buffer stays at one version.
+    const open = ctx.openWorkspaceDocument(change.uri);
+    if (open && open.linkState == null) continue;
     const filePath = ctx.documentUris.workspaceHostPath(change.uri);
     if (filePath == null || isProjectTopologyConfigurationPath(filePath)) continue;
-    if (ctx.semanticRuntime.mayDependOnFileContent(filePath)) filePaths.add(filePath);
+    if (open || ctx.semanticRuntime.mayDependOnFileContent(filePath)) filePaths.add(filePath);
     const dependency = linkedWorkspaceTarget(ctx.documentUris, filePath);
     if (dependency != null && ctx.openWorkspaceDocument(ctx.documentUris.uriForHostPath(dependency)) == null
       && ctx.semanticRuntime.mayDependOnFileContent(dependency)) filePaths.add(dependency);
@@ -119,9 +119,9 @@ function projectConfigurationValueChangePaths(
     if (change.type !== FileChangeType.Changed) continue;
     const hostPath = ctx.documentUris.workspaceHostPath(change.uri);
     if (hostPath == null || !isProjectTopologyConfigurationPath(hostPath)) continue;
-    // Synchronized open text is already the project-input authority. Replaying
-    // the filesystem save would invalidate the same exact value twice.
-    if (ctx.openWorkspaceDocument(change.uri) != null) continue;
+    // Linked configuration can move or return without a buffer event too.
+    const open = ctx.openWorkspaceDocument(change.uri);
+    if (open && open.linkState == null) continue;
     filePaths.push(hostPath);
   }
   return filePaths;
@@ -522,7 +522,7 @@ export function registerLifecycleHandlers(ctx: ServerContext): void {
       recordProjectConfigurationChanged(ctx, "watched files", configurationFilePaths);
     }
 
-    const changedFilePaths = closedAnalyzedSourceContentPaths(ctx, changes);
+    const changedFilePaths = watchedAnalyzedSourceContentPaths(ctx, changes);
     if (changedFilePaths.length > 0) {
       ctx.logger.log("didChangeWatchedFiles: analyzed source content changed");
       recordSourceTextChanged(ctx, "watched files", changedFilePaths);

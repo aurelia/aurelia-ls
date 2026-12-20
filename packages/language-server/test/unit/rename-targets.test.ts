@@ -1,7 +1,6 @@
 import { linkSync, realpathSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
-import type { ServerContext } from "../../src/context.js";
 import { renameTargetProblem } from "../../src/handlers/rename-targets.js";
 import { AURELIA_WORKSPACE_EDIT_TRANSACTION_SCHEMA } from "../../src/protocol.js";
 import { WorkspaceDocumentUris } from "../../src/utils/document-uri.js";
@@ -27,7 +26,7 @@ test("edits need one owner and a physical target in that app, not just a readabl
       }),
     });
     const check = (target: string, version: number | null = null) =>
-      renameTargetProblem({ documentUris, competingSourceUris: (): readonly string[] => competing } as ServerContext, operation, origin, {
+      renameTargetProblem({ documentUris, openWorkspaceDocument: () => null, competingSourceUris: () => competing }, operation, origin, {
         aureliaRename: { selectionKey: "selection", planKey: "proof", preservedAliases: null },
         aureliaWorkspaceEditTransaction: {
           schema: AURELIA_WORKSPACE_EDIT_TRANSACTION_SCHEMA,

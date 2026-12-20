@@ -5,9 +5,11 @@ import type { ProtocolWorkspaceEdit } from "../protocol.js";
 import type { SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-session.js";
 import { isHostPathAtOrUnder } from "../utils/document-uri.js";
 
+type EditSourceContext = Pick<ServerContext, "documentUris" | "competingSourceUris" | "openWorkspaceDocument">;
+
 /** Do not infer the absence of a use from the last editor that synchronized it. */
 export async function editInputProblem(
-  ctx: ServerContext,
+  ctx: EditSourceContext,
   operation: SemanticRuntimeLspOperation,
   scope: { readonly origin: string } | { readonly projectKey: string },
 ): Promise<string | null> {
@@ -20,6 +22,9 @@ export async function editInputProblem(
   for (const uri of inputs) {
     const membership = await operation.authoredSourceOwnership(uri);
     if (membership.value.owners.some(owner => owner.projectKey === projectKey)) {
+      if (ctx.openWorkspaceDocument(uri)?.linkState === "changed") {
+        return `The link to ${uri} changed while the file was open. Preserve your draft and reopen the file before editing.`;
+      }
       return `Multiple open documents refer to ${uri}. Close the duplicate and retry the edit.`;
     }
   }
@@ -28,7 +33,7 @@ export async function editInputProblem(
 
 /** A mapped span is not edit authority. Check each target against the initiating project in this same read. */
 export async function renameTargetProblem(
-  ctx: ServerContext,
+  ctx: EditSourceContext,
   operation: SemanticRuntimeLspOperation,
   origin: string,
   edit: ProtocolWorkspaceEdit,
@@ -38,7 +43,7 @@ export async function renameTargetProblem(
 }
 
 export async function sourceEditTargetProblem(
-  ctx: ServerContext,
+  ctx: EditSourceContext,
   operation: SemanticRuntimeLspOperation,
   origin: string,
   edit: ProtocolWorkspaceEdit,
@@ -50,7 +55,7 @@ export async function sourceEditTargetProblem(
 
 /** Project ownership must come from the current managed read, never a project id supplied by the editor. */
 export async function projectEditTargetProblem(
-  ctx: ServerContext,
+  ctx: EditSourceContext,
   operation: SemanticRuntimeLspOperation,
   { projectKey, projectRootDir }: { readonly projectKey: string; readonly projectRootDir: string },
   edit: ProtocolWorkspaceEdit,

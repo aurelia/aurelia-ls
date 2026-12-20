@@ -1,12 +1,88 @@
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 import { LSPErrorCodes, type CodeAction } from "vscode-languageserver/node";
 import { AureliaProtocolRequest, type RenameFromTsResponse } from "../../src/protocol.js";
 import {
-  changeDocument, collectEdits, createAureliaAppFixture, fileUri, initialize, openDocument, positionAt, startServer, waitForExit,
+  changeDocument, collectEdits, createAureliaAppFixture, fileUri, initialize, observeDiagnosticRefreshes, openDocument, positionAt, startServer, waitForExit,
   type RenameResult,
 } from "./helpers/lsp-harness.js";
+
+test("replacing a directory link cannot turn the old draft into a clean view or authorize a script-only edit", async () => {
+  const first = "<p>${driver}</p>";
+  const next = "<p>${leader}</p>";
+  const draft = first + "<!-- 📎 -->${missing}";
+  const script = [
+    "import { customElement } from 'aurelia'; import template from './active/badge.html';",
+    "@customElement({ name: 'app-root', template }) export class AppRoot { driver = 'Alex'; leader = 'Noah'; }",
+  ].join("\n");
+  const fixture = createAureliaAppFixture({
+    "src/app.ts": script, "modules/day/badge.html": first, "modules/night/badge.html": next,
+    // The logical locator must be an admitted template in its own right.
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: { module: "ESNext", moduleResolution: "Bundler", target: "ES2022", preserveSymlinks: true },
+      include: ["src"],
+    }),
+  });
+  const link = path.join(fixture, "src/active");
+  const select = (name: string) => symlinkSync(path.join(fixture, "modules", name), link, process.platform === "win32" ? "junction" : "dir");
+  select("day");
+  const { connection, child, pullDiagnosticReport, dispose, getStderr } = startServer(fixture);
+  const signals = observeDiagnosticRefreshes();
+  const uri = fileUri(fixture, "src/active/badge.html");
+  const cursor = { textDocument: { uri }, position: positionAt(first, first.indexOf("driver") + 1) };
+  const prepare = () => connection.sendRequest("textDocument/prepareRename", cursor);
+  const scriptRename = (newName?: string) => connection.sendRequest<RenameFromTsResponse>(
+    AureliaProtocolRequest.RenameFromTypeScript, {
+      uri: fileUri(fixture, "src/app.ts"), position: positionAt(script, script.indexOf("driver") + 1), newName,
+    });
+  async function move(to: string) {
+    const before = signals.events.length;
+    unlinkSync(link);
+    select(to);
+    await connection.sendNotification("workspace/didChangeWatchedFiles", { changes: [{ uri, type: 2 }] });
+    await signals.waitForRefreshAfter(before);
+  }
+  try {
+    await initialize(connection, child, getStderr, fixture, { diagnostics: signals });
+    openDocument(connection, uri, "html", draft);
+    await signals.waitForRefreshAfter(0);
+    const missing = { code: "missing-expression-member", message: expect.stringContaining("missing") };
+    const initial = await pullDiagnosticReport(uri);
+    expect(initial).toMatchObject({ kind: "full", items: [missing] });
+    expect(await prepare()).toMatchObject({ placeholder: "driver" });
+
+    await move("night");
+    const detached = await pullDiagnosticReport(uri, initial.resultId);
+    expect(detached).toMatchObject({ kind: "full", items: [{ code: "retargeted-open-document", severity: 3 }] });
+    expect(await pullDiagnosticReport(uri, detached.resultId)).toMatchObject({ kind: "unchanged" });
+    await expect(prepare()).rejects.toMatchObject({ code: LSPErrorCodes.RequestFailed });
+    for (const name of [undefined, "pilot"]) {
+      expect(await scriptRename(name)).toMatchObject({ status: "blocked", message: expect.stringContaining("badge.html") });
+    }
+
+    await move("day");
+    const restored = await pullDiagnosticReport(uri, detached.resultId);
+    expect(restored).toMatchObject({ kind: "full", items: [missing] });
+    expect(await prepare()).toMatchObject({ placeholder: "driver" });
+    await move("night");
+    const movedAgain = await pullDiagnosticReport(uri, restored.resultId);
+    expect(movedAgain).toMatchObject({ kind: "full", items: [{ code: "retargeted-open-document" }] });
+    await connection.sendNotification("textDocument/didClose", { textDocument: { uri } });
+    openDocument(connection, uri, "html", next);
+    expect(await pullDiagnosticReport(uri, movedAgain.resultId)).toMatchObject({ kind: "full", items: [] });
+    expect(await prepare()).toMatchObject({ placeholder: "leader" });
+    expect(await scriptRename("pilot")).toMatchObject({ status: "not-applicable", reason: "no-aurelia-references" });
+    expect(readFileSync(path.join(fixture, "modules/day/badge.html"), "utf8")).toBe(first);
+    expect(readFileSync(fileURLToPath(uri), "utf8")).toBe(next);
+  } finally {
+    dispose();
+    child.kill("SIGKILL");
+    await waitForExit(child);
+    rmSync(fixture, { recursive: true, force: true });
+  }
+}, 90_000);
 
 test("one retained session never chooses an edit by presentation order, including a use hidden from TS rename", async () => {
   const html = "<p>${label} ${total}</p>";

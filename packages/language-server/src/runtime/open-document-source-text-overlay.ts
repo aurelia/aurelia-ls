@@ -157,7 +157,9 @@ export class OpenDocumentSourceTextOverlay implements
       if (file != null) inputs.set(this.documentUris.key(file), this.documentUris.uriForHostPath(file));
     };
     for (const { aliases, current } of this.documentsByCanonicalKey.values()) {
-      if (aliases.size > 1) add(current.document.uri);
+      // The visible disk source is not proof that the displaced buffer has
+      // no use. In particular it cannot authorize a native script rename.
+      if (aliases.size > 1 || this.retargeted(current.document)) add(current.document.uri);
     }
     for (const presentations of this.physicalDocuments.values()) {
       if (presentations.size < 2) continue;
@@ -231,9 +233,15 @@ export class OpenDocumentSourceTextOverlay implements
       : { mode: SemanticRuntimeProjectInputCurrentnessMode.PushObserved } as const;
   }
 
-  private retargeted(document: TextDocument): boolean {
+  /** Revalidate a pinned link without changing which file the draft belongs to. */
+  linkState(document: TextDocument): "original" | "changed" | null {
     const pin = this.pins.get(document);
-    return pin?.linked === true && workspacePhysicalSource(this.documentUris, pin.fileName)?.key !== pin.key;
+    if (!pin?.linked) return null;
+    return workspacePhysicalSource(this.documentUris, pin.fileName)?.key === pin.key ? "original" : "changed";
+  }
+
+  private retargeted(document: TextDocument): boolean {
+    return this.linkState(document) === "changed";
   }
 
   private openDocumentForFileName(fileName: string): TextDocument | null {

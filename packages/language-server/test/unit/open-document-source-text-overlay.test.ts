@@ -174,6 +174,7 @@ describe("OpenDocumentSourceTextOverlay", () => {
     expect(host.readFile(file("other-alias"))).toBe("conflict");
     store.remove(uri("other-alias"));
     expect(overlay.competingSourceUris()).toEqual([]);
+    expect(overlay.linkState(store.get(uri("alias"))!)).toBe("original");
     expect(host.readFile(file("first"))).toBe("edited");
     const locatorRead = authority.captureExactFileContentRead(file("alias"));
     expect(locatorRead.currentnessAuthority.mode).toBe(SemanticRuntimeProjectInputCurrentnessMode.PullValidated);
@@ -183,6 +184,8 @@ describe("OpenDocumentSourceTextOverlay", () => {
     const stale = TextDocument.create(uri("alias"), "typescript", 3, "old buffer");
     store.add(stale);
     expect(overlay.openDocument(uri("alias"))).toBe(stale);
+    expect(overlay.linkState(stale)).toBe("changed");
+    expect(overlay.competingSourceUris()).toEqual([uri("alias")]);
     expect(overlay.linkedPresentationUri(file("alias"))).toBeNull();
     expect(overlay.fileExists(file("alias"))).toBeUndefined();
     expect(host.readFile(file("alias"))).toBe("second");
@@ -191,6 +194,7 @@ describe("OpenDocumentSourceTextOverlay", () => {
     store.remove(uri("alias"));
     // didClose must still invalidate the original target, not grant the new one a stale overlay.
     const closed = overlay.synchronizedInputs(stale, file("alias"));
+    expect(overlay.competingSourceUris()).toEqual([]);
     expect(closed.paths.map(input => uris.key(input))).toEqual([uris.key(file("alias")), uris.key(file("first"))]);
     expect(closed.competingAlias).toBe(false);
     const live = TextDocument.create(uri("second"), "typescript", 1, "new buffer");

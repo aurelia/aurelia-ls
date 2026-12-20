@@ -100,6 +100,7 @@ function createDiagnosticHarness(programDocument: TextDocument | null = document
     },
     documentUris,
     conflictingPresentations: () => [],
+    openWorkspaceDocument: () => null,
     semanticRuntime: {
       runDiagnosticRequest,
     },

@@ -56,13 +56,18 @@ export interface ServerContext {
    * including hard-excluded dependency roots. Semantic handlers must read text
    * through their operation-owned document facade instead of this lifecycle helper.
    */
-  openWorkspaceDocument(uri: DocumentUri): SemanticRuntimeLspOpenDocumentMetadata | null;
+  openWorkspaceDocument(uri: DocumentUri): OpenWorkspaceDocument | null;
   /** Open presentations of this canonical source with different content from the selected input. */
   conflictingPresentations(uri: DocumentUri): readonly DocumentUri[];
   competingSourceUris(): readonly DocumentUri[];
   synchronizedInputs(document: TextDocument, fileName: string): SynchronizedSourceInputs;
   /** Read the current filesystem value without applying synchronized editor overlays. */
   readWorkspaceHostFile(filePath: string): string | undefined;
+}
+
+interface OpenWorkspaceDocument extends SemanticRuntimeLspOpenDocumentMetadata {
+  /** Only a linked editor can lose its target without a text change. */
+  readonly linkState: "original" | "changed" | null;
 }
 
 export interface ServerClientSupport {
@@ -128,21 +133,16 @@ export function createServerContext(init: ServerContextInit): ServerContext {
 
   function openWorkspaceDocument(
     uri: DocumentUri,
-  ): SemanticRuntimeLspOpenDocumentMetadata | null {
+  ): OpenWorkspaceDocument | null {
     if (documentUris.workspaceHostPath(uri) == null) {
       return null;
     }
     const document = sourceTextOverlay.openDocument(uri);
-    return document == null ? null : openDocumentMetadata(document);
-  }
-
-  function openDocumentMetadata(
-    document: TextDocument,
-  ): SemanticRuntimeLspOpenDocumentMetadata {
-    return {
+    return document == null ? null : {
       uri: document.uri,
       languageId: document.languageId,
       version: document.version,
+      linkState: sourceTextOverlay.linkState(document),
     };
   }
 

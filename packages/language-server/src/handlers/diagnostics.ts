@@ -44,14 +44,20 @@ async function documentDiagnostics(
   // the compiler's input even when they have the same canonical URI and version.
   // Cache this notice separately so a healthy report can't mask the conflict.
   const conflict = hasPresentationConflict(ctx, params.textDocument.uri);
+  const moved = ctx.openWorkspaceDocument(params.textDocument.uri)?.linkState === "changed";
   return runSemanticRuntimeDiagnosticRequest(ctx, token, {
     uri: params.textDocument.uri,
     identifier: params.identifier ?? null,
     previousResultId: params.previousResultId ?? null,
-    projectionKey: conflict ? DIAGNOSTIC_PRESENTATION_SCHEMA + ":conflict" : DIAGNOSTIC_PRESENTATION_SCHEMA,
+    projectionKey: DIAGNOSTIC_PRESENTATION_SCHEMA + (moved ? ":retargeted" : conflict ? ":conflict" : ""),
   }, async (operation, setStage) => {
     const document = operation.documents.ensureProgramDocument(params.textDocument.uri);
     if (document == null) {
+      if (moved && ctx.ownsDocument(params.textDocument.uri)) {
+        setStage("ownership");
+        const membership = await operation.authoredSourceOwnership(params.textDocument.uri);
+        if (membership.value.owners.length === 1) return [retargetedDocumentNotice()];
+      }
       return [];
     }
 
@@ -111,6 +117,14 @@ async function documentDiagnostics(
     }
     return mapped.value;
   });
+}
+
+function retargetedDocumentNotice(): Diagnostic {
+  return {
+    source: "aurelia", severity: DiagnosticSeverity.Information, code: "retargeted-open-document",
+    range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+    message: "The link to this file changed while it was open. Preserve your draft and reopen the file to check the current target.",
+  };
 }
 
 /** A stable conflict calls for neither a cancellation retry nor a clean bill of health. */
