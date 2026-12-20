@@ -3,6 +3,7 @@ import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-
 import type { AddressHandle, ProductHandle } from '../kernel/handles.js';
 import type { KernelStore } from '../kernel/store.js';
 import { CustomAttributeDefinition } from '../resources/custom-attribute-definition.js';
+import { BindableContributionKind } from '../resources/bindable-definition.js';
 import { CustomElementDefinition } from '../resources/custom-element-definition.js';
 import { createLoadReceiverReader, RouterResourceInstructionKind, selectedRouterAttribute } from '../router/resource-selection.js';
 import { routeConfigIndex } from '../router/route-topology-index.js';
@@ -137,8 +138,6 @@ export function controllerRenameConflict(
       }
     }
   }
-  if (!writers.size && !hooks.size && !elementHook) return null;
-
   const span = (file: string, start: number, end: number) => `${canonicalTypeSystemPath(file)}@${start}..${end}`;
   const sourceKey = (source: SemanticSourceReference | null) => {
     const exact = semanticExactSourceReference(source);
@@ -149,9 +148,35 @@ export function controllerRenameConflict(
   for (const site of family?.references ?? []) {
     if (site.isDeclaration && site.text === oldName) declarations.add(span(site.fileName, site.start, site.end));
   }
+  // A single metadata key can install inputs on unrelated declarations.
+  // Exact TS references to one child do not authorize a change to the key
+  // that also drives its sibling, even if only one child has a template use.
+  const bindings = new Map<string, boolean>();
+  const definitions = emission.resources.readDefinitions();
+  for (const definition of definitions) {
+    if (!('bindables' in definition)) continue;
+    for (const binding of definition.bindables) {
+      if (binding.name !== oldName) continue;
+      const key = sourceKey(describeAddress(store, binding.nameSourceAddressHandle));
+      if (!key) continue;
+      const property = sourceKey(describeAddress(store, binding.propertyTarget?.addressHandle ?? null));
+      const included = declarations.has(property ?? key);
+      if ((included || declarations.has(key)) && definition.contributions.some(row => row.bindables.some(entry =>
+        entry.contributionKind === BindableContributionKind.SharedMetadata
+        && entry.nameSourceAddressHandle === binding.nameSourceAddressHandle))) {
+        return { uncertain: true, message: `'${oldName}' on '${definition.name}' comes from a sibling's shared bindable metadata. Declare the input on its intended owner before renaming.` };
+      }
+      if (!property) continue;
+      if (bindings.has(key) && bindings.get(key) !== included) {
+        return { uncertain: true, message: `The bindable key '${oldName}' is shared by independent declarations. Review each receiving property before renaming.` };
+      }
+      bindings.set(key, included);
+    }
+  }
+  if (!writers.size && !hooks.size && !elementHook) return null;
   const access = new CheckerTypeShapeAccess(store, emission.templates.expressionWorld.projector);
   let uncertain: string | null = null;
-  for (const definition of emission.resources.readDefinitions()) {
+  for (const definition of definitions) {
     if (!(definition instanceof CustomElementDefinition || definition instanceof CustomAttributeDefinition)
       || definition.productHandle == null || definition.target.targetType == null) continue;
     const componentHook = definition instanceof CustomElementDefinition ? elementHook : attributeHook;

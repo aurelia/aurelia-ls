@@ -36,6 +36,7 @@ import { CompletedInputCompanionBuilder } from './completed-input-companion-buil
 import { CompletedInputParserState } from './completed-input-parser-state.js';
 import { CompletedInputTemplateCorridor } from './completed-input-template-corridor.js';
 import { ExpressionFrameworkErrorCode } from './framework-error-code.js';
+import { frameworkRuleEnabled } from '../framework/versions.js';
 import type { SourceSpan } from './source-span.js';
 
 type ParsedPrimary = ParseOutcome<IsPrimary>;
@@ -332,6 +333,7 @@ export class CompletedInputPrimaryCorridor {
         this.state.scopeDepth + qualifierSpans.length,
         authoredScopePath(),
         guards.length > 0,
+        this.state.forgivingMissingAncestor,
       );
     }
 
@@ -389,20 +391,31 @@ export class CompletedInputPrimaryCorridor {
     const start = open.start;
 
     const elements: IsAssign[] = [];
+    const lookahead = this.state.iteratorMarker > open.end;
+    let collision = false;
     while (true) {
+      const first = lookahead ? this.state.peekToken() : null;
       const step = this.parseArrayLiteralEntry(open, start, elements);
       if (isParseFailure(step)) {
         return step;
       }
-      if (step === ArrayLiteralStep.Closed) {
-        break;
-      }
+      // Identifier-only entries and holes are also legal in the older
+      // destructuring grammar. A normal array is not itself a finding.
+      if (first && first.type !== TokenType.CloseBracket && first.type !== TokenType.Comma
+        && (first.type !== TokenType.Identifier || this.state.localEnd(elements.at(-1)!) !== first.end)) collision = true;
+      if (step === ArrayLiteralStep.Closed) break;
     }
 
-    return new ArrayLiteralExpression(
-      this.state.span(start, this.state.consumedEnd),
-      elements,
-    );
+    const literal = new ArrayLiteralExpression(this.state.span(start, this.state.consumedEnd), elements, collision);
+    if (collision && !frameworkRuleEnabled(this.state.frameworkRules, 'array-literal-context', true)) {
+      return this.state.failures.frontierOnlyFailureAt(
+        literal.span, 'The parser treats this array as a repeat pattern because the input contains “ of ”.', null,
+        ExpressionFrontierKind.AmbiguousClosure, [ExpressionExpectedContinuationClass.BindingDeclaration],
+        ExpressionCompanionFrameKind.ArrayLiteral, literal.span, this.state.delimiters.snapshot(),
+        [this.state.prefixRefs.child(literal)], ExpressionFrameworkErrorCode.ParseUnexpectedTokenDestructuring,
+      );
+    }
+    return literal;
   }
 
   private parseArrayLiteralEntry(

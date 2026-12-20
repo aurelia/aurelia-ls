@@ -2,6 +2,9 @@ import type { AddressHandle } from '../kernel/handles.js';
 import type { ExpressionParseResult } from '../expression/parse-result-algebra.js';
 import { TemplateCompilerFrameworkErrorCode } from './framework-error-code.js';
 import type { ProductDetailReadView } from '../kernel/product-details.js';
+import { localAttributeValueSourceAddress } from './local-template-definition-materializer.js';
+import type { TemplateCompilerLocalExtractionFailure } from './template-compiler-local-extraction.js';
+import { TemplateCompilerAttributeOccurrence, type TemplateCompilerOccurrenceForest } from './template-compiler-occurrence.js';
 import type {
   KernelMaterializationReadView,
   KernelReadProjectionRevisionView,
@@ -101,7 +104,7 @@ export const enum TemplateCompilerContextFamilyCompilationReasonRole {
 /** Exact reached frontier and existing compiler issue that caused one family compilation to stop. */
 export class TemplateCompilerContextFamilyFrontierCause {
   constructor(
-    readonly frontierKind: TemplateCompilerSiteCursorFrontierKind,
+    readonly frontierKind: TemplateCompilerSiteCursorFrontierKind | 'local-extraction',
     readonly nodeOccurrenceKey: string | null,
     readonly attributeOccurrenceKey: string | null,
     readonly issue: TemplateCompilerIssue | null,
@@ -197,7 +200,9 @@ export function compileTemplateCompilerContextFamily(
     return unavailable(
       rootRunState(root.state),
       TemplateCompilerContextFamilyCompilationStage.RootSiteRun,
-      root.reasons.map(rootRunReason),
+      root.reasons.map(reason => rootRunReason(reason, localExtractionCause(
+        request.browserEmission.publication, root.forest, root.local?.failure,
+      ))),
     );
   }
   const prepared = prepareTemplateCompilerContextFamilyTarget(root.cursor!);
@@ -445,8 +450,23 @@ function rootRunState(
   }
 }
 
-function rootRunReason(reason: TemplateCompilerRootSiteRunReason): TemplateCompilerContextFamilyCompilationReason {
-  return reasonFor(TemplateCompilerContextFamilyCompilationStage.RootSiteRun, reason.reasonKind, reason.summary);
+export function localExtractionCause(
+  store: ProductDetailReadView,
+  forest: TemplateCompilerOccurrenceForest | null,
+  failure: TemplateCompilerLocalExtractionFailure | null | undefined,
+): TemplateCompilerContextFamilyFrontierCause | null {
+  if (!forest || !failure?.frameworkErrorCode || !(failure.target instanceof TemplateCompilerAttributeOccurrence)) return null;
+  return new TemplateCompilerContextFamilyFrontierCause(
+    'local-extraction', failure.target.owner?.occurrenceKey ?? null, failure.target.occurrenceKey, null,
+    localAttributeValueSourceAddress(store, forest, failure.target), failure.frameworkErrorCode,
+  );
+}
+
+function rootRunReason(
+  reason: TemplateCompilerRootSiteRunReason,
+  cause: TemplateCompilerContextFamilyFrontierCause | null,
+): TemplateCompilerContextFamilyCompilationReason {
+  return reasonFor(TemplateCompilerContextFamilyCompilationStage.RootSiteRun, reason.reasonKind, reason.summary, [], undefined, cause);
 }
 
 function completionReason(

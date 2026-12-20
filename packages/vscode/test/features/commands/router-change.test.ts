@@ -8,6 +8,7 @@ import {
 import type { ClientContext } from "../../../out/core/context.js";
 import type { FilePreview } from "../../../out/features/commands/edit-preview.js";
 import { reviewRouterChange } from "../../../out/features/commands/preview-router-change.js";
+import * as entries from "../../../out/features/commands/framework-entry-watch.js";
 import { verifyRouterEditorText } from "../../../out/features/commands/router-change-inputs.js";
 import { projectReviewSession } from "../../../out/features/commands/project-review.js";
 import { consentDetail, type ChangeItem } from "../../../out/features/commands/router-change-items.js";
@@ -152,6 +153,39 @@ test.each(["current", "changed before read", "other target", "other revision", "
       if (mode === "changed before read") expect(h.read).not.toHaveBeenCalled();
       expect(h.apply).not.toHaveBeenCalled();
     }
+  },
+);
+
+test.each(["unchanged", "cancelled", "before replay", "after replay"])(
+  "package monitor for a frozen proposal covers authorization through target conversion: %s", async mode => {
+    const h = harness();
+    const files = ["/repo/node_modules/@aurelia/router/dist/esm/index.dev.mjs"];
+    const dispose = vi.fn();
+    let invalidate!: () => void;
+    const monitor = vi.spyOn(entries, "watchReviewEntries").mockImplementation((_ctx, _owner, observed, changed) => {
+      expect([...observed]).toEqual(files);
+      invalidate = changed;
+      return { dispose, ready: Promise.resolve() };
+    });
+    try {
+      const current = { ...proposal(), packageInputs: files, target: frozen, targetRevision: frozenRevision } as const;
+      h.read.mockImplementation(async () => {
+        if (mode === "after replay" && h.read.mock.calls.length === 4) {
+          // A disk-only event after the final semantic answer but during
+          // the independent text/alias check must still veto the submission.
+          const get = h.active.getText.bind(h.active);
+          h.active.getText = () => { invalidate(); return get(); };
+        }
+        return current;
+      });
+      if (mode === "before replay") h.convert.mockImplementationOnce(async () => { invalidate(); return h.converted; });
+      if (mode === "cancelled") h.confirm.mockResolvedValueOnce(undefined);
+      const result = await h.run(frozen);
+      expect(result).toBe(mode === "unchanged" ? "applied" : "cancelled");
+      expect(h.apply).toHaveBeenCalledTimes(mode === "unchanged" ? 1 : 0);
+      if (mode === "after replay") expect(h.read).toHaveBeenCalledTimes(4);
+      expect(dispose).toHaveBeenCalledOnce();
+    } finally { monitor.mockRestore(); }
   },
 );
 

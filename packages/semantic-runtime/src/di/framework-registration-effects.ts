@@ -664,5 +664,7 @@ function keepLastFrameworkEffectByKey<TEffect extends { readonly keyName: string
   effects: readonly TEffect[],
 ): readonly TEffect[] {
   const lastIndexByKey = new Map(effects.map((effect, index) => [effect.keyName, index]));
-  return effects.filter((effect, index) => lastIndexByKey.get(effect.keyName) === index);
+  // EventModifier resolves all creators, in registration order. Mouse and keyboard do not replace each other.
+  return effects.filter((effect, index) => effect.keyName === 'IModifiedEventHandlerCreator'
+    || lastIndexByKey.get(effect.keyName) === index);
 }

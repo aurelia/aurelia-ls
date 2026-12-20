@@ -1,4 +1,4 @@
-import { TokenType, type Token } from './expression-scanner.js';
+import { hasTokenFlag, TokenFlags, TokenType, type Token } from './expression-scanner.js';
 import { frameworkRuleEnabled } from '../framework/versions.js';
 import {
   AccessGlobalExpression,
@@ -44,6 +44,9 @@ interface CompletedInputLeftHandSideCorridorDependencies {
   readonly parseAssignExpr: () => ParseOutcome<IsAssign>;
   readonly parsePrimaryExpr: () => ParsedPrimary;
   readonly canStartPrimaryExpression: (token: Token) => boolean;
+  readonly binaryOperator: (token: Token) => boolean;
+  readonly expectsColon: () => boolean;
+  readonly propertyInput: () => boolean;
   readonly identifierFromToken: (token: Token) => Identifier;
   readonly isIdentifierNameToken: (token: Token) => boolean;
 }
@@ -119,7 +122,7 @@ export class CompletedInputLeftHandSideCorridor {
 
     let args: IsAssign[] = [];
     const tail = this.state.peekToken();
-    const delimiter = this.enclosingConstructorDelimiter(tail);
+    const consequence = this.bareConstructorConsequence(tail);
     if (tail.type === TokenType.OpenParen) {
       const parsedArgs = this.parseArguments();
       if (isParseFailure(parsedArgs)) {
@@ -139,14 +142,28 @@ export class CompletedInputLeftHandSideCorridor {
       this.state.span(newTok.start, this.state.consumedEnd),
       func,
       args,
-      delimiter,
+      consequence == null ? null : this.state.spanFromToken(tail),
+      consequence,
     );
-    if (delimiter != null && !frameworkRuleEnabled(this.state.frameworkRules, 'constructor-terminator', true)) {
+    const legacy = !frameworkRuleEnabled(this.state.frameworkRules, 'constructor-terminator', true);
+    if (consequence === 'trailing-separator' && !legacy) {
+      return this.state.failures.frontierOnlyFailureAt(
+        expression.span, 'Unexpected separator after a bare constructor. Remove the trailing separator.', null,
+        ExpressionFrontierKind.AmbiguousClosure, [ExpressionExpectedContinuationClass.OpenParen],
+        ExpressionCompanionFrameKind.NewExpression, expression.span, this.state.delimiters.snapshot(),
+        [this.state.prefixRefs.child(expression)], ExpressionFrameworkErrorCode.ParseUnconsumedToken,
+      );
+    }
+    if (legacy && (consequence === 'regrouped' || consequence === 'trailing-separator')) {
+      // Re-enter the owning grammar at the token reached by the old
+      // parser: f(new A, -n) was a one-argument call, not a syntax error.
+      this.state.nextToken();
+    } else if (legacy && consequence != null) {
       // RC parsers consume one extra token after a bare constructor. Keep the closed constructor for
       // navigation while refusing to hand the enclosing call/collection to a runtime that rejects it.
       return this.state.failures.frontierOnlyFailureAt(
         expression.span,
-        'This parser consumes the enclosing delimiter after a bare constructor. Add () to the constructor.',
+        'This parser consumes the next token after a bare constructor. Add () to the constructor.',
         null,
         ExpressionFrontierKind.AwaitingClosingDelimiter,
         [ExpressionExpectedContinuationClass.OpenParen],
@@ -154,28 +171,45 @@ export class CompletedInputLeftHandSideCorridor {
         expression.span,
         this.state.delimiters.snapshot(),
         [this.state.prefixRefs.child(expression)],
-        ExpressionFrameworkErrorCode.ParseMissingExpectedToken,
+        consequence === 'stranded-operand' ? ExpressionFrameworkErrorCode.ParseUnconsumedToken
+          : ExpressionFrameworkErrorCode.ParseMissingExpectedToken,
       );
     }
     return this.parseLeftHandSideTail(expression, allowCalls);
   }
 
-  private enclosingConstructorDelimiter(token: Token) {
-    if (token.type === TokenType.OpenParen || this.state.delimiters.depth === 0) return null;
+  private bareConstructorConsequence(token: Token): NewExpression['legacyConsequence'] {
+    if (token.type === TokenType.OpenParen || token.type === TokenType.EOF) return null;
     const owner = this.state.delimiters.snapshot().at(-1)?.kind;
     if ((token.type === TokenType.CloseParen && owner === MatchedDelimiterKind.Paren)
       || (token.type === TokenType.CloseBracket && owner === MatchedDelimiterKind.Bracket)
       || (token.type === TokenType.CloseBrace && owner === MatchedDelimiterKind.Brace)) {
-      return this.state.spanFromToken(token);
+      return 'missing-delimiter';
     }
-    // A swallowed comma before an identifier breaks the list, as in [new Map, label]. A trailing
-    // comma or a following call/index/operator can instead change the parse; don't claim AUR0167.
-    if (token.type !== TokenType.Comma) return null;
+    const separator = token.type === TokenType.Comma || token.type === TokenType.Semicolon;
+    const conditional = token.type === TokenType.Colon && this.deps.expectsColon();
+    const binary = this.deps.binaryOperator(token);
+    if (!separator && !conditional && !binary && token.type !== TokenType.Question
+      && token.type !== TokenType.Bar && token.type !== TokenType.Ampersand) return null;
     const checkpoint = this.state.createCheckpoint(token.start);
     this.state.nextToken();
     const next = this.state.peekToken();
     this.state.restoreCheckpoint(checkpoint);
-    return next.type === TokenType.Identifier ? this.state.spanFromToken(token) : null;
+    if (separator && owner == null) {
+      // An iterator semicolon belongs to its own tail grammar.
+      return this.deps.propertyInput() && next.type === TokenType.EOF ? 'trailing-separator' : null;
+    }
+    if (token.type === TokenType.Semicolon) return null;
+    if ((binary || separator) && (next.type === TokenType.Plus || next.type === TokenType.Minus
+      || next.type === TokenType.OpenParen || next.type === TokenType.OpenBracket || next.type === TokenType.Backtick)) {
+      return 'regrouped';
+    }
+    if (next.type === TokenType.Identifier || next.type === TokenType.KeywordNew
+      || next.type === TokenType.KeywordDollarParent || next.type === TokenType.KeywordDollarThis
+      || hasTokenFlag(next.type, TokenFlags.Literal)) {
+      return owner != null || this.deps.expectsColon() ? 'missing-delimiter' : 'stranded-operand';
+    }
+    return null;
   }
 
   private parseMemberExpression(): ParsedLeftHandSide {
@@ -337,6 +371,7 @@ export class CompletedInputLeftHandSideCorridor {
               this.state.spanFromToken(questionDot), this.state.lowersOptionalAncestor,
             ) ?? null,
         questionDot != null,
+        owner.ancestor > 0 && this.state.forgivingMissingAncestor,
       );
     }
     return new AccessMemberExpression(span, expr, identifier, questionDot != null);

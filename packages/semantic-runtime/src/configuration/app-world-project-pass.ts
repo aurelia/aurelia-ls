@@ -5,15 +5,21 @@ import { conventionRules } from '../framework/release-rules.js';
 import type { SemanticFrameworkProfile, SemanticFrameworkSelection } from '../framework/versions.js';
 import { collectI18nObservations } from '../i18n/translation-observations.js';
 import { collectKeyMappingObservations } from '../template/key-mapping-observations.js';
-import { collectConstructorObservations } from '../template/constructor-observations.js';
+import { collectParserObservations } from '../template/parser-observations.js';
+import { collectEventModifierObservations } from '../template/event-modifier-observations.js';
 import { collectNativeTextObservations } from '../template/native-text-observations.js';
+import { collectLocalBindableObservations } from '../template/local-bindable-observations.js';
+import { collectCompilerApiSites } from '../observation/compiler-api-sites.js';
 import { collectLetObservations } from '../template/let-observations.js';
 import { collectReactivityObservations } from '../observation/framework-reactivity.js';
-import { collectCountSites } from '../observation/collection-count-sites.js';
+import { collectHydrationSites, collectLifecycleSites, collectPortalCallbackTypeSites } from '../observation/lifecycle-sites.js';
+import { collectKeyedMethodSites } from '../observation/keyed-method-sites.js';
+import { collectCollectionSites } from '../observation/collection-count-sites.js';
 import { observeCompositionRules } from '../observation/rc-compose.js';
 import { collectElementDefineTypeSites } from '../observation/rc-compose-types.js';
 import { collectDecoratorTypeSites } from '../observation/rc-decorator-types.js';
 import { collectRcObservationSites, collectRcShowSites } from '../observation/rc-observation-sites.js';
+import { collectPreprocessHostSites } from '../resources/resource-convention-host.js';
 import { collectPluginSites, collectValidationTriggerSites, collectVirtualRepeatSites } from '../observation/rc-plugins.js';
 import { collectDiObservations } from '../di/framework-observations.js';
 import { collectScopedResolverObservations } from '../di/scoped-resolver-observations.js';
@@ -469,8 +475,12 @@ export class AureliaAppWorldProjectEmission {
           this.preTemplate.serviceRoots.sourceApiRoots.resolveCallSites),
         ...collectObservableSites(this.typeSystem, this.preTemplate.framework),
         ...collectElementDefineTypeSites(this.typeSystem, this.preTemplate.framework),
+        ...collectCompilerApiSites(this.typeSystem, this.preTemplate.framework),
         ...collectDecoratorTypeSites(this.typeSystem, this.preTemplate.framework),
         ...collectRcObservationSites(this.project, this.typeSystem, this.preTemplate.framework, this.runtimeEffects, this.store),
+        ...collectPreprocessHostSites(this.typeSystem, this.preTemplate.framework),
+        ...collectPortalCallbackTypeSites(this.typeSystem, this.preTemplate.framework),
+        ...collectHydrationSites(this.project, this.typeSystem, this.preTemplate.framework),
         ...collectPluginSites(this.configuration, this.typeSystem, this.preTemplate.framework),
         ...this.templates.resources.flatMap(resource => [
           ...observeCompositionRules(this.store, resource, dir),
@@ -479,11 +489,15 @@ export class AureliaAppWorldProjectEmission {
           ...collectValidationTriggerSites(this.store, resource, dir),
           ...collectI18nObservations(this.store, resource, dir, this.i18n),
           ...collectKeyMappingObservations(this.store, resource, dir),
-          ...collectConstructorObservations(this.store, resource, dir),
+          ...collectParserObservations(this.store, resource, dir),
+          ...collectEventModifierObservations(this.store, resource, dir),
           ...collectNativeTextObservations(this.store, resource, dir),
+          ...collectLocalBindableObservations(this.store, resource, dir),
           ...collectLetObservations(this.store, resource, dir),
           ...collectReactivityObservations(this.store, resource, dir),
-          ...collectCountSites(this.store, resource, dir, this.computedObserverSources),
+          ...collectLifecycleSites(this.store, resource, dir),
+          ...collectKeyedMethodSites(this.store, resource, dir),
+          ...collectCollectionSites(this.store, resource, dir, this.computedObserverSources),
           ...collectLinkedElseObservations(this.store, resource, dir),
           ...collectOptionalAncestorObservations(this.store, resource, dir),
         ]),

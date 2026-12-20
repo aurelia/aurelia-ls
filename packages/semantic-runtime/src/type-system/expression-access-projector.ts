@@ -7,16 +7,18 @@ import type {
 } from '../expression/ast.js';
 import type { AddressHandle } from '../kernel/handles.js';
 import {
+  checkerNumberIndexValueType,
   CheckerTypeNullishPresence,
   checkerTypeShapeNullishPresence,
 } from './checker-related-types.js';
 import {
-  CheckerTypeShapeAccess,
+  type CheckerTypeShapeAccess,
   CheckerTypeShapeMemberValueAccessKind,
 } from './checker-type-shape-access.js';
 import {
   CheckerExpressionAccessTarget,
   CheckerExpressionAccessTargetResolution,
+  CheckerExpressionAccessTargetResolutionKind,
   checkerExpressionAccessTargetResolutionForMemberAccess,
   literalPropertyKeyForExpression,
 } from './expression-access-target.js';
@@ -26,7 +28,7 @@ import {
   CheckerExpressionTypeOpenKind,
 } from './expression-type-evaluation.js';
 import type { CheckerExpressionTypeEvaluationContext } from './expression-type-context.js';
-import { CheckerExpressionTypeSupport } from './expression-type-support.js';
+import type { CheckerExpressionTypeSupport } from './expression-type-support.js';
 import {
   type CheckerTypeReference,
   type CheckerTypeShape,
@@ -331,7 +333,15 @@ export class CheckerExpressionAccessProjector {
     const localKey = `${context.projectionLocalKey()}:access-target:keyed`;
     const literalKey = literalPropertyKeyForExpression(expression.key);
     if (literalKey != null) {
-      return this.resolveMemberTarget(ownerType, literalKey, `${localKey}:literal:${literalKey}`);
+      const target = this.resolveMemberTarget(ownerType, literalKey, `${localKey}:literal:${literalKey}`);
+      // As in evaluateKeyedOnType, a missing named member does not imply
+      // that the element is missing. Keep exact tuple slots ahead of the
+      // numeric index signature and retain its owner, not a fictional field.
+      const owner = ownerType.carrier;
+      if (target.kind !== CheckerExpressionAccessTargetResolutionKind.Missing || !owner
+        || !/^(?:0|[1-9][0-9]*)$/u.test(literalKey)
+        || !checkerNumberIndexValueType(owner.checker, owner.type)) return target;
+      return this.indexedTarget(ownerType);
     }
     const key = this.host.evaluateNode(context.child(expression.key, 'access-target-key'));
     if (key.kind === CheckerExpressionTypeEvaluationResultKind.Open) {
@@ -361,15 +371,19 @@ export class CheckerExpressionAccessProjector {
         )
       : null;
     if (indexedValue != null || indexSignatureValue != null) {
-      return CheckerExpressionAccessTargetResolution.indexed(new CheckerExpressionAccessTarget(
-        ownerType.productHandle,
-        ownerType.identityHandle,
-        null,
-        null,
-        ownerType.declarationSourceAddressHandle ?? ownerType.sourceAddressHandle,
-      ));
+      return this.indexedTarget(ownerType);
     }
     return CheckerExpressionAccessTargetResolution.missing();
+  }
+
+  private indexedTarget(ownerType: CheckerTypeShape): CheckerExpressionAccessTargetResolution {
+    return CheckerExpressionAccessTargetResolution.indexed(new CheckerExpressionAccessTarget(
+      ownerType.productHandle,
+      ownerType.identityHandle,
+      null,
+      null,
+      ownerType.declarationSourceAddressHandle ?? ownerType.sourceAddressHandle,
+    ));
   }
 
   private targetResolutionForMemberAccess(

@@ -3,6 +3,7 @@ import type { ProductHandle } from '../kernel/handles.js';
 import type { KernelStore } from '../kernel/store.js';
 import { bindableAttributeNameForProperty } from '../resources/bindable-attribute.js';
 import { CustomAttributeDefinition } from '../resources/custom-attribute-definition.js';
+import { CustomElementTemplateModuleRole } from '../resources/custom-element-definition.js';
 import { htmlElementAttributeOwnersByElementProduct } from '../template/html-ir.js';
 import { HydrateElementInstruction } from '../template/instruction-ir.js';
 import { TemplateProductDetails } from '../template/product-details.js';
@@ -21,7 +22,16 @@ export function bindableAttributeConflict(
 ): string | null {
   const destination = surface === 'attribute' ? newName : bindableAttributeNameForProperty(newName);
   const owners = new Map<ProductHandle, { name: string; previous: string }>();
-  for (const definition of emission.resources.readDefinitions()) {
+  // Generated local types have no script registration. Check their public
+  // surface too, using the exact definition rather than the scoped tag name.
+  const resources = [...emission.templates.resources, ...emission.templates.authoringResources];
+  const definitions = new Set(emission.resources.readDefinitions());
+  for (const { compilation } of resources) {
+    if (compilation.definition.template?.moduleRole === CustomElementTemplateModuleRole.LocalTemplate) {
+      definitions.add(compilation.definition);
+    }
+  }
+  for (const definition of definitions) {
     if (!('bindables' in definition)) continue;
     for (const bindable of definition.bindables) {
       if (surface === 'attribute') {
@@ -59,7 +69,7 @@ export function bindableAttributeConflict(
 
   // An untouched occurrence on a *different* instance can be captured by
   // the new name. Use actual hydrate targets (including aliases/as-element).
-  for (const resource of [...emission.templates.resources, ...emission.templates.authoringResources]) {
+  for (const resource of resources) {
     for (const segment of resource.compilation.bindingCommandLowering.multiBindingSegments) {
       const handle = segment.bindable?.reference.ownerDefinitionProductHandle;
       if (handle == null || segment.command == null || segment.rawValue !== '') continue;

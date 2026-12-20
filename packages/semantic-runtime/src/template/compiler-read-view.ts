@@ -26,6 +26,7 @@ import type {
 } from '../resources/resource-definition.js';
 import { ResourceDefinitionKind } from '../resources/resource-kind.js';
 import { BuiltInAttributeParserExecutionHost } from './attribute-parser-execution-host.js';
+import { selectListenerSyntax } from './event-modifier-syntax.js';
 import {
   TemplateResolvedResource,
   TemplateResourceResolutionKind,
@@ -62,6 +63,7 @@ type TemplateCompilerReadStore = TemplateCompilerClosureReadView
 type TemplateCompilerResultReader = (
   store: TemplateCompilerReadStore,
   world: TemplateCompilerWorldEmission,
+  closure: TemplateCompilerScopeClosure,
 ) => readonly string[];
 
 export const enum TemplateCompilerReadKind {
@@ -214,7 +216,7 @@ export class TemplateCompilerReadObservation implements ComputationRead {
     if (world == null || world.resourceScope.identityHandle !== this.compilerScopeIdentityHandle) {
       return null;
     }
-    const resultParts = this.readCurrentResult(currentState.store, world);
+    const resultParts = this.readCurrentResult(currentState.store, world, state.closure);
     const observed = readRevision(state.scopeRevision, state.closure, resultParts);
     // Scope and closure are currentness/explanation witnesses. Carry is sound when the exact compiler operation still
     // returns the same result; the returned observation adopts the current witnesses for the next validation cycle.
@@ -382,14 +384,16 @@ export class TemplateCompilerReadView {
   readParsedAttribute(
     rawName: string,
     rawValue: string,
+    resolveCommand = false,
   ): TemplateCompilerObservedValue<AttributeParserParseResult> {
-    const canonical = revisionDigest([rawName, rawValue]);
-    const result = parseAttributeInWorld(this.world, rawName, rawValue);
+    const canonical = revisionDigest([resolveCommand ? 'attribute' : 'raw', rawName, rawValue]);
+    const result = parseAttributeInWorld(this.world, rawName, rawValue, resolveCommand, this.observedClosure);
     const observation = this.observe(
       TemplateCompilerReadKind.AttributePattern,
       canonical,
       patternResultParts(result),
-      (_store, current) => patternResultParts(parseAttributeInWorld(current, rawName, rawValue)),
+      (_store, current, closure) => patternResultParts(
+        parseAttributeInWorld(current, rawName, rawValue, resolveCommand, closure)),
     );
     return new TemplateCompilerObservedValue(result, observation);
   }
@@ -671,7 +675,7 @@ class TemplateCompilerReadValidationStateAuthority {
     return readRevision(
       current.scopeRevision,
       current.closure,
-      current.world == null ? ['compiler-world-absent'] : readCurrentResult(this.store, current.world),
+      current.world == null ? ['compiler-world-absent'] : readCurrentResult(this.store, current.world, current.closure),
     );
   }
 }
@@ -745,6 +749,7 @@ function compilerScopeRevision(world: TemplateCompilerWorldEmission): string {
       resource.sourceAddressHandle ?? '',
     ]),
     ...world.attributeParserMachine.compiledPatterns.flatMap(compiledPatternResultParts),
+    String(world.bindingCommandResolver.customListenerResolution),
     ...world.bindingCommandResolver.commands.flatMap((command) => commandResultParts(command)),
     ...[...world.bindingCommandResolver.selectedByKey].flatMap(([key, command]) => [key, command?.productHandle ?? '']),
   ]);
@@ -1210,12 +1215,15 @@ function parseAttributeInWorld(
   world: TemplateCompilerWorldEmission,
   rawName: string,
   rawValue: string,
+  resolveCommand: boolean,
+  closure: TemplateCompilerScopeClosure,
 ): AttributeParserParseResult {
-  return world.attributeParser.parse(
+  const primary = world.attributeParser.parse(
     rawName,
     rawValue,
     new BuiltInAttributeParserExecutionHost(world),
   );
+  return selectListenerSyntax(world, primary, resolveCommand, closure.state === TemplateCompilerScopeClosureState.Closed);
 }
 
 function attributeMapperReadKey(

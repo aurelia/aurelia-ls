@@ -1,0 +1,143 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { expect, test } from 'vitest';
+
+import { assessFrameworkMigration } from '../src/api/migration-assessment.js';
+import { createSemanticRuntime } from '../src/api/runtime.js';
+import { FREEZE_PROFILE, type SemanticFrameworkProfile } from '../src/framework/versions.js';
+import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
+import { MutableProjectSourceOverlay } from './support/incremental-conformance.js';
+
+const workspaceRoot = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern-minimal-app');
+const entry = path.join(workspaceRoot, 'src/main.ts');
+const view = path.join(workspaceRoot, 'src/app.html');
+const component = path.join(workspaceRoot, 'src/app.ts');
+const rules = [
+  'hydrate-lifecycle', 'hydration-nested-targets', 'portal-callback-types',
+  'portal-deactivation-target', 'repeat-row-reattach', 'with-view-reattach', 'promise-after-detach', 'if-dispose-uncached',
+];
+const script = readFileSync(entry, 'utf8') + `
+import { Aurelia as Runtime } from "@aurelia/runtime-html";
+import type { PortalLifecycleCallback, PortalLifecycleCallback as Leaving, PortalTarget } from "@aurelia/runtime-html";
+import type * as Html from "@aurelia/runtime-html";
+export type First = Parameters<PortalLifecycleCallback>[0];
+export type Moved = Parameters<Leaving>[0];
+export type Both = [Html.PortalLifecycleCallback, PortalTarget];
+export type Shadow<Leaving> = Parameters<() => Leaving>;
+export function restore(config: any) {
+  const au = new Aurelia();
+  au.hydrate(config);
+  new Runtime().hydrate({ ...config, ssrScope: { name: "app-root", children: [] } });
+}
+const unrelated = { hydrate(config: any) {} };
+unrelated.hydrate({});
+function shadow(Aurelia: new () => typeof unrelated, config: any) {
+  new Aurelia().hydrate(config);
+}
+`;
+const markup = [
+  '<!-- 😀 -->',
+  '<div if.bind="open"><template promise.bind="result"><i pending>Please wait</i><b then>OK</b></template></div>',
+  '<div show.bind="open"><template promise.bind="result"><b then>OK</b></template></div>',
+  '<div if.bind="open"><b with.bind="model">Name</b><i repeat.for="item of items">Row</i></div>',
+  '<span portal="target.bind: target; deactivating.bind: log; deactivated.bind: log"></span>',
+  '<span portal="target.bind: target; activated.bind: log"></span>',
+  '<span portal="target: body; deactivating.bind: log"></span>',
+  '<span portal="target.one-time: target; deactivated.bind: log"></span>',
+  '<span portal="target.bind: target; deactivated.bind: null"></span>',
+  '<div show.bind="open"><b with.bind="model"></b><i repeat.for="item of items"></i></div>',
+  '<div if="value.bind: open; cache: false"><b with.bind="model"></b><i repeat.for="item of items"></i></div>',
+  '<div if="value.bind: open; cache.bind: false"><b with.bind="model"></b></div>',
+  '<div if.bind="true"><b with.bind="model"></b></div>',
+  '<div if.one-time="open"><i repeat.for="item of items"></i></div>',
+  '<div if.bind="open"><div with.bind="model"><i repeat.for="item of items"></i></div></div>',
+].join('\n');
+
+async function open(frozen = false) {
+  const overlay = new MutableProjectSourceOverlay();
+  overlay.write(entry, script);
+  overlay.write(view, markup);
+  overlay.write(component, readFileSync(component, 'utf8').replace('message =',
+    'open = true; result = Promise.resolve(1); keep = true; items = [1]; model = { items: [2] }; target = "body"; log() {} message ='));
+  if (frozen) overlay.write(path.join(workspaceRoot, 'aurelia.project.json'),
+    JSON.stringify({ version: 2, frameworkProfile: FREEZE_PROFILE }));
+  const runtime = await createSemanticRuntime({ workspaceRoot,
+    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(overlay)),
+  });
+  const projectKey = runtime.workspace.projects[0]!.projectKey;
+  function compare(compareTo: SemanticFrameworkProfile) {
+    return assessFrameworkMigration(runtime.frameworkReport({ projectKey, compareTo }))
+      .rows.filter(row => row.source && rules.includes(row.rule));
+  }
+  return { runtime, overlay, compare };
+}
+
+test('hydration, portal and retained views use the exact receiver, controller and owning if', async () => {
+  const { runtime, overlay, compare } = await open();
+  try {
+    const rows = compare(FREEZE_PROFILE);
+    const starts = (id: string) => rows.filter(row => row.rule === id).map(row => row.source!.start).sort((a, b) => a - b);
+    expect(starts('promise-after-detach')).toEqual([markup.indexOf('promise.bind')]);
+    expect(starts('if-dispose-uncached')).toEqual([markup.indexOf('if="value.bind: open; cache: false'), markup.indexOf('if="value.bind: open; cache.bind: false')]);
+    expect(starts('hydrate-lifecycle')).toEqual([script.indexOf('hydrate(config)'), script.indexOf('hydrate({ ...config')]);
+    expect(starts('hydration-nested-targets')).toEqual([script.indexOf('hydrate(config)')]);
+    expect(starts('portal-callback-types')).toEqual([
+      script.indexOf('PortalLifecycleCallback>'), script.indexOf('Leaving>'), script.indexOf('PortalLifecycleCallback, PortalTarget'),
+    ]);
+    expect(starts('portal-deactivation-target')).toEqual([markup.indexOf('portal=')]);
+    expect(starts('repeat-row-reattach')).toEqual([markup.indexOf('repeat.for')]);
+    expect(starts('with-view-reattach')).toEqual([markup.indexOf('with.bind'), markup.lastIndexOf('with.bind')]);
+    expect(rows.every(row => row.status === 'changed')).toBe(true);
+    expect(rows.find(row => row.rule === 'hydrate-lifecycle')?.after).toContain('au.stop(true)');
+    expect(rows.find(row => row.rule === 'portal-callback-types')?.before).toContain('as PortalTarget');
+    expect(rows.find(row => row.rule === 'portal-callback-types')?.after).toContain('as Element');
+    expect(rows.find(row => row.rule === 'hydration-nested-targets')?.before).toContain('If');
+    expect(rows.find(row => row.rule === 'repeat-row-reattach')?.after).toContain('same position');
+    expect(rows.find(row => row.rule === 'with-view-reattach')?.after).toContain('while hidden');
+
+    const historical = compare('master-af62886741');
+    expect(historical.filter(row => row.status === 'changed').map(row => row.rule).sort())
+      .toEqual(['hydrate-lifecycle', 'hydrate-lifecycle', 'if-dispose-uncached', 'if-dispose-uncached', 'portal-callback-types', 'portal-callback-types',
+        'portal-callback-types', 'portal-deactivation-target', 'promise-after-detach', 'repeat-row-reattach']);
+
+    overlay.write(view, '<div if="value.bind: open; cache.bind: keep"><b with.bind="model"></b></div>');
+    expect(compare(FREEZE_PROFILE).filter(row => row.source?.filePath === view).map(row => row.status)).toEqual(['unknown']);
+    overlay.write(view, markup);
+    expect(compare(FREEZE_PROFILE).map(row => row.rule)).toEqual(rows.map(row => row.rule));
+
+    overlay.write(component, `
+      import { customAttribute, customElement } from 'aurelia';
+      import template from './app.html';
+      @customAttribute({ name: 'with', isTemplateController: true }) class LocalWith {}
+      @customElement({ name: 'app-root', template, dependencies: [LocalWith] })
+      export class App { open = true; items = [1]; model = {}; target = 'body'; log() {} }
+    `);
+    const shadowed = compare(FREEZE_PROFILE);
+    expect(shadowed.some(row => row.rule === 'with-view-reattach')).toBe(false);
+    expect(shadowed.some(row => row.rule === 'repeat-row-reattach' && row.status === 'changed')).toBe(true);
+
+    overlay.write(path.join(workspaceRoot, 'package.json'), JSON.stringify({
+      private: true, type: 'module',
+      dependencies: { aurelia: '^2.0.0-rc.2', '@aurelia/runtime-html': 'https://pkg.pr.new/@aurelia/runtime-html@review' },
+    }));
+    const preview = compare(FREEZE_PROFILE);
+    expect(preview.find(row => row.rule === 'hydrate-lifecycle'
+      && row.source?.start === script.indexOf('hydrate({ ...config'))?.status).toBe('unknown');
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 90_000);
+
+test('rollback preserves the lifecycle distinctions and the frozen self-comparison', async () => {
+  const { runtime, compare } = await open(true);
+  try {
+    const control = compare(FREEZE_PROFILE);
+    expect(control).toHaveLength(13);
+    expect(control.every(row => row.status === 'unchanged')).toBe(true);
+    for (const target of ['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2'] as const) {
+      const rows = compare(target);
+      expect(rows).toHaveLength(control.length);
+      expect(rows.every(row => row.status === 'changed')).toBe(true);
+      expect(rows.find(row => row.rule === 'portal-deactivation-target')?.after).toContain('destination');
+      expect(rows.find(row => row.rule === 'hydrate-lifecycle')?.before).toContain('AUR0771');
+    }
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 90_000);

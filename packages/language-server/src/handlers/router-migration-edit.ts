@@ -122,5 +122,7 @@ export async function handleRouterMigrationEdit(
     result, placements, source, workspaceEdit,
   });
   if (planKey != null && planKey !== key) return { status: "stale" };
-  return { ...evidence, status: "proposed", proposalId, planKey: key, source, oldText, newText, workspaceEdit };
+  const packageInputs = result.packageInputs?.filter(file => ctx.ownsDocument(ctx.documentUris.uriForHostPath(file)));
+  return { ...evidence, status: "proposed", proposalId, planKey: key, source, oldText, newText, workspaceEdit,
+    ...(packageInputs?.length ? { packageInputs } : {}) };
 }

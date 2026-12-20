@@ -1,6 +1,7 @@
 import type {
   AccessMemberExpression,
   AccessScopeExpression,
+  ArrayLiteralExpression,
   BindingIdentifier,
   CallScopeExpression,
   CallFunctionExpression,
@@ -59,15 +60,20 @@ import type {
  * convenience aliases that callers can derive from the classes directly.
  */
 export class ExpressionParseResultInspector {
-  /** Includes closed constructor witnesses retained when the enclosing call or collection failed. */
-  static nestedBareConstructors(result: ExpressionParseResult): readonly NewExpression[] {
-    const constructors: NewExpression[] = [];
+  static parserBoundaries(result: ExpressionParseResult): readonly (ArrayLiteralExpression | NewExpression)[] {
+    const sites: (ArrayLiteralExpression | NewExpression)[] = [];
     for (const root of stableExpressionRoots(result)) {
       visitExpressionAstNodes(root, node => {
-        if (node.$kind === 'New' && node.enclosingDelimiter != null) constructors.push(node);
+        if ((node.$kind === 'ArrayLiteral' && node.legacyIteratorCollision)
+          || (node.$kind === 'New' && node.enclosingDelimiter != null)) sites.push(node);
       });
     }
-    return constructors;
+    return sites;
+  }
+
+  /** Includes closed constructor witnesses retained when the enclosing call or collection failed. */
+  static nestedBareConstructors(result: ExpressionParseResult): readonly NewExpression[] {
+    return this.parserBoundaries(result).filter(node => node.$kind === 'New');
   }
 
   static isCompleted(

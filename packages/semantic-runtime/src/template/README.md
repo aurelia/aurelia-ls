@@ -1338,12 +1338,23 @@ and lowering belong above it unless runtime expression-parser semantics prove ot
 rich in-process objects on value-site and command-lowering emissions; durable expansion of those parse products should
 be typed explicitly later rather than pushed into generic kernel payloads.
 
+In the explicit `freeze-5ca34bb1f0` interpretation, a registered listener pattern may also supply a compound
+modifier alternative (#2616). Keep the primary match and the raw last part. The parser supplies the listener
+directly if no pattern matched; a generic dotted command instead needs a negative lookup in the consuming
+scope before selecting the listener. Custom patterns and registered commands (including aliases) take priority;
+an open scope or a replaced resolver cannot prove a command declined. Capture filters see the selected target.
+Spreading a capture looks up that chosen command, not the pre-capture alternative. These are compiler facts,
+not proof that an event fires. A previously plain attribute can become a second listener next to an existing one.
+
 Runtime `DefaultBindingSyntax` also registers `EventModifierRegistration`. That registration is not an attribute
 pattern or binding command, so it is intentionally separate from the built-in syntax catalog. The finite framework
 defaults live in `runtime-event-modifier.ts`: universal `prevent`/`stop`, mouse button/meta modifiers for the event
 family registered by `ModifiedMouseEventHandler`, and key/meta/character/code modifiers from the default `IKeyMapping`
 for the keyboard family. App-root compiler worlds replace that default with known `IKeyMapping` state produced by the
-nearest DI-spent AppTask cohort, including exact authored sources and open membership after dynamic writes. This
+nearest DI-spent AppTask cohort, including exact authored sources and open membership after dynamic writes.
+The frozen runtime-html map starts with Space as U+0020 and Tab as `Tab` (#2614), not `Space` and `tab`.
+The listener source retains the whole raw modifier string, but completion edits and migration key observations
+select individual authored tokens. Replaced key or handler services cannot attest to default behavior. This
 vocabulary is still not globally closed because arbitrary `IModifiedEventHandlerCreator.getHandler(...)`
 implementations expose event applicability without an enumerable modifier API; listener-modifier completion therefore
 returns known framework and app candidates as an explicitly partial answer.

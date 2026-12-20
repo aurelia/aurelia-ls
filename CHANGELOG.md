@@ -4,6 +4,16 @@
 
 [Build from source](docs/development.md#build-from-source) · [VS Code changes](packages/vscode/CHANGELOG.md#unreleased) · [MCP and CLI changes](packages/mcp/release-notes/unreleased.md)
 
+### One click can queue two shipping labels
+
+On every published RC, clicking [Print label](docs/freeze-upgrades.md#one-click-two-listeners)
+calls `queueLabel()` once. The unreleased API freeze recognizes a second
+listener on the button, so the same click queues two jobs.
+
+In a source build, compare your app with `freeze-5ca34bb1f0` before
+changing packages. Select that target explicitly: the freeze and the
+published RC.2 both report `2.0.0-rc.2`.
+
 ### A watch can start firing after an upgrade
 
 Correct the recipient’s name in the [shipping example](docs/rc-upgrades.md).

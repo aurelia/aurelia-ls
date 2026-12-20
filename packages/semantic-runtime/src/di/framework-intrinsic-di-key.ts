@@ -30,6 +30,11 @@ export const enum FrameworkIntrinsicDiKey {
   ITemplateCompilerHooks = 'ITemplateCompilerHooks',
   /** Runtime repeat-handler extension point consumed by RepeatableHandlerResolver. */
   IRepeatableHandler = 'IRepeatableHandler',
+  IAttributeParser = 'IAttributeParser',
+  IBindingCommandResolver = 'IBindingCommandResolver',
+  IKeyMapping = 'IKeyMapping',
+  IEventModifier = 'IEventModifier',
+  IModifiedEventHandlerCreator = 'IModifiedEventHandlerCreator',
 }
 
 export const frameworkIntrinsicDiKeys: readonly FrameworkIntrinsicDiKey[] = [
@@ -48,6 +53,11 @@ export const frameworkIntrinsicDiKeys: readonly FrameworkIntrinsicDiKey[] = [
   FrameworkIntrinsicDiKey.ITemplateCompiler,
   FrameworkIntrinsicDiKey.ITemplateCompilerHooks,
   FrameworkIntrinsicDiKey.IRepeatableHandler,
+  FrameworkIntrinsicDiKey.IAttributeParser,
+  FrameworkIntrinsicDiKey.IBindingCommandResolver,
+  FrameworkIntrinsicDiKey.IKeyMapping,
+  FrameworkIntrinsicDiKey.IEventModifier,
+  FrameworkIntrinsicDiKey.IModifiedEventHandlerCreator,
 ];
 
 const frameworkIntrinsicDiKeysByName: ReadonlyMap<string, FrameworkIntrinsicDiKey> = new Map(

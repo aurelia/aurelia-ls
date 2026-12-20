@@ -150,8 +150,11 @@ RC without installing the freeze.
 
 For built-in modifiers, write a colon after `.trigger` or `.capture` and
 join the modifiers with `+`. Don't replace punctuation across the app:
-custom commands and patterns can change which binding wins. Check
-the actual click target too. `left` checks the mouse button. Add
+custom commands and patterns can change which binding wins. If you're
+working from [offline guidance](../packages/mcp/docs/task-comparison.md#look-up-offline-guidance),
+check its source revision. Choosing a profile doesn't update bundled examples.
+
+Check the actual click target too. `left` checks the mouse button. Add
 `& self` to the remaining handler and click the inner `<span>`:
 **0 / 1**. The listener skips both the method and `stop`, so the click
 still reaches the row.
@@ -183,8 +186,7 @@ Work in a separate copy. Verify the [archive identities](../scripts/framework-fr
 for the packages your app uses, including nested dependencies.
 Check the lockfile and the files your build actually loads. With the
 original button, a published RC.2 compiler alongside a frozen runtime
-still gave **1 / 1**. The opposite mix gave **2 / 0**. Changing the top-level
-`aurelia` dependency alone doesn't prove which compiler ran.
+still gave **1 / 1**. The opposite mix gave **2 / 0**.
 
 The [package review](framework-versions.md#when-the-compiler-matches-more-than-one-release)
 can match a selected JavaScript file to both RC.2 and the freeze. The
@@ -207,10 +209,11 @@ use tools that don't recognize the profile.
 }
 ```
 
-Check the active profile in the framework review. This changes
-analysis, not the app. A conflict with the package label can still
-appear. If the graph is mixed, don't use the profile to make it look
-uniform. Check which dependency each importer uses.
+Check the active profile. It changes analysis, not the app. Distinguish
+differences **from published RC.2** from differences **from the freeze**.
+Putting back an RC.2 declaration file can reduce the first count while
+introducing a difference from the freeze. Inspect the package and file;
+an empty list doesn't verify an installation.
 
 ## What else should I try?
 
@@ -218,18 +221,19 @@ uniform. Check which dependency each importer uses.
   `<input if.bind="open" value.bind="orders[0].code">`, start with
   order A. Close the editor, put B at the front of the same array,
   reopen and remove B. On all three RCs the input could still say B
-  while typing changed A. The freeze showed A. Check both the display
-  and what the app submitted. A second binding to the same field that
-  stays visible can hide the problem.
+  while typing changed A. The freeze showed A in that sequence. Try
+  your actual update order too. With another binding still observing
+  the first item, reopening the editor inside a nested `batch` can
+  still show B and edit A on the freeze. Check what the app submits.
 - **A price set by a parent.** Suppose a base class declares `amount`
   as bindable and defaults `currency` to EUR. Only one subclass makes
   `currency` bindable. On the RCs, defining that subclass first could
   make its sibling accept `currency.bind` too. On the freeze the sibling
   displayed and submitted EUR even though its host element's `currency`
   was GBP. If both need the input, declare it on the common base.
-- **Links to a sibling page.** [Check where the path starts](router-migration.md#comparing-with-the-api-freeze).
-  Try the click, copy the link, then reopen an address saved on the
-  previous build.
+- **Saved links.** [Check where the path starts](router-migration.md#comparing-with-the-api-freeze).
+  Open the old address directly on the new build. Repairing a link can
+  fix the next click but leave the old bookmark pointing elsewhere.
 - **Skipping an RC?** Also [check the boundaries you cross](rc-upgrades.md#choose-checks-for-your-app).
   Don't add up the findings. In the [cart count example](rc-upgrades.md#does-the-cart-count-change-after-you-reopen-it),
   only RC.2 showed three beside two rows. RC.0, RC.1 and the freeze
@@ -256,3 +260,8 @@ together. For a published RC, remove `frameworkProfile` or set it to
 Check the active profile and resolved packages again before restarting
 the app. Try the same operation: one click should still queue **one**
 label without opening the order.
+
+In a real app, use a test queue. Reopen it and check which order got
+the new job. Rolling back doesn't undo jobs already queued. Two identical
+labels could mean one accidental duplicate or two deliberate requests.
+Check the order history before retrying or removing either job.

@@ -386,6 +386,8 @@ export class BindingCommandResolverService {
     /** Field-level provenance for source facts that matter to explanation or ambiguity. */
     readonly fieldProvenance: readonly FieldProvenance<BindingCommandResolverField>[] = [],
     readonly selectedByKey: ReadonlyMap<string, BindingCommandExecutable | null>,
+    /** A custom parser/resolver need not provide the framework's optional command lookup. */
+    readonly customListenerResolution = false,
   ) {}
 
   /** Product handles for commands visible through this resolver service. */
@@ -397,6 +399,11 @@ export class BindingCommandResolverService {
   get(commandName: string): BindingCommandExecutable | null {
     const key = runtimeResourceKeyForKind(ResourceDefinitionKind.BindingCommand, commandName)!;
     return this.selectedByKey.get(key) ?? null;
+  }
+
+  /** A blocked or unresolved registration is not proof of absence. */
+  hasRegistration(commandName: string): boolean {
+    return this.selectedByKey.has(runtimeResourceKeyForKind(ResourceDefinitionKind.BindingCommand, commandName)!);
   }
 
   toReference(): TemplateCompilerServiceReference {

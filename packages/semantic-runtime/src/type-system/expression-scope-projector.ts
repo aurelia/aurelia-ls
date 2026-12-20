@@ -73,6 +73,7 @@ export class CheckerExpressionScopeProjector {
     expression: AccessScopeExpression,
     scope: BindingScope,
     localKey: string,
+    strict: boolean | null,
   ): CheckerExpressionTypeEvaluation {
     return this.evaluateScopeName(
       expression,
@@ -81,6 +82,7 @@ export class CheckerExpressionScopeProjector {
       expression.ancestor,
       localKey,
       scopeOptionalAncestor(expression),
+      expression.forgivingMissingAncestor && strict === false,
     );
   }
 
@@ -151,10 +153,11 @@ export class CheckerExpressionScopeProjector {
     ancestor: number,
     localKey: string,
     optionalAncestor?: number,
+    forgivingMissingAncestor = false,
   ): CheckerExpressionTypeEvaluation {
     const lookup = scope.lookup(name, ancestor);
     if (lookup.lookupKind === BindingScopeLookupKind.MissingAncestor) {
-      if (scope.missesOptionalAncestor(optionalAncestor)) {
+      if (scope.missesOptionalAncestor(optionalAncestor) || forgivingMissingAncestor) {
         return this.support.projectPrimitive(
           expression,
           scope,

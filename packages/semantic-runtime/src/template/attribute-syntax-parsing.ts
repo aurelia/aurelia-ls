@@ -74,9 +74,10 @@ export class AttributeSyntaxSiteParseResult {
 export function parseAttributeSyntaxSite(
   compilerReads: Pick<TemplateCompilerReadView, 'readParsedAttribute'>,
   input: AttributeSyntaxSiteParseInput,
+  resolveCommand = false,
 ): AttributeSyntaxSiteParseResult {
   return new AttributeSyntaxSiteParseResult(
     input,
-    compilerReads.readParsedAttribute(input.runtimeRawName, input.rawValue),
+    compilerReads.readParsedAttribute(input.runtimeRawName, input.rawValue, resolveCommand),
   );
 }

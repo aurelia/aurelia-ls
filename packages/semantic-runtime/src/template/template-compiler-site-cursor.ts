@@ -2426,7 +2426,7 @@ class TemplateCompilerRootSiteCursor {
         attribute,
         ordinal,
       );
-      const parsed = this.compilerReads.readParsedAttribute(scalar.qualifiedName, scalar.currentValue);
+      const parsed = this.compilerReads.readParsedAttribute(scalar.qualifiedName, scalar.currentValue, true);
       const parserWasCurrent = parsed.observation.validate().isCurrent;
       const parserClosureWasClosed = parsed.observation.closure.state === TemplateCompilerScopeClosureState.Closed;
       const outcome = decideTemplateCompilerSurrogateValidation(

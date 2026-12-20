@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
@@ -9,6 +9,7 @@ import { createSemanticRuntime, type SemanticApp } from '../src/api/runtime.js';
 import { materializeSemanticAppTemplateCompilerHandoffs } from '../src/template/browser-template.js';
 import { LetBindingInstruction } from '../src/template/instruction-ir.js';
 import { TypeSystemProject } from '../src/type-system/project.js';
+import { SemanticRuntimeInputReadScope } from '../src/kernel/project-input.js';
 
 const html = '@aurelia/runtime-html';
 const compiler = '@aurelia/template-compiler';
@@ -63,6 +64,37 @@ function fixture() {
   }, include: ['src'] });
   return { root, put, install, conditional };
 }
+
+test('a selected frozen compiler contradicts both older build targets even when it advertises RC.2', async () => {
+  const { root, put, install } = fixture();
+  install('.', html, rc2, runtimeTypes);
+  const parent = path.join('node_modules', html);
+  install(parent, compiler, rc2);
+  put('src/main.ts', `import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
+    @customElement({ name: 'my-app', template: '<p>Ready</p>' }) class App {}
+    new Aurelia().register(StandardConfiguration).app({ component: App, host: document.body }).start();`);
+  const { packages } = JSON.parse(readFileSync(new URL('../../../scripts/framework-freeze.json', import.meta.url), 'utf8'));
+  const targetFile = path.join(root, parent, 'node_modules', compiler, 'index.js');
+  const actual = SemanticRuntimeInputReadScope.prototype.readFileContentDigest;
+  vi.spyOn(SemanticRuntimeInputReadScope.prototype, 'readFileContentDigest').mockImplementation(function (
+    this: SemanticRuntimeInputReadScope, file: string,
+  ) {
+    return path.resolve(file) === targetFile
+      ? Buffer.from(packages[compiler].files['dist/esm/index.mjs'], 'hex').toString('base64url')
+      : actual.call(this, file);
+  });
+  for (const target of ['rc2', 'post-rc2-preview'] as const) {
+    const runtime = await createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root' });
+    try {
+      runtime.frameworkSupport.selectBuildCompilerTarget(target);
+      const app = await runtime.openApp({ telemetry: { inquiryProfile: 'aot' } });
+      const batch = materializeSemanticAppTemplateCompilerHandoffs({ app });
+      expect(batch.resources).toMatchObject([{ state: 'ineligible', value: null, reasons: [{
+        reasonKind: 'compiler-target-unsupported', summary: expect.stringContaining('freeze-5ca34bb1f0'),
+      }] }]);
+    } finally { runtime.retireWorkspaceIncarnation(); }
+  }
+}, 60_000);
 
 test('the admitted import selects its own compiler even if the same file also requires the same package', async () => {
   const { root, put, install, conditional } = fixture();

@@ -10,6 +10,7 @@ import { sameDocumentUri } from "../../core/uri-identity.js";
 import { assertWorkspaceEditTransactionCurrent, physicalPathForUri } from "../../workspace-edit-versions.js";
 import { previewFiles, type FilePreview, type PreviewDiff } from "./edit-preview.js";
 import { projectReviewSession } from "./project-review.js";
+import { watchReviewEntries } from "./framework-entry-watch.js";
 import { changeEffects, consentDetail, routerChangeItems, scopeLabel, type RouterChange } from "./router-change-items.js";
 import { location } from "./router-migration-items.js";
 import { unsynchronizedReviewInput } from "../project-inputs.js";
@@ -114,13 +115,20 @@ export async function reviewRouterChange(
   };
 
   let applied: { change: RouterMigrationProposal; file: FilePreview };
+  let watched: ReturnType<typeof watchReviewEntries> | undefined;
   try {
     const change = await read();
+    let packageChanged = false;
+    if (change.status === "proposed" && change.packageInputs?.length) {
+      // Some VS Code versions suppress node_modules events. Supplement the
+      // semantic replay while conversion and physical target checks await.
+      watched = watchReviewEntries(ctx, owner, change.packageInputs, () => { packageChanged = true; });
+    }
     const guard = session.guard(change, [
       ...(change.status === "proposed" ? [change.source] : []),
       ...change.placements.map(placement => placement.placementSource),
     ]);
-    const current = () => pageCurrent() && guard?.ready() === true && !unsynchronizedReviewInput(ctx, params.uri);
+    const current = () => !packageChanged && pageCurrent() && guard?.ready() === true && !unsynchronizedReviewInput(ctx, params.uri);
     const replay = async () => {
       if (!current()) throw new Error(stale);
       const fresh = await read(change.status === "proposed" ? change.planKey : undefined);
@@ -177,6 +185,7 @@ export async function reviewRouterChange(
       const inputs = session.watchEdit([change.source.uri]);
       try {
         const edit = await lsp.convertWorkspaceEdit(owner, change.workspaceEdit, token);
+        await watched?.ready;
         if (!edit || !inputs.current() || !current()) throw new Error(stale);
         await replay();
         await authenticate(ctx, entry, change, edit);
@@ -197,6 +206,8 @@ export async function reviewRouterChange(
     const reason = error instanceof Error ? error.message : stale;
     const action = await vscode.window.showInformationMessage(`No router change applied. ${reason}`, retry);
     return action?.title === retry.title && session.sameOrigin() ? "recheck" : "cancelled";
+  } finally {
+    watched?.dispose();
   }
   if (session.sameOrigin()) recordApplied?.(applied.change, applied.file.after);
   return afterApply(ctx, session, cancellation, applied.change, applied.file);

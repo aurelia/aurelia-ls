@@ -14,6 +14,7 @@ import type {
   ProductHandle,
 } from '../kernel/handles.js';
 import { localKeyPart } from '../kernel/local-key.js';
+import type { ProductDetailReadView } from '../kernel/product-details.js';
 import {
   AureliaResourceDeclarationKind,
   AureliaResourceIdentity,
@@ -76,6 +77,7 @@ import {
 } from './html-ir.js';
 import { TemplateRecoveryPolicy } from './parse-context.js';
 import { authoredRootTemplateElement } from './compiler-root-template.js';
+import { LocalBindableNames } from './local-bindable-names.js';
 import { TemplateProductDetails } from './product-details.js';
 import { runtimeAttributeName, runtimeElementResourceName } from './runtime-dom-name.js';
 import {
@@ -356,7 +358,7 @@ export class LocalTemplateDefinitionMaterializer {
         ),
         extracted.bindables.map((bindable) => this.occurrenceBindableFacts(forest, bindable)),
         carrierSourceAddressHandle,
-        this.effectiveAttributeValueSourceAddress(forest, extracted.declarationAttribute),
+        localAttributeValueSourceAddress(this.store, forest, extracted.declarationAttribute),
         false,
       );
       return new LocalTemplateOccurrenceDefinitionEntry(
@@ -420,10 +422,12 @@ export class LocalTemplateDefinitionMaterializer {
     localKey: string,
     ownerDefinition: CustomElementDefinition,
     template: CustomElementTemplateDefinition | null,
+    effectiveAttributes: boolean,
   ): LocalTemplateDefinitionMaterialization {
-    const materializationKey = ownerDefinition.productHandle
+    const ownerKey = ownerDefinition.productHandle
       ?? ownerDefinition.identityHandle
       ?? `${ownerDefinition.sourceAddressHandle ?? localKey}:${ownerDefinition.name}`;
+    const materializationKey = effectiveAttributes ? `effective:${ownerKey}` : ownerKey;
     const existing = this.materializations.get(materializationKey);
     if (existing != null) {
       return existing;
@@ -433,7 +437,7 @@ export class LocalTemplateDefinitionMaterializer {
       this.materializations.set(materializationKey, empty);
       return empty;
     }
-    const syntaxes = readLocalTemplateSyntaxes(template.markup);
+    const syntaxes = readLocalTemplateSyntaxes(template.markup, effectiveAttributes);
     if (syntaxes.length === 0) {
       const empty = new LocalTemplateDefinitionMaterialization(template, [], []);
       this.materializations.set(materializationKey, empty);
@@ -598,10 +602,10 @@ export class LocalTemplateDefinitionMaterializer {
     records: KernelStoreRecord[],
   ): LocalTemplateBindableFacts {
     const nameAttribute = attributeForDraft(bindable, 'name')!;
-    const local = `${ownerLocal}:bindable:${nameAttribute.rawValue}`;
+    const local = `${ownerLocal}:bindable:${nameAttribute.value}`;
     const attributeAttribute = attributeForDraft(bindable, 'attribute');
     const modeAttribute = attributeForDraft(bindable, 'mode');
-    const name = nameAttribute.rawValue;
+    const name = nameAttribute.value;
     const sourceAddressHandle = coordinates.address(
       `${local}:declaration`,
       bindable.start,
@@ -636,8 +640,8 @@ export class LocalTemplateDefinitionMaterializer {
       );
     return new LocalTemplateBindableFacts(
       name,
-      attributeAttribute?.rawValue ?? null,
-      modeAttribute?.rawValue ?? null,
+      attributeAttribute?.value ?? null,
+      modeAttribute?.value ?? null,
       sourceAddressHandle,
       nameSourceAddressHandle,
       attributeSourceAddressHandle,
@@ -827,9 +831,9 @@ export class LocalTemplateDefinitionMaterializer {
       bindable.explicitAttributeName,
       bindable.mode,
       this.authoredElementSourceAddress(forest, bindable.element),
-      this.effectiveAttributeValueSourceAddress(forest, bindable.nameAttribute),
-      this.effectiveAttributeValueSourceAddress(forest, bindable.attributeAttribute),
-      this.effectiveAttributeValueSourceAddress(forest, bindable.modeAttribute),
+      localAttributeValueSourceAddress(this.store, forest, bindable.nameAttribute),
+      localAttributeValueSourceAddress(this.store, forest, bindable.attributeAttribute),
+      localAttributeValueSourceAddress(this.store, forest, bindable.modeAttribute),
     );
   }
 
@@ -842,25 +846,6 @@ export class LocalTemplateDefinitionMaterializer {
       ? null
       : this.store.readProductDetail(TemplateProductDetails.HtmlNode, origin.authored.productHandle);
     return authored instanceof HtmlElement ? authored.sourceAddressHandle : null;
-  }
-
-  private effectiveAttributeValueSourceAddress(
-    forest: TemplateCompilerOccurrenceForest,
-    attribute: TemplateCompilerAttributeOccurrence | null,
-  ): AddressHandle | null {
-    if (attribute?.inputReference == null) return null;
-    const browser = this.store.readProductDetail(
-      TemplateProductDetails.StructuralAttribute,
-      attribute.inputReference.productHandle,
-    );
-    if (!(browser instanceof BrowserEffectiveTemplateAttribute) || browser.value !== attribute.value) {
-      return null;
-    }
-    const origin = forest.exactAuthoredAttributeOrigin(attribute);
-    const authored = origin == null
-      ? null
-      : this.store.readProductDetail(TemplateProductDetails.HtmlAttribute, origin.authored.productHandle);
-    return authored instanceof HtmlAttribute ? authored.valueAddressHandle : null;
   }
 
   private recordsForDefinition(
@@ -912,7 +897,22 @@ export class LocalTemplateDefinitionMaterializer {
   }
 }
 
-function readLocalTemplateSyntaxes(markup: string): readonly LocalTemplateSyntax[] {
+/** Successful extraction and failure diagnostics must agree on whether a
+ * post-hook value still refers to the actual authored scalar. */
+export function localAttributeValueSourceAddress(
+  store: ProductDetailReadView,
+  forest: TemplateCompilerOccurrenceForest,
+  attribute: TemplateCompilerAttributeOccurrence | null,
+): AddressHandle | null {
+  if (attribute?.inputReference == null) return null;
+  const browser = store.readProductDetail(TemplateProductDetails.StructuralAttribute, attribute.inputReference.productHandle);
+  if (!(browser instanceof BrowserEffectiveTemplateAttribute) || browser.value !== attribute.value) return null;
+  const origin = forest.exactAuthoredAttributeOrigin(attribute);
+  const authored = origin == null ? null : store.readProductDetail(TemplateProductDetails.HtmlAttribute, origin.authored.productHandle);
+  return authored instanceof HtmlAttribute ? authored.valueAddressHandle : null;
+}
+
+function readLocalTemplateSyntaxes(markup: string, effectiveAttributes: boolean): readonly LocalTemplateSyntax[] {
   const document = parseHtmlDocumentDraft(markup, TemplateRecoveryPolicy.Strict);
   if (document.recoveries.some((recovery) =>
     recovery.recoveryKind === HtmlRecoveryKind.NestingLimitExceeded
@@ -951,22 +951,14 @@ function readLocalTemplateSyntaxes(markup: string): readonly LocalTemplateSyntax
     if (bindables.some((bindable) => !template.children.includes(bindable))) {
       return [];
     }
-    const properties = new Set<string>();
-    const attributes = new Set<string>();
+    const occupied = new LocalBindableNames<ParsedHtmlAttributeDraft>(effectiveAttributes);
     for (const bindable of bindables) {
       const propertyAttribute = attributeForDraft(bindable, 'name');
       if (propertyAttribute == null) {
         return [];
       }
-      const property = propertyAttribute.rawValue;
-      const attribute = attributeForDraft(bindable, 'attribute')?.rawValue ?? null;
-      if ((attribute != null && attributes.has(attribute)) || properties.has(property)) {
-        return [];
-      }
-      properties.add(property);
-      if (attribute != null) {
-        attributes.add(attribute);
-      }
+      const alias = attributeForDraft(bindable, 'attribute');
+      if (occupied.add(propertyAttribute.value, alias?.value ?? null, propertyAttribute, alias)) return [];
     }
     syntaxes.push(new LocalTemplateSyntax(template, nameAttribute, bindables));
   }

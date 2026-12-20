@@ -6,6 +6,7 @@ import { TemplateCompilerInvocationWorldMaterializer } from './compiler-invocati
 import { LocalTemplateDefinitionMaterializer } from './local-template-definition-materializer.js';
 import {
   freezeTemplateCompilerContextFamilyTargetExecution,
+  localExtractionCause,
   prepareTemplateCompilerContextFamilyTarget,
   TemplateCompilerContextFamilyCompilationReason,
   TemplateCompilerContextFamilyCompilationStage,
@@ -243,6 +244,8 @@ export function compileTemplateCompilerOccurrenceFamily(
           : TemplateCompilerContextFamilyCompilationState.Pending,
       'root-local-extraction',
       rootLocal.failure?.summary ?? `Occurrence root local extraction ended as '${rootLocal.state}'.`,
+      [],
+      localExtractionCause(request.publication, forest, rootLocal.failure),
     );
   }
   const rootClosure = execution.closeInvocationBootstrap(rootHook, rootLocal);
@@ -378,6 +381,7 @@ export function compileTemplateCompilerOccurrenceFamily(
         'local-extraction',
         local.failure?.summary ?? `Local definition '${definition.name}' extraction ended as '${local.state}'.`,
         [definition.identityHandle ?? lane.localKey],
+        localExtractionCause(request.publication, forest, local.failure),
       );
     }
     const closure = execution.closeInvocationBootstrap(hook, local);
@@ -590,6 +594,7 @@ function unavailable(
   reasonKind: string,
   summary: string,
   stableKeys: readonly string[] = [],
+  cause: TemplateCompilerContextFamilyCompilationReason['frontierCause'] = null,
 ): TemplateCompilerOccurrenceFamilyCompilationResult {
   return new TemplateCompilerOccurrenceFamilyCompilationResult(
     state,
@@ -599,6 +604,8 @@ function unavailable(
       reasonKind,
       summary.length > 0 ? summary : reasonKind,
       stableKeys,
+      undefined,
+      cause,
     )],
   );
 }

@@ -153,9 +153,9 @@ route you mean by giving its id explicitly:
    diff tab to return. **Apply Change** rechecks the proposal and edits
    just this occurrence in your app now. Escape cancels. No package is
    installed or changed.
-4. Choose **Open Changed Site** to inspect the result. To reverse it,
-   use **Undo** once in that file, which may not be the file you started
-   from. Recheck the project after the edit or undo.
+4. Choose **Open Changed Site** to inspect the result. If it's still
+   the last edit in that file, **Undo** once there to reverse it. It may
+   not be the file you started from. Recheck after the edit or undo.
 
 What about **Review invoice**? The link edit didn't touch `review()`.
 On the snapshot, the button still opens Public offers. If it should
@@ -419,6 +419,25 @@ With `aurelia_migration`, keep the same app and
 or `view: "navigation"` for the [site review](#compare-on-hover-or-from-an-agent).
 Keep the view and target on subsequent calls. Don't resume a review
 started against one of the snapshots.
+
+### Does the old address still work?
+
+Try the [booking example](#one-name-two-destinations) on the freeze
+with its default URL syntax. Before you upgrade, **copy** the Partner
+terms link (`/offers`), then **click** it and bookmark `/contracts`.
+Both addresses open Agent fares on RC.2.
+
+After the [two edits](#preview-one-change-in-vs-code), **Partner terms**
+and **Review invoice** both open Agent fares on the freeze. So does
+`/contracts`. But open the old `/offers` in a new tab and you get
+**Public offers**. Test the original
+addresses again on rollback, not just the links the repaired app produces.
+
+Keep `{ component: 'offers' }` in `review()` if you need that rollback.
+The freeze also accepts `{ route: 'offers' }` in the call. In this example
+the latter passed TypeScript on the RCs too, but clicking **Review invoice**
+failed with AUR3400. That's a different spelling choice from the link's
+`load="route: offers"`, which worked on all four builds.
 
 ### Can the Members page open Admins?
 
