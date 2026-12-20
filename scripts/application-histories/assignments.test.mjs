@@ -1,9 +1,27 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
 import { assignmentHistory } from './assignments.mjs';
+import { stageAssignments } from './stage-assignments.mjs';
 
 const read = file => readFileSync(new URL('../../fixtures/projects-and-milestones/' + file, import.meta.url), 'utf8');
+
+test('relocation keeps the same models, views and framework dependencies', t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'assignment history-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  stageAssignments(root);
+  const staged = file => readFileSync(path.join(root, file), 'utf8');
+  assert.deepEqual(assignmentHistory(staged), assignmentHistory(read));
+  assert.match(staged('vite.config.ts'), /@aurelia\/vite-plugin/);
+  const paths = JSON.parse(staged('tsconfig.json')).compilerOptions.paths;
+  for (const [name, targets] of Object.entries(JSON.parse(read('tsconfig.json')).compilerOptions.paths)) {
+    assert.deepEqual(paths[name].map(file => realpathSync(file)),
+      targets.map(target => realpathSync(new URL('../../fixtures/projects-and-milestones/' + target, import.meta.url))));
+  }
+  assert.throws(() => stageAssignments(root), /empty assignment workspace/);
+});
 
 test('only the assignment input moves; the persisted title, review form and closed peer have separate lives', () => {
   const steps = assignmentHistory(read);
