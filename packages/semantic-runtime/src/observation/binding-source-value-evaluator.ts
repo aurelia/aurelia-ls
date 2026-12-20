@@ -3,6 +3,7 @@ import {
   type BindingScope,
   type BindingScopeLocatedLookup,
   BindingScopeLookupKind,
+  BindingContextKind,
   BindingScopeOwnerKind,
   type BindingContextSlot,
   type BindingScopeContext,
@@ -53,7 +54,8 @@ import {
   evaluateStaticGlobalAccess,
   evaluateStaticGlobalCall,
   evaluateStaticGlobalConstructor,
-  evaluateStaticGlobalMemberCall,
+  evaluateStaticGlobalMemberCallFromPath,
+  isStaticGlobalMemberCallReceiverPath,
   type StaticGlobalIntrinsicEvaluation,
 } from '../evaluation/global-intrinsics.js';
 import { representativeEvaluationValues } from '../evaluation/representative-values.js';
@@ -228,6 +230,12 @@ export class RuntimeBindingSourceValueEvaluator {
   private readonly arrayMethods: RuntimeBindingSourceArrayMethodEvaluator;
   private readonly memberValues: RuntimeBindingSourceMemberValueReader;
   private readonly valueConverterInstances = new Map<string, RuntimeValueConverterInstanceRead>();
+  private receivers: Map<BindingScopeContext, {
+    readonly container: Container | null;
+    readonly classValue: EvaluationClassValue;
+    readonly instance: ReturnType<RuntimeBindingSourceEvaluationFrame['instantiateClassValue']>;
+    readonly boundValues: ReadonlyMap<string, RuntimeBindingSourceValueEvaluation>;
+  }> | null = null;
 
   private constructor(
     readonly kernel: KernelSourceFileReadView,
@@ -296,10 +304,19 @@ export class RuntimeBindingSourceValueEvaluator {
   evaluate(
     context: RuntimeBindingSourceValueEvaluationContext,
   ): RuntimeBindingSourceValueEvaluation {
-    return this.evaluationFrame.withActiveContainer(
-      context.containerOrDefault(this.defaultActiveContainer),
-      () => this.evaluateNode(context),
-    );
+    return this.evaluateSource(context, () => this.evaluateNode(context));
+  }
+
+  /** One source expression sees one instance per binding context, even
+   * through an arrow scope. Never carry transient writes to the next read. */
+  private evaluateSource<T>(context: RuntimeBindingSourceValueEvaluationContext, read: () => T): T {
+    const previous = this.receivers;
+    this.receivers = null;
+    try {
+      return this.evaluationFrame.withActiveContainer(context.containerOrDefault(this.defaultActiveContainer), read);
+    } finally {
+      this.receivers = previous;
+    }
   }
 
   /** Evaluate one exact parent binding that supplies a child-controller property. */
@@ -371,8 +388,8 @@ export class RuntimeBindingSourceValueEvaluator {
       bound.sourceResourceScope,
       bound.sourceStrictBinding,
     );
-    return this.evaluationFrame.withActiveContainer(
-      context.containerOrDefault(this.defaultActiveContainer),
+    return this.evaluateSource(
+      context,
       () => ({
         bound,
         expression,
@@ -1340,15 +1357,15 @@ export class RuntimeBindingSourceValueEvaluator {
         [owner],
       );
     }
-    if (expression.optional && isNullishValue(ownerValue)) {
-      return RuntimeBindingSourceValueEvaluation.value(EvaluationUndefined);
-    }
+    // Both RC and preview astEvaluate read the key before applying the
+    // nullable-owner guard. A throwing or unresolved key still matters.
     const key = this.evaluateNode(context.child(expression.key));
     const keyValue = key.executableValue;
     if (keyValue == null) {
       return bindingSourceValueEvaluationWithPressure(key, [owner]);
     }
     if (isNullishValue(ownerValue)) {
+      if (expression.optional) return RuntimeBindingSourceValueEvaluation.value(EvaluationUndefined);
       return nullishSourceValueResult(
         context,
         `Aurelia strict astEvaluate rejects keyed access because the owner value is ${ownerValue.kind}.`,
@@ -1474,7 +1491,7 @@ export class RuntimeBindingSourceValueEvaluator {
       }
       if (isNullishValue(callee)) {
         const nullishKind = contextMember.nullishKind ?? RuntimeBindingSourceCallTargetNullishKind.Callee;
-        if (expression.optionalMember && nullishKind === RuntimeBindingSourceCallTargetNullishKind.Owner) {
+        if (expression.optionalMember && expression.optionalCall && nullishKind === RuntimeBindingSourceCallTargetNullishKind.Owner) {
           return bindingSourceValueEvaluationWithPressure(
             RuntimeBindingSourceValueEvaluation.value(EvaluationUndefined),
             [contextMember.callee],
@@ -1513,12 +1530,13 @@ export class RuntimeBindingSourceValueEvaluator {
     }
     if (isNullishValue(ownerValue)) {
       return bindingSourceValueEvaluationWithPressure(
-        expression.optionalMember
+        // CallMember resolves the member first, then checks the callable.
+        // In strict mode only a guard on both checks returns undefined.
+        expression.optionalMember && expression.optionalCall
           ? RuntimeBindingSourceValueEvaluation.value(EvaluationUndefined)
-          : nullishSourceValueResult(
-            context,
-            `Aurelia strict astEvaluate rejects method access '${expression.name.name}' because the owner value is ${ownerValue.kind}.`,
-          ),
+          : nullishSourceValueResult(context, expression.optionalMember
+            ? `Aurelia strict astEvaluate rejects CallMember '${expression.name.name}' because the callee is undefined.`
+            : `Aurelia strict astEvaluate rejects method access '${expression.name.name}' because the owner value is ${ownerValue.kind}.`),
         [owner],
       );
     }
@@ -1586,12 +1604,17 @@ export class RuntimeBindingSourceValueEvaluator {
     receiver: EvaluationValue,
     context: RuntimeBindingSourceValueEvaluationContext,
   ): RuntimeBindingSourceValueEvaluation | null {
+    // Do not speculatively evaluate an ordinary member's arguments. The
+    // member lookup below may short-circuit, or evaluate them itself.
+    if ((receiver.kind !== EvaluationValueKind.BoundaryObject && receiver.kind !== EvaluationValueKind.BoundaryValue)
+      || receiver.boundaryKind !== EvaluationBoundaryKind.HostEnvironment
+      || !isStaticGlobalMemberCallReceiverPath(receiver.path)) return null;
     const argumentsRead = this.evaluateCallArguments(`CallMember '${expression.name.name}'`, expression.args, context);
     if (argumentsRead.blocking != null) {
       return argumentsRead.blocking;
     }
-    const result = evaluateStaticGlobalMemberCall(
-      receiver,
+    const result = evaluateStaticGlobalMemberCallFromPath(
+      receiver.path,
       expression.name.name,
       argumentsRead.values,
     );
@@ -1863,7 +1886,7 @@ export class RuntimeBindingSourceValueEvaluator {
     scope: BindingScope | null,
     context: RuntimeBindingSourceValueEvaluationContext,
   ): RuntimeBindingSourceValueEvaluation {
-    const target = this.classValueTargetForMember(member, 'static value evaluation');
+    const target = this.classValueTargetForMember(member, scope, 'static value evaluation');
     if (target.target == null) {
       return openBindingSourceMemberNoStaticValue(target.openReason);
     }
@@ -1876,14 +1899,14 @@ export class RuntimeBindingSourceValueEvaluator {
     scope: BindingScope | null,
     context: RuntimeBindingSourceValueEvaluationContext,
   ): RuntimeBindingSourceCallTargetEvaluation {
-    const target = this.classValueTargetForMember(member, 'static call-target evaluation');
+    const target = this.classValueTargetForMember(member, scope, 'static call-target evaluation');
     if (target.target == null) {
       return RuntimeBindingSourceCallTargetEvaluation.open(
         openBindingSourceMemberNoStaticValue(target.openReason),
       );
     }
 
-    const instance = this.evaluationFrame.instantiateClassValue(target.target.source, target.target.classValue, target.target.classNode);
+    const { instance, boundValues } = this.bindingReceiver(target.target, scope, context);
     if (instance.value == null) {
       return RuntimeBindingSourceCallTargetEvaluation.open(bindingSourceValueEvaluationForRead(instance));
     }
@@ -1892,7 +1915,6 @@ export class RuntimeBindingSourceValueEvaluator {
         bindingSourceValueEvaluationForRead(instance),
       );
     }
-    const boundValues = this.applyBoundControllerValues(instance.value, scope, context);
     const boundValue = boundValues.get(member.name) ?? null;
     const read = boundValue ?? this.memberValues.property(instance.value, member.name);
     return new RuntimeBindingSourceCallTargetEvaluation(
@@ -1907,24 +1929,49 @@ export class RuntimeBindingSourceValueEvaluator {
     scope: BindingScope | null,
     context: RuntimeBindingSourceValueEvaluationContext,
   ): RuntimeBindingSourceValueEvaluation {
-    const instance = this.evaluationFrame.instantiateClassValue(target.source, target.classValue, target.classNode);
+    const { instance, boundValues } = this.bindingReceiver(target, scope, context);
     if (instance.value == null) {
       return bindingSourceValueEvaluationForRead(instance);
     }
     if (instance.value.kind === EvaluationValueKind.Unknown) {
       return bindingSourceValueEvaluationForRead(instance);
     }
-    const boundValues = this.applyBoundControllerValues(instance.value, scope, context);
     return boundValues.get(memberName)
       ?? this.memberValues.property(instance.value, memberName);
   }
 
+  private bindingReceiver(
+    target: RuntimeBindingSourceClassValueTarget,
+    scope: BindingScope | null,
+    context: RuntimeBindingSourceValueEvaluationContext,
+  ) {
+    const container = context.containerOrDefault(this.defaultActiveContainer);
+    const previous = scope && this.receivers?.get(scope.bindingContext);
+    if (previous?.classValue === target.classValue && previous.container === container) return previous;
+    const instance = this.evaluationFrame.instantiateClassValue(target.source, target.classValue, target.classNode);
+    const boundValues = instance.value?.kind === EvaluationValueKind.Instance
+      ? this.applyBoundControllerValues(instance.value, scope, context)
+      : new Map<string, RuntimeBindingSourceValueEvaluation>();
+    const receiver = { container, classValue: target.classValue, instance, boundValues };
+    if (scope && instance.value?.kind === EvaluationValueKind.Instance) {
+      (this.receivers ??= new Map()).set(scope.bindingContext, receiver);
+    }
+    return receiver;
+  }
+
   private classValueTargetForMember(
     member: CheckerTypeMember,
+    scope: BindingScope | null,
     purpose: string,
   ): RuntimeBindingSourceClassValueTargetRead {
     const declaration = member.carrier?.declarations[0] ?? null;
-    const classNode = declaration == null ? null : enclosingClassLike(declaration);
+    // An inherited getter or method still executes on the selected view
+    // model. Its declaring class can initialize entirely different inputs.
+    const receiver = scope?.bindingContext.contextKind === BindingContextKind.ViewModel
+      && scope.bindingContext.lookup(member.name)?.targetTypeMemberHandle === member.detailHandle
+      ? this.classNodeForContextType(scope.bindingContext)
+      : null;
+    const classNode = receiver ?? (declaration == null ? null : enclosingClassLike(declaration));
     if (declaration == null || classNode == null || classNode.name == null) {
       return {
         target: null,
@@ -2484,18 +2531,13 @@ export class RuntimeBindingSourceValueEvaluator {
     if (target.target == null) {
       return null;
     }
-    const instance = this.evaluationFrame.instantiateClassValue(
-      target.target.source,
-      target.target.classValue,
-      target.target.classNode,
-    );
+    const { instance } = this.bindingReceiver(target.target, scope, request);
     if (instance.value == null) {
       return bindingSourceValueEvaluationForRead(instance);
     }
     if (instance.value.kind === EvaluationValueKind.Unknown) {
       return null;
     }
-    this.applyBoundControllerValues(instance.value, scope, request);
     return bindingSourceValueEvaluationForInstanceRead(instance);
   }
 
