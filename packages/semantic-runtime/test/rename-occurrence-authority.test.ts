@@ -49,6 +49,45 @@ test('a resource target cannot retarget an inferred source or turn into an eleme
   } finally { f.dispose(); }
 }, 90_000);
 
+test('a folded key still pressures rename through recovery and a disputed dotted listener', async () => {
+  const expression = "record($this['amo'+'unt'])";
+  const markup = (command:string, value:string) => '<button '+command+'="'+value+'"></button><p>${amount} ${other}</p>';
+  const good = markup('click.trigger','record(amount)');
+  const f = await fixture(good, 'amount = 42; other = 88; record(n:number) {}');
+  try {
+    expect(f.plan(script,'amount =','price').edits).toHaveLength(3);
+    const broken = markup('click.trigger',expression.slice(0,-1));
+    await f.change(view,broken);
+    for (const [file,marker] of [[script,'amount ='],[view,'amount}']]) {
+      const plan = f.plan(file,marker,'price');
+      expect(plan,plan.displayText).toMatchObject({reason:'unresolved-candidates',edits:[]});
+      expect(plan.candidateRows.map(row=>row.source?.start)).toEqual([broken.indexOf("'amo'")]);
+    }
+    expect(f.plan(script,'other =','spare').edits).toHaveLength(2);
+    await f.change(view,good);
+    expect(f.plan(script,'amount =','price').edits).toHaveLength(3);
+    await f.change(path.join(root,'src/main.ts'),`
+      import {Aurelia, StandardConfiguration} from '@aurelia/runtime-html';
+      import {BindingCommand, TriggerBindingCommand} from '@aurelia/template-compiler';
+      import {App} from './app';
+      const Stop=BindingCommand.define({name:'other',aliases:['stop']},class extends TriggerBindingCommand{});
+      new Aurelia().register(StandardConfiguration, Stop).app({ host: document.body, component: App }).start();`);
+    for (const key of ["'amo'+'unt'", "`amo${'unt'}`"]) {
+      const listener = markup('click.trigger:left.stop','record($this['+key+'])');
+      await f.change(view,listener);
+      for (const [file,marker] of [[script,'amount ='],[view,'amount}'],[view,key]]) {
+        const plan = f.plan(file,marker,'price');
+        expect(plan,key+' '+marker+': '+plan.displayText).toMatchObject({reason:'unresolved-candidates',editBlocker:'listener-target-unverified',edits:[]});
+      }
+      expect(f.plan(script,'other =','spare').edits).toHaveLength(2);
+    }
+    await f.change(view,markup('click.trigger:left.stop',"record($this['pri'+'ce'])"));
+    expect(f.plan(script,'amount =','price')).toMatchObject({reason:'unresolved-candidates',edits:[]});
+    expect(f.plan(script,'amount =','total').edits).toHaveLength(2);
+  } finally { f.dispose(); }
+}, 90_000);
+
+
 test('effective children and slotted hooks keep their concrete callback even across inheritance', async () => {
   const viewText = '<i>Child</i><b>${items.length} ${badges.length} ${count}</b>';
   const f = await fixture(viewText, `count = 0;

@@ -3,7 +3,7 @@ import { ExpressionParseResultInspector, stableExpressionRoots, visitExpressionA
 import type { KernelStore } from '../kernel/store.js';
 import { resourceLocalAuthoredTemplateExpressionParses } from '../template/runtime-resource-ownership.js';
 import { bindingScopesForTemplateExpressionParse } from '../template/template-expression-selection.js';
-import { CheckerExpressionAccessTargetResolutionKind } from '../type-system/expression-access-target.js';
+import { CheckerExpressionAccessTargetResolutionKind, literalPropertyKeyForExpression } from '../type-system/expression-access-target.js';
 import { CheckerExpressionTypeEvaluationContext } from '../type-system/expression-type-context.js';
 import { describeAddress, sourceReferenceForParserSpan, type SemanticSourceReference } from './source-reference.js';
 
@@ -29,7 +29,7 @@ export function incompleteExpressionReads(
         if (node.$kind !== 'AccessScope' && node.$kind !== 'CallScope'
           && node.$kind !== 'AccessMember' && node.$kind !== 'CallMember' && node.$kind !== 'AccessKeyed') return;
         const span = node.$kind === 'AccessKeyed'
-          ? node.key.$kind === 'PrimitiveLiteral' && node.key.value === name ? node.key.span : null
+          ? literalPropertyKeyForExpression(node.key) === name ? node.key.span : null
           : node.name.name === name ? node.name.span : null;
         if (!span) return;
         const possible = scopes.some(scope => {

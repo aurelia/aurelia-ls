@@ -1,6 +1,6 @@
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import { ExpressionParser } from '../expression/expression-parser.js';
-import { ExpressionParseResultInspector, visitExpressionAstNodes } from '../expression/parse-result-inspection.js';
+import { ExpressionParseResultInspector, stableExpressionRoots, visitExpressionAstNodes } from '../expression/parse-result-inspection.js';
 import { SourceSpan } from '../expression/source-span.js';
 import { bestBindingScopeForOffset, memberOwnerEvaluationContextForCursorExpression } from '../inquiry/template-completion.js';
 import { decodedSubspanSite, sourceSpanAddressForAddress } from '../kernel/source-address.js';
@@ -11,7 +11,7 @@ import { HydrateElementInstruction } from '../template/instruction-ir.js';
 import { uncertainLetLookup, uncertainLetTargets } from '../template/let-target-authority.js';
 import { LetBindingScopeEffect, LetBindingTargetContext } from '../template/runtime-binding.js';
 import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
-import { CheckerExpressionAccessTargetResolutionKind } from '../type-system/expression-access-target.js';
+import { CheckerExpressionAccessTargetResolutionKind, literalPropertyKeyForExpression } from '../type-system/expression-access-target.js';
 import type { CheckerExpressionAccessTargetExpression } from '../type-system/expression-type-evaluator.js';
 import type { SemanticRuntimeSourceCursorInput } from './contracts.js';
 import {
@@ -47,7 +47,9 @@ function* possibleReads(
     if (!opaque && verified && syntax.syntaxKind !== AttributeSyntaxKind.Open
       && !(filter?.retain && rule.state === 'disabled')) continue;
     if (!opaque && !resolver.customListenerResolution && primary.command && resolver.get(primary.command)) continue;
-    if (filter?.spelling && !syntax.rawValue.includes(filter.spelling) && !syntax.rawValue.includes('\\')) continue;
+    // A computed key can close to the spelling without containing it.
+    if (filter?.spelling && !syntax.rawValue.includes(filter.spelling) && !syntax.rawValue.includes('\\')
+      && !syntax.rawValue.includes('[')) continue;
     const parser = new ExpressionParser(world.frameworkRules);
     const parsed = parser.parse(syntax.rawValue, 'IsFunction');
     const address = sourceSpanAddressForAddress(store, attribute.valueAddressHandle);
@@ -115,19 +117,17 @@ function* possibleReads(
 
 function accessTokens(parsed: ReturnType<ExpressionParser['parse']>) {
   const tokens: { name: string; span: SourceSpan; access?: CheckerExpressionAccessTargetExpression }[] = [];
-  if (ExpressionParseResultInspector.hasCanonicalAst(parsed)) {
-    visitExpressionAstNodes(parsed.ast, node => {
-      if (node.$kind === 'AccessKeyed' && node.key.$kind === 'PrimitiveLiteral' && typeof node.key.value === 'string') {
-        tokens.push({ name: node.key.value, span: node.key.span, access: node });
+  const canonical = ExpressionParseResultInspector.hasCanonicalAst(parsed);
+  for (const root of stableExpressionRoots(parsed)) {
+    visitExpressionAstNodes(root, node => {
+      if (node.$kind === 'AccessKeyed') {
+        const name = literalPropertyKeyForExpression(node.key);
+        if (name != null) tokens.push({ name, span: node.key.span, access: canonical ? node : undefined });
       } else if (node.$kind === 'AccessScope' || node.$kind === 'CallScope'
         || node.$kind === 'AccessMember' || node.$kind === 'CallMember') {
-        tokens.push({ name: node.name.name, span: node.name.span, access: node });
+        tokens.push({ name: node.name.name, span: node.name.span, access: canonical ? node : undefined });
       }
     });
-  } else {
-    for (const node of ExpressionParseResultInspector.scopeAccesses(parsed)) {
-      tokens.push({ name: node.name.name, span: node.name.span });
-    }
   }
   return tokens;
 }
