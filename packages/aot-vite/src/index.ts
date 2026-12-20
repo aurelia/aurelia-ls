@@ -345,6 +345,12 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
             throw new AotViteError("AOT_VITE_SOURCE_AUTHORITY",
               "An AOT input changed during compilation; refusing to publish a stale watch build.");
           }
+        } else {
+          const changed = (await state.sessionPromise)?.staleCompilerInput?.();
+          if (changed != null) {
+            throw new AotViteError("AOT_VITE_SOURCE_AUTHORITY",
+              `Compiler input '${changed}' changed during compilation. Restart the build with current sources.`, changed);
+          }
         }
         const resourceSource = state.resourceImports.assertGraph(id => this.getModuleInfo(id));
         if (state.artifacts.size > 0 || state.sourceTransformDigests.size > 0) {
@@ -608,7 +614,7 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
         );
       }
 
-      if (effectiveOptions.compilationMode === "hybrid" && importer != null) {
+      if (importer != null && session.templateDispositionFor != null) {
         // A runtime <import> consumes a resource namespace. A decorator's template-value
         // bridge exports only template/default, even when it points at a compiled payload.
         // Check the relationship at resolution, including when Vite already loaded the child.

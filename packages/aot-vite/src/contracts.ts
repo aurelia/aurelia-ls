@@ -317,6 +317,8 @@ export interface AotBuildSession {
   /** Detached build inputs, including negative reads, for invalidation. Never sent to a browser. */
   readonly watchFiles?: readonly string[];
   isCurrent?(): boolean;
+  /** Compiler-selected source or resolver input changed before one-shot publication. */
+  staleCompilerInput?(): string | undefined;
   /** Compare two detached input snapshots. Only the named file's text may differ. */
   sameInputsExceptTextOf?(previous: AotBuildSession, request: AotTemplateRequest): boolean;
   close?(): void;

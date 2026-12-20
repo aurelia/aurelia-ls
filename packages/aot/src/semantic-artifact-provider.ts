@@ -316,7 +316,9 @@ function watchedInputs(project: SemanticApp['project'], reads = project.inputGen
 }
 
 interface PackageResolutionRead {
-  readonly descriptor: SemanticRuntimeProjectInputReadDescriptor;
+  readonly descriptor: Extract<SemanticRuntimeProjectInputReadDescriptor, { kind:
+    SemanticRuntimeProjectInputReadKind.Realpath | SemanticRuntimeProjectInputReadKind.DirectoryExistence
+    | SemanticRuntimeProjectInputReadKind.FileContent | SemanticRuntimeProjectInputReadKind.FileExistence }>;
   readonly observedRevision: string;
 }
 
@@ -499,6 +501,17 @@ export class SemanticAotBuildSession {
       if ('text' in input && host.readFile(input.fileName) !== input.text) return false;
       return input.text != null || input.exists == null || host.fileExists(input.fileName);
     }) && this.#resolution.inputs.every(input => matchesSemanticProjectInput(host, input));
+  }
+
+  /** One-shot publication checks selected compiler operands, not unrelated script values. */
+  public staleCompilerInput(): string | undefined {
+    const host = new NodeSemanticRuntimeProjectInputHost();
+    for (const [file, text] of this.admittedSources) {
+      if (host.readFile(file) !== text) return file;
+    }
+    const changed = this.#resolution.inputs.find(input => !matchesSemanticProjectInput(host, input))?.descriptor;
+    if (changed == null) return undefined;
+    return 'fileName' in changed ? changed.fileName : changed.directoryName;
   }
 
   /** Compare the captured, sorted inputs even after the earlier session closed.

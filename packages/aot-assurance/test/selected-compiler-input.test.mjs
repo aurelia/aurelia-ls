@@ -49,7 +49,7 @@ export class MyApp {}`);
   await put('src/neighbor.ts', neighbor('before'));
   const outDir = resolve(root, 'dist');
 
-  async function compile(edit, lane = 'strict') {
+  async function compile(edit, lane = 'strict', plugin) {
     const semantic = new SemanticAotArtifactProvider();
     const provider = {
       async openBuild(request) {
@@ -61,9 +61,9 @@ export class MyApp {}`);
     const conventions = { include: '**/src/**/*.{ts,js,html}', transformStandardDecorators: true };
     await build({
       root, configFile: false, mode: 'production', logLevel: 'silent',
-      plugins: lane === 'jit' ? official({ ...conventions, useDev: false }) : aureliaAot({
+      plugins: [lane === 'jit' ? official({ ...conventions, useDev: false }) : aureliaAot({
         provider, runtimeConfiguration: 'require-replaceable', conventions,
-      }),
+      }), plugin],
       resolve: {
         alias: frameworkEsmAliases(),
       },
@@ -95,6 +95,11 @@ export class MyApp {}`);
   const control = await compile();
   assert.equal(control.title, 'active');
   assert.equal(control.label, 'before');
+  await assert.rejects(compile(undefined, 'strict', {
+    name: 'change-resource-after-transform',
+    renderStart: () => put('src/stamp.ts', stamp('stomp')),
+  }), /stamp\.ts.*changed during compilation/);
+  await put('src/stamp.ts', stamp('stamp'));
   // Imported, but neither a resource nor a registration/patch owner. The new value may flow to the app.
   const neighborEdit = await compile(() => put('src/neighbor.ts', neighbor('after')));
   assert.deepEqual(neighborEdit, { ...control, label: 'after' });
@@ -132,4 +137,13 @@ export class MyApp {}`);
   await assert.rejects(compile(() => put('src/keys.ts', key('stamp') + "export const other = 'stamp';")),
     /keys\.ts.*differs from the admitted AOT build input/);
   assert.equal((await compile()).title, 'active');
+  await put('src/my-app.html', '<p>content</p>');
+  await put('src/my-app.ts', "import { customElement } from 'aurelia'; import template from './my-app.html'; "
+    + "@customElement({ name: 'my-app', template }) export class MyApp {}");
+  const consumer = query => `import text from './my-app.html${query}'; export const label = typeof text + ':' + text.includes('content');`;
+  await put('src/neighbor.ts', consumer(''));
+  assert.equal((await compile(undefined, 'jit')).label, 'string:true');
+  await assert.rejects(compile(), /neighbor\.ts.*cannot consume.*my-app\.html.*\?raw/);
+  await put('src/neighbor.ts', consumer('?raw'));
+  assert.equal((await compile()).label, 'string:true');
 });
