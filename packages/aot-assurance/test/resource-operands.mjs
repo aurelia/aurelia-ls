@@ -322,6 +322,18 @@ test('a static metadata key must select the same binding and honor the module th
   await write('stamp.ts', "import * as ids from './ids';" + badge('ids.names'));
   await both(live);
   await assert.rejects(deliver('strict', { alias }), /Cannot verify resource '\.\/ids'.*stamp\.ts.*ids\.ts.*other\.ts/);
+
+  // A scalar loses its array identity. The value in the authored array
+  // still came from the selected producer, not from this consumer.
+  await write('ids.ts', "export const names='caption';");
+  await write('other.ts', "export const names='other';");
+  await write('barrel.ts', "export {names} from './ids';");
+  await write('stamp.ts', "import * as ids from './barrel';" + badge('[ids.names]'));
+  assert.deepEqual(await deliver('jit', { alias }), alternate);
+  await assert.rejects(deliver('strict', { alias }), /Cannot verify forwarded resource binding.*barrel\.ts/);
+  await write('barrel.ts', "import {names as keys} from './ids'; export const names=keys;");
+  await both(live);
+  await assert.rejects(deliver('strict', { alias }), /Cannot verify resource '\.\/ids'.*barrel\.ts.*ids\.ts.*other\.ts/);
 });
 
 test('a second import resolved by Vite cannot read the compiled template as a string through an alias', async t => {
@@ -342,6 +354,49 @@ export class BoardApp { text='App'; attached(){ window.keys = [typeof body]; } }
   await write('board-app.ts', source.replace('@views/card.html', '@views/card.html?raw'));
   assert.deepEqual(await deliver('jit', options), result);
   assert.deepEqual(await deliver('strict', options), result);
+});
+
+test('a late write to inherited bindables matters only up to the nearest owning constructor', async t => {
+  const { write, deliver, both } = await stage(t);
+  await write('board-app.ts', app);
+  const inherited = (name, override = '') => `class Base {static bindables=['${name}'];}
+export class Badge extends Base {
+  ${override}
+  static $au={type:'custom-element',name:'demo-badge',template:'<p>\${caption}</p>'};
+  caption='Default'; other='';
+  attached(){window.keys=Object.keys(this.$controller.definition.bindables)}
+}`;
+  const live = expected(['caption'], true);
+  await write('stamp.ts', inherited('caption'));
+  await both(live);
+  for (const edit of ["Base.bindables=['caption'];", "Base.bindables[0]='caption';"]) {
+    await write('stamp.ts', inherited('other') + edit);
+    assert.deepEqual(await deliver('jit'), live);
+    await assert.rejects(deliver('strict'), /stamp\.ts:\d+:\d+.*Badge\.\$au/);
+  }
+  await write('stamp.ts', inherited('other', "static bindables=['other'];") + "Base.bindables=['caption'];");
+  await both(expected(['other'], false));
+});
+
+test('a shorthand re-export is a real string consumer, unlike an erased type export', async t => {
+  const { write, deliver, both } = await stage(t);
+  await write('card.html', '<p>${text}</p>');
+  const source = `import {customElement} from 'aurelia';
+import template from './card.html';
+@customElement({name:'board-app', template})
+export class BoardApp { text='App'; }`;
+  const result = expected(['string'], true);
+  for (const [exported, extra] of [['template', ''], ['body', 'const body=template;']]) {
+    await write('main.ts', `import Aurelia from 'aurelia'; import {BoardApp,${exported} as text} from './board-app';
+const app = Aurelia.app(BoardApp); await app.start();
+window.keys = [typeof text]; window.update = () => { app.root.controller.viewModel.text = 'Changed'; };
+window.ready = true;`);
+    await write('board-app.ts', `${source}\n${extra} export {${exported}};`);
+    assert.deepEqual(await deliver('jit'), result);
+    await assert.rejects(deliver('strict'), /board-app\.ts:\d+:\d+.*DOM template.*\?raw/);
+  }
+  await write('board-app.ts', source + "\nexport type {template}; import body from './card.html?raw'; export {body};");
+  await both(result);
 });
 
 test('the restore control changes the consumed definition, not an inert field of a rendered patch', async t => {
