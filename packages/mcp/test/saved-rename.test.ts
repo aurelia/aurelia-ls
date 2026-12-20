@@ -25,6 +25,57 @@ const markup = [
   '<button disabled.bind click.trigger="send({ticket})">${ticket} ${disabled}</button>',
 ].join('\r\n');
 
+test('a same-width receiver change can invalidate a reviewed rename without adding a diagnostic', async () => {
+  const app = routerReviewApp();
+  const client = new Client({ name: 'discount-rename', version: '1' });
+  const script = `import {Aurelia, StandardConfiguration, customElement} from '@aurelia/runtime-html';
+import template from './app.html';
+class Quote { [key: string]: number | undefined; price = 42; }
+class Ticket { discount = 8; }
+@customElement({name:'checkout-box', template}) export class App { item = new Quote(); peer = new Ticket(); }
+new Aurelia().register(StandardConfiguration).app({host:document.body, component:App}).start();`;
+  const safe = "<span>${item.price}</span><span>${peer['discount'] ?? 0}</span>";
+  const unsafe = safe.replace('peer', 'item');
+  type Call = { name: string; arguments: Record<string, unknown> };
+  async function ask(input: Call) {
+    const result = await client.callTool(input) as CallToolResult;
+    expect(result.isError).not.toBe(true);
+    return result.structuredContent!.value as SemanticRuntimeAnswer<SemanticTemplateRenameResult & { recheckCall: Call }>;
+  }
+  const request = (filePath: string) => ({ name: 'aurelia_rename', arguments: {
+    workspaceRoot: app.root, filePath, expectedText: 'price', newName: 'discount',
+    offset: (filePath === 'app.ts' ? script : safe).indexOf('price'),
+  } });
+  try {
+    app.save('app.ts', script);
+    app.save('app.html', safe);
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [server] }));
+    const plan = (await ask(request('app.ts'))).value;
+    const edits = [['app.html', safe], ['app.ts', script]].map(([file, text]) => ({
+      source: { path: file, start: text.indexOf('price'), end: text.indexOf('price') + 'price'.length },
+      oldText: 'price', newText: 'discount',
+    }));
+    expect(plan).toMatchObject({ status: 'available', edits });
+
+    // Applying the same edits now changes the untouched fallback from 0 to 42.
+    // Even the complete diagnostic report can be clean: the index signature permits this lookup.
+    app.save('app.html', unsafe);
+    const checked = await client.callTool({ name: 'aurelia_check', arguments: { workspaceRoot: app.root } }) as CallToolResult;
+    expect(checked.structuredContent!.value).toMatchObject({
+      result: 'answered', coverage: 'complete', value: { templateScope: { representation: 'represented' }, rows: [] },
+    });
+    expect((await ask(plan.recheckCall)).result).toBe('invalid');
+    for (const file of ['app.html', 'app.ts']) {
+      expect((await ask(request(file))).value).toMatchObject({
+        status: 'not-available', reason: 'name-conflict', edits: [], recheckCall: null,
+      });
+    }
+    expect(readFileSync(path.join(app.root, 'app.html'), 'utf8')).toBe(unsafe);
+    app.save('app.html', safe);
+    expect((await ask(request('app.html'))).value).toMatchObject({ status: 'available', edits });
+  } finally { await client.close(); app.dispose(); }
+}, 60_000);
+
 test('CLI refuses a missing target name or payload key on both origins, but preserves an explicit key', () => {
   const app = routerReviewApp();
   const run = (html: string) => {
