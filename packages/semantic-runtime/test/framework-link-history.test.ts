@@ -16,7 +16,7 @@ export class App { gift = 'Sam'; recipientName = 'Jo'; stable = 'A4'; }`;
 
 // The app imports the facade. Preserving its link changes the anchor for
 // runtime-html's own compiler, two imports removed from this source file.
-function workspace(preserveSymlinks: boolean) {
+function workspace(preserveSymlinks: boolean, startup: 'simple' | 'nested' | 'require' = 'simple') {
   const root = mkdtempSync(path.join(tmpdir(), 'aurelia-link-history-'));
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   const facade = realpathSync(path.resolve(import.meta.dirname, '../node_modules/aurelia'));
@@ -45,29 +45,43 @@ function workspace(preserveSymlinks: boolean) {
   for (const project of ['invoices', 'requests']) {
     mkdirSync(linked(project, '@aurelia'), { recursive: true });
     for (const name of packages) symlinkSync(linked('vendor', name), linked(project, name), 'junction');
+    write(project, 'vite.config.ts', 'export default {resolve:{preserveSymlinks:true}}');
+    // Both facades see identical runtime-html bytes. The next import
+    // resolves beside the entry chosen by this command.
+    if (project === 'invoices' && startup !== 'simple') {
+      mkdirSync(linked('invoices/src', '@aurelia'), { recursive: true });
+      for (const name of ['aurelia', '@aurelia/runtime-html', compiler]) {
+        symlinkSync(linked('vendor', name), linked('invoices/src', name), 'junction');
+      }
+      if (startup === 'require') {
+        write(project, 'package.json', JSON.stringify({ name: project, type: 'commonjs' }));
+        write(project, 'tsconfig.json', JSON.stringify({
+          compilerOptions: { module: 'NodeNext', moduleResolution: 'NodeNext', allowJs: true, types: [], noEmit: true },
+          include: ['src'],
+        }));
+        write(project, 'src/main.cjs', [
+          "const au = require('@aurelia/runtime-html');",
+          "class App { static $au = {type:'custom-element', name:'app-root', template:'<let recipient_name.bind=\"gift\"></let>'}; }",
+          'new au.Aurelia().register(au.StandardConfiguration).app({component:App,host:document.body}).start();',
+        ].join('\n'));
+        continue;
+      }
+      write(project, 'src/main.ts', "import Aurelia from 'aurelia'; import { App } from '../app'; Aurelia.app(App).start();");
+      write(project, 'main.ts', "import './src/main';");
+    } else {
+      write(project, 'main.ts', "import Aurelia from 'aurelia'; import { App } from './app'; Aurelia.app(App).start();");
+    }
     write(project, 'tsconfig.json', JSON.stringify({
       compilerOptions: { module: 'ESNext', moduleResolution: 'Bundler', target: 'ES2022',
         types: [], strict: true, skipLibCheck: true, preserveSymlinks },
     }));
     write(project, 'package.json', JSON.stringify({ name: project, type: 'module' }));
-    write(project, 'main.ts', "import Aurelia from 'aurelia'; import { App } from './app'; Aurelia.app(App).start();");
     write(project, 'app.ts', model);
     write(project, 'app.html', '<let recipient_name.bind="gift"></let><p>${recipientName} ${stable}</p>');
-    write(project, 'vite.config.ts', 'export default {resolve:{preserveSymlinks:true}}');
     write(project, 'shim.d.ts', "declare module '*.html' { const input: string; export default input; }");
   }
   return {
     root, config,
-    // Both facades see identical runtime-html bytes. The next import
-    // resolves beside the entry chosen by this command.
-    nestRuntime() {
-      mkdirSync(linked('invoices/src', '@aurelia'), { recursive: true });
-      for (const name of ['aurelia', '@aurelia/runtime-html', compiler]) {
-        symlinkSync(linked('vendor', name), linked('invoices/src', name), 'junction');
-      }
-      write('invoices', 'src/main.ts', "import Aurelia from 'aurelia'; import { App } from '../app'; Aurelia.app(App).start();");
-      write('invoices', 'main.ts', "import './src/main';");
-    },
     swap(to: 'patch' | 'vendor') {
       const file = linked('invoices', compiler);
       unlinkSync(file);
@@ -117,6 +131,27 @@ test('adding, shadowing and removing a Vite configuration reselects the compiler
     expect(await read()).toEqual(healthy);
   } finally { await session.dispose(); }
 }, 90_000);
+
+test('a deduped CommonJS entry still resolves its own require edges under the selected Vite command', async () => {
+  const fixture = workspace(false, 'require');
+  fixture.config("({command})=>({resolve:{preserveSymlinks:true,dedupe:command==='build'?['@aurelia/runtime-html']:[]}})");
+  const runtime = await createSemanticRuntime({ workspaceRoot: fixture.root, projects: [{ rootDir: 'invoices' }] });
+  const read = () => runtime.frameworkReport({ projectKey: 'invoices' }).value.active.packages
+    .find(row => row.role === 'compiler' && row.name === compiler && row.kind === 'dependency');
+  try {
+    const original = read();
+    expect(original?.mode).toBe('require');
+    expect(original?.runtimeFile).toMatch(/[\\/]dist[\\/]cjs[\\/]index\.cjs$/u);
+    expect(original?.viteRemap).toBeUndefined();
+    // Both CJS files are byte-identical; their module IDs aren't.
+    fixture.swap('patch');
+    expect(read()).toMatchObject({ mode: 'require', runtimeFile: original!.runtimeFile, viteRemap: 'build' });
+    fixture.config('{resolve:{preserveSymlinks:true,dedupe:window.policy}}');
+    expect(read()?.viteRemap).toBe('both');
+    fixture.swap('vendor');
+    expect(read()?.viteRemap).toBeUndefined();
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
 
 test.each([false, true])('a link-only installer change reaches its Vite command, TS preserveSymlinks=%s',
   async preserveSymlinks => {
@@ -180,8 +215,7 @@ test.each([false, true])('a link-only installer change reaches its Vite command,
   }, 100_000);
 
 test('deduping an intermediate link changes the compiler behind identical runtime files', async () => {
-  const fixture = workspace(false);
-  fixture.nestRuntime();
+  const fixture = workspace(false, 'nested');
   const rootOnly = "{resolve:{preserveSymlinks:true,dedupe:['@aurelia/runtime-html']}}";
   fixture.config(rootOnly);
   const open = () => createSemanticRuntime({
