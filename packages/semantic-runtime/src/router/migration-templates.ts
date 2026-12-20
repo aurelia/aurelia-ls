@@ -17,7 +17,7 @@ import {
 import type { ImperativeNavigationValue } from './imperative-types.js';
 import { openValue, type MigrationInput } from './migration-input.js';
 import type { MigrationContexts, Placement } from './migration-context.js';
-import { createLoadReceiverReader, loadReceiverUncertainty, RouterResourceInstructionKind, selectedRouterAttribute } from './resource-selection.js';
+import { createLoadReceiverReader, hrefHostKind, loadReceiverUncertainty, RouterResourceInstructionKind, selectedRouterAttribute } from './resource-selection.js';
 import { EagerRouteComponentKind, type EagerPathGenerationInstruction } from './route-eager-path-generation.js';
 import type { RouteInstructionOccurrence } from './route-instruction-materialization.js';
 
@@ -126,12 +126,8 @@ function hostBehavior(
   }
   if (kind === RouterResourceInstructionKind.Href) {
     if (useHref === false) return { native: 'disabled-href' };
-    // HrefCustomAttribute enables only nodeName === 'A'. A lower-case
-    // SVG a and AREA receive values, but not router-managed clicks.
-    if (host.tagName !== 'a' || host.namespace !== HtmlNamespaceKind.Html) {
-      const link = host.tagName === 'area' || host.tagName === 'a' || host.tagName.includes('-');
-      return { native: link ? 'native-href' : 'document-href' };
-    }
+    const native = hrefHostKind(host);
+    if (native !== 'anchor') return { native };
   }
   if (host.tagName !== 'a') return { native: 'non-anchor' };
   if (has('external') || has('data-external')) return { native: 'browser' };

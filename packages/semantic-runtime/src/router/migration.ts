@@ -137,6 +137,10 @@ function reasonFor(input: MigrationInput, before: Effect, after: Effect, changed
   if (generator(input) && changed && input.value.kind === 'array') {
     return 'Released path generation can write back into the array or throw on a frozen one. Check the returned value and any later use of the same input.';
   }
+  if (generator(input) && changed && before.outcome.address != null && after.outcome.address != null
+    && input.value.kind === 'object') {
+    return 'The generated text changes. Inspect parameter substitution, optional segments and the caller’s URL handling before navigating.';
+  }
   if (generator(input) && changed) return input.value.kind === 'string'
     ? 'Generation tries a route id first in the original context. The proposal generates the path as written after context traversal.'
     : 'Explicit generation now requires a resolvable identity in the requested context or an ancestor.';
@@ -240,6 +244,9 @@ function assess(
     manualChecks.push('History replacement is configured. Verify Back from the preceding page.');
   }
   if (input.contract) manualChecks.push('Assumes the caller supplies this app’s registered IRouter, as declared.');
+  if (input.value.kind === 'string' && input.value.value === '..') {
+    manualChecks.push('Test the transition back to the parent with the current child active. Check canUnload, veto, default children and the resulting URL.');
+  }
   if (input.kind === 'guard') manualChecks.push('Check the guard branch, cancellation and redirected navigation at runtime.');
   let reminder: number | undefined;
   if (saved != null && (changed || destinationKey(compatible.saved) !== destinationKey(proposed.saved))) {

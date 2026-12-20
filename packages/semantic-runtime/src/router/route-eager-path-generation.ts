@@ -104,6 +104,7 @@ export type EagerPathGenerationResult =
       readonly kind: 'open';
       readonly component: string | null;
       readonly reason: string;
+      readonly decodingFailed?: true;
     }
   | {
       readonly kind: 'failed';
@@ -198,11 +199,28 @@ export class RouteEagerPathGenerationIndex {
           };
     }
 
+    // RecognizedRoute decodes what it receives. Before #2592 it got
+    // raw structured values, not the separately encoded URL segment.
+    // Keep generation text unchanged and share the decoded values across
+    // recognition and comparison. Never feed an invalid escape to a later
+    // materializer as if an activation were proved.
+    const consumed = new Map(result.consumed);
+    if (!split) {
+      for (const [name, raw] of consumed) {
+        if (!raw.includes('%')) continue;
+        try { consumed.set(name, decodeURIComponent(raw)); }
+        catch (error) {
+          if (!(error instanceof URIError)) throw error;
+          return { kind: 'open', component: selection.component, decodingFailed: true,
+            reason: `URIError decoding structured parameter “${name}” before navigation.` };
+        }
+      }
+    }
     return {
       kind: 'generated',
       path: result.path,
       query: result.query,
-      consumed: result.consumed,
+      consumed,
       endpoint: result.endpoint,
       routeConfig: selection.routeConfig,
     };

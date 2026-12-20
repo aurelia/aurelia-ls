@@ -45,8 +45,11 @@ test('invalid object shapes, array mutation and decoded component data are diffe
       dynamic(x: string){return this.r.load({component:'desk',path:x});}
       fake(Object:{freeze(v:string[]):string[]}){return this.r.generatePath(Object.freeze(['y']));}
     }
-  ` + start);
+  ` + start, `<a load="route: ticket; params.bind: {id:'a%2Fb'}">Encoded</a>` + viewport);
   try {
+    const active = await t.runtime.openApp({ projectKey: t.projectKey, analysisDepth: 'binding-observation' });
+    const [ticket] = active.emission.routeRecognition.readRecognizedRoutes();
+    expect(ticket?.parameters.find(param => param.name === 'id')?.value).toBe('a/b');
     for (const text of ["{component:'desk',path:'x'}", "{route:'other',component:'desk'}"]) {
       expect(t.at(text)).toMatchObject({ status: 'changed', before: { address: '/x' },
         after: { disposition: 'rejected', summary: expect.stringContaining('AUR3400') }, alternatives: [] });

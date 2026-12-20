@@ -118,7 +118,7 @@ import { routeConfigIndex, routeRuntimeContextsByComponentDefinition } from './r
 import { routerIssueProductRecords } from './router-issue-publication.js';
 import { routerOpenSeamRecords, routerProductRecords } from './router-product-records.js';
 import type { RouterOptionsMaterializationProjectResult } from './router-options-materialization.js';
-import { RouterResourceInstructionKind, selectedRouterAttribute } from './resource-selection.js';
+import { hrefHostKind, RouterResourceInstructionKind, selectedRouterAttribute } from './resource-selection.js';
 
 const enum RouterLoadBindableName {
   /** Path-primary LoadCustomAttribute keeps authored route ids in a separate bindable. */
@@ -792,7 +792,8 @@ function closeRouterResourceInstruction(
     site.kind === RouterResourceInstructionKind.Href
     && value.state === 'route-expression'
     && value.pressure.length === 0
-    && hrefRouteExpressionIsExternal(store, site, value)
+    && (hrefRouteExpressionIsExternal(store, site, value)
+      || (split && value.value.startsWith('#') && site.host != null && hrefHostKind(site.host) === 'document-href'))
   ) {
     return null;
   }
@@ -3489,13 +3490,20 @@ function hrefClickInterceptionFacts(
       sourceAddressHandle: null,
     });
   }
-  if (!hostIsAnchor(site.host)) {
+  if (site.host == null || hrefHostKind(site.host) !== 'anchor') {
     facts.push({
       summary: 'The host element is not an anchor, so router click interception is disabled.',
       reasonKind: OpenSeamReasonKind.RouterHrefClickInterceptionDisabled,
       sourceAddressHandle: site.host?.sourceAddressHandle ?? null,
     });
     return facts;
+  }
+  if (routerInterpretation(effectiveOptions?.activeProfile)?.nativeClick && hasHostAttribute(store, site.host, 'download')) {
+    facts.push({
+      summary: 'The browser handles the download instead of the router.',
+      reasonKind: OpenSeamReasonKind.RouterHrefClickInterceptionDisabled,
+      sourceAddressHandle: hostAttribute(store, site.host, 'download')?.sourceAddressHandle ?? null,
+    });
   }
   const targetAttribute = hostAttribute(store, site.host, 'target');
   if (targetAttribute != null) {
@@ -3525,10 +3533,6 @@ function hostHasRouterLoadResource(
   host: HtmlElement | null,
 ): boolean {
   return hasHostAttribute(store, host, RouterResourceInstructionKind.Load);
-}
-
-function hostIsAnchor(host: HtmlElement | null): boolean {
-  return host?.tagName.toUpperCase() === 'A';
 }
 
 function htmlElementForInstruction(

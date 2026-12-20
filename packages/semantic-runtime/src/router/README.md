@@ -92,6 +92,18 @@ a concrete saved-address reading. Neither pin runs a second cursor-specific reso
   Reopening a generated URL is a **new lookup**, not a copy of the destination. Legacy URL
   interpretation applies on entry, not to the authored proposal click. Compare route mounts,
   not just the component name: the same class can serve different pages with different data.
+- A host-supplied router, context or container can invalidate the origin, including through inherited
+  input metadata. Registration of LegacyUrlSyntax after `app()` is too late for the already-created router.
+  Check string component registrations at the router root, not merely the template dependency list.
+  A delayed route whose parent did not fix the id can change a previously unambiguous lookup after discovery.
+  An empty route id can supply a default child even when its path is not empty. Verify both the parent and child.
+- Browser URLs use a configured base, else a static rooted base in the project's `index.html`, else an explicit
+  root-deployment assumption. A relative or unproved base requires manual review. History startup, entered
+  paths and identity-generated segments use different normalization steps. In particular, reloading can remove
+  a second copy of the deployment prefix on the RCs. A successful click is insufficient proof of an edit.
+- Compare a literal structured parameter with the value received by the component **and** the cold link.
+  The RCs can decode a raw percent a second time; do not mechanically decode data on upgrade. Path generation
+  can also mutate a caller's string array on the RCs, or fail on a frozen one. These are review checks, not fixes.
 - When the active rendered href and written URL differ, `after` and `legacy` expose
   `previousHref` and `previousAddress` for opening each one. Present null means no
   destination was established; absent keys mean no distinct pair was reported. The
@@ -437,10 +449,11 @@ the precise diff, and revalidate the proposal and its dependencies before a user
   related information. A uniquely owned inherited read remains correlated without a blanket inheritance warning. This
   keeps route-param authoring honest: a view-model can declare query values, but the API separately reports which keys
   are backed by `:path` segments.
-- Preserve the framework RouteExpression tree shape, not only flattened viewport instructions. Redirect parameter
-  migration in `RouteTree.createConfiguredNode(...)` accepts only `Segment` / slash-scoped `Segment` chains; sibling
-  composites and grouped expressions are known framework failures and should publish router issue products with
-  `exprUnexpectedKind` / `AUR3502` instead of being treated as recognizer misses or generic redirect open seams.
+- Preserve the framework RouteExpression tree shape, not only flattened viewport instructions. On the released RCs
+  redirect parameter migration accepts only segment chains; sibling composites and groups can produce
+  `exprUnexpectedKind` / `AUR3502`. The split router instead redirects by **pattern segments** (#2595), even with
+  LegacyUrlSyntax: substitute by name at positions dynamic in both patterns, dropping empty values and preserving
+  literal punctuation elsewhere. The retired AUR3502 must not mask a genuine target miss (AUR3402).
   Redirect route configs should only produce `router-redirect-target-open` when redirect expansion genuinely did not
   close and no exact framework issue was published.
 - Materialize the first `ComponentAgent` handoff for recognized route nodes with resolved custom-element components.

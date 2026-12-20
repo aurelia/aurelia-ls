@@ -104,7 +104,7 @@ export class NavigationResolver {
    * visible to a template does not by itself register a string at the root. */
   private registration(scope: Placement): Miss | null {
     if (this.tableProblems.has(scope)) return this.tableProblems.get(scope)!;
-    const problem = this.checkRegistration(scope);
+    const problem = (scope.parent && this.registration(scope.parent)) ?? this.checkRegistration(scope);
     this.tableProblems.set(scope, problem);
     return problem;
   }
@@ -258,24 +258,14 @@ export class NavigationResolver {
           params: { values: new Map(Object.entries(params).map(([key, value]) => [key, { kind: 'closed', value }])),
             mayHaveUnknownProperties: false }, viewport, children: [],
         }, null, preview);
-        if (result.kind === 'open') return open(result.reason);
+        if (result.kind === 'open') return result.decodingFailed ? { kind: 'decoding', reason: result.reason } : open(result.reason);
         if (result.kind === 'generated') {
           if (!preview && result.endpoint.path.includes('{{')) {
             return open('The route has a parameter constraint. Compare the generated URL: older generators can leave pattern text in the path.');
           }
           const parameters = Object.fromEntries(result.consumed);
-          for (const [name, raw] of result.consumed) {
+          for (const raw of result.consumed.values()) {
             if (raw === '.' || raw === '..') return open('A dot segment can be normalized by the browser or rejected by path generation.');
-            // RecognizedRoute decodes what it receives. The released
-            // generator hands it raw data, the split generator hands it
-            // the encoded path component. The written path is independent.
-            if (!preview && raw.includes('%')) {
-              try { parameters[name] = decodeURIComponent(raw); }
-              catch (error) {
-                if (!(error instanceof URIError)) throw error;
-                return { kind: 'decoding', reason: `URIError decoding structured parameter “${name}” before navigation.` };
-              }
-            }
           }
           // #2355: serialization started using RecognizedRoute.path.
           const path = preview || routerInterpretation(scope.options.activeProfile)?.serializeRecognizedPath

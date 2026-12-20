@@ -12,7 +12,7 @@ import { routerViewportObservations } from '../router/viewport-observations.js';
 import { historicalRootTarget } from '../router/link-comparison.js';
 import { writtenAddress, type Effect, type Reading } from '../router/migration-effect.js';
 import type { Match } from '../router/migration-resolution.js';
-import { RouterResourceInstructionKind, selectedRouterAttribute } from '../router/resource-selection.js';
+import { hrefHostKind, RouterResourceInstructionKind, selectedRouterAttribute } from '../router/resource-selection.js';
 import { HtmlElement } from '../template/html-ir.js';
 import { HydrateAttributeInstruction, MultiAttrInstruction, SetPropertyInstruction } from '../template/instruction-ir.js';
 import { TemplateProductDetails } from '../template/product-details.js';
@@ -73,7 +73,7 @@ export function compareRouterLink(
   const { row, before } = assessment.review;
   if (row.status === 'not-ours') return null;
   if (target !== 'redesign-2595') return projectMigrationLink(basis, row);
-  if (host.tagName !== 'a' || host.attributes.some(other => other.productHandle !== handle
+  if (hrefHostKind(host) !== 'anchor' || host.attributes.some(other => other.productHandle !== handle
     && /^(?:href|load|external|data-external|target|download)(?:\.|$)/iu.test(other.rawName ?? ''))) {
     return unknown(basis, 'Click handling depends on the host, competing attributes or browser behavior.');
   }
@@ -129,7 +129,8 @@ function projectMigrationLink(basis: Basis, row: SemanticRouterMigrationRow): Se
       + (href == null ? '' : ` Href: ${href}.`)
       + (after.reload == null ? '' : ` Reload: ${after.reload.component}.`);
   const hoverLines = [previewHeading(basis, status), hoverLine(detail)];
-  if (after.lookup) hoverLines.push(hoverLine(after.lookup));
+  if (after.disposition === 'no-href') hoverLines.push(hoverLine(after.summary));
+  else if (after.lookup) hoverLines.push(hoverLine(after.lookup));
   return {
     ...basis, status, reason, assessment: { before, after, legacy },
     installed: null, preview: null, withLegacyUrlSyntax: null, alternatives: [], hoverLines,
