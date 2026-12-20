@@ -1,6 +1,6 @@
 import path from 'node:path';
-import { expect, test } from 'vitest';
-import { createSemanticRuntime } from '../src/api/runtime.js';
+import { expect, test, vi } from 'vitest';
+import { createSemanticRuntime, SemanticRuntime } from '../src/api/runtime.js';
 import { ManagedSemanticWorkspaceSession } from '../src/api/managed-workspace-session.js';
 import { semanticRuntimeAnalysisReceiptFor as proof } from '../src/api/analysis-receipt.js';
 import { deferred } from './support/deferred.js';
@@ -20,6 +20,70 @@ function receipt(answer: SemanticRuntimeAnswer<unknown>) {
   expect(carrier!.basis).toBe(answer.analysisBasis);
   return carrier!;
 }
+
+test('a second reader cannot inherit or revoke caller context through its diagnostic and cursor continuations', async () => {
+  const workspaceRoot = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern-routed-state-backed-form');
+  const a = new ManagedSemanticWorkspaceSession({ workspaceRoot });
+  const b = new ManagedSemanticWorkspaceSession({ workspaceRoot });
+  const filePath = 'src/components/state-backed-form.html';
+  try {
+    const previous = await a.run(async ({ runtime }) => {
+      const owner = runtime.summary();
+      const held = receipt(owner);
+      const sourceFile = { filePath, previous: owner };
+      const cursor = { ...sourceFile, line: 0, character: 25, offset: 25 };
+      const responses = await b.run(async ({ runtime }) => [
+        await runtime.answerAppQuery({ kind: 'template-cursor-info', cursor }),
+        await runtime.answerAppQuery({ kind: 'app-diagnostics', sourceFile, page: { size: 0 } }),
+      ]);
+      expect(held.isCurrent()).toBe(true);
+      for (const answer of responses) {
+        expect(proof(answer)).toBeNull();
+        const targets = answer.continuations!.flatMap(c => c.targetQuery?.cursor ?? c.targetQuery?.sourceFile ?? []);
+        expect(targets.length).toBeGreaterThan(0);
+        for (const target of targets) {
+          expect(target.filePath).toBe(filePath);
+          expect(target).not.toHaveProperty('previous');
+        }
+      }
+      return owner;
+    });
+    expect(proof(previous)).toBeNull();
+  } finally { await a.dispose(); await b.dispose(); }
+}, 60_000);
+
+test('only child loans issued with a batch close with it, even when a projection also references another answer', async () => {
+  const a = new ManagedSemanticWorkspaceSession({ workspaceRoot });
+  const b = new ManagedSemanticWorkspaceSession({ workspaceRoot });
+  const original = SemanticRuntime.prototype.answerAppQueries;
+  try {
+    const previous = await a.run(async ({ runtime }) => {
+      const owner = runtime.summary();
+      const held = receipt(owner);
+      // Simulate an additive view field. A DTO reference isn't a transfer of proof ownership.
+      vi.spyOn(SemanticRuntime.prototype, 'answerAppQueries').mockImplementationOnce(async function (this: SemanticRuntime, input) {
+        const answer = await original.call(this, input);
+        return { ...answer, value: { ...answer.value, related: owner } };
+      });
+      const { issued, summary } = await b.run(async context => {
+        const batch = await context.runtime.answerAppQueries({
+          ...request, queries: [source, { kind: 'app-overview', diagnosticPageSize: 0 }],
+        });
+        children(batch).forEach(receipt);
+        const { summary } = batch.value.rows[1]!.answer.value as SemanticAppOverviewResult;
+        receipt(summary);
+        expect(() => context.absorb(summary)).toThrow(/auto-composed/);
+        return { issued: batch, summary };
+      });
+      expect(proof(issued)).toBeNull();
+      expect(children(issued).every(child => proof(child) == null)).toBe(true);
+      expect(proof(summary)).toBeNull();
+      expect(proof(owner) === held && held.isCurrent()).toBe(true);
+      return owner;
+    });
+    expect(proof(previous)).toBeNull();
+  } finally { vi.restoreAllMocks(); await a.dispose(); await b.dispose(); }
+}, 60_000);
 
 test.each([true, false])('shared batch payloads, independently revocable child loans (first closes first: %s)', async first => {
   const session = new ManagedSemanticWorkspaceSession({ workspaceRoot });

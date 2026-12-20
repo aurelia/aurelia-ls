@@ -11,10 +11,11 @@ import type {
   SemanticRuntimeAnalysisReceipt,
   SemanticRuntimeAnalysisReceiptBuilder,
   SemanticRuntimeAnalysisReceiptValidation,
+  SemanticRuntimeAnswerLoan,
 } from './analysis-receipt.js';
 import {
   compareReceiptReadKeys,
-  revokeSemanticRuntimeAnalysisReceiptFor,
+  semanticRuntimeAnswerLoanFor,
   semanticRuntimeAnalysisReceiptFor,
 } from './analysis-receipt.js';
 import { SemanticRuntime } from './runtime.js';
@@ -847,7 +848,7 @@ class ManagedSemanticWorkspaceOperationContextScope implements ManagedSemanticWo
   private isOpen = true;
   private readonly pendingRuntimeCalls = new Set<ManagedPendingRuntimeCall>();
   private readonly autoObservedReceipts = new WeakSet<SemanticRuntimeAnalysisReceipt>();
-  private readonly borrowedRuntimeAnswers = new Set<SemanticRuntimeAnswer<unknown>>();
+  private readonly borrowedLoans = new Set<SemanticRuntimeAnswerLoan>();
   readonly runtime: ManagedSemanticWorkspaceRuntimeReadFacade;
 
   constructor(
@@ -893,10 +894,8 @@ class ManagedSemanticWorkspaceOperationContextScope implements ManagedSemanticWo
       return;
     }
     this.isOpen = false;
-    for (const answer of this.borrowedRuntimeAnswers) {
-      revokeSemanticRuntimeAnalysisReceiptFor(answer);
-    }
-    this.borrowedRuntimeAnswers.clear();
+    for (const loan of this.borrowedLoans) loan.revoke();
+    this.borrowedLoans.clear();
   }
 
   async settleRuntimeCalls(): Promise<ManagedRuntimeCallOutcome> {
@@ -937,35 +936,16 @@ class ManagedSemanticWorkspaceOperationContextScope implements ManagedSemanticWo
   }
 
   private observeRuntimeAnswer(value: unknown): void {
-    const answers = semanticRuntimeAnswersWithReceiptsIn(value);
-    const rootAnswer = answers[0];
-    const rootReceipt = rootAnswer == null
-      ? null
-      : semanticRuntimeAnalysisReceiptFor(rootAnswer);
-    const shouldObserveRootReceipt = rootReceipt != null && !this.autoObservedReceipts.has(rootReceipt);
-    const newlyBorrowedAnswers: SemanticRuntimeAnswer<unknown>[] = [];
-    for (const answer of answers) {
-      const receipt = semanticRuntimeAnalysisReceiptFor(answer);
-      if (receipt == null || this.autoObservedReceipts.has(receipt)) {
-        continue;
-      }
-      this.autoObservedReceipts.add(receipt);
-      newlyBorrowedAnswers.push(answer);
-    }
+    const loan = semanticRuntimeAnswerLoanFor(value);
+    if (loan == null || this.autoObservedReceipts.has(loan.receipt)) return;
     try {
-      if (shouldObserveRootReceipt) {
-        // Nested answer publication already proves that the root receipt subsumes every child receipt. Compose that
-        // aggregate once; the recursive walk above exists only to revoke every process-private carrier at egress.
-        this.receiptBuilder.observeReceipt(rootReceipt);
-      }
+      // The aggregate already proves all nested answers. Track its issued
+      // children for duplicate absorption, but compose only the root proof.
+      loan.visitReceipts(receipt => this.autoObservedReceipts.add(receipt));
+      this.receiptBuilder.observeReceipt(loan.receipt);
     } finally {
-      for (const answer of newlyBorrowedAnswers) {
-        if (this.isOpen) {
-          this.borrowedRuntimeAnswers.add(answer);
-        } else {
-          revokeSemanticRuntimeAnalysisReceiptFor(answer);
-        }
-      }
+      if (this.isOpen) this.borrowedLoans.add(loan);
+      else loan.revoke();
     }
   }
 
@@ -982,37 +962,6 @@ type ManagedRuntimeCallOutcome =
 
 interface ManagedPendingRuntimeCall {
   outcome: Promise<ManagedRuntimeCallOutcome>;
-}
-
-function semanticRuntimeAnswersWithReceiptsIn(value: unknown): readonly SemanticRuntimeAnswer<unknown>[] {
-  if (!isObject(value)) {
-    return [];
-  }
-  const root = value as SemanticRuntimeAnswer<unknown>;
-  if (semanticRuntimeAnalysisReceiptFor(root) == null) {
-    // Every managed facade method returns one answer envelope. Receipt-free static answers have no nested proof graph.
-    return [];
-  }
-  const answers: SemanticRuntimeAnswer<unknown>[] = [root];
-  const visited = new WeakSet<object>();
-  visited.add(root);
-  const visit = (candidate: unknown): void => {
-    if (!isObject(candidate) || visited.has(candidate)) {
-      return;
-    }
-    visited.add(candidate);
-    const answer = candidate as SemanticRuntimeAnswer<unknown>;
-    if (semanticRuntimeAnalysisReceiptFor(answer) != null) {
-      answers.push(answer);
-    }
-    for (const key of Object.keys(candidate)) {
-      visit(Reflect.get(candidate, key));
-    }
-  };
-  for (const key of Object.keys(root)) {
-    visit(Reflect.get(root, key));
-  }
-  return answers;
 }
 
 function managedSemanticWorkspaceOperationReceipt(
@@ -1287,10 +1236,6 @@ function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
   return (
     (typeof value === 'object' && value != null) || typeof value === 'function'
   ) && typeof Reflect.get(value, 'then') === 'function';
-}
-
-function isObject(value: unknown): value is object {
-  return (typeof value === 'object' && value != null) || typeof value === 'function';
 }
 
 function rethrowConsumerFailure(error: unknown): never {

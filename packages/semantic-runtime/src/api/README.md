@@ -113,7 +113,11 @@ runtime: facade answers are composed into the operation receipt automatically, a
 the callback finishes are drained before egress. Use `absorb(...)` only for a semantic answer obtained outside that
 facade; explicitly absorbing a facade answer is rejected so receipt observation is not duplicated. Facade answer
 envelopes remain portable DTOs after the callback, but their process-private root and nested proofs are revoked at that
-boundary. The callback context exposes the pinned `sourceWorldRevision` for operation-local transport identities; it is
+boundary. The issuer records which child proofs it lent out. If a new query embeds semantic answers, fork the children
+in `loanCompositeValue` alongside batches and overviews. Merely referencing someone else's answer in a projection
+doesn't transfer ownership of its proof.
+
+The callback context exposes the pinned `sourceWorldRevision` for operation-local transport identities; it is
 not an analysis basis, because the exact query and mapping reads have not yet been composed at ingress. Consumers that
 deliberately retain a bounded mapped result with executable currentness must use
 `runWithReceipt(...)`, retain its opaque managed receipt alongside the mapped value, and dispose that receipt when the

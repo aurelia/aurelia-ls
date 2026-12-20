@@ -205,11 +205,16 @@ export function withSemanticAppQueryContinuations<TValue>(
     // uses of the same claim must not leave different next targets in the graph.
     inquiryProfile: undefined,
     continuationIntents: undefined,
-    // Both next-page and related-query seeds can retain this exact selector.
-    // Unlike source paths and cursors, owner/row loci have no prior canonical copy.
-    observedDependencyLocus: query.observedDependencyLocus == null
-      ? undefined
-      : structuredClone(query.observedDependencyLocus),
+    // Keep only semantic selectors in a retained follow-up. A structurally
+    // compatible caller can also carry private view state on its locator.
+    cursor: query.cursor == null ? undefined : {
+      filePath: query.cursor.filePath,
+      line: query.cursor.line,
+      character: query.cursor.character,
+      ...(query.cursor.offset === undefined ? {} : { offset: query.cursor.offset }),
+    },
+    sourceFile: query.sourceFile == null ? undefined : { filePath: query.sourceFile.filePath },
+    observedDependencyLocus: continuationLocus(query.observedDependencyLocus),
   };
   const continuations = semanticAppQueryContinuationRows(neutralQuery, result, catalogRow);
   if (continuations.length === 0) {
@@ -219,6 +224,18 @@ export function withSemanticAppQueryContinuations<TValue>(
     ...result,
     continuations: mergeSemanticRuntimeContinuationRows(result.continuations ?? [], continuations),
   };
+}
+
+function continuationLocus(locus: SemanticAppQuery['observedDependencyLocus']): SemanticAppQuery['observedDependencyLocus'] {
+  if (locus == null) return undefined;
+  switch (locus.kind) {
+    case SemanticObservedDependencyLocusKind.Project: return { kind: locus.kind };
+    case SemanticObservedDependencyLocusKind.SourceFile:
+      return { kind: locus.kind, sourceFile: { filePath: locus.sourceFile.filePath } };
+    case SemanticObservedDependencyLocusKind.Owner: return { kind: locus.kind, ownerKey: locus.ownerKey };
+    case SemanticObservedDependencyLocusKind.Row: return { kind: locus.kind, rowKey: locus.rowKey };
+    case SemanticObservedDependencyLocusKind.Cluster: return { kind: locus.kind, clusterKey: locus.clusterKey };
+  }
 }
 
 /** Apply response-envelope continuation policy after the last reusable claim/cache boundary. */

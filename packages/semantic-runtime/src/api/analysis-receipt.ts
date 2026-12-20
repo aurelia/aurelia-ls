@@ -458,23 +458,48 @@ export class SemanticRuntimeAnalysisReceiptBuilder {
 }
 
 const semanticRuntimeAnalysisReceiptSymbol = Symbol('semantic-runtime-analysis-receipt');
-const semanticRuntimeAnalysisReceiptsByCarrier = new WeakMap<object, SemanticRuntimeAnalysisReceipt>();
+const loansByCarrier = new WeakMap<object, SemanticRuntimeAnswerLoan>();
+
+/** @internal The issuer, not a walk over an arbitrary result object, knows which
+ * proof forks it created for this delivery. Keep just those, not their payloads. */
+export class SemanticRuntimeAnswerLoan {
+  readonly carrier = Object.freeze(Object.create(null) as object);
+  readonly receipt: SemanticRuntimeAnalysisReceipt;
+  private children?: SemanticRuntimeAnswerLoan[];
+
+  constructor(source: SemanticRuntimeAnalysisReceipt, parent?: SemanticRuntimeAnswerLoan) {
+    this.receipt = source.fork();
+    loansByCarrier.set(this.carrier, this);
+    if (parent) (parent.children ??= []).push(this);
+  }
+
+  visitReceipts(visit: (receipt: SemanticRuntimeAnalysisReceipt) => void): void {
+    visit(this.receipt);
+    this.children?.forEach(child => child.visitReceipts(visit));
+  }
+
+  revoke(): void {
+    loansByCarrier.delete(this.carrier);
+    this.receipt.dispose();
+    this.children?.forEach(child => child.revoke());
+  }
+}
 
 /** Attach a portable basis plus a non-serializable executable receipt to a public answer envelope. */
 export function withSemanticRuntimeAnalysisReceipt<TValue>(
   answer: SemanticRuntimeAnswer<TValue>,
   receipt: SemanticRuntimeAnalysisReceipt,
   queryKind?: string,
+  parent?: SemanticRuntimeAnswerLoan,
 ): SemanticRuntimeAnswer<TValue> {
+  const loan = new SemanticRuntimeAnswerLoan(receipt, parent);
   const projected: SemanticRuntimeAnswer<TValue> = {
     ...answer,
-    value: loanCompositeValue(answer.value, queryKind),
+    value: loanCompositeValue(answer.value, loan, queryKind),
     analysisBasis: receipt.basis,
   };
-  const carrier = Object.freeze(Object.create(null) as object);
-  semanticRuntimeAnalysisReceiptsByCarrier.set(carrier, receipt.fork());
   Object.defineProperty(projected, semanticRuntimeAnalysisReceiptSymbol, {
-    value: carrier,
+    value: loan.carrier,
     enumerable: true,
     configurable: false,
     writable: false,
@@ -486,54 +511,42 @@ export function withSemanticRuntimeAnalysisReceipt<TValue>(
  * proof. Never loan that carrier itself, even to the first caller. Fork the
  * child's own evidence, not the enclosing receipt (which may cover more).
  * Copy only the paths to answer envelopes, not arbitrary DTO payload trees. */
-function loanCompositeValue<T>(value: T, queryKind?: string): T {
+function loanCompositeValue<T>(value: T, loan: SemanticRuntimeAnswerLoan, queryKind?: string): T {
   if (!isObject(value)) return value;
   if (queryKind === 'app-query-batch') {
     const batch = value as unknown as SemanticRuntimeAppQueryBatchResult;
     return {
       ...value,
-      rows: batch.rows.map(row => ({ ...row, answer: loanChild(row.answer, row.queryKind) })),
+      rows: batch.rows.map(row => ({ ...row, answer: loanChild(loan, row.answer, row.queryKind) })),
     };
   }
   if (queryKind !== SemanticAppQueryKind.AppOverview && queryKind !== SemanticAppQueryKind.RouterOverview) return value;
   const copy = { ...value };
   for (const [key, child] of Object.entries(value)) {
-    if (isObject(child)) Reflect.set(copy, key, loanChild(child as SemanticRuntimeAnswer<unknown>));
+    if (isObject(child)) Reflect.set(copy, key, loanChild(loan, child as SemanticRuntimeAnswer<unknown>));
   }
   return copy;
 }
 
-function loanChild(answer: SemanticRuntimeAnswer<unknown>, queryKind?: string): SemanticRuntimeAnswer<unknown> {
+function loanChild(
+  parent: SemanticRuntimeAnswerLoan, answer: SemanticRuntimeAnswer<unknown>, queryKind?: string,
+): SemanticRuntimeAnswer<unknown> {
   const receipt = semanticRuntimeAnalysisReceiptFor(answer);
-  return receipt == null ? answer : withSemanticRuntimeAnalysisReceipt(answer, receipt, queryKind);
+  return receipt == null ? answer : withSemanticRuntimeAnalysisReceipt(answer, receipt, queryKind, parent);
 }
 
-/** Read the process-private proof carried by an answer. Object spread preserves the enumerable symbol carrier. */
+/** @internal Object spread preserves the enumerable symbol carrier when projecting an answer. */
+export function semanticRuntimeAnswerLoanFor(answer: unknown): SemanticRuntimeAnswerLoan | null {
+  if (!isObject(answer)) return null;
+  const carrier: unknown = Object.getOwnPropertyDescriptor(answer, semanticRuntimeAnalysisReceiptSymbol)?.value;
+  return isObject(carrier) ? loansByCarrier.get(carrier) ?? null : null;
+}
+
+/** Read the process-private proof carried by an answer. */
 export function semanticRuntimeAnalysisReceiptFor(
   answer: SemanticRuntimeAnswer<unknown>,
 ): SemanticRuntimeAnalysisReceipt | null {
-  const candidate = (answer as SemanticRuntimeAnswer<unknown> & {
-    readonly [semanticRuntimeAnalysisReceiptSymbol]?: unknown;
-  })[semanticRuntimeAnalysisReceiptSymbol];
-  return isObject(candidate)
-    ? semanticRuntimeAnalysisReceiptsByCarrier.get(candidate) ?? null
-    : null;
-}
-
-/** @internal Revoke the process-private proof carried directly by one answer envelope, if present. */
-export function revokeSemanticRuntimeAnalysisReceiptFor(
-  answer: SemanticRuntimeAnswer<unknown>,
-): void {
-  const descriptor = Object.getOwnPropertyDescriptor(answer, semanticRuntimeAnalysisReceiptSymbol);
-  if (descriptor == null || !('value' in descriptor) || !isObject(descriptor.value)) {
-    return;
-  }
-  const receipt = semanticRuntimeAnalysisReceiptsByCarrier.get(descriptor.value);
-  if (receipt == null) {
-    return;
-  }
-  semanticRuntimeAnalysisReceiptsByCarrier.delete(descriptor.value);
-  receipt.dispose();
+  return semanticRuntimeAnswerLoanFor(answer)?.receipt ?? null;
 }
 
 function isObject(value: unknown): value is object {
