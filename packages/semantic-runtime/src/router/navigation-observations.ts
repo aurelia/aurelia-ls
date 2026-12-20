@@ -1,15 +1,15 @@
-import { createHash } from 'node:crypto';
 import path from 'node:path';
 import ts from 'typescript';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import { configurationOptionContributionsForAdmission } from '../configuration/configuration-option-ownership.js';
 import { resolveValueAlias } from '../evaluation/import-bindings.js';
-import type { SemanticFrameworkObservation, SemanticFrameworkPlacement } from '../framework/versions.js';
+import type { SemanticFrameworkObservation } from '../framework/versions.js';
 import type { KernelStore } from '../kernel/store.js';
 import type { SemanticRouterMigrationDestination, SemanticRouterMigrationSource } from '../api/router-migration.js';
-import { imperativeContractObservation } from './imperative-contract-observations.js';
+import { imperativeContractObservations } from './imperative-contract-observations.js';
 import { imperativeServiceProblem, registeredRouterManifest } from './imperative.js';
 import { imperativeSource, navigationProgram } from './imperative-owners.js';
+import { routerRecoveryObservations } from './recovery-observations.js';
 import { routerLifecycleObservations } from './lifecycle-observations.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import { canonicalTypeSystemPath, isTypeSystemPathAtOrUnder } from '../type-system/source-file-path.js';
@@ -38,33 +38,6 @@ function contextExport(types: TypeSystemProject, specifier: ts.StringLiteralLike
   const declarations = selected.getDeclarations();
   return declarations?.length && declarations.every(node =>
     isTypeSystemPathAtOrUnder(canonicalTypeSystemPath(node.getSourceFile().fileName), root)) ? true : null;
-}
-
-/** Match placements by their authored registration and complete chain of
- * mount declarations. Labels, table order and kernel handles can all change
- * between independently materialized app worlds. */
-function placementReader(index: MigrationContexts) {
-  const cache = new Map<Placement, SemanticFrameworkPlacement | null>();
-  return (placement: Placement | null) => {
-    if (!placement) return null;
-    const cached = cache.get(placement);
-    if (cached !== undefined) return cached;
-    const registration = index.source(placement.options.registrationSourceAddressHandle);
-    if (!registration) return null;
-    const chain = [registration];
-    for (let cursor: Placement | null = placement; cursor; cursor = cursor.parent) {
-      const mount = index.source(cursor.owner.sourceAddressHandle);
-      if (mount) chain.push(mount);
-      else if (cursor.parent) {
-        cache.set(placement, null);
-        return null;
-      }
-    }
-    const key = createHash('sha256').update(JSON.stringify(chain)).digest('base64url');
-    const result = { ...(chain[1] ?? registration), label: placement.label, key };
-    cache.set(placement, result);
-    return result;
-  };
 }
 
 function destination(target: SemanticRouterMigrationDestination): string {
@@ -113,9 +86,10 @@ export function navigationObservations(
   if (options.length === 0) return [];
   const index = new MigrationContexts(store, app, null, signal);
   const resolver = new NavigationResolver(index);
-  const context = placementReader(index);
+  const context = index.placement;
   const program = navigationProgram(app, signal);
   const observations = [...routerLifecycleObservations(store, app, program, signal)];
+  observations.push(...routerRecoveryObservations(index, program));
   function record(rule: string, source: SemanticRouterMigrationSource, registration: RouterOptionsModel, fact: Fact, mount?: Placement | null) {
     const rules = routerInterpretation(registration.activeProfile);
     const problem = registration.registrationProblem ?? (!rules ? 'No supported router version at this registration.'
@@ -157,6 +131,13 @@ export function navigationObservations(
         : { value: registration.useEagerLoading
           ? 'Eager recognition uses one table. Check ambiguous child paths, parent parameters and startup.'
           : 'useEagerLoading is supported and off; recognition remains local to each route context.' }));
+    if (registration.useEagerLoading && registration.linkOptionsClosed) {
+      record('router.parent-boundary', source, registration, index.providerProblem(registration)
+        ?? { value: !rules?.eagerLoading ? 'No application-wide eager lookup.'
+          : rules.parentBoundary
+            ? 'A relative lookup rejects a parent-only match or a cached chain ending at the parent. Check alias overlaps and lazy parents separately.'
+            : 'A relative miss can return the parent itself and recurse, or a cached parent-only path can throw a TypeError.' });
+    }
   }
 
   // An installed RC.0 cannot even supply the value used to prove an
@@ -220,13 +201,10 @@ export function navigationObservations(
       if (call && (call.callContract || call.receiver === 'IContextRouter')) {
         const problem = provider ?? imperativeServiceProblem(app, call, registration, null);
         const reason = problem ?? (input.contract ? 'Verify the caller supplies the registered service.' : null);
-        const contract = imperativeContractObservation(call, registration, app.framework.profile === 'installed');
-        if (contract != null) {
-          const rule = call.operation === 'createViewportInstructions' ? 'router.eager-loading' : 'router.context';
-          record(rule, source, registration, reason ?? contract, placement);
-          if (call.operation === 'createViewportInstructions') continue;
-        }
-        if (call.receiver === 'IContextRouter' && contract == null) {
+        const contracts = imperativeContractObservations(call, registration, app.framework.profile === 'installed', placement);
+        for (const { rule, result } of contracts) record(rule, source, registration, reason ?? result, placement);
+        if (call.operation === 'createViewportInstructions' && contracts.length) continue;
+        if (call.receiver === 'IContextRouter' && !contracts.some(contract => contract.rule === 'router.context')) {
           record('router.context', source, registration, reason ?? { value: rules?.contextRouter
             ? 'The router supplies IContextRouter in a routed component.'
             : 'No IContextRouter export. Use IRouter with an explicit context, then verify the destination.' }, placement);
@@ -246,7 +224,27 @@ export function navigationObservations(
         readEntry?.(row);
         continue;
       }
+      if (input.native === 'download' || input.native === 'new-window') {
+        const browser = rules?.nativeClick || (input.native === 'new-window' && input.slot === 'href');
+        record('router.native-click', source, registration, { value: browser
+          ? 'The browser handles the click. Verify the generated href and the native download or browsing target.'
+          : 'The router can intercept even with this markup. Test the download or target with an unmodified click.' }, placement);
+      }
+      const token = input.value.kind === 'string' ? input.value.value : null;
+      if (token && input.slot !== 'route' && !input.native && !input.companionParams
+        && (input.operation === 'load' || input.operation === 'href')
+        && input.kind !== 'guard' && registration.linkOptionsClosed && !registration.useUrlFragmentHash
+        && /^[?#][\w=&-]+$/u.test(token)) {
+        record('router.query-only', source, registration, { value: rules?.queryOnly
+          ? 'A query or fragment alone keeps the displayed page. Check its current URL and history.'
+          : 'A query or fragment alone can select the default route instead of retaining the displayed page.' }, placement);
+      }
       const effect = evaluate(resolver, input, rules?.splitPathAndIdentity ? 'proposal' : 'active');
+      if (effect.attempt.kind !== 'match' && effect.attempt.page) {
+        record('router.page-no-fallback', source, registration, { value: effect.attempt.kind === 'page-fallback'
+          ? 'The router tries the fallback on a page without a viewport. A navigation error can reach the error handler.'
+          : 'An unmatched child on this page cancels with AUR3401. No fallback is installed.' }, placement);
+      }
       if (effect.attempt.kind === 'match' && effect.attempt.encodedResidue) {
         record('router.encoded-residue', source, registration, { value: rules?.encodedResidue
           ? 'The recognizer passes the encoded child path through without decoding it at the parent.'

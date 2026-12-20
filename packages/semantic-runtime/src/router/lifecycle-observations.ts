@@ -23,7 +23,7 @@ import { routeRuntimeContextsByComponentDefinition } from './route-topology-inde
 import { routerViewModelHookKindForName, RouterViewModelHookKind } from './route-view-model-hook.js';
 
 interface HookSites {
-  veto: boolean;
+  veto: 'boolean' | 'possible' | null;
   writes: ts.Expression[];
   titleType: NavigationImport | null;
   titleAnnotation: ts.TypeNode | null;
@@ -88,17 +88,22 @@ function hookSites(
     : type && [type];
   const binding = annotation?.length === 1 ? imports.type(annotation[0]!) : null;
   const sites: HookSites = {
-    veto: false, writes: [], titleType: binding?.name === 'RouteNode' ? binding : null,
+    veto: null, writes: [], titleType: binding?.name === 'RouteNode' ? binding : null,
     titleAnnotation: annotation?.[0] ?? null,
   };
   if (fn.body == null) return sites;
-  if (unload) {
+  if (unload || name === 'canLoad') {
     forEachGuardResult(types, fn.body, result => {
-      if (sites.veto) return;
+      if (sites.veto === 'boolean') return;
       const returned = types.readProgramTypeAtLocation(result);
+      if (!returned) return;
       const checker = types.checker;
-      sites.veto = returned != null
-        && checkerRawTypeAssignable(checker, checker.getFalseType(), checker.getAwaitedType(returned) ?? returned);
+      const value = checker.getAwaitedType(returned) ?? returned;
+      if (!checkerRawTypeAssignable(checker, checker.getFalseType(), value)) return;
+      // Some open types also accept false. Keep the existing possible
+      // canUnload check, but don't infer a recovery edge from any/unknown.
+      sites.veto = (value.isUnion() ? value.types : [value]).some(part =>
+        (part.flags & ts.TypeFlags.BooleanLike) !== 0) ? 'boolean' : 'possible';
     });
   }
   if (!sites.titleType) return sites;
@@ -144,6 +149,7 @@ export function routerLifecycleObservations(
       const types = app.typeSystem.forSourceFile(member.getSourceFile().fileName);
       const sites = hookSites(types, imports, name, fn);
       if (!sites.veto && !sites.writes.length) continue;
+      const refusals = new Set<RouterOptionsModel>();
       for (const context of placements) {
         if (context.parent == null || context.options?.productHandle == null) continue;
         const options = store.readProductDetail(RouterProductDetails.RouterOptions, context.options.productHandle);
@@ -159,7 +165,7 @@ export function routerLifecycleObservations(
           providers.set(options, provider);
         }
         const label = rules?.label ?? 'Unresolved router';
-        if (sites.veto) {
+        if (sites.veto && name === 'canUnload') {
           const message = provider.problem ?? (rules?.restoreContext
             ? 'If canUnload cancels navigation, the router restores the active route context nodes.'
             : 'If canUnload cancels navigation, IRouteContext.node can disagree with the page still on screen.');
@@ -167,6 +173,20 @@ export function routerLifecycleObservations(
             rule: 'router.cancel-context', ...imperativeSource(member.name),
             state: provider.problem == null ? 'known' : 'unknown',
             value: provider.problem ?? (rules?.restoreContext ? 'restored' : 'not-restored'), message: `${label}: ${message}`,
+          });
+        }
+        // #2605 is about what a subsequent failed navigation restores,
+        // not the context.node immediately after a canUnload veto. The
+        // policy is shared by every mount under this registration.
+        if (sites.veto === 'boolean' && !refusals.has(options)) {
+          refusals.add(options);
+          const message = provider.problem ?? ('If ' + name + ' refuses navigation and the next request needs a restore, '
+            + (rules?.recovery ? 'the restore targets the displayed page.' : 'the restore can retry the refused request instead of the displayed page.')
+            + ' Test a route miss after refusal.');
+          observations.push({
+            rule: 'router.navigation-recovery', ...imperativeSource(member.name),
+            state: provider.problem == null ? 'known' : 'unknown',
+            value: provider.problem ?? (rules?.recovery ? 'restore-visible' : 'restore-requested'), message: `${label}: ${message}`,
           });
         }
         if (!sites.writes.length || !sites.titleAnnotation) continue;

@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { SemanticProjectConfigurationApplicationState } from '../boot/project-configuration.js';
 import type { ProjectBootFrame } from '../boot/frames.js';
 import { SemanticRuntimeProjectInputAuthority } from '../kernel/project-input.js';
-import { ROUTER_EDIT_TARGET, type MigrationEditDecision, type MigrationEditProof, type MigrationEditRefusal } from '../router/migration-edit.js';
+import { isRouterEditTarget } from '../framework/versions.js';
+import type { MigrationEditDecision, MigrationEditProof, MigrationEditRefusal } from '../router/migration-edit.js';
 import { sameTypeSystemSourcePath } from '../type-system/source-file-path.js';
 import type { SemanticRuntimeAnswer } from './contracts.js';
 import type {
@@ -18,7 +19,7 @@ export function migrationEditResult(
   const basis = { projectKey, projectRoot, activeProfile, totals, target, targetRevision, revision: current,
     inventoryBasisRevision: review.analysisBasis!.revision, siteId };
   if (!stale && decision && proof && 'edit' in proof) {
-    const evidence = { ...basis, ...decision, edit: proof.edit };
+    const evidence = { ...basis, ...decision, edit: proof.edit, packageInputs: proof.packageInputs };
     const encoded = JSON.stringify(evidence);
     if (Buffer.byteLength(encoded) <= 128 * 1024) {
       return { ...evidence, status: 'proposed', proposalId: createHash('sha256').update(JSON.stringify(proof.physicalSource)).update(encoded).digest('base64url') };
@@ -50,7 +51,7 @@ export function migrationEditProblem(
 ): string | null {
   const { rows, target, selected, selectionProblem } = review.value;
   if (selectionProblem != null || revision !== review.value.revision) return 'This site or revision is stale. Refresh the router review.';
-  if (target !== ROUTER_EDIT_TARGET) return 'Edit review is only supported for the corrected #2595 revision a46dfd2565.';
+  if (!isRouterEditTarget(target)) return 'Edit review requires the corrected #2595 revision a46dfd2565 or freeze 5ca34bb1f0.';
   const config = project.projectConfiguration;
   if (config.exists && config.applicationState !== SemanticProjectConfigurationApplicationState.Applied) {
     return 'The selected aurelia.project.json was not fully applied. Resolve its configuration diagnostics and review again.';

@@ -1,7 +1,7 @@
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import type { TemplateCompletionCursorContext } from '../inquiry/template-completion.js';
 import type { KernelStore } from '../kernel/store.js';
-import { frameworkRevision, type SemanticFrameworkObservation } from '../framework/versions.js';
+import { FREEZE_PROFILE, frameworkRevision, type SemanticFrameworkObservation } from '../framework/versions.js';
 import { assessRouterAttribute } from '../router/migration.js';
 import type { SemanticRouterMigrationOutcome, SemanticRouterMigrationRow } from './router-migration.js';
 import type { AddressHandle } from '../kernel/handles.js';
@@ -111,7 +111,7 @@ function hoverLine(text: string): string {
 
 function previewHeading(basis: Basis, status: SemanticRouterComparison['status']): string {
   const label = routerInterpretation(basis.activeProfile)?.label ?? 'unresolved';
-  return hoverLine(`Active ${label} → #2595 preview ${frameworkRevision(basis.target)?.slice(0, 10) ?? basis.target}: ${status}.`);
+  return hoverLine(`Active ${label} → ${basis.target === FREEZE_PROFILE ? 'freeze' : '#2595 preview'} ${frameworkRevision(basis.target)?.slice(0, 10) ?? basis.target}: ${status}.`);
 }
 
 function projectMigrationLink(basis: Basis, row: SemanticRouterMigrationRow): SemanticRouterComparison {
@@ -128,6 +128,7 @@ function projectMigrationLink(basis: Basis, row: SemanticRouterMigrationRow): Se
       + (href == null ? '' : ` Href: ${href}.`)
       + (after.reload == null ? '' : ` Reload: ${after.reload.component}.`);
   const hoverLines = [previewHeading(basis, status), hoverLine(detail)];
+  if (after.lookup) hoverLines.push(hoverLine(after.lookup));
   return {
     ...basis, status, reason, assessment: { before, after, legacy },
     installed: null, preview: null, withLegacyUrlSyntax: null, alternatives: [], hoverLines,
@@ -187,7 +188,7 @@ function projectReview(
     summary, reason, `${sourceLabel} reload: ${describe(installed.reloadAfterClick)}. Preview copied href: ${describe(preview.copiedHref)}. With LegacyUrlSyntax: ${describe(withLegacyUrlSyntax.copiedHref)}.`,
     `Preview saved ${authored}: ${describe(preview.savedAddress)}. With LegacyUrlSyntax: ${describe(withLegacyUrlSyntax.savedAddress)}; click ${describe(withLegacyUrlSyntax.click)}; reload ${describe(withLegacyUrlSyntax.reloadAfterClick)}.`,
     ...(alternative ? [`Alternative: "${alternative.value}" → ${alternative.href}. ${alternative.preserves}`] : []),
-    `RC declaration: ${installed.click.declaration.label}. Path: ${preview.savedAddress.declaration.label}. Check existing bookmarks separately.`,
+    `${basis.activeProfile?.startsWith('2.0.0-rc.') ? 'RC' : 'Active'} declaration: ${installed.click.declaration.label}. Path: ${preview.savedAddress.declaration.label}. Check existing bookmarks separately.`,
     'Unpublished rule comparison, root base /, ordinary click before guards. Not a target typecheck or proof of activation.',
   ].join('\n');
   return {

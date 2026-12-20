@@ -17,6 +17,7 @@ export interface RouterInterpretation {
   readonly contextRouter: boolean;
   readonly loadReceiverUrl: boolean;
   readonly restoreContext: boolean;
+  readonly parentBoundary: boolean;
   readonly recovery: boolean;
   readonly navigationState: boolean;
   readonly reloadState: boolean;
@@ -66,6 +67,7 @@ function interpretationForTarget(target: SemanticFrameworkTarget): RouterInterpr
     contextRouter: context, // #2368
     loadReceiverUrl: receiver, // #2391
     restoreContext: restore,
+    parentBoundary: frameworkTargetRule(target, 'router.parent-boundary') === true,
     recovery: frameworkTargetRule(target, 'router.navigation-recovery') === true,
     navigationState: frameworkTargetRule(target, 'router.navigation-state') === true,
     reloadState: frameworkTargetRule(target, 'router.reload-state') === true,

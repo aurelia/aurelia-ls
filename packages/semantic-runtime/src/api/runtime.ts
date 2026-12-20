@@ -49,8 +49,8 @@ import { isSemanticRuntimeAnalysisCurrentnessError } from '../kernel/analysis-cu
 import { frameworkBuildReview, frameworkEntryInspector } from '../framework/build-identity.js';
 import { FrameworkSupportAuthority } from '../framework/framework-support-authority.js';
 import {
-  SEMANTIC_FRAMEWORK_TARGETS,
-  type SemanticFrameworkProfile,
+  FREEZE_PROFILE, SEMANTIC_FRAMEWORK_TARGETS,
+  type SemanticFrameworkProfile, type SemanticRouterMigrationTarget,
   type SemanticFrameworkSelection,
 } from '../framework/versions.js';
 import {
@@ -59,7 +59,7 @@ import {
 } from './framework-report.js';
 import { routerFrameworkObservations, type RouterEntryReview } from './router-comparison.js';
 import { RouterMigrationSiteIndex } from './router-migration-sites.js';
-import { collectRouterMigrationRows, type RouterMigrationSiteEvidence } from '../router/migration.js';
+import { collectRouterMigrationRows, type MigrationWorld, type RouterMigrationSiteEvidence } from '../router/migration.js';
 import { inspectMigrationSite, verifyMigrationChange } from '../router/migration-edit.js';
 import { migrationEditProblem, migrationEditResult, migrationTrialProject } from './router-migration-edit.js';
 import type {
@@ -1052,11 +1052,11 @@ export class SemanticRuntime {
       // register these only after the materializer returned, too late to scope its own page cursors.
       const scope = project.inputGeneration.createReadScope(`router-migration:${this.nextAnalysisReadScopeOrdinal++}`);
       const evidence = new Map<SemanticRouterMigrationRow, RouterMigrationSiteEvidence>();
-      const scan = project.inputGeneration.withReadScope(scope, () => this.withInspectionApp(
-        plan, receipt, signal, 'isolated', (app, emission) => ({
-          profile: emission.preTemplate.framework.profile,
-          sources: migrationSourceCoverage(app.runtime.workspace.store, emission, signal),
-          rows: collectRouterMigrationRows(app.runtime.workspace.store, emission, signal, request.target, evidence),
+      const scan = project.inputGeneration.withReadScope(scope, () => this.withMigrationWorlds(
+        plan, receipt, signal, request.target, ({ store, app }, candidate) => ({
+          profile: app.preTemplate.framework.profile,
+          sources: migrationSourceCoverage(store, app, signal),
+          rows: collectRouterMigrationRows(store, app, signal, request.target, evidence, candidate),
         }),
       ));
       receipt.observeProjectInputReads(scope.readRegisteredInputs());
@@ -1124,9 +1124,9 @@ export class SemanticRuntime {
       const scope = project.inputGeneration.createReadScope(`router-edit:${this.nextAnalysisReadScopeOrdinal++}`, 'operation');
       const inspectEntry = frameworkEntryInspector(scope, signal);
       const rows = review.value.rows;
-      const inspect = (edit?: SemanticRouterMigrationEdit, text?: string) => this.withInspectionApp(
-        plan, receipt, signal, 'isolated',
-        (app, emission) => inspectMigrationSite(app.runtime.workspace.store, emission, rows, inspectEntry, signal, edit),
+      const inspect = (edit?: SemanticRouterMigrationEdit, text?: string) => this.withMigrationWorlds(
+        plan, receipt, signal, target,
+        ({ store, app }, candidate) => inspectMigrationSite(store, app, rows, inspectEntry, target, signal, edit, candidate),
         edit && text != null ? { edit, text } : undefined,
       );
       const refuse = (reason: string) => migrationEditResult(review, siteId, revision, reason);
@@ -1141,7 +1141,7 @@ export class SemanticRuntime {
         const trial = inspect(edit, text);
         if (typeof trial === 'string') return migrationEditResult(review, siteId, revision, trial, original);
         if ('reason' in trial) return migrationEditResult(review, siteId, revision, trial.reason, original);
-        const decision = verifyMigrationChange(rows, original, trial);
+        const decision = verifyMigrationChange(rows, original, trial, target);
         return typeof decision === 'string' ? migrationEditResult(review, siteId, revision, decision, original)
           : migrationEditResult(review, siteId, revision, decision.reason, original, decision);
       });
@@ -1170,6 +1170,22 @@ export class SemanticRuntime {
       const observations = routerFrameworkObservations(app.runtime.workspace.store, emission, signal, entries);
       return { ...framework, observations: [...framework.observations, ...observations] };
     });
+  }
+
+  /** Both apps are isolated from the editor, share the exact capture and
+   * see the same trial text. Only the historical router-only overlays use
+   * the active compiler's bindables to represent both sides. */
+  private withMigrationWorlds<T>(
+    plan: SemanticAppOpenPlan, receipt: SemanticRuntimeAnalysisReceiptBuilder, signal: AbortSignal | undefined,
+    target: SemanticRouterMigrationTarget, read: (active: MigrationWorld, candidate?: MigrationWorld) => T,
+    trial?: { edit: SemanticRouterMigrationEdit; text: string },
+  ): T {
+    return this.withInspectionApp(plan, receipt, signal, 'isolated', (active, app) => {
+      const current = { store: active.runtime.workspace.store, app };
+      if (target !== FREEZE_PROFILE || app.framework.profile === target) return read(current);
+      return this.withInspectionApp({ ...plan, frameworkProfile: target }, receipt, signal, 'isolated',
+        (next, proposal) => read(current, { store: next.runtime.workspace.store, app: proposal }), trial);
+    }, trial);
   }
 
   private withInspectionApp<T>(

@@ -112,6 +112,7 @@ const rules = {
   'i18n-text': [translation, 'Render text translations literally instead of parsing HTML (#2424).'],
   'router.convention-id': [router, 'Apply the revised convention route identity.'],
   'router.lazy-factory': [router, 'Recognize lazy route factories (#2556).'],
+  'router.parent-boundary': [router, 'Exclude the parent itself from a relative eager lookup (#2593).'],
   'router.navigation-recovery': [router, 'Sequence navigation recovery and settle displaced loads (#2605).'],
   'router.navigation-state': [router, 'Write navigation state to browser history (#2591).'],
   'router.reload-state': [router, 'Keep navigation state when reloading the current history entry (#2591).'],
@@ -173,6 +174,7 @@ const rc0 = {
   'i18n-renderer-types': false,
   'router.context': false,
   'router.eager-loading': false,
+  'router.parent-boundary': false,
   'router.load-receiver': false,
   'router.path-normalization': false,
   'router.containerless-viewport': false,
@@ -294,6 +296,7 @@ const master = {
   'virtual-repeat-detach': true,
 };
 const originalRedesign = {
+  'router.parent-boundary': true,
   'router.navigation-recovery': false,
   'router.navigation-state': true,
   'router.reload-state': false,

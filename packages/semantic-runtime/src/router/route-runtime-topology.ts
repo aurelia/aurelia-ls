@@ -113,6 +113,7 @@ interface ViewportRuntimeEmission {
 }
 
 class RouteRuntimeTopologyState {
+  readonly pageTemplates = new Set<IdentityHandle>();
   readonly routeContexts: RouteRuntimeContextEmission[] = [];
   readonly viewports: ViewportRuntimeEmission[] = [];
 
@@ -183,12 +184,21 @@ export class RouteRuntimeTopologyProjectResult {
     readonly viewportAgents: readonly ViewportAgentModel[],
     readonly openSeams: readonly OpenSeam[],
     routeContextContainers: ReadonlyMap<IdentityHandle, Container> = new Map(),
+    private readonly pageTemplates: ReadonlySet<IdentityHandle> = new Set(),
   ) {
     this.routeContextsByRouteConfigContextIdentity = routeContextsByRouteConfigContextIdentity(routeContexts);
     this.routeContextByRouteConfigContextAndViewportAgentIdentity = routeContextsByRouteConfigContextAndViewportAgentIdentity(routeContexts);
     this.viewportsByIdentity = new Map(viewports.map((viewport) => [viewport.identityHandle, viewport] as const));
     this.viewportAgentsByRouteContextIdentity = viewportAgentsByRouteContextIdentity(viewportAgents);
     this.containerByRouteContextIdentity = routeContextContainers;
+  }
+
+  /** #2596 RouteContext._isLeaf. A missing template, an open child table,
+   * projected content or a conditional/late outlet cannot prove a page. */
+  isPage(context: RouteContextModel, owner: RouteConfigModel): boolean {
+    const table = context.routeConfigContext?.identityHandle;
+    return context.parent != null && table != null && this.pageTemplates.has(table)
+      && !owner.openFields.includes('children') && owner.childRoutes.length === 0;
   }
 
   readRouteContexts(): readonly RouteContextModel[] {
@@ -320,7 +330,7 @@ export class RouteRuntimeTopologyProjectPass {
       state.viewports.map((emission) => emission.viewport),
       state.viewports.map((emission) => emission.viewportAgent),
       state.readOpenSeams(),
-      routeContextContainersByIdentity(state.routeContexts),
+      routeContextContainersByIdentity(state.routeContexts), state.pageTemplates,
     );
   }
 }
@@ -346,7 +356,7 @@ class RouteRuntimeTopologyFrame {
       publication,
       routeConfigContexts,
       templates,
-      sourceValueEvaluator,
+      sourceValueEvaluator, this.state.pageTemplates,
     );
     this.rootContexts = contexts.filter((context) => context.parent == null);
   }
@@ -741,7 +751,9 @@ function viewportDraftsByOwnerContext(
   routeConfigContexts: RouteConfigContextMaterializationProjectResult,
   templates: TemplateCompilationProjectEmission,
   sourceValueEvaluator: RuntimeBindingSourceValueEvaluator,
+  pageTemplates: Set<IdentityHandle>,
 ): ReadonlyMap<IdentityHandle, readonly ViewportDraft[]> {
+  const visited = new Set<IdentityHandle>();
   const routeContextByDefinition = routeConfigContextsByComponentDefinition(routeConfigContexts);
   const draftsByOwner = new Map<IdentityHandle, ViewportDraft[]>();
   for (const resource of templates.resources) {
@@ -756,6 +768,18 @@ function viewportDraftsByOwnerContext(
     for (const owner of ownerRouteConfigContext.filter((candidate) =>
       templateResourceBelongsToAppRoot(resource, candidate)
     )) {
+      // Only a positively compiled, single, simple view can witness
+      // absence. A composed child can supply its own viewport.
+      const views = resource.runtimeAnalysis.runtimeRendering.controllers;
+      if (!visited.has(owner.identityHandle) && views.length && !controllers.length
+        && views.every(row => row.creationKind === RuntimeControllerCreationKind.RootCustomElement
+          || row.creationKind === RuntimeControllerCreationKind.RoutedCustomElement
+          || row.creationKind === RuntimeControllerCreationKind.CustomAttribute)) {
+        pageTemplates.add(owner.identityHandle);
+      } else {
+        pageTemplates.delete(owner.identityHandle);
+      }
+      visited.add(owner.identityHandle);
       controllers.forEach((controller, index) => {
         const draft: ViewportDraft = {
           ownerRouteConfigContext: owner,

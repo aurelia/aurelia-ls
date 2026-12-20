@@ -17,7 +17,7 @@ export interface NavigationImport {
   readonly reason: string | null;
 }
 
-const router = new Set(['IRouter', 'Router', 'IContextRouter', 'IRouteContext', 'RouteContext', 'IRouteViewModel', 'RouteNode']);
+const router = new Set(['IRouter', 'Router', 'IContextRouter', 'IRouteContext', 'RouteContext', 'IRouteViewModel', 'RouteNode', 'IRouterEvents', 'LegacyUrlSyntax']);
 const kernel = new Set(['resolve', 'lazy', 'IContainer', 'inject']);
 
 /** One reader per captured app. Declaration and value imports are separate:
