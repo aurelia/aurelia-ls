@@ -17,6 +17,7 @@ const parser = '@aurelia/expression-parser';
 const html = '@aurelia/runtime-html';
 const runtime = '@aurelia/runtime';
 const conventions = ['@aurelia/vite-plugin', '@aurelia/plugin-conventions'];
+const webpack = ['@aurelia/webpack-loader', '@aurelia/plugin-conventions'];
 const preprocess = ['@aurelia/plugin-conventions'];
 const router = ['@aurelia/router', '@aurelia/route-recognizer', html];
 const translation = ['@aurelia/i18n'];
@@ -466,6 +467,8 @@ function relevantRule(id: RuleId, packages: readonly SemanticFrameworkPackage[])
     return packages.some(row => row.role === 'other' && row.kind === 'value'
       && (row.name === preprocess[0] || row.specifier === preprocess[0]));
   }
+  if (id.startsWith('vite-') && !packages.some(row => row.kind !== 'type'
+    && (row.name === vite[0] || row.specifier === vite[0]))) return false;
   if (!plugins.has(owners) && owners !== kernel && !id.startsWith('vite-')) return true;
   return owners.some(name => packages.some(row => (row.kind !== 'type' || declarationRule(id))
     && (row.name === name || row.specifier === name)));
@@ -476,10 +479,11 @@ export function conventionRules(
   profile: SemanticFrameworkProfile,
   packages: readonly SemanticFrameworkPackage[],
   base: SemanticFrameworkProfile,
+  provider: 'vite' | 'webpack' = 'vite',
 ): readonly SemanticFrameworkRule[] {
   if (packages.length === 0) return [];
-  return ruleIds.filter(toolingRule)
-    .map(id => selectRule(id, profile, packages, publishedRules, base));
+  return ruleIds.filter(id => toolingRule(id) && (provider === 'vite' || id.startsWith('conventions-')))
+    .map(id => selectRule(id, profile, packages, publishedRules, base, provider === 'webpack' ? webpack : rules[id][0]));
 }
 
 /** Class decorators execute at the declaring module, before app configuration
@@ -539,8 +543,8 @@ function selectRule(
   packages: readonly SemanticFrameworkPackage[],
   published: ReadonlyMap<string, Release>,
   base: SemanticFrameworkProfile,
+  owners: readonly string[] = rules[id][0],
 ): SemanticFrameworkRule {
-  const [owners] = rules[id];
   const role = owners === router ? 'router' : toolingRule(id) ? 'tooling'
     : owners === preprocess || plugins.has(owners) ? 'other'
     : owners === kernel || owners === observation || declarationRule(id) || id === 'plugin-instructions' ? 'service' : 'compiler';
@@ -641,7 +645,7 @@ function selectRule(
       }
     }
   }
-  return describeRule(id, enabled, effective, basis);
+  return describeRule(id, enabled, effective, basis, owners);
 }
 
 function describeRule(
@@ -649,8 +653,9 @@ function describeRule(
   enabled: boolean | undefined,
   effective: SemanticFrameworkProfile,
   basis: string,
+  owners: readonly string[] = rules[id][0],
 ): SemanticFrameworkRule {
-  const [owners, description] = rules[id];
+  const [, description] = rules[id];
   const state = enabled == null ? 'unknown' : enabled ? 'enabled' : 'disabled';
   return Object.freeze({
     id, state, basis: effective === 'installed' ? 'installed' : 'explicit',

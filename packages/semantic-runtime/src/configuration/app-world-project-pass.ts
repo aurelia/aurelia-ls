@@ -479,7 +479,7 @@ export class AureliaAppWorldProjectEmission {
         ...collectCompilerApiSites(this.typeSystem, this.preTemplate.framework),
         ...collectDecoratorTypeSites(this.typeSystem, this.preTemplate.framework),
         ...runtimeSites.rows,
-        ...collectPreprocessHostSites(this.typeSystem, this.preTemplate.framework),
+        ...collectPreprocessHostSites(this.typeSystem, this.preTemplate.framework, this.preTemplate.conventionToolingEvaluationGeneration),
         ...collectPortalCallbackTypeSites(this.typeSystem, this.preTemplate.framework),
         ...collectHydrationSites(this.project, this.typeSystem, this.preTemplate.framework),
         ...collectPluginSites(this.configuration, this.typeSystem, this.preTemplate.framework),
@@ -732,12 +732,17 @@ class AureliaAppWorldProjectConstructionFrame {
     // Capture once, including the actual Vite factories if admitted for every command.
     const tooling = this.conventionToolingEvaluation.readBaseline();
     let packages: FrameworkPackageGraph | undefined;
-    const capture = (factories?: readonly ts.Node[]) =>
-      packages ??= new FrameworkPackageGraph(typeSystem, evaluation, tooling, inputs, factories);
+    const capture = (factories?: readonly ts.Node[], webpack?: ts.SourceFile) =>
+      packages ??= new FrameworkPackageGraph(typeSystem, evaluation, tooling, inputs, factories, webpack);
     const resources = this.recognizeResources(evaluation, typeSystem, this.support.buildCompilerTarget == null
-      ? factories => conventionRules(
-        this.frameworkProfile, capture(factories).conventions, this.project.projectConfiguration.frameworkProfile,
-      )
+      ? (factories, webpack) => {
+        const owners = capture(factories, webpack);
+        const base = this.project.projectConfiguration.frameworkProfile;
+        return {
+          vite: conventionRules(this.frameworkProfile, owners.conventions, base),
+          webpack: conventionRules(this.frameworkProfile, owners.webpack, base, 'webpack'),
+        };
+      }
       : undefined, capture);
     const resourceIndex = this.indexResources(resources);
     this.materializeResourceDefinitionApiIssues(typeSystem, resources);

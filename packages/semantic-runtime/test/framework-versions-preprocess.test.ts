@@ -7,6 +7,7 @@ import { assessFrameworkMigration } from '../src/api/migration-assessment.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { FREEZE_PROFILE } from '../src/framework/versions.js';
 import { SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
+import { HydrateAttributeInstruction } from '../src/template/instruction-ir.js';
 import { MetadataFrameworkHost } from './framework-package-fixture.js';
 import { MutableProjectSourceOverlay } from './support/incremental-conformance.js';
 
@@ -183,5 +184,114 @@ test('the last eligible matching class receives the pair, and standalone private
     await check(true);
     overlay.write(config, JSON.stringify({ version: 2, frameworkProfile: 'installed' }));
     expect(await check(false)).toEqual(before);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 90_000);
+
+test('a config-only preprocess call has its own file-host obligation; shadowed names do not', async () => {
+  const { put, open, workspaceRoot } = fixture();
+  put('src/main.ts', 'export class Main {}');
+  const config = `import { preprocess as compile } from '@aurelia/plugin-conventions';
+    compile({ path: "panel.ts", contents: "" }, {});
+    function unrelated(compile: (a: object,b: object) => void){ compile({}, {}); }
+    export default {};`;
+  put('vite.config.ts', config);
+  const runtime = await open();
+  try {
+    const projectKey = runtime.workspace.projects[0]!.projectKey;
+    const rows = assessFrameworkMigration(runtime.frameworkReport({ projectKey, compareTo: FREEZE_PROFILE }))
+      .rows.filter(row => row.source && row.rule === hostRule);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.status).toBe('changed');
+    expect(rows[0]?.source?.filePath).toBe(path.join(workspaceRoot, 'vite.config.ts'));
+    expect(rows[0]?.source?.start).toBe(config.indexOf('compile('));
+    expect(rows[0]?.before).toContain('default Node');
+    expect(rows[0]?.after).toContain('requires a file host');
+  } finally { runtime.retireWorkspaceIncarnation(); }
+});
+
+test.each([false, true])('webpack uses its own conventions package before lowering local dependencies (also Vite: %s)', async vite => {
+  const { put, open, overlay, workspaceRoot } = fixture();
+  const loader = '@aurelia/webpack-loader';
+  const base = 'node_modules/' + loader;
+  const nested = base + '/node_modules/' + provider;
+  const config = 'webpack.config.cjs';
+  const webpack = `module.exports = {module:{rules:[
+    {test:/\\.ts$/, use:['ts-loader','${loader}']},
+    {test:/\\.html$/, loader:'${loader}'}
+  ]}}`;
+  const manifest = (name: string, version = rc2) => ({
+    name, version, main: 'index.cjs', types: 'index.d.ts', dependencies: name === loader ? { [provider]: rc2 } : {},
+  });
+  for (const [location, name] of [[base, loader], [nested, provider]] as const) {
+    put(location + '/package.json', manifest(name));
+    put(location + '/index.cjs', 'throw Error("Never execute webpack loaders")');
+    put(location + '/index.d.ts', 'export interface Options {}');
+  }
+  if (!vite) rmSync(path.join(workspaceRoot, 'vite.config.ts'));
+  put('tsconfig.json', { compilerOptions: { noLib: true, module: 'ESNext', moduleResolution: 'Bundler',
+    paths: { [loader]: ['./src/decoy.ts'] } }, include: ['src'] });
+  put('src/decoy.ts', 'throw Error("Not the webpack implementation");');
+  put(config, webpack);
+  put('src/main.ts', 'import Aurelia from "aurelia"; import {Panel} from "./panel"; Aurelia.app(Panel).start();');
+  const panel = 'export class Panel {}\nclass StampCustomAttribute {}\nexport class MarkCustomAttribute {}';
+  put('src/panel.ts', panel);
+  put('src/panel.html', '<p stamp mark>test</p>');
+  put('src/broken.ts', 'class Broken {} export const Page = Broken;');
+  put('src/broken.html', 'broken');
+  const runtime = await open();
+  const projectKey = runtime.workspace.projects[0]!.projectKey;
+  try {
+    async function read() {
+      const app = await runtime.openApp({ projectKey, analysisDepth: 'binding-observation' });
+      const { framework, resources, templates } = app.emission;
+      const definitions = resources.readDefinitions();
+      const names = definitions.map(d => d.target.localName);
+      const deps = definitions.flatMap(d => d.type === 'custom-element' && d.name === 'panel'
+        ? d.dependencies.map(dep => dep.localName) : []);
+      const instructions = templates.resources.flatMap(t => t.compilation.compiledTemplate.instructions)
+        .filter((i): i is HydrateAttributeInstruction => i instanceof HydrateAttributeInstruction).map(i => i.resourceName);
+      const rows = framework.observations.filter(r => r.rule === 'conventions-export');
+      const rule = framework.rules.find(r => r.id === 'conventions-export')!;
+      return { app, framework, names, deps, instructions, rows, rule };
+    }
+    const before = await read();
+    expect(before.rule.state).toBe('disabled');
+    const implementation = before.framework.packages.find(r => r.specifier === loader);
+    expect(implementation?.mode).toBe('require');
+    expect(before.framework.rules.some(r => r.id.startsWith('vite-'))).toBe(vite);
+    const child = before.framework.packages.find(r => r.importer === implementation?.runtimeFile && r.specifier === provider);
+    expect(child?.manifest).toBe(path.join(workspaceRoot, nested, 'package.json'));
+    expect(before.deps).toEqual(['StampCustomAttribute', 'MarkCustomAttribute']);
+    expect(before.instructions).toEqual(['stamp', 'mark']);
+    expect(before.names).toContain('Broken');
+    const profile = path.join(workspaceRoot, 'aurelia.project.json');
+    overlay.write(profile, JSON.stringify({ version: 2, frameworkProfile: FREEZE_PROFILE }));
+    const freeze = await read();
+    expect(freeze.rule.state).toBe('enabled');
+    expect(freeze.deps).toEqual(['MarkCustomAttribute']);
+    expect(freeze.instructions).toEqual(['mark']);
+    expect(freeze.names).not.toContain('Broken');
+    expect(freeze.rows.map(row => row.value).sort()).toEqual(['missing-export', 'skipped']);
+    const reverse = assessFrameworkMigration(runtime.frameworkReport({ projectKey, compareTo: 'installed' })).rows
+      .filter(row => row.rule === 'conventions-export' && row.source);
+    expect(reverse.map(row => row.status)).toEqual(['changed', 'changed']);
+    const from = reverse.find(row => row.source?.filePath === path.join(workspaceRoot, 'src/panel.ts'));
+    expect(from?.source?.start).toBe(panel.indexOf('StampCustomAttribute'));
+    expect(from?.before).toContain('Skips');
+    expect(from?.after).toContain('adds private');
+    overlay.write(profile, JSON.stringify({ version: 2, frameworkProfile: 'installed' }));
+    const restored = await read();
+    expect(restored.deps).toEqual(before.deps);
+    overlay.write(path.join(workspaceRoot, nested, 'package.json'), JSON.stringify(manifest(provider, '2.0.0-rc.1')));
+    expect(restored.app.isCurrent()).toBe(false);
+    const mixed = await read();
+    expect(mixed.rule.state).toBe('unknown');
+    expect(mixed.deps).toEqual(['MarkCustomAttribute']);
+    expect(mixed.instructions).toEqual(['mark']);
+    overlay.write(path.join(workspaceRoot, config), webpack.replace('module:{', 'resolveLoader:{alias:{x:"y"}},module:{'));
+    expect(mixed.app.isCurrent()).toBe(false);
+    const custom = await read();
+    expect(custom.framework.packages.some(r => r.specifier === loader)).toBe(false);
+    expect(custom.deps).toEqual([]);
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 90_000);

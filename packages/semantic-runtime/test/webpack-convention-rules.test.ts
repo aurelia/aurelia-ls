@@ -26,6 +26,9 @@ test.each([
 test.each([
   `{resolveLoader:{alias:{'@aurelia/webpack-loader':'other'}},module:{rules:[{use:${loader}}]}}`,
   `{then(resolve){resolve({})},module:{rules:[{use:${loader}}]}}`,
+  `{context:'/other',module:{rules:[{use:${loader}}]}}`,
+  `{module:{rules:[{loader:${loader},options:{templateExtensions:['.abc']}}]}}`,
+  `{module:{rules:[{loader:${loader},options:{useProcessedFilePairFilename:true}}]}}`,
   `{module:{rules:[{test:()=>true, use:${loader}}]}}`,
   `{module:{rules:[{loader:${loader}, options:{enableConventions:globalThis.dynamic}}]}}`,
 ])('keeps unresolved loader reach open for %s', config => {

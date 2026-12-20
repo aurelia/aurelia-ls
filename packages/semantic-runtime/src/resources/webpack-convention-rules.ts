@@ -125,6 +125,15 @@ export function readWebpackConventionRules(config: EvaluationValue | null): Webp
     if (name.value !== aureliaWebpackLoader) return false;
     hasLoader = true;
     if (options === undefined || options?.kind === EvaluationValueKind.Undefined) return true;
+    // A replacement extension order or processed pair name needs its own
+    // file selection proof, even if the script matches this loader.
+    const processed = member(options, 'useProcessedFilePairFilename');
+    if (member(options, 'templateExtensions')?.kind !== EvaluationValueKind.Undefined ||
+        (processed?.kind !== EvaluationValueKind.Undefined &&
+          !(processed?.kind === EvaluationValueKind.Boolean && !processed.value))) {
+      open = true;
+      return false;
+    }
     const enabled = member(options, 'enableConventions');
     if (enabled?.kind === EvaluationValueKind.Undefined) return true;
     if (enabled?.kind === EvaluationValueKind.Boolean) return enabled.value;
@@ -185,8 +194,9 @@ export function readWebpackConventionRules(config: EvaluationValue | null): Webp
   const ruleSource = ruleList?.kind === EvaluationValueKind.Array ? ruleList.node : null;
   const resolver = member(config, 'resolveLoader');
   // A custom resolver can retarget the package-name loader request to a different implementation.
-  const defaultResolver = resolver?.kind === EvaluationValueKind.Undefined || (
-    resolver?.kind === EvaluationValueKind.Object && !resolver.mayHaveUnknownProperties && resolver.properties.size === 0);
+  const defaultResolver = member(config, 'context')?.kind === EvaluationValueKind.Undefined
+    && (resolver?.kind === EvaluationValueKind.Undefined || (
+      resolver?.kind === EvaluationValueKind.Object && !resolver.mayHaveUnknownProperties && resolver.properties.size === 0));
   return {
     ruleSource,
     hasLoader: hasLoader && defaultResolver,

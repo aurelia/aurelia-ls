@@ -30,7 +30,7 @@ const markup = [
   '</template>',
 ].join('\r\n');
 
-async function app() {
+async function app(initial: Readonly<Record<string, string>> = {}) {
   const workspaceRoot = mkdtempSync(path.join(tmpdir(), 'ls-template-assets-'));
   const put = (file: string, value: string | object) => {
     const target = path.join(workspaceRoot, file);
@@ -59,6 +59,7 @@ async function app() {
   put('src/unrelated.html', '<img src="unrelated.svg">');
   for (const file of ['src/logo.svg', 'src/wide image.svg', 'icons.svg']) put(file, '<svg/>');
   configure();
+  for (const [file, text] of Object.entries(initial)) put(file, text);
   const runtime = await createSemanticRuntime({
     workspaceRoot, projectDiscovery: 'single-root', projectInputAuthority: metadataInstall(),
   });
@@ -186,3 +187,82 @@ test('the selected Vite invocation owns mode and HTML reach, not a dormant impor
     expect(fixture.compare().value.active.observations.some(row => row.rule.startsWith('vite-'))).toBe(false);
   } finally { fixture.close(); }
 }, 90_000);
+
+test('asset review follows emitted relative HTML dependencies through cycles, not ad hoc templates or stopped transforms', async () => {
+  const fixture = await app({ 'src/child/slot.html': '', 'src/child/hint.html': '' });
+  try {
+    fixture.configure('{plugins:[au({templateAssets:{onMissing:"error"}})]}');
+    const parent = '<import from="./child/slot.html"></import><require from="./child/hint.html"></require>';
+    const child = '<import from="../panel.html"></import><import from="./hint.html"></import>';
+    const nested = '<!-- 🌱 -->\r\n<img src="./broken.svg">';
+    fixture.put(html, parent);
+    fixture.put('src/child/slot.html', child);
+    fixture.put('src/child/hint.html', nested);
+    const first = fixture.compare();
+    const rows = sites(first.value.proposed!);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.filePath.endsWith(path.normalize('src/child/hint.html'))).toBe(true);
+    expect(nested.slice(rows[0]!.start, rows[0]!.end)).toEqual('./broken.svg');
+    expect(rows[0]?.value).toBe('missing-error');
+    expect(sites(first.value.active).map(row => row.value)).toEqual(['literal']);
+    const held = semanticRuntimeAnalysisReceiptFor(first)!;
+    fixture.put('src/child/broken.svg', '<svg/>');
+    expect(held.isCurrent()).toBe(false);
+    const values = () => sites(fixture.compare().value.proposed!).map(row => row.value);
+    expect(values()).toEqual(['url']);
+    fixture.put(html, '<img src="absent.svg">' + parent);
+    expect(values()).toEqual(['missing-error']);
+    fixture.put(html, '<import from="./child/slot.html"></import>');
+    expect(values()).toEqual(['url']);
+    fixture.configure('({command})=>({plugins:[au({templateAssets:command==="build"})]})');
+    const split = sites(fixture.compare().value.proposed!);
+    expect(split.map(row => [row.placement?.key, row.value]).sort())
+      .toEqual([['vite:build', 'url'], ['vite:serve', 'literal']]);
+    fixture.configure('{plugins:[au({transformHtmlImportSpecifier: s=>s})]}');
+    expect(values()).not.toContain('url');
+    fixture.configure();
+    fixture.put(html, '<import from="./child/hint.html?raw"></import><require from="child/hint.html"></require>');
+    expect(values()).toEqual([]);
+  } finally { fixture.close(); }
+}, 90_000);
+
+test('the first selected template extension wins; an independent explicit import can still load its HTML sibling', async () => {
+  const fixture = await app();
+  try {
+    fixture.put(html, '<img src="missing.svg">');
+    fixture.configure('{plugins:[au({templateAssets:{onMissing:"error"}})]}');
+    const values = () => sites(fixture.compare().value.proposed!).map(row => row.value);
+    const first = fixture.compare();
+    expect(sites(first.value.proposed!).map(row => row.value)).toEqual(['missing-error']);
+    const held = semanticRuntimeAnalysisReceiptFor(first)!;
+    fixture.put('src/panel.haml', 'other');
+    expect(held.isCurrent()).toBe(false);
+    expect(values()).toEqual([]);
+    fixture.put('src/main.ts', 'import t from "./panel.html"; export { Panel } from "./panel";');
+    expect(values()).toEqual(['missing-error']);
+    fixture.put('src/main.ts', 'export { Panel } from "./panel";');
+    fixture.remove('src/panel.haml');
+    fixture.put('src/panel.pug', 'later');
+    expect(values()).toEqual(['missing-error']);
+    fixture.put('src/panel-view.md', 'other');
+    expect(values()).toEqual([]);
+  } finally { fixture.close(); }
+  const both = await app({ 'src/panel-view.html': '<img src="./logo.svg">', 'src/panel-view.md': 'later' });
+  try {
+    expect(sites(both.compare().value.proposed!).map(row => row.value)).toEqual(['url']);
+  } finally { both.close(); }
+}, 90_000);
+
+test('an earlier comment can consume the preprocessor’s first matching HTML import text', async () => {
+  const fixture = await app();
+  try {
+    fixture.put('src/panel.ts', 'export class Other {}');
+    const statement = 'import t from "./panel.html"; export const page = t;';
+    fixture.put('src/main.ts', '// see ./panel.html\n' + statement);
+    const first = fixture.compare().value.proposed!;
+    expect(first.observations.find(row => row.rule === 'vite-explicit-html')?.state).toBe('unknown');
+    expect(sites(first).some(row => row.state === 'known')).toBe(false);
+    fixture.put('src/main.ts', '// see ./different.html\n' + statement);
+    expect(fixture.compare().value.proposed!.observations.find(row => row.rule === 'vite-explicit-html')?.value).toBe('virtual');
+  } finally { fixture.close(); }
+});

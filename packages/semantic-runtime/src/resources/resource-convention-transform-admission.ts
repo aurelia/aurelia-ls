@@ -206,7 +206,10 @@ export class ResourceConventionTransformAdmission {
   }
 }
 
-export type ConventionRuleSelector = (viteFactories: readonly ts.Node[]) => readonly SemanticFrameworkRule[];
+export type ConventionRuleSelector = (viteFactories: readonly ts.Node[], webpack?: ts.SourceFile) => {
+  readonly vite: readonly SemanticFrameworkRule[];
+  readonly webpack: readonly SemanticFrameworkRule[];
+};
 
 /** An activated official preset is not by itself permission to pair files.
  * The JS import hook, dev alias and decorator pass can run without conventions. */
@@ -228,23 +231,42 @@ export class ResourceConventionTransformAdmissionIndex {
     readonly vite: readonly SelectedVitePreset[],
     selectRules?: ConventionRuleSelector,
     readonly remaps: readonly ViteRemap[] = [],
+    private readonly webpackConfig?: ts.SourceFile,
   ) {
     // An adapter invocation owns its policy. Otherwise we can explain a
     // command's own Vite hooks even when it has no counterpart in serve/build.
     // Shared convention pairing still requires agreement across every command.
-    const selected = selectRules != null && !invocation.length && vite.length > 0
-      ? selectRules(vite.map(preset => preset.plugin.importedAt)) : [];
-    this.rules = vite.length === configuredGroups.length && configuredGroups.every(group => group.length === 1)
-      ? selected : selected.filter(rule => rule.id.startsWith('vite-'));
+    const selected = !invocation.length && (vite.length || webpackConfig)
+      ? selectRules?.(vite.map(preset => preset.plugin.importedAt), webpackConfig) : undefined;
+    const viteRules = selected?.vite ?? [];
+    const webpackRules = selected?.webpack ?? [];
+    const unanimous = vite.length + (webpackConfig ? 1 : 0) === configuredGroups.length
+      && configuredGroups.every(group => group.length === 1);
+    if (!unanimous) this.rules = viteRules.filter(rule => rule.id.startsWith('vite-'));
+    else if (!webpackConfig) this.rules = viteRules;
+    else if (!vite.length) this.rules = webpackRules;
+    else {
+      // Only a common interpretation can supply metadata. Preserve the Vite
+      // hook readings themselves, even if webpack has a different private copy.
+      this.rules = [...viteRules.filter(rule => rule.id.startsWith('vite-')), ...webpackRules.map(rule => {
+        const other = viteRules.find(item => item.id === rule.id);
+        if (other?.state === rule.state && rule.state !== 'unknown') return rule;
+        return { ...rule, state: 'unknown' as const,
+          explanation: 'Cannot verify common convention behavior across Vite and webpack. Check both installations.' };
+      })];
+    }
   }
 
   exportedClassesOnly(source: SourceFileAdmission): boolean {
-    return this.invocation.some(admission => admission.exportedClassesOnly && admission.admits(source));
+    if (this.invocation.length) return this.invocation.some(admission => admission.exportedClassesOnly && admission.admits(source));
+    // With unresolved loader evidence, only exported classes are eligible
+    // under both possible readings. Do not silently restore the RC behavior.
+    return this.webpackConfig != null && this.rulesForSource(source).some(rule =>
+      rule.id === 'conventions-export' && rule.state === 'unknown');
   }
 
   rulesForSource(source: SourceFileAdmission): readonly SemanticFrameworkRule[] {
     return this.rules.length > 0 && /\.[jt]sx?$/.test(source.path)
-      && this.vite.length === this.configuredGroups.length
       && this.configuredGroups.every(group => group[0]?.admits(source)) ? this.rules : [];
   }
 
@@ -697,6 +719,7 @@ export class ResourceConventionTransformAdmissionMaterializer {
     const toolingHost = evaluationAccess.readBaselineContext();
     const configured = new Map<string, ResourceConventionTransformEmission[]>();
     const vite: SelectedVitePreset[] = [];
+    let webpackConfig: ts.SourceFile | undefined;
     const remaps: ViteRemap[] = [];
     const openRecords: KernelStoreRecord[] = [];
     // The editor has no selected command. A factory can choose different presets for
@@ -723,6 +746,7 @@ export class ResourceConventionTransformAdmissionMaterializer {
       const result = selection == null
         ? readWebpackTransforms(source.sourceFile, config)
         : readConventionTransforms(calls, selection, project.rootDir);
+      if (webpack && result.admissions.length) webpackConfig = source.sourceFile;
       const provider = webpack ? 'webpack' : command ?? 'vite';
       const group = configured.get(provider) ?? [];
       const ownerFor = (node: ts.Node) => node.getSourceFile() === source.sourceFile ? source : evaluation.readEvaluatedSources()
@@ -766,6 +790,7 @@ export class ResourceConventionTransformAdmissionMaterializer {
       vite,
       selectRules,
       remaps,
+      webpackConfig,
     );
   }
 }
@@ -1097,6 +1122,13 @@ export function readConventionPluginOptions(plugin: ConventionPluginEvaluation):
   const disabled = enabled.kind === EvaluationValueKind.Boolean && !enabled.value
     || enabled.kind === EvaluationValueKind.Null;
   if (!disabled && enabled.kind !== EvaluationValueKind.Undefined && enabled.kind !== EvaluationValueKind.Boolean) {
+    return new ConventionPluginOptionsRead(ConventionPluginOptionsState.Open);
+  }
+  // Pairing uses the default sorted extension set. A custom ordering or
+  // a processed filename cannot prove the identity of an authored HTML file.
+  const processed = closedStaticValueMemberValue(readStaticValueProperty(value, 'useProcessedFilePairFilename', value.node));
+  if (!disabled && (closedStaticValueMemberValue(readStaticValueProperty(value, 'templateExtensions', value.node))?.kind !== EvaluationValueKind.Undefined
+    || (processed?.kind !== EvaluationValueKind.Undefined && !(processed?.kind === EvaluationValueKind.Boolean && !processed.value)))) {
     return new ConventionPluginOptionsRead(ConventionPluginOptionsState.Open);
   }
   const include = includeValue == null ? null : readSourcePatterns(

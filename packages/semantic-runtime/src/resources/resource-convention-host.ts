@@ -2,6 +2,8 @@ import path from 'node:path';
 import ts from 'typescript';
 
 import { readPropertyName, unwrapExpression } from '../evaluation/ts-syntax.js';
+import type { StaticProjectEvaluationGeneration } from '../evaluation/project-evaluation.js';
+import type { ResourceConventionToolingEvaluationContext } from './resource-convention-transform-admission.js';
 import { frameworkRules } from '../framework/release-rules.js';
 import { serviceImport } from '../framework/service-provider.js';
 import type { SemanticFrameworkObservation, SemanticFrameworkPackage, SemanticFrameworkSelection } from '../framework/versions.js';
@@ -11,6 +13,8 @@ import type { TypeSystemProject } from '../type-system/project.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 
 const conventions = '@aurelia/plugin-conventions';
+const defaultHost = 'preprocess uses the default Node file checks when no third argument is supplied.';
+const requiredHost = 'preprocess requires a file host. Without it, probing for a paired file can throw.';
 const nodeHost = new Set([conventions + '/node']);
 const apiFiles = new Map([
   ['preprocess', 'preprocess'],
@@ -24,6 +28,7 @@ const apiFiles = new Map([
 export function collectPreprocessHostSites(
   typeSystem: TypeSystemProject,
   selection: SemanticFrameworkSelection,
+  tooling: StaticProjectEvaluationGeneration<ResourceConventionToolingEvaluationContext>,
 ): SemanticFrameworkObservation[] {
   const edges = selection.packages.filter(edge => edge.role === 'other' && edge.kind === 'value'
     && (edge.name === conventions || edge.specifier === conventions));
@@ -31,16 +36,47 @@ export function collectPreprocessHostSites(
   const rows: SemanticFrameworkObservation[] = [];
   const { project } = typeSystem;
   for (const source of project.sourceFiles) {
-    if (source.role !== SourceFileRole.AppSource) continue;
+    if (source.role !== SourceFileRole.AppSource && source.role !== SourceFileRole.ToolingConfig) continue;
     const filePath = path.resolve(project.rootDir, source.path);
     const importer = canonicalTypeSystemPath(filePath);
     const local = edges.filter(edge => canonicalTypeSystemPath(edge.importer) === importer);
     if (!local.length) continue;
     const owner = typeSystem.forSourceFile(filePath);
     const file = owner.readProgramSourceFileByProjectPath(source.path);
-    if (!file || file.isDeclarationFile) continue;
+    if (file?.isDeclarationFile) continue;
     const specifiers = new Set(local.map(edge => edge.specifier));
     const byEdge = new Map<SemanticFrameworkPackage, ReturnType<typeof frameworkRules>>();
+
+    function selected(edge: SemanticFrameworkPackage, id: string) {
+      const rule = selection.rules.find(row => row.id === id);
+      if (rule?.basis !== 'installed' || rule.state !== 'unknown') return rule;
+      // A separate release in another project island must not erase a
+      // reading of this exact edge. Never promote it to an app-wide fact.
+      if (!byEdge.has(edge)) byEdge.set(edge, frameworkRules('installed', [edge]));
+      return byEdge.get(edge)?.find(row => row.id === id);
+    }
+
+    if (!file) {
+      // A tsconfig scoped to src/ can intentionally exclude its bundler config.
+      // Do not add it to the app Program to get a checker. The admitted tooling
+      // file still proves a top-level named import and direct two-argument call.
+      if (source.role !== SourceFileRole.ToolingConfig) continue;
+      const config = tooling.readBaseline().readEvaluatedSources().find(item => item.admission === source)?.sourceFile;
+      const edge = local.find(row => row.specifier === conventions && row.name === conventions);
+      const rule = edge && selected(edge, 'conventions-file-host');
+      if (!config || !edge || !rule) continue;
+      for (const callee of directConfigCalls(config)) {
+        // This is the runtime file-host contract, not a declaration claim.
+        const open = rule.state === 'unknown';
+        rows.push({
+          rule: rule.id, filePath, start: callee.getStart(config), end: callee.end,
+          state: open ? 'unknown' : 'known', value: open ? 'unknown' : rule.state,
+          message: open ? 'Check the conventions implementation loaded by the config and its file-host signature.'
+            : rule.state === 'enabled' ? requiredHost : defaultHost,
+        });
+      }
+      continue;
+    }
 
     function provider(call: ts.CallExpression) {
       const api = checkerValueImportName(call.expression, owner.checker, specifiers);
@@ -71,19 +107,11 @@ export function collectPreprocessHostSites(
       const direct = provider(call);
       if (!direct || direct.api === 'preprocessOptions') return;
       const { api, edge, method, redirected } = direct;
-      function selected(id: string) {
-        const rule = selection.rules.find(row => row.id === id);
-        if (rule?.basis !== 'installed' || rule.state !== 'unknown') return rule;
-        // A separate release in another project island must not erase a
-        // reading of this exact edge. Never promote it to an app-wide fact.
-        if (!byEdge.has(edge)) byEdge.set(edge, frameworkRules('installed', [edge]));
-        return byEdge.get(edge)?.find(row => row.id === id);
-      }
 
       function emit(
         id: string, site: ts.Node, before: string, after: string, uncertain?: string,
       ): void {
-        const rule = selected(id);
+        const rule = selected(edge, id);
         if (!rule) return;
         const open = uncertain ?? (rule.state === 'unknown' ? rule.explanation
           : redirected && rule.basis === 'installed' && edge.build?.state !== 'matched'
@@ -106,16 +134,16 @@ export function collectPreprocessHostSites(
         const host = third?.type && ts.isTypeReferenceNode(third.type) && ts.isIdentifier(third.type.typeName)
           && third.type.typeName.text === 'IFileUnitHost' && !third.questionToken ? true
           : third && (third.questionToken || third.initializer) && method.parameters.length === 4 ? false : null;
-        const rule = selected('conventions-file-host');
+        const rule = selected(edge, 'conventions-file-host');
         const conflict = rule?.basis === 'installed' && rule.state !== 'unknown'
           && (redirected ? edge.build?.state === 'matched' && edge.declarationIssues?.some(file =>
             file === 'dist/types/index.d.ts' || file === 'dist/types/preprocess.d.ts')
             : host !== (rule.state === 'enabled'));
         emit('conventions-file-host', site,
-          omitted ? 'preprocess uses the default Node file checks when no third argument is supplied.'
+          omitted ? defaultHost
             : viaNode ? 'The /node subpath is unavailable. preprocess expects fileExists and readFile callbacks, not a host.'
             : 'preprocess accepts fileExists and readFile callbacks separately, not a host object.',
-          omitted ? 'preprocess requires a file host. Without it, probing for a paired file can throw.'
+          omitted ? requiredHost
             : viaNode ? 'The /node subpath exports nodeFileUnitHost for the third argument of a Node preprocess call.'
             : 'preprocess requires a single host with fileExists and readFile as its third argument.',
           spread ? 'Check the arguments supplied by the spread before changing this preprocess call.'
@@ -173,4 +201,26 @@ export function collectPreprocessHostSites(
     visit(file);
   }
   return rows;
+}
+
+/** Without a config Program only claim imported ESM bindings in their own
+ * module scope. No callbacks, require wrappers, namespace or inferred calls. */
+function* directConfigCalls(file: ts.SourceFile): Iterable<ts.Identifier> {
+  const aliases = new Set<string>();
+  for (const node of file.statements) {
+    if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)
+      || node.moduleSpecifier.text !== conventions || node.importClause?.isTypeOnly) continue;
+    const bindings = node.importClause?.namedBindings;
+    if (bindings && ts.isNamedImports(bindings)) {
+      for (const item of bindings.elements) {
+        if (!item.isTypeOnly && (item.propertyName ?? item.name).text === 'preprocess') aliases.add(item.name.text);
+      }
+    }
+  }
+  for (const node of file.statements) {
+    if (!ts.isExpressionStatement(node)) continue;
+    const call = node.expression;
+    if (ts.isCallExpression(call) && ts.isIdentifier(call.expression) && aliases.has(call.expression.text)
+      && call.arguments.length === 2 && !call.arguments.some(ts.isSpreadElement)) yield call.expression;
+  }
 }

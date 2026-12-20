@@ -2,7 +2,7 @@ import path from 'node:path';
 import ts from 'typescript';
 
 import type { StaticProjectEvaluationResult } from '../evaluation/project-evaluation.js';
-import { ProjectModuleResolutionOpeningKind, type ProjectPackageEdge } from '../project-analysis/project-module-resolution.js';
+import { ProjectModuleResolutionOpeningKind, ProjectModuleResolver, type ProjectPackageEdge } from '../project-analysis/project-module-resolution.js';
 import type { SemanticRuntimeInputReadScope } from '../kernel/project-input.js';
 import { frameworkBuild, frameworkDeclarationInspector, frameworkEntryInspector } from './build-identity.js';
 import type { TypeSystemProject } from '../type-system/project.js';
@@ -23,6 +23,7 @@ const dependencies = new Map<string, readonly string[]>([
   ['@aurelia/validation-i18n', ['@aurelia/validation', '@aurelia/validation-html']],
   ['@aurelia/template-compiler', ['@aurelia/expression-parser', '@aurelia/kernel']],
   ['@aurelia/vite-plugin', ['@aurelia/plugin-conventions']],
+  ['@aurelia/webpack-loader', ['@aurelia/plugin-conventions']],
   ['@aurelia/router', ['@aurelia/route-recognizer', '@aurelia/runtime-html']],
 ]);
 
@@ -131,6 +132,7 @@ function facadeTypeExports(
 export class FrameworkPackageGraph {
   readonly packages: readonly SemanticFrameworkPackage[];
   readonly conventions: readonly SemanticFrameworkPackage[];
+  readonly webpack: readonly SemanticFrameworkPackage[];
   // A file can import AND require the same specifier. Use the exact literal
   // referenced by the admitted value, not whichever spelling was seen last.
   private readonly imports = new Map<string, Map<number, SemanticFrameworkPackage>>();
@@ -142,6 +144,7 @@ export class FrameworkPackageGraph {
     tooling: StaticProjectEvaluationResult,
     inputs: SemanticRuntimeInputReadScope,
     admittedViteFactories: readonly ts.Node[] = [],
+    webpackConfig?: ts.SourceFile,
   ) {
     const rows = new Map<string, SemanticFrameworkPackage>();
     // Resolution reads belong to this capture. Share only probes *from* a
@@ -263,6 +266,22 @@ export class FrameworkPackageGraph {
     const selected = [...new Set(admittedViteFactories)].map(source => this.forConventions(source, readRequire));
     const first = selected[0];
     this.conventions = first != null && selected.every(rows => sameConventionProvider(first, rows)) ? first : [];
+    // webpack resolves a rule's string loader request at the root config,
+    // not from the component, a Vite factory or a file containing an imported rule.
+    // The loader in these releases is CommonJS and calls its own preprocessor.
+    if (webpackConfig) {
+      const file = webpackConfig.fileName;
+      const owner = typeSystem.forSourceFile(file);
+      // A TS paths entry can redirect an authored import, never this string loader.
+      const resolver = new ProjectModuleResolver(owner.project.rootDir, {
+        module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext, allowJs: true,
+      }, inputs.host);
+      const loader = visit(owner, resolver.resolvePackageEdge(file, '@aurelia/webpack-loader', ts.ModuleKind.CommonJS),
+        'tooling', 'value');
+      this.webpack = [loader, ...(this.children.get(loader) ?? [])];
+    } else {
+      this.webpack = [];
+    }
     this.packages = Object.freeze([...rows.values()].sort((a, b) =>
       a.importer.localeCompare(b.importer) || a.specifier.localeCompare(b.specifier) || a.kind.localeCompare(b.kind)));
   }

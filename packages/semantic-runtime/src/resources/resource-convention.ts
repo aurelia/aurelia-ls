@@ -198,7 +198,7 @@ export function conventionProcessesClass(
   return isExportedClass(declaration);
 }
 
-function isExportedClass(declaration: ts.ClassDeclaration): boolean {
+export function isExportedClass(declaration: ts.ClassDeclaration): boolean {
   if (declaration.name == null) return false;
   const name = declaration.name.text;
   if (ts.getModifiers(declaration)?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword)) return true;
@@ -336,10 +336,21 @@ function conventionTemplatePair(context: ResourceRecognitionContext): SourceFile
     else if (candidate === view) override = source;
     else continue;
     if (!versioned) return source;
-    if (primary != null && override != null) return override;
+    if (primary != null && override != null) break;
   }
-  // preprocess() probes a base template before considering a -view override. A
-  // standalone -view admission is not enough to assert a native transform here.
+  // preprocess() probes a base template before considering a -view override.
+  // Non-HTML competitors aren't boot template admissions. Read their existence
+  // through the generation host so adding one invalidates a retained answer.
+  const host = context.typeSystem?.project.inputGeneration.host;
+  if (!versioned || host == null) return primary;
+  const stem = path.resolve(context.projectRootDir ?? '', withoutExtension);
+  if (!primary && !override) return null;
+  const competingBase = host.fileExists(stem + '.haml');
+  if (override) {
+    const hasBase = primary || competingBase || ['.jade', '.md', '.pug', '.slim', '.slm'].some(ext => host.fileExists(stem + ext));
+    return hasBase && !host.fileExists(stem + '-view.haml') ? override : null;
+  }
+  if (competingBase || ['.haml', '.jade', '.md', '.pug', '.slim', '.slm'].some(ext => host.fileExists(stem + '-view' + ext))) return null;
   return primary;
 }
 

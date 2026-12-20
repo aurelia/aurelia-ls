@@ -11,6 +11,7 @@ import { SourceFileRole } from '../kernel/address.js';
 import { sourceFileAddressForAddress } from '../kernel/source-address.js';
 import type { KernelStoreReadView } from '../kernel/store.js';
 import { templateAssetObservations } from './vite-template-assets.js';
+import { isExportedClass } from './resource-convention.js';
 import { CustomElementTemplateModuleRole } from './custom-element-definition.js';
 import { ResourceCarrierKind, ResourceDefinitionKind } from './resource-kind.js';
 import type { ResourceRecognitionSourceResult } from './resource-recognition-project-pass.js';
@@ -207,7 +208,7 @@ function conventionEmitsDecorator(source: ResourceRecognitionSourceResult): bool
     if (observation.carrierKind !== ResourceCarrierKind.Convention
       || observation.definition?.type !== ResourceDefinitionKind.CustomElement
       || !ts.isClassDeclaration(node) || node.name == null || !ts.isSourceFile(node.parent)
-      || !ts.getModifiers(node)?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword)) return false;
+      || !isExportedClass(node)) return false;
     const name = node.name.text;
     return source.convergence.definitions.some(definition =>
       definition.type === ResourceDefinitionKind.CustomElement && definition.target.localName === name
@@ -330,8 +331,10 @@ function observeDefaultImports(
       if (!ts.isStringLiteral(specifier) || !specifier.text.endsWith('.html')) continue;
       // The transform replaces the first literal occurrence in the import.
       // An escape, comment or another string may defeat that textual replacement.
-      const exact = statement.getText(sourceFile).indexOf(specifier.text)
-        === specifier.getStart(sourceFile) + 1 - statement.getStart(sourceFile);
+      // ensureTokenStart skips only whitespace, not the leading comment trivia
+      // skipped by TS getStart(). The preprocessor rewrites the first occurrence.
+      const exact = statement.getFullText(sourceFile).indexOf(specifier.text)
+        === specifier.getStart(sourceFile) + 1 - statement.pos;
       if (exact && /^\.\.?\//u.test(specifier.text) && !/[?#]/u.test(specifier.text)) {
         templates.add(path.resolve(path.dirname(sourceFile.fileName), specifier.text));
       }

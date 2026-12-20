@@ -7,6 +7,7 @@ import { EvaluationValueKind, type EvaluationValue } from '../evaluation/values.
 import type { SemanticFrameworkObservation } from '../framework/versions.js';
 import { SourceFileRole } from '../kernel/address.js';
 import { decodeHtmlCharacterData } from '../template/html-character-data.js';
+import { readHtmlTemplateMetadata } from './html-template-metadata.js';
 import type { SelectedVitePreset } from './resource-convention-transform-admission.js';
 
 // The official JIT preset owns this list. These are source attributes, not DOM
@@ -125,7 +126,10 @@ export function templateAssetObservations(
     start: call.getStart(), end: call.end,
   };
   const visited = new Set<string>();
-  for (const candidate of templates) {
+  // Only follow imports emitted from an admitted template, never discovered HTML in general.
+  // The set can grow as we consume it. Project ownership bounds the closure, including cycles.
+  const modules = new Set(templates);
+  for (const candidate of modules) {
     const admission = project.sourceOwnership.admissionForHostPath(candidate);
     if (admission?.role !== SourceFileRole.Template || !admission.path.endsWith('.html')) continue;
     if (visited.has(admission.path)) continue;
@@ -137,7 +141,7 @@ export function templateAssetObservations(
     if (!html && preset.command === 'serve') continue;
     const mode = uncertain || (!html && preset.command !== 'build') ? null : policy(supported, option);
     const text = project.inputGeneration.host.readFile(filePath);
-    if (text == null || !/(?:au-vite-ignore|<(?:audio|embed|img|image|input|link|meta|object|source|track|use|video)\b)/i.test(text)) continue;
+    if (text == null || !/(?:au-vite-ignore|<(?:import|require|audio|embed|img|image|input|link|meta|object|source|track|use|video)\b)/i.test(text)) continue;
     const prefix = preset.command == null ? 'Vite: ' : 'Vite ' + preset.command + ': ';
     const first = rows.length;
     let failed = false;
@@ -197,6 +201,13 @@ export function templateAssetObservations(
           record(span.start + (span.offsets?.[start] ?? start),
             span.start + (span.offsets?.[start + url.length] ?? start + url.length),
             assess(asset, cached && exists === false ? 'ignore' : mode, exists));
+        }
+      }
+    }
+    if (!failed && mode != null && /<(?:import|require)\b/i.test(text)) {
+      for (const { specifier } of readHtmlTemplateMetadata(text).imports) {
+        if (/^\.\.?\//u.test(specifier) && specifier.endsWith('.html') && !/[?#%\\\0]/u.test(specifier)) {
+          modules.add(path.resolve(path.dirname(filePath), specifier));
         }
       }
     }
