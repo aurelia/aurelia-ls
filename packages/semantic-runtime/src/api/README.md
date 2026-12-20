@@ -501,6 +501,9 @@ unfiltered graph. Two components can use the same template; checking one does no
 A script selecting an external template is not that template's diagnostic location. An unrelated template,
 an owner outside the selected authoring scope, or opting out of standalone compilation is not budget pressure.
 A wider retained graph may already cover every owner even when the new request specifies a limit.
+A graph that actually omitted owners for budget cannot answer a different source selection by set
+inclusion alone: the old competitors may have consumed the requested owner's slot. Opting out of
+standalone analysis excludes those compilations and their budget omissions, even on a warm read.
 Page counts and `presentation.complete` describe the observed rows, not coverage of omitted owners.
 Recheck without the compilation limit to cover those owners; increasing the diagnostic page size does not help.
 

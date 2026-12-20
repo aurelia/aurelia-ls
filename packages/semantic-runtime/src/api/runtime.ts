@@ -4484,12 +4484,20 @@ export class SemanticApp {
     ) {
       return false;
     }
-    if (!includeAuthoringTemplates) {
-      return true;
-    }
     const emission = this.appGeneration.readCommittedEmission();
-    if (plan.exactAuthoringScope) {
-      return authoringTemplateSourceFiles.every((file, i) => file === emission.templates.authoringTemplateSourceFiles[i]);
+    const { templates } = emission;
+    const budgetOmitted = templates.cohortPlan.budgetOmittedTemplateSources.length > 0;
+    if (!includeAuthoringTemplates) {
+      // An opt-out must neither expose standalone owners nor inherit a truncation from their budget.
+      return !budgetOmitted && templates.frontDoor.authoringCompilations.length === 0;
+    }
+    if (plan.exactAuthoringScope || budgetOmitted) {
+      // The cap is spent on ordered owners, not files. A narrower selection can free a slot for a
+      // different owner, even of the same HTML. Replan rather than reuse a competing cohort's omissions.
+      return includeAuthoringTemplates === this.cacheRequest.includeAuthoringTemplates
+        && authoringTemplateSourceFiles.length === templates.authoringTemplateSourceFiles.length
+        && authoringTemplateSourceFiles.every((file, i) => file === templates.authoringTemplateSourceFiles[i])
+        && authoringTemplateLimitSatisfied(templates.authoringTemplateLimit, authoringTemplateLimit);
     }
     const appCompilationsSatisfyRequest = authoredTemplateSourceFileRequestSatisfiedByCompilations(
       this.runtime.workspace.store,

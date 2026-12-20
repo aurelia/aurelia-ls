@@ -137,6 +137,66 @@ test('scope filters, declaration files and unrelated owners are not evidence of 
   } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
 }, 60_000);
 
+test('narrowing a competing selection gives the requested owner its budget, in either direction and in batches', async () => {
+  const { root, dispose } = project(true);
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  const options = { ...scope, authoringTemplateLimit: 1, templateAnalysisBreadth: 'resource-local',
+    inquiryProfile: 'mcp-orientation' } as const;
+  const both = { ...options, authoringTemplateSourceFiles: ['alpha.html', 'shelf.html'] };
+  try {
+    const warm = () => runtime.answerAppQuery({ ...both, ...diagnostics('shelf.html') });
+    expect(await warm()).toMatchObject(partial);
+    const shelf = await runtime.answerAppQuery({ ...options, ...diagnostics('shelf.html') });
+    expect(shelf.coverage).toBe('complete');
+    checkMembers(shelf, ['caption']);
+    expect(await warm()).toMatchObject(partial);
+    const mixed = await runtime.answerAppQueries({
+      ...options, queries: [diagnostics('shelf.html'), { kind: 'template-compilations' }],
+    });
+    const [diagnostic, graph] = mixed.value.rows;
+    expect(diagnostic!.answer.coverage).toBe('complete');
+    checkMembers(diagnostic!.answer, ['caption']);
+    expect(graph!.answer.value).toMatchObject({ rows: expect.arrayContaining([
+      expect.objectContaining({ definitionName: 'shelf-card', compilationLane: 'authoring' }),
+    ]) });
+    expect(await warm()).toMatchObject(partial);
+    const first = await runtime.answerAppQuery({ ...options, ...diagnostics('alpha.html') });
+    checkMembers(first, ['total'], 'alpha.html');
+    expect(first.coverage).toBe('complete');
+    const scripts = await runtime.openApp({ ...options, authoringTemplateSourceFiles: ['alpha.ts', 'shelf.ts'] });
+    expect(scripts.ask(diagnostics('shelf.html'))).toMatchObject(partial);
+    const narrow = await runtime.openApp({ ...options, authoringTemplateSourceFiles: ['shelf.ts'] });
+    checkMembers(narrow.ask(diagnostics('shelf.html')), ['caption']);
+    expect(narrow.isCurrent()).toBe(true);
+    const off = await runtime.answerAppQuery({ ...options, ...diagnostics('shelf.html'), includeAuthoringTemplates: false });
+    checkMembers(off, []);
+    expect(off.coverage).toBe('complete');
+    expect(narrow.isCurrent()).toBe(false);
+    runtime.clearAnalysisCache();
+    const cold = await runtime.answerAppQuery({ ...options, ...diagnostics('shelf.html') });
+    expect(cold.value).toEqual(shelf.value);
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 90_000);
+
+test('narrowing by declaration can select the other owner of the same external template', async () => {
+  const { root, dispose } = project();
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  const route = { ...scope, kind: 'app-diagnostics', authoringTemplateLimit: 1 } as const;
+  try {
+    const both = await runtime.answerAppQuery({ ...route, authoringTemplateSourceFiles: ['alpha.ts', 'shelf.ts'] });
+    expect(both).toMatchObject(partial);
+    checkMembers(both, ['total']);
+    const selected = await runtime.answerAppQuery({ ...route, authoringTemplateSourceFiles: ['shelf.ts'] });
+    checkMembers(selected, ['caption']);
+    expect(selected.coverage).toBe('complete');
+    const all = await runtime.openApp(scope);
+    expect(await runtime.openApp({ ...scope, authoringTemplateSourceFiles: ['alpha.ts'], authoringTemplateLimit: 1 })).toBe(all);
+    const excluded = await runtime.openApp({ ...scope, includeAuthoringTemplates: false });
+    expect(excluded.emission.templates.authoringResources).toHaveLength(0);
+    checkMembers(excluded.ask(diagnostics('shelf.html')), []);
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 60_000);
+
 test('a script is the diagnostic locus for an inline template but not its unrelated external sibling', async () => {
   const { root, save, dispose } = project();
   const script = `import {customElement} from '@aurelia/runtime-html';
