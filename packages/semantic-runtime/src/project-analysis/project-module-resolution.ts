@@ -121,6 +121,8 @@ export interface ProjectPackageEdge {
   readonly resolvedFile: string | null;
   /** Independent JS target in this package under the same conditions, not proof it ran. */
   readonly runtimeFile: string | null;
+  /** JS entry before following links. The declaration's locator need not be its importer. */
+  readonly logicalRuntimeFile: string | null;
   /** Logical root retained for provenance even when preserveSymlinks is off. */
   readonly locator: string | null;
   /** The package crosses a link, discounting the booted project's own locator alias. */
@@ -383,6 +385,8 @@ export class ProjectModuleResolver {
         : runtimeMismatch ? 'runtime-owner-mismatch' : null,
       resolvedFile: resolved == null ? null : path.resolve(resolved.resolvedFileName),
       runtimeFile: runtime == null || runtimeMismatch ? null : path.resolve(runtime.resolvedFileName),
+      logicalRuntimeFile: runtime == null || runtimeMismatch ? null
+        : path.resolve(resolvedModuleOriginalPath(runtime) ?? runtime.resolvedFileName),
       locator,
       linked,
       manifest: instance == null ? null : path.join(instance.physicalRootDir, 'package.json'),

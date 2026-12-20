@@ -140,12 +140,13 @@ export class FrameworkPackageGraph {
   // referenced by the admitted value, not whichever spelling was seen last.
   private readonly imports = new Map<string, Map<number, SemanticFrameworkPackage>>();
   private readonly children = new Map<SemanticFrameworkPackage, readonly SemanticFrameworkPackage[]>();
+  private readonly logicalEntries = new Map<SemanticFrameworkPackage, string>();
 
   constructor(
     private readonly typeSystem: TypeSystemProject,
     app: StaticProjectEvaluationResult,
     tooling: StaticProjectEvaluationResult,
-    inputs: SemanticRuntimeInputReadScope,
+    private readonly inputs: SemanticRuntimeInputReadScope,
     admittedViteFactories: readonly ts.Node[] = [],
     webpackConfig?: ts.SourceFile,
   ) {
@@ -201,6 +202,7 @@ export class FrameworkPackageGraph {
           rows.set(key, row);
         }
         this.children.set(row, children);
+        if (edge.logicalRuntimeFile) this.logicalEntries.set(row, edge.logicalRuntimeFile);
       }
       return row;
     };
@@ -316,6 +318,46 @@ export class FrameworkPackageGraph {
 
   disagreesWithDedupe(edge: SemanticFrameworkPackage, root: string): boolean {
     return this.typeSystem.forSourceFile(edge.importer).disagreesWithBareImport(edge, root);
+  }
+
+  /**
+   * Following a symlink can change where the next package is found, even
+   * when the facade bytes are identical. Carry the command's importer
+   * through the selected closure, not just one level below the application.
+   */
+  linkDisagreements(rows: readonly SemanticFrameworkPackage[], preserve: boolean): ReadonlySet<SemanticFrameworkPackage> {
+    const changed = new Set<SemanticFrameworkPackage>();
+    const visited = new Map<SemanticFrameworkPackage, Set<string>>();
+    const physical = (file: string) => this.inputs.host.realpath(file);
+    const visit = (owner: TypeSystemProject, row: SemanticFrameworkPackage, importer: string): void => {
+      const paths = visited.get(row) ?? new Set<string>();
+      if (paths.has(importer)) return;
+      paths.add(importer);
+      visited.set(row, paths);
+      for (const child of this.children.get(row) ?? []) {
+        if (!child.runtimeFile) continue;
+        let next: string | null;
+        if (canonicalTypeSystemPath(importer) === canonicalTypeSystemPath(child.importer)) {
+          next = preserve ? this.logicalEntries.get(child) ?? child.runtimeFile : physical(child.runtimeFile);
+        } else {
+          const mode = child.mode === 'require' ? ts.ModuleKind.CommonJS : ts.ModuleKind.ESNext;
+          const candidate = owner.readImplementationPackageEdge(importer, child.specifier, mode);
+          if (!candidate.runtimeFile || canonicalTypeSystemPath(physical(candidate.runtimeFile))
+            !== canonicalTypeSystemPath(physical(child.runtimeFile))) {
+            changed.add(child);
+            continue;
+          }
+          next = preserve ? candidate.logicalRuntimeFile : physical(candidate.runtimeFile);
+        }
+        if (next && this.children.has(child)) visit(owner, child, next);
+      }
+    };
+    for (const root of rows) {
+      if (root.kind !== 'value' || root.role === 'tooling' || !root.runtimeFile || !this.children.has(root)) continue;
+      const importer = preserve ? this.logicalEntries.get(root) ?? root.runtimeFile : physical(root.runtimeFile);
+      visit(this.typeSystem.forSourceFile(root.importer), root, importer);
+    }
+    return changed;
   }
 
   private at(specifier: ts.StringLiteralLike): SemanticFrameworkPackage | undefined {

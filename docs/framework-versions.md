@@ -91,9 +91,17 @@ values for the buyer and recipient.
 In the **source build**, the editor and MCP can refuse a rename when
 those two spellings would point to different owners. Don't finish it by
 renaming just the TypeScript property. [Check which compiler each build uses](#when-the-compiler-matches-more-than-one-release),
-then preview the rename again. If Vite redirects a package, check
-`resolve.alias` in the configuration used by that command. A file can
-match a published release and still not be the file Vite loaded.
+then preview the rename again.
+
+A linked install can change that answer without changing the app or
+its version numbers. Suppose the app links to an RC.2 runtime. Beside
+the link sits an RC.1 compiler; beside the runtime itself sits RC.2.
+Normally Vite follows the link before looking for the compiler. With
+`resolve.preserveSymlinks: true`, it can find RC.1 instead.
+
+Check the module Vite actually loaded, for the command you use. Look
+at `resolve.alias` and `resolve.dedupe` as well. A match for one
+installed file doesn't tell you whether the build used it.
 
 The [implementation table](../packages/semantic-runtime/FRAMEWORK-VERSIONS.md#verified-changes)
 describes this checkout. The published tools cover only some of these

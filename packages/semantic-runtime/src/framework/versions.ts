@@ -95,7 +95,7 @@ export interface SemanticFrameworkPackage {
   readonly previewRequest?: true;
   /** The checker-mapped JS candidate disagrees with a bare package lookup. */
   readonly tsRemap?: true;
-  /** Vite alias or root deduplication can redirect this import. Its replacement isn't executed. */
+  /** Vite aliases, root deduplication or link policy can redirect this import. No package is executed. */
   readonly viteRemap?: 'build' | 'serve' | 'both';
   /** An alias's anchored prefix covers this import but the full match is unproved. */
   readonly viteAliasRisk?: 'build' | 'serve' | 'both';

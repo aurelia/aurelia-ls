@@ -31,18 +31,38 @@ export interface AppFrameworkContexts {
 }
 
 function annotateImports(graph: FrameworkPackageGraph, remaps: readonly ViteRemap[]) {
-  // Keep the original graph identities for closure selection. Reuse a
-  // single annotated edge in each app root and the project projection.
-  const mapped = new Map<SemanticFrameworkPackage, SemanticFrameworkPackage>();
-  if (remaps.length) {
-    for (const edge of graph.packages) {
-      if (edge.kind === 'type' || edge.role === 'tooling') continue;
-      const alias = viteRemapFor(remaps, edge.specifier, root => graph.disagreesWithDedupe(edge, root));
-      if (alias) mapped.set(edge, Object.freeze({ ...edge, ...alias }));
+  const policies = remaps.filter(rule => 'preserveSymlinks' in rule);
+  const imports = remaps.filter(rule => 'find' in rule);
+  // Preserve product identity between the project and any app root
+  // with the same reading. A different root can have a different path.
+  const projected = new Map<SemanticFrameworkPackage, SemanticFrameworkPackage[]>();
+  return (rows: readonly SemanticFrameworkPackage[], active = rows) => {
+    if (!remaps.length) return rows;
+    // Two roots can share a physical dependency but reach it through different
+    // links. Contrast only the importers admitted by the selected app.
+    const links = new Map<boolean, ReadonlySet<SemanticFrameworkPackage>>();
+    for (const policy of policies) {
+      for (const preserve of policy.preserveSymlinks == null ? [false, true] : [policy.preserveSymlinks]) {
+        if (!links.has(preserve)) links.set(preserve, graph.linkDisagreements(active, preserve));
+      }
     }
-  }
-  return (rows: readonly SemanticFrameworkPackage[]) =>
-    mapped.size ? rows.map(row => mapped.get(row) ?? row) : rows;
+    return rows.map(edge => {
+      if (edge.kind === 'type' || edge.role === 'tooling') return edge;
+      const redirect = viteRemapFor(imports, edge.specifier, root => graph.disagreesWithDedupe(edge, root), command =>
+        policies.some(rule => (rule.command === command || rule.command === 'both')
+          && (rule.preserveSymlinks == null
+            ? links.get(true)?.has(edge) || links.get(false)?.has(edge)
+            : links.get(rule.preserveSymlinks)?.has(edge))));
+      if (!redirect) return edge;
+      const variants = projected.get(edge) ?? [];
+      const known = variants.find(row => row.viteRemap === redirect.viteRemap && row.viteAliasRisk === redirect.viteAliasRisk);
+      if (known) return known;
+      const result = Object.freeze({ ...edge, ...redirect });
+      variants.push(result);
+      projected.set(edge, variants);
+      return result;
+    });
+  };
 }
 
 /** Decorator metadata belongs to the runtime-html instance that supplies
@@ -117,14 +137,15 @@ export function selectAppFramework(
       const previous = defaultConstructors.get(node);
       defaultConstructors.set(node, previous === undefined || previous === root ? root : null);
     });
-    const edges = annotate(graph.forApp(admitted, file == null ? null : sourceFileAddressHostPath(project.workspaceRootDir, file)));
+    const imports = graph.forApp(admitted, file == null ? null : sourceFileAddressHostPath(project.workspaceRootDir, file));
+    for (const row of imports) selected.add(row);
+    const edges = annotate(imports);
     packagesByRoot.set(root, edges);
-    for (const row of edges) selected.add(row);
     roots.set(root, Object.freeze(frameworkRules(profile, edges, undefined, active, tooling)));
   }
-  const all = annotate(graph.packages);
-  const packages = roots.size === 0 ? all : Object.freeze(all.map(row =>
-    row.role === 'compiler' && !selected.has(row) ? Object.freeze({ ...row, role: 'other' as const }) : row));
+  const all = annotate(graph.packages, roots.size ? [...selected] : graph.packages);
+  const packages = roots.size === 0 ? all : Object.freeze(all.map((row, i) =>
+    row.role === 'compiler' && !selected.has(graph.packages[i]!) ? Object.freeze({ ...row, role: 'other' as const }) : row));
   return { project: selectFramework(profile, packages, active, tooling), roots, packagesByRoot, defaultConstructors,
     divergentDeclarations: graph.divergentDeclarations };
 }

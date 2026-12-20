@@ -737,7 +737,7 @@ function summarize(
     observations: Object.freeze([]),
     summary: label + '. ' + installed + '; ' + unknown + ' of ' + selected.length + ' rules unresolved.'
       + (unresolvedTypes ? ' Unresolved type-only references: ' + unresolvedTypes + '.' : '')
-      + (packages.some(row => row.viteRemap) ? ' Vite aliases or deduplication may redirect imports. Check the build and dev server.' : '')
+      + (packages.some(row => row.viteRemap) ? ' Vite aliases, deduplication or link handling may redirect imports. Check the build and dev server.' : '')
       + (packages.some(row => row.tsRemap) ? ' TypeScript and bare JavaScript package resolution disagree.' : '')
       + (preview ? ' A dependency requests a PR build. Check the actual revision; the manifest version may describe an older release.' : '')
       + (freezeEntries ? ' Selected JS entries matching only ' + FREEZE_PROFILE + ': ' + freezeEntries + '.' : '')

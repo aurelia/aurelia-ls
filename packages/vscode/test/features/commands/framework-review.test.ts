@@ -110,7 +110,7 @@ test.each(["build", "serve", "both"] as const)("warns about a %s Vite remap even
   expect(frameworkChoices(active)[0]?.detail).toContain("Vite may redirect imports");
   const item = frameworkReviewItems(vscode, active, false, uri).packages[2]!;
   expect(item.description).toContain(viteRemap === "both" ? "build and serve" : viteRemap);
-  expect(item.explanation).toMatch(/Vite resolution[\s\S]+alias or deduplication[\s\S]+doesn't follow[\s\S]+Selected file matches/u);
+  expect(item.explanation).toMatch(/Vite resolution[\s\S]+aliases, deduplication and preserveSymlinks[\s\S]+Selected file matches/u);
   expect(item.description).not.toContain("Vite alias");
 });
 

@@ -12,7 +12,7 @@ type Command = NonNullable<SemanticFrameworkPackage['viteRemap']>;
 /** Match the import as written, not the name of the package the checker found.
  * Never follow or publish the replacement. Identity entries matter because the
  * first matching alias wins, even when it leaves the spelling alone. */
-export interface ViteRemap {
+interface ViteImportRemap {
   readonly command: Command;
   readonly source: SemanticBuildSource;
   readonly find: string;
@@ -23,6 +23,25 @@ export interface ViteRemap {
   readonly dedupeRoot?: string;
 }
 
+/** No setting means Vite follows links. A dynamic setting requires
+ * contrasting both anchors, not guessing which command selected one. */
+export interface ViteLinkPolicy {
+  readonly command: Command;
+  readonly preserveSymlinks: boolean | null;
+}
+
+export type ViteRemap = ViteImportRemap | ViteLinkPolicy;
+
+export function viteLinkPolicy(config: EvaluationObjectValue, command: Command): ViteLinkPolicy {
+  const resolve = member(config, 'resolve');
+  if (resolve?.kind !== EvaluationValueKind.Object) {
+    return { command, preserveSymlinks: config.properties.has('resolve') ? null : false };
+  }
+  const value = member(resolve, 'preserveSymlinks');
+  return { command, preserveSymlinks: value?.kind === EvaluationValueKind.Boolean ? value.value
+    : resolve.properties.has('preserveSymlinks') || resolve.mayHaveUnknownProperties ? null : false };
+}
+
 function member(object: EvaluationObjectValue, key: string): EvaluationValue | null {
   return closedStaticValueMemberValue(readStaticValueProperty(object, key, object.node));
 }
@@ -30,7 +49,7 @@ function member(object: EvaluationObjectValue, key: string): EvaluationValue | n
 // For *selection* the delimiter may be consumed, captured, or tested
 // without consumption. All three match the bare name and subpaths, not
 // a longer package name. Replacement behavior is intentionally unknown.
-function literalMatch(tail: string): ViteRemap['match'] | undefined {
+function literalMatch(tail: string): ViteImportRemap['match'] | undefined {
   if (!tail) return 'prefix';
   if (tail === '$') return 'exact';
   if (/^\((?:\?[:=])?(?:\/\|\$|\$\|\/)\)$/u.test(tail)) return 'package';
@@ -66,7 +85,7 @@ function possiblePrefixes(pattern: string) {
  * object property or an ordered alias entry is evidence, an arbitrary
  * occurrence of a package name in a helper or a config file is not. */
 export function viteRemaps(config: EvaluationObjectValue, root: string, command: Command) {
-  const entries: ViteRemap[] = [];
+  const entries: ViteImportRemap[] = [];
   let unresolved: SemanticBuildSource | undefined;
   const at = (node: ts.Node): SemanticBuildSource => ({
     filePath: path.resolve(root, node.getSourceFile().fileName),
@@ -154,7 +173,7 @@ export function viteRemaps(config: EvaluationObjectValue, root: string, command:
   return { entries, unresolved };
 }
 
-function matches(rule: ViteRemap, id: string): boolean {
+function matches(rule: ViteImportRemap, id: string): boolean {
   const name = rule.ignoreCase ? id.toLowerCase() : id;
   const find = rule.ignoreCase ? rule.find.toLowerCase() : rule.find;
   if (name === find) return rule.match !== 'longer';
@@ -163,17 +182,21 @@ function matches(rule: ViteRemap, id: string): boolean {
 }
 
 export function viteRemapFor(
-  rules: readonly ViteRemap[], specifier: string, divergent?: (root: string) => boolean,
+  rules: readonly ViteImportRemap[], specifier: string, divergent?: (root: string) => boolean,
+  linkChange?: (command: 'build' | 'serve') => boolean,
 ) {
   function winner(command: 'build' | 'serve') {
-    const applies = (rule: ViteRemap) => (rule.command === command || rule.command === 'both') && matches(rule, specifier);
+    const applies = (rule: ViteImportRemap) => (rule.command === command || rule.command === 'both') && matches(rule, specifier);
     const alias = rules.find(rule => !rule.dedupeRoot && applies(rule));
     if (alias && !alias.identity && alias.match !== 'possible-prefix') return alias;
-    return rules.find(rule => rule.dedupeRoot && applies(rule) && divergent?.(rule.dedupeRoot)) ?? alias;
+    const dedupe = rules.find(rule => rule.dedupeRoot && applies(rule));
+    // Dedupe replaces the lookup anchor with the project root.
+    if (dedupe?.dedupeRoot) return divergent?.(dedupe.dedupeRoot) ? dedupe : alias;
+    return linkChange?.(command) ? { identity: false, match: 'package' as const } : alias;
   }
   const build = winner('build'), serve = winner('serve');
   const command = (possible: boolean): Command | undefined => {
-    const applies = (entry?: ViteRemap) => entry && !entry.identity && (entry.match === 'possible-prefix') === possible;
+    const applies = (entry?: ReturnType<typeof winner>) => entry && !entry.identity && (entry.match === 'possible-prefix') === possible;
     const building = applies(build), serving = applies(serve);
     return building && serving ? 'both' : building ? 'build' : serving ? 'serve' : undefined;
   };
@@ -193,7 +216,7 @@ export function viteRemapDiagnostics(
   config: EvaluationObjectValue, root: string, command: 'build' | 'serve',
 ): SemanticBuildDiagnostic[] {
   const { entries, unresolved } = viteRemaps(config, root, command);
-  const affected = new Map<ViteRemap, string[]>();
+  const affected = new Map<ViteImportRemap, string[]>();
   if (entries.length) for (const name of publishedNames) {
     const winner = entries.find(rule => !rule.dedupeRoot && matches(rule, name));
     if (!winner || winner.identity || winner.match === 'possible-prefix') continue;

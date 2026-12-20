@@ -16,9 +16,11 @@ An application `paths` mapping can make the checker and a second JS lookup agree
 those candidates with a bare lookup in the same mode, without the application's mapping. A disagreement
 (`tsRemap`) leaves the affected installed reading open; neither resolver is assumed to be the bundler. For
 Vite `resolve.dedupe`, use the exported command configuration and contrast the importer's target with a
-lookup from the admitted root. Identical physical targets are not a conflict. An unresolved choice between
-different candidates is not permission to change source. See [resolver tests](../../test/framework-versions-edges.test.ts)
-and [command controls](../../test/framework-vite-remap.test.ts).
+lookup from the admitted root. A link can preserve the file but move the next lookup. For each admitted
+Vite command, carry the logical or physical JavaScript importer through the dependency chain. Contrast
+the selected files, not just versions: a compiler swapped under a preserved link can invalidate a held
+rename even though the facade and runtime bytes are unchanged. See [resolver tests](../../test/framework-versions-edges.test.ts),
+[command controls](../../test/framework-vite-remap.test.ts) and [installer history](../../test/framework-link-history.test.ts).
 
 Convention rules come from the Vite factory admitted for both build and serve and its own conventions dependency.
 Follow the admitted import or CommonJS call, including an inline `require(...).default()`. Build and serve may use

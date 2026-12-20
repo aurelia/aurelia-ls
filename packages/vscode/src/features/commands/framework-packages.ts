@@ -87,7 +87,7 @@ export function packageItem(edge: Edge, active: string): ReviewItem {
   ].filter(Boolean).join(" · ");
   const lines = [
     different?.length && `Missing or different from ${freeze}: ${different.join(", ")}. Verify the files used by this app.`,
-    redirect && `${redirect}: an alias or deduplication may redirect this import. The analyzer doesn't follow that redirect. Check which file Vite actually loads.`,
+    redirect && `${redirect}: check aliases, deduplication and preserveSymlinks against the file Vite actually loads.`,
     ts && "TypeScript and bare JavaScript resolution disagree. Check your path mappings against the module your app loads.",
     possible && `${possible}: the analyzer cannot tell whether the pattern matches this import. Check which file Vite actually loads.`,
     `Manifest: ${edge.name ?? "name unavailable"} · ${declared} · ${edge.status}`,

@@ -744,7 +744,7 @@ export function assessFrameworkMigration(
     limitations.push('A dependency requests a PR build. Verify the installed revision before relying on a release or snapshot comparison.');
   }
   if (installed.remapped?.length) {
-    limitations.push('Vite aliases or deduplication may redirect ' + installed.remapped.join(', ')
+    limitations.push('Vite aliases, deduplication or link handling may redirect ' + installed.remapped.join(', ')
       + '. Check the modules loaded by the build and dev server, not just the resolved package files.');
   }
   if (installed.variantIssues) {

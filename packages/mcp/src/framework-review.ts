@@ -70,7 +70,7 @@ function viteHint(command: SemanticFrameworkPackage['viteRemap'], kind: 'remap' 
   const scope = command === 'both' ? 'build and serve' : command;
   const views = command === 'both' ? 'view=build and view=serve' : 'view=' + command;
   const message = kind === 'remap'
-    ? `Vite alias or dedupe (${scope}) may redirect this import. The analyzer does not follow that remap.`
+    ? `Vite resolution (${scope}) may redirect this import. Check aliases, dedupe and preserveSymlinks against the module that actually loads.`
     : `An unresolved Vite alias (${scope}) could affect this import. Verify which module loads before editing.`;
   return [`  ${message} Inspect ${views} with the same workspace scope and projectKey only.`];
 }

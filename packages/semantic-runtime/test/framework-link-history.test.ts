@@ -1,0 +1,127 @@
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { expect, onTestFinished, test } from 'vitest';
+import { semanticRuntimeAnalysisReceiptFor } from '../src/api/analysis-receipt.js';
+import type { SemanticTemplateRenameResult } from '../src/api/contracts.js';
+import { createSemanticRuntime } from '../src/api/runtime.js';
+
+const compiler = '@aurelia/template-compiler';
+const model = `import { customElement } from 'aurelia';
+import template from './app.html';
+@customElement({ name: 'app-root', template })
+export class App { gift = 'Sam'; recipientName = 'Jo'; stable = 'A4'; }`;
+
+// The app imports the facade. Preserving its link changes the anchor for
+// runtime-html's own compiler, two imports removed from this source file.
+function workspace(preserveSymlinks: boolean) {
+  const root = mkdtempSync(path.join(tmpdir(), 'aurelia-link-history-'));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const facade = realpathSync(path.resolve(import.meta.dirname, '../node_modules/aurelia'));
+  const resolve = createRequire(path.join(facade, 'package.json')).resolve;
+  const installed = (name: string) => name === 'aurelia' ? facade : path.resolve(resolve(name), '../../..');
+  const linked = (project: string, name: string) => path.join(root, project, 'node_modules', name);
+  const own = (project: string, name: string) => {
+    const target = linked(project, name);
+    mkdirSync(target, { recursive: true });
+    const input = installed(name);
+    for (const part of ['package.json', 'dist']) {
+      cpSync(path.join(input, part), path.join(target, part), {
+        recursive: true, filter: file => !file.endsWith('.map'),
+      });
+    }
+  };
+  const write = (project: string, name: string, value: string) =>
+    writeFileSync(path.join(root, project, name), value);
+  const config = (text: string) => write('invoices', 'vite.config.ts', 'export default ' + text);
+  const packages = ['aurelia', '@aurelia/runtime-html', '@aurelia/runtime', '@aurelia/kernel', compiler,
+    '@aurelia/expression-parser', '@aurelia/platform', '@aurelia/platform-browser', '@aurelia/metadata'];
+  for (const name of packages) own('vendor', name);
+  own('patch', compiler);
+  // A real, distinct package entry at the same version. Never modify a shared install.
+  write('patch', 'node_modules/' + compiler + '/dist/esm/index.mjs', 'throw Error("do not execute")');
+  for (const project of ['invoices', 'requests']) {
+    mkdirSync(linked(project, '@aurelia'), { recursive: true });
+    for (const name of packages) symlinkSync(linked('vendor', name), linked(project, name), 'junction');
+    write(project, 'tsconfig.json', JSON.stringify({
+      compilerOptions: { module: 'ESNext', moduleResolution: 'Bundler', target: 'ES2022',
+        types: [], strict: true, skipLibCheck: true, preserveSymlinks },
+    }));
+    write(project, 'package.json', JSON.stringify({ name: project, type: 'module' }));
+    write(project, 'main.ts', "import Aurelia from 'aurelia'; import { App } from './app'; Aurelia.app(App).start();");
+    write(project, 'app.ts', model);
+    write(project, 'app.html', '<let recipient_name.bind="gift"></let><p>${recipientName} ${stable}</p>');
+    write(project, 'vite.config.ts', 'export default {resolve:{preserveSymlinks:true}}');
+    write(project, 'shim.d.ts', "declare module '*.html' { const input: string; export default input; }");
+  }
+  return {
+    root, config,
+    swap(to: 'patch' | 'vendor') {
+      const file = linked('invoices', compiler);
+      unlinkSync(file);
+      symlinkSync(linked(to, compiler), file, 'junction');
+    },
+  };
+}
+
+test.each([false, true])('a link-only installer change reaches its Vite command, TS preserveSymlinks=%s',
+  async preserveSymlinks => {
+    const fixture = workspace(preserveSymlinks);
+    const runtime = await createSemanticRuntime({
+      workspaceRoot: fixture.root,
+      projects: [{ rootDir: 'invoices' }, { rootDir: 'requests' }],
+    });
+    async function read(projectKey = 'invoices') {
+      const app = await runtime.openApp({ projectKey, analysisDepth: 'binding-observation' });
+      const plan = (name: string) => {
+        const offset = model.indexOf(name) + 1;
+        const lines = model.slice(0, offset).split('\n');
+        return app.ask({
+          kind: 'template-rename-from-typescript', newName: 'buyerName',
+          cursor: {
+            filePath: path.join(fixture.root, projectKey, 'app.ts'), offset,
+            line: lines.length - 1, character: lines.at(-1)!.length,
+          },
+        });
+      };
+      const answer = plan('recipientName');
+      const report = runtime.frameworkReport({ projectKey });
+      const edge = report.value.active.packages.find(row => row.specifier === compiler && row.role === 'compiler');
+      expect((plan('stable').value as SemanticTemplateRenameResult).edits.map(e => e.oldText)).toEqual(['stable', 'stable']);
+      return {
+        app, edge, answer: answer.value as SemanticTemplateRenameResult,
+        edit: semanticRuntimeAnalysisReceiptFor(answer), report: semanticRuntimeAnalysisReceiptFor(report),
+      };
+    }
+    try {
+      const peer = await read('requests');
+      const first = await read();
+      expect(first.answer.edits.map(e => e.oldText)).toEqual(['recipientName', 'recipientName']);
+      expect(first.edit?.isCurrent()).toBe(true);
+      expect(first.report?.isCurrent()).toBe(true);
+
+      fixture.swap('patch');
+      expect(first.edit?.isCurrent()).toBe(false);
+      expect(first.report?.isCurrent()).toBe(false);
+      const during = await read();
+      expect(during.answer).toMatchObject({ status: 'not-available', edits: [] });
+      expect(during.edge?.version).toBe(first.edge?.version);
+      expect(during.edge?.viteRemap).toBe(preserveSymlinks ? undefined : 'both');
+
+      fixture.config('({command}) => ({ resolve: { preserveSymlinks: command === "serve" } })');
+      expect((await read()).edge?.viteRemap).toBe(preserveSymlinks ? 'build' : 'serve');
+      fixture.config('{}');
+      const ordinary = await read();
+      if (preserveSymlinks) expect(ordinary.edge?.viteRemap).toBe('both');
+      else expect(ordinary.answer.edits).toEqual(first.answer.edits);
+
+      fixture.swap('vendor');
+      const restored = await read();
+      expect(restored.edge?.viteRemap).toBeUndefined();
+      expect(restored.answer.edits).toEqual(first.answer.edits);
+      expect(peer.edit?.isCurrent()).toBe(true);
+      expect(peer.report?.isCurrent()).toBe(true);
+      expect((await read('requests')).app).toBe(peer.app);
+    } finally { runtime.retireWorkspaceIncarnation(); }
+  }, 100_000);

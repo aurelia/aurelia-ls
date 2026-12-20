@@ -168,7 +168,8 @@ test('framework task leads with project-wide sites, keeps rule gaps and binds it
       installed: { remapped: ['aurelia'], sharedEntries: 1 },
       active: { packages: [{ viteRemap, build: { state: 'matched' } }] },
     });
-    expect(result.text).toContain('Vite alias or dedupe');
+    expect(result.text).toContain('Vite resolution');
+    expect(result.text).toContain('preserveSymlinks');
     expect(result.text).toContain('may redirect this import');
     expect(result.text).not.toContain('TypeScript resolution points to different JS');
     expect(result.text).toContain(hint);
@@ -188,7 +189,7 @@ test('framework task leads with project-wide sites, keeps rule gaps and binds it
   expect(mapped.text).toContain('TypeScript resolution points to different JS than bare package lookup');
   expect(mapped.text).not.toContain('may redirect this import');
   const both = inspectAlias({ tsRemap: true, viteRemap: 'serve' });
-  expect(both.text).toContain('Vite alias or dedupe (serve)');
+  expect(both.text).toContain('Vite resolution (serve)');
   expect(both.text).toContain('TypeScript resolution points to different JS');
 });
 

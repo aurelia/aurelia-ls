@@ -16,7 +16,7 @@ export interface SemanticFrameworkInstallation {
   readonly differentFromFreeze?: readonly string[];
   /** Distinct selected runtime paths shared with another reference build. */
   readonly sharedEntries?: number;
-  /** Requested package names a configured Vite alias or dedupe can redirect. */
+  /** Requested package names Vite resolution can redirect. */
   readonly remapped?: readonly string[];
   /** Counts refer to importer edges, not unique files or rules. */
   readonly unverified: number;

@@ -2,7 +2,7 @@ import path from 'node:path';
 import { isWebpackConfigPath } from '../kernel/source-classification.js';
 import type { SemanticFrameworkRule } from '../framework/versions.js';
 import { aureliaWebpackLoader, readWebpackConventionRules } from './webpack-convention-rules.js';
-import { viteRemaps, type ViteRemap } from './vite-resolution.js';
+import { viteLinkPolicy, viteRemaps, type ViteRemap } from './vite-resolution.js';
 
 import { createFilter } from '@rollup/pluginutils';
 import ts from 'typescript';
@@ -755,7 +755,8 @@ export class ResourceConventionTransformAdmissionMaterializer {
       // Aliases can affect ordinary JIT imports even with no Aurelia preset
       // or disabled conventions. Use the same command-specific selection.
       if (selection?.config && isProjectViteRoot(selection.config, project.rootDir)) {
-        remaps.push(...viteRemaps(selection.config, project.rootDir, command ?? 'both').entries);
+        const applies = command ?? 'both';
+        remaps.push(viteLinkPolicy(selection.config, applies), ...viteRemaps(selection.config, project.rootDir, applies).entries);
       }
       const result = selection == null
         ? readWebpackTransforms(source.sourceFile, config, project.rootDir)
