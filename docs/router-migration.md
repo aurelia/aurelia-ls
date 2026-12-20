@@ -1,6 +1,8 @@
 # Router migration: which address did you save?
 
 Moving between RC.0, RC.1 and RC.2? [Check the published routers](#moving-between-published-rcs).
+For the [unreleased API freeze](#comparing-with-the-api-freeze), use the
+separate target in a source build of the language tools.
 The booking example below compares RC.2 with a **pre-merge snapshot**,
 not another published release.
 
@@ -14,7 +16,7 @@ You get `/offers`. Now click the link and look in the address bar:
 
 Leave the released router installed. We'll compare RC.2 with
 [snapshot `a46dfd2565` of #2595](https://github.com/aurelia/aurelia/tree/a46dfd25650105672933a1769d71f0c33fce3a5c),
-the editor's default target from before the merge. If you already
+the default target of **Review Router Migration to #2595**. If you already
 installed a preview, [check which router you're comparing](#which-router-am-i-comparing)
 first.
 
@@ -128,10 +130,10 @@ as the navigation review, so don't add their counts.
 
 ## Preview one change in VS Code
 
-The editor can propose a change when your installed and active router is
-RC.2 and the target is `a46dfd2565`. It can do this for some literal links,
-router calls and redirects returned by `canLoad`. You can still review
-differences on RC.1 without applying edits.
+In this example the editor can propose a change when your installed and
+active router is RC.2 and the target is `a46dfd2565`. It can do this for
+some literal links, router calls and redirects returned by `canLoad`.
+You can still review differences on RC.1 without applying edits.
 
 For **Partner terms**, we want to keep opening Agent fares. Say which
 route you mean by giving its id explicitly:
@@ -363,7 +365,8 @@ with itself.
 
 | Comparison target | What it selects |
 | --- | --- |
-| `redesign-2595-a46dfd2565` | The [later snapshot](https://github.com/aurelia/aurelia/tree/a46dfd25650105672933a1769d71f0c33fce3a5c), including the [disabled href fix](https://github.com/aurelia/aurelia/commit/00469d984e). The default for the VS Code project review. |
+| `freeze-5ca34bb1f0` | **Source builds only.** The [API freeze](#comparing-with-the-api-freeze), including the merged router. |
+| `redesign-2595-a46dfd2565` | The [later snapshot](https://github.com/aurelia/aurelia/tree/a46dfd25650105672933a1769d71f0c33fce3a5c), including the [disabled href fix](https://github.com/aurelia/aurelia/commit/00469d984e). The default for the #2595 command. |
 | `redesign-2595` | The [original snapshot](https://github.com/aurelia/aurelia/commit/1f1641b78b), read-only. This older setting still means the same revision. |
 
 With `useHref: false`, the earlier snapshot could still rewrite the
@@ -378,8 +381,8 @@ affect.
 after both snapshots. Neither tracks master or predicts the final 2.0
 release. For example, the [merged router](https://github.com/aurelia/aurelia/commit/28ce9d0ca4d89bc89c63faff3e713c2e8e7ff58c)
 can restore app data in `history.state` on reload where the snapshot
-doesn't. Test that data separately. The review doesn't choose between
-the [proposals for pages without child routes](https://github.com/aurelia/aurelia/issues/2598).
+doesn't. Test that data separately. Neither snapshot includes the later
+[decision about pages without child routes](https://github.com/aurelia/aurelia/pull/2596).
 
 **Already installed a PR build?** A preview can still report
 `2.0.0-rc.2` while the original **Partner terms** link opens Public
@@ -401,6 +404,49 @@ can switch pages during development. Check the router and its dependencies
 [in both builds](framework-versions.md#when-the-compiler-matches-more-than-one-release).
 After correcting the installation, request a new proposal.
 
+## Comparing with the API freeze
+
+Use the [source build](freeze-upgrades.md#compare-while-the-rc-is-still-installed).
+Leave your RC active. **Aurelia: Review Framework Version** compares the
+whole app with `freeze-5ca34bb1f0`. Choose **Review Router Sites** to
+inspect individual links and calls without editing. To request an edit
+for a supported site on RC.2, start with **Aurelia: Review Router
+Migration to API Freeze**. The #2595 command still starts with the
+older target.
+
+With `aurelia_migration`, keep the same app and
+`compareTo: "freeze-5ca34bb1f0"`. Use `view: "rules"` for the full review
+or `view: "navigation"` for the [site review](#compare-on-hover-or-from-an-agent).
+Keep the view and target on subsequent calls. Don't resume a review
+started against one of the snapshots.
+
+### Can the Members page open Admins?
+
+The Users layout has two child routes, `members` and `admins`. The
+Members page has no child routes and no `<au-viewport>`. At
+`/users/members`, try this link **inside Members**:
+
+```html
+<a load="admins">Admins</a>
+```
+
+The link can render `/users/members/admins`. Clicking it doesn't open
+Admins. Both `admins` and `./admins` start the lookup in Members.
+Even if the root has a `fallback`, the freeze doesn't try to put it
+inside Members. An attempt that failed with AUR3174 on the RCs with
+that fallback now fails with AUR3401.
+
+For this lookup in a development build of the freeze, AUR3401 suggests
+writing `../admins` instead. It doesn't retry the navigation. Change the link to
+`load="../admins"` to start at Users. Click it, then reload the address:
+both should open Admins at `/users/admins` on the RCs and the freeze.
+In the **Users layout** itself, `load="admins"` already works. Don't
+change every occurrence of the string.
+
+For a return to a published RC, [compare with that release](freeze-upgrades.md#can-i-switch-back).
+The freeze inventory isn't a reverse edit plan. A comparison of the
+freeze with itself doesn't offer an upgrade edit.
+
 ## Moving between published RCs
 
 Choose the exact release in [Review Framework Version](framework-versions.md#compare-before-you-upgrade),
@@ -411,7 +457,7 @@ to run in your app, not a list of changes the editor promises to find.
 
 In MCP, use `aurelia_migration` with `compareTo` set to the release,
 `view: "rules"` and `area: "routing"`. The separate navigation inventory
-and edit review on this page are for router snapshots. If you
+and edit review don't target published RCs. If you
 [build the new tools from source](development.md#build-from-source),
 check the placement of each reported link. One template can supply the
 same link to several parents. [Inspect the whole range](../packages/mcp/docs/task-comparison.md#inspect-the-installation-and-a-shared-location-in-a-source-build)
@@ -539,7 +585,9 @@ with `"routerComparison": "redesign-2595-a46dfd2565"` in
    filters, targets or apps. Reread the same page and compare
    `evidenceKey` before navigating. For stale results, start over
    without keys or cursors.
-4. **Request a proposal** for `redesign-2595-a46dfd2565` only. Send
+4. **Request a proposal** only for `redesign-2595-a46dfd2565` or, with
+   the source build, `freeze-5ca34bb1f0`. Start from the verified RC.2
+   installation, not an active preview. Send
    `aurelia/routerMigrationEdit` with `uri`, `documentVersion`, `target`,
    the inventory's `revision` and `reviewKey`, and the selected `siteId`.
    Don't supply a project, filter, path, range or replacement.
