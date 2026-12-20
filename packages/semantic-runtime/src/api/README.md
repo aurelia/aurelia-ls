@@ -425,7 +425,8 @@ manual cleanup hit runtime-level routed claims, cached-app claims, or both; the 
 It also echoes the selected `invalidationKind` and `epochKeys`. Treat those as the public trace of the disposal
 strategy: `manual` has no epoch filter, `project-epoch` prunes project-scoped outcomes, and `source-epoch` prunes both
 the canonical workspace source epoch and the containing project epoch because project-wide answers can depend on
-one changed source. New adapters should extend that strategy layer rather than constructing graph disposal policies
+one changed source. A source admitted only by a different project cannot select the supplied project's epoch
+via a readable-file fallback. New adapters should extend that strategy layer rather than constructing graph disposal policies
 locally.
 Use `includeQueryClaimRows` with a small `rowLimit` when aggregate query-claim counters are not enough and a caller
 needs the recent retained answer outcomes. Use `includeDetailDensity` with `includeKernelBreakdowns` only for memory

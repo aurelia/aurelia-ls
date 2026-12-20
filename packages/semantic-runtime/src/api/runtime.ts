@@ -2738,10 +2738,14 @@ export class SemanticRuntime {
   private projectForQueryClaimDisposal(
     request: SemanticRuntimeQueryClaimDisposeRequest,
   ): ProjectBootFrame | null {
-    if (request.projectKey != null) {
-      return selectProject(this.workspace.projects, request.projectKey);
-    }
     const sourceFilePath = normalizeSourceFilePathOption(request.sourceFile?.filePath ?? request.sourceFilePath);
+    if (request.projectKey != null) {
+      const project = selectProject(this.workspace.projects, request.projectKey);
+      // Source invalidation also prunes the containing project epoch. Match
+      // routed admission before permitting a readable external-file fallback.
+      if (sourceFilePath != null) this.assertSourcePathCompatibleWithProject(project, sourceFilePath);
+      return project;
+    }
     return sourceFilePath == null ? null : this.selectProjectForSourceFile(sourceFilePath);
   }
 
