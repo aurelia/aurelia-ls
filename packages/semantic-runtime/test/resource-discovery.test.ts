@@ -448,10 +448,13 @@ describe('resource discovery', () => {
       path: 'src/main.ts',
       role: 'range',
     });
-    expect(primary.value.rows.map((row) => row.resource.name).slice(0, 5)).toEqual([
+    // The controller registers its own type inside its component scope,
+    // not in the app root shared by the independent secondary template.
+    expect(primary.value.rows.map((row) => row.resource.name).slice(0, 6)).toEqual([
       'local-chip',
       'local-icon',
       'outer-local',
+      'local-templates-app',
       'global-helper',
       'secondary-host',
     ]);
@@ -487,6 +490,9 @@ describe('resource discovery', () => {
     expect(secondary.selection).toBe(SemanticRuntimeAnswerSelection.Exact);
     expect(secondary.value.selectedTemplate?.definitionName).toBe('secondary-host');
     expect(localTemplateOwners(secondary.value)).toEqual(new Set(['secondary-host']));
+    const secondaryNames = secondary.value.rows.map(row => row.resource.name);
+    expect(secondaryNames).not.toContain('local-templates-app');
+    expect(secondaryNames.filter(name => name === 'secondary-host')).toHaveLength(1);
   }, 60_000);
 
   test('reports equally specific app-root scopes as ambiguous instead of selecting or unioning them', async () => {

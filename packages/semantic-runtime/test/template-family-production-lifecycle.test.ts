@@ -179,8 +179,16 @@ describe('production template-family lifecycle', () => {
       throw new Error('Expected an app-root compiler world.');
     }
     const baselineDerived = baselineOwner.compilerWorld;
-    expect(baselineOwner.parentCompilerWorld).toBe(baselineRoot);
-    expect(baselineDerived).not.toBe(baselineRoot);
+    const baselineComponent = baselineOwner.parentCompilerWorld;
+    const self = baselineOwner.definition.name;
+    // Dependencies and controller-local self registration precede the
+    // post-local compiler world. Neither lookup belongs on the app root.
+    expect(baselineRoot.resourceResolver.el(self)).toBeNull();
+    expect(baselineComponent.resourceScope.parent?.productHandle).toBe(baselineRoot.resourceScope.productHandle);
+    expect(baselineComponent.resourceResolver.el(self)?.definitionProductHandle).toBe(baselineOwner.definition.productHandle);
+    expect(baselineComponent.resourceResolver.el('local-chip')).toBeNull();
+    expect(baselineDerived.resourceScope.parent?.productHandle).toBe(baselineComponent.resourceScope.productHandle);
+    expect(baselineDerived.resourceResolver.el('local-chip')?.definitionProductHandle).toBe(baselineLocal.definition.productHandle);
     expect(baselineLocal.compilerWorld).toBe(baselineLocal.parentCompilerWorld);
     expect(baselineLocal.compilerWorld.world.productHandle).toBe(baselineDerived.world.productHandle);
 
@@ -193,27 +201,36 @@ describe('production template-family lifecycle', () => {
       throw new Error('Expected a replacement app-root compiler world.');
     }
     const changedDerived = changedOwner.compilerWorld;
+    const changedComponent = changedOwner.parentCompilerWorld;
     const transition = latestTransition(runtime, changed);
 
     expect(changedRoot.world.productHandle).toBe(baselineRoot.world.productHandle);
+    expect(changedComponent.world.productHandle).toBe(baselineComponent.world.productHandle);
     expect(changedDerived.world.productHandle).toBe(baselineDerived.world.productHandle);
     expect(changedRoot.container.productHandle).toBe(baselineRoot.container.productHandle);
     expect(changedRoot).not.toBe(baselineRoot);
     expect(changedOwner).not.toBe(baselineOwner);
     expect(changedLocal).not.toBe(baselineLocal);
     expect(changedDerived).not.toBe(baselineDerived);
-    expect(changedOwner.parentCompilerWorld).toBe(changedRoot);
-    expect(changedDerived).not.toBe(changedRoot);
+    expect(changedComponent).not.toBe(baselineComponent);
+    expect(changedRoot.resourceResolver.el(self)).toBeNull();
+    expect(changedComponent.resourceScope.parent?.productHandle).toBe(changedRoot.resourceScope.productHandle);
+    expect(changedComponent.resourceResolver.el(self)?.definitionProductHandle).toBe(changedOwner.definition.productHandle);
+    expect(changedComponent.resourceResolver.el('local-chip')).toBeNull();
+    expect(changedDerived.resourceScope.parent?.productHandle).toBe(changedComponent.resourceScope.productHandle);
+    expect(changedDerived.resourceResolver.el('local-chip')?.definitionProductHandle).toBe(changedLocal.definition.productHandle);
     expect(changedLocal.compilerWorld).toBe(changedLocal.parentCompilerWorld);
     expect(changedLocal.compilerWorld.world.productHandle).toBe(changedDerived.world.productHandle);
     expect(observerEvents(baselineRoot)).toEqual(['change']);
+    expect(observerEvents(baselineComponent)).toEqual(['change']);
     expect(observerEvents(baselineDerived)).toEqual(['change']);
     expect(observerEvents(baselineLocal.compilerWorld)).toEqual(['change']);
     expect(observerEvents(changedRoot)).toEqual(['inputx']);
+    expect(observerEvents(changedComponent)).toEqual(['inputx']);
     expect(observerEvents(changedDerived)).toEqual(['inputx']);
     expect(observerEvents(changedLocal.compilerWorld)).toEqual(['inputx']);
 
-    for (const world of [baselineRoot, baselineDerived]) {
+    for (const world of [baselineRoot, baselineComponent, baselineDerived]) {
       expect(transition.publications).toContainEqual(expect.objectContaining({
         handle: world.world.productHandle,
         detailKind: TemplateProductDetails.World.detailKind,
