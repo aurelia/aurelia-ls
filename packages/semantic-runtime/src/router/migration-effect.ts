@@ -4,7 +4,7 @@ import { routerInterpretation } from './interpretation.js';
 import { FREEZE_PROFILE, publishedFrameworkTarget } from '../framework/versions.js';
 import { joinRoutePath, rootOf, type Placement } from './migration-context.js';
 import type { MigrationInput } from './migration-input.js';
-import { type NavigationResolver, open, type Attempt, type Match } from './migration-resolution.js';
+import { type NavigationResolver, legacyPath, open, type Attempt, type Match } from './migration-resolution.js';
 import { parseRouteExpression, RouteExpressionParseFailure } from './route-expression-parser.js';
 import {
   deploymentPrefix, normalizeBrowserPath, normalizeRouterStringNavigationInstructionPrefix, routerLocationInput, RouterStringNavigationInstructionPrefixKind,
@@ -16,6 +16,7 @@ export interface Effect {
   readonly outcome: Outcome;
   readonly attempt: Attempt;
   readonly uncertain: string | null;
+  readonly mutatesArray?: boolean;
   /** Reopen a URL under this exact interpretation, independently of dispatch.
    * Only a navigation can supply URL evidence, never a generator or native link. */
   readonly enter?: (address: string | null) => Match | null;
@@ -113,7 +114,7 @@ function itemPath(resolver: NavigationResolver, scope: Placement, text: string, 
  * configured endpoint still decides recognition, independently of generation. */
 function fillPath(
   resolver: NavigationResolver, scope: Placement, pattern: string,
-  params: Readonly<Record<string, string>>, viewport: string | null,
+  params: Readonly<Record<string, string>>, viewport: string | null, legacy: boolean,
 ): Intent {
   const segments: string[] = [];
   const query = new URLSearchParams(Object.entries(params));
@@ -133,7 +134,8 @@ function fillPath(
     query.delete(name);
     segments.push(encodeURIComponent(value));
   }
-  const selected = location(scope, segments.join('/'));
+  const path = segments.join('/');
+  const selected = location(scope, legacy ? legacyPath(pattern, path) : path);
   if (selected.text.split('/').some(part => part === '.' || part === '..')) {
     return failed(scope, open('Check context traversal inside the parameterized path.'));
   }
@@ -161,7 +163,7 @@ function structured(
     }
     if (value.slot === 'path') {
       if (value.hasChildren || value.children.length > 0) return failed(scope,
-        { kind: 'invalid', reason: 'A path target cannot also carry child instructions (AUR3408).' });
+        { kind: 'invalid', reason: 'A path target cannot also carry child instructions (AUR3400: path-children).' });
       // A child path cannot leave the route selected by its parent.
       // Its query belongs to the whole tree, not the matched child endpoint.
       if (local) {
@@ -170,8 +172,11 @@ function structured(
         if (value.value.includes('..') || value.hasParams) return failed(scope,
           open('Review child path traversal and substitution on the whole navigation.'));
       }
-      if (value.hasParams || Object.keys(params).length > 0) return fillPath(resolver, scope, value.value, params, viewport);
+      if (value.hasParams || Object.keys(params).length > 0) return fillPath(resolver, scope, value.value, params, viewport, reading === 'legacy');
       const selected = location(scope, value.value);
+      if (position === 'top' && viewport && /^[?#]/u.test(value.value) && !scope.options.useUrlFragmentHash) {
+        return failed(scope, { kind: 'invalid', reason: 'A standalone query or fragment cannot target a viewport (AUR3400: query-viewport).' });
+      }
       if (!selected.text || /^[?#]/u.test(selected.text)
         || selected.text.split(/[?#]/u, 1)[0]!.split('/').some(part => part === '.' || part === '..')) {
         return failed(scope, open('Check the displayed page, path traversal and query or fragment navigation.'));
@@ -219,7 +224,7 @@ function structured(
         : itemPath(resolver, child, target.value, null);
     } else if (target.kind === 'component' || target.kind === 'object') {
       const result = structured(resolver, input, child, target, reading, 'child');
-      if (target.viewport && target.viewport !== 'default') return failed(scope,
+      if (target.viewport && target.viewport !== 'default' && reading !== 'proposal') return failed(scope,
         open('Check the child viewport qualifier on the whole navigation.'));
       nested = result.attempt;
       if (nested.kind === 'match' && result.suffix !== querySuffix(nested.query)) {
@@ -231,7 +236,11 @@ function structured(
       ? open('A child could not be generated eagerly. Check the original promise rejection before comparing the proposed throw.') : nested);
     attempt = { ...nested, scope: attempt.scope, guarded: resolver.guarded(attempt) || resolver.guarded(nested), path: joinRoutePath(attempt.path, nested.path),
       legacyPath: joinRoutePath(attempt.legacyPath, nested.legacyPath),
-      query: [attempt.query, nested.query].filter(Boolean).join('&') };
+      // In an RC contextual load the child's unused values are merged
+      // into a different instruction tree (#2589). A query supplied on
+      // the parent survives. Generation alone has no such transition.
+      query: !preview && scope.parent && !generator(input) ? attempt.query
+        : [attempt.query, nested.query].filter(Boolean).join('&') };
   }
   // Legacy syntax writes explicit viewport names during generation. A
   // completed navigation instead serializes the final, returnable tree.
@@ -317,6 +326,16 @@ function resolveInput(resolver: NavigationResolver, input: MigrationInput, scope
   const preview = reading !== 'active';
   let value = input.value;
   if (value.kind === 'unknown') return failed(scope, open(value.reason));
+  if (value.kind === 'invalid') {
+    if (preview || value.component == null) {
+      const reason = !preview && generator(input) ? 'Generation requires a component instruction (AUR3404).'
+        : preview ? `Invalid navigation instruction (AUR3400: ${value.fault}).`
+          : 'RC requires component on an instruction object (AUR3400).';
+      return failed(scope, { kind: 'invalid', reason });
+    }
+    // A conflicting path or route was ignored on the released component arm.
+    value = { kind: 'object', slot: 'component', value: value.component, params: {}, viewport: null, children: [] };
+  }
   if (value.kind === 'array') {
     if (value.items.length !== 1) return failed(scope, open('Multiple simultaneous targets require viewport and address order checks.'));
     const first = value.items[0]!;
@@ -348,6 +367,7 @@ function resolveInput(resolver: NavigationResolver, input: MigrationInput, scope
   const selected = location(scope, raw, preview);
   if (raw.startsWith('?') || raw.startsWith('#') || raw === '.' || raw === '..' || raw === '') {
     if (raw.startsWith('?') || raw.startsWith('#')) {
+      if (input.kind === 'guard') return failed(scope, open('Guard redirects start at the root. Check the default route, not a query change on the displayed page.'));
       return failed(selected.scope, open(preview
         ? 'The proposal applies a query or fragment alone to the displayed page. Check its current path and history.'
         : 'The original instruction can navigate to a default route instead of retaining the displayed page. Test after leaving home.'));
@@ -378,7 +398,13 @@ export function generator(input: MigrationInput): boolean {
 
 function generate(resolver: NavigationResolver, input: MigrationInput, start: Placement, reading: Reading): Effect {
   const preview = reading !== 'active';
+  const array = input.operation === 'generatePath' && input.value.kind === 'array' && input.value.items.length === 1
+    && input.value.items[0]?.kind === 'string';
   if (input.value.kind === 'array' && input.value.items.length === 1) {
+    if (array && input.value.frozen && !preview) {
+      return effect({ kind: 'invalid', reason: 'frozen array' }, 'throws',
+        'Synchronous TypeError: the released path generator writes back to the frozen array.');
+    }
     input = { ...input, value: input.value.items[0]! };
   }
   const raw = input.value.kind === 'string' ? input.value.value : null;
@@ -398,8 +424,9 @@ function generate(resolver: NavigationResolver, input: MigrationInput, start: Pl
   }
   const written = (result.scope.options.useUrlFragmentHash && (rooted || result.scope.parent == null) ? '/#/' : '')
     + (rooted ? joinRoutePath(result.scope.prefix ?? '', result.rendered) : result.rendered) + result.suffix;
-  return effect(result.attempt, 'generated', `Generates "${written}" without navigating or validating a click.`,
-    { address: written, destination: null });
+  const mutation = !array ? '' : preview ? ' The string array is preserved.' : ' The string array is rewritten in place.';
+  return { ...effect(result.attempt, 'generated', `Generates "${written}" without navigating or validating a click.` + mutation,
+    { address: written, destination: null }), mutatesArray: array && !preview };
 }
 
 function address(scope: Placement, path: string, suffix: string, preview: boolean): string | null {
@@ -472,6 +499,20 @@ function entries(resolver: NavigationResolver, scope: Placement, reading: Readin
   };
 }
 
+/** #2591: on the released routers a browser event can be mistaken
+ * for the last API instruction even though its query changed. Limit
+ * this conditional review to one ordinary matching id/path at the root;
+ * a call is not proof that the user ever took a second step or pressed Back. */
+export function queryHistoryCase(input: MigrationInput, effect: Effect): boolean {
+  const { outcome, attempt } = effect;
+  if (input.kind !== 'imperative' || input.operation !== 'load' || input.context !== 'root'
+    || input.options?.historyStrategy !== 'push' || input.options.useUrlFragmentHash !== false
+    || input.value.kind !== 'string' || !outcome.address?.includes('?')
+    || attempt.kind !== 'match' || attempt.selected.parent || attempt.implicit || attempt.redirected) return false;
+  const name = input.value.value.split(/[?#]/u, 1)[0]!;
+  return /^[\w-]+$/u.test(name) && name === attempt.path && name === attempt.destination.id;
+}
+
 export function previousEntries(effect: Effect, original: Outcome) {
   const previousHref = effect.enter?.(original.href)?.destination ?? null;
   const previousAddress = effect.enter?.(original.address)?.destination ?? null;
@@ -532,7 +573,7 @@ function navigation(
   const copied = enter(href)?.destination ?? null;
   if (pick.kind !== 'match') {
     const disposition = link && plan.rendered == null ? 'no-href' : pick.kind === 'no-path' ? 'no-match'
-      : pick.kind === 'invalid' && !preview ? 'throws' : 'rejected';
+      : (pick.kind === 'invalid' || pick.kind === 'decoding') && !preview ? 'throws' : 'rejected';
     const effectText = disposition === 'no-href' ? 'No generated href; click not inferred.'
       : disposition === 'no-match' ? 'Unmatched path (AUR3401).' : disposition === 'throws' ? 'Throws synchronously.' : 'Navigation rejected.';
     return effect(pick, disposition, effectText + ' ' + pick.reason, { href, copied });
@@ -668,6 +709,22 @@ export function evaluate(
     ? 'Check the proposed active match against the displayed page, including its parameters and nested children. A planned destination is not proof of an active link.'
     : 'Test the current instruction tree with aliases, parameters and fallback. An active check is not the id-first dispatch used by load.');
   if (input.operation === 'createViewportInstructions') return unknown('Instruction construction alone does not establish a destination. Inspect the consumer.');
+  if (input.native === 'native-href' || input.native === 'document-href') {
+    const value = input.value;
+    if (value.kind !== 'string') return unknown('Inspect the href produced on this non-HTML anchor host. No router click is inferred.');
+    const fragment = input.native === 'document-href' && /^#[\w.-]+$/u.test(value.value);
+    let href: string | null;
+    if (fragment && preview) href = value.value;
+    else if (fragment && !options.useUrlFragmentHash) href = renderedHref(scope, '', value.value, input, preview);
+    else if (/^\/?[\w-]+(?:\/[\w-]+)*$/u.test(value.value)) {
+      const selected = location(scope, value.value, preview);
+      href = renderedHref(selected.display, selected.text, '', input, preview);
+    } else return unknown('No router click on this host. Inspect the written href and document base.');
+    if (href == null) return unknown('No router click on this host. Check the rendered element and address.');
+    const summary = fragment ? `Document reference: ${href}. No router click.` : `Native href: ${href}. No router click.`;
+    return { outcome: { destination: null, href, address: null, copied: null, reload: null, disposition: 'native', summary },
+      attempt: open(summary), uncertain: null };
+  }
   if (input.native === 'download' || input.native === 'new-window') {
     const browser = preview || (input.native === 'new-window' && input.slot === 'href');
     return unknown(browser

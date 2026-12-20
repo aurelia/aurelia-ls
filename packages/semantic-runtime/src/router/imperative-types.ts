@@ -52,7 +52,8 @@ export type ImperativeNavigationValue =
     readonly identity: IdentityHandle | null;
     readonly slot?: 'route' | 'component';
   })
-  | { readonly kind: 'array'; readonly items: readonly ImperativeNavigationValue[] }
+  | { readonly kind: 'array'; readonly items: readonly ImperativeNavigationValue[]; readonly frozen?: true }
+  | { readonly kind: 'invalid'; readonly fault: 'neither' | 'both' | 'path-and-route' | 'path-children'; readonly component?: string }
   | { readonly kind: 'unknown'; readonly reason: string };
 
 /** Distinct public overload pairs. A boolean in the fourth slot alone

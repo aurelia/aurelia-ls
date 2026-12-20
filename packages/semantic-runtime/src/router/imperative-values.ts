@@ -8,6 +8,7 @@ import {
 } from '../evaluation/ts-syntax.js';
 import { EvaluationValueKind } from '../evaluation/values.js';
 import { ResourceDefinitionKind } from '../resources/resource-kind.js';
+import { isDefaultLibrarySourceFile, normalizeTypeSystemPath } from '../type-system/source-file-path.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import { imperativeOwner } from './imperative-owners.js';
 import type { ImperativeNavigationValue } from './imperative-types.js';
@@ -34,6 +35,54 @@ export function readNavigationValue(
   expression: ts.Expression,
 ): ImperativeNavigationValue {
   return new NavigationValueReader(app).instruction(expression, 0);
+}
+
+/** A malformed instruction is still observable in a complete call.
+ * Do not turn it into a valid standalone value, or evaluate open fields
+ * and spreads to decide which arm should win. */
+export function readDispatchValue(
+  app: AureliaAppWorldProjectEmission, argument: ts.Expression, operation: string,
+): ImperativeNavigationValue {
+  const ordinary = readNavigationValue(app, argument);
+  if (ordinary.kind !== 'unknown') return ordinary;
+  const node = unwrapExpression(argument);
+  const owner = app.typeSystem.forSourceFile(node.getSourceFile().fileName);
+  if (operation === 'generatePath') {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
+      && node.expression.name.text === 'freeze' && node.arguments.length === 1) {
+      const base = node.expression.expression;
+      const literal = unwrapExpression(node.arguments[0]!);
+      const declaration = owner.readProgramSymbolAtLocation(base)?.valueDeclaration;
+      if (ts.isIdentifier(base) && base.text === 'Object' && declaration
+        && isDefaultLibrarySourceFile(normalizeTypeSystemPath(declaration.getSourceFile().fileName))
+        && ts.isArrayLiteralExpression(literal) && literal.elements.length === 1 && ts.isStringLiteralLike(literal.elements[0]!)) {
+        const value = readNavigationValue(app, literal);
+        if (value.kind === 'array') return { ...value, frozen: true };
+      }
+    }
+    if (ts.isIdentifier(node)) {
+      const binding = owner.readProgramSymbolAtLocation(node)?.valueDeclaration;
+      if (binding && ts.isVariableDeclaration(binding) && binding.initializer && ts.isArrayLiteralExpression(unwrapExpression(binding.initializer))) {
+        return unknown('This array may be reused. Released routers can overwrite elements during path generation; check the next load with the same array.');
+      }
+    }
+  }
+  if (!ts.isObjectLiteralExpression(node) || (operation !== 'load' && operation !== 'generatePath')) return ordinary;
+  if (!node.properties.length) return { kind: 'invalid', fault: 'neither' };
+  const names = new Map<string, string>();
+  for (const property of node.properties) {
+    if (!ts.isPropertyAssignment(property) || ts.isComputedPropertyName(property.name)) return ordinary;
+    const name = readPropertyName(property.name);
+    const value = unwrapExpression(property.initializer);
+    if (!name || names.has(name)) return ordinary;
+    if (name === 'children' && ts.isArrayLiteralExpression(value)) names.set(name, '');
+    else if ((name === 'component' || name === 'route' || name === 'path') && ts.isStringLiteralLike(value)
+      && !value.isUnterminated && !loneSurrogate.test(value.text)) names.set(name, value.text);
+    else return ordinary;
+  }
+  if (names.size !== 2) return ordinary;
+  if (names.has('children')) return names.has('path') ? { kind: 'invalid', fault: 'path-children' } : ordinary;
+  return { kind: 'invalid', fault: names.has('path') ? 'path-and-route' : 'both', component: names.get('component') };
 }
 
 /** Follow authored constant bindings. An expression returned here is not proof of an evaluated value. */

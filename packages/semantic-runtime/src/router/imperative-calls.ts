@@ -2,11 +2,11 @@ import ts from 'typescript';
 
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import { hasModifier, unwrapExpression } from '../evaluation/ts-syntax.js';
-import { navigationContext } from './imperative-context.js';
+import { completeCall, navigationContext } from './imperative-context.js';
 import { declaredInstructionOverloads, readImperativeCallContract } from './imperative-contract-observations.js';
 import { imperativeSource } from './imperative-owners.js';
 import type { ImperativeNavigationInput, ImperativeOwner, ImperativeReceiver } from './imperative-types.js';
-import { readNavigationValue, readString } from './imperative-values.js';
+import { readDispatchValue, readNavigationValue, readString } from './imperative-values.js';
 
 const routerMethods = new Set(['load', 'generatePath', 'isActive', 'createViewportInstructions']);
 const contextMethods = new Set(['generateRelativePath', 'generateRootedPath', 'createViewportInstructions']);
@@ -220,7 +220,7 @@ export function projectNavigationCall(
       value: { kind: 'unknown', reason },
     };
   }
-  const value = readNavigationValue(app, argument);
+  const value = completeCall(call) ? readDispatchValue(app, argument, operation) : readNavigationValue(app, argument);
   if (context.context !== 'root' && owner.ownerIdentity == null && context.reason == null) {
     return {
       ...site, ownership: 'router', context: 'unknown', value,

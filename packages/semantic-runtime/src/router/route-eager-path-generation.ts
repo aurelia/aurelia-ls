@@ -161,6 +161,7 @@ export class RouteEagerPathGenerationIndex {
         candidate,
         instruction.params,
         errors,
+        split,
       );
       if (generated.kind === 'open') {
         return {
@@ -343,6 +344,7 @@ export class RouteEagerPathGenerationIndex {
     candidate: EagerPathEndpointCandidate,
     params: EagerRouteParameters,
     errors: string[],
+    split: boolean,
   ): PathGenerationCandidateResult {
     const { endpoint, path } = candidate;
     let generatedPath = candidate.path;
@@ -367,7 +369,7 @@ export class RouteEagerPathGenerationIndex {
           errors.push(`No value for the required parameter '${parameter.name}' is provided for the path: '${path}'.`);
           return { kind: 'failed' };
         }
-        generatedPath = replaceParameter(generatedPath, parameter, '');
+        generatedPath = replaceParameter(generatedPath, parameter, '', split);
         continue;
       }
       if (!satisfiesPattern(parameter, value)) {
@@ -375,7 +377,7 @@ export class RouteEagerPathGenerationIndex {
         return { kind: 'failed' };
       }
       consumed.set(parameter.name, value);
-      generatedPath = replaceParameter(generatedPath, parameter, encodeURIComponent(value));
+      generatedPath = replaceParameter(generatedPath, parameter, encodeURIComponent(value), split);
     }
     if (params.mayHaveUnknownProperties) {
       return {
@@ -468,7 +470,15 @@ function replaceParameter(
   path: string,
   parameter: ParameterModel,
   value: string,
+  split: boolean,
 ): string {
+  if (split) {
+    // #2595: replace complete parameter segments, not the first matching
+    // substring in literal text. A constraint belongs to that segment.
+    const name = (parameter.isStar ? '*' : ':') + parameter.name;
+    return path.split('/').map(segment => segment === name || !parameter.isStar
+      && (segment === name + '?' || segment.startsWith(name + '{{')) ? value : segment).join('/');
+  }
   const pattern = parameter.isStar
     ? `*${parameter.name}`
     : parameter.isOptional

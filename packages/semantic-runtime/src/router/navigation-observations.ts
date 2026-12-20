@@ -16,7 +16,7 @@ import { canonicalTypeSystemPath, isTypeSystemPathAtOrUnder } from '../type-syst
 import { routerInterpretation } from './interpretation.js';
 import { imperativeInputs, navigationProviderProblem } from './migration.js';
 import { MigrationContexts, type Placement } from './migration-context.js';
-import { evaluate, type Effect } from './migration-effect.js';
+import { evaluate, queryHistoryCase, type Effect } from './migration-effect.js';
 import type { MigrationInput } from './migration-input.js';
 import { NavigationResolver } from './migration-resolution.js';
 import { templateMigrationInputs } from './migration-templates.js';
@@ -239,6 +239,11 @@ export function navigationObservations(
           : 'A query or fragment alone can select the default route instead of retaining the displayed page.' }, placement);
       }
       const effect = evaluate(resolver, input, rules?.splitPathAndIdentity ? 'proposal' : 'active');
+      if (queryHistoryCase(input, effect)) {
+        record('router.navigation-state', source, registration, { value: rules?.navigationState
+          ? 'On Back between two router entries differing only in query, the router checks the query as well as the instruction.'
+          : 'Back can change the address but leave ICurrentRoute.query on the later value when only the query changes and id matches path.' }, placement);
+      }
       if (effect.attempt.kind !== 'match' && effect.attempt.page) {
         record('router.page-no-fallback', source, registration, { value: effect.attempt.kind === 'page-fallback'
           ? 'The router tries the fallback on a page without a viewport. A navigation error can reach the error handler.'

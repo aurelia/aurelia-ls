@@ -122,7 +122,8 @@ function projectMigrationLink(basis: Basis, row: SemanticRouterMigrationRow): Se
   const describeClick = ({ destination, disposition }: SemanticRouterMigrationOutcome) =>
     destination == null ? disposition : `${destination.component} (${destination.match})`;
   const href = before.href === after.href ? before.href : `${before.href ?? 'none'} → ${after.href ?? 'none'}`;
-  const detail = after.disposition === 'native-literal' || after.disposition === 'native-rewritten'
+  const detail = after.disposition === 'native' ? `No router click on this host. Href: ${href ?? 'none'}.`
+    : after.disposition === 'native-literal' || after.disposition === 'native-rewritten'
     ? `useHref: false. Browser click, no router interception. Href: ${href ?? 'none'}.`
     : `Before guards: ${describeClick(before)} → ${describeClick(after)}.`
       + (href == null ? '' : ` Href: ${href}.`)

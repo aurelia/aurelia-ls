@@ -35,7 +35,7 @@ export interface MigrationInput {
   readonly customReceiver?: boolean;
   /** A reviewable expression need not be an independently editable source. */
   readonly editProblem?: string;
-  readonly native?: 'browser' | 'download' | 'new-window' | 'non-anchor' | 'disabled-href';
+  readonly native?: 'browser' | 'download' | 'new-window' | 'non-anchor' | 'native-href' | 'document-href' | 'disabled-href';
 }
 
 export function openValue(reason: string): ImperativeNavigationValue {

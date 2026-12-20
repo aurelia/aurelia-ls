@@ -261,9 +261,18 @@ test('a generated pattern or tricky parameter cannot silently certify equivalent
   for (const result of [item.before, item.after]) {
     expect(result).toMatchObject({ destination: { component: 'Item', parameters: { id: '42' } }, address: '/items/42' });
   }
-  // Encoded slashes decode differently, a raw percent fails in RC.2, dots are
-  // rejected on the proposal and RC.2 retains constraint syntax in the URL.
-  for (const method of ['encoded', 'malformed', 'dots', 'constrained']) {
+  expect(site('encoded')).toMatchObject({
+    status: 'changed', alternatives: [],
+    before: { address: '/items/a%252Fb', destination: { parameters: { id: 'a/b' } }, reload: { parameters: { id: 'a%2Fb' } } },
+    after: { address: '/items/a%252Fb', destination: { parameters: { id: 'a%2Fb' } } },
+  });
+  expect(site('malformed')).toMatchObject({
+    status: 'changed', alternatives: [],
+    before: { disposition: 'throws', summary: expect.stringContaining('URIError') },
+    after: { address: '/items/100%25', destination: { parameters: { id: '100%' } } },
+  });
+  // Dots can be normalized and RC.2 retains constraint syntax in the URL.
+  for (const method of ['dots', 'constrained']) {
     const row = site(method);
     expect(row, method).toMatchObject({ status: 'unknown', alternatives: [] });
     expect(row.manualChecks.length).toBeGreaterThan(0);

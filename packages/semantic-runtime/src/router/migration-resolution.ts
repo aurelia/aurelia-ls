@@ -31,7 +31,7 @@ export interface Match {
 }
 
 export interface Miss {
-  readonly kind: 'unknown' | 'no-path' | 'no-id' | 'ambiguous' | 'parameters' | 'invalid' | 'page-fallback' | 'redirect-error';
+  readonly kind: 'unknown' | 'no-path' | 'no-id' | 'ambiguous' | 'parameters' | 'invalid' | 'page-fallback' | 'redirect-error' | 'viewport' | 'decoding';
   readonly page?: boolean;
   readonly reason: string;
 }
@@ -43,7 +43,7 @@ export function open(reason: string): Miss {
 
 /** LegacyUrlSyntax.writePath leaves the whole spelling intact if one
  * fixed segment contains punctuation. Otherwise escape only grammar tokens. */
-function legacyPath(pattern: string, path: string): string {
+export function legacyPath(pattern: string, path: string): string {
   const punctuation = /[+()@!=,&'~;]/u;
   if (pattern.split('/').some(part => !/^[:*]/u.test(part) && punctuation.test(part))) return path;
   return path.replace(/[+()@!=,&'~;]/gu, char => '%' + char.charCodeAt(0).toString(16).toUpperCase());
@@ -147,6 +147,10 @@ export class NavigationResolver {
     const selected = this.index.app.routeRuntimeTopology.resolveViewportAgentCandidates(
       scope.context.identityHandle, new ViewportRequestModel(viewport ?? config.viewport ?? 'default', name));
     if (selected.resolutionKind !== ViewportAgentCandidateResolutionKind.Sole) {
+      if (viewport && viewport !== 'default' && scope.viewports.length
+        && scope.viewports.every(view => view.name != null && view.name !== viewport)) {
+        return { kind: 'viewport', reason: `No viewport “${viewport}” can receive ${component} in ${scope.label} (AUR3174).` };
+      }
       return open('An available viewport cannot be selected uniquely. Verify the shown layout and viewport constraints.');
     }
     const actual = scope.viewports.find(row => row.identityHandle === selected.candidate?.viewport.identityHandle);
@@ -256,18 +260,28 @@ export class NavigationResolver {
         }, null, preview);
         if (result.kind === 'open') return open(result.reason);
         if (result.kind === 'generated') {
-          if (result.endpoint.path.includes('{{')) {
+          if (!preview && result.endpoint.path.includes('{{')) {
             return open('The route has a parameter constraint. Compare the generated URL: older generators can leave pattern text in the path.');
           }
-          for (const raw of result.consumed.values()) {
+          const parameters = Object.fromEntries(result.consumed);
+          for (const [name, raw] of result.consumed) {
             if (raw === '.' || raw === '..') return open('A dot segment can be normalized by the browser or rejected by path generation.');
-            if (raw.includes('%')) return open('A percent-encoded parameter may be decoded again or fail URI decoding in the original router.');
+            // RecognizedRoute decodes what it receives. The released
+            // generator hands it raw data, the split generator hands it
+            // the encoded path component. The written path is independent.
+            if (!preview && raw.includes('%')) {
+              try { parameters[name] = decodeURIComponent(raw); }
+              catch (error) {
+                if (!(error instanceof URIError)) throw error;
+                return { kind: 'decoding', reason: `URIError decoding structured parameter “${name}” before navigation.` };
+              }
+            }
           }
           // #2355: serialization started using RecognizedRoute.path.
-          const path = !preview && routerInterpretation(scope.options.activeProfile)?.serializeRecognizedPath
+          const path = preview || routerInterpretation(scope.options.activeProfile)?.serializeRecognizedPath
             ? result.path.replace(/^\/|\/$/gu, '') : result.path;
           const picked = this.select(scope, route, component ? 'component' : 'id', result.endpoint.path,
-            path, Object.fromEntries(result.consumed), viewport, preview,
+            path, parameters, viewport, preview,
             new URLSearchParams([...result.query]).toString());
           if (picked.kind !== 'match') return picked;
           if (!best || result.consumed.size > Object.keys(best.destination.parameters).length) best = picked;
@@ -333,9 +347,9 @@ export class NavigationResolver {
           parentPath = rules.serializeRecognizedPath ? text : text.slice(0, -decodeURIComponent(hit.residue).length - 1);
         }
         const first = this.select(scope, route, 'path', hit.endpoint.path, parentPath, params,
-          hit.residue ? null : viewport, preview);
+          hit.residue && oldGrammar ? null : viewport, preview);
         if (first.kind !== 'match' || !hit.residue) return first;
-        const child = this.descend(first, hit.residue, viewport, preview, oldGrammar, allowFallback, depth);
+        const child = this.descend(first, hit.residue, oldGrammar ? viewport : null, preview, oldGrammar, allowFallback, depth);
         return encoded && child.kind === 'match' ? { ...child, encodedResidue: true } : child;
       }
     }

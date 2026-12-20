@@ -11,7 +11,7 @@ import { collectGuardNavigation } from './imperative-guards.js';
 import type { NavigationProgram } from './imperative-owners.js';
 import { collectImperativeNavigation, imperativeRegistrationProblem } from './imperative.js';
 import { MigrationContexts } from './migration-context.js';
-import { evaluate, generator, withHistory, type Effect } from './migration-effect.js';
+import { evaluate, generator, queryHistoryCase, withHistory, type Effect } from './migration-effect.js';
 import { routerInterpretation } from './interpretation.js';
 import type { MigrationInput } from './migration-input.js';
 import { NavigationResolver, type Match } from './migration-resolution.js';
@@ -124,7 +124,7 @@ function differencesBetween(input: MigrationInput, before: Effect, after: Effect
   if (destinationKey(old.copied) !== destinationKey(next.copied) || destinationKey(old.reload) !== destinationKey(next.reload)
     || !sameMount(before.enter?.(old.href), after.enter?.(next.href))
     || !sameMount(before.enter?.(old.address), after.enter?.(next.address))) differences.push('reentry');
-  if (generator(input) && (differences.length || old.address !== next.address)) differences.push('generation');
+  if (generator(input) && (differences.length || old.address !== next.address || before.mutatesArray !== after.mutatesArray)) differences.push('generation');
   return differences;
 }
 
@@ -134,9 +134,16 @@ function reasonFor(input: MigrationInput, before: Effect, after: Effect, changed
     return changed ? 'Both generators throw, but for different reasons. Check callers that catch a particular error.'
       : 'Neither generator accepts this target.';
   }
+  if (generator(input) && changed && input.value.kind === 'array') {
+    return 'Released path generation can write back into the array or throw on a frozen one. Check the returned value and any later use of the same input.';
+  }
   if (generator(input) && changed) return input.value.kind === 'string'
     ? 'Generation tries a route id first in the original context. The proposal generates the path as written after context traversal.'
     : 'Explicit generation now requires a resolvable identity in the requested context or an ancestor.';
+  if (input.native === 'native-href' || input.native === 'document-href') {
+    return changed ? 'The written href changes, not the click owner. This host is not a router-intercepted HTML anchor.'
+      : 'This host receives an href without a router click.';
+  }
   if (input.native === 'disabled-href') return changed
     ? 'With useHref disabled this proposal stops rewriting href. The browser, not the router, owns the click.'
     : 'This target retains href rewriting even with router interception disabled.';
@@ -167,7 +174,9 @@ function reasonFor(input: MigrationInput, before: Effect, after: Effect, changed
   if (old.destination.match === 'fallback') return 'The original path reaches a fallback; explicit identities cannot use that fallback.';
   if (!sameMount(old, next)) return 'The selected route changes in this placement.';
   if (destinationKey(old.destination) !== destinationKey(next.destination)) {
-    return 'The route still matches, but its parameters or viewport change. Old viewport syntax can become parameter data.';
+    return input.value.kind === 'string'
+      ? 'The route still matches, but its parameters or viewport change. Old viewport syntax can become parameter data.'
+      : 'The route still matches, but the values supplied to the component or its viewport change. Compare structured data with the separately parsed URL.';
   }
   if (before.outcome.href !== after.outcome.href) return 'The click is preserved, but generating the explicit identity changes the href.';
   if (before.outcome.address === after.outcome.address) {
@@ -219,6 +228,13 @@ function assess(
   }
   if (generator(input)) manualChecks.push('Check synchronous vs asynchronous return and failure. Resolve the generated value as its caller does before testing navigation and bookmarks.');
   if (input.customAttribute) manualChecks.push('Inspect the named attribute and its consumer. No anchor href is inferred.');
+  if (input.value.kind === 'object' && Object.values(input.value.params).some(value => value.includes('%'))) {
+    manualChecks.push('Compare the values in loading() and after reopening the URL. Check whether the app pre-encodes data; do not blindly decode percent text.');
+  }
+  if (input.value.kind === 'invalid') manualChecks.push('Choose one target deliberately. Check both synchronous errors and promise rejection; do not infer a repair from the older winner.');
+  if (queryHistoryCase(input, before)) {
+    manualChecks.push('Visit two pages differing only in query and press Back. Compare ICurrentRoute.query with the address, not just the visible path.');
+  }
   if (input.compound) manualChecks.push('Retain every companion option, including context and active bindings, when reviewing the target.');
   if (input.options?.historyStrategy === 'replace' && !generator(input)) {
     manualChecks.push('History replacement is configured. Verify Back from the preceding page.');

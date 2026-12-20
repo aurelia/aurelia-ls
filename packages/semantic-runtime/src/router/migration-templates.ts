@@ -124,8 +124,16 @@ function hostBehavior(
   if (kind === RouterResourceInstructionKind.Href && host.attributes.some(attr => /^load(?:\.|$)/iu.test(attr.rawName))) {
     return { excluded: 'unknown', reason: 'A load resource may own the click while href can still write the address.' };
   }
+  if (kind === RouterResourceInstructionKind.Href) {
+    if (useHref === false) return { native: 'disabled-href' };
+    // HrefCustomAttribute enables only nodeName === 'A'. A lower-case
+    // SVG a and AREA receive values, but not router-managed clicks.
+    if (host.tagName !== 'a' || host.namespace !== HtmlNamespaceKind.Html) {
+      const link = host.tagName === 'area' || host.tagName === 'a' || host.tagName.includes('-');
+      return { native: link ? 'native-href' : 'document-href' };
+    }
+  }
   if (host.tagName !== 'a') return { native: 'non-anchor' };
-  if (kind === RouterResourceInstructionKind.Href && useHref === false) return { native: 'disabled-href' };
   if (has('external') || has('data-external')) return { native: 'browser' };
   if (has('download')) return { native: 'download' };
   const target = host.attributes.find(attr => attr.rawName === 'target')?.value;
