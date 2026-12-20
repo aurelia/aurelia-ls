@@ -44,7 +44,7 @@ import { handleDocumentSymbols } from "./document-symbols.js";
 import { handleWorkspaceSymbols } from "./workspace-symbols.js";
 import { handleSelectionRanges } from "./selection-ranges.js";
 import { handleLinkedEditingRange } from "./linked-editing-ranges.js";
-import { renameTargetProblem } from "./rename-targets.js";
+import { renameTargetProblem, sourceEditTargetProblem } from "./rename-targets.js";
 import { handleFoldingRanges } from "./folding-ranges.js";
 import {
   bindingModeInlayHintsEnabled,
@@ -560,10 +560,22 @@ export async function handleCodeActionResolve(
           : "semanticPlanNoLongerMatches",
     );
   }
-  return {
-    ...action,
-    edit: matches[0].edit,
-  };
+  if (action.title !== matches[0].title || action.command != null) {
+    return refusedResolvedCodeAction(action, "semanticPlanNoLongerMatches");
+  }
+  return { ...action, edit: matches[0].edit };
+}
+
+// Check each edit-bearing action at wire egress, just as for rename.
+// Lazy seeds and command-only explanations do not authorize any edit.
+async function codeActionTargetProblem(
+  ctx: ServerContext, operation: SemanticRuntimeLspOperation, origin: string, action: CodeAction,
+): Promise<boolean> {
+  if (!action.edit) return false;
+  const reason = await sourceEditTargetProblem(ctx, operation, origin, action.edit);
+  if (!reason) return false;
+  operation.deferEffect({ kind: "log", level: "warn", message: `[codeAction] skipped unsafe edit: ${reason}` });
+  return true;
 }
 
 function refusedResolvedCodeAction(
@@ -627,14 +639,26 @@ export function registerFeatureHandlers(ctx: ServerContext): void {
     }));
   ctx.connection.onCodeAction((params, token) => documentRequest(ctx, "codeAction", token, params.textDocument.uri,
     () => null,
-    (guard) => handleCodeAction(ctx, params, guard)));
+    async guard => {
+      const actions = await handleCodeAction(ctx, params, guard);
+      if (!actions || ctx.clientSupportsCodeActionResolveEdit) return actions;
+      const available: CodeAction[] = [];
+      for (const action of actions) {
+        if (!await codeActionTargetProblem(ctx, guard, params.textDocument.uri, action)) available.push(action);
+      }
+      return available.length ? available : null;
+    }));
   ctx.connection.onCodeActionResolve((action, token) => {
     const uri = semanticRuntimeTemplateCodeActionResolveData(action.data)?.textDocument.uri;
     return uri == null
       ? request(ctx, "codeAction/resolve", token, undefined, (guard) => handleCodeActionResolve(ctx, action, guard))
       : documentRequest(ctx, "codeAction/resolve", token, uri,
           () => refusedResolvedCodeAction(action, "semanticPlanNoLongerMatches"),
-          (guard) => handleCodeActionResolve(ctx, action, guard));
+          async guard => {
+            const resolved = await handleCodeActionResolve(ctx, action, guard);
+            return await codeActionTargetProblem(ctx, guard, uri, resolved)
+              ? refusedResolvedCodeAction(action, "editMappingFailed") : resolved;
+          });
   });
   ctx.connection.onDocumentSymbol((params, token) =>
     isScriptDocument(params.textDocument)

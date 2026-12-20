@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -59,17 +59,26 @@ function fixture() {
       schema: AURELIA_WORKSPACE_EDIT_TRANSACTION_SCHEMA, documents: [open, closed],
     },
   };
-  const check = (whileReading?: () => void) => workspaceEditTransactionMismatches({
-    Uri: { parse },
-    workspace: {
-      textDocuments: documents,
-      fs: { readFile: async (uri: ReturnType<typeof parse>) => {
-        whileReading?.();
-        return readFile(uri.fsPath);
-      } },
-    },
-  } as never, edit);
-  return { check, root, source, changes, open, closed, buffer, documents, text };
+  const check = (whileReading?: () => void, duringAliasScan?: () => void) => {
+    let reads = 0;
+    return workspaceEditTransactionMismatches({
+      Uri: { parse },
+      workspace: {
+        get textDocuments() {
+          // On the second read the validator has already captured its initial
+          // buffers and is about to resolve the current list of physical paths.
+          const snapshot = [...documents];
+          if (++reads === 2) duringAliasScan?.();
+          return snapshot;
+        },
+        fs: { readFile: async (uri: ReturnType<typeof parse>) => {
+          whileReading?.();
+          return readFile(uri.fsPath);
+        } },
+      },
+    } as never, edit);
+  };
+  return { check, root, source, changes, open, closed, buffer, documents, text, edit };
 }
 
 test("validates mixed open and closed UTF-16 ranges without normalizing the disk revision", async () => {
@@ -142,4 +151,66 @@ test("a real alias opened during disk verification vetoes the edit, unlike a vir
   const uri = parse(pathToFileURL(path.join(alias, "card.html")).href);
   expect(await check(() => documents.push({ ...buffer, uri })))
     .toContainEqual(expect.stringContaining("aliases an open document"));
+});
+
+test.each([
+  ["unversioned mapping", "versioned documentChanges"],
+  ["resource operation", "resource operation"],
+  ["unknown schema", "no supported Aurelia transaction"],
+  ["invalid version", "no supported Aurelia transaction"],
+  ["invalid receipt URI", "transaction document URI is invalid"],
+  ["invalid edit URI", "edit target URI is invalid"],
+  ["bad digest", "invalid content revision"],
+  ["missing identity", "no physical identity"],
+  ["missing receipt", "has no transaction snapshot"],
+  ["extra receipt", "has no edit target"],
+  ["duplicate receipt", "duplicate document identity"],
+  ["duplicate target", "duplicate one edit target identity"],
+  ["shared physical identity", "alias the same physical source"],
+  ["physical retarget", "physical identity changed"],
+])("vetoes contradictory transactions: %s", async (defect, message) => {
+  const { edit, changes, open, closed, check } = fixture();
+  const transaction = edit.aureliaWorkspaceEditTransaction;
+  switch (defect) {
+    case "unversioned mapping": Object.assign(edit, { changes: {} }); break;
+    case "resource operation": Object.assign(changes[0]!, { kind: "delete", uri: open.uri }); break;
+    case "unknown schema": Object.assign(transaction, { schema: "next" }); break;
+    case "invalid version": open.version = -1; break;
+    case "invalid receipt URI": closed.uri = "not a URI"; break;
+    case "invalid edit URI": changes[0]!.textDocument.uri = "not a URI"; break;
+    case "bad digest": open.contentRevision = "sha256:123"; break;
+    case "missing identity": Object.assign(closed, { physicalPath: null }); break;
+    case "missing receipt": transaction.documents.pop(); break;
+    case "extra receipt": changes.pop(); break;
+    case "duplicate receipt": transaction.documents.push({ ...open }); break;
+    case "duplicate target": changes.push({ ...changes[0]! }); break;
+    case "shared physical identity": closed.physicalPath = open.physicalPath; break;
+    case "physical retarget": closed.physicalPath += ".old"; break;
+  }
+  expect(await check()).toContainEqual(expect.stringContaining(message));
+});
+
+test.each(["open", "closed"])("a missing %s file invalidates its physical evidence even with matching editor text", async state => {
+  const { check, open, closed } = fixture();
+  const failures = await check(() => unlinkSync(fileURLToPath((state === "closed" ? closed : open).uri)));
+  expect(failures).toContainEqual(expect.stringContaining("physical identity is no longer readable"));
+  if (state === "closed") expect(failures).toContainEqual(expect.stringContaining("is no longer readable"));
+});
+
+test.each(["editor", "duplicate", "virtual"])("notices a late %s after the alias scan has taken its file list", async state => {
+  const { check, buffer, documents, root } = fixture();
+  const uri = parse(pathToFileURL(path.join(root, "late.ts")).href);
+  if (state === "virtual") uri.scheme = "git";
+  const failures = await check(undefined, () => documents.push({ ...buffer, uri: state === "duplicate" ? buffer.uri : uri }));
+  if (state === "virtual") expect(failures).toEqual([]);
+  else expect(failures).toContainEqual(expect.stringContaining(state === "duplicate" ? "multiple open editors" : "open document set changed"));
+});
+
+test.each(["open", "closed"])("a second link to a planned %s target cannot silently redirect another source", async state => {
+  const { check, open, closed, root } = fixture();
+  const peer = path.join(root, "peer.ts");
+  expect(await check(() => linkSync(fileURLToPath((state === "closed" ? closed : open).uri), peer)))
+    .toContainEqual(expect.stringContaining("physical"));
+  unlinkSync(peer);
+  expect(await check()).toEqual([]);
 });

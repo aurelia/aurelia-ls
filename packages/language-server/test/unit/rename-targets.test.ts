@@ -1,4 +1,4 @@
-import { realpathSync, rmSync, symlinkSync } from "node:fs";
+import { linkSync, realpathSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
 import type { ServerContext } from "../../src/context.js";
@@ -36,6 +36,11 @@ test("edits need one owner and a physical target in that app, not just a readabl
           }],
         },
       });
+    expect(await check("app/allowed.html")).toBeNull();
+    const linked = path.join(root, "sibling/peer.html");
+    linkSync(path.join(root, "app/allowed.html"), linked);
+    expect(await check("app/allowed.html")).toContain("hard links");
+    unlinkSync(linked);
     expect(await check("app/allowed.html")).toBeNull();
     expect(await check("app/new.html", 1)).toBeNull();
     expect(await check("app/excluded/file.html")).toContain("outside this project");

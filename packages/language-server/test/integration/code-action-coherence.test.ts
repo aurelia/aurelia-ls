@@ -23,6 +23,7 @@ const helloWorldFixture = path.join(repoRoot, "fixtures", "hello-world");
 type ProtocolCodeAction = {
   readonly title: string;
   readonly edit?: RenameResult;
+  readonly command?: unknown;
   readonly data?: unknown;
 };
 
@@ -47,6 +48,23 @@ test("code-action resolve re-plans shifted targets and refuses an obsolete prepa
     const actions = await waitForCodeActions(connection, template.uri, position);
     expect(actions).toHaveLength(1);
     expect(actions[0]?.edit).toBeUndefined();
+
+    // Neither a changed caption nor a command attached to an otherwise
+    // applicable seed may ride back with the newly resolved edit.
+    for (const extra of [{ title: "Something else" }, { command: { title: "Stale", command: "stale" } }]) {
+      const stale = await connection.sendRequest("codeAction/resolve", { ...actions[0], ...extra }) as ProtocolCodeAction;
+      expect(stale.edit).toBeUndefined();
+      expect(stale.command).toBeUndefined();
+    }
+
+    // No source byte or open-document version changes. realpath alone is
+    // not proof that writing this path would only affect this component.
+    const peer = path.join(fixture, "peer.txt");
+    fs.linkSync(fileURLToPath(viewModel.uri), peer);
+    const aliased = await connection.sendRequest("codeAction/resolve", actions[0]) as ProtocolCodeAction;
+    expect(aliased.edit).toBeUndefined();
+    expect(aliased.data).toMatchObject({ semanticRuntime: { resolve: { refusal: { kind: "editMappingFailed" } } } });
+    fs.unlinkSync(peer);
 
     const refactorActions = await connection.sendRequest("textDocument/codeAction", {
       textDocument: { uri: template.uri },

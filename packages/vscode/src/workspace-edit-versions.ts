@@ -1,4 +1,4 @@
-import { realpath } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import {
   AURELIA_WORKSPACE_EDIT_TRANSACTION_SCHEMA,
@@ -125,8 +125,21 @@ export async function workspaceEditTransactionMismatches(
     const key = documentUriIdentityKey(vscode, document.uri);
     if (key != null && !paths.has(key)) paths.set(key, document.uri);
   }
-  const physicalPaths = new Map(await Promise.all([...paths].map(async ([key, uri]) =>
-    [key, await physicalPathForUri(vscode, uri)] as const)));
+  const physicalPaths = new Map(await Promise.all([...paths].map(async ([key, uri]) => {
+    const physical = await physicalPathForUri(vscode, uri);
+    // realpath cannot detect another directory entry for the same file.
+    // Inspect targets only, not the contents of every open editor.
+    const target = targets.get(key);
+    if (physical != null && target) {
+      try {
+        const file = await stat(vscode.Uri.parse(target.uri).fsPath);
+        if (!file.isFile() || file.nlink !== 1) mismatches.push(`${target.uri} is not a unique physical file`);
+      } catch {
+        mismatches.push(`${target.uri} physical identity is no longer readable`);
+      }
+    }
+    return [key, physical] as const;
+  })));
   const current = new Map<string, TextDocument>();
   for (const document of vscode.workspace.textDocuments) {
     const key = documentUriIdentityKey(vscode, document.uri);

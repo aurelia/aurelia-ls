@@ -1,5 +1,5 @@
 import path from "node:path";
-import { realpathSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import type { ServerContext } from "../context.js";
 import type { ProtocolWorkspaceEdit } from "../protocol.js";
 import type { SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-session.js";
@@ -12,9 +12,18 @@ export async function renameTargetProblem(
   origin: string,
   edit: ProtocolWorkspaceEdit,
 ): Promise<string | null> {
+  if (!edit.aureliaRename) return "The rename has no verifiable project evidence.";
+  return sourceEditTargetProblem(ctx, operation, origin, edit);
+}
+
+export async function sourceEditTargetProblem(
+  ctx: ServerContext,
+  operation: SemanticRuntimeLspOperation,
+  origin: string,
+  edit: ProtocolWorkspaceEdit,
+): Promise<string | null> {
   const { owners } = (await operation.authoredSourceOwnership(origin)).value;
   if (owners.length !== 1) return "The selected source does not have a unique Aurelia project.";
-  if (!edit.aureliaRename) return "The rename has no verifiable project evidence.";
   return projectEditTargetProblem(ctx, operation, owners[0]!, edit);
 }
 
@@ -46,6 +55,14 @@ export async function projectEditTargetProblem(
     const expected = path.join(physicalRoot, path.relative(projectRootDir, file));
     if (physicalPath != null) {
       if (!documentUris.sameDocument(expected, physicalPath)) return `The target ${uri} is a physical alias.`;
+      // Another hard link survives realpath and could let a text edit
+      // affect a sibling source, including one outside the project.
+      try {
+        const info = statSync(file);
+        if (!info.isFile() || info.nlink !== 1) return `The target ${uri} is not a regular file or has other hard links.`;
+      } catch {
+        return "The target file is no longer available.";
+      }
     } else {
       try {
         if (documentUris.sameDocument(path.dirname(expected), realpathSync.native(path.dirname(file)))) continue;
