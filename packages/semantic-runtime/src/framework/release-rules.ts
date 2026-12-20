@@ -1,5 +1,6 @@
 import { frameworkInstallation } from './installation.js';
 import {
+  FREEZE_PROFILE,
   frameworkRevision,
   isRouterRedesignProfile,
   publishedFrameworkTarget,
@@ -290,6 +291,23 @@ export function frameworkRules(
   });
 }
 
+/** A target is a reading, not permission to change source. A freeze user
+ * can replace a config, compiler and its helper in three different saves.
+ * Require the implementing chain of this app, including dev variants of
+ * both spelling owners, before dependent references are safe to edit. */
+function hasFrozenSpelling(packages: readonly SemanticFrameworkPackage[]): boolean {
+  const edges = packages.filter(row => row.kind !== 'type' && row.role === 'compiler');
+  const compilers = edges.filter(row => row.specifier === compiler || row.name === compiler);
+  const helpers = edges.filter(row => row.specifier === '@aurelia/kernel'
+    && compilers.some(parent => parent.runtimeFile === row.importer));
+  const selectors = edges.filter(row => row.specifier === html || row.name === html || row.name === 'aurelia');
+  return compilers.length > 0 && compilers.every(row => helpers.some(helper => helper.importer === row.runtimeFile))
+    && [...compilers, ...helpers].every(row => row.build?.variantFiles != null)
+    && [...compilers, ...helpers, ...selectors].every(row => row.status === 'resolved' && row.version === '2.0.0-rc.2'
+      && !row.viteRemap && !row.viteAliasRisk && !row.previewRequest && !row.build?.variantIssues?.length
+      && row.build?.matches.includes(FREEZE_PROFILE));
+}
+
 function selectRule(
   id: RuleId,
   profile: SemanticFrameworkProfile,
@@ -308,6 +326,12 @@ function selectRule(
   if (effective !== 'installed') {
     enabled = releases[effective][id];
     basis = semanticFrameworkProfileLabel(effective) + ' (explicit)';
+    if (effective === FREEZE_PROFILE && id === 'let-underscores' && !hasFrozenSpelling(packages)) {
+      return Object.freeze({
+        ...describeRule(id, enabled, effective, basis + '. The installed compiler chain does not verify this preview for editing'),
+        unverifiedTarget: true,
+      });
+    }
   } else if (owners === router) {
     // The compiler worlds precede DI. Neither a router decorator nor an
     // arbitrary combination of package edges establishes a registration.
@@ -417,7 +441,7 @@ function summarize(
 ): SemanticFrameworkSelection {
   const unknown = selected.filter(row => row.state === 'unknown').length;
   const label = semanticFrameworkProfileLabel(profile);
-  const { versions, preview, multipleCopies, conflicts, unverified } = frameworkInstallation({ packages });
+  const { versions, preview, multipleCopies, conflicts, unverified, freezeEntries } = frameworkInstallation({ packages });
   const installed = versions.length > 1 ? 'Mixed installed versions' : versions.length === 0
     ? 'No established installed version' : (preview || conflicts || unverified ? 'Advertised version ' : 'Installed ') + versions[0];
   return Object.freeze({
@@ -426,6 +450,7 @@ function summarize(
     summary: label + '. ' + installed + '; ' + unknown + ' of ' + selected.length + ' rules unresolved.'
       + (packages.some(row => row.viteRemap) ? ' Vite aliases may redirect imports. Check the build and dev server.' : '')
       + (preview ? ' A dependency requests a PR build. Check the actual revision; the manifest version may describe an older release.' : '')
+      + (freezeEntries ? ' Selected JS entries matching only ' + FREEZE_PROFILE + ': ' + freezeEntries + '.' : '')
       + (conflicts ? ' Some implementations differ from the advertised release. Check the owning importers.' : '')
       + (multipleCopies.length === 0 ? '' : ' Found multiple physical copies of ' + multipleCopies.join(', ') + '. Check which modules the build loads.')
       + (profile === 'installed' ? '' : ' Explicit interpretation; installation unchanged.')

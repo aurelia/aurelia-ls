@@ -143,6 +143,23 @@ test('a rule can describe the selected compiler without authorizing edits under 
   expect(frameworkRules(two, [redirected]).find(row => row.id === 'let-underscores')!.state).toBe('enabled');
 });
 
+test('explicit freeze spelling follows only its own verified compiler and conditional kernel files', () => {
+  const pkg = (name: string, importer: string): SemanticFrameworkPackage => ({
+    ...edge(name, importer), version: two, build: { ...probe(name, two, FREEZE_PROFILE)!, variantFiles: ['dev.js'] },
+  });
+  const selected = pkg(compiler, 'app');
+  const helper = pkg(kernel, selected.runtimeFile!);
+  const allow = (...packages: SemanticFrameworkPackage[]) =>
+    !frameworkRules(FREEZE_PROFILE, packages).find(row => row.id === 'let-underscores')!.unverifiedTarget;
+  expect(allow(selected, helper)).toBe(true);
+  expect(allow(selected, edge(kernel, helper.importer))).toBe(false);
+  expect(allow(selected, { ...helper, importer: 'somewhere else' })).toBe(false);
+  expect(allow(selected, { ...helper, build: { ...helper.build!, variantIssues: ['dev.js'] } })).toBe(false);
+  expect(allow(selected, helper, { ...pkg('aurelia', 'app'), viteAliasRisk: 'serve' })).toBe(false);
+  expect(allow(selected, helper, { ...edge(compiler, 'sibling'), role: 'other' })).toBe(true);
+  expect(allow()).toBe(false);
+});
+
 test('a review notes conditional drift without replacing active rules or claiming the other entry ran', () => {
   const selected = edge(compiler, 'app');
   const current = selectFramework('installed', [selected, { ...selected, importer: 'sibling' }]);
