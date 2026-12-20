@@ -159,13 +159,13 @@ class FrameworkLinkPackageReader {
     return {
       packageRoot: this.packageRoot,
       packageName: this.request.packageName,
-      version: packageIdentity.version as string,
-      manifestSha256: manifestSha256 as string,
-      buildPolicySha256: buildPolicySha256 as string,
-      sourceSetSha256: sourceSet.sha256 as string,
+      version: packageIdentity.version,
+      manifestSha256,
+      buildPolicySha256,
+      sourceSetSha256: sourceSet.sha256,
       internalDependencies: dependencies,
       standardEntry,
-      linkEntry: entry!.resolvedId,
+      linkEntry: entry.resolvedId,
       modules,
     };
   }
