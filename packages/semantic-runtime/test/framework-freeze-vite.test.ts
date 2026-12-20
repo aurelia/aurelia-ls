@@ -4,7 +4,7 @@ import path from 'node:path';
 import { expect, test } from 'vitest';
 
 import { semanticRuntimeAnalysisReceiptFor } from '../src/api/analysis-receipt.js';
-import { assessFrameworkMigration } from '../src/api/migration-assessment.js';
+import { assessFrameworkMigration, type SemanticMigrationRow } from '../src/api/migration-assessment.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { FREEZE_PROFILE, type SemanticFrameworkProfile, type SemanticFrameworkSelection } from '../src/framework/versions.js';
 import { metadataInstall } from './framework-package-fixture.js';
@@ -65,6 +65,7 @@ async function app(initial: Readonly<Record<string, string>> = {}) {
   });
   const projectKey = runtime.workspace.projects[0]!.projectKey;
   return {
+    workspaceRoot,
     configure, put, remove, install,
     compare: (compareTo: SemanticFrameworkProfile = FREEZE_PROFILE) => runtime.frameworkReport({ projectKey, compareTo }),
     close() {
@@ -76,6 +77,27 @@ async function app(initial: Readonly<Record<string, string>> = {}) {
 
 function sites(selection: SemanticFrameworkSelection) {
   return selection.observations.filter(row => row.rule === assetRule);
+}
+
+// Do not take the expected source or direction from the raw report: a
+// projection can be internally consistent while pointing at another file.
+function checkAsset(
+  root: string, rows: readonly SemanticMigrationRow[], toPlugin: boolean, placement?: string,
+) {
+  const url = 'wide%20image.svg';
+  const start = markup.indexOf(url);
+  const legacy = expect.stringContaining('No built-in template asset pass');
+  const imported = expect.stringContaining('URL import relative to the template');
+  expect(rows.filter(row => row.source?.start === start && row.placement?.key === placement)).toEqual([
+    expect.objectContaining({
+      rule: assetRule, status: 'changed',
+      source: { filePath: path.join(root, html), start, end: start + url.length },
+      before: toPlugin ? legacy : imported,
+      after: toPlugin ? imported : legacy,
+      why: expect.stringContaining('relative URL'),
+      review: expect.stringContaining('deployed base'),
+    }),
+  ]);
 }
 
 test('the frozen preset processes static template URLs, not bindings or every discovered HTML file', async () => {
@@ -97,13 +119,16 @@ test('the frozen preset processes static template URLs, not bindings or every di
       const review = assessFrameworkMigration(answer).rows.filter(row => row.rule === assetRule);
       expect(review).toHaveLength(rows.length);
       expect(review.every(row => row.status === 'changed' && row.area === 'conventions')).toBe(true);
+      checkAsset(fixture.workspaceRoot, review, true);
       expect(answer.value.changes.find(row => row.rule === modeRule)?.after).toContain('production build');
       const hook = answer.value.changes.find(row => row.rule === 'vite-hmr-command');
       expect(hook?.before).toContain('unless NODE_ENV');
       expect(hook?.after).toContain('for serve, not build');
     }
     fixture.put('aurelia.project.json', { version: 2, frameworkProfile: FREEZE_PROFILE });
-    const reverse = fixture.compare(rc2).value;
+    const rollback = fixture.compare(rc2);
+    checkAsset(fixture.workspaceRoot, assessFrameworkMigration(rollback).rows, false);
+    const reverse = rollback.value;
     expect(reverse.active.profile).toBe(FREEZE_PROFILE);
     expect(reverse.changes.filter(row => row.rule === assetRule)).toHaveLength(7);
     expect(fixture.compare().value.changes).toEqual([]);
@@ -178,6 +203,7 @@ test('the selected Vite invocation owns mode and HTML reach, not a dormant impor
     expect(fixture.compare().value.changes.find(row => row.rule === modeRule)).toBeUndefined();
     fixture.configure('({command})=>({plugins:[au({templateAssets:command==="build"})]})');
     const split = assessFrameworkMigration(fixture.compare()).rows.filter(row => row.rule === assetRule);
+    checkAsset(fixture.workspaceRoot, split, true, 'vite:build');
     expect(split.filter(row => row.placement?.key === 'vite:build' && row.status === 'changed')).toHaveLength(7);
     expect(split.filter(row => row.placement?.key === 'vite:serve' && row.status === 'unchanged')).toHaveLength(7);
     expect(split.every(row => row.placement?.filePath.endsWith('vite.config.ts'))).toBe(true);
