@@ -43,3 +43,82 @@ helper breaks two views without breaking the link. Fixing the list
 leaves the detail page blank where the project name should be. The test
 also rejects a malformed template and requires the same watcher to
 recover without restarting.
+
+## Why does the wrong shift still answer?
+
+The dispatch app always imports `@dispatch/shift`. Its package link can
+point to the regular crew or the night crew. One shows Alex and **North**;
+the other shows Noah and **Coast**. The two forms use the same component
+name, and a read of `trips[0]` starts at the same offset in both templates.
+
+Try this in one retained MCP session:
+
+1. Ask for the first page of migration findings for the active template.
+2. Point the link at the night crew. Don't edit either source file.
+3. Ask for the next page using the cursor from step 1.
+
+A **new** request about the old template can legitimately say it is no
+longer part of the app. A request to **continue** the old result must
+say the page is no longer valid. Both responses might have zero rows.
+
+### Run a history
+
+Use the repository's built RC.2 framework control and build the local
+tools. No published extension, LLM or network service is involved. Run
+from the repository root:
+
+~~~sh
+node node_modules/typescript/bin/tsc -b packages/semantic-runtime packages/language-server packages/mcp
+node scripts/application-histories/explore.mjs --profile migration --actions hold,night,page
+node scripts/application-histories/explore.mjs --profile semantic --seed 94 --steps 8 --out dispatch.json
+~~~
+
+Each trial has its own temporary workspace. The runner changes real
+directory links and files. A separate Node process matters: even a
+new `createRequire` in a long-lived process can remember the old target.
+
+| Profile | What an observation checks | Additional actions |
+|---|---|---|
+| `semantic` | Compare a retained session with a clean process that reaches the same files by a canonical route. Check the physical reader, missing input and selected project independently. | — |
+| `migration` | Follow a real SDK cursor and compare with a fresh request. | `hold`, `page` |
+| `editor` | Keep an editor open across a link change. Check the original document's identity, draft and recovery through LSP. | `open`, `draft`, `close` |
+| `topology` | Retire obsolete dependencies when a project changes name and starts extending a different compiler configuration. | `extend`, `undoExtend` |
+| `browser` | Bundle with Vite and submit the selected app in Chromium. Check the actual module, visible values and submitted route. Requires the [browser prerequisites](../../packages/aot-assurance/README.md). | — |
+
+The [shared moves](dispatch.mjs) are `night`, `day`, `detach`, `rename` /
+`undoRename` (night controller), `repair` / `undoRepair` (night template),
+`rekey` / `undoRekey` (night package name), and `preserve` / `follow`
+(Vite symlink policy). A change in the inactive package needn't invalidate
+an active view. `inspect` asks the observer to read the current state.
+`restart` drops session state, including issued pages or editor drafts;
+it doesn't undo a save. The browser profile checks fresh builds, **not**
+a long-lived Vite watch process.
+
+### Find a smaller example
+
+The generator takes a numeric seed. `--count 3` runs that seed and the
+next two. For comparisons across revisions keep the JSON report: a seed
+identifies choices in a particular generator, while the report stores
+the exact actions. `--out` requires a new path; without it the report goes
+to stdout. For example, replay the earlier report after rebuilding the
+tools:
+
+~~~sh
+node scripts/application-histories/explore.mjs --replay dispatch.json --out after.json
+~~~
+
+On failure the runner tries deleting chunks and then individual steps.
+It starts each attempt from scratch. Removing `hold` can't prove that an
+expired `page` works: that sequence is invalid. A different failure doesn't
+count either. Use `--replay failing.json --smallest` for verified reductions
+only. A **minimal** result means no one remaining action could be removed
+while preserving that exact failure. It needn't be the shortest possible
+sequence.
+
+The default reduction budget is 96 replays, with two confirmations. Use
+`--max-trials` to bound expensive runs or `--no-reduce` for an initial
+survey. A changing outcome, missing observation, unavailable runtime or
+exhausted budget does not establish a minimal failure. Inspect the trial
+ledger and the actual effects before turning a finding into a regression
+test. A failing or unavailable run exits nonzero; that's also true when
+the reduction succeeds.
