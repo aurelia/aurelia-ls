@@ -72,3 +72,35 @@ test('compares the i18n text writer only for rendered targets with static tag-sh
     runtime.retireWorkspaceIncarnation();
   }
 }, 90_000);
+
+test('review HTML comments and escaped interpolation only at their admitted text consumers', async () => {
+  const sources = new MutableProjectSourceOverlay();
+  const catalog = script.replace("plain: 'A < B'", "plain: 'A<!-- row -->B', name: 'Hello {{name}}', raw: '{{- name}}'");
+  const text = '<p t="name" t-params.bind="{ name: customerName }"></p>';
+  const cases = [
+    '<p t="plain"></p>', text,
+    '<p t="name"></p>',
+    '<p t="[html]name" t-params.bind="{ name: customerName }"></p>',
+    '<p t="[prepend]name" t-params.bind="{ name: customerName }"></p>',
+    '<p t="[title]name" t-params.bind="{ name: customerName }"></p>',
+    '<p t="raw" t-params.bind="{ name: customerName }"></p>',
+  ].join('\n');
+  sources.write(entry, catalog);
+  sources.write(file, cases);
+  const runtime = await createSemanticRuntime({
+    workspaceRoot, projects: [{ rootDir: workspaceRoot, projectKey }],
+    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(sources)),
+  });
+  const changes = () => runtime.frameworkReport({ projectKey, compareTo: 'freeze-5ca34bb1f0' })
+    .value.changes.filter(r => r.rule === 'i18n-text');
+  try {
+    expect(changes().map(r => [r.filePath, cases.slice(r.start, r.end)])).toEqual([[file, 't="plain"'], [file, 't="name"']]);
+    expect(changes()[1]?.before).toContain('parsed as HTML');
+    expect(changes()[1]?.after).toContain('escaped');
+    expect(changes()[1]?.after).toContain('literal text');
+    sources.write(entry, catalog.replace('resources: {', 'interpolation: { escapeValue: false }, resources: {'));
+    expect(changes()).toHaveLength(0);
+    sources.write(entry, catalog.replace('{{name}}', 'customer'));
+    expect(changes().map(r => cases.slice(r.start, r.end))).toEqual(['t="plain"']);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 90_000);

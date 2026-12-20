@@ -30,5 +30,7 @@ export class I18nTranslationKey {
     readonly fieldProvenance: readonly FieldProvenance<I18nTranslationKeyField>[] = [],
     /** A concrete string contains a tag candidate or HTML character reference. Not a locale prediction. */
     readonly staticMarkup = false,
+    /** Simple escaped i18next placeholders in a verified catalog value. */
+    readonly escapedParameters: readonly string[] = [],
   ) {}
 }

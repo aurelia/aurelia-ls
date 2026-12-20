@@ -3,6 +3,7 @@ import ts from 'typescript';
 
 import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
 import type { ConfigurationRecognitionProjectResult } from '../configuration/configuration-recognition-project-pass.js';
+import { nullishExpressionKind } from '../evaluation/nullish-expression.js';
 import { isImportedValue } from '../evaluation/import-bindings.js';
 import { readEffectiveObjectProperty, unwrapExpression } from '../evaluation/ts-syntax.js';
 import { ExpressionParseResultKind } from '../expression/parse-result-algebra.js';
@@ -54,9 +55,10 @@ function observation(
 }
 
 const declarationMethods = new Set(['satisfies', 'on', 'ensure', 'ensureObject', 'ensureGroup', 'email', 'whenClosed']);
-const bodyMethods = new Set(['post', 'put', 'patch', 'delete', 'fetch', 'buildRequest']);
+const bodyMethods = new Set(['get', 'post', 'put', 'patch', 'delete', 'fetch', 'buildRequest']);
 const fetchModule = new Set(['@aurelia/fetch-client']);
 const dialogModule = new Set(['@aurelia/dialog']);
+const validationHtmlModule = new Set(['@aurelia/validation-html']);
 const validationModule = new Set(['@aurelia/validation']);
 
 // For Request inputs buildRequest ignores init. Do not infer the effective
@@ -66,10 +68,24 @@ function formBody(call: ts.CallExpression, method: string, owner: TypeSystemProj
   if (!input || !second || call.arguments.some(ts.isSpreadElement)) return null;
   const url = owner.readProgramTypeAtLocation(input);
   if (!url || !(url.flags & ts.TypeFlags.StringLike)) return null;
-  const direct = method === 'fetch' || method === 'buildRequest';
+  const direct = method === 'fetch' || method === 'buildRequest' || method === 'get';
   const options = direct ? second : third;
   const init = options && unwrapExpression(options);
-  if (init && (!ts.isObjectLiteralExpression(init) || readEffectiveObjectProperty(init, 'headers') !== undefined)) return null;
+  if (init && !ts.isObjectLiteralExpression(init)) return null;
+  if (init) {
+    // A known header bag can be unrelated to Content-Type. Preserve the
+    // old refusal for opaque bags, custom Headers and computed names.
+    const headers = readEffectiveObjectProperty(init, 'headers');
+    if (headers !== undefined && (!headers || !ts.isObjectLiteralExpression(headers)
+      || headers.properties.some(item => !ts.isPropertyAssignment(item)
+        || !(ts.isStringLiteralLike(item.name) || ts.isIdentifier(item.name))
+        || item.name.text.toLowerCase() === 'content-type' || item.name.text === '__proto__'))) return null;
+    if (direct) {
+      // get() forwards init unchanged; Request rejects GET/HEAD bodies.
+      const verb = readEffectiveObjectProperty(init, 'method');
+      if (!verb || !ts.isStringLiteralLike(verb) || !['POST', 'PUT', 'PATCH', 'DELETE'].includes(verb.text.toUpperCase())) return null;
+    }
+  }
   const body = direct && init ? readEffectiveObjectProperty(init, 'body') : second;
   if (!body) return null;
   const symbol = owner.readProgramTypeAtLocation(body)?.getSymbol();
@@ -206,6 +222,21 @@ function pluginTypeSites(
   return rows;
 }
 
+// In ValidationController.validate the operation that builds the *new*
+// result set and the operation that replaces *old* results do not have
+// identical filters. Don't turn validate({}) into an edit to validate().
+function wholeFormCall(call: ts.CallExpression, owner: TypeSystemProject): 'bare' | 'object' | null {
+  if (call.arguments.length === 0) return 'bare';
+  if (call.arguments.length !== 1) return null;
+  const input = unwrapExpression(call.arguments[0]!);
+  if (nullishExpressionKind(input, owner) === 'undefined') return 'bare';
+  if (!ts.isObjectLiteralExpression(input)) return null;
+  if (input.properties.length === 0) return 'object';
+  const object = readEffectiveObjectProperty(input, 'object');
+  return input.properties.length === 1 && object && nullishExpressionKind(object, owner) === 'undefined'
+    ? 'object' : null;
+}
+
 /** A type-only import can establish a declaration contract, not service
  * registration. Runtime comparisons describe the package policy if used. */
 export function collectPluginSites(
@@ -283,12 +314,15 @@ export function collectPluginSites(
         return;
       }
       if (member.text === 'validate') {
-        if ((api === 'ValidationController' || api === 'IValidationController') && call.arguments.length === 0
-          && owns(method, '@aurelia/validation-html')) {
-          rows.push(observation(location, framework.rules, 'validation-object-results',
-            'Validating all rows can discard later results with the same property and rule, even for different objects.',
-            'Validating all rows keeps one result per object, property and rule.'));
-        }
+        if ((api !== 'ValidationController' && api !== 'IValidationController')
+          || !owns(method, '@aurelia/validation-html')) return;
+        const whole = wholeFormCall(call, owner);
+        if (!whole) return;
+        const history = whole === 'object'
+          ? ' An object argument can leave earlier errors in the retained results after another submission.' : '';
+        rows.push(observation(location, framework.rules, 'validation-object-results',
+          'The return value can discard later rows with the same property and rule, even for different objects.' + history,
+          'The return value keeps one result per object, property and rule.' + history));
         return;
       }
       if (member.text === 'withRetry' || bodyMethods.has(member.text)) {
@@ -298,7 +332,7 @@ export function collectPluginSites(
           const body = formBody(call, member.text, owner);
           if (body) rows.push(observation({ filePath, start: body.getStart(), end: body.end }, framework.rules, 'fetch-body-content-type',
             'A default Content-Type can override the browser’s header for FormData or URLSearchParams.',
-            'For FormData or URLSearchParams, the browser’s header takes precedence over a client default.'));
+            'For same-realm FormData or URLSearchParams passed here, the browser’s header takes precedence over a client default.'));
         }
         return;
       }
@@ -315,8 +349,8 @@ export function collectPluginSites(
           typedCloseResult(method)));
       } else if (api === 'PropertyRule' && member.text === 'email') {
         rows.push(observation(location, framework.rules, 'validation-email-deprecated',
-          'The email rule has no deprecation notice.',
-          'The email rule is deprecated and warns in development. Its regular expression is unchanged.',
+          'The email rule declaration has no deprecation notice.',
+          'The email rule declaration is deprecated. This does not establish a warning in the loaded development build.',
           ts.getJSDocDeprecatedTag(method) != null));
       } else if ((api === 'PropertyRule' && member.text === 'satisfies')
         || (api === 'ValidationRules' && ['on', 'ensure', 'ensureGroup', 'ensureObject'].includes(member.text))) {
@@ -352,12 +386,46 @@ export function collectPluginSites(
   return rows;
 }
 
-/** Only explicit hybrid triggers consume the first-validation state here.
- * A later static argument cannot stand in for a dynamic trigger. */
+function hybrid(value: unknown): boolean {
+  return value === 'changeOrBlur' || value === 'changeOrFocusout';
+}
+
+/** The registered customization, not a dormant callback or a different
+ * application's option, chooses the project default. Only admit a direct,
+ * unambiguous default assignment. Dynamic arguments remain independent. */
+export function configuresHybridValidation(
+  configuration: ConfigurationRecognitionProjectResult,
+  typeSystem: TypeSystemProject,
+): boolean {
+  const config = FrameworkRegistrationKind.ValidationHtmlConfiguration;
+  const steps = configuration.readObservations().flatMap(sequence => sequence.steps);
+  const registrations = steps.flatMap(step => step.executionOrdinal == null ? [] : step.registrationAdmissions)
+    .filter(row => row.registeredValue?.frameworkKind === config);
+  if (registrations.length !== 1 || configuration.readConfiguration().appRoots.length !== 1) return false;
+  const node = registrations[0]!.registeredValue?.node;
+  const step = steps.find(row => row.sourceNode === node && row.executionOrdinal != null);
+  if (!step || !node || !ts.isCallExpression(node) || node.arguments.length !== 1) return false;
+  const callback = unwrapExpression(node.arguments[0]!);
+  if (!(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) || callback.parameters.length !== 1) return false;
+  const body = callback.body;
+  const statement = ts.isBlock(body) && body.statements.length === 1 ? body.statements[0] : null;
+  const expr = !ts.isBlock(body) ? body : statement && ts.isExpressionStatement(statement) ? statement.expression : null;
+  if (!expr || !ts.isBinaryExpression(expr) || expr.operatorToken.kind !== ts.SyntaxKind.EqualsToken
+    || !ts.isPropertyAccessExpression(expr.left) || expr.left.name.text !== 'DefaultTrigger') return false;
+  const assignment = step.optionContributions.find(option => option.configurationKind === config
+    && option.optionPath.length === 1 && option.optionPath[0] === 'DefaultTrigger' && option.sourceNode === expr);
+  if (!assignment || !assignment.value.node) return false;
+  const value = unwrapExpression(assignment.value.node);
+  if (ts.isStringLiteralLike(value)) return hybrid(value.text);
+  const owner = typeSystem.forSourceFile(node.getSourceFile().fileName);
+  return ts.isPropertyAccessExpression(value) && hybrid(value.name.text)
+    && isImportedValue(value.expression, owner, validationHtmlModule, 'ValidationTrigger');
+}
 export function collectValidationTriggerSites(
   store: KernelStoreReadView & ProductDetailReadView,
   resource: TemplateResourceRuntimeAnalysisEmission,
   workspaceRootDir: string,
+  hybridDefault: boolean,
 ): SemanticFrameworkObservation[] {
   const rows: SemanticFrameworkObservation[] = [];
   const rules = resource.compilation.compilerWorld.frameworkRules;
@@ -366,7 +434,9 @@ export function collectValidationTriggerSites(
   for (const entry of expressionResourcePlan.behaviorEntries) {
     if (!(entry.builtInResource instanceof ValidationHtmlValidateBindingBehaviorResource) || entry.issue != null) continue;
     const trigger = entry.occurrence.expression.args[0];
-    if (trigger?.$kind !== 'PrimitiveLiteral' || (trigger.value !== 'changeOrBlur' && trigger.value !== 'changeOrFocusout')) continue;
+    if (trigger && trigger.$kind !== 'PrimitiveLiteral') continue;
+    const usesDefault = trigger?.value == null;
+    if (usesDefault ? !hybridDefault : !hybrid(trigger?.value)) continue;
     const bind = bindingBehavior.readApplicationsForPlanEntry(entry).find(app =>
       app.phase === RuntimeBindingBehaviorApplicationPhase.Bind && runtimeOperationMayBeReached(app.phaseReachability));
     if (!bind) continue;
@@ -375,10 +445,11 @@ export function collectValidationTriggerSites(
     const source = authoredSourceAddressForAnchorHandle(store, bind.sourceAddressHandle);
     if (source?.sourceFile == null || source.sourceSpan == null) continue;
     const { start, end } = source.sourceSpan;
+    const condition = usesDefault ? 'With the registered hybrid default, ' : 'If bound, ';
     rows.push(observation({ filePath: sourceFileAddressHostPath(workspaceRootDir, source.sourceFile), start, end },
       rules, 'validation-object-trigger',
-      'If bound, validating the same property on a different row can enable validation on change here.',
-      'If bound, the first validation must match this object and property. Switching the source resets the trigger state.'));
+      condition + 'validating the same property on a different row can enable validation on change here.',
+      condition + 'the first validation must match this object and property. Switching the source resets the trigger state.'));
   }
   return rows;
 }
@@ -413,7 +484,7 @@ export function collectVirtualRepeatSites(
           && effect.iterableExpressionProductHandle === instruction.iterableExpressionProductHandle);
       const iterator = observation(location, rules, 'virtual-repeat-observation',
         'The ordinary for command uses a property binding. A converter returning a copy can miss source collection mutations.',
-        'The dedicated forof command uses the virtual iterator renderer and observes the inner collection for wrapped iterables.');
+        'The dedicated forof command uses the virtual iterator renderer. A converter returning copies can retain inner collection observation; test switching to the original and back.');
       rows.push(observed || iterator.state === 'unknown' ? iterator : {
         ...iterator, state: 'unknown', value: 'unknown', message: 'Cannot verify the virtual iterator renderer for this declaration.',
       });
@@ -421,19 +492,43 @@ export function collectVirtualRepeatSites(
         'The virtual repeater can leave row views active after the list detaches.',
         'The virtual repeater deactivates rows on detach, retains them for reuse and disposes them on disposal.'));
 
-      // The option is static, not a bindable or a CSS declaration. A later
-      // numeric entry overrides an earlier one; zero is already the default.
+      // The constructor reads these options once. A command suffix
+      // does not establish a reactive option, and can hide a static gap.
       let gap = 0;
+      let dynamicGap = false;
+      let horizontal = false;
+      let dynamicLayout = false;
+      let variableHeight = false;
+      let variableWidth = false;
       for (const tailHandle of instruction.tailInstructionProductHandles) {
         const tail = store.readProductDetail(TemplateProductDetails.Instruction, tailHandle);
-        if (!(tail instanceof MultiAttrInstruction) || tail.target !== 'gap' || tail.command != null) continue;
-        const value = Number(tail.value);
-        if (value >= 0) gap = value;
+        if (!(tail instanceof MultiAttrInstruction)) continue;
+        if (tail.target === 'gap') {
+          if (tail.command != null) dynamicGap = true;
+          else if (Number(tail.value) >= 0) gap = Number(tail.value);
+          continue;
+        }
+        if (tail.target === 'layout') {
+          if (tail.command != null) dynamicLayout = true;
+          else if (tail.value === 'horizontal' || tail.value === 'vertical') horizontal = tail.value === 'horizontal';
+          continue;
+        }
+        if (tail.command != null || (tail.value !== 'true' && tail.value !== '1')) continue;
+        if (tail.target === 'variableHeight' || tail.target === 'variable-height') variableHeight = true;
+        if (tail.target === 'variableWidth' || tail.target === 'variable-width') variableWidth = true;
       }
       if (gap > 0 && Number.isFinite(gap)) {
-        rows.push(observation(location, rules, 'virtual-repeat-gap',
+        const row = observation(location, rules, 'virtual-repeat-gap',
           'The virtual repeater ignores the gap option.',
-          'The virtual repeater includes the static gap of ' + gap + ' pixels in its size and scroll calculations.'));
+          'The virtual repeater includes the static gap of ' + gap + ' pixels in its size and scroll calculations.');
+        rows.push(dynamicGap ? {
+          ...row, state: 'unknown', value: 'unknown', message: 'Check the effective gap. A command can compete with the static option.',
+        } : row);
+      }
+      if (!dynamicLayout && (horizontal ? variableWidth : variableHeight)) {
+        rows.push(observation(location, rules, 'virtual-repeat-measurement',
+          'The earlier repeater does not use this variable-size buffer calculation.',
+          'Variable-size rows can leave a trailing spacer when the final item is visible, even without an explicit gap.'));
       }
     }
   }

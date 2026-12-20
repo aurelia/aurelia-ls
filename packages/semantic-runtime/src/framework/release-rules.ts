@@ -93,6 +93,7 @@ const rules = {
   'dialog-when-closed': [dialog, 'Preserve dialog result types through whenClosed overloads (#2412).'],
   'dialog-cancel-target': [dialog, 'Ignore cancel events from descendants of the standard dialog (#2579).'],
   'virtual-repeat-gap': [virtual, 'Account for static gaps in virtual-repeat (#2409).'],
+  'virtual-repeat-measurement': [virtual, 'Calculate the trailing buffer for variable-size virtual rows (#2409).'],
   'virtual-repeat-observation': [virtual, 'Use a dedicated virtual repeater and observe inner collection changes (#2410).'],
   'virtual-repeat-detach': [virtual, 'Deactivate virtual rows on detach and dispose them with the repeater (#2573).'],
   'virtual-repeat-types': [virtual, 'Keep the virtual repeater declaration free of an unmet internal callback requirement (#2620).'],
@@ -215,6 +216,7 @@ const rc0 = {
   'dialog-when-closed': false,
   'dialog-cancel-target': false,
   'virtual-repeat-gap': false,
+  'virtual-repeat-measurement': false,
   'virtual-repeat-observation': false,
   'virtual-repeat-detach': false,
   'virtual-repeat-types': true,
@@ -315,6 +317,7 @@ const rc2 = {
   'validation-email-deprecated': true,
   'dialog-when-closed': true,
   'virtual-repeat-gap': true,
+  'virtual-repeat-measurement': true,
   'virtual-repeat-observation': true,
   // Only RC.2 introduced the iterator interface with the missing member.
   'virtual-repeat-types': false,

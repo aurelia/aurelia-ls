@@ -35,22 +35,23 @@ interface TranslationKeyPath {
   readonly key: string;
   readonly sourceNode: ts.Node;
   readonly staticMarkup: boolean;
+  readonly escapedParameters: readonly string[];
 }
 
 /** Translation-key catalog materialized from static I18nConfiguration init resources. */
 export class I18nTranslationCatalogProjectResult {
-  private readonly markupLocales = new Map<string, string[]>();
+  private readonly textCandidates = new Map<string, I18nTranslationKey[]>();
 
   constructor(
     readonly configuration: ConfigurationRecognitionProjectResult,
     readonly translationKeys: readonly I18nTranslationKey[],
   ) {
-    if (!translationKeys.some(key => key.staticMarkup) || !singleAdmittedResources(configuration)) return;
+    if (!translationKeys.some(key => key.staticMarkup || key.escapedParameters.length) || !singleAdmittedResources(configuration)) return;
     for (const entry of translationKeys) {
-      if (!entry.staticMarkup || entry.namespace !== 'translation' || !entry.locale) continue;
-      const locales = this.markupLocales.get(entry.key);
-      if (locales == null) this.markupLocales.set(entry.key, [entry.locale]);
-      else locales.push(entry.locale);
+      if ((!entry.staticMarkup && !entry.escapedParameters.length) || entry.namespace !== 'translation' || !entry.locale) continue;
+      const entries = this.textCandidates.get(entry.key);
+      if (entries == null) this.textCandidates.set(entry.key, [entry]);
+      else entries.push(entry);
     }
   }
 
@@ -59,11 +60,14 @@ export class I18nTranslationCatalogProjectResult {
   }
 
   /** Candidate catalog entries only; i18next owns locale selection, fallback and postprocessing. */
-  readMarkupLocales(key: string): readonly string[] {
-    return this.markupLocales.get(key) ?? [];
+  readMarkupLocales(key: string, parameters?: readonly (string | number)[]): readonly string[] {
+    const entries = this.textCandidates.get(key) ?? [];
+    return entries.filter(entry => parameters
+      ? entry.escapedParameters.some(name => parameters.includes(name))
+      : entry.staticMarkup).map(entry => entry.locale!);
   }
 
-  get hasMarkupCandidates(): boolean { return this.markupLocales.size !== 0; }
+  get hasMarkupCandidates(): boolean { return this.textCandidates.size !== 0; }
 }
 
 // Unlike completion, a behavior review cannot borrow keys from another app or an unused customization.
@@ -285,6 +289,7 @@ function translationKeySeedsFromNamespace(
     locale,
     namespace,
     staticMarkup: reviewMarkup && path.staticMarkup,
+    escapedParameters: reviewMarkup ? path.escapedParameters : [],
     sourceFile: path.sourceNode.getSourceFile() ?? sourceFile,
     sourceFileAddressHandle,
     sourceNode: path.sourceNode,
@@ -301,9 +306,13 @@ function translationKeyPaths(
       ? []
       : [{
           key: prefix.join('.'), sourceNode,
+          // Only simple escaped names. Nested translations, formatting and
+          // deliberately unescaped {{- name}} have different contracts.
+          escapedParameters: value.kind === EvaluationValueKind.String && !value.value.includes('$t(')
+            ? Array.from(value.value.matchAll(/\{\{\s*([a-z_$][\w$]*)\s*\}\}/giu), match => match[1]!) : [],
           staticMarkup: value.kind === EvaluationValueKind.String
             && !value.value.includes('{{') && !value.value.includes('$t(')
-            && (/<[a-z][a-z0-9-]*(?:\s[^<>]*)?\/?>/iu.test(value.value)
+            && (/<!--[\s\S]*?-->/u.test(value.value) || /<[a-z][a-z0-9-]*(?:\s[^<>]*)?\/?>/iu.test(value.value)
               // RC text passes through a div's innerHTML. A literal ampersand
               // is not enough: only a recognized character reference decodes.
               || (value.value.includes('&') && decodeHTML(value.value) !== value.value)),
@@ -313,7 +322,7 @@ function translationKeyPaths(
     const node = value.node ?? sourceNode;
     return prefix.length === 0 || node == null
       ? []
-      : [{ key: prefix.join('.'), sourceNode: node, staticMarkup: false }];
+      : [{ key: prefix.join('.'), sourceNode: node, staticMarkup: false, escapedParameters: [] }];
   }
   return [...value.properties.entries()].flatMap(([name, property]) =>
     translationKeyPaths(property.value, [...prefix, name], property.node)
@@ -337,7 +346,7 @@ function uniqueTranslationKeySeeds(
     const key = `${seed.locale ?? ''}\0${seed.namespace ?? ''}\0${seed.key}`;
     const first = unique.get(key);
     // Preserve completion provenance, but do not assume which duplicate (e.g. nested vs dotted) would win.
-    unique.set(key, first == null ? seed : { ...first, staticMarkup: false });
+    unique.set(key, first == null ? seed : { ...first, staticMarkup: false, escapedParameters: [] });
   }
   return [...unique.values()].sort((left, right) =>
     (left.locale ?? '').localeCompare(right.locale ?? '')

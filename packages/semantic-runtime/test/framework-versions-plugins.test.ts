@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test } from 'vitest';
@@ -38,7 +38,7 @@ ambiguous.whenClosed();
 `;
 const declarations = [
   'product of products; item-height: 50; gap: 10',
-  'item of products; gap: 0',
+  'item of products; gap: 0; variable-height: true',
   'x of products; gap.bind: spacing',
 ] as const;
 const markup = [
@@ -124,8 +124,12 @@ test('compare admitted virtual iterator lowering and plugin declarations, not si
         (site.filePath === entry ? script : markup).slice(site.start, site.end)).sort();
       expect(labels('validation-typed-rules')).toEqual(['ensure', 'satisfies']);
       expect(labels('validation-email-deprecated')).toEqual(['email']);
+      const email = sites.find(row => row.rule === 'validation-email-deprecated');
+      expect(email?.message).toContain('declaration');
+      expect(email?.message).not.toContain('warns in development');
       expect(labels('dialog-when-closed')).toEqual(["'whenClosed'", 'whenClosed']);
       expect(labels('virtual-repeat-gap')).toEqual([declarations[0]]);
+      expect(labels('virtual-repeat-measurement')).toEqual([declarations[1]]);
       expect(labels('virtual-repeat-observation')).toEqual([...declarations].sort());
       expect(labels('virtual-repeat-detach')).toEqual([...declarations].sort());
       expect(labels('virtual-repeat-types')).toEqual(['VirtualRepeat']);
@@ -154,7 +158,7 @@ test('compare admitted virtual iterator lowering and plugin declarations, not si
     const preview = runtime.frameworkReport({ projectKey, compareTo: '2.0.0-rc.1' });
     const review = assessFrameworkMigration(preview);
     expect(review.rows.filter(row => row.rule.startsWith('virtual-repeat-')).map(row => row.status))
-      .toEqual(Array(8).fill('unknown'));
+      .toEqual(Array(9).fill('unknown'));
     expect(review.rows.find(row => row.rule === 'validation-email-deprecated')?.status).toBe('changed');
     expect(app.isCurrent()).toBe(false);
 
@@ -199,7 +203,31 @@ test('type-only imports and re-exports review the exact renderer without selecti
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 90_000);
 
-test('review each plugin at its owned use, not a local namesake, opaque body, inactive configuration or an explicit header', async () => {
+// The link: packages under aurelia/ are siblings, not an installed
+// validation dependency graph. Give validation-html its real dependency
+// without borrowing a global checkout alias or changing either checkout.
+function installValidationFixture(root: string) {
+  const local = path.resolve(import.meta.dirname, '../node_modules/@aurelia');
+  const scope = path.join(root, 'node_modules/@aurelia');
+  mkdirSync(scope, { recursive: true });
+  for (const name of ['runtime-html', 'ui-virtualization', 'kernel', 'dialog', 'validation', 'fetch-client']) {
+    symlinkSync(realpathSync.native(path.join(local, name)), path.join(scope, name), 'junction');
+  }
+  const html = path.join(scope, 'validation-html');
+  const source = realpathSync.native(path.join(local, 'validation-html'));
+  mkdirSync(html);
+  copyFileSync(path.join(source, 'package.json'), path.join(html, 'package.json'));
+  cpSync(path.join(source, 'dist'), path.join(html, 'dist'), { recursive: true });
+  copyFileSync(path.join(workspaceRoot, 'tsconfig.json'), path.join(root, 'tsconfig.json'));
+  cpSync(path.join(workspaceRoot, 'src'), path.join(root, 'src'), { recursive: true });
+}
+
+test('review each plugin at its owned use, not a local namesake, opaque body, inactive configuration or an explicit header', async ({ onTestFinished }) => {
+  const workspaceRoot = mkdtempSync(path.join(realpathSync.native(tmpdir()), 'au-validation-app-'));
+  onTestFinished(() => rmSync(workspaceRoot, { recursive: true, force: true }));
+  installValidationFixture(workspaceRoot);
+  const entry = path.join(workspaceRoot, 'src/main.ts');
+  const view = path.join(workspaceRoot, 'src/ui-virtualization-app.html');
   const overlay = new MutableProjectSourceOverlay();
   const script = readFileSync(entry, 'utf8').replace('DefaultVirtualizationConfiguration)',
     'DefaultVirtualizationConfiguration, StandardDialogs, ValidationHtmlConfiguration)') + `
@@ -220,6 +248,10 @@ function submit() {
   const form = new FormData();
   client.post('/upload', form);
   client.fetch('/encoded', { method: 'POST', body: new URLSearchParams() });
+  client.get('/encoded', { method: 'POST', headers: { Accept: 'application/json' }, body: form });
+  client.fetch('/no-method', { body: form });
+  client.fetch('/get', { method: 'GET', body: form });
+  client.patch('/explicit', form, { headers: { 'CONTENT-TYPE': 'application/custom' } });
   client.post('/json', '{}');
   client.put('/explicit', form, { headers: { 'Content-Type': 'text/plain' } });
   client.post(new Request('/original'), form);
@@ -256,7 +288,9 @@ declare const options: RequestInit;
     expect(labels('validation-object-trigger')).toEqual(['validate', 'validate']);
     expect(labels('dialog-cancel-target')).toEqual(['StandardDialogs']);
     expect(labels('fetch-retry')).toEqual(['withRetry', 'Retry']);
-    expect(labels('fetch-body-content-type')).toEqual(['form', 'new URLSearchParams()']);
+    expect(labels('fetch-body-content-type')).toEqual(['form', 'new URLSearchParams()', 'form']);
+    expect(rows.filter(row => row.rule === 'fetch-body-content-type').map(row => row.source!.start))
+      .toEqual([script.indexOf("form);"), script.indexOf('new URLSearchParams()'), script.indexOf("form });")]);
     expect(review('master-af62886741').filter(row => row.status === 'changed').map(row => row.rule).sort())
       .toEqual(['dialog-cancel-target', 'fetch-retry', 'fetch-retry']);
 
@@ -272,3 +306,96 @@ declare const options: RequestInit;
     expect(mixed.find(row => row.rule === 'validation-message-key')?.status).toBe('changed');
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 90_000);
+
+test('validate compares full result sets, while local options override a registered hybrid default', async () => {
+  const sources = new MutableProjectSourceOverlay();
+  const configuration = 'ValidationHtmlConfiguration.customize(options => { options.DefaultTrigger = ValidationTrigger.changeOrBlur; })';
+  const script = readFileSync(entry, 'utf8').replace('DefaultVirtualizationConfiguration)',
+    'DefaultVirtualizationConfiguration, ' + configuration + ')') + `
+import { IValidationController, ValidationHtmlConfiguration, ValidationTrigger } from '@aurelia/validation-html';
+import { resolve } from '@aurelia/kernel';
+const ctl = resolve(IValidationController);
+declare const choose: {};
+function submit(undefined: object) {
+  ctl.validate(undefined);
+}
+ctl.validate();
+ctl.validate(undefined);
+ctl.validate(void 0);
+ctl.validate({});
+ctl.validate({ object: undefined });
+ctl.validate({ object: {} });
+ctl.validate({ ...choose });
+ctl.validate({ objectTag: 'row' });
+`;
+  const markup = [
+    '<input value.two-way="product.label & validate">',
+    '<input value.two-way="product.label & validate:\'changeOrFocusout\'">',
+    '<input value.two-way="product.label & validate:\'blur\'">',
+    '<input value.two-way="product.label & validate:trigger">',
+  ].join('\n');
+  sources.write(entry, script);
+  sources.write(view, markup);
+  const runtime = await createSemanticRuntime({ workspaceRoot,
+    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(sources)) });
+  try {
+    const { projectKey } = runtime.workspace.projects[0]!;
+    const sites = (id: string) => assessFrameworkMigration(runtime.frameworkReport({ projectKey, compareTo: FREEZE_PROFILE }))
+      .rows.filter(row => row.source && row.rule === id).sort((a, b) => a.source!.start - b.source!.start);
+    const results = sites('validation-object-results');
+    expect(results.map(row => [row.source!.filePath, row.source!.start, row.status])).toEqual([
+      'validate();', 'validate(undefined);\nctl', 'validate(void', 'validate({});', 'validate({ object: undefined',
+    ].map(term => [entry, script.indexOf(term), 'changed']));
+    expect(results[3]!.after).toContain('retained');
+    expect(results[0]!.review).toContain('twice');
+
+    const triggers = () => sites('validation-object-trigger').map(row => [row.source!.filePath, row.source!.start, row.status]);
+    const explicit = [view, markup.indexOf("validate:'changeOrFocusout'"), 'changed'];
+    const hybrid = [[view, markup.indexOf('validate'), 'changed'], explicit];
+    expect(triggers()).toEqual(hybrid);
+    sources.write(entry, script.replace('ValidationTrigger.changeOrBlur', "'changeOrFocusout'"));
+    expect(triggers()).toEqual(hybrid);
+    sources.write(entry, script.replace('ValidationTrigger.changeOrBlur', 'ValidationTrigger.focusout'));
+    expect(triggers()).toEqual([explicit]);
+    sources.write(entry, script.replace(configuration, 'ValidationHtmlConfiguration') + '\n' + configuration + ';');
+    expect(triggers()).toEqual([explicit]);
+    sources.write(entry, script.replace('options.DefaultTrigger', 'if (Math.random()) options.DefaultTrigger'));
+    expect(triggers()).toEqual([explicit]);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 90_000);
+
+test.each(['installed', FREEZE_PROFILE] as const)(
+  'variable dimensions have a buffer risk even with no gap: %s', async frameworkProfile => {
+    const sources = new MutableProjectSourceOverlay();
+    const rows = [
+      'row of products; variable-height: true',
+      'row of products; variable-width: 1; layout: horizontal',
+      'row of products; variable-height: false',
+      'row of products; variable-width: true',
+      'row of products; variable-height: true; layout: horizontal',
+      'row of products; variable-height.bind: unknown',
+      'row of products; gap: 5; gap.bind: 20',
+    ];
+    const html = rows.map(row => '<div virtual-repeat.for="' + row + '"></div>').join('\n');
+    sources.write(view, html);
+    sources.write(path.join(workspaceRoot, 'aurelia.project.json'),
+      JSON.stringify({ version: 2, frameworkProfile }));
+    const runtime = await createSemanticRuntime({ workspaceRoot,
+      projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(sources)) });
+    try {
+      const projectKey = runtime.workspace.projects[0]!.projectKey;
+      for (const compareTo of ['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2', FREEZE_PROFILE] as const) {
+        const review = assessFrameworkMigration(runtime.frameworkReport({ projectKey, compareTo }));
+        const measurements = review.rows.filter(r => r.source && r.rule === 'virtual-repeat-measurement');
+        const status = compareTo === '2.0.0-rc.2' || compareTo === FREEZE_PROFILE ? 'unchanged' : 'changed';
+        expect(measurements.map(r => [r.source!.filePath, html.slice(r.source!.start, r.source!.end), r.status]))
+          .toEqual([[view, rows[0], status], [view, rows[1], status]]);
+        for (const row of measurements) {
+          expect(row.before).toContain('trailing spacer');
+          expect(row.after).toContain(status === 'changed' ? 'earlier repeater' : 'trailing spacer');
+        }
+        const gap = review.rows.filter(row => row.source && row.rule === 'virtual-repeat-gap');
+        expect(gap.map(row => row.status)).toEqual(['unknown']);
+      }
+    } finally { runtime.retireWorkspaceIncarnation(); }
+  }, 90_000);

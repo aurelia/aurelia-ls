@@ -21,7 +21,7 @@ import { collectElementDefineTypeSites } from '../observation/rc-compose-types.j
 import { collectDecoratorTypeSites } from '../observation/rc-decorator-types.js';
 import { collectRcObservationSites, collectRcShowSites } from '../observation/rc-observation-sites.js';
 import { collectPreprocessHostSites } from '../resources/resource-convention-host.js';
-import { collectPluginSites, collectValidationTriggerSites, collectVirtualRepeatSites } from '../observation/rc-plugins.js';
+import { configuresHybridValidation, collectPluginSites, collectValidationTriggerSites, collectVirtualRepeatSites } from '../observation/rc-plugins.js';
 import { collectDiObservations } from '../di/framework-observations.js';
 import { collectScopedResolverObservations } from '../di/scoped-resolver-observations.js';
 import { collectObservableSites } from '../observation/freeze-observable.js';
@@ -468,6 +468,7 @@ export class AureliaAppWorldProjectEmission {
   get framework(): SemanticFrameworkSelection {
     const dir = this.project.workspaceRootDir;
     const runtimeSites = collectRcObservationSites(this.project, this.typeSystem, this.preTemplate.framework, this.runtimeEffects, this.store);
+    const hybridDefault = configuresHybridValidation(this.configuration, this.typeSystem);
     return {
       ...this.preTemplate.framework,
       observations: [
@@ -489,7 +490,7 @@ export class AureliaAppWorldProjectEmission {
           ...observeCompositionRules(this.store, resource, dir),
           ...collectRcShowSites(this.store, resource, dir),
           ...collectVirtualRepeatSites(this.store, resource, dir),
-          ...collectValidationTriggerSites(this.store, resource, dir),
+          ...collectValidationTriggerSites(this.store, resource, dir, hybridDefault),
           ...collectI18nObservations(this.store, resource, dir, this.i18n),
           ...collectKeyMappingObservations(this.store, resource, dir),
           ...collectParserObservations(this.store, resource, dir),
