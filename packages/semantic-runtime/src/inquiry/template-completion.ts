@@ -4385,15 +4385,16 @@ function bindingEnvironmentForCursor(
   );
 }
 
-function bestBindingScopeForOffset(
+export function bestBindingScopeForOffset(
   store: KernelStore,
   resource: TemplateResourceRuntimeAnalysisEmission,
   offset: number,
+  fileHandle?: AddressHandle,
 ): BindingScope | null {
   let best: { readonly scope: BindingScope; readonly span: SourceSpanAddress } | null = null;
   for (const scope of resource.runtimeAnalysis.scopes.readScopes()) {
     const span = sourceSpanFor(store, templateScopeRangeAddressHandle(resource, scope));
-    if (!cursorTouchesSpan(span, offset) || span == null) {
+    if (!span || (fileHandle != null && span.fileHandle !== fileHandle) || !cursorTouchesSpan(span, offset)) {
       continue;
     }
     if (
