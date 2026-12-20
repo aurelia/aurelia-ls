@@ -3,7 +3,7 @@ import path from 'node:path';
 import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import {
-  frameworkRevision, isRouterRedesignProfile, semanticFrameworkProfileLabel,
+  frameworkRevision, isRouterMigrationTarget, semanticFrameworkProfileLabel,
   type SemanticFrameworkProfile, type SemanticRouterMigrationTarget,
 } from '../framework/versions.js';
 import { SourceFileRole, SourceLanguage } from '../kernel/address.js';
@@ -62,7 +62,7 @@ export function migrationSelectorKey(request: SemanticRouterMigrationRequest, wo
   const { projectKey, target, kind, status, owner, source, rowId, siteId } = request;
   // JSON.stringify would otherwise alias non-finite sizes to the cached default page.
   assertSemanticRuntimePageInput(request.page);
-  if (!projectKey || !isRouterRedesignProfile(target)) throw new Error('Router migration requires an explicit projectKey and pinned redesign-2595 target.');
+  if (!projectKey || !isRouterMigrationTarget(target)) throw new Error('Router migration requires an explicit projectKey and pinned router target.');
   if ((kind != null && !SEMANTIC_ROUTER_MIGRATION_KINDS.includes(kind))
     || (status != null && !SEMANTIC_ROUTER_MIGRATION_STATUSES.includes(status))) {
     throw new Error('Unsupported router migration kind or status.');

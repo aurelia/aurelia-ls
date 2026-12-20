@@ -7,6 +7,10 @@ export * from './api/index.js';
 export * from './diagnostic-action/index.js';
 export * from './fixture-verification/index.js';
 export {
+  FREEZE_PROFILE,
+  isRouterEditTarget,
+  type SemanticRouterEditTarget,
+  isRouterMigrationTarget,
   SEMANTIC_FRAMEWORK_ACTIVE_PROFILES,
   SEMANTIC_FRAMEWORK_TARGETS,
   LATEST_ROUTER_MIGRATION_TARGET,

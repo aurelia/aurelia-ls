@@ -228,6 +228,7 @@ const releases: Readonly<Record<SemanticFrameworkTarget, Release>> = {
   '2.0.0-rc.1': rc1,
   '2.0.0-rc.2': rc2,
   'master-af62886741': master,
+  'freeze-5ca34bb1f0': { ...master, ...originalRedesign, 'router.disabled-href-literal': true },
   'redesign-2595': originalRedesign,
   'redesign-2595-a46dfd2565': { ...originalRedesign, 'router.disabled-href-literal': true },
 };
