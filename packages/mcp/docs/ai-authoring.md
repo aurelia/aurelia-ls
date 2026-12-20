@@ -27,7 +27,10 @@ Use this block if the client lists `aurelia_map`. See the [task reference](task-
   references or, with newName, an edit preview. Use exact saved positions
   and check the intended declaration, not just the spelling. Preserve
   public aliases. Never apply a partial or refused plan; follow the
-  returned recheckCall before editing.
+  returned recheckCall before editing. A chooser, no plan or a changed
+  reviewed set is not success. The recheck tests freshness, not behavior.
+  If candidateCall is offered, follow it separately for unproven sites;
+  never treat those as edits.
 - For examples, use `aurelia_find_guidance` then `aurelia_read_guidance`
   with a returned patternId or document selector. Check that the example
   applies to this project's installed version and registration.

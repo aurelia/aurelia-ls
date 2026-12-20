@@ -167,8 +167,12 @@ the selected declaration and scope, not just the spelling.
 | `aurelia_read_guidance` | `read-guidance` | Offline `patternId` or `documentPath` with optional returned `sectionAnchor`; `view: "outline"` for headings |
 
 The CLI accepts both names. Use `list` and `<command> --help` for discovery,
-`--help --json` for the exact schema, `--json` for structured
-answers or the default for human text. From your app directory, substitute
+`--help --json` for the MCP **field schema**, `--json` for structured
+answers or the default for human text. Read the descriptions too: the
+server also checks field combinations, such as a complete position for
+`rename` and no `page` on `check` with `view: "baseline"`. The task CLI
+defaults an omitted `workspaceRoot` to the current directory; an MCP
+project tool needs the absolute path. From your app directory, substitute
 the actual script path and saved locations. The source positions below
 match the repo's [ProductCard example](../../semantic-runtime/fixtures/pressure/aliased-bindable-surfaces/src/).
 
@@ -211,6 +215,10 @@ Prompt arguments are strings. To preserve workspace boundaries, encode
 `projectRootHints` and `excludedWorkspaceRoots` as JSON arrays inside
 strings. For example, a **prompt** takes `"excludedWorkspaceRoots":"[\"archive\"]"`;
 the suggested **tool call** uses `"excludedWorkspaceRoots":["archive"]`.
+Do not pass the singular CLI flag names to prompts. Look at the first
+suggested call before running it: confirm both the selected workspace
+and its discovery inputs. Older servers can silently drop misspelled
+prompt arguments even when the corresponding tool rejects them.
 
 ## Find the right project and file
 
@@ -252,12 +260,44 @@ spelling. The latter is not necessarily the property name. Check
 `selectedText`, the target, preserved alias uses, any unresolved candidates
 and the actual edits. A reference is not necessarily an edit.
 
+**When a rename is refused**, check the stated reason first. The source
+build shows applied exclusions and a `configurationCall` for configuration
+problems. A rejected policy can mean that intended exclusions are not in
+effect. Fix it and review the scope again. Check receiver ownership before
+changing a same-name lookalike. Don't use a reference list as an edit list.
+
+On servers advertising `view: "candidates"` on `aurelia_rename`, the first
+reply includes up to five unproven locations. `candidateCount` counts all
+of them. If a `candidateCall` is present, follow it **as issued** in the
+same session. Its `nextCall` continues the candidate list. This is separate
+from the original `nextCall` for references or edits. A 0/0 edit page can
+still have more candidate evidence. For an explicit CLI read, for example:
+
+```sh
+node packages/mcp/out/query.js rename --workspaceRoot "/work/store" --filePath src/app.ts --offset 153 --newName chosen --view candidates --pageSize 5
+```
+
+Replace the example position with an actual saved member location. For
+multiple pages use `--jsonl` from the start. A candidate read never returns
+a plan, even when the name is safe. On an older server without this view,
+a short preview may omit locations. Use the expert structured reference
+query for the same project and cursor, not a cursor from another process.
+
 Inspect all pages. Immediately before making changes outside the tool,
 follow the returned `recheckCall` when available. It rechecks the plan
-and returns its **first page**; it does not lock or edit any files. On
-stale or invalid evidence, restart at the intended location and review the
-new plan. Verify the old text at application time. After saving, check the
-project without a file filter to include consumers.
+and returns its **first page**; it does not lock or edit any files.
+Check for an error first. In the answer (`structuredContent.value` for
+MCP), require `result: "answered"`, `selection: "exact"`, `coverage:
+"complete"` and `value.status: "available"`. Verify all pages against the
+reviewed edits and old source slices. A chooser, a missing plan or changed
+evidence means stop and start again at the intended location. CLI exit
+status alone cannot tell you that the plan is still current.
+
+Freshness doesn't prove behavior. A short binding like `disabled.bind`
+names both sides, and `{ ticket }` also supplies a payload key. Check
+unmodified component lookups and public names too. After saving, check
+the whole project and test those uses; zero findings alone cannot confirm
+that a tag still selects the same component.
 
 ## Compare saved checks
 

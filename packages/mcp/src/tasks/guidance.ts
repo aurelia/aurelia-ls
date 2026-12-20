@@ -71,7 +71,7 @@ function outline(documentPath: string, request: SemanticRuntimePageInput) {
 export function guidanceTasks() {
   return [
     operation(names.docsSearch, 'Search Aurelia guidance',
-      'Search offline docs and curated examples. Follow nextCall for docs, patternCall for more Patterns. Read with aurelia_read_guidance.',
+      'Search offline docs and curated examples. Supply query or view=patterns. Omit documentPathPrefix for Patterns. Follow nextCall for docs, patternCall for more Patterns. Read with aurelia_read_guidance.',
       {
         ...docsSearchInputSchema,
         query: z.string().trim().min(1).optional().describe('Search text. Omit only with view=patterns for the full catalog.'),
@@ -104,7 +104,7 @@ export function guidanceTasks() {
         }, text);
       }),
     operation(names.docsFetch, 'Read documentation or example code',
-      'Read an offline excerpt or Pattern from aurelia_find_guidance. Follow outlineCall for every selectable heading.',
+      'Read an offline excerpt or Pattern from aurelia_find_guidance. Supply patternId alone or documentPath. Follow outlineCall for every selectable heading.',
       {
         patternId: z.string().min(1).optional().describe('Read a Pattern by ID instead of a document.'),
         documentPath: z.string().min(1).optional().describe('Exact documentPath from aurelia_find_guidance.'),

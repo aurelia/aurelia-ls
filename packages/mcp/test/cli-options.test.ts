@@ -1,9 +1,11 @@
+import { execFileSync, spawnSync } from 'node:child_process';
 import { expect, test } from 'vitest';
 import { describeCommand, parseInvocation } from '../src/cli.js';
 import { AureliaMcpSemanticRuntimeAdapter } from '../src/runtime-adapter.js';
 import { aureliaToolOperations } from '../src/tools.js';
 import { SemanticRuntimeSessionRegistry } from '../src/session-registry.js';
 import { aureliaTaskOperations } from '../src/tasks/index.js';
+import { cli } from './support/entries.js';
 
 test('every project task advertises the repeatable paths it accepts, without changing JSON array names', async () => {
   const registry = new SemanticRuntimeSessionRegistry();
@@ -18,7 +20,10 @@ test('every project task advertises the repeatable paths it accepts, without cha
       expect(help).not.toMatch(/--(?:projectRootHints|excludedWorkspaceRoots)\b/u);
       const parsed = parseInvocation(task, flags.flatMap(flag => [flag, 'one', flag, 'two']), 'text', true);
       expect(parsed.input).toEqual({ projectRootHints: ['one', 'two'], excludedWorkspaceRoots: ['one', 'two'] });
-      expect(JSON.parse(describeCommand(task, true, true)).inputSchema.properties).toMatchObject({
+      const contract = JSON.parse(describeCommand(task, true, true));
+      expect(contract.schemaScope).toContain('field schema');
+      expect(contract.cliDefaults).toEqual({ workspaceRoot: '.' });
+      expect(contract.inputSchema.properties).toMatchObject({
         projectRootHints: { type: 'array' }, excludedWorkspaceRoots: { type: 'array' },
       });
     }
@@ -26,6 +31,36 @@ test('every project task advertises the repeatable paths it accepts, without cha
     expect(describeCommand(read, false, true)).toMatch(/--view: .*Value: outline/u);
   } finally { await registry.disposeAll(); }
 });
+
+test('CLI distinguishes the wire shape, implicit cwd, and selector errors without losing later line commands', () => {
+  const command = JSON.parse(execFileSync(process.execPath, [cli, 'rename', '--help', '--json'], { encoding: 'utf8' }));
+  expect(command).toMatchObject({
+    name: 'aurelia_rename', cliDefaults: { workspaceRoot: '.' }, schemaScope: expect.stringContaining('when invoked'),
+    description: expect.stringContaining('either offset or both line and character'),
+    inputSchema: { additionalProperties: false, required: expect.arrayContaining(['workspaceRoot', 'filePath']),
+      properties: { view: { const: 'candidates' } } },
+  });
+  const requests = [
+    { name: 'map', arguments: { workspaceRoot: '' } },
+    { name: 'rename', arguments: { filePath: 'app.ts' } },
+    { name: 'explain', arguments: { filePath: 'app.html', offset: 1, line: 0, character: 1 } },
+    { name: 'check', arguments: { view: 'baseline', page: { size: 0 } } },
+    { name: 'read-guidance', arguments: {} },
+    { name: 'find-guidance', arguments: {} },
+    { name: 'find-guidance', arguments: { view: 'patterns', page: { size: 1 } } },
+  ];
+  const result = spawnSync(process.execPath, [cli, '--jsonl'], {
+    encoding: 'utf8', windowsHide: true, input: requests.map(q => JSON.stringify(q) + '\n').join(''),
+  });
+  expect(result.status).toBe(1);
+  const lines = result.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
+  expect(lines).toHaveLength(requests.length);
+  for (const [index, problem] of [/Empty workspaceRoot/, /offset/, /not both/, /baseline/, /patternId/, /query/].entries()) {
+    expect(lines[index].error.message).toMatch(problem);
+    expect(lines[index]).not.toHaveProperty('value');
+  }
+  expect(lines.at(-1)).toMatchObject({ tool: 'aurelia_find_guidance', value: { page: { returnedRows: 1 } } });
+}, 60_000);
 
 test('CLI scalar flags follow the selected strict operation, including selectors previously available only as JSON', async () => {
   const registry = new SemanticRuntimeSessionRegistry();

@@ -33,6 +33,7 @@ const project = {
   excludedWorkspaceRoots: z.array(z.string().min(1)).optional().describe('Exclude subtrees from source discovery. Editor settings are not inherited.'),
   projectKey: z.string().min(1).optional().describe('Only needed to disambiguate projects.'),
 };
+const atCursor = ' Supply filePath with either offset or both line and character, never both forms.';
 const position = {
   ...project, filePath: file,
   offset: z.number().int().nonnegative().optional().describe('Saved UTF-16 offset including BOM and original line endings. Or give line and character.'),
@@ -86,18 +87,19 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
         page },
       run('aurelia_map', mapTask, validateMap)),
     operation('aurelia_rename', 'Find references or plan a rename',
-      'Find Aurelia references across TypeScript and HTML, or preview rename edits and explicit public aliases. No writes.',
+      'Find Aurelia references across TypeScript and HTML, or preview rename edits and explicit public aliases. No writes.'
+        + atCursor + ' Follow candidateCall separately from nextCall. Only recheckCall repeats a plan.',
       { ...position, page, newName: z.string().min(1).optional().describe('Proposed name. Omit for references.'),
         view: z.literal('candidates').optional().describe('Follow candidateCall to page unproven locations separately. Never returns edits or verified references.'),
         expectedText: z.string().min(1).optional().describe('With newName, require this exact spelling under the cursor. Recheck the plan before editing.') },
       run('aurelia_rename', renameTask, validateRename)),
     operation('aurelia_explain', 'Explain a template token',
-      'Inspect a binding, event, member, custom element, attribute or route at a template cursor. Use view=bindables on a component name for its public attributes.',
+      'Inspect a binding, event, member, custom element, attribute or route at a template cursor. Use view=bindables on a component name for its public attributes.' + atCursor,
       { ...position, view: z.literal('bindables').optional().describe('Read bindable names, types and modes for the selected resource.'),
         page: page.describe('Only for view=bindables. Follow nextCall; restart after edits.') },
       run('aurelia_explain', explainTask, validateExplain)),
     operation('aurelia_check', 'Check saved sources',
-      'Check a project or file. Omit filePath to include consumers. Use aurelia.project.json for configuration issues, separate from app checks and baselines.',
+      'Check a project or file. Omit filePath to include consumers. Use aurelia.project.json for configuration issues, separate from app checks and baselines. Omit page for view=baseline and omit view with since.',
       { ...project, filePath: file.optional().describe('Workspace-relative or absolute. This file only, not its consumers.'),
         view: z.enum(['summary', 'baseline']).optional().describe('Omit for rows. Group with summary or take a baseline before edits (no page).'),
         since: z.string().min(1).max(128).optional().describe('Baseline ID from this session and scope. Omit view.'),

@@ -38,14 +38,17 @@ const workspaceLists = [
 export function describeCommand(operation: AureliaToolOperation, json: boolean, tasks: boolean): string {
   const { name, description, inputSchema } = operation;
   const schema = z.toJSONSchema(inputSchema, { target: 'draft-7' });
-  if (json) return JSON.stringify({ name, description, inputSchema: schema }, null, 2);
+  const defaultRoot = tasks && 'workspaceRoot' in inputSchema.shape;
+  const scope = 'MCP field schema. Required combinations and selector conflicts are also checked when invoked.';
+  if (json) return JSON.stringify({ name, description, inputSchema: schema, schemaScope: scope,
+    ...(defaultRoot ? { cliDefaults: { workspaceRoot: '.' } } : {}) }, null, 2);
   return [
     `${commandName(name)} (${name}): ${description}`,
-    'Input: --input <JSON object> or --input - for stdin. Required fields marked *.',
+    'Input: --input <JSON object> or --input - for stdin. Required fields marked *. ' + scope,
     ...Object.entries(schema.properties ?? {}).map(([key, field]) => {
-      if (tasks && key === 'workspaceRoot') return '  --workspaceRoot: optional, defaults to the current directory.';
-      if (key === 'page') return '  --pageSize / --pageCursor: 0 for totals. Start paging in --jsonl and follow nextCall there. A new process can invalidate the cursor.';
+      if (defaultRoot && key === 'workspaceRoot') return '  --workspaceRoot: optional, defaults to the current directory.';
       const description = typeof field === 'object' ? field.description ?? '' : '';
+      if (key === 'page') return `  --pageSize / --pageCursor: ${description} 0 for totals. Start paging in --jsonl. A new process can invalidate the cursor.`;
       const list = workspaceLists.find(item => item.field === key);
       if (list) return `  ${list.flag} <path> (repeatable): ${description}`;
       const choices = typeof field !== 'object' ? '' : field.enum ? ' Choices: ' + field.enum.join(', ')
@@ -232,9 +235,13 @@ function parseCursor(raw: string): { filePath: string; line: number; character: 
 }
 
 function normalizeInvocationPaths(input: Record<string, unknown>, cwd: string, defaultRoot: boolean): void {
+  const root = (value: string) => {
+    if (!value) throw new Error('Empty workspaceRoot. Supply a directory or use "." for the current directory.');
+    return path.resolve(cwd, value);
+  };
   if (defaultRoot && input.workspaceRoot === undefined) input.workspaceRoot = cwd;
   if (typeof input.workspaceRoot === 'string') {
-    input.workspaceRoot = path.resolve(cwd, input.workspaceRoot);
+    input.workspaceRoot = root(input.workspaceRoot);
   }
   if (
     input.workspace != null
@@ -243,7 +250,7 @@ function normalizeInvocationPaths(input: Record<string, unknown>, cwd: string, d
     && typeof (input.workspace as Record<string, unknown>).workspaceRoot === 'string'
   ) {
     const workspace = input.workspace as Record<string, unknown>;
-    workspace.workspaceRoot = path.resolve(cwd, workspace.workspaceRoot as string);
+    workspace.workspaceRoot = root(workspace.workspaceRoot as string);
   }
 }
 
