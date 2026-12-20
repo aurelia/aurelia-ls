@@ -18,7 +18,7 @@ it('checks compatibility and searches styles from the importing plugin, not its 
   });
   try {
     write(join(root, 'package.json'), '{"type":"module"}');
-    for (const file of ['compiler-target.js', 'aot-vite-error.js', 'watch-inputs.js']) {
+    for (const file of ['compiler-target.js', 'aot-vite-error.js', 'framework-links.js', 'watch-inputs.js']) {
       copyFileSync(join(import.meta.dirname, '../out', file), join(root, file));
     }
     write(join(plugin, 'package.json'), manifest('@aurelia/vite-plugin', '2.0.0-rc.2'));
