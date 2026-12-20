@@ -28,7 +28,9 @@ const guide = [
     + 'The expression `aliasLabel` is a different token. Ask `aurelia_explain` at the token you mean, or use `view="bindables"` on the component tag to inspect its public attributes. '
     + 'Use a zero-based UTF-16 `offset` or both `line` and `character` in the saved file. Source ranges exclude the end.',
   'Use `aurelia_rename` without `newName` for references. With `newName`, pass `expectedText` to guard the selected spelling. '
-    + 'Inspect the declaration, all edits and preserved aliases. Use `recheckCall` before editing. A successful recheck verifies the whole plan but returns only its first page.',
+    + 'Inspect the declaration, all edits and preserved aliases. Use `recheckCall` before editing. '
+    + 'A successful recheck confirms that the reviewed plan is still current, not that it preserves behavior. It returns only the first page. '
+    + 'Discard the plan if the call fails, returns choices or no longer gives an exact, complete, available plan.',
   '## Did my change introduce findings?',
   'For a project check omit `filePath`. A feature search does not limit the check to its matches. '
     + 'Before editing, call `aurelia_check` with `view="baseline"` and no page. After saving, use the returned `compareCall` in the same session and scope. '

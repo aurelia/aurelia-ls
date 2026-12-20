@@ -6,7 +6,6 @@ import {
   SemanticRuntimeAnswerSelection as Selection,
   type ManagedSemanticWorkspaceOperationContext as Context,
   type SemanticNativeProjectConfigurationRow,
-  type SemanticRuntimePageInput,
 } from '@aurelia-ls/semantic-runtime';
 import { oneLine } from '../router-migration.js';
 import { taskWorkspace } from './scope.js';
@@ -16,18 +15,20 @@ const inquiryProfile = 'mcp-orientation' as const;
 
 function state(row: SemanticNativeProjectConfigurationRow) {
   const { projectKey, projectRootDir, filePath, acceptedVersion, applicationState, frameworkProfile, diagnosticCount } = row;
-  return { projectKey, projectRootDir, filePath, acceptedVersion, applicationState, frameworkProfile, diagnosticCount };
+  return { projectKey, projectRootDir, filePath, acceptedVersion, applicationState, frameworkProfile, diagnosticCount,
+    appliedExcludedSourceRootDirs: row.appliedExcludedSourceRootDirs };
 }
 
 function status(row: SemanticNativeProjectConfigurationRow) {
-  return `${row.applicationState} · effective frameworkProfile=${row.frameworkProfile} · ${row.diagnosticCount} configuration diagnostic(s)`;
+  return `${row.applicationState} · effective frameworkProfile=${row.frameworkProfile} · ${row.diagnosticCount} configuration diagnostic(s)`
+    + ` · applied authored-source exclusions: ${JSON.stringify(row.appliedExcludedSourceRootDirs)}`;
 }
 
 /** Configuration ownership is not source admission. Read the exact native
  * input before attempting to select or open a semantic app. */
 export function configurationCheck(
   context: Context,
-  input: ProjectInput & { readonly page?: SemanticRuntimePageInput; readonly view?: string; readonly since?: string },
+  input: ProjectInput & { readonly view?: string; readonly since?: string },
 ): TaskResult | undefined {
   const { workspaceRoot, filePath, page } = input;
   if (!filePath || path.basename(filePath).toLowerCase() !== AURELIA_PROJECT_CONFIGURATION_FILE_NAME) return;
@@ -40,11 +41,13 @@ export function configurationCheck(
   });
   const [owner] = inventory.value.rows;
   if (!owner || inventory.page?.totalRows !== 1) {
-    const summary = owner
+    const stale = page?.cursor != null;
+    const summary = stale ? 'The previous configuration is no longer selected. Restart without a cursor.' : owner
       ? 'Multiple projects match this configuration. Select one projectKey.'
       : 'No matching native configuration. Check the workspace-relative path and projectKey.';
     return {
-      answer: { ...inventory, summary, selection: owner ? Selection.Ambiguous : Selection.Absent,
+      answer: { ...inventory, summary, result: stale ? Result.Invalid : inventory.result,
+        selection: stale ? Selection.NotApplicable : owner ? Selection.Ambiguous : Selection.Absent,
         coverage: Coverage.NotApplicable, page: null, value: { view: 'configuration', filePath, nextCall: null } },
       text: summary,
     };

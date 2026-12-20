@@ -197,7 +197,7 @@ export async function renameTask(
   if (packagesCall) lines.push('Check the compiler and its imports: ' + JSON.stringify(packagesCall));
   if (partial) lines.push('Partial page. Inspect all edits before changing source.');
   if (recheckCall) {
-    lines.push('Recheck before editing. This returns the first page only if the whole plan is still current.',
+    lines.push('Recheck before editing. This returns the first page only if the whole plan is still current. It does not prove behavior is preserved.',
       'Recheck call: ' + JSON.stringify(recheckCall),
       'No writes. After saving, run aurelia_check for this project without a file filter.');
   }

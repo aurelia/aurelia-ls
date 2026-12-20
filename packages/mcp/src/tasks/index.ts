@@ -58,7 +58,7 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
           prepared = selected;
         } else {
           prepared = await task(context, selected.projectKey, scope, selected.owner);
-          if (name === 'aurelia_migration' || (name === 'aurelia_check' && !filePath)
+          if (name === 'aurelia_migration' || name === 'aurelia_rename' || name === 'aurelia_check'
             || (name === 'aurelia_framework' && (!('view' in scope) || (scope.view !== 'build' && scope.view !== 'serve')))) {
             prepared = withConfigurationNotice(context, selected.projectKey, scope, prepared);
           }

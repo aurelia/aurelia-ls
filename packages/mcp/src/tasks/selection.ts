@@ -17,12 +17,12 @@ import { mapSelectorBudget, taskWorkspace, type TaskWorkspace } from './scope.js
 export interface ProjectInput extends TaskWorkspace {
   readonly projectKey?: string;
   readonly filePath?: string;
+  readonly page?: SemanticRuntimePageInput;
 }
 
 export interface MapInput extends ProjectInput {
   readonly view?: 'projects' | 'features' | 'files';
   readonly query?: string;
-  readonly page?: SemanticRuntimePageInput;
 }
 
 export interface TaskResult {
@@ -110,6 +110,18 @@ export function selectProject(context: Context, input: ProjectInput, task: strin
   }
 
   const basis = source ?? projects!;
+  // Only the project browser issues a continuation into this picker.
+  // Losing admission during an edit recheck is not a new successful
+  // selection and must never return a replacement project or plan.
+  if (!browse && input.page?.cursor != null) {
+    const summary = 'The previous project or source owner is no longer selected. Discard the old result and restart without a cursor.';
+    return {
+      answer: { schemaVersion: basis.schemaVersion, analysisBasis: basis.analysisBasis,
+        result: Result.Invalid, selection: Selection.NotApplicable, coverage: Coverage.NotApplicable,
+        summary, value: { nextCall: null } },
+      text: summary,
+    };
+  }
   const local = source && pageSemanticRuntimeRows(source.value.owners, bindSemanticRuntimePageInput(pageInput, {
     queryKey: JSON.stringify(['map-owners', workspaceRoot, filePath]),
     epochKey: source.analysisBasis!.revision,
