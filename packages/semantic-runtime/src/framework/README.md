@@ -17,9 +17,11 @@ those candidates with a bare lookup in the same mode, without the application's 
 (`tsRemap`) leaves the affected installed reading open; neither resolver is assumed to be the bundler. For
 Vite `resolve.dedupe`, use the exported command configuration and contrast the importer's target with a
 lookup from the admitted root. A link can preserve the file but move the next lookup. For each admitted
-Vite command, carry the logical or physical JavaScript importer through the dependency chain. Contrast
-the selected files, not just versions: a compiler swapped under a preserved link can invalidate a held
-rename even though the facade and runtime bytes are unchanged. See [resolver tests](../../test/framework-versions-edges.test.ts),
+Vite command, carry the logical or physical JavaScript importer through the dependency chain, retaining
+the importer’s `require` or `import` mode. A different compiler can invalidate a held rename even though
+the facade and runtime bytes are unchanged. Conversely, [two links to one runtime](../../test/framework-versions-linked-batch.test.ts)
+can create separate observer queues. A provider and the renderer must agree on the runtime instance
+before the review can connect the provider's batch to the template's reader. See [resolver tests](../../test/framework-versions-edges.test.ts),
 [command controls](../../test/framework-vite-remap.test.ts) and [installer history](../../test/framework-link-history.test.ts).
 
 Convention rules come from the Vite factory admitted for both build and serve and its own conventions dependency.

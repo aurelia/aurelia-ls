@@ -99,9 +99,12 @@ the link sits an RC.1 compiler; beside the runtime itself sits RC.2.
 Normally Vite follows the link before looking for the compiler. With
 `resolve.preserveSymlinks: true`, it can find RC.1 instead.
 
-Check the module Vite actually loaded, for the command you use. Look
-at `resolve.alias` and `resolve.dedupe` as well. A match for one
-installed file doesn't tell you whether the build used it.
+If you use `resolve.dedupe`, check **where Vite found the runtime**
+as well as which compiler it loaded. Two links can point to the same
+`@aurelia/runtime-html` file. Asking Vite to use the link at the project
+root can change which compiler that file imports when links are preserved.
+Check the command you actually use: `serve` and `build` can have different
+settings for links, deduplication and `resolve.alias`.
 
 The [implementation table](../packages/semantic-runtime/FRAMEWORK-VERSIONS.md#verified-changes)
 describes this checkout. The published tools cover only some of these
