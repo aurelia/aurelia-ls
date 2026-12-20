@@ -490,7 +490,8 @@ the placements. Try **Compare Placements** to see why.
 **Preview Change** opens a read-only diff. Close it and choose **Apply
 Change** to recheck and submit just that replacement. The change takes
 effect in your source now, without upgrading the router. **Open Changed
-Site** takes you to the result. Undo once there to reverse it.
+Site** takes you to the result. If this is still the last edit in that
+file, Undo once there to reverse it.
 
 If the routes, registrations or dependencies change while you review,
 choose **Recheck Project**. A link can still be marked **Changed** after

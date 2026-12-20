@@ -38,22 +38,23 @@ export function listenerRiskMessage(read: PossibleListenerRead): string {
  * Never publish these hypothetical uses as bindings or verified references. */
 function* possibleReads(
   store: KernelStore, resource: TemplateResourceRuntimeAnalysisEmission,
-  filter?: { oldName: string; spelling: string },
+  filter?: { oldName: string; spelling?: string; retain?: true },
 ): Iterable<PossibleListenerRead> {
   const world = resource.compilation.compilerWorld;
   const rule = world.frameworkRules?.find(row => row.id === 'event-modifier-fallback');
   const resolver = world.bindingCommandResolver;
   const verified = rule && rule.state !== 'unknown' && !rule.unverifiedTarget && !resolver.customListenerResolution;
   for (const { attribute, syntax, primary, classification } of listenerAlternativeSites(resource)) {
-    if (verified && syntax.syntaxKind !== AttributeSyntaxKind.Open) continue;
+    if (verified && syntax.syntaxKind !== AttributeSyntaxKind.Open
+      && !(filter?.retain && rule.state === 'disabled')) continue;
     if (!resolver.customListenerResolution && primary.command && resolver.get(primary.command)) continue;
-    if (filter && !syntax.rawValue.includes(filter.spelling) && !syntax.rawValue.includes('\\')) continue;
+    if (filter?.spelling && !syntax.rawValue.includes(filter.spelling) && !syntax.rawValue.includes('\\')) continue;
     const parser = new ExpressionParser(world.frameworkRules);
     const parsed = parser.parse(syntax.rawValue, 'IsFunction');
     const address = sourceSpanAddressForAddress(store, attribute.valueAddressHandle);
     const carrier = semanticExactSourceReference(describeAddress(store, attribute.valueAddressHandle));
     for (const { name, span, access } of accessTokens(parsed)) {
-      if (filter && filter.spelling !== name) continue;
+      if (filter?.spelling && filter.spelling !== name) continue;
       const site = address && decodedSubspanSite(address, span.start, span.end);
       const source = site && carrier?.path
         ? sourceReferenceForParserSpan(carrier.path, new SourceSpan(site.start, site.end), 'listener-candidate', carrier)
@@ -61,7 +62,10 @@ function* possibleReads(
       yield {
         name, source, attribute: syntax.rawName, definitionName: resource.compilation.definition.name,
         mayOwn(owns) {
-          if (!site || !access) return true;
+          // An open receiver can veto an actual same-name edit. It is not
+          // enough to take over an arbitrary native rename at preparation.
+          const uncertain = !filter?.retain || filter.oldName === name;
+          if (!site || !access) return uncertain;
           // For a new name, ask where the original name would bind on this
           // very receiver. No source change or hypothetical edit is published.
           const replacement = filter && filter.oldName !== name
@@ -70,7 +74,7 @@ function* possibleReads(
             syntax.rawValue.slice(0, span.start) + replacement + syntax.rawValue.slice(span.end), 'IsFunction');
           const occurrence = probe === parsed ? access
             : accessTokens(probe).find(row => row.span.start === span.start && row.name === filter?.oldName)?.access;
-          if (!occurrence || !ExpressionParseResultInspector.hasCanonicalAst(probe)) return true;
+          if (!occurrence || !ExpressionParseResultInspector.hasCanonicalAst(probe)) return uncertain;
           const { scopes, runtimeRendering } = resource.runtimeAnalysis;
           // A child element covers the very same range as its usage. Arguments
           // and captured attributes belong to the caller, *before* hydration.
@@ -94,13 +98,13 @@ function* possibleReads(
                 && effect.targetContext === LetBindingTargetContext.OverrideContext))) scope = derived;
             }
             if ((occurrence.$kind === 'CallScope' || occurrence.$kind === 'AccessScope')
-              && uncertainLetLookup(uncertainLetTargets(store, resource), scope, occurrence.name.name, occurrence.ancestor)) return true;
+              && uncertainLetLookup(uncertainLetTargets(store, resource), scope, occurrence.name.name, occurrence.ancestor)) return uncertain;
             const context = CheckerExpressionTypeEvaluationContext.knownScope(
               probe.ast, scope, 'listener-candidate:' + syntax.productHandle, attribute.valueAddressHandle,
             );
             const result = evaluator.resolveAccessTarget(context, occurrence);
             if (result.kind === CheckerExpressionAccessTargetResolutionKind.Open
-              || result.kind === CheckerExpressionAccessTargetResolutionKind.IndexSignature) return true;
+              || result.kind === CheckerExpressionAccessTargetResolutionKind.IndexSignature) return uncertain;
             return result.targets.some(target => owns(describeAddress(store, target.declarationSourceAddressHandle)));
           });
         },
@@ -126,6 +130,21 @@ function accessTokens(parsed: ReturnType<ExpressionParser['parse']>) {
     }
   }
   return tokens;
+}
+
+/** A native rename widget selects its provider before the destination is
+ * known. Recheck the same receiver on submit, even when today's verified
+ * compiler leaves a dotted listener dormant. This is not a template read. */
+export function conditionalListenerReceiver(
+  store: KernelStore, emission: AureliaAppWorldProjectEmission, oldName: string,
+  owns: (source: SemanticSourceReference | null) => boolean,
+): boolean {
+  for (const resource of [...emission.templates.resources, ...emission.templates.authoringResources]) {
+    for (const read of possibleReads(store, resource, { oldName, retain: true })) {
+      if (read.mayOwn(owns)) return true;
+    }
+  }
+  return false;
 }
 
 export function uncertainListenerAtCursor(

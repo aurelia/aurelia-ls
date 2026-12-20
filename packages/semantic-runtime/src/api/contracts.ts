@@ -954,6 +954,10 @@ export interface SemanticAppQuery {
   readonly includeDeclaration?: boolean | null;
   /** New member/resource name for edit-planning queries; omitted when a caller only wants prepare/preflight data. */
   readonly newName?: string | null;
+  /** Editors choosing a rename provider before the user supplies a name
+   * can retain a checked TS-only plan for a conditional template receiver.
+   * This neither edits dormant text nor turns it into a reference. */
+  readonly retainDormantListeners?: true;
   /** Family-owned locus for observed-dependency row and summary queries. */
   readonly observedDependencyLocus?: SemanticObservedDependencyLocus | null;
 }

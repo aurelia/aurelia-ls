@@ -762,6 +762,33 @@ describe("RenameFeature", () => {
     expect(h.warnings.at(-1)).toContain(detail);
   });
 
+  test.each(["script", "template"])("keeps a disputed listener off native fallback from %s", async origin => {
+    const h = createContext();
+    await activateFeature(h.ctx);
+    const provider = h.providers[0]!;
+    const script = origin === "script";
+    const document = script
+      ? createDocument("typescript", "file:///app.ts", 7, "class App { hold() {} }")
+      : createDocument("html", "file:///app.html", 7, '<button click.trigger:left.stop="hold()">');
+    const position = new StubPosition(0, script ? 13 : 34);
+    const reason = "unresolved-candidates";
+    const message = "A different compiler could activate this listener.";
+    const refusal = { status: "refused" as const, reason, message, editBlocker: "listener-target-unverified" as const,
+      selectedMemberName: "hold", candidates: [], candidateCount: 0, templateReferenceCount: 0, typeScriptReferenceCount: 1 };
+    if (script) vi.mocked(h.ctx.lsp.renameFromTs).mockResolvedValueOnce(refusal);
+    else vi.mocked(h.ctx.lsp.prepareTemplateRename).mockRejectedValueOnce(Object.assign(new Error(message), {
+      data: { ...refusal, mappingFailures: [] },
+    }));
+    expect(await provider.prepareRename(document, position)).toBeDefined();
+    expect(h.warnings[0]).toContain("First check: uncertain event listener");
+    expect(await provider.provideRenameEdits(document, position, "pause")).toEqual(new StubWorkspaceEdit());
+    expect(h.warnings.at(-1)).toMatch(/^No rename to “pause”: uncertain event listener \(first check\)/u);
+    expect(h.warnings.at(-1)).toContain(message);
+    expect(h.warnings.at(-1)).not.toContain("<let>");
+    expect(h.ctx.lsp.renameTemplate).not.toHaveBeenCalled();
+    expect(h.ctx.lsp.renameFromTs).toHaveBeenCalledTimes(script ? 1 : 0);
+  });
+
   test("attributes a declaration veto to its exact subject and remembers it only for that attempt", async () => {
     const h = createContext();
     await activateFeature(h.ctx);

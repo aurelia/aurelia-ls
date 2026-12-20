@@ -1373,6 +1373,9 @@ export class SemanticRuntimeLspSession {
     const cursorInput = this.operationSourceCursor(uri, position, token);
     const answer = await runtime.answerAppQuery({
       kind: SemanticAppQueryKind.TemplateRenameFromTypeScript,
+      // F2 may otherwise give TypeScript sole control before the user
+      // types a destination or the compiler changes underneath the input.
+      retainDormantListeners: true,
       sourceFilePath: cursorInput.filePath,
       cursor: cursorInput,
       ...(newName == null ? {} : { newName }),

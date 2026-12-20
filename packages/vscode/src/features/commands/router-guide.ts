@@ -91,8 +91,9 @@ edit. If a change is refused, inspect the reason and other placements.
 
 Choose **Preview Change**, inspect the diff and close it. Only choose
 **Apply Change** if you want this replacement in your current app.
-Use **Open Changed Site** to inspect the result. To reverse it, Undo once
-in that editor. Recheck after edits, dependency changes or Undo.`,
+Use **Open Changed Site** to inspect the result. If it is still the last
+edit in that file, Undo once there to reverse it. Recheck after edits,
+dependency changes or Undo.`,
   },
 ] as const;
 

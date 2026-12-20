@@ -219,6 +219,8 @@ test("previews one exact occurrence, replays all mounts and submits only the con
   expect(items.find(item => item.label === "Effect and trade-offs")?.explanation).toMatch(/Activation.*Changed href.*Verify inbound/su);
   expect(h.confirm.mock.calls[0]?.[1]?.detail).toMatch(/2 placements.*Report → Archive.*href.*saved URLs.*Undo/su);
   expect(h.confirm.mock.calls[0]?.[1]?.detail).toContain('Copied link "/reports" → Report');
+  expect(h.confirm.mock.calls[0]?.[1]?.detail).toContain("Active router at this placement:");
+  expect(h.confirm.mock.calls[0]?.[1]?.detail).toContain("still the last edit");
   expect(h.confirm.mock.calls[0]?.[1]?.detail).toContain('Written address "/archive" → SavedArchive');
   expect(h.confirm.mock.calls[0]?.[1]?.detail).toContain('SavedArchive · id "reports"');
   expect(h.apply).toHaveBeenCalledExactlyOnceWith(h.converted);

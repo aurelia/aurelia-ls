@@ -5,7 +5,7 @@ import type { ProtocolWorkspaceEdit, RenameCandidateRefusalData } from "@aurelia
 type Location = Range | { range: Range; placeholder: string; selectionKey?: string };
 interface Refusal {
   readonly detail: string;
-  readonly uncertainLet?: boolean;
+  readonly uncertainBinding?: "<let>" | "event listener";
   readonly subject?: string;
   readonly cause?: string;
 }
@@ -29,8 +29,10 @@ function refusalFor(error: unknown): Refusal {
   const template = Array.isArray(data.candidates) && Array.isArray(data.mappingFailures);
   if (!template && data.status !== "blocked" && data.status !== "refused") return { detail };
   const subject = data.selectedMemberName;
-  if (data.reason === "unresolved-candidates" && data.editBlocker === "let-target-unverified") {
-    return { detail, subject: typeof subject === "string" ? subject : undefined, uncertainLet: true };
+  if (data.reason === "unresolved-candidates"
+    && (data.editBlocker === "let-target-unverified" || data.editBlocker === "listener-target-unverified")) {
+    return { detail, subject: typeof subject === "string" ? subject : undefined,
+      uncertainBinding: data.editBlocker === "let-target-unverified" ? "<let>" : "event listener" };
   }
   if (typeof subject !== "string" || !subject) return { detail };
   switch (data.reason) {
@@ -51,13 +53,13 @@ function refusalFor(error: unknown): Refusal {
 function warning(refusal: Refusal, file: string, newName?: string, remembered = false): string {
   const { subject, cause, detail } = refusal;
   const to = newName == null ? "" : ` to “${newName}”`;
-  if (refusal.uncertainLet) {
+  if (refusal.uncertainBinding) {
     // VS Code can keep this warning visible through a successful retry.
     // Lead with the specific attempt, even before expanding a clipped toast.
     const source = subject ? `“${subject}” in ${file}` : file;
     const headline = newName == null
-      ? `First check: uncertain <let>. Rename blocked for ${source}.`
-      : `No rename${to}: uncertain <let>${remembered ? " (first check)" : ""}. Source: ${source}.`;
+      ? `First check: uncertain ${refusal.uncertainBinding}. Rename blocked for ${source}.`
+      : `No rename${to}: uncertain ${refusal.uncertainBinding}${remembered ? " (first check)" : ""}. Source: ${source}.`;
     return `${headline} Run Aurelia: Review Framework Version. ${detail}`;
   }
   if (!subject) {
