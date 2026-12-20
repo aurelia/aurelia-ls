@@ -198,6 +198,8 @@ export const UserCommandsFeature: ClientFeature = {
     own(vscode.commands.registerCommand(AureliaCommand.PreviewRename, () =>
       run("previewRename", previewRename)));
 
+    own(vscode.commands.registerCommand(AureliaCommand.ReviewFrozenRouterMigration, () =>
+      run("reviewFrozenRouterMigration", reviewRouterMigration.frozen)));
     own(vscode.commands.registerCommand(AureliaCommand.ReviewRouterMigration, () =>
       run("reviewRouterMigration", reviewRouterMigration.command)));
 

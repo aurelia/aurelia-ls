@@ -5,7 +5,7 @@ import type { ClientContext } from "../../core/context.js";
 import type { PreviewDiff } from "./edit-preview.js";
 import type { projectReviewSession } from "./project-review.js";
 import { reviewRouterChange } from "./preview-router-change.js";
-import { corrected } from "./router-project-switch.js";
+import { previewTarget, routerName } from "./router-target.js";
 import { showRouterDetails } from "./router-details.js";
 import { countText, location, relatedSources, totalsText } from "./router-migration-items.js";
 import { siteItems, guideTopic } from "./router-site-items.js";
@@ -50,7 +50,7 @@ export async function inspectRouterSite(
   const entry = rows.find(row => row.id === site.rowId);
   if (!entry || !isDeepStrictEqual(entry.source, site.source)) throw new ReviewChanged();
   tools.memory.select(owner, index, site);
-  const related = rows.flatMap(row => relatedSources(vscode, row).map(item => ({
+  const related = rows.flatMap(row => relatedSources(vscode, row, index.target).map(item => ({
     ...item, detail: [row.owner, row.placement].filter(Boolean).join(" · "),
   })));
   const guard = session.guard(first, [first.configuration?.source, ...rows.map(row => row.source), ...related.map(item => item.source)]);
@@ -62,8 +62,9 @@ export async function inspectRouterSite(
   };
   const items = siteItems(vscode, index, site, rows, related.length > 0, tools.compare != null);
   const placements = countText(rows.length, "placement");
-  const mode = tools.compare && index.target === corrected ? "" : " · read-only";
-  const title = `${location(vscode, site.source)} · ${placements} · #2595 ${index.targetRevision.slice(0, 10)}${mode}`;
+  const target = previewTarget(index);
+  const mode = tools.compare && target ? "" : " · read-only";
+  const title = `${location(vscode, site.source)} · ${placements} · ${routerName(index.target)} ${index.targetRevision.slice(0, 10)}${mode}`;
   const placeholder = rows.length > 1
     ? `All ${placements} · ${totalsText(site.counts, "nonzero")} · Search mounts or URLs`
     : "Select a placement to compare outcomes";
@@ -77,12 +78,12 @@ export async function inspectRouterSite(
       if (!session.sameOrigin()) throw new ReviewChanged();
       return "recheck";
     }
-    if (item.action === "change" && tools.compare && index.target === corrected) {
+    if (item.action === "change" && tools.compare && target) {
       // The selected row is the matching placement for the compact consent.
       // It never narrows the planner's full-site scope.
       const selectedAt = tools.inputs.revision;
       const changeCurrent = () => current() && tools.inputs.revision === selectedAt;
-      const result = await reviewRouterChange(ctx, session, cancellation, tools.compare, first, entry, corrected, changeCurrent,
+      const result = await reviewRouterChange(ctx, session, cancellation, tools.compare, first, entry, target, changeCurrent,
         (change, after) => tools.memory.applied(owner, index, change, after));
       if (result !== "back") return result;
     } else if (item.action === "guide") {

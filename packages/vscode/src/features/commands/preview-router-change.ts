@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import {
   aureliaWorkspaceEditContentRevision,
-  type LatestRouterMigrationTarget, type RouterMigrationEditParams, type RouterMigrationEntry,
+  type RouterMigrationEditParams, type RouterMigrationEntry,
   type RouterMigrationProposal, type RouterMigrationReview,
 } from "@aurelia-ls/language-server/protocol";
 import type { CancellationTokenSource, WorkspaceEdit } from "vscode";
@@ -85,7 +85,7 @@ async function afterApply(
 /** One unfiltered site only. No command arguments, caller-provided ranges or client-derived replacement. */
 export async function reviewRouterChange(
   ctx: ClientContext, session: Session, cancellation: CancellationTokenSource, compare: PreviewDiff,
-  review: RouterMigrationReview, entry: RouterMigrationEntry, target: LatestRouterMigrationTarget, pageCurrent: () => boolean,
+  review: RouterMigrationReview, entry: RouterMigrationEntry, target: RouterMigrationEditParams["target"], pageCurrent: () => boolean,
   recordApplied?: (change: RouterMigrationProposal, after: string) => void,
 ): Promise<Result> {
   const { vscode, lsp, languageClient } = ctx;
@@ -99,7 +99,7 @@ export async function reviewRouterChange(
   const read = async (planKey?: string): Promise<RouterChange> => {
     const unsynchronized = unsynchronizedReviewInput(ctx, params.uri);
     if (unsynchronized) throw new Error(unsynchronized);
-    if (!pageCurrent()) throw new Error(stale);
+    if (!pageCurrent() || target !== review.target || target === review.activeProfile) throw new Error(stale);
     const value = await session.read(() => lsp.getRouterMigrationEdit(planKey ? { ...params, planKey } : params, token));
     if (!value || value.status === "unavailable") throw new Error("The router analysis is unavailable. Check Aurelia Output.");
     if (value.status === "unowned" || value.status === "ambiguous") {

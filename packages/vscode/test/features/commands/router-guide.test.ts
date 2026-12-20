@@ -15,7 +15,7 @@ function harness() {
 }
 
 test.each([
-  ["start", "# Router migration to #2595"],
+  ["start", "# Review a router migration"],
   ["destinations", "## Check the destination in each placement"],
   ["addresses", "## Test the old link and the old address separately"],
   ["uncertainty", "## When the review cannot decide"],
@@ -30,6 +30,7 @@ test.each([
   expect(line).toBeGreaterThanOrEqual(0);
   expect(opts).toMatchObject({ preview: false, selection: { start: { line, character: 0 } } });
   for (const phrase of ["a46dfd2565", "1f1641b78b", "Aurelia: Review Router Migration to #2595",
+    "Aurelia: Review Router Migration to API Freeze", "5ca34bb1f0", "read-only review",
     "old link opens Report", "old address opens Archive", "Undo once", "Recheck Project"]) {
     expect(doc.getText()).toContain(phrase);
   }

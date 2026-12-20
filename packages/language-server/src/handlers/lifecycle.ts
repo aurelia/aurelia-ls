@@ -2,7 +2,7 @@
  * LSP lifecycle handlers: initialize, document events, configuration changes
  */
 import {
-  isRouterRedesignProfile,
+  isRouterMigrationTarget,
   isSemanticRuntimeAnalysisCurrentnessError,
   ManagedSemanticWorkspaceOperationStaleError,
   SEMANTIC_ROUTER_MIGRATION_TARGETS,
@@ -337,7 +337,7 @@ function initializeOptions(value: unknown): AureliaInitializeOptions {
     throw new ResponseError(ErrorCodes.InvalidParams, "Aurelia clientRegistersRename must be a boolean.");
   }
   const comparison = options["routerComparison"];
-  const routerComparison = isRouterRedesignProfile(comparison) ? comparison : undefined;
+  const routerComparison = isRouterMigrationTarget(comparison) ? comparison : undefined;
   if (comparison != null && comparison !== "off" && routerComparison == null) {
     throw new ResponseError(ErrorCodes.InvalidParams,
       `Aurelia routerComparison must be 'off' or one of: ${SEMANTIC_ROUTER_MIGRATION_TARGETS.join(", ")}.`);

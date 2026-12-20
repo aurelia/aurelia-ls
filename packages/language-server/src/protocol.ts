@@ -23,6 +23,7 @@ import type {
   SemanticFrameworkProfile,
   SemanticMigrationAssessment,
   SemanticMigrationRow,
+  SemanticRouterEditTarget,
   SemanticRouterMigrationRequest,
   SemanticRouterMigrationResult,
   SemanticRouterMigrationSite,
@@ -707,7 +708,7 @@ export type RouterMigrationSitesResponse = RouterMigrationFailure | RouterMigrat
 export interface RouterMigrationEditParams {
   readonly uri: string;
   readonly documentVersion: number;
-  readonly target: LatestRouterMigrationTarget;
+  readonly target: SemanticRouterEditTarget;
   readonly revision: string;
   readonly reviewKey: string;
   readonly siteId: string;

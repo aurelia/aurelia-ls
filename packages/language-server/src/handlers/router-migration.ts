@@ -1,7 +1,7 @@
 import {
   SEMANTIC_ROUTER_MIGRATION_KINDS,
   SEMANTIC_ROUTER_MIGRATION_STATUSES,
-  isRouterRedesignProfile,
+  isRouterMigrationTarget,
   type SemanticRouterMigrationDestination,
   type SemanticRouterMigrationOutcome,
   type SemanticRouterMigrationResult,
@@ -42,8 +42,8 @@ function optionalText(value: unknown, limit: number): boolean {
 
 /** Never forward a client-selected project, source path, policy or alternate target into the managed runtime. */
 function validateRequest(params: RouterMigrationParams, unit: "sites" | "rows"): void {
-  if (!isRouterRedesignProfile(params?.target)) {
-    throw new ResponseError(ErrorCodes.InvalidParams, "Router migration requires an explicit, supported #2595 target.");
+  if (!isRouterMigrationTarget(params?.target)) {
+    throw new ResponseError(ErrorCodes.InvalidParams, "Router migration requires an explicit, supported router comparison target.");
   }
   const { page, status, kind, currentFile, previousEvidenceKeys: keys } = params;
   if ((status !== undefined && !SEMANTIC_ROUTER_MIGRATION_STATUSES.includes(status))

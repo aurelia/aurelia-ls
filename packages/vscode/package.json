@@ -233,6 +233,11 @@
         "category": "Aurelia"
       },
       {
+        "command": "aurelia.reviewFrozenRouterMigration",
+        "title": "Review Router Migration to API Freeze",
+        "category": "Aurelia"
+      },
+      {
         "command": "aurelia.reviewRouterMigration",
         "title": "Review Router Migration to #2595",
         "category": "Aurelia"
@@ -410,6 +415,10 @@
           "when": "aurelia.active && !editorReadonly && (editorLangId == html || editorLangId == aurelia-html || editorLangId == typescript || editorLangId == typescriptreact || editorLangId == javascript || editorLangId == javascriptreact)"
         },
         {
+          "command": "aurelia.reviewFrozenRouterMigration",
+          "when": "aurelia.active"
+        },
+        {
           "command": "aurelia.reviewRouterMigration",
           "when": "aurelia.active"
         },
@@ -481,9 +490,10 @@
         },
         "aurelia.routerComparison": {
           "type": "string",
-          "enum": ["off", "redesign-2595", "redesign-2595-a46dfd2565"],
+          "enum": ["off", "freeze-5ca34bb1f0", "redesign-2595", "redesign-2595-a46dfd2565"],
           "enumDescriptions": [
             "Show only the active router interpretation.",
+            "Compare with the API freeze at 5ca34bb1f0. Unreleased; this setting does not install anything.",
             "Compare with the original router proposal #2595 at 1f1641b78b.",
             "Compare with the router proposal #2595 at a46dfd2565, including the useHref fix."
           ],

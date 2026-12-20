@@ -4,6 +4,7 @@ import type {
 } from "@aurelia-ls/language-server/protocol";
 import type { VscodeApi } from "../../vscode-api.js";
 import { behavior, location } from "./router-migration-items.js";
+import { routerName } from "./router-target.js";
 import { activeUrls, brief, entryDestination, urlSample } from "./router-url-entries.js";
 
 export type RouterChange = Extract<RouterMigrationEditResponse, { status: "proposed" | "refused" }>;
@@ -61,7 +62,7 @@ function transition(before: RouterMigrationEditOutcome | null, after: RouterMigr
 
 export function scopeLabel(change: RouterChange) {
   const count = change.placements.length;
-  return `One site · ${count} placement${count === 1 ? "" : "s"} · #2595 at ${change.targetRevision.slice(0, 10)}`;
+  return `One site · ${count} placement${count === 1 ? "" : "s"} · ${routerName(change.target)} at ${change.targetRevision.slice(0, 10)}`;
 }
 
 function comparisonSummary(
@@ -84,6 +85,7 @@ function comparisonSummary(
 export function consentDetail(change: RouterMigrationProposal, rowId: string): string {
   const selected = change.placements.find(row => row.rowId === rowId)!;
   const effect = transition(selected.after, selected.editedAfter);
+  const proposal = routerName(change.target);
   const placement = change.placements.length > 1 ? " at this placement" : "";
   const entries = activeUrls(selected.before).flatMap(({ field, role, url }) => {
     if (url == null) return [];
@@ -94,8 +96,8 @@ export function consentDetail(change: RouterMigrationProposal, rowId: string): s
   });
   return [
     scopeLabel(change) + "\n" + replacement(change),
-    `On #2595${placement}: ${brief(effect, 160)}`,
-    ...(entries.length ? [`Open earlier URLs on #2595 after this change:\n${entries.join("\n")}`] : []),
+    `On ${proposal}${placement}: ${brief(effect, 160)}`,
+    ...(entries.length ? [`Open earlier URLs on ${proposal} after this change:\n${entries.join("\n")}`] : []),
     "Source only. Check saved URLs separately. To restore, open the changed site and Undo once in that editor.",
   ].join("\n\n");
 }
@@ -132,7 +134,7 @@ export function routerChangeItems(vscode: VscodeApi, change: RouterChange): Chan
         ].filter(Boolean).join("\n\n"),
       });
     };
-    describe("On #2595", row.after, row.editedAfter);
+    describe(`On ${routerName(change.target)}`, row.after, row.editedAfter);
     describe("On the active router", row.before, row.editedBefore);
     describe("With LegacyUrlSyntax", row.legacy, row.editedLegacy);
   }
