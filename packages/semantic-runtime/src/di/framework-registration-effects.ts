@@ -219,28 +219,28 @@ const defaultComponentResolverEffects: readonly FrameworkResolverEffect[] = [
 const eventModifierResolverEffects: readonly FrameworkResolverEffect[] = [
   {
     capability: FrameworkRegistrationCapability.RuntimeHtmlDefaultBindingSyntax,
-    keyName: 'IEventModifier',
+    keyName: FrameworkIntrinsicDiKey.IEventModifier,
     strategy: ResolverStrategy.singleton,
     valueKind: RegistrationValueKind.Constructable,
     valueName: 'EventModifier',
   },
   {
     capability: FrameworkRegistrationCapability.RuntimeHtmlDefaultBindingSyntax,
-    keyName: 'IModifiedEventHandlerCreator',
+    keyName: FrameworkIntrinsicDiKey.IModifiedEventHandlerCreator,
     strategy: ResolverStrategy.singleton,
     valueKind: RegistrationValueKind.Constructable,
     valueName: 'ModifiedMouseEventHandler',
   },
   {
     capability: FrameworkRegistrationCapability.RuntimeHtmlDefaultBindingSyntax,
-    keyName: 'IModifiedEventHandlerCreator',
+    keyName: FrameworkIntrinsicDiKey.IModifiedEventHandlerCreator,
     strategy: ResolverStrategy.singleton,
     valueKind: RegistrationValueKind.Constructable,
     valueName: 'ModifiedKeyboardEventHandler',
   },
   {
     capability: FrameworkRegistrationCapability.RuntimeHtmlDefaultBindingSyntax,
-    keyName: 'IModifiedEventHandlerCreator',
+    keyName: FrameworkIntrinsicDiKey.IModifiedEventHandlerCreator,
     strategy: ResolverStrategy.singleton,
     valueKind: RegistrationValueKind.Constructable,
     valueName: 'ModifiedEventHandler',
@@ -492,9 +492,7 @@ export function frameworkDiRegistrationEffectsForKind(
       ? FrameworkDiEffectCoverageState.Closed
       : FrameworkDiEffectCoverageState.Partial,
     openSummary,
-    resolvers: keepLastFrameworkEffectByKey(
-      frameworkResolverEffectsForKind(kind, capabilities),
-    ),
+    resolvers: frameworkResolverEffectsForKind(kind, capabilities),
     factories: keepLastFrameworkEffectByKey(
       frameworkFactoryEffects.filter((effect) => capabilities.has(effect.capability)),
     ),
@@ -506,7 +504,7 @@ export function frameworkDiRegistrationEffectsForKind(
  * Project exact StandardConfiguration occurrences that were spent into the app world.
  *
  * This is intentionally an ordered fact view. It neither selects effects nor recommends a generated configuration.
- * The legacy DI view above remains key-deduplicated for existing container-world consumers.
+ * The DI view above keeps only effective providers; this view also preserves catalog and configuration steps.
  */
 export function standardConfigurationRegistrationEffectsForAppWorld(
   store: KernelMaterializationReadView,
@@ -569,7 +567,12 @@ function frameworkResolverEffectsForKind(
   kind: FrameworkRegistrationKind,
   capabilities: ReadonlySet<FrameworkRegistrationCapability>,
 ): readonly FrameworkResolverEffect[] {
-  const generic = frameworkResolverEffects.filter((effect) => capabilities.has(effect.capability));
+  // Capability defaults can be replaced (e.g. by localized validation).
+  // Do not collapse ordered registrations by key: EventModifier resolves
+  // all three creators and indexes them by event type, not by DI key.
+  const generic = keepLastFrameworkEffectByKey(
+    frameworkResolverEffects.filter((effect) => capabilities.has(effect.capability)),
+  );
   switch (kind) {
     case FrameworkRegistrationKind.StandardConfiguration:
       return [
@@ -664,7 +667,5 @@ function keepLastFrameworkEffectByKey<TEffect extends { readonly keyName: string
   effects: readonly TEffect[],
 ): readonly TEffect[] {
   const lastIndexByKey = new Map(effects.map((effect, index) => [effect.keyName, index]));
-  // EventModifier resolves all creators, in registration order. Mouse and keyboard do not replace each other.
-  return effects.filter((effect, index) => effect.keyName === 'IModifiedEventHandlerCreator'
-    || lastIndexByKey.get(effect.keyName) === index);
+  return effects.filter((effect, index) => lastIndexByKey.get(effect.keyName) === index);
 }
