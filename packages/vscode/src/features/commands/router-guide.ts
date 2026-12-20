@@ -36,7 +36,8 @@ The framework comparison hands off to a read-only review.`,
     heading: "## Check the destination in each placement",
     body: `Suppose one route has ID \`reports\` and path \`archive\`. Another has
 path \`reports\`. At the root, \`load="reports"\` can open Archive by ID
-on RC.2 but Report by path on #2595. Both can render the same link.
+on RC.2 but Report by path on the API freeze (\`5ca34bb1f0\`, default URL
+syntax). Both can render the same link.
 
 Inspect the starting context, component, parameters and viewport.
 An edit that works under one parent can redirect another parent to
@@ -47,8 +48,8 @@ Generating a path or testing an active route is not a navigation.`,
     topic: "addresses",
     heading: "## Test the old link and the old address separately",
     body: `In the example above, a user could copy the rendered link \`/reports\`
-or click it and bookmark the written address \`/archive\`. On the updated
-proposal, the old link opens Report and the old address opens Archive.
+or click it and bookmark the written address \`/archive\`. On the API freeze
+with default URL syntax, the old link opens Report and the old address opens Archive.
 Editing today's link cannot rewrite either saved URL. Record both before
 applying a change: the new source may no longer contain the old link.
 
@@ -80,8 +81,8 @@ is a control for the assessed behavior, not a guarantee about the app.`,
     topic: "changes",
     heading: "## Changed can remain after an edit",
     body: `In the Archive example, \`load="route: reports"\` can preserve the click.
-The rendered link is still \`/reports\` on RC.2 and \`/archive\` on the updated
-proposal. Review the remaining difference instead of editing again just
+The rendered link is still \`/reports\` on RC.2 and \`/archive\` on the API
+freeze with default URL syntax. Review the remaining difference instead of editing again just
 to reach zero.
 
 For installed and active RC.2, **Review Change** can check one candidate

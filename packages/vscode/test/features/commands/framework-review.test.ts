@@ -92,11 +92,12 @@ test("a shared file cannot identify the API freeze or switch the profile, even b
   const choice = frameworkChoices(active)[0]!;
   expect(frameworkChoices(active).slice(2, 4).map(row => row.label)).toEqual(["Choose App…", "Compare with Freeze"]);
   expect(choice.description).toMatch(/Check configuration: partial.*Installed packages/u);
+  expect(choice.description).toContain("Freeze rules not active");
   expect(choice.detail).toContain("1 JS file matches only freeze · 1 import differs from release");
   const { all, packages } = frameworkReviewItems(vscode, active, false, uri);
   expect(all[0]?.explanation).toContain('"frameworkProfile": "freeze-5ca34bb1f0"');
   const [exclusive, shared] = packages.filter(item => item.explanation);
-  expect(exclusive?.detail).toContain("Selected JS matches only the API freeze · conflicts with manifest");
+  expect(exclusive?.detail).toContain("Selected JS matches only the API freeze · not the published release");
   expect(shared?.detail).toContain("shared by 2.0.0-rc.2, freeze-5ca34bb1f0");
   expect(shared?.explanation).toContain("does not identify the entire installation");
 });
@@ -143,6 +144,50 @@ test("warns about a different build condition without declaring the selected fil
   expect(item.description).toContain("Check other entries");
   expect(item.explanation).toContain("Verify the development server");
   expect(item.explanation).not.toContain("conflict");
+});
+
+test.each(["type", "value"] as const)("identifies leaf declaration drift independently of a %s import's JS", kind => {
+  const leaf = "dist/types/compiler-result.d.ts";
+  const active: FrameworkReview = {
+    ...review, installed: { ...review.installed, declarationIssues: 1, versions: kind === "type" ? [] : [rc2] },
+    active: { ...review.active, packages: [{
+      ...edge, kind, runtimeFile: kind === "type" ? null : edge.runtimeFile, declarationIssues: [leaf],
+      ...(kind === "value" && { build: { state: "matched" as const, matches: [rc2], reason: "Selected file matches." } }),
+    }] },
+  };
+  const initial = frameworkChoices(active)[0]!;
+  expect(initial.detail).toContain("Check 1 type file");
+  expect(initial.detail).not.toContain("JS conflict");
+  if (kind === "type") expect(initial.detail).not.toContain(rc2);
+  const items = frameworkReviewItems(vscode, active, false, uri);
+  expect(items.packages[1]?.label).toBe("Check these imports");
+  expect(items.packages.filter(row => row.explanation)).toHaveLength(1);
+  const item = items.packages[2]!;
+  expect(item.detail).toContain(kind === "type" ? "Types only" : "Selected JS matches");
+  expect(item.detail).toContain("Check types vs published release: " + leaf);
+  expect(item.explanation).toContain("missing or differ from the advertised release");
+  expect(item.source).toBeUndefined();
+});
+
+test("a restored RC.2 type can remove a published mismatch but now differ from the selected freeze", () => {
+  const leaf = "dist/types/compiler-result.d.ts";
+  const active: FrameworkReview = {
+    ...review, installed: { ...review.installed, differentFromFreeze: [edge.name] },
+    active: { ...review.active, profile: "freeze-5ca34bb1f0", label: "API freeze", packages: [
+      { ...edge, name: "aurelia", kind: "type", declarationIssues: ["dist/types/index.d.ts"], runtimeFile: null },
+      { ...edge, kind: "type", freezeDifferences: [leaf], runtimeFile: null },
+    ] },
+  };
+  const choice = frameworkChoices(active);
+  expect(choice[1]?.description).toBe("Differs from freeze: " + edge.name);
+  expect(choice[0]?.description).not.toContain("not active");
+  const items = frameworkReviewItems(vscode, active, false, uri);
+  const [unlikeFreeze, unlikeRc2] = items.packages.filter(item => item.explanation);
+  expect(unlikeFreeze?.detail).toContain("vs freeze: " + leaf);
+  expect(unlikeFreeze?.explanation).toContain("Missing or different from freeze-5ca34bb1f0");
+  expect(unlikeFreeze?.explanation).not.toContain("Check types vs published release");
+  expect(unlikeRc2?.explanation).toContain("Check types vs published release");
+  expect(unlikeRc2?.detail).not.toContain("vs freeze");
 });
 
 test("keeps app importers distinguishable in a short row and complete in details", () => {

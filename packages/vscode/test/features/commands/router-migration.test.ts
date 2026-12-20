@@ -264,6 +264,8 @@ test.each(["current", "self", "changed during handoff", "different revision"])(
       .mockImplementationOnce(pickAction("site")).mockImplementationOnce(pickAction("change"));
     await h.recorded.commandHandlers.get(AureliaCommand.ReviewFramework)!({ action: "change", target });
     expect(h.pick.mock.calls[1]?.[0].some(item => item.label === "Native text")).toBe(true);
+    const drill = h.pick.mock.calls[1]?.[0].find(item => item.label === "Review Router Sites");
+    expect(drill?.detail).toContain(mode === "self" ? "no migration edits" : "For supported edits");
     expect(h.getFrameworkReport.mock.calls[1]![0]).toMatchObject({ compareTo: freeze, presentation: "migration" });
     expect(h.getRouterMigrationSites.mock.calls[0]![0]).toEqual({ ...siteRequest, target: freeze });
     if (mode === "current" || mode === "self") {
@@ -309,6 +311,20 @@ test.each(["edit", "self", "rules"])("dedicated freeze command ignores target ar
     expect(h.getRouterMigrationEdit).not.toHaveBeenCalled();
   }
   h.dispose();
+});
+
+test("a route's starting owner is shown with its placement and outcomes, not inferred from the URL", () => {
+  const { vscode } = createVscodeApi();
+  Object.assign(vscode.workspace, { asRelativePath: (u: Uri) => u.path });
+  const lookup = "IRouter starts at Users from the explicit parent step. Matched by path in Users.";
+  const placement = placementItem(vscode as unknown as VscodeApi, {
+    ...entry, after: { ...entry.after!, lookup },
+  }, frozenRevision.slice(0, 10), freeze);
+  expect(placement.explanation).toContain("API freeze: " + lookup);
+  expect(placement.outcomes).toContain(lookup);
+  expect(placement.outcomes).not.toContain("#2595");
+  expect(placementItem(vscode as unknown as VscodeApi, entry, frozenRevision.slice(0, 10), freeze)
+    .explanation).not.toContain("starts at");
 });
 
 test.each(["original", "corrected", "app changed", "profile changed", "stale selection"])(

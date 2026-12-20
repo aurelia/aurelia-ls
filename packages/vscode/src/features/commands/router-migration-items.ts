@@ -109,6 +109,7 @@ export function behavior(label: string, value: RouterMigrationOutcome | null, or
   if (!value) return null;
   return [
     `${label}: ${value.summary}`,
+    value.lookup,
     value.destination && `Destination: ${describeDestination(value.destination)}`,
     value.href != null && `Rendered href: ${JSON.stringify(value.href)}`,
     value.address != null && `Address / generated text: ${JSON.stringify(value.address)}`,
@@ -167,6 +168,9 @@ export function placementItem(vscode: VscodeApi, row: RouterMigrationEntry, pin:
   const placementLabel = [owner && !placement?.startsWith(owner + " ") ? owner : null, placement,
     row.placementSource && location(vscode, row.placementSource)].filter(Boolean).join(" · ");
   const proposal = routerName(target);
+  const lookup = row.after?.lookup;
+  const start = lookup && row.before?.lookup === lookup
+    ? `Lookup: ${lookup}` : [row.before?.lookup && `Active: ${row.before.lookup}`, lookup && `${proposal}: ${lookup}`].filter(Boolean).join("\n");
   const sides = [["Active", row.before], [`${proposal} at ${pin}`, row.after], ["With LegacyUrlSyntax", row.legacy]] as const;
   const comparison = sides.slice(0, 2).flatMap(([label, value]) => value?.destination
     ? [`${label}: ${value.destination.component} via ${value.destination.match}`] : []).join(" · ");
@@ -195,6 +199,7 @@ export function placementItem(vscode: VscodeApi, row: RouterMigrationEntry, pin:
       : undefined,
     explanation: [
       [`${group} · ${kind} · ${location(vscode, source)}`, placementLabel && `Owner / placement: ${placementLabel}`,
+        start,
         row.registration && `Registration: ${location(vscode, row.registration)}`,
         `Router manifest: ${installedVersion ?? "not established"} · Active: ${activeProfile ?? "not established"}`,
         comparison,

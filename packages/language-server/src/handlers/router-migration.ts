@@ -187,9 +187,10 @@ export function projectRouterOutcome(value: SemanticRouterMigrationOutcome | nul
   if (!value) return null;
   const project = (to?: SemanticRouterMigrationDestination | null): RouterMigrationDestination | null =>
     to == null ? null : { ...to, declaration: locate?.(to.declaration) ?? null };
-  const { summary, disposition, href, address } = value;
+  const { summary, disposition, href, address, lookup } = value;
   return {
     summary, disposition, href, address,
+    ...(lookup && { lookup }),
     destination: project(value.destination), copied: project(value.copied),
     reload: project(value.reload), saved: project(value.saved),
     previousHref: project(value.previousHref), previousAddress: project(value.previousAddress),

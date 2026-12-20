@@ -8,7 +8,7 @@ import type { OwnContribution } from "../../core/feature.js";
 import { unsynchronizedReviewInput } from "../project-inputs.js";
 import { frameworkChoices, frameworkReviewItems, type FrameworkView } from "./framework-review-items.js";
 import { frameworkPick } from "./framework-pick.js";
-import { frameworkEntryFiles, watchFrameworkEntries } from "./framework-entry-watch.js";
+import { frameworkEntryFiles, watchReviewEntries } from "./framework-entry-watch.js";
 import { projectReviewCommand, projectReviewSession } from "./project-review.js";
 import type { createRouterMigrationReview } from "./review-router-migration.js";
 import { showRouterDetails } from "./router-details.js";
@@ -113,12 +113,8 @@ async function reviewFramework(
   const initialGuard = session.guard(initial, reviewLocations(initial));
   if (!initialGuard?.ready()) return notice(changed);
   const owner = ctx.languageClient.sessionForUri(params.uri);
-  if (owner?.folder.uri.scheme === "file") {
-    const files = frameworkEntryFiles(initial.active.packages);
-    inputs.monitor(invalidate => watchFrameworkEntries(owner.folder.uri.fsPath, files, file => {
-      const session = ctx.languageClient.sessionForUri(vscode.Uri.file(file));
-      return session?.client === owner.client && session.incarnation === owner.incarnation;
-    }, invalidate));
+  if (owner) {
+    inputs.monitor(invalidate => watchReviewEntries(ctx, owner, frameworkEntryFiles(initial.active.packages), invalidate));
   }
 
   const choices = frameworkChoices(initial, initialGuard.unsaved);
