@@ -49,15 +49,19 @@ test('a regular source survives an ambiguous directory listing; a directory link
 });
 
 test.each([
-  ['checker-value-access', 'checker.getSymbolAtLocation(node);', 'getSymbolAtLocation'],
-  ['inquiry-continuations', 'new InquiryContinuation(a, b, c);', 'without applicability'],
-  ['expression-context-usage', 'new CheckerExpressionTypeEvaluationContext();', 'creation must stay'],
-])('%s rejects an extra policy violation even with a healthy peer', (name, violation, message) => {
+  ['checker-value-access', 'nested/extra.ts', 'checker.getSymbolAtLocation(node);', 'getSymbolAtLocation'],
+  ['inquiry-continuations', 'nested/extra.ts', 'new InquiryContinuation(a, b, c);', 'without applicability'],
+  ['expression-context-usage', 'nested/extra.ts', 'new CheckerExpressionTypeEvaluationContext();', 'creation must stay'],
+  ['expression-context-usage', 'api/incomplete-expression-reads.ts',
+    'function unrelatedRead() { return CheckerExpressionTypeEvaluationContext.knownScope(root, scope); }',
+    'unrelatedRead', 'function incompleteExpressionReads() { return CheckerExpressionTypeEvaluationContext.knownScope(root, scope); }'],
+])('%s rejects a policy violation in %s even with a healthy peer', (name, file, violation, message, replacement) => {
   const root = mkdtempSync(path.join(realpathSync(tmpdir()), 'contract challenge '));
   const runner = `contract-${name}.mjs`;
-  const scripts = path.join(root, 'scripts');
-  const bad = path.join(root, 'src', 'nested', 'extra.ts');
-  const good = path.join(root, 'src', 'unchanged.ts');
+  const pkg = path.join(root, 'packages', 'semantic-runtime');
+  const scripts = path.join(pkg, 'scripts');
+  const bad = path.join(pkg, 'src', file);
+  const good = path.join(pkg, 'src', 'unchanged.ts');
   try {
     for (const dir of [scripts, path.dirname(bad), path.join(root, 'node_modules')]) mkdirSync(dir, { recursive: true });
     const ts = path.dirname(createRequire(import.meta.url).resolve('typescript/package.json'));
@@ -73,8 +77,8 @@ test.each([
     const failed = check();
     expect(failed.status).toBe(1);
     expect(failed.stderr).toContain(message);
-    expect(failed.stderr).toContain('extra.ts:1:');
-    writeFileSync(bad, 'export const value = 2;');
+    expect(failed.stderr).toContain(`${path.basename(bad)}:1:`);
+    writeFileSync(bad, replacement ?? 'export const value = 2;');
     const result = check();
     expect(result.status, result.stderr).toBe(0);
     const expected = name === 'expression-context-usage'

@@ -32,6 +32,9 @@ const allowedKnownScopeContextCalls = new Set([
   // Source-level watch/effect/computed expressions own a framework-grounded Scope.create(context) model.
   'packages/semantic-runtime/src/runtime-expression/checker-access-target-projection.ts#RuntimeRootExpressionAccessTargetProjector.project',
   'packages/semantic-runtime/src/inquiry/template-completion.ts#memberOwnerEvaluationContextForCursorExpression',
+  // A noncanonical parse has no executable binding to project. Recovery checks
+  // stable fragments in that parse's instruction scopes only to block an unsafe rename.
+  'packages/semantic-runtime/src/api/incomplete-expression-reads.ts#incompleteExpressionReads',
   'packages/semantic-runtime/src/template/template-scope-type-projector.ts#TemplateScopeTypeProjector.evaluationContextForRuntimeBinding',
 ]);
 
