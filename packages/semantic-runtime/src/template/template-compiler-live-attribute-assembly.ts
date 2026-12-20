@@ -454,6 +454,7 @@ class TemplateCompilerLiveAttributeOwnerAssembly {
     const parse = parseAttributeSyntaxSite(
       this.request.compilerReads,
       AttributeSyntaxSiteParseInput.runtime(frame.scalar.qualifiedName, frame.scalar.currentValue),
+      true,
     );
     const syntax = this.syntaxFor(frame, parse);
     if (syntax.syntaxKind === AttributeSyntaxKind.Open) {

@@ -6,6 +6,7 @@ import type { SemanticFrameworkProfile, SemanticFrameworkSelection } from '../fr
 import { collectI18nObservations } from '../i18n/translation-observations.js';
 import { collectKeyMappingObservations } from '../template/key-mapping-observations.js';
 import { collectParserObservations } from '../template/parser-observations.js';
+import { collectEventModifierObservations } from '../template/event-modifier-observations.js';
 import { collectNativeTextObservations } from '../template/native-text-observations.js';
 import { collectLocalBindableObservations } from '../template/local-bindable-observations.js';
 import { collectCompilerApiSites } from '../observation/compiler-api-sites.js';
@@ -489,6 +490,7 @@ export class AureliaAppWorldProjectEmission {
           ...collectI18nObservations(this.store, resource, dir, this.i18n),
           ...collectKeyMappingObservations(this.store, resource, dir),
           ...collectParserObservations(this.store, resource, dir),
+          ...collectEventModifierObservations(this.store, resource, dir),
           ...collectNativeTextObservations(this.store, resource, dir),
           ...collectLocalBindableObservations(this.store, resource, dir),
           ...collectLetObservations(this.store, resource, dir),

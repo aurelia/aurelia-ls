@@ -35,6 +35,9 @@ const runtimeHtmlIntrinsicDiKeySource = frameworkDeclarationSourceSpec(
     'IAuSlotsInfo',
     'IHydrationContext',
     'IRepeatableHandler',
+    'IKeyMapping',
+    'IEventModifier',
+    'IModifiedEventHandlerCreator',
   ]),
   ['@aurelia/runtime-html', 'aurelia'],
   [
@@ -44,7 +47,7 @@ const runtimeHtmlIntrinsicDiKeySource = frameworkDeclarationSourceSpec(
 );
 
 const templateCompilerIntrinsicDiKeySource = frameworkDeclarationSourceSpec(
-  new Set(['IInstruction', 'ITemplateCompiler']),
+  new Set(['IInstruction', 'ITemplateCompiler', 'IAttributeParser', 'IBindingCommandResolver']),
   ['@aurelia/template-compiler'],
   [
     '/aurelia/packages/template-compiler/src/',
@@ -188,9 +191,14 @@ function frameworkIntrinsicDiKeySource(
     case FrameworkIntrinsicDiKey.IAuSlotsInfo:
     case FrameworkIntrinsicDiKey.IHydrationContext:
     case FrameworkIntrinsicDiKey.IRepeatableHandler:
+    case FrameworkIntrinsicDiKey.IKeyMapping:
+    case FrameworkIntrinsicDiKey.IEventModifier:
+    case FrameworkIntrinsicDiKey.IModifiedEventHandlerCreator:
       return runtimeHtmlIntrinsicDiKeySource;
     case FrameworkIntrinsicDiKey.IInstruction:
     case FrameworkIntrinsicDiKey.ITemplateCompiler:
+    case FrameworkIntrinsicDiKey.IAttributeParser:
+    case FrameworkIntrinsicDiKey.IBindingCommandResolver:
       return templateCompilerIntrinsicDiKeySource;
     case FrameworkIntrinsicDiKey.ITemplateCompilerHooks:
       return templateCompilerHooksIntrinsicDiKeySource;

@@ -1,0 +1,158 @@
+import path from 'node:path';
+import { expect, test } from 'vitest';
+import { createSemanticRuntime } from '../src/api/runtime.js';
+import { FREEZE_PROFILE } from '../src/framework/versions.js';
+import { frameworkTargetRule } from '../src/framework/release-rules.js';
+import { SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
+import { TemplateCompilerReadView, TemplateCompilerWorldAuthority } from '../src/template/compiler-read-view.js';
+import { ListenerBindingInstruction } from '../src/template/instruction-ir.js';
+import { resourceLocalDynamicTemplateInstructions } from '../src/template/runtime-resource-ownership.js';
+import { MutableProjectSourceOverlay } from './support/incremental-conformance.js';
+import { DeclarationFrameworkHost } from './framework-package-fixture.js';
+
+const root = path.resolve(import.meta.dirname, '../fixtures/pressure/template-ref-listener-semantics');
+const file = path.join(root, 'src/template-ref-listener-semantics-app.html');
+const main = path.join(root, 'src/main.ts');
+const rule = 'event-modifier-fallback';
+const rc2 = '2.0.0-rc.2';
+const buttons = (...names: string[]) => names.map(name => '<button ' + name + '="handleMouse($event)"></button>').join('');
+const short = '...ShortHandBindingSyntax';
+
+async function open(html: string, register = '', profile: string = FREEZE_PROFILE, declarations = '', receiver?: string) {
+  const overlay = new MutableProjectSourceOverlay();
+  overlay.write(path.join(root, 'aurelia.project.json'), JSON.stringify({ version: 2, frameworkProfile: profile }));
+  overlay.write(file, html);
+  if (receiver != null) overlay.write(path.join(root, 'src/ref-panel.ts'), receiver);
+  overlay.write(main, `
+    import { Aurelia, StandardConfiguration, ShortHandBindingSyntax, IKeyMapping as Keys,
+      IModifiedEventHandlerCreator, AppTask } from '@aurelia/runtime-html';
+    import { Registration } from '@aurelia/kernel';
+    import { bindingCommand, IBindingCommandResolver } from '@aurelia/template-compiler';
+    import { TemplateRefListenerSemanticsApp } from './template-ref-listener-semantics-app';
+    ${declarations}
+    new Aurelia().register(StandardConfiguration,${register})
+      .app({ host: document.body, component: TemplateRefListenerSemanticsApp }).start();
+  `);
+  return createSemanticRuntime({
+    workspaceRoot: root, projects: [{ projectKey: 'events', rootDir: root }],
+    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new DeclarationFrameworkHost(overlay)),
+  });
+}
+
+// Frozen #2616 event-modifiers.spec.ts. The raw generic command and the selected listener are different observations.
+const activation = 'click.trigger:left.stop.prevent';
+const generic = 'click.trigger:stop.prevent';
+const capture = 'keydown.capture:ctrl:stop+prevent';
+const shorthand = '@click:left.stop.prevent';
+const bind = 'click.trigger:stop.bind';
+const risky = 'click.trigger:left.stop.prevent.bind';
+const cases = [activation, generic, capture, shorthand, risky];
+
+test('only the frozen stack enables the listener and shortcut changes', () => {
+  for (const profile of ['2.0.0-rc.0', '2.0.0-rc.1', rc2, 'master-af62886741', FREEZE_PROFILE] as const) {
+    expect(frameworkTargetRule(profile, rule)).toBe(profile === FREEZE_PROFILE);
+    expect(frameworkTargetRule(profile, 'keyboard-space-tab')).toBe(profile === FREEZE_PROFILE);
+  }
+});
+
+test.each(['master-af62886741', FREEZE_PROFILE])('listener selection is reversible under %s, not a global separator rewrite', async profile => {
+  const html = buttons(...cases, bind, 'click.trigger:stop.ref', 'click.trigger:left+stop+prevent',
+    '@click:left.stop', '@order:line:changed', 'click.trigger:left..prevent', '@order.created:left.stop');
+  const runtime = await open(html, short, profile);
+  try {
+    const { emission } = await runtime.openApp({ analysisDepth: 'binding-observation' });
+    const on = profile === FREEZE_PROFILE;
+    expect(emission.framework.profile).toBe(profile);
+    const reads = new TemplateCompilerReadView(runtime.workspace.store, TemplateCompilerWorldAuthority.fixed(
+      emission.templates.resources.find(r => r.compilation.definition.name === 'template-ref-listener-semantics-app')!
+        .compilation.compilerWorld,
+    ));
+    expect(reads.parseAttribute(activation, 'first()').execution.command).toBe(on ? 'trigger' : null);
+    expect(reads.parseAttribute(generic, 'first()').execution.command).toBe('prevent');
+    expect(reads.readParsedAttribute(generic, 'first()', true).value.execution.command).toBe(on ? 'trigger' : 'prevent');
+    expect(reads.parseAttribute(generic, 'second()').execution).toMatchObject({ command: 'prevent', rawValue: 'second()' });
+    const attrs = emission.templates.resources.flatMap(r => r.compilation.authoredAttributeSyntaxes);
+    const attr = (name: string) => attrs.find(row => row.rawName === name);
+    expect(attr(activation)?.command).toBe(on ? 'trigger' : null);
+    expect(attr(generic)?.command).toBe(on ? 'trigger' : 'prevent');
+    expect(attr(capture)?.command).toBe(on ? 'capture' : 'capture:ctrl:stop+prevent');
+    expect(attr(shorthand)?.parts).toEqual(on ? ['click', 'trigger', 'left.stop.prevent'] : []);
+    expect(attr(bind)?.command).toBe('bind');
+    expect(attr('click.trigger:stop.ref')?.command).toBe('ref');
+    expect(attr('click.trigger:left+stop+prevent')?.parts[2]).toBe('left+stop+prevent');
+    expect(attr('@click:left.stop')?.parts[2]).toBe('left.stop');
+    expect(attr('@order:line:changed')?.target).toBe('order:line:changed');
+    expect(attr('click.trigger:left..prevent')?.command).toBeNull();
+    expect(attr('@order.created:left.stop')?.command).toBe('stop');
+    const report = runtime.frameworkReport({ projectKey: 'events', compareTo: on ? rc2 : FREEZE_PROFILE }).value;
+    expect(report.changes.filter(x => x.rule === rule).map(x => html.slice(x.start, x.end))).toEqual(cases);
+    expect(report.unchanged.filter(x => x.rule === rule).map(x => x.value)).toContain('primary:bind');
+    expect(runtime.frameworkReport({ projectKey: 'events', compareTo: on ? FREEZE_PROFILE : rc2 }).value.changes).toEqual([]);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 90_000);
+
+test('a registered alias takes priority; shorthand without its pattern cannot borrow a long listener', async () => {
+  const html = buttons(generic, activation, shorthand, '@click:left.stop');
+  const runtime = await open(html, 'Action', FREEZE_PROFILE,
+    "@bindingCommand({name: 'do', aliases: ['prevent']}) class Action { ignoreAttr = true; build() { throw new Error(); } }");
+  try {
+    const report = runtime.frameworkReport({ projectKey: 'events', compareTo: rc2 }).value;
+    expect(report.unchanged.filter(x => x.rule === rule).map(x => x.value)).toEqual(['primary:prevent']);
+    expect(report.changes.filter(x => x.rule === rule).map(x => html.slice(x.start, x.end))).toEqual([activation]);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
+test.each([
+  "Registration.instance(Keys, { meta: [], keys: { space: 'Tab' } })",
+  "Registration.instance(IModifiedEventHandlerCreator, { type: 'keydown', getHandler() { return () => true; } })",
+])('replacement service %s does not inherit a verified default shortcut', async register => {
+  const runtime = await open(buttons('keydown.trigger:space'), register);
+  try {
+    const { emission } = await runtime.openApp({ analysisDepth: 'binding-observation' });
+    expect(emission.framework.observations.filter(x => x.rule === 'keyboard-space-tab').map(x => x.state)).toEqual(['unknown']);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
+test('a custom resolver is not evidence that the first command declined', async () => {
+  const runtime = await open(buttons(generic), 'Registration.instance(IBindingCommandResolver, {get(){throw new Error()}})');
+  try {
+    const { emission } = await runtime.openApp({ analysisDepth: 'binding-observation' });
+    expect(emission.framework.observations.filter(x => x.rule === rule).map(x => x.state)).toEqual(['unknown']);
+    expect(emission.templates.resources.flatMap(r => r.compilation.authoredAttributeSyntaxes)
+      .find(row => row.rawName === generic)?.syntaxKind).toBe('open');
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
+test('Space and Tab are per-token, after task overrides, with no keyboard inference on mouse or unrelated keys', async () => {
+  const html = buttons('keydown.trigger:ctrl+space+space', '@keyup:tab+prevent', 'click.trigger:space', 'keydown.trigger:enter');
+  const runtime = await open(html, short + ", AppTask.creating(Keys, m => { m.keys['tab'] = 'AltTab'; })");
+  try {
+    const report = runtime.frameworkReport({ projectKey: 'events', compareTo: rc2 }).value;
+    expect(report.changes.filter(x => x.rule === 'keyboard-space-tab')
+      .map(x => [x.start, html.slice(x.start, x.end), x.before, x.after])).toEqual([
+        [html.indexOf('space'), 'space', expect.stringContaining('U+0020'), expect.stringContaining('“Space”')],
+        [html.indexOf('space') + 6, 'space', expect.stringContaining('U+0020'), expect.stringContaining('“Space”')],
+      ]);
+    expect(report.unchanged.filter(x => x.rule === 'keyboard-space-tab').map(x => x.value)).toEqual(['key:AltTab']);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
+test('capture sees the chosen target and a receiving alias cannot reinterpret it', async () => {
+  const runtime = await open('<ref-panel ' + generic + '="handleMouse($event)"></ref-panel>', '', FREEZE_PROFILE, '', `
+    import { customElement } from '@aurelia/runtime-html';
+    import { bindingCommand } from '@aurelia/template-compiler';
+    @bindingCommand({name: 'do', aliases: ['prevent']}) class Action { ignoreAttr = true; build() { throw new Error(); } }
+    @customElement({
+      name: 'ref-panel', dependencies: [Action], capture: target => target === 'click',
+      template: '<button ...$attrs></button><button ${generic}="local()"></button>',
+    }) export class RefPanel { local() {} }
+  `);
+  try {
+    const { emission } = await runtime.openApp({ analysisDepth: 'binding-observation' });
+    const sites = emission.framework.observations.filter(x => x.rule === rule);
+    expect(sites.map(x => x.value).sort()).toEqual(['capture:trigger:click', 'primary:prevent']);
+    const spread = emission.templates.resources.flatMap(resourceLocalDynamicTemplateInstructions)
+      .filter(instruction => instruction instanceof ListenerBindingInstruction);
+    expect(spread).toMatchObject([{ eventName: 'click', eventModifier: 'stop.prevent' }]);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
