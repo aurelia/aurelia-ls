@@ -1,6 +1,22 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { advance, canonicalSteps, generateHistory, initialState, profiles, validHistory } from './generate.mjs';
+import { advance, canonicalSteps, defaultHistory, generateHistory, initialState, profiles, validHistory } from './generate.mjs';
+
+test('the default run observes live providers and actually uses each profile', () => {
+  const steps = profile => generateHistory(profile, defaultHistory.seed, defaultHistory.length);
+  const browser = steps('browser');
+  assert.deepEqual(browser, steps('semantic'));
+  const inspected = new Set();
+  let state = initialState();
+  for (const step of browser) {
+    state = advance(state, step);
+    if (step === 'inspect') inspected.add(state.provider);
+  }
+  assert(inspected.has('day') && inspected.has('night'));
+  assert.match(steps('editor').join(','), /open,.*draft,night,inspect/);
+  assert.match(steps('migration').join(','), /hold,.*night,page/);
+  assert.match(steps('topology').join(','), /extend,inspect,rekey,undoExtend,inspect/);
+});
 
 test('a saved seed reproduces the order, including a real held-page challenge', () => {
   assert.deepEqual(generateHistory('migration', 73, 9), [

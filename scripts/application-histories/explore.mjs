@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { generateHistory, profiles, validHistory } from './generate.mjs';
+import { defaultHistory, generateHistory, profiles, validHistory } from './generate.mjs';
 import { runHistory } from './run.mjs';
 
 const string = { type: 'string' };
@@ -11,7 +11,7 @@ const { values } = parseArgs({ options: {
 } });
 if (values.help) {
   console.log(`node scripts/application-histories/explore.mjs
-  [--profile ${profiles.join('|')}] [--seed 71 --steps 10 --count 1 | --actions day,night,inspect]
+  [--profile ${profiles.join('|')}] [--seed ${defaultHistory.seed} --steps ${defaultHistory.length} --count 1 | --actions day,night,inspect]
   [--replay report.json [--smallest]] [--out new-report.json]
   [--max-trials 96 --confirmations 2 | --no-reduce]`);
   process.exit(0);
@@ -43,7 +43,7 @@ function cases() {
     if (['seed', 'steps', 'count'].some(k => values[k] !== undefined)) throw new Error('Choose generated or explicit actions');
     return [{ profile, steps: values.actions.split(',') }];
   }
-  const start = integer('seed', 71, 0), length = integer('steps', 10);
+  const start = integer('seed', defaultHistory.seed, 0), length = integer('steps', defaultHistory.length);
   return Array.from({ length: integer('count', 1) }, (_, index) => {
     const seed = start + index;
     return { profile, seed, steps: generateHistory(profile, seed, length) };

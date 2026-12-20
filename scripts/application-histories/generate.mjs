@@ -12,6 +12,7 @@ const extra = {
   topology: ['extend', 'undoExtend'],
 };
 export const profiles = Object.freeze(Object.keys(extra));
+export const defaultHistory = Object.freeze({ seed: 1336, length: 10 });
 
 export function initialState() {
   return {
