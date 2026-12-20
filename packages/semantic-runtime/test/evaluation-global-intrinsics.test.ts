@@ -261,6 +261,21 @@ test('substring, padding, searching and indexing keep method-specific optional-a
   expect(read('invalid')).toMatchObject({ kind: 'unknown' });
 });
 
+test('locale-sensitive sorting does not fall back to the default order when options are supplied', () => {
+  const read = evaluate(`
+    const numeric = '9'.localeCompare('10', 'en', { numeric: true });
+    const withLocale = 'ä'.localeCompare('z', 'sv');
+    const withOptions = 'a'.localeCompare('A', undefined, { sensitivity: 'base' });
+    const exact = 'SKU'.localeCompare('SKU');
+    const defaults = 'SKU'.localeCompare('SKU', undefined, undefined);
+  `);
+  for (const name of ['numeric', 'withLocale', 'withOptions']) {
+    expect(read(name), name).toMatchObject({ kind: 'unknown', reason: expect.stringContaining('collation') });
+  }
+  expect(read('exact')).toMatchObject({ value: 0 });
+  expect(read('defaults')).toMatchObject({ value: 0 });
+});
+
 test('string replacement keeps substitution syntax; splits keep absent captures and unsigned limits', () => {
   const read = evaluate(`
     const all = 'item,part'.replaceAll(',', '[$&]');

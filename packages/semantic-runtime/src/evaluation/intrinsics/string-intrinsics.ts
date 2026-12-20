@@ -76,6 +76,12 @@ export function evaluateStringLocaleCompare(
   if (argumentRead.kind === 'open') {
     return argumentRead.value;
   }
+  // Don't select a branch using the host default when the application
+  // requested different collation (including numeric sorting).
+  if (argumentRead.evidence.slice(1, 3).some(argument => argument.value.kind !== EvaluationValueKind.Undefined)) {
+    return host.unknown('String.localeCompare needs runtime collation for the supplied locales or options.',
+      call, moduleKey, EvaluationOpenSeamKind.DynamicCall);
+  }
   const comparison = argumentRead.evidence[0]?.value ?? EvaluationUndefined;
   if (receiver.kind === EvaluationValueKind.String && comparison.kind === EvaluationValueKind.String) {
     return new EvaluationNumberValue(receiver.value.localeCompare(comparison.value), call);
