@@ -21,7 +21,11 @@ type SpanBearing = { span: TextSpan };
  * input, including strings and text outside expression holes. No second
  * search after a preceding match, even for an unrelated bracket. */
 export function legacyIteratorMarker(source: string): number {
-  return source.includes('[') ? source.search(/\sof\s/u) : -1;
+  if (!source.includes('[')) return -1;
+  let marker = source.search(/\sof\s/u);
+  // Match the native /\s+of\s+/ start without quadratic retries on long whitespace.
+  while (marker > 0 && /\s/u.test(source[marker - 1]!)) marker--;
+  return marker;
 }
 
 export class ParserStateCheckpoint {

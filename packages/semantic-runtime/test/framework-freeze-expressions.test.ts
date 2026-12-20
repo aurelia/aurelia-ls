@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import { SemanticAppQueryKind, type SemanticTemplateDiagnosticsResult } from '../src/api/contracts.js';
@@ -8,6 +9,7 @@ import { EvaluationUndefined } from '../src/evaluation/values.js';
 import { ExpressionParser } from '../src/expression/expression-parser.js';
 import { ExpressionParseResultKind } from '../src/expression/parse-result-algebra.js';
 import { ExpressionParseResultInspector } from '../src/expression/parse-result-inspection.js';
+import { projectRuntimeExpressionAstValue } from '../src/expression/runtime-ast-value.js';
 import { frameworkRules } from '../src/framework/release-rules.js';
 import { FREEZE_PROFILE } from '../src/framework/versions.js';
 import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
@@ -31,7 +33,7 @@ test.each(['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2', 'master-af62886741', FREEZE
       expect(input.slice(array!.span.start, array!.span.end)).toMatch(/^\[.+\]$/u);
     }
     for (const input of [
-      'book of numbers ${[1,2].length}', '${[label]} of books', '${[1].length} Of books',
+      'book of numbers ${[1,2].length}', '${[1].length} Of books',
       '${["text"]}', '${["of"]}', '${" of " + ["x of y"]}',
     ]) {
       const result = parser.parseInterpolation(input);
@@ -60,9 +62,70 @@ test.each(['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2', 'master-af62886741', FREEZE
     }
     expect(ExpressionParseResultInspector.isCompleted(parser.parse('new Entry;'))).toBe(!modern);
     expect(parser.parse('new Entry();')).toMatchObject({ frameworkErrorCode: 'AUR0156' });
-    expect(parser.parseIterator('item of new Entry; key: id')).toMatchObject({ kind: ExpressionParseResultKind.IteratorSuccess });
+    const keyed = parser.parseIterator('item of new Entry; key: id');
+    expect(ExpressionParseResultInspector.isCompleted(keyed)).toBe(modern);
+    if (!modern) expect(keyed).toMatchObject({ frameworkErrorCode: 'AUR0156' });
+    expect(parser.parseIterator('item of new Entry(); key: id')).toMatchObject({
+      kind: ExpressionParseResultKind.IteratorSuccess, ast: { semiIdx: 19 },
+    });
+    for (const suffix of ['&& !yes', '|| typeof value', '?? {}', '=== void value', '| name', '& signal']) {
+      const bare = parser.parse('new Entry ' + suffix);
+      expect(ExpressionParseResultInspector.isCompleted(bare), suffix).toBe(modern);
+      if (!modern) expect(bare).toMatchObject({ frameworkErrorCode: 'AUR0156' });
+      expect(ExpressionParseResultInspector.isCompleted(parser.parse('new Entry() ' + suffix)), suffix).toBe(true);
+    }
+    for (const suffix of ['extra', 'other()', ')', '+']) {
+      expect(ExpressionParseResultInspector.isCompleted(parser.parse('new Entry ' + suffix)), suffix).toBe(!modern);
+    }
+    expect(parser.parse('new Entry && (fallback)')).toMatchObject({
+      ast: { $kind: modern ? 'Binary' : 'CallFunction' },
+    });
+    const target = modern ? 'post-rc2-preview' : 'rc2';
+    const array = parser.parse('[x,,Math,]');
+    if (array.kind !== ExpressionParseResultKind.ExpressionSuccess) throw new Error('ordinary literal');
+    expect(projectRuntimeExpressionAstValue(array.ast, target).value).toMatchObject({ $kind: 'ArrayLiteral' });
+    const collision = parser.parseInterpolation('${[x,,Math,]} of books');
+    if (collision.kind !== ExpressionParseResultKind.InterpolationSuccess) throw new Error('missing array');
+    const wire = projectRuntimeExpressionAstValue(collision.ast, target);
+    expect(wire.state).toBe('exact');
+    expect(wire.value).toMatchObject({ firstExpression: modern ? {
+      $kind: 'ArrayLiteral', elements: [{ $kind: 'AccessScope' }, { $kind: 'PrimitiveLiteral' }, { $kind: 'AccessGlobal' }],
+    } : {
+      $kind: 'ArrayDestructuring', list: ['x', 'Math'].map((name, i) => ({
+        target: { $kind: 'AccessMember', object: { $kind: 'AccessThis', ancestor: 0 }, name },
+        source: { $kind: 'AccessKeyed', key: { value: i * 2 } },
+      })),
+    } });
+    expect(projectRuntimeExpressionAstValue(collision.ast, modern ? 'rc2' : 'post-rc2-preview').state).toBe('pending');
+    // The first whitespace run begins immediately after the opening bracket.
+    // Even the older parser doesn't treat the following 'of' as an iterator marker.
+    expect(parser.parse('[   of value]')).not.toMatchObject({ frameworkErrorCode: 'AUR0170' });
   },
 );
+
+test('the RC wire reads the current context, skips holes, and agrees with real parser and runtime', () => {
+  const framework = createRequire(path.resolve(import.meta.dirname, '../../../aurelia/package.json'));
+  const { astEvaluate, Scope } = framework('@aurelia/runtime');
+  const native = new (framework('@aurelia/expression-parser').ExpressionParser)();
+  const parser = new ExpressionParser(frameworkRules('2.0.0-rc.2', []));
+  const root = Scope.create({ x: 1, y: 2 }, { count: 2 });
+  const inner = Scope.fromParent(root, { item: 'row' }, { $index: 0 });
+  for (const [source, scope, expected] of [
+    ['[x,,y].join(" of ")', root, '1 of 2'],
+    ['[x,y].join(" of ")', inner, ' of '],
+    ['[$index,item].join(" of ")', inner, ' of row'],
+    ['[count].join(" of ")', root, ''],
+    ['[x,,y].join("-")', inner, '1--2'],
+  ] as const) {
+    const rc = native.parse(source, 'IsProperty');
+    const parsed = parser.parse(source);
+    if (parsed.kind !== ExpressionParseResultKind.ExpressionSuccess) throw new Error(source);
+    const projection = projectRuntimeExpressionAstValue(parsed.ast);
+    expect(projection.state).toBe('exact');
+    expect(projection.value).toEqual(rc);
+    for (const ast of [rc, projection.value]) expect(astEvaluate(ast, scope, {}, null)).toBe(expected);
+  }
+});
 
 test('one capture keeps current errors, models missing scopes and compares exact decoded sites on reversal', async () => {
   const root = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern-minimal-app');
@@ -81,6 +144,10 @@ test('one capture keeps current errors, models missing scopes and compares exact
     '<p repeat.for="item of items">${$parent.message}</p>',
     '<p repeat.for="item of items">${$parent?.typo}</p>',
     '<p repeat.for="item of items">${$parent?.$parent.deeper}</p>',
+    '<p repeat.for="item of items">${[message,,item].join(" of ")}</p>',
+    '<p>${new Entry &amp;&amp; !message}</p>',
+    '<span title.bind="new Entry extra"></span>',
+    '<p repeat.for="item of new Entry; key: id"></p>',
   ].join('\n');
   const overlay = new MutableProjectSourceOverlay();
   overlay.write(file, markup);
@@ -126,14 +193,24 @@ test('one capture keeps current errors, models missing scopes and compares exact
       const errors = () => diagnostics().filter(r =>
           r.frameworkErrorCode === 'AUR0170' || r.frameworkErrorCode === 'AUR0156').map(r => r.frameworkErrorCode).sort();
       const before = errors();
-      expect(before).toEqual(modern ? ['AUR0156'] : ['AUR0156', 'AUR0170', 'AUR0170']);
+      expect(before).toEqual(modern ? ['AUR0156', 'AUR0156'] : ['AUR0156', 'AUR0156', 'AUR0156', 'AUR0170', 'AUR0170']);
       const review = assessFrameworkMigration(runtime.frameworkReport({
         projectKey, compareTo: modern ? 'installed' : FREEZE_PROFILE,
       }));
       const sites = (id: string) => review.rows.filter(r => r.rule === id && r.source);
       const text = (id: string) => sites(id).map(r => markup.slice(r.source!.start, r.source!.end)).sort();
-      expect(text('array-literal-context')).toEqual(['[1, 2]', '[1,2]']);
-      expect(text('constructor-terminator')).toEqual(['new Entry', 'new Entry', 'new Entry']);
+      expect(text('array-literal-context')).toEqual(['[1, 2]', '[1,2]', '[message,,item]']);
+      expect(text('constructor-terminator')).toEqual(Array(6).fill('new Entry'));
+      const changedArray = sites('array-literal-context').find(r => r.source!.start === markup.indexOf('[message'));
+      expect(changedArray?.source?.filePath).toBe(file);
+      expect(modern ? changedArray?.after : changedArray?.before).toContain('binding context');
+      expect(modern ? changedArray?.before : changedArray?.after).toContain('array literal');
+      for (const [site, legacyFails] of [['new Entry &', true], ['new Entry extra', false], ['new Entry; key', true]] as const) {
+        const row = sites('constructor-terminator').find(r => r.source!.start === markup.indexOf(site));
+        expect(row?.source?.filePath).toBe(file);
+        expect(modern === legacyFails ? row?.after : row?.before).toContain('AUR0156');
+        expect(modern === legacyFails ? row?.before : row?.after).not.toContain('AUR0156');
+      }
       expect(text('ancestor-missing-read')).toEqual(['$parent.message']);
       expect(text('optional-ancestor')).toEqual(['$parent?.$parent.deeper', '$parent?.message', '$parent?.pass()', '$parent?.typo']);
       for (const id of ['array-literal-context', 'constructor-terminator', 'ancestor-missing-read', 'optional-ancestor']) {

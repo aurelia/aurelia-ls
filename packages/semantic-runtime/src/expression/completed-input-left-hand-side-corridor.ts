@@ -146,19 +146,15 @@ export class CompletedInputLeftHandSideCorridor {
       consequence,
     );
     const legacy = !frameworkRuleEnabled(this.state.frameworkRules, 'constructor-terminator', true);
-    if (consequence === 'trailing-separator' && !legacy) {
+    if (consequence === 'trailing-token' && !legacy) {
       return this.state.failures.frontierOnlyFailureAt(
-        expression.span, 'Unexpected separator after a bare constructor. Remove the trailing separator.', null,
+        expression.span, 'Unexpected token after a bare constructor. Check the following expression.', null,
         ExpressionFrontierKind.AmbiguousClosure, [ExpressionExpectedContinuationClass.OpenParen],
         ExpressionCompanionFrameKind.NewExpression, expression.span, this.state.delimiters.snapshot(),
         [this.state.prefixRefs.child(expression)], ExpressionFrameworkErrorCode.ParseUnconsumedToken,
       );
     }
-    if (legacy && (consequence === 'regrouped' || consequence === 'trailing-separator')) {
-      // Re-enter the owning grammar at the token reached by the old
-      // parser: f(new A, -n) was a one-argument call, not a syntax error.
-      this.state.nextToken();
-    } else if (legacy && consequence != null) {
+    if (legacy && (consequence === 'missing-delimiter' || consequence === 'stranded-operand')) {
       // RC parsers consume one extra token after a bare constructor. Keep the closed constructor for
       // navigation while refusing to hand the enclosing call/collection to a runtime that rejects it.
       return this.state.failures.frontierOnlyFailureAt(
@@ -175,6 +171,10 @@ export class CompletedInputLeftHandSideCorridor {
           : ExpressionFrameworkErrorCode.ParseMissingExpectedToken,
       );
     }
+    // Native RC advances once even when parseArguments was not called.
+    // Resume at the *actual* next token. A consumed comma can, for example,
+    // turn f(new A, -n) into a one-argument call.
+    if (legacy && tail.type !== TokenType.OpenParen && tail.type !== TokenType.EOF) this.state.nextToken();
     return this.parseLeftHandSideTail(expression, allowCalls);
   }
 
@@ -189,24 +189,23 @@ export class CompletedInputLeftHandSideCorridor {
     const separator = token.type === TokenType.Comma || token.type === TokenType.Semicolon;
     const conditional = token.type === TokenType.Colon && this.deps.expectsColon();
     const binary = this.deps.binaryOperator(token);
-    if (!separator && !conditional && !binary && token.type !== TokenType.Question
-      && token.type !== TokenType.Bar && token.type !== TokenType.Ampersand) return null;
     const checkpoint = this.state.createCheckpoint(token.start);
     this.state.nextToken();
     const next = this.state.peekToken();
     this.state.restoreCheckpoint(checkpoint);
-    if (separator && owner == null) {
-      // An iterator semicolon belongs to its own tail grammar.
-      return this.deps.propertyInput() && next.type === TokenType.EOF ? 'trailing-separator' : null;
-    }
-    if (token.type === TokenType.Semicolon) return null;
+    if (owner == null && next.type === TokenType.EOF && binary) return 'trailing-operator';
+    const iteratorSeparator = !this.deps.propertyInput() && token.type === TokenType.Semicolon && owner == null;
+    if (owner == null && !iteratorSeparator && !conditional && !binary
+      && token.type !== TokenType.Question && token.type !== TokenType.Bar && token.type !== TokenType.Ampersand
+      && (next.type === TokenType.EOF || next.type === TokenType.OpenParen)) return 'trailing-token';
+    if (!separator && !conditional && !binary && token.type !== TokenType.Question
+      && token.type !== TokenType.Bar && token.type !== TokenType.Ampersand) return null;
     if ((binary || separator) && (next.type === TokenType.Plus || next.type === TokenType.Minus
       || next.type === TokenType.OpenParen || next.type === TokenType.OpenBracket || next.type === TokenType.Backtick)) {
       return 'regrouped';
     }
-    if (next.type === TokenType.Identifier || next.type === TokenType.KeywordNew
-      || next.type === TokenType.KeywordDollarParent || next.type === TokenType.KeywordDollarThis
-      || hasTokenFlag(next.type, TokenFlags.Literal)) {
+    if (this.deps.canStartPrimaryExpression(next) || next.type === TokenType.KeywordNew
+      || hasTokenFlag(next.type, TokenFlags.PrefixUnaryOperator)) {
       return owner != null || this.deps.expectsColon() ? 'missing-delimiter' : 'stranded-operand';
     }
     return null;

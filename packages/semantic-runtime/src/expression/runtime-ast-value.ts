@@ -202,6 +202,19 @@ export function projectRuntimeExpressionAstValue(
     : new RuntimeExpressionAstProjectionResult(RuntimeExpressionAstProjectionState.Exact, value, []);
 }
 
+function destructuringLeaf(name: string, index: number): RuntimeExpressionAstValue {
+  const object: RuntimeExpressionAstValue = { $kind: 'AccessThis', ancestor: 0 };
+  return {
+    $kind: 'DestructuringAssignmentLeaf',
+    target: { $kind: 'AccessMember', accessGlobal: false, object, name, optional: false },
+    source: {
+      $kind: 'AccessKeyed', accessGlobal: false, object,
+      key: { $kind: 'PrimitiveLiteral', value: index }, optional: false,
+    },
+    initializer: undefined,
+  };
+}
+
 class RuntimeExpressionAstValueProjector {
   readonly reasons: RuntimeExpressionAstProjectionReason[] = [];
 
@@ -384,6 +397,23 @@ class RuntimeExpressionAstValueProjector {
       case 'PrimitiveLiteral':
         return { $kind: 'PrimitiveLiteral', value: expression.value };
       case 'ArrayLiteral': {
+        if (expression.legacyIteratorCollision != null
+          && (expression.destructuringIndices != null) !== (this.target === 'rc2')) {
+          return this.pending(RuntimeExpressionAstProjectionReasonKind.DestructuringRepresentationPending,
+            expression, path, 'The selected parser and target disagree on array literal vs destructuring syntax.');
+        }
+        if (expression.destructuringIndices != null) {
+          const list: RuntimeExpressionAstValue[] = [];
+          for (const [i, element] of expression.elements.entries()) {
+            const index = expression.destructuringIndices[i];
+            if (element.$kind !== 'AccessMember' || index == null) {
+              return this.pending(RuntimeExpressionAstProjectionReasonKind.DestructuringRepresentationPending,
+                element, [...path, 'elements', i], 'The parser did not retain an indexed binding-context read.');
+            }
+            list.push(destructuringLeaf(element.name.name, index));
+          }
+          return { $kind: 'ArrayDestructuring', list, source: undefined, initializer: undefined };
+        }
         const elements = this.projectAll(expression.elements, [...path, 'elements']);
         return elements == null ? null : { $kind: 'ArrayLiteral', elements };
       }
@@ -498,7 +528,6 @@ class RuntimeExpressionAstValueProjector {
         'This iterator parses as an unassigned ArrayBindingPattern. Add spaces around of for array destructuring.',
       );
     }
-    const bindingContext: RuntimeExpressionAstValue = { $kind: 'AccessThis', ancestor: 0 };
     const list: RuntimeExpressionAstValue[] = [];
     let exact = true;
     pattern.elements.forEach((element, index) => {
@@ -515,24 +544,7 @@ class RuntimeExpressionAstValueProjector {
         );
         return;
       }
-      list.push({
-        $kind: 'DestructuringAssignmentLeaf',
-        target: {
-          $kind: 'AccessMember',
-          accessGlobal: false,
-          object: bindingContext,
-          name: element.name.name,
-          optional: false,
-        },
-        source: {
-          $kind: 'AccessKeyed',
-          accessGlobal: false,
-          object: bindingContext,
-          key: { $kind: 'PrimitiveLiteral', value: index },
-          optional: false,
-        },
-        initializer: undefined,
-      });
+      list.push(destructuringLeaf(element.name.name, index));
     });
     if (pattern.rest != null) {
       exact = false;

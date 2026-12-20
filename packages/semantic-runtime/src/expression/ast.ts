@@ -290,7 +290,7 @@ export class NewExpression extends ExpressionNodeBase {
     readonly enclosingDelimiter: SourceSpan | null = null,
     /** What happens if the parser takes one token too many. Regrouping
      * can silently change a call's arity even when both parses succeed. */
-    readonly legacyConsequence: 'missing-delimiter' | 'stranded-operand' | 'regrouped' | 'trailing-separator' | null = null,
+    readonly legacyConsequence: 'missing-delimiter' | 'stranded-operand' | 'regrouped' | 'trailing-token' | 'trailing-operator' | null = null,
   ) {
     super(span);
   }
@@ -424,8 +424,10 @@ export class ArrayLiteralExpression extends ExpressionNodeBase {
   constructor(
     span: SourceSpan,
     readonly elements: IsAssign[],
-    /** A complete literal rejected by the RC parser's input-wide iterator lookahead. */
-    readonly legacyIteratorCollision = false,
+    /** The input-wide RC lookahead can reject this literal or change its receiver and arity. */
+    readonly legacyIteratorCollision: 'rejected' | 'destructuring' | null = null,
+    /** Only for an active RC destructuring read. Elisions consume positions but don't produce values. */
+    readonly destructuringIndices: readonly number[] | null = null,
   ) {
     super(span);
   }

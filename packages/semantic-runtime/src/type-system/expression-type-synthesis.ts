@@ -58,14 +58,18 @@ export class CheckerExpressionTypeSynthesizer {
       `${localKey}:array-element`,
       sourceAddressHandle,
     );
+    // Unknown elements do not erase the Array prototype. This matters for
+    // a legacy destructuring read inside a repeat: one missing receiver can
+    // leave the element type open, but .join is still an Array method.
+    const element = commonElementType ?? this.unknownTypeReference(`${localKey}:array-element`, sourceAddressHandle);
     return this.projector.ensureSyntheticProjection({
       localKey: `${localKey}:array-literal`,
       shapeKind: CheckerTypeShapeKind.Object,
       display: displayArrayLiteralType(commonElementType, elementCount),
       members,
-      indexedValueType: commonElementType,
-      indexedAccessKeyKind: commonElementType == null ? null : CheckerIndexedAccessKeyKind.Number,
-      iteratedValueType: commonElementType,
+      indexedValueType: element,
+      indexedAccessKeyKind: CheckerIndexedAccessKeyKind.Number,
+      iteratedValueType: element,
       origin: CheckerTypeProjectionOrigin.SyntheticExpressionType,
       sourceAddressHandle,
     });

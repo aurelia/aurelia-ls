@@ -47,17 +47,23 @@ export function collectParserObservations(
 }
 
 function parserEffect(node: ArrayLiteralExpression | NewExpression, modern: boolean): {
-  error?: string; grouping?: 'regrouped'; message: string;
+  error?: string; grouping?: 'regrouped' | 'array-destructuring'; message: string;
 } {
   if (node.$kind === 'ArrayLiteral') {
-    return modern
-      ? { message: 'The parser recognizes an array literal even when the input contains “ of ”.' }
+    if (modern) return { message: 'The parser recognizes an array literal even when the input contains “ of ”.' };
+    return node.legacyIteratorCollision === 'destructuring'
+      ? { grouping: 'array-destructuring', message: 'The parser reads the names on the current binding context only and omits holes. Check the actual values and positions.' }
       : { error: 'AUR0170', message: 'AUR0170: the parser mistakes the array for a repeat pattern because the input contains “ of ”.' };
   }
-  if (node.legacyConsequence === 'trailing-separator') {
+  if (node.legacyConsequence === 'trailing-token') {
     return modern
-      ? { error: 'AUR0156', message: 'AUR0156: the trailing separator is not consumed. Remove it and use explicit constructor parentheses.' }
-      : { message: 'The parser accepts a trailing separator by consuming it after the bare constructor.' };
+      ? { error: 'AUR0156', message: 'AUR0156: the parser no longer discards the next token after the bare constructor.' }
+      : { message: 'The parser discards the next token after the bare constructor. Check which call or value remains.' };
+  }
+  if (node.legacyConsequence === 'trailing-operator') {
+    return modern
+      ? { error: 'AUR0155', message: 'AUR0155: the operator following this constructor needs an operand.' }
+      : { message: 'The parser discards the trailing operator after the bare constructor.' };
   }
   if (modern) return { message: 'The parser preserves the following token after this bare constructor.' };
   if (node.legacyConsequence === 'regrouped') {

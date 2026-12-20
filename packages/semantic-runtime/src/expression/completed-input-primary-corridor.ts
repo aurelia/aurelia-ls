@@ -8,6 +8,7 @@ import {
 import {
   AccessBoundaryExpression,
   AccessGlobalExpression,
+  AccessMemberExpression,
   AccessScopeExpression,
   AccessThisExpression,
   AuthoredScopePath,
@@ -392,22 +393,26 @@ export class CompletedInputPrimaryCorridor {
 
     const elements: IsAssign[] = [];
     const lookahead = this.state.iteratorMarker > open.end;
-    let collision = false;
+    let rejected = false;
     while (true) {
       const first = lookahead ? this.state.peekToken() : null;
       const step = this.parseArrayLiteralEntry(open, start, elements);
       if (isParseFailure(step)) {
         return step;
       }
-      // Identifier-only entries and holes are also legal in the older
-      // destructuring grammar. A normal array is not itself a finding.
       if (first && first.type !== TokenType.CloseBracket && first.type !== TokenType.Comma
-        && (first.type !== TokenType.Identifier || this.state.localEnd(elements.at(-1)!) !== first.end)) collision = true;
+        && (first.type !== TokenType.Identifier || this.state.localEnd(elements.at(-1)!) !== first.end)) rejected = true;
       if (step === ArrayLiteralStep.Closed) break;
     }
 
-    const literal = new ArrayLiteralExpression(this.state.span(start, this.state.consumedEnd), elements, collision);
-    if (collision && !frameworkRuleEnabled(this.state.frameworkRules, 'array-literal-context', true)) {
+    const span = this.state.span(start, this.state.consumedEnd);
+    if (!lookahead) return new ArrayLiteralExpression(span, elements);
+    const collision = rejected ? 'rejected' : 'destructuring';
+    if (frameworkRuleEnabled(this.state.frameworkRules, 'array-literal-context', true)) {
+      return new ArrayLiteralExpression(span, elements, collision);
+    }
+    if (rejected) {
+      const literal = new ArrayLiteralExpression(span, elements, collision);
       return this.state.failures.frontierOnlyFailureAt(
         literal.span, 'The parser treats this array as a repeat pattern because the input contains “ of ”.', null,
         ExpressionFrontierKind.AmbiguousClosure, [ExpressionExpectedContinuationClass.BindingDeclaration],
@@ -415,7 +420,19 @@ export class CompletedInputPrimaryCorridor {
         [this.state.prefixRefs.child(literal)], ExpressionFrameworkErrorCode.ParseUnexpectedTokenDestructuring,
       );
     }
-    return literal;
+    // RC parseArrayDestructuring emits AccessMember($this, name) leaves.
+    // astEvaluate maps only these targets, neither searching the outer scope
+    // nor emitting undefined for skipped positions. Keep the original indices
+    // separately for the destructuring source keys on the compiler wire.
+    const reads: AccessMemberExpression[] = [];
+    const indices: number[] = [];
+    elements.forEach((element, index) => {
+      if (element.$kind !== 'AccessScope' && element.$kind !== 'AccessGlobal') return;
+      const receiver = new AccessThisExpression(this.state.span(this.state.localStart(element), this.state.localStart(element)), 0);
+      reads.push(new AccessMemberExpression(element.span, receiver, element.name, false));
+      indices.push(index);
+    });
+    return new ArrayLiteralExpression(span, reads, collision, indices);
   }
 
   private parseArrayLiteralEntry(

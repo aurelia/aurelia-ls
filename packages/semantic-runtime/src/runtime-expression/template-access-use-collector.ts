@@ -91,6 +91,9 @@ function collectAccessUses(
     case 'Custom':
       return;
     case 'AccessThis':
+      // RC array destructuring implicitly targets the binding context. Its
+      // synthetic receiver has no authored token; only the member is a site.
+      if (expression.authoredScopePath == null && expression.span.start === expression.span.end) return;
       addAccess(rows, expression, context, role, RuntimeExpressionAccessForm.This, {
         scopeLookupAncestor: expression.ancestor,
         ...authoredScopeDepth(expression, context.callbackScopeDepth),
