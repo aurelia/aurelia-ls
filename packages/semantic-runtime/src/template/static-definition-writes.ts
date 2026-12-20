@@ -3,6 +3,27 @@ import type { EvaluatedProjectSource } from '../evaluation/project-evaluation.js
 import { readStaticOwnProperty } from '../evaluation/property-access.js';
 import { TypeScriptAccessMode, typescriptAccessModeForExpression, unwrapExpression } from '../evaluation/ts-syntax.js';
 import { EvaluationValueKind, type EvaluationValue } from '../evaluation/values.js';
+import { ResourceDefinitionKind } from '../resources/resource-kind.js';
+
+// runtime-html CustomElementDefinition.create(def, Type) and
+// CustomAttributeDefinition.create merge Type-side arrays and read static
+// defaults too. Neither the $au object alone nor *all* static fields suffice.
+const metadata = new Set(['$au', 'aliases']);
+const shared = ['$au', 'aliases', 'bindables', 'dependencies', 'watches'];
+const element = new Set([...shared, 'capture', 'template', 'instructions', 'injectable', 'needsCompile',
+  'surrogates', 'containerless', 'shadowOptions', 'hasSlots', 'enhance', 'strict', 'processContent']);
+const attribute = new Set([...shared, 'isTemplateController', 'noMultiBindings', 'containerStrategy', 'defaultProperty']);
+
+export function staticDefinitionFields(kind: ResourceDefinitionKind | undefined): ReadonlySet<string> {
+  if (kind === ResourceDefinitionKind.CustomElement) return element;
+  if (kind === ResourceDefinitionKind.CustomAttribute || kind === ResourceDefinitionKind.TemplateController) return attribute;
+  return metadata;
+}
+
+interface Header {
+  readonly declaration: ts.ClassLikeDeclaration;
+  readonly fields: ReadonlySet<string>;
+}
 
 /**
  * RC.2 materializes static $au on first use; a post-class AOT patch materializes
@@ -11,24 +32,33 @@ import { EvaluationValueKind, type EvaluationValue } from '../evaluation/values.
  * and its mutable children, not every class or every array in the module.
  */
 export function staticDefinitionWrites() {
-  const headers = new Map<EvaluationValue, ts.ClassLikeDeclaration>();
+  // A shared list can be written between two declarations, in either
+  // visitation order. Check the write against each consuming header.
+  const headers = new Map<EvaluationValue, Set<Header>>();
 
-  function retain(value: EvaluationValue | undefined, declaration: ts.ClassLikeDeclaration): void {
-    if (!value || headers.has(value)) return;
+  function retain(value: EvaluationValue, header: Header): void {
+    const owners = headers.get(value);
+    if (owners) owners.add(header);
+    else headers.set(value, new Set([header]));
+  }
+
+  function retainChildren(value: EvaluationValue | undefined, header: Header): void {
+    if (!value || headers.get(value)?.has(header)) return;
     if (value.kind === EvaluationValueKind.Array) {
-      headers.set(value, declaration);
-      for (const element of value.elements) retain(element.value, declaration);
+      retain(value, header);
+      for (const item of value.elements) retainChildren(item.value, header);
     } else if (value.kind === EvaluationValueKind.Object) {
-      headers.set(value, declaration);
-      for (const property of value.properties.values()) retain(property.value, declaration);
+      retain(value, header);
+      for (const property of value.properties.values()) retainChildren(property.value, header);
     }
   }
 
   return {
-    add(value: EvaluationValue | null, declaration: ts.ClassLikeDeclaration) {
+    add(value: EvaluationValue | null, declaration: ts.ClassLikeDeclaration, fields: ReadonlySet<string>) {
       if (value?.kind !== EvaluationValueKind.Class) return;
-      headers.set(value, declaration);
-      retain(value.properties.get('$au')?.value, declaration);
+      const header = { declaration, fields };
+      retain(value, header);
+      for (const field of fields) retainChildren(value.properties.get(field)?.value, header);
     },
     refusal(sources: readonly EvaluatedProjectSource[]): string | undefined {
       if (!headers.size) return;
@@ -47,9 +77,12 @@ export function staticDefinitionWrites() {
 
         function check(target: ts.Expression, name?: string): string | undefined {
           const value = reference(target);
-          if (!value || (value.kind === EvaluationValueKind.Class && name != null && name !== '$au')) return;
-          const declaration = headers.get(value);
-          if (!declaration || (declaration.getSourceFile() === sourceFile && target.end <= declaration.end)) return;
+          if (!value) return;
+          const header = [...headers.get(value) ?? []].find(({ declaration, fields }) =>
+            (value.kind !== EvaluationValueKind.Class || name == null || fields.has(name))
+            && (declaration.getSourceFile() !== sourceFile || target.end > declaration.end));
+          if (!header) return;
+          const { declaration } = header;
           const { line, character } = sourceFile.getLineAndCharacterOfPosition(target.getStart(sourceFile));
           return `A write at ${sourceFile.fileName}:${line + 1}:${character + 1} may change '${declaration.name?.text ?? '(anonymous)'}.$au' after AOT initializes its definition. Set the metadata in the initializer or use JIT.`;
         }

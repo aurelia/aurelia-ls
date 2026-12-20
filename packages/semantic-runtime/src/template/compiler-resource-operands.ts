@@ -7,7 +7,7 @@ import { OpenSeamReasonKind } from '../kernel/open-seam.js';
 import type { ResourceDefinitionSourceAttachment } from '../resources/resource-definition-source-attachment.js';
 import type { ResourceRecognitionProjectResult } from '../resources/resource-recognition-project-pass.js';
 import { ResourceCarrierKind } from '../resources/resource-kind.js';
-import { staticDefinitionWrites } from './static-definition-writes.js';
+import { staticDefinitionFields, staticDefinitionWrites } from './static-definition-writes.js';
 
 export interface CompilerResourceImport {
   readonly importer: string;
@@ -100,14 +100,15 @@ export function compilerResourceOperands(
       const target = observation?.definition?.target?.declarationNode;
       if (!target || !ts.isClassLike(target)) return;
       selected.add(target);
+      const fields = staticDefinitionFields(observation?.definition?.type);
       if (observation?.carrierKind === ResourceCarrierKind.StaticAu && target.name) {
         const environment = sources.get(key(target.getSourceFile().fileName))?.evaluation.environment;
-        writes.add(environment?.readValue(target.name.text) ?? null, target);
+        writes.add(environment?.readValue(target.name.text) ?? null, target, fields);
       }
       for (const member of target.members) {
         if (ts.isPropertyDeclaration(member) && member.initializer && ts.isIdentifier(member.name)
           && member.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.StaticKeyword)
-          && ['$au', 'bindables', 'dependencies', 'aliases', 'shadowOptions'].includes(member.name.text)) {
+          && fields.has(member.name.text)) {
           visit(member.initializer);
         }
         if (ts.canHaveDecorators(member)) {
