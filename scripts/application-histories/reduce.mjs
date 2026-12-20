@@ -38,7 +38,7 @@ function observation(value) {
  * every shorter subsequence has been tried. Trial indices are zero-based in
  * the original input, so repeated actions remain distinct.
  */
-export async function reduceHistory(steps, replay, { maxTrials = 96, confirmations = 2 } = {}) {
+export async function reduceHistory(steps, replay, { maxTrials = 96, confirmations = 2, expectedSignature } = {}) {
   if (!Array.isArray(steps) || steps.length === 0) throw new TypeError('Expected a non-empty history.');
   if (typeof replay !== 'function') throw new TypeError('Expected a replay function.');
   for (const [name, value] of Object.entries({ maxTrials, confirmations })) {
@@ -48,7 +48,13 @@ export async function reduceHistory(steps, replay, { maxTrials = 96, confirmatio
   const trials = [];
   const observed = new Map();
   let indices = original.map((_, i) => i);
-  let signature = null;
+  let signature = expectedSignature ?? null;
+  if (signature !== null) {
+    if (typeof signature !== 'string' || !signature.trim()) throw new TypeError('Expected a failure signature.');
+    // An exploratory failure already exists. The first independent replay
+    // must not silently switch to reducing another defect on the same input.
+    observed.set(JSON.stringify(original), { status: 'fail', signature });
+  }
   const actions = selected => selected.map(i => original[i]);
   const finish = status => ({
     status, minimal: status === 'minimal', signature, original,
