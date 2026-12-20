@@ -571,7 +571,8 @@ const PATTERN_SEARCH_ALIASES = new Map<string, readonly string[]>([
     'cache fetch response',
     'fetch cache',
     'cache policy',
-    'reuse http response',
+    'cache parsed json',
+    'reuse project data',
   ]],
   ['collection.pagination', [
     'pagination',

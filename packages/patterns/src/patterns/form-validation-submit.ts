@@ -81,15 +81,14 @@ export class SignupForm {
       return;
     }
 
-    const result = await this.controller.validate();
-    if (!result.valid) {
-      return;
-    }
-
     this.isSubmitting = true;
-    this.successMessage = '';
-
     try {
+      this.successMessage = '';
+      const result = await this.controller.validate();
+      if (!result.valid) {
+        return;
+      }
+
       await this.createAccount(this.draft);
       this.successMessage = 'Account created.';
       this.reset();

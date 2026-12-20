@@ -59,13 +59,18 @@ Run the full catalog quality guard with:
 pnpm --filter @aurelia-ls/patterns test
 ```
 
-This builds the package, runs the public contract tests, checks every admitted
-pattern evidence report against the local docs corpus, and typechecks each
-curated source bundle in an isolated scratch project against the local Aurelia
-declaration files. Use the narrower guards while debugging:
+This builds the package, runs the public contract tests and exercises the
+service and form examples against the built Aurelia checkout. The latter uses
+the actual catalog files and DI container, a local response stub, and deliberate
+out-of-order completions and duplicate submissions. It does not send requests
+or substitute for a browser test. The command also checks every admitted pattern
+evidence report against the local docs corpus and typechecks each curated source
+bundle against the local Aurelia declarations. Use the narrower guards while
+debugging:
 
 ```powershell
 pnpm --filter @aurelia-ls/patterns test:contract
+node --test packages/patterns/scripts/service-effects.test.mjs
 pnpm --filter @aurelia-ls/patterns check:evidence
 pnpm --filter @aurelia-ls/patterns check:copyability
 ```

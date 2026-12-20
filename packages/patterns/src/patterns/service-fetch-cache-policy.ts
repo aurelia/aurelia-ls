@@ -4,14 +4,14 @@ export const serviceFetchCachePolicyPattern: AureliaPatternExample = {
   patternId: 'service.fetch-cache-policy',
   title: 'Fetch-client cache policy service',
   guidance: {
-    summary: 'Use a configured fetch-client cache interceptor when a read service can safely reuse recent responses across component visits.',
+    summary: 'Keep a short-lived copy of parsed project data in an injected service so a second visit does not need another request.',
     whenToUse: [
       'The endpoint is read-oriented and tolerates a short freshness window.',
       'Several components or route visits ask for the same data.',
-      'The cache lifetime is HTTP policy, not component state.'
+      'The data is public, with the same result for every visitor.'
     ],
     whenNotToUse: [
-      'The request must always reflect the latest server state.',
+      'Results depend on the signed-in user, tenant or locale, or must always be fresh.',
       'The response contains user-entered draft state that belongs in an injected feature service.',
       'The real need is retry, cancellation, authentication, or per-request options.'
     ]
@@ -22,7 +22,7 @@ export const serviceFetchCachePolicyPattern: AureliaPatternExample = {
         path: 'cached-projects-service.ts',
         language: 'ts',
         contents: `import { DI, resolve } from 'aurelia';
-import { CacheInterceptor, IHttpClient } from '@aurelia/fetch-client';
+import { IHttpClient } from '@aurelia/fetch-client';
 
 export interface ProjectSummary {
   id: string;
@@ -32,34 +32,35 @@ export interface ProjectSummary {
 
 export class CachedProjectsService {
   private readonly http = resolve(IHttpClient);
-  private configured = false;
+  private readonly cacheTime = 60_000;
+  private readonly cache = new Map<string, { projects: ProjectSummary[]; expiresAt: number }>();
+  private readonly pending = new Map<string, Promise<ProjectSummary[]>>();
 
-  async listProjects(): Promise<ProjectSummary[]> {
-    this.configureCachePolicy();
+  async listProjects(state: 'active' | 'archived' = 'active'): Promise<ProjectSummary[]> {
+    const cached = this.cache.get(state);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.projects.map(project => ({ ...project }));
+    }
 
-    const response = await this.http.get('/api/projects');
+    let request = this.pending.get(state);
+    if (!request) {
+      request = this.fetchProjects(state).finally(() => this.pending.delete(state));
+      this.pending.set(state, request);
+    }
+    const projects = await request;
+    return projects.map(project => ({ ...project }));
+  }
+
+  private async fetchProjects(state: string): Promise<ProjectSummary[]> {
+    const response = await this.http.get('/api/projects?state=' + state);
     if (!response.ok) {
       throw new Error(\`Projects request failed: \${response.status}\`);
     }
 
-    return response.json() as Promise<ProjectSummary[]>;
-  }
-
-  private configureCachePolicy(): void {
-    if (this.configured) {
-      return;
-    }
-
-    this.http.configure((config) =>
-      config.withInterceptor(
-        new CacheInterceptor({
-          cacheTime: 5 * 60 * 1000,
-          staleTime: 60 * 1000,
-          refreshStaleImmediate: false
-        })
-      )
-    );
-    this.configured = true;
+    // Consume this response once, even when two views load together.
+    const projects = await response.json() as ProjectSummary[];
+    this.cache.set(state, { projects, expiresAt: Date.now() + this.cacheTime });
+    return projects;
   }
 }
 
@@ -85,6 +86,8 @@ export class CachedProjects {
   errorMessage = '';
 
   async binding(): Promise<void> {
+    this.errorMessage = '';
+    this.isLoading = true;
     try {
       this.projects = await this.projectsService.listProjects();
     } catch (error) {
@@ -122,40 +125,40 @@ export class CachedProjects {
         summary: 'The cached endpoint is safe to reuse for a short, explicit freshness window.'
       },
       {
-        summary: 'The configured client is shared by services that should observe the same cache policy.'
+        summary: 'The API returns a flat list of project summaries for each state. Copies of those rows belong to the view.'
       },
       {
-        summary: 'Component state only tracks loading, errors, and the current rendered response.'
+        summary: 'The singleton lives as long as the application. Neither cache entries nor pending reads are shared across applications.'
       }
     ],
     handoffNotes: [
       {
-        summary: 'Keep cache policy close to the HTTP boundary.',
-        action: 'Configure the cache interceptor from a service or startup boundary, not from every component binding.'
+        summary: 'Cache the data, not the Response.',
+        action: 'Read the body once in the service. Return fresh copies so an edit in one view cannot change another view.'
       },
       {
         summary: 'Use injected state for editable or collaborative data.',
         action: 'When users mutate the data locally, move draft and invalidation behavior into an injected feature service instead of relying on the HTTP cache.'
       },
       {
-        summary: 'Avoid duplicate interceptor registration.',
-        action: 'Register cache behavior once at the service or startup boundary, and keep repeated component visits from appending the same interceptor again.'
+        summary: 'Account for every input that changes the result.',
+        action: 'State is the only variable here. For personal data, isolate the service to a session and invalidate it when that session ends.'
       }
     ]
   },
   support: {
     refs: [
       {
-        title: 'Fetch Client Caching',
-        url: 'https://docs.aurelia.io/aurelia-packages/fetch-client/caching'
+        title: 'Fetch Client Response Types',
+        url: 'https://docs.aurelia.io/aurelia-packages/fetch-client/response-types'
       },
       {
         title: 'Fetch Client Setup and Configuration',
         url: 'https://docs.aurelia.io/aurelia-packages/fetch-client/setting-up'
       },
       {
-        title: 'Fetch Client Utilities and Lifecycle',
-        url: 'https://docs.aurelia.io/aurelia-packages/fetch-client/utilities-and-lifecycle'
+        title: 'Dependency Injection',
+        url: 'https://docs.aurelia.io/essentials/dependency-injection'
       }
     ]
   }

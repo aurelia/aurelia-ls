@@ -170,6 +170,10 @@ export class UserSearchPage {
 
     try {
       const result = await this.users.search(this.query, controller.signal);
+      if (controller.signal.aborted) {
+        return;
+      }
+
       this.rows = result.rows;
       this.total = result.total;
     } catch (error) {

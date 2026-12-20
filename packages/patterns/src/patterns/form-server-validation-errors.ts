@@ -118,16 +118,19 @@ export class ProfileForm {
   }
 
   async save(): Promise<void> {
-    this.clearServerErrors();
-    this.errorMessage = '';
-
-    const result = await this.controller.validate();
-    if (!result.valid) {
+    if (this.isSaving) {
       return;
     }
 
     this.isSaving = true;
     try {
+      this.clearServerErrors();
+      this.errorMessage = '';
+      const result = await this.controller.validate();
+      if (!result.valid) {
+        return;
+      }
+
       await this.profiles.save(this.draft);
     } catch (error) {
       if (error instanceof ServerValidationFailure) {

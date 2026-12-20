@@ -1942,15 +1942,14 @@ export const serviceFetchCachePolicyAdmission: PatternAdmissionRecord = {
   patternId: 'service.fetch-cache-policy',
   title: 'Fetch-client cache policy service',
   sourceDocumentPaths: [
-    'aurelia-packages/fetch-client/caching.md',
+    'aurelia-packages/fetch-client/response-types.md',
     'aurelia-packages/fetch-client/setting-up.md',
-    'aurelia-packages/fetch-client/utilities-and-lifecycle.md',
-    'aurelia-packages/fetch-client/interceptors.md'
+    'essentials/dependency-injection.md'
   ],
   supportRefPaths: [
-    'aurelia-packages/fetch-client/caching.md',
+    'aurelia-packages/fetch-client/response-types.md',
     'aurelia-packages/fetch-client/setting-up.md',
-    'aurelia-packages/fetch-client/utilities-and-lifecycle.md'
+    'essentials/dependency-injection.md'
   ],
   expectedSignals: [
     'async-operation',
@@ -1960,8 +1959,6 @@ export const serviceFetchCachePolicyAdmission: PatternAdmissionRecord = {
     'exported-view-model-class',
     'http-cache',
     'http-client',
-    'http-client-configuration',
-    'http-interceptor',
     'http-request',
     'http-response-check',
     'if.bind',
@@ -1978,6 +1975,8 @@ export const serviceFetchCachePolicyAdmission: PatternAdmissionRecord = {
     'abort-controller',
     'auth-interceptor',
     'browser-storage',
+    'http-client-configuration',
+    'http-interceptor',
     'http-retry',
     'request-tracking',
     'router',
@@ -1986,7 +1985,7 @@ export const serviceFetchCachePolicyAdmission: PatternAdmissionRecord = {
     'validation-plugin'
   ],
   admissionSummary:
-    'Admit fetch-client caching as explicit read-service HTTP policy; defer auth, retries, cancellation, browser persistence, and editable shared state.'
+    'Cache parsed, public JSON in a singleton read service for a short per-key freshness window; defer auth, retries, cancellation, browser persistence, and editable shared state.'
 };
 
 export const collectionPaginationAdmission: PatternAdmissionRecord = {

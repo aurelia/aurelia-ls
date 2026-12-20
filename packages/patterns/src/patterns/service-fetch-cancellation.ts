@@ -40,18 +40,17 @@ export class CancellableProjectSearch {
 
   async search(query: string): Promise<void> {
     this.query = query.trim();
-    this.currentController?.abort();
+    this.cancelSearch();
+    this.errorMessage = '';
 
     if (this.query.length < 2) {
       this.results = [];
-      this.isLoading = false;
       return;
     }
 
     const controller = new AbortController();
     this.currentController = controller;
     this.isLoading = true;
-    this.errorMessage = '';
 
     try {
       const response = await this.http.get(
@@ -63,9 +62,12 @@ export class CancellableProjectSearch {
         throw new Error('Search failed with status ' + response.status);
       }
 
-      this.results = await response.json() as SearchResult[];
+      const results = await response.json() as SearchResult[];
+      if (this.currentController === controller) {
+        this.results = results;
+      }
     } catch (error) {
-      if (isAbortError(error)) {
+      if (this.currentController !== controller || isAbortError(error)) {
         return;
       }
 
@@ -80,8 +82,14 @@ export class CancellableProjectSearch {
   }
 
   detaching(): void {
-    this.currentController?.abort();
+    this.cancelSearch();
+  }
+
+  private cancelSearch(): void {
+    const active = this.currentController;
     this.currentController = null;
+    this.isLoading = false;
+    active?.abort();
   }
 }
 
