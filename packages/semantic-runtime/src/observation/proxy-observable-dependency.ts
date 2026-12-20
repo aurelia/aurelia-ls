@@ -390,6 +390,18 @@ class RuntimeProxyObservedDependencyDraftCollector {
     }
     if (ts.isElementAccessExpression(callee)) {
       this.recordPropertyChain(callee.expression);
+      const key = unwrapChainExpression(callee.argumentExpression);
+      if (ts.isStringLiteralLike(key) && runtimeProxyObservedCollectionMethods.has(key.text)) {
+        const receiver = this.propertyChainForExpression(callee.expression);
+        if (receiver && propertyChainValueCanBeProxyWrapped(receiver)
+          && this.receiverCanUseProxyObservedCollectionMethod(callee.expression, key.text)) {
+          this.recordCollectionRead(receiver, key.text, callee, {
+            sourceNode: callee, nameNode: callee.argumentExpression,
+            accessForm: RuntimeExpressionAccessForm.Keyed, role: RuntimeExpressionAccessRole.Call, operationName: key.text,
+          });
+          this.visitCollectionCallbacks(key.text, callee.expression, node.arguments);
+        }
+      }
       this.visit(callee.expression);
       this.visit(callee.argumentExpression);
       for (const argument of node.arguments) {

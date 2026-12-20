@@ -1,6 +1,7 @@
 import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
 import type { ExpressionAstNode } from '../expression/ast.js';
-import type { SemanticFrameworkObservation } from '../framework/versions.js';
+import type { TypeSystemProject } from '../type-system/project.js';
+import type { SemanticFrameworkObservation, SemanticFrameworkSelection } from '../framework/versions.js';
 import type { IdentityHandle, ProductHandle } from '../kernel/handles.js';
 import type { HotDetailReadView } from '../kernel/hot-details.js';
 import type { ProductDetailReadView } from '../kernel/product-details.js';
@@ -30,7 +31,7 @@ import type { BatchEdits, NestedBatchWrites } from './nested-index-batch.js';
 import { countCollection } from './collection-count.js';
 import { ComputedObservationDependencyMode } from './computed-observation.js';
 import { ComputedObserverSourceTriggerKind, type ComputedObserverSource, type ComputedObserverSourceProjectResult } from './computed-observer-source.js';
-import { proxyGetterSites } from './proxy-getter-sites.js';
+import { proxyReadSites } from './proxy-getter-sites.js';
 import { observeRule } from './release-observation.js';
 import { RuntimeObservedDependencyKind } from './runtime-observed-dependency.js';
 
@@ -108,6 +109,8 @@ export function collectCollectionSites(
   workspaceRootDir: string,
   computed: ComputedObserverSourceProjectResult,
   nestedBatchWrites: NestedBatchWrites,
+  typeSystem: TypeSystemProject,
+  selection: SemanticFrameworkSelection,
 ): SemanticFrameworkObservation[] {
   const rules = resource.compilation.compilerWorld.frameworkRules;
   const countRule = rules?.find(r => r.id === 'collection-count-resubscribe');
@@ -116,10 +119,17 @@ export function collectCollectionSites(
   const local = new ResourceLocalBindings(store, resource);
   const resolutions = local.accessResolutions();
   const getters = computed.computedObservers.length > 0;
+  // Tracked method bodies publish their reads on the binding, not on
+  // a getter. Direct argument expressions have their own AST reads.
+  const proxyReads = local.observedDependencies().filter(row =>
+    row.realization === RuntimeOperationRealization.Direct
+    && (row.occurrence.dependencyKind === RuntimeObservedDependencyKind.ProxyCollectionRead
+      || row.occurrence.dependencyKind === RuntimeObservedDependencyKind.ProxyPropertyRead)).map(row => row.occurrence);
+  const proxySites = () => proxyReadSites(store, typeSystem, selection, proxyReads);
   if (!resolutions.some(({ occurrence: { expression }, targetLinks }) =>
     collectionProperty(expression) != null
-    || (getters && expression.$kind === 'AccessScope' && targetLinks[0]?.targetIdentityHandle != null
-      && computed.readComputedObserverForMember(targetLinks[0].targetIdentityHandle) != null))) return [];
+    || (getters && targetLinks[0]?.targetIdentityHandle != null
+      && computed.readComputedObserverForMember(targetLinks[0].targetIdentityHandle) != null))) return proxySites();
   const uses = local.accessUses().filter(use => use.origin === RuntimeExpressionAccessOrigin.Authored
     && (use.accessForm === RuntimeExpressionAccessForm.Member || use.accessForm === RuntimeExpressionAccessForm.Keyed
       || (getters && use.accessForm === RuntimeExpressionAccessForm.Scope))
@@ -129,7 +139,7 @@ export function collectCollectionSites(
     && use.realization === RuntimeOperationRealization.Direct && runtimeOperationMayBeReached(use.reachability)
     && !use.lexicalLocal && (use.targetResolution === RuntimeExpressionAccessTargetResolution.Exact
       || use.targetResolution === RuntimeExpressionAccessTargetResolution.IndexSignature));
-  if (!uses.length) return [];
+  if (!uses.length) return proxySites();
   const owners = new Map<ProductHandle, RuntimeControllerFrame>();
   for (const controller of resource.runtimeAnalysis.runtimeRendering.readControllers()) {
     for (const binding of controller.readBindingProductHandles() ?? []) owners.set(binding, controller);
@@ -171,6 +181,13 @@ export function collectCollectionSites(
     if (!source?.sourceFile || !source.sourceSpan) continue;
     const { start, end } = source.sourceSpan;
     const site = { filePath: sourceFileAddressHostPath(workspaceRootDir, source.sourceFile), start, end };
+    const identity = use.targetLinks[0]?.targetIdentityHandle;
+    const getter = identity && use.role === RuntimeExpressionAccessRole.Read
+      ? computed.readComputedObserverForMember(identity) : null;
+    if (identity && getter && !projected.has(identity)) {
+      projected.add(identity);
+      for (const dep of getter.observedDependencies) proxyReads.push(dep.occurrence);
+    }
     let path: readonly IdentityHandle[], property: string, subject: string;
     if (expression?.$kind === 'AccessMember' || expression?.$kind === 'AccessKeyed') {
       const key = collectionProperty(expression);
@@ -200,16 +217,7 @@ export function collectCollectionSites(
       path = ids;
       property = key;
       subject = count ? collection + '.' + property : 'Array index ' + property;
-    } else if (expression?.$kind === 'AccessScope' && use.role === RuntimeExpressionAccessRole.Read) {
-      const identity = use.targetLinks[0]?.targetIdentityHandle;
-      const member = use.targetLinks[0]?.targetTypeMemberHandle;
-      if (!identity) continue;
-      const getter = computed.readComputedObserverForMember(identity);
-      if (!getter) continue;
-      if (member && !projected.has(identity)) {
-        projected.add(identity);
-        for (const row of proxyGetterSites(store, workspaceRootDir, rules, getter, member)) sites.push({ key: null, row });
-      }
+    } else if (expression?.$kind === 'AccessScope' && getter) {
       const count = getterCount(store, getter);
       if (!count) continue;
       path = count.path;
@@ -245,6 +253,7 @@ export function collectCollectionSites(
         subject + ': if this is the last listener, a mutation while unobserved can leave the display stale on the first change back.'),
     });
   }
+  for (const row of proxySites()) sites.push({ key: null, row });
   return sites.flatMap(({ key, row, opening }) => {
     if (key == null || !persistent.has(key)) return [row];
     if (!opening) return [];
