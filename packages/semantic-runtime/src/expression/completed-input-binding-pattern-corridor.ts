@@ -328,7 +328,7 @@ export class CompletedInputBindingPatternCorridor {
     }
     const value = shorthand ? this.deps.parsePrimaryExpr() : this.deps.parseAssignExpr();
     if (!isParseFailure(value)) {
-      return new ObjectBindingPatternProperty(key, bindingTarget(value));
+      return new ObjectBindingPatternProperty(key, bindingTarget(value), this.state.span(keyTok.start, keyTok.end));
     }
     const prefix = this.state.prefixRefs.optional(this.state.prefixRefs.objectBindingPattern(start, properties, rest));
     if (isParseCompanionFailure(value)) {

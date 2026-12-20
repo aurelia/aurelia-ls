@@ -3,6 +3,7 @@ import { templateBindingCounts } from './binding-projections.js';
 import { templateRenameDestinationConflict } from './template-rename-destination.js';
 import { resourceRenameDestinationConflict } from './resource-rename-destination.js';
 import { incompleteExpressionReads } from './incomplete-expression-reads.js';
+import { templateStructuralKeys } from './template-structural-keys.js';
 import { notificationRename } from './notification-rename.js';
 import { watcherRenameEvidence } from './watcher-rename.js';
 import { controllerRenameConflict } from './controller-rename-conflict.js';
@@ -1991,8 +1992,25 @@ export class SemanticAppTemplateQueries {
         ));
       }
     }
-    for (const read of incompleteExpressionReads(this.store, this.emission, selectedMemberName,
-      source => observedTargetSources.some(target => sourceReferencesMatchExactSpan(source, target)))) {
+    const owns = (source: SemanticSourceReference | null) => observedTargetSources.some(target => sourceReferencesMatchExactSpan(source, target));
+    for (const key of templateStructuralKeys(this.store, this.emission, selectedMemberName, accessSites, owns)) {
+      if (key.kind === 'local') {
+        referenceBlocker = { reason: SemanticTemplateRenameUnavailableReason.SourceNotEditable,
+          coverage: SemanticRuntimeAnswerCoverage.Complete,
+          summary: `The repeat shorthand at ${key.source.label} also reads a row key. Use an explicit alias before renaming '${selectedMemberName}'.` };
+        continue;
+      }
+      const role = key.kind === 'row' ? 'repeat row' : 'argument';
+      referenceBlocker = { reason: SemanticTemplateRenameUnavailableReason.UnresolvedCandidates,
+        coverage: SemanticRuntimeAnswerCoverage.Open,
+        summary: `A ${role} key at ${key.source.label} may depend on '${selectedMemberName}'. A TypeScript-only rename could disconnect it.` };
+      candidateRows.push({
+        referenceKind: SemanticTemplateReferenceKind.TemplateUsage, name: selectedMemberName,
+        definitionName: key.definitionName, bindingKind: null, dependencyKinds: [],
+        source: key.source, targetSource, candidateReason: SemanticTemplateReferenceCandidateReason.TargetOpen,
+      });
+    }
+    for (const read of incompleteExpressionReads(this.store, this.emission, selectedMemberName, owns)) {
       referenceBlocker = { reason: SemanticTemplateRenameUnavailableReason.UnresolvedCandidates,
         coverage: SemanticRuntimeAnswerCoverage.Open,
         summary: `Finish the incomplete expression at ${read.source?.label ?? read.definitionName} before renaming '${selectedMemberName}'.` };
@@ -2004,7 +2022,7 @@ export class SemanticAppTemplateQueries {
     }
     const listener = uncertainListenerMember(
       this.store, this.emission, selectedMemberName, selectedMemberName,
-      source => observedTargetSources.some(target => sourceReferencesMatchExactSpan(source, target)),
+      owns,
       source => templateUsageRows.some(row => sourceReferencesMatchExactSpan(row.source, source)),
     );
     if (listener) {

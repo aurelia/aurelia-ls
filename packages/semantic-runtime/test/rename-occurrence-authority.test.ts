@@ -10,6 +10,53 @@ const root = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern
 const view = path.join(root, 'src/app.html');
 const script = path.join(root, 'src/app.ts');
 
+test('repeat shorthand cannot move its row key, but an explicit local can move independently', async () => {
+  const markup = '<p repeat.for="{part, cost: local} of rows">${part} ${local}</p>';
+  const f = await fixture(markup, "rows = [{part:'Pen',cost:3},{part:'Book',cost:8}];");
+  try {
+    for (const origin of ['part, cost','part}']) {
+      const r = f.plan(view, origin, 'sku');
+      expect(r,r.displayText).toMatchObject({reason:'source-not-editable',edits:[]});
+      expect(r.displayText).toMatch(/repeat.*key/i);
+    }
+    const safe = f.plan(view,'local} of','price');
+    expect(safe,safe.displayText).toMatchObject({status:'available'});
+    expect(safe.edits.map(e=>e.source?.start)).toEqual([markup.indexOf('local'),markup.lastIndexOf('local')]);
+    const alias = markup.replace('{part,', '{part: part,');
+    await f.change(view,alias);
+    const plan = f.plan(view,'part}', 'sku');
+    expect(plan,plan.displayText).toMatchObject({status:'available'});
+    expect(plan.edits.map(e=>e.source?.start)).toEqual([alias.indexOf('part,'),alias.lastIndexOf('part')]);
+    expect(f.plan(view,'part}', 'local').edits).toHaveLength(0);
+  } finally { f.dispose(); }
+}, 90_000);
+
+test('script-only fallback stops on row sources and typed payload keys, not similarly named data', async () => {
+  const html = '<p repeat.for="{part} of rows">${part}</p><p repeat.for="{part: local} of rows">${local}</p>'
+    + '<button click.trigger="send({ticket})"></button><button click.trigger="send({ticket: other})"></button>';
+  const f = await fixture(html, `rows = [{part:'Pen'},{part:'Book'}]; ticket = 2; other = 3;
+    send(data: { ticket: number }) { return data.ticket; }
+    unrelated = {part: 'spare'}; ignore(data: { ticket: string }) { return data.ticket; }`);
+  try {
+    for (const [marker,key] of [["part:'Pen'",'part'],["part:'Book'",'part'],['ticket: number','ticket'],['ticket; }','ticket']]) {
+      for (const newName of [undefined, 'sku']) {
+        const r = f.plan(script,marker,newName);
+        expect(r, marker + ': ' + r.displayText).toMatchObject({reason:'unresolved-candidates',edits:[]});
+        expect(r.displayText).toMatch(/key.*app\.html/i);
+        expect(r.candidateRows.map(row=>row.source?.start)).toEqual([html.indexOf('{'+key)+1,html.indexOf('{'+key+':')+1]);
+      }
+    }
+    for (const marker of ["part: 'spare'",'ticket: string']) {
+      expect(f.plan(script,marker).reason).toBe('no-aurelia-references');
+    }
+    await f.change(view,'<p>${ticket}</p>');
+    for (const marker of ["part:'Pen'",'ticket: number']) expect(f.plan(script,marker).reason).toBe('no-aurelia-references');
+    await f.change(view,html);
+    expect(f.plan(script,'ticket: number','newKey').reason).toBe('unresolved-candidates');
+  } finally { f.dispose(); }
+}, 90_000);
+
+
 test('a known command selection or custom pattern is not proof of dormant value text', async () => {
   const hidden = '<button click.trigger:left.stop="run($event)"></button>';
   const ordinary = '<button click.trigger="run($event)"></button><button click.trigger="extra()"></button>';
