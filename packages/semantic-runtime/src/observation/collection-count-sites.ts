@@ -2,6 +2,7 @@ import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
 import type { ExpressionAstNode } from '../expression/ast.js';
 import type { SemanticFrameworkObservation } from '../framework/versions.js';
 import type { IdentityHandle, ProductHandle } from '../kernel/handles.js';
+import type { HotDetailReadView } from '../kernel/hot-details.js';
 import type { ProductDetailReadView } from '../kernel/product-details.js';
 import { authoredSourceAddressForAnchorHandle } from '../kernel/source-address.js';
 import type { KernelStoreReadView } from '../kernel/store.js';
@@ -20,13 +21,17 @@ import { ResourceLocalBindings } from '../template/runtime-resource-ownership.js
 import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
 import { BuiltInTemplateControllerName, frameworkTemplateControllerSemanticsForInstruction } from '../template/template-controller-semantics.js';
 import { templateControllerCaseHasExactMatchDomain, templateControllerValuePropertyBinding } from '../template/template-controller-value.js';
+import { isRuntimeArrayInstanceType } from '../type-system/checker-collection-types.js';
+import { literalPropertyKeyForExpression } from '../type-system/expression-access-target.js';
 import { readCheckerTypeShapeByProductHandle } from '../type-system/checker-type-shape-access.js';
 import { countCollection } from './collection-count.js';
 import { ComputedObservationDependencyMode } from './computed-observation.js';
-import { ComputedObserverSourceTriggerKind, type ComputedObserverSourceProjectResult } from './computed-observer-source.js';
+import { ComputedObserverSourceTriggerKind, type ComputedObserverSource, type ComputedObserverSourceProjectResult } from './computed-observer-source.js';
+import { proxyGetterSites } from './proxy-getter-sites.js';
+import { observeRule } from './release-observation.js';
 import { RuntimeObservedDependencyKind } from './runtime-observed-dependency.js';
 
-type Store = KernelStoreReadView & ProductDetailReadView;
+type Store = KernelStoreReadView & ProductDetailReadView & HotDetailReadView;
 type ReceiverIndex = Map<ExpressionAstNode, RuntimeBindingExpressionAccessResolution>;
 
 // The declaration of Array.length is shared by unrelated arrays. Compare
@@ -46,9 +51,8 @@ function receiverPath(index: ReceiverIndex, node: ExpressionAstNode): readonly I
 // An accessor can mediate the subscription. Admit only an exact, unguarded
 // proxy read of this.field.length/size. Two independent reads, explicit
 // dependencies, method results and mapped collections are not that proof.
-function getterCount(store: Store, computed: ComputedObserverSourceProjectResult, identity: IdentityHandle) {
-  const getter = computed.readComputedObserverForMember(identity);
-  if (!getter || getter.triggerKind !== ComputedObserverSourceTriggerKind.AccessorDescriptor
+function getterCount(store: Store, getter: ComputedObserverSource) {
+  if (getter.triggerKind !== ComputedObserverSourceTriggerKind.AccessorDescriptor
     || getter.dependencyMode !== ComputedObservationDependencyMode.ProxyAutoTrack
     || getter.observedDependencies.length !== 2) return null;
   const [field, count] = getter.observedDependencies.map(d => d.occurrence);
@@ -82,30 +86,44 @@ function conditionalOwner(store: Store, frame: RuntimeControllerFrame): RuntimeC
   return mode === TemplateBindingMode.ToView || mode === TemplateBindingMode.TwoWay ? parent.parent : null;
 }
 
-/** A policy difference, not a prediction of which listener will be the last.
- * Open outer lifecycle reach still allows a conditional review. Blocked
- * operations, one-time reads and untyped collection lookalikes do not. */
-export function collectCountSites(
+// The runtime treats canonical integer keys as indices. A dynamic key
+// or a structural numeric index signature alone does not establish one.
+function collectionProperty(expression: ExpressionAstNode): string | null {
+  const name = expression.$kind === 'AccessMember' ? expression.name.name
+    : expression.$kind === 'AccessKeyed' ? literalPropertyKeyForExpression(expression.key) : null;
+  if (name === 'length' || name === 'size') return name;
+  return name != null && /^(?:0|[1-9][0-9]*)$/u.test(name) && Number(name) <= 0x7fffffff ? name : null;
+}
+
+/** Separate assignment through astAssign from tracked reads. A conditional
+ * read may lose its last listener. A write need not be conditional, but
+ * its effect still depends on the array length when the assignment runs. */
+export function collectCollectionSites(
   store: Store,
   resource: TemplateResourceRuntimeAnalysisEmission,
   workspaceRootDir: string,
   computed: ComputedObserverSourceProjectResult,
 ): SemanticFrameworkObservation[] {
-  const rule = resource.compilation.compilerWorld.frameworkRules?.find(r => r.id === 'collection-count-resubscribe');
-  if (!rule) return [];
+  const rules = resource.compilation.compilerWorld.frameworkRules;
+  const countRule = rules?.find(r => r.id === 'collection-count-resubscribe');
+  const indexRule = rules?.find(r => r.id === 'array-index-resubscribe');
+  const writeRule = rules?.find(r => r.id === 'array-assignment-growth');
   const local = new ResourceLocalBindings(store, resource);
   const resolutions = local.accessResolutions();
   const getters = computed.computedObservers.length > 0;
   if (!resolutions.some(({ occurrence: { expression }, targetLinks }) =>
-    (expression.$kind === 'AccessMember' && (expression.name.name === 'length' || expression.name.name === 'size'))
+    collectionProperty(expression) != null
     || (getters && expression.$kind === 'AccessScope' && targetLinks[0]?.targetIdentityHandle != null
       && computed.readComputedObserverForMember(targetLinks[0].targetIdentityHandle) != null))) return [];
   const uses = local.accessUses().filter(use => use.origin === RuntimeExpressionAccessOrigin.Authored
-    && (use.accessForm === RuntimeExpressionAccessForm.Member || (getters && use.accessForm === RuntimeExpressionAccessForm.Scope))
-    && use.role === RuntimeExpressionAccessRole.Read
-    && use.phase === RuntimeExpressionAccessPhase.SourceEvaluation && use.tracking === RuntimeExpressionAccessTracking.Connectable
+    && (use.accessForm === RuntimeExpressionAccessForm.Member || use.accessForm === RuntimeExpressionAccessForm.Keyed
+      || (getters && use.accessForm === RuntimeExpressionAccessForm.Scope))
+    && (use.role === RuntimeExpressionAccessRole.WriteTarget || use.role === RuntimeExpressionAccessRole.ReadWriteTarget
+      || (use.role === RuntimeExpressionAccessRole.Read && use.phase === RuntimeExpressionAccessPhase.SourceEvaluation
+        && use.tracking === RuntimeExpressionAccessTracking.Connectable))
     && use.realization === RuntimeOperationRealization.Direct && runtimeOperationMayBeReached(use.reachability)
-    && !use.lexicalLocal && use.targetResolution === RuntimeExpressionAccessTargetResolution.Exact);
+    && !use.lexicalLocal && (use.targetResolution === RuntimeExpressionAccessTargetResolution.Exact
+      || use.targetResolution === RuntimeExpressionAccessTargetResolution.IndexSignature));
   if (!uses.length) return [];
   const owners = new Map<ProductHandle, RuntimeControllerFrame>();
   for (const controller of resource.runtimeAnalysis.runtimeRendering.readControllers()) {
@@ -125,27 +143,59 @@ export function collectCountSites(
   }
 
   const persistent = new Set<string>();
-  const sites: { key: string; row: SemanticFrameworkObservation }[] = [];
+  const projected = new Set<IdentityHandle>();
+  const sites: { key: string | null; row: SemanticFrameworkObservation }[] = [];
   for (const use of uses) {
     if (use.resolutionHandle == null) continue;
     const resolution = byDetail.get(use.resolutionHandle);
     const expression = resolution?.occurrence.expression;
     const frame = owners.get(use.ownerProductHandle);
-    if (!frame || !resolution || resolution.contextKind !== RuntimeBindingExpressionAccessContextKind.SourceValue) continue;
+    if (!frame || !resolution || (resolution.contextKind !== RuntimeBindingExpressionAccessContextKind.SourceValue
+      && resolution.contextKind !== RuntimeBindingExpressionAccessContextKind.SourceAssignment)) continue;
+    const source = authoredSourceAddressForAnchorHandle(store, resolution.occurrence.sourceAddressHandle);
+    if (!source?.sourceFile || !source.sourceSpan) continue;
+    const { start, end } = source.sourceSpan;
+    const site = { filePath: sourceFileAddressHostPath(workspaceRootDir, source.sourceFile), start, end };
     let path: readonly IdentityHandle[], property: string, subject: string;
-    if (expression?.$kind === 'AccessMember') {
-      property = expression.name.name;
-      if (property !== 'length' && property !== 'size') continue;
+    if (expression?.$kind === 'AccessMember' || expression?.$kind === 'AccessKeyed') {
+      const key = collectionProperty(expression);
+      if (key == null) continue;
       const carrier = readCheckerTypeShapeByProductHandle(store, use.targetLinks[0]?.authorityProductHandle)?.carrier;
-      const collection = carrier && countCollection(carrier.type, carrier.checker, property);
+      if (!carrier) continue;
+      const count = key === 'length' || key === 'size';
+      const collection = count ? countCollection(carrier.type, carrier.checker, key)
+        : isRuntimeArrayInstanceType(carrier.checker, carrier.type) ? 'Array' : null;
+      if (!collection) continue;
+      if (use.role !== RuntimeExpressionAccessRole.Read) {
+        // Even splice writes slot zero correctly when the array is empty.
+        if (collection !== 'Array' || key === '0' || !writeRule) continue;
+        sites.push({ key: null, row: key === 'length'
+          ? observeRule(site, writeRule,
+            'Assigning a larger length through Aurelia does not extend the array.',
+            'Assigning a larger length through Aurelia adds undefined entries.')
+          : observeRule(site, writeRule,
+            'Writing past the end through Aurelia appends the value instead of filling the gap.',
+            'Writing past the end through Aurelia fills the gap with undefined and writes the requested index.'),
+        });
+        continue;
+      }
       const index = receivers.get(use.ownerProductHandle);
       const ids = index && receiverPath(index, expression.object);
-      if (!collection || !ids) continue;
+      if (!ids) continue;
       path = ids;
-      subject = collection + '.' + property;
-    } else if (expression?.$kind === 'AccessScope') {
+      property = key;
+      subject = count ? collection + '.' + property : 'Array index ' + property;
+    } else if (expression?.$kind === 'AccessScope' && use.role === RuntimeExpressionAccessRole.Read) {
       const identity = use.targetLinks[0]?.targetIdentityHandle;
-      const count = identity && getterCount(store, computed, identity);
+      const member = use.targetLinks[0]?.targetTypeMemberHandle;
+      if (!identity) continue;
+      const getter = computed.readComputedObserverForMember(identity);
+      if (!getter) continue;
+      if (member && !projected.has(identity)) {
+        projected.add(identity);
+        for (const row of proxyGetterSites(store, workspaceRootDir, rules, getter, member)) sites.push({ key: null, row });
+      }
+      const count = getterCount(store, getter);
       if (!count) continue;
       path = count.path;
       property = count.property;
@@ -162,17 +212,17 @@ export function collectCountSites(
       }
       continue;
     }
-    const source = authoredSourceAddressForAnchorHandle(store, resolution.occurrence.sourceAddressHandle);
-    if (!source?.sourceFile || !source.sourceSpan) continue;
-    const { start, end } = source.sourceSpan;
-    const changed = rule.state === 'enabled';
-    sites.push({ key, row: {
-      rule: rule.id, filePath: sourceFileAddressHostPath(workspaceRootDir, source.sourceFile), start, end,
-      state: rule.state === 'unknown' ? 'unknown' : 'known', value: rule.state,
-      message: rule.state === 'unknown' ? rule.explanation
-        : changed ? subject + ': if this is the last listener, a mutation while unobserved can leave the display stale on the first change back.'
-          : subject + ': the observer stays subscribed after the last listener leaves and sees intervening mutations.',
-    } });
+    const indexed = property !== 'length' && property !== 'size';
+    const rule = indexed ? indexRule : countRule;
+    if (!rule) continue;
+    sites.push({ key, row: indexed
+      ? observeRule(site, rule,
+        subject + ': after the last listener leaves, a restored item can be missed. The screen may show one item while an edit changes another.',
+        subject + ': the first listener refreshes the comparison value on subscription. A second listener during a batch can still see an interim item.')
+      : observeRule(site, rule,
+        subject + ': after the last listener leaves and returns, the next change compares against the current count.',
+        subject + ': if this is the last listener, a mutation while unobserved can leave the display stale on the first change back.'),
+    });
   }
-  return sites.filter(site => !persistent.has(site.key)).map(site => site.row);
+  return sites.filter(site => site.key == null || !persistent.has(site.key)).map(site => site.row);
 }

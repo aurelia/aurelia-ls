@@ -919,7 +919,7 @@ export class ObserverLocator {
     const strategy = observerSource?.observerKind === ComputedObserverRuntimeKind.ControlledComputedObserver
       ? RuntimeBindingTargetAccessStrategy.ControlledComputedObserver
       : RuntimeBindingTargetAccessStrategy.ComputedObserver;
-    if (observerSource?.dependencyMode === ComputedObservationDependencyMode.DependencyFunction
+    if ((observerSource?.dependencyMode === ComputedObservationDependencyMode.DependencyFunction && !observerSource.normalizedSelector)
       || observerSource?.dependencyMode === ComputedObservationDependencyMode.Open) {
       return {
         strategy: RuntimeBindingTargetAccessStrategy.Unknown,

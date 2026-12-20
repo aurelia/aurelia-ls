@@ -149,6 +149,7 @@ interface ComputedObserverSourceSite {
   readonly observerKind: ComputedObserverRuntimeKind;
   readonly triggerKind: ComputedObserverSourceTriggerKind;
   readonly dependency: ComputedDependencyRead;
+  readonly normalizedSelector: boolean;
 }
 
 interface ComputedObserverSourcePublication {
@@ -278,6 +279,7 @@ export class ComputedObserverSourceMaterializer {
       dependencies.map((dependency) => dependency.detail),
       product.sourceAddressHandle,
       product.provenanceHandle,
+      site.normalizedSelector,
     );
     return {
       observer,
@@ -325,7 +327,7 @@ function readSourceFileComputedObserverSourceSites(
       const selected = observationDecorators(node, bindings, checker, framework)[0];
       // Omitting the getter altogether would incorrectly close the normal
       // accessor fallback in ObserverLocator. Keep it open without any keys.
-      const { dependency, accessor } = selected?.unverified
+      const { dependency, accessor, normalizedSelector = false } = selected?.unverified
         ? { dependency: computedDependencyRead(ComputedObservationDependencyMode.Open), accessor: false }
         : selected?.computed == null ? { dependency: defaultAccessorDescriptorDependency(), accessor: true }
           : computedGetterObservation(selected.computed, checker, standardDecorators ? framework : undefined);
@@ -343,6 +345,7 @@ function readSourceFileComputedObserverSourceSites(
           ? ComputedObserverSourceTriggerKind.AccessorDescriptor
           : ComputedObserverSourceTriggerKind.GetterOwnedObserver,
         dependency,
+        normalizedSelector,
       });
     }
     ts.forEachChild(node, visit);
