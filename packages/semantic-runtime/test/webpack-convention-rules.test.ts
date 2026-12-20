@@ -18,6 +18,7 @@ test.each([
   [`{test:/item/, rules:[{test:/\\.ts$/, use:${loader}, options:undefined}, {test:/\\.html$/, loader:${loader}, options:{enableConventions:false}}]}`, [true,false,true,false]],
   [`{oneOf:[{issuer: () => true, use:'other'}, {use:${loader}}]}`, [false,false,false,false]],
   [`{test:/item/g, use:${loader}}`, [false,false,false,false]],
+  [`{oneOf:[false,null,undefined,{test:/\\.ts$/,use:{loader:${loader},options:{useProcessedFilePairFilename:false}}}]}`, [true,false,true,false]],
 ] as const)('applies the webpack rule %s', (rule, expected) => {
   const rules = read(`{module:{rules:[${rule}]}}`);
   expect(paths.map(rules.admits)).toEqual(expected);
@@ -30,6 +31,10 @@ test.each([
   `{module:{rules:[{loader:${loader},options:{templateExtensions:['.abc']}}]}}`,
   `{module:{rules:[{loader:${loader},options:{useProcessedFilePairFilename:true}}]}}`,
   `{module:{rules:[{test:()=>true, use:${loader}}]}}`,
+  `{module:{rules:[{test:{unsupported:true}, use:${loader}}]}}`,
+  `{module:{rules:[{use:'@aurelia/webpack-loader?custom'}]}}`,
+  `{module:{rules:dynamic}}`,
+  `{module:{rules:[{oneOf:[dynamic,{use:${loader}}]}]}}`,
   `{module:{rules:[{loader:${loader}, options:{enableConventions:globalThis.dynamic}}]}}`,
 ])('keeps unresolved loader reach open for %s', config => {
   const rules = read(config);

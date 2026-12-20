@@ -11,15 +11,17 @@ import { SourceFileRole } from '../kernel/address.js';
 import { sourceFileAddressForAddress } from '../kernel/source-address.js';
 import type { KernelStoreReadView } from '../kernel/store.js';
 import { templateAssetObservations } from './vite-template-assets.js';
-import { isExportedClass } from './resource-convention.js';
+import { camelCase } from '../strings.js';
+import { commandTemplatePair, isExportedClass, readResourceNameConvention } from './resource-convention.js';
 import { CustomElementTemplateModuleRole } from './custom-element-definition.js';
 import { ResourceCarrierKind, ResourceDefinitionKind } from './resource-kind.js';
 import type { ResourceRecognitionSourceResult } from './resource-recognition-project-pass.js';
 import {
-  viteDecoratorFilter, type ConventionPluginEvaluation, type ResourceConventionTransformAdmissionIndex, type SelectedVitePreset,
+  viteCommandPlacement, viteDecoratorFilter, type ConventionPluginEvaluation, type ResourceConventionTransformAdmissionIndex, type SelectedVitePreset,
 } from './resource-convention-transform-admission.js';
 
-type Emit = (rule: string, node: ts.Node, value: string | null, message: string) => void;
+type Emit = (rule: string, node: ts.Node, value: string | null, message: string,
+  placement?: SemanticFrameworkObservation['placement']) => void;
 
 function option(plugin: ConventionPluginEvaluation, name: string) {
   const value = plugin.argument;
@@ -72,11 +74,11 @@ export function viteVersionObservations(
     const state = transforms.rules.find(rule => rule.id === id)?.state;
     return state === 'enabled' ? true : state === 'disabled' ? false : null;
   };
-  const emit: Emit = (rule, node, value, message) => {
+  const emit: Emit = (rule, node, value, message, placement) => {
     const file = node.getSourceFile();
     rows.push({
       rule, filePath: path.resolve(projectRoot, file.fileName), start: node.getStart(file), end: node.end,
-      state: value == null ? 'unknown' : 'known', value: value ?? 'unknown', message,
+      state: value == null ? 'unknown' : 'known', value: value ?? 'unknown', message, ...(placement ? { placement } : {}),
     });
   };
 
@@ -147,7 +149,7 @@ export function viteVersionObservations(
     const mayReject = supported !== false && (pre === false || pre === null) && transform !== false;
     if (preset.conventions && scriptFilter != null && !mayReject) {
       if (paired.length > 0) {
-        observeConventionDecorators(projectRoot, paired, plugin, phase, transform, enabled('vite-convention-decorators'), emit);
+        observeConventionDecorators(project, paired, plugin, phase, transform, enabled('vite-convention-decorators'), emit);
         observeHotUpdates(preset, paired[0]!, enabled('vite-hmr-controllers'), enabled('vite-hmr-command'), emit);
       }
       if (process.platform === 'win32' && /^[a-z]:/i.test(projectRoot)) {
@@ -179,8 +181,25 @@ export function viteVersionObservations(
     const rewrite = mayReject || custom || explicit == null || byCommand == null || production === null
       ? null : explicit && (byCommand || production !== false);
     const templates = new Set<string>();
-    observeDefaultImports(projectRoot, evaluation, scriptFilter, rewrite, command === 'serve' ? null : emit, templates);
-    if (!preset.conventions) continue;
+    observeDefaultImports(projectRoot, evaluation, scriptFilter, rewrite, command === 'serve' ? null : emit, templates, preset.conventions);
+    if (!preset.conventions) {
+      // The script hook still calls preprocessResource. With both import
+      // insertion paths disabled, accepted suffix classes can gain a decorator
+      // without its helper. Do not treat this as resource registration.
+      if (!mayReject && flag(option(plugin, 'enableConventions')) === false && flag(option(plugin, 'hmr')) === false) {
+        observeDisabledScriptExports(projectRoot, evaluation, scriptFilter, enabled('conventions-export'), emit, preset);
+      }
+      continue;
+    }
+    if (command && !mayReject) {
+      for (const { sourceFile, admission } of evaluation.readEvaluatedSources()) {
+        if (admission.role !== SourceFileRole.AppSource || sourceFile.isDeclarationFile
+          || !/\.[jt]sx?$/.test(sourceFile.fileName) || !scriptFilter(sourceFile.fileName)
+          || transforms.evidenceHandlesForSource(admission).length) continue;
+        const pair = commandTemplatePair(project, sourceFile);
+        if (pair) templates.add(path.resolve(projectRoot, pair.path));
+      }
+    }
     // The convention owner's *actual* paired definition selects the file.
     // In particular a sibling HTML file is not proof of a template import.
     for (const source of sources) {
@@ -219,23 +238,32 @@ function conventionEmitsDecorator(source: ResourceRecognitionSourceResult): bool
 /** One policy site per preset. Keep a witness on each side of the
  * decorator filter: a covered component does not prove that all are covered. */
 function observeConventionDecorators(
-  root: string, paired: readonly string[], plugin: ConventionPluginEvaluation, phase: string,
+  project: ProjectBootFrame, paired: readonly string[], plugin: ConventionPluginEvaluation, phase: string,
   transform: boolean | null | undefined, pass: boolean | null, emit: Emit,
 ) {
-  const filter = viteDecoratorFilter(root, option(plugin, 'standardDecoratorInclude'), option(plugin, 'standardDecoratorExclude'));
-  const examples = new Map<boolean | null, string>();
+  const filter = viteDecoratorFilter(project.rootDir, option(plugin, 'standardDecoratorInclude'), option(plugin, 'standardDecoratorExclude'));
+  const examples = new Map<string, { file: string; included: boolean | null; legacy: string[] }>();
   for (const file of paired) {
     const included = filter?.(file) ?? null;
-    if (!examples.has(included)) examples.set(included, file);
-    if (examples.size === 2) break;
+    const compiler = project.compilerOptions.configurationForFile(file)?.options;
+    const legacy = included && compiler
+      ? (['experimentalDecorators', 'emitDecoratorMetadata'] as const).filter(key => compiler[key] === true)
+      : [];
+    const key = [included, ...legacy].join(':');
+    if (!examples.has(key)) examples.set(key, { file, included, legacy });
   }
   const rule = 'vite-convention-decorators';
-  for (const [included, file] of examples) {
+  for (const { file, included, legacy } of examples.values()) {
     const label = phase + ': conventions generate @customElement for ' + path.basename(file) + '. ';
     if (pass == null || transform === null || included == null) {
       emit(rule, plugin.call, null, label + 'Check which compiler and decorator filters handle this emitted code.');
     } else if (!pass || transform === false || !included) {
       emit(rule, plugin.call, 'no-pass', label + 'No built-in decorator pass covers this file. On Vite 8, check for a replacement transform before Oxc.');
+    } else if (legacy.length) {
+      emit(rule, plugin.call, transform ? 'legacy-conflict' : 'oxc-legacy-conflict', label
+        + (transform ? 'The enabled standard decorator pass' : 'With the Vite 8 Oxc default, the standard decorator pass')
+        + ' rejects this module if it uses the selected TypeScript project with ' + legacy.join(' and ') + '.'
+        + ' Check the actual project and decorator pipeline.');
     } else {
       emit(rule, plugin.call, transform ? 'explicit' : 'oxc-default', label
         + (transform ? 'Explicitly enables standard decorator transformation.' : 'With Vite 8 Oxc, the standard decorator pass defaults on.'));
@@ -314,6 +342,34 @@ function driveCaseWitness(
   return null;
 }
 
+function observeDisabledScriptExports(
+  projectRoot: string,
+  evaluation: StaticProjectEvaluationResult,
+  filter: NonNullable<SelectedVitePreset['scriptFilter']>,
+  acceptsExportList: boolean | null,
+  emit: Emit,
+  preset: SelectedVitePreset,
+) {
+  const placement = viteCommandPlacement(projectRoot, preset);
+  for (const { sourceFile, admission } of evaluation.readEvaluatedSources()) {
+    if (admission.role !== SourceFileRole.AppSource || sourceFile.isDeclarationFile
+      || !/\.[jt]sx?$/.test(sourceFile.fileName) || !filter(path.resolve(projectRoot, admission.path))) continue;
+    for (const node of sourceFile.statements) {
+      if (!ts.isClassDeclaration(node) || !node.name || ts.getDecorators(node)?.length
+        || ts.getModifiers(node)?.some(m => m.kind === ts.SyntaxKind.ExportKeyword || m.kind === ts.SyntaxKind.DeclareKeyword)
+        || !isExportedClass(node)) continue;
+      const name = readResourceNameConvention(node.name.text);
+      if (!name || name.resourceKind === ResourceDefinitionKind.CustomElement) continue;
+      const decorator = '@' + camelCase(name.resourceKind);
+      emit('conventions-export', node.name, acceptsExportList == null ? null : acceptsExportList ? 'bare-decorator' : 'undecorated',
+        acceptsExportList == null ? 'Check whether the script transform decorates this separately exported class.'
+          : acceptsExportList
+            ? 'The script transform can insert ' + decorator + ' without importing it when conventions and HMR are both disabled. Check module evaluation.'
+            : 'With conventions disabled, the script transform does not add a decorator for this separate export.', placement);
+    }
+  }
+}
+
 function observeDefaultImports(
   projectRoot: string,
   evaluation: StaticProjectEvaluationResult,
@@ -321,6 +377,7 @@ function observeDefaultImports(
   rewrite: boolean | null,
   emit: Emit | null,
   templates: Set<string>,
+  conventions: boolean,
 ): void {
   for (const { sourceFile, admission } of evaluation.readEvaluatedSources()) {
     if (admission.role !== SourceFileRole.AppSource || sourceFile.isDeclarationFile
@@ -342,6 +399,7 @@ function observeDefaultImports(
       emit?.('vite-explicit-html', specifier, result == null ? null : result ? 'virtual' : 'html',
         result == null ? 'Vite build: cannot verify this HTML transform. Check preset compatibility and custom hooks.'
           : result ? 'Vite build: the preprocessor rewrites this default .html import to a .$au.ts module.'
+            + (conventions ? '' : ' With conventions disabled the HTML preprocessor supplies no code for this virtual load. Check whether another plugin handles it.')
             : 'Vite build: the preprocessor keeps this default .html import unchanged.');
     }
   }

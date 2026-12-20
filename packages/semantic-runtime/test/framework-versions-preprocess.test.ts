@@ -83,6 +83,7 @@ test('direct preprocessing spends its import and call signature, independently o
     p.preprocessHtmlTemplate(html, options({}), false, undefined);
     p.preprocessResource(unit, options({ getHmrCode: () => '/* update */' }));
     p.preprocessResource(unit, options({ hmr: false, getHmrCode() { return ''; } }));
+    p.preprocessHtmlTemplate(html, options({ hmr: false, transformHtml: null }), false, exists);
     const other = { preprocess(a: object,b: object) {} };
     other.preprocess(unit, {});
     function unrelated(compile: (a: object,b: object) => void) { compile(unit, {}); }
@@ -95,7 +96,12 @@ test('direct preprocessing spends its import and call signature, independently o
       assessFrameworkMigration(runtime.frameworkReport({ projectKey, compareTo })).rows
         .filter(row => row.source && row.rule.startsWith('conventions-'));
     const sites = review(FREEZE_PROFILE);
-    const hits = sites.filter(row => row.status === 'changed');
+    const standalone = sites.filter(row => row.rule === 'conventions-hmr-mode'
+      && source.slice(row.source!.start, row.source!.end) === 'false');
+    expect(standalone).toHaveLength(2);
+    expect(standalone.every(row => row.status === 'changed' && row.before?.includes('NODE_ENV')
+      && row.after?.includes('CustomElement.define') && row.after.includes('isDev'))).toBe(true);
+    const hits = sites.filter(row => row.status === 'changed' && !standalone.includes(row));
     expect(hits.every(row => row.area === 'conventions')).toBe(true);
     expect(hits.map(row => source.slice(row.source!.start, row.source!.end))).toEqual([
       'compile', 'compile', 'preprocess', 'preprocessHtmlTemplate', 'transformHtml', 'preprocessHtmlTemplate', 'getHmrCode',
@@ -104,14 +110,14 @@ test('direct preprocessing spends its import and call signature, independently o
     expect(hits[2]?.before).toContain('/node');
     expect(hits[3]?.after).toContain('fourth');
     expect(sites.filter(row => row.status === 'unknown')).toHaveLength(1);
-    expect(review(rc2).filter(row => row.status === 'unchanged')).toHaveLength(7);
+    expect(review(rc2).filter(row => row.status === 'unchanged')).toHaveLength(9);
 
     // Replacing a type without touching the manifest must not certify the old contract.
     const declaration = path.join(workspaceRoot, api, 'preprocess.d.ts');
     overlay.write(declaration, 'interface IFileUnitHost {}\nexport declare function preprocess(unit: object, options: object, host: IFileUnitHost): unknown;');
     const replaced = review(FREEZE_PROFILE);
     expect(replaced.filter(row => row.rule === hostRule && row.status === 'unknown')).toHaveLength(4);
-    expect(replaced.filter(row => row.status === 'changed')).toHaveLength(4);
+    expect(replaced.filter(row => row.status === 'changed')).toHaveLength(6);
 
     // A redirect makes this exact imported provider uncertain even when the
     // declaration is present. No borrowing the Vite plugin's private install.
@@ -187,11 +193,13 @@ test('the last eligible matching class receives the pair, and standalone private
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 90_000);
 
-test('a config-only preprocess call has its own file-host obligation; shadowed names do not', async () => {
+test.each([true, false])('a config-only preprocess call has its own file-host obligation, shadowed names do not (in tsconfig: %s)', async included => {
   const { put, open, workspaceRoot } = fixture();
+  if (included) put('tsconfig.json', { compilerOptions: { noLib: true, module: 'ESNext', moduleResolution: 'Bundler' } });
   put('src/main.ts', 'export class Main {}');
   const config = `import { preprocess as compile } from '@aurelia/plugin-conventions';
     compile({ path: "panel.ts", contents: "" }, {});
+    export const generated = compile({ path: "prompt.ts", contents: "" }, {});
     function unrelated(compile: (a: object,b: object) => void){ compile({}, {}); }
     export default {};`;
   put('vite.config.ts', config);
@@ -200,8 +208,9 @@ test('a config-only preprocess call has its own file-host obligation; shadowed n
     const projectKey = runtime.workspace.projects[0]!.projectKey;
     const rows = assessFrameworkMigration(runtime.frameworkReport({ projectKey, compareTo: FREEZE_PROFILE }))
       .rows.filter(row => row.source && row.rule === hostRule);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.status).toBe('changed');
+    expect(rows).toHaveLength(2);
+    expect(rows.map(row => row.status)).toEqual(['changed', 'changed']);
+    expect(rows[1]?.source?.start).toBe(config.indexOf('compile({ path: "prompt.ts"'));
     expect(rows[0]?.source?.filePath).toBe(path.join(workspaceRoot, 'vite.config.ts'));
     expect(rows[0]?.source?.start).toBe(config.indexOf('compile('));
     expect(rows[0]?.before).toContain('default Node');
@@ -215,7 +224,7 @@ test.each([false, true])('webpack uses its own conventions package before loweri
   const base = 'node_modules/' + loader;
   const nested = base + '/node_modules/' + provider;
   const config = 'webpack.config.cjs';
-  const webpack = `module.exports = {module:{rules:[
+  const webpack = `module.exports = {context:__dirname,module:{rules:[
     {test:/\\.ts$/, use:['ts-loader','${loader}']},
     {test:/\\.html$/, loader:'${loader}'}
   ]}}`;

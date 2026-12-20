@@ -3,7 +3,7 @@ import ts from 'typescript';
 import { camelCase, kebabCase } from '../strings.js';
 import { hasStaticModifier } from '../evaluation/ts-syntax.js';
 import type { SemanticFrameworkObservation } from '../framework/versions.js';
-import type { SourceFileAdmission } from '../boot/frames.js';
+import type { ProjectBootFrame, SourceFileAdmission } from '../boot/frames.js';
 import {
   SourceFileRole,
   SourceLanguage,
@@ -270,7 +270,7 @@ export function conventionVersionObservations(
   if (owners.length === 1 && privateClasses.includes(owner)) {
     if (context.exportedClassesOnly) {
       observe('conventions-export', owner.name, 'missing-export',
-        `The conventions transform rejects the private paired component ${name}. Export ${name} from this file.`);
+        `The conventions transform rejects the private paired component ${name}. Check how it should be registered before changing exports.`);
       return rows;
     }
     observe('conventions-export', owner.name, 'private-accepted',
@@ -294,6 +294,12 @@ export function conventionVersionObservations(
     }
   }
   if (paired?.type !== ResourceDefinitionKind.CustomElement || conventionExport === 'unknown') return rows;
+  // modifyResource moves a component receiving local dependencies to EOF.
+  // An eager read now precedes the class; export { Owner as default } is a
+  // live binding and not such a read. Do not prescribe exporting the peer.
+  const eagerDefault = sourceFile.statements.some(statement => ts.isExportAssignment(statement)
+    && !statement.isExportEquals && ts.isIdentifier(statement.expression) && statement.expression.text === name
+    && statement.pos >= owner.end);
   for (const peer of privateClasses) {
     if (peer.name == null || peer === owner) continue;
     const convention = readResourceNameConvention(peer.name.text);
@@ -308,11 +314,12 @@ export function conventionVersionObservations(
     } else if (convention.resourceKind === ResourceDefinitionKind.CustomElement) continue;
     if (context.exportedClassesOnly) {
       observe('conventions-export', peer.name, 'skipped', decorated || readStaticAuInitializer(peer) != null
-        ? `${local} keeps its authored metadata, but the conventions transform does not add it to ${name}. Export ${local} to include it.`
-        : `The conventions transform skips private ${local}. Export it to keep "${convention.name}" as an in-file dependency of ${name}.`);
+        ? `${local} keeps its authored metadata, but the conventions transform does not add it to ${name}.`
+        : `The conventions transform skips private ${local} as an in-file dependency of ${name}.`);
     } else if (paired.dependencies.some(dep => dep.localName === local && dep.moduleKey === context.moduleKey)) {
       observe('conventions-export', peer.name, 'included',
-        `The conventions transform adds private ${local} as an in-file dependency of ${name}.`);
+        `The conventions transform adds private ${local} as an in-file dependency of ${name}.`
+          + (eagerDefault ? ` Moving ${name} to the end of the module can make export default ${name} read it before initialization. Check the emitted order.` : ''));
     }
   }
   return rows;
@@ -338,19 +345,51 @@ function conventionTemplatePair(context: ResourceRecognitionContext): SourceFile
     if (!versioned) return source;
     if (primary != null && override != null) break;
   }
+  const project = context.typeSystem?.project;
+  return versioned && project ? selectHtmlPair(project, withoutExtension, primary, override) : primary;
+}
+
+/** A single Vite command can pair a component even if the unqualified
+ * project cannot publish that component. Claim only the uncomplicated
+ * single-export case common to the supported preprocessing revisions. */
+export function commandTemplatePair(project: ProjectBootFrame, source: ts.SourceFile): SourceFileAdmission | null {
+  const name = conventionalResourceNameForFilePath(source.fileName);
+  const owners = concreteClasses(source).filter(candidate => {
+    const convention = candidate.name && readResourceNameConvention(candidate.name.text);
+    return convention?.resourceKind === ResourceDefinitionKind.CustomElement
+      && isConventionResourceNameCompatible(convention.name, name);
+  });
+  const owner = owners[0];
+  if (!owner || owners.length !== 1 || !isExportedClass(owner) || ts.getDecorators(owner)?.length
+    || owner.getFullText().includes('$au')) return null;
+  const stem = source.fileName.slice(0, -path.extname(source.fileName).length);
+  const html = (path: string) => {
+    const admitted = project.sourceOwnership.admissionForHostPath(path);
+    return admitted?.role === SourceFileRole.Template ? admitted : null;
+  };
+  return selectHtmlPair(project, stem, html(stem + '.html'), html(stem + '-view.html'));
+}
+
+const laterExtensions = ['.jade', '.md', '.pug', '.slim', '.slm'];
+
+function selectHtmlPair(
+  project: ProjectBootFrame,
+  withoutExtension: string,
+  primary: SourceFileAdmission | null,
+  override: SourceFileAdmission | null,
+): SourceFileAdmission | null {
   // preprocess() probes a base template before considering a -view override.
   // Non-HTML competitors aren't boot template admissions. Read their existence
   // through the generation host so adding one invalidates a retained answer.
-  const host = context.typeSystem?.project.inputGeneration.host;
-  if (!versioned || host == null) return primary;
-  const stem = path.resolve(context.projectRootDir ?? '', withoutExtension);
+  const host = project.inputGeneration.host;
+  const stem = path.resolve(project.rootDir, withoutExtension);
   if (!primary && !override) return null;
   const competingBase = host.fileExists(stem + '.haml');
   if (override) {
-    const hasBase = primary || competingBase || ['.jade', '.md', '.pug', '.slim', '.slm'].some(ext => host.fileExists(stem + ext));
+    const hasBase = primary || competingBase || laterExtensions.some(ext => host.fileExists(stem + ext));
     return hasBase && !host.fileExists(stem + '-view.haml') ? override : null;
   }
-  if (competingBase || ['.haml', '.jade', '.md', '.pug', '.slim', '.slm'].some(ext => host.fileExists(stem + '-view' + ext))) return null;
+  if (competingBase || host.fileExists(stem + '-view.haml') || laterExtensions.some(ext => host.fileExists(stem + '-view' + ext))) return null;
   return primary;
 }
 

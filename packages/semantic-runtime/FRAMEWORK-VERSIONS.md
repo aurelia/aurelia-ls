@@ -245,11 +245,17 @@ These checks do not certify an SSR stack.
   remains a callback; omission can now leave an extensionless import unresolved.
   Check emitted modules when `transformHtml(html, unit)` returns imports and a template
   expression. Direct hot-code generation reads `isDev` (defaults to true), not `NODE_ENV`.
-  A Vite adapter supplies its own host; it is not evidence that a direct caller does.
+  The setting can change when an HTML-only view calls `CustomElement.define`, even
+  without a hot-update callback. Check top-level config calls too: an adapter's
+  built-in host does nothing for a call you make yourself.
 * [Class pairing](src/resources/resource-convention.ts) (#2455): when two plain classes
   match a component file, the last matching **export** can replace a later private
   match. No eligible export can fail the transform. Do not equate this with a private
   resource elsewhere in the file that is simply no longer discovered.
+  Before exporting a peer or rolling back, check the transformed module: adding
+  local dependencies can move `class Panel` below `export default Panel`, which
+  reads the class immediately. An export list is a live binding instead.
+  For webpack, verify the loader's own copy of plugin-conventions, not Vite's.
 * [Vite](test/framework-freeze-vite.test.ts) (#2452, #2466, #2468, #2473):
   distinguish the command, fallback mode and `NODE_ENV`. With Vite 7 and no explicit
   mode, a build that selected development Aurelia code can now select production.
@@ -257,7 +263,16 @@ These checks do not certify an SSR stack.
   Check relative image URLs, source sets, fragments and missing files under the deployed
   base. A bundled file may load where a page-relative URL failed, or duplicate an
   existing copy strategy. Compare `templateAssets: false`, bound URLs and exclusions.
-  Custom transforms, non-Vite adapters and arbitrary wrappers need native checks.
+  Follow nested HTML imports: a missing image can stop the child transform even
+  if every URL in the parent resolves. Check the actual paired extension; a
+  same-stem `.haml` file sorts before `.html`. Disabling conventions is not a
+  general escape: script hooks can still rewrite HTML imports and generate a
+  decorator for a separately exported converter. Verify that its helper is in scope.
+* **Other adapters:** verify custom loaders against emitted modules. In particular,
+  the Parcel transform is outside the inferred pairing model. Test with the process
+  started from the app and from its parent: resolving a relative file unit from the
+  wrong working directory can miss a real view or find a different one. Neither
+  a successful install nor a direct preprocessor test with an explicit pair settles that.
 
 #### Other source reviews and manual boundaries
 

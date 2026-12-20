@@ -221,6 +221,17 @@ export interface SelectedVitePreset {
   readonly conventions: boolean;
 }
 
+/** Distinguish two invocations even if a config factory uses one shared call.
+ * The file below the hook is the subject; the placement is its configuration. */
+export function viteCommandPlacement(projectRoot: string, preset: SelectedVitePreset) {
+  const { call } = preset.plugin;
+  return preset.command == null ? undefined : {
+    key: 'vite:' + preset.command, label: 'Vite ' + preset.command,
+    filePath: path.resolve(projectRoot, call.getSourceFile().fileName),
+    start: call.getStart(), end: call.end,
+  };
+}
+
 /** Project-local convention-transform evidence indexed by the authored sources it actually reaches. */
 export class ResourceConventionTransformAdmissionIndex {
   readonly rules: readonly SemanticFrameworkRule[];
@@ -242,7 +253,10 @@ export class ResourceConventionTransformAdmissionIndex {
     const webpackRules = selected?.webpack ?? [];
     const unanimous = vite.length + (webpackConfig ? 1 : 0) === configuredGroups.length
       && configuredGroups.every(group => group.length === 1);
-    if (!unanimous) this.rules = viteRules.filter(rule => rule.id.startsWith('vite-'));
+    // Disabling conventions still permits script rewrites. Keep that
+    // policy available for version review without granting pairing evidence.
+    if (!unanimous) this.rules = viteRules.filter(rule => rule.id.startsWith('vite-')
+      || (rule.id === 'conventions-export' && vite.some(preset => !preset.conventions && preset.scriptFilter)));
     else if (!webpackConfig) this.rules = viteRules;
     else if (!vite.length) this.rules = webpackRules;
     else {
@@ -744,7 +758,7 @@ export class ResourceConventionTransformAdmissionMaterializer {
         remaps.push(...viteRemaps(selection.config, project.rootDir, command ?? 'both').entries);
       }
       const result = selection == null
-        ? readWebpackTransforms(source.sourceFile, config)
+        ? readWebpackTransforms(source.sourceFile, config, project.rootDir)
         : readConventionTransforms(calls, selection, project.rootDir);
       if (webpack && result.admissions.length) webpackConfig = source.sourceFile;
       const provider = webpack ? 'webpack' : command ?? 'vite';
@@ -911,9 +925,9 @@ function viteConfigEnvironment(node: ts.Node, command?: 'build' | 'serve'): Eval
   return new EvaluationObjectValue(properties, false, node);
 }
 
-function readWebpackTransforms(source: ts.SourceFile, exported: EvaluationValue | null): ResourceConventionTransformReadResult {
+function readWebpackTransforms(source: ts.SourceFile, exported: EvaluationValue | null, root: string): ResourceConventionTransformReadResult {
   const config = exported?.kind === EvaluationValueKind.Promise ? closedEvaluationPromiseFulfillment(exported) : exported;
-  const rules = readWebpackConventionRules(config);
+  const rules = readWebpackConventionRules(config, root);
   const site = rules.ruleSource?.getSourceFile() === source ? rules.ruleSource : source;
   const admissions = !rules.hasLoader ? [] : [
     new ResourceConventionTransformRead(site, aureliaWebpackLoader, rules.admits, true),

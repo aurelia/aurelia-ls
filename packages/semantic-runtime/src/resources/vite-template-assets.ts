@@ -8,7 +8,7 @@ import type { SemanticFrameworkObservation } from '../framework/versions.js';
 import { SourceFileRole } from '../kernel/address.js';
 import { decodeHtmlCharacterData } from '../template/html-character-data.js';
 import { readHtmlTemplateMetadata } from './html-template-metadata.js';
-import type { SelectedVitePreset } from './resource-convention-transform-admission.js';
+import { viteCommandPlacement, type SelectedVitePreset } from './resource-convention-transform-admission.js';
 
 // The official JIT preset owns this list. These are source attributes, not DOM
 // properties or an assertion that the browser will request the selected file.
@@ -117,14 +117,7 @@ export function templateAssetObservations(
   uncertain: boolean,
 ): SemanticFrameworkObservation[] {
   const rows: SemanticFrameworkObservation[] = [];
-  const { call } = preset.plugin;
-  // A factory can select different options at the same authored call in
-  // build and serve. Never pair a served literal with a build-only import.
-  const placement = preset.command == null ? null : {
-    key: 'vite:' + preset.command, label: 'Vite ' + preset.command,
-    filePath: path.resolve(project.rootDir, call.getSourceFile().fileName),
-    start: call.getStart(), end: call.end,
-  };
+  const placement = viteCommandPlacement(project.rootDir, preset);
   const visited = new Set<string>();
   // Only follow imports emitted from an admitted template, never discovered HTML in general.
   // The set can grow as we consume it. Project ownership bounds the closure, including cycles.

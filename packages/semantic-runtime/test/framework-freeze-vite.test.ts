@@ -189,6 +189,8 @@ test('the selected Vite invocation owns mode and HTML reach, not a dormant impor
     expect(values()).toHaveLength(7);
     fixture.configure('{plugins:[au({enableConventions:false})]}');
     expect(values()).toEqual([]);
+    expect(fixture.compare().value.proposed!.observations.find(row => row.rule === 'vite-explicit-html')?.message)
+      .toContain('supplies no code');
     fixture.configure('{plugins:[au({exclude:"src/**"})]}');
     expect(values()).toEqual([]);
     fixture.configure('{plugins:[au({useDev:true})]}');
@@ -292,3 +294,109 @@ test('an earlier comment can consume the preprocessor’s first matching HTML im
     expect(fixture.compare().value.proposed!.observations.find(row => row.rule === 'vite-explicit-html')?.value).toBe('virtual');
   } finally { fixture.close(); }
 });
+
+test('build-only pairing supplies a template asset site, not a component available in both commands', async () => {
+  const fixture = await app();
+  try {
+    fixture.put(html, '<img src="logo.svg">');
+    fixture.configure('({command})=>({plugins:command==="build"?[au()]:[]})');
+    const findings = fixture.compare().value;
+    expect(sites(findings.proposed!).map(row => [row.placement?.key, row.value])).toEqual([['vite:build', 'url']]);
+    expect(sites(findings.active).map(row => [row.placement?.key, row.value])).toEqual([['vite:build', 'literal']]);
+    expect(findings.proposed!.observations.some(row => row.rule === 'vite-hmr-controllers')).toBe(false);
+    fixture.put('src/panel.ts', 'export class Other {}');
+    expect(sites(fixture.compare().value.proposed!)).toEqual([]);
+    fixture.put('src/panel.ts', 'export class Panel {}');
+    fixture.configure('({command})=>({plugins:command==="serve"?[au()]:[]})');
+    expect(sites(fixture.compare().value.proposed!).map(row => row.placement?.key)).toEqual(['vite:serve']);
+    fixture.put('src/panel.haml', 'other');
+    expect(sites(fixture.compare().value.proposed!)).toEqual([]);
+  } finally { fixture.close(); }
+}, 90_000);
+
+test('turning off conventions and HMR does not prevent an indirect export from acquiring a decorator', async () => {
+  const fixture = await app();
+  try {
+    fixture.configure('{plugins:[au({enableConventions:false,hmr:false})]}');
+    const source = 'class WordValueConverter {} export { WordValueConverter };';
+    fixture.put('src/panel.ts', source);
+    const answer = fixture.compare();
+    const site = assessFrameworkMigration(answer).rows.find(row => row.rule === 'conventions-export' && row.source);
+    expect(site?.source?.filePath.endsWith(path.normalize('src/panel.ts'))).toBe(true);
+    expect(site?.source?.start).toBe(source.indexOf('WordValueConverter'));
+    expect(site?.status).toBe('changed');
+    expect(site?.before).toContain('does not add');
+    expect(site?.after).toContain('@valueConverter');
+    expect(site?.after).toContain('without importing');
+    fixture.configure('({command})=>({plugins:command==="build"?[au({enableConventions:false,hmr:false})]:[]})');
+    const scoped = fixture.compare().value.proposed!.observations.filter(row => row.rule === 'conventions-export');
+    expect(scoped.map(row => row.placement?.key)).toEqual(['vite:build']);
+    fixture.configure('{plugins:[au({enableConventions:false,hmr:false})]}');
+    const indirect = () => fixture.compare().value.proposed!.observations.find(row => row.rule === 'conventions-export');
+    fixture.put('src/panel.ts', 'export class WordValueConverter {}');
+    expect(indirect()).toBeUndefined(); // both compilers already decorate a direct export
+    fixture.put('src/panel.ts', 'class WordValueConverter {}');
+    expect(indirect()).toBeUndefined();
+    fixture.put('src/panel.ts', source);
+    fixture.configure('{plugins:[au({enableConventions:false,hmr:false,exclude:"src/panel.ts"})]}');
+    expect(indirect()).toBeUndefined();
+  } finally { fixture.close(); }
+}, 90_000);
+
+test('an eager default expression reads the component before a peer-driven reorder, unlike a live export', async () => {
+  const fixture = await app();
+  try {
+    const source = 'class Panel {} export default Panel; class WordValueConverter {}';
+    fixture.put('src/panel.ts', source);
+    const read = () => assessFrameworkMigration(fixture.compare()).rows.find(row => row.rule === 'conventions-export' && row.source);
+    expect(read()?.before).toContain('export default Panel');
+    expect(read()?.before).toContain('before initialization');
+    const after = fixture.compare().value.proposed!.observations.find(row => row.rule === 'conventions-export');
+    expect(after?.message).not.toContain('Export it');
+    expect(after?.value).toBe('skipped');
+    fixture.put('src/panel.ts', source.replace('export default Panel', 'export { Panel as default }'));
+    expect(read()?.before).not.toContain('before initialization');
+  } finally { fixture.close(); }
+}, 90_000);
+
+test('the standard decorator pass can reject a generated decorator under an explicitly legacy tsconfig', async () => {
+  const fixture = await app({
+    'tsconfig.json': JSON.stringify({ compilerOptions: { experimentalDecorators: true, noLib: true, types: [] }, include: ['src'] }),
+  });
+  try {
+    fixture.put('src/panel.ts', 'class Panel {} export default Panel;');
+    fixture.configure('{plugins:[au({transformStandardDecorators:true})]}');
+    const read = () => fixture.compare().value.proposed!.observations.find(row => row.rule === 'vite-convention-decorators');
+    expect(read()?.message).toContain('experimentalDecorators');
+    expect(read()?.message).toContain('reject');
+    fixture.configure('{plugins:[au({transformStandardDecorators:false})]}');
+    expect(read()?.value).toBe('no-pass');
+    fixture.configure('{plugins:[au({transformStandardDecorators:true,standardDecoratorExclude:"src/panel.ts"})]}');
+    expect(read()?.value).toBe('no-pass');
+  } finally { fixture.close(); }
+}, 90_000);
+
+test('uncertain plugin settings do not confirm a file, an HMR transport or an asset policy', async () => {
+  const fixture = await app();
+  try {
+    fixture.put(html, '<img src="logo.svg">');
+    fixture.configure('{plugins:[au({templateAssets:{onMissing:"invalid"}})]}');
+    expect(sites(fixture.compare().value.proposed!).map(row => row.state)).toEqual(['unknown']);
+    for (const options of ['templateExtensions:[".abc"]', 'useProcessedFilePairFilename:true']) {
+      fixture.configure('{plugins:[au({' + options + '})]}');
+      expect(sites(fixture.compare().value.proposed!)).toEqual([]);
+    }
+    const hooks = () => fixture.compare().value.proposed!.observations
+      .filter(row => row.rule.startsWith('vite-hmr-')).map(row => row.rule).sort();
+    fixture.configure('{plugins:[au({getHmrCode:undefined})]}');
+    expect(hooks()).toEqual([]);
+    fixture.configure('{server:{hmr:null},plugins:[au()]}');
+    expect(hooks()).toEqual(['vite-hmr-command']);
+    fixture.configure('{server:{hmr:{}},plugins:[au()]}');
+    expect(hooks()).toEqual(['vite-hmr-command', 'vite-hmr-controllers']);
+    fixture.configure('{plugins:[au({transformStandardDecorators:true})]}');
+    fixture.install(provider, '2.0.0-rc.3');
+    const unresolved = fixture.compare().value.active.observations.find(row => row.rule === 'vite-standard-decorators');
+    expect(unresolved?.state).toBe('unknown');
+  } finally { fixture.close(); }
+}, 90_000);

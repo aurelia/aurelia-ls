@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type ts from 'typescript';
 import { closedStaticValueMemberValue, readStaticValueProperty } from '../evaluation/property-access.js';
 import { EvaluationUndefined, EvaluationValueKind, readEvaluationCallability, type EvaluationValue } from '../evaluation/values.js';
@@ -112,7 +113,7 @@ function admits(rules: readonly Rule[], path: string, firstOnly: boolean): boole
 }
 
 /** Compile the evaluated rule tree once, then ask it independently about each actual resource path. */
-export function readWebpackConventionRules(config: EvaluationValue | null): WebpackConventionRules {
+export function readWebpackConventionRules(config: EvaluationValue | null, root?: string): WebpackConventionRules {
   let hasLoader = false;
   let unresolvedLoader = false;
   let open = false;
@@ -194,9 +195,11 @@ export function readWebpackConventionRules(config: EvaluationValue | null): Webp
   const ruleSource = ruleList?.kind === EvaluationValueKind.Array ? ruleList.node : null;
   const resolver = member(config, 'resolveLoader');
   // A custom resolver can retarget the package-name loader request to a different implementation.
-  const defaultResolver = member(config, 'context')?.kind === EvaluationValueKind.Undefined
-    && (resolver?.kind === EvaluationValueKind.Undefined || (
-      resolver?.kind === EvaluationValueKind.Object && !resolver.mayHaveUnknownProperties && resolver.properties.size === 0));
+  const context = member(config, 'context');
+  const sameRoot = context?.kind === EvaluationValueKind.Undefined || (context?.kind === EvaluationValueKind.String
+    && root != null && path.isAbsolute(context.value) && path.relative(root, context.value) === '');
+  const defaultResolver = sameRoot && (resolver?.kind === EvaluationValueKind.Undefined ||
+    (resolver?.kind === EvaluationValueKind.Object && !resolver.mayHaveUnknownProperties && resolver.properties.size === 0));
   return {
     ruleSource,
     hasLoader: hasLoader && defaultResolver,

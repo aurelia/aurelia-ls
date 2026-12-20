@@ -80,9 +80,13 @@ Supported predicates include webpack string prefixes, non-stateful regexes, arra
 resource path. Parent rules constrain children and `oneOf` stops at its first matching branch. Unknown loader
 options, custom loader resolution and conditions that require an issuer or request information cannot prove a match.
 The checker can resolve `path.join` and absolute `path.resolve` calls, including CommonJS `__dirname` in a webpack
-config. When Vite and webpack both configure the project, inferred conventions require agreement on the source reach;
-explicit build-provider admissions can establish the active invocation independently. Custom CLI config paths and
-the Gulp, Parcel and ts-jest configuration carriers have no dedicated admission reader.
+config. The string request for the default loader uses a CommonJS package edge from the root config, not the
+component's TypeScript paths. Follow the loader's own preprocessor. A different root context, custom loader
+resolution or custom pairing settings can put the transform outside this proof. When Vite and webpack both
+configure the project, inferred conventions require agreement on reach and the class policy. Unverified webpack
+policy cannot supply a private peer. Explicit build-provider admissions can establish the active invocation
+independently. Custom CLI config paths and the Gulp, Parcel and ts-jest configuration carriers have no dedicated
+admission reader.
 An active build adapter may additionally declare its exact convention include/exclude reach and pattern-resolution
 base for one app-analysis invocation. The materializer merges that addressless external configuration evidence with
 authored tooling-config evidence, while app cache and incumbent identity retain the declaration as part of analysis
@@ -96,15 +100,19 @@ global registrations or additional imports of its own carrier. An active transfo
 An explicit dependency on a private class cannot create skipped convention metadata. Authored decorators
 and static definitions remain independent. This distinction belongs to convention admission and its cache identity.
 
-For version-aware editing, spend the selected official Vite factory's import (including a local
-helper), its own `@aurelia/plugin-conventions` edge and the shared release rules. The transform
-must reach the source in both commands under the same root. An explicit development target can
-select different rules but cannot supply a missing transform. Dormant calls, conflicting providers,
-other build tools and uncertain lists are not evidence for a version-specific site. Global or
-sticky RegExp filters depend on the plugin's call order and leave admission open. The adapter's
-explicit invocation remains independent of the editor profile. In all four verified versions the
-official preprocessor looks for the base HTML pair before preferring a `-view.html` override;
-a standalone override does not establish a pair for these checks.
+For Vite, spend the selected official factory's import (including a local helper), its own
+`@aurelia/plugin-conventions` edge and the shared release rules. A command-specific asset review can show
+a build-only effect without publishing an inferred component for every invocation. An explicit development
+target can select different rules but cannot supply a missing transform. Dormant calls and uncertain lists
+are not evidence for a version-specific site. Global or sticky RegExp filters depend on the plugin's call
+order and leave admission open. The adapter's explicit invocation remains independent of the editor profile.
+
+The official preprocessor searches sorted template extensions for a base before trying a `-view` override.
+A `.haml` file can therefore beat its `.html` sibling, and even a later extension on the override can
+displace the base. These are captured file-existence inputs, not evidence that an unmodeled compiler can
+compile those formats. The Vite asset review follows relative HTML imports and requires from selected
+templates, once per command, not all admitted HTML. A failed asset transform emits no nested imports.
+The command's script transform can still rewrite an explicit HTML import when conventions are disabled.
 
 Two paired-element decisions come from `plugin-conventions/src/preprocess-resource.ts` and its
 framework tests in `packages-tooling/__tests__/src/plugin-conventions/preprocess-resource.spec.ts`:

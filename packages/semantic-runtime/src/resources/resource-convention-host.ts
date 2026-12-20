@@ -61,7 +61,8 @@ export function collectPreprocessHostSites(
       // Do not add it to the app Program to get a checker. The admitted tooling
       // file still proves a top-level named import and direct two-argument call.
       if (source.role !== SourceFileRole.ToolingConfig) continue;
-      const config = tooling.readBaseline().readEvaluatedSources().find(item => item.admission === source)?.sourceFile;
+      const config = tooling.readBaseline().readEvaluatedSources().find(item =>
+        item.admission.role === SourceFileRole.ToolingConfig && canonicalTypeSystemPath(item.sourceFile.fileName) === importer)?.sourceFile;
       const edge = local.find(row => row.specifier === conventions && row.name === conventions);
       const rule = edge && selected(edge, 'conventions-file-host');
       if (!config || !edge || !rule) continue;
@@ -159,11 +160,12 @@ export function collectPreprocessHostSites(
       // Never execute a transform to discover the generated module. Describe
       // the hook contract, not the result of a particular invocation.
       if (!args[1] || spread) return;
-      let options = unwrapExpression(args[1]);
-      if (ts.isCallExpression(options)) {
-        const normalized = provider(options);
-        if (!normalized || normalized.api !== 'preprocessOptions' || normalized.edge !== edge || !options.arguments[0]) return;
-        options = unwrapExpression(options.arguments[0]);
+      const input = unwrapExpression(args[1]);
+      let options = input;
+      if (ts.isCallExpression(input)) {
+        const normalized = provider(input);
+        if (!normalized || normalized.api !== 'preprocessOptions' || normalized.edge !== edge || !input.arguments[0]) return;
+        options = unwrapExpression(input.arguments[0]);
       }
       if (!ts.isObjectLiteralExpression(options)) return;
       const dynamic = options.properties.some(p => ts.isSpreadAssignment(p) || ts.isComputedPropertyName(p.name));
@@ -171,6 +173,15 @@ export function collectPreprocessHostSites(
       const disabled = (key: string) => !dynamic && names.indexOf(key) === names.lastIndexOf(key)
         && options.properties.some((p, i) => names[i] === key && ts.isPropertyAssignment(p)
           && unwrapExpression(p.initializer).kind === ts.SyntaxKind.FalseKeyword);
+      // Even without a custom getHmrCode, the standalone HTML module
+      // can run CustomElement.define eagerly instead of on first register.
+      if (api === 'preprocessHtmlTemplate' && ts.isCallExpression(input) && !dynamic
+        && args[2] && unwrapExpression(args[2]).kind === ts.SyntaxKind.FalseKeyword
+        && !names.includes('getHmrCode') && !disabled('hmr')) {
+        emit('conventions-hmr-mode', args[2],
+          'For an HTML-only view with hot updates, NODE_ENV controls whether CustomElement.define runs on module evaluation or waits for registration.',
+          'For an HTML-only view with hot updates, isDev controls whether CustomElement.define runs on module evaluation or waits for registration. It defaults to true.');
+      }
       for (const property of options.properties) {
         if (!ts.isPropertyAssignment(property) && !ts.isMethodDeclaration(property)) continue;
         const key = readPropertyName(property.name);
@@ -218,9 +229,13 @@ function* directConfigCalls(file: ts.SourceFile): Iterable<ts.Identifier> {
     }
   }
   for (const node of file.statements) {
-    if (!ts.isExpressionStatement(node)) continue;
-    const call = node.expression;
-    if (ts.isCallExpression(call) && ts.isIdentifier(call.expression) && aliases.has(call.expression.text)
-      && call.arguments.length === 2 && !call.arguments.some(ts.isSpreadElement)) yield call.expression;
+    const expressions = ts.isExpressionStatement(node) || ts.isExportAssignment(node) ? [node.expression]
+      : ts.isVariableStatement(node) ? node.declarationList.declarations.map(declaration => declaration.initializer) : [];
+    for (const expression of expressions) {
+      if (!expression) continue;
+      const call = unwrapExpression(expression);
+      if (ts.isCallExpression(call) && ts.isIdentifier(call.expression) && aliases.has(call.expression.text)
+        && call.arguments.length === 2 && !call.arguments.some(ts.isSpreadElement)) yield call.expression;
+    }
   }
 }
