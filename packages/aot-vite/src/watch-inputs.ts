@@ -90,6 +90,8 @@ export class WatchInputs {
     }
     this.#missing.add(file);
     this.#observeParent(file);
+    // The file may already have appeared between add() and fs.watch().
+    if (isFile(file)) this.#changed();
   }
 
   #observeParent(file: string): void {
@@ -102,7 +104,11 @@ export class WatchInputs {
       child = parent;
       parent = next;
     }
-    const name = basename(child).toLowerCase();
+    this.#subscribe(parent, basename(child).toLowerCase());
+    if (child !== file && statSync(child, { throwIfNoEntry: false })?.isDirectory()) this.#changed();
+  }
+
+  #subscribe(parent: string, name: string): void {
     const current = this.#parents.get(parent);
     if (current != null) {
       current.names.add(name);
@@ -129,13 +135,23 @@ export class WatchInputs {
     this.#timer = setTimeout(() => {
       this.#timer = undefined;
       this.#releaseParents();
-      for (const file of this.#missing) {
-        this.#observeParent(file);
-        if (isFile(file)) {
-          writeFileSync(this.#signal!, String(++this.#revision));
-          this.#reset();
-          return;
+      let wake = false;
+      try {
+        for (const file of this.#missing) {
+          this.#observeParent(file);
+          if (isFile(file)) {
+            wake = true;
+            break;
+          }
         }
+      } catch {
+        // A disappearing parent or fs.watch failure here is outside Vite's
+        // hooks. Retry in a normal build where persistent failures are reported.
+        wake = true;
+      }
+      if (wake) {
+        writeFileSync(this.#signal!, String(++this.#revision));
+        this.#reset();
       }
     }, 100).unref();
   }

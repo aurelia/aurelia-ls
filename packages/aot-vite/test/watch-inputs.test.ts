@@ -1,0 +1,171 @@
+import { EventEmitter } from "node:events";
+import {
+  existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, watch, writeFileSync,
+  type FSWatcher,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, relative } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runtimeStyleInputs, WatchInputs } from "../src/watch-inputs.js";
+
+vi.mock("node:fs", async importOriginal => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return { ...fs, watch: vi.fn(fs.watch) };
+});
+
+describe("AOT negative watch inputs", () => {
+  let root: string;
+  let inputs: WatchInputs;
+  let observed: string[];
+  function begin() {
+    observed = [];
+    inputs.begin(file => observed.push(file));
+  }
+  beforeEach(() => {
+    root = mkdtempSync(join(realpathSync(tmpdir()), "aot-watch-test-"));
+    inputs = new WatchInputs(root);
+    begin();
+  });
+  afterEach(() => {
+    inputs.close();
+    vi.mocked(watch).mockReset();
+    vi.useRealTimers();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("rearms on nested creation, ignores a sibling and retires the signal on close", async () => {
+    const folder = join(root, "level", "next");
+    const file = join(folder, "badge.html");
+    inputs.add(file);
+    inputs.add(relative(root, file));
+    inputs.add("\0virtual");
+    expect(observed).toHaveLength(1);
+    const signal = observed[0]!;
+    const read = () => readFileSync(signal, "utf8");
+    expect(read()).toBe("0");
+    mkdirSync(folder, { recursive: true });
+    await vi.waitFor(() => expect(watch).toHaveBeenCalledWith(
+      folder, { persistent: false }, expect.any(Function),
+    ), { timeout: 5000 });
+    writeFileSync(join(folder, "other.html"), "unrelated");
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(read()).toBe("0");
+    writeFileSync(file, "first");
+    await vi.waitFor(() => expect(read()).toBe("1"), { timeout: 5000 });
+    begin();
+    inputs.add(file);
+    expect(observed).toEqual([file, signal]);
+    rmSync(file);
+    begin();
+    inputs.add(file);
+    expect(observed).toEqual([signal]);
+    writeFileSync(file, "restored");
+    await vi.waitFor(() => expect(read()).toBe("2"), { timeout: 5000 });
+    inputs.close();
+    expect(existsSync(dirname(signal))).toBe(false);
+    inputs.add(file);
+    expect(observed).toEqual([signal]);
+  });
+
+  it("subscribes only to missing local conventions; declaration and installed inputs use ordinary file watches", async () => {
+    const paths = ["assets.d.ts", "node_modules/ui/entry.js", "notes.json"].map(file => join(root, file));
+    for (const file of paths) {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, "");
+      inputs.add(file);
+    }
+    expect(observed).toEqual(paths);
+    expect(watch).not.toHaveBeenCalled();
+    writeFileSync(join(root, "form.ts"), "");
+    inputs.add("form.ts");
+    inputs.add("form.html");
+    inputs.add("other.json");
+    expect(watch).toHaveBeenCalledTimes(1);
+    expect(observed).toHaveLength(paths.length + 2);
+    const signal = observed.at(-1)!;
+    writeFileSync(join(root, "form.html"), "created");
+    await vi.waitFor(() => expect(readFileSync(signal, "utf8")).toBe("1"), { timeout: 5000 });
+  });
+
+  it("retries an interrupted watcher, handles an unnamed event and ignores retired callbacks", () => {
+    vi.useFakeTimers();
+    const listeners: ((event: string, file: string | null) => void)[] = [];
+    const watchers: (EventEmitter & { close: ReturnType<typeof vi.fn> })[] = [];
+    vi.mocked(watch).mockImplementation(((_dir: string, _options: object, listener: typeof listeners[number]) => {
+      listeners.push(listener);
+      const watcher = Object.assign(new EventEmitter(), { close: vi.fn() });
+      watchers.push(watcher);
+      return watcher as unknown as FSWatcher;
+    }) as typeof watch);
+    inputs.add("Badge.html");
+    const signal = observed[0]!;
+    watchers[0]!.emit("error", new Error("watch lost"));
+    vi.advanceTimersByTime(110);
+    expect(watchers[0]!.close).toHaveBeenCalledOnce();
+    expect(listeners).toHaveLength(2);
+    writeFileSync(join(root, "Badge.html"), "created");
+    listeners[0]!("rename", "Badge.html");
+    watchers[0]!.emit("error", new Error("late error"));
+    listeners[1]!("rename", "sibling.html");
+    vi.advanceTimersByTime(110);
+    expect(readFileSync(signal, "utf8")).toBe("0");
+    listeners[1]!("rename", "BADGE.HTML");
+    listeners[1]!("change", null);
+    vi.advanceTimersByTime(110);
+    expect(readFileSync(signal, "utf8")).toBe("1");
+    begin();
+    inputs.add("later.html");
+    listeners.at(-1)!("rename", null);
+    begin(); // The native build arrived first. No additional generation.
+    writeFileSync(join(root, "later.html"), "");
+    vi.advanceTimersByTime(110);
+    expect(readFileSync(signal, "utf8")).toBe("1");
+  });
+
+  it("observes creation between the negative read and subscription, without another filesystem event", async () => {
+    const file = join(root, "late.html");
+    const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+    vi.mocked(watch).mockImplementationOnce(((...args: Parameters<typeof watch>) => {
+      writeFileSync(file, "created during setup");
+      return actual.watch(...args);
+    }) as typeof watch);
+    inputs.add(file);
+    await vi.waitFor(() => expect(readFileSync(observed[0]!, "utf8")).toBe("1"), { timeout: 3000 });
+  });
+
+  it("hands a failed asynchronous rearm back to a build rather than crashing its timer", () => {
+    vi.useFakeTimers();
+    inputs.add("missing.json");
+    const signal = observed[0]!;
+    const first = vi.mocked(watch).mock.results[0]!.value as FSWatcher;
+    vi.mocked(watch).mockImplementationOnce(() => { throw new Error("parent disappeared"); });
+    first.emit("error", new Error("watch interrupted"));
+    vi.advanceTimersByTime(110);
+    expect(readFileSync(signal, "utf8")).toBe("1");
+    begin();
+    inputs.add("missing.json");
+    expect(observed).toEqual([signal]);
+  });
+
+  it("retains the effective style and earlier missing candidates through removal and reversal", () => {
+    const view = join(root, "panel.html");
+    const module = join(root, "panel.module.scss");
+    const style = join(root, "panel.scss");
+    const options = { cssExtensions: [".scss", ".less"], useProcessedFilePairFilename: true };
+    const styles = () => runtimeStyleInputs(view, options).map(file => relative(root, file));
+    expect(runtimeStyleInputs(view, { enableConventions: false })).toEqual([]);
+    expect(runtimeStyleInputs(join(root, "panel.txt"))).toEqual([]);
+    expect(() => runtimeStyleInputs(view, { cssExtensions: ["../x"] })).toThrow(/suffixes/);
+    writeFileSync(style, "");
+    const selected = styles();
+    expect(selected.slice(-2)).toEqual(["panel.module.scss", "panel.scss"]);
+    expect(selected).toContain("panel.css");
+    writeFileSync(module, "");
+    expect(styles().at(-1)).toBe("panel.module.scss");
+    expect(styles()).toContain("panel.module.css");
+    rmSync(module);
+    expect(styles()).toEqual(selected);
+    rmSync(style);
+    expect(styles()).toContain("panel.module.styl");
+  });
+});
