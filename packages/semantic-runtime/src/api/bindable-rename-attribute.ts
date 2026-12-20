@@ -73,11 +73,19 @@ export function bindableAttributeConflict(
   for (const resource of resources) {
     for (const segment of resource.compilation.bindingCommandLowering.multiBindingSegments) {
       const handle = segment.bindable?.reference.ownerDefinitionProductHandle;
-      if (handle == null || segment.command == null || segment.rawValue !== '') continue;
+      if (handle == null) continue;
       const owner = owners.get(handle);
-      if (owner != null && owner.previous === segment.bindable?.reference.attribute) {
+      if (owner == null || owner.previous !== segment.bindable?.reference.attribute) continue;
+      if (segment.command != null && segment.rawValue === '') {
         return implicitSourceConflict(owner.name, owner.previous);
       }
+      const syntax = resource.compilation.authoredAttributeSyntaxes.find(candidate =>
+        candidate.productHandle === segment.syntaxProductHandle);
+      if (!syntax) return `Cannot verify the multi-binding '${segment.rawName}' on '${owner.name}'.`;
+      const conflict = attributeRenameDispatchConflict(
+        store, resource.compilation.compilerWorld, 'multi-binding', syntax, destination,
+      );
+      if (conflict) return conflict;
     }
     const hosts = new Map<ProductHandle, ProductHandle>();
     for (const instruction of resourceLocalTemplateInstructions(resource)) {

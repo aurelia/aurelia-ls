@@ -447,7 +447,7 @@ test('resource names must survive the browser parser and the consuming attribute
     }
     const bindableConflicts = ['ref', 'auSlot', 'asElement', 'containerless'];
     for (const [file, marker, conflicts, expected] of [
-      [view, 'order-flag', ['ref', 'au-slot'], 2],
+      [view, 'order-flag', ['ref', 'au-slot', 'as-element', 'containerless'], 2],
       [view, 'caption=', bindableConflicts, 3],
       [script, 'caption =', bindableConflicts, 3],
     ] as const) {
@@ -460,11 +460,48 @@ test('resource names must survive the browser parser and the consuming attribute
     expect(f.plan(view, 'invoice-card', 'notes').edits).toHaveLength(3);
     // The compiler reads ref.bind as a bind command, not the bare ref pattern.
     await f.change(view, markup.replaceAll('="panel"', '.bind="panel"'));
-    expect(f.plan(view, 'order-flag', 'ref').edits).toHaveLength(2);
+    for (const name of ['ref', 'as-element', 'containerless']) {
+      expect(f.plan(view, 'order-flag', name), name).toMatchObject({
+        status: 'available', edits: [{ oldText: 'order-flag', newText: name }, { oldText: 'order-flag', newText: name }],
+      });
+    }
     expect(f.plan(script, 'caption =', 'ref').edits).toHaveLength(3);
     // An as-element value is a lookup key, not an actual tag in the HTML parser.
     await f.change(view, '<div as-element="invoice-card"></div>');
     expect(f.plan(view, 'invoice-card', 'image').edits.map(edit => edit.newText)).toEqual(['image', 'image']);
+  } finally { f.dispose(); }
+}, 60_000);
+
+test('multi-binding names use attribute patterns, but not the outer HTML special-attribute switch', async () => {
+  const plain = '<section order-flag="value: yes; caption: panel"></section>';
+  const command = plain.replace('caption:', 'caption.bind:');
+  const f = await fixture(plain, "panel = 'active';", `import {customAttribute, bindable} from 'aurelia';
+@customAttribute('order-flag') class Flag {
+  @bindable value = '';
+  @bindable caption = 'none';
+  binding() { document.body.dataset.active = this.caption; }
+}`);
+  try {
+    const model = f.model.replace('  template,', '  template, dependencies:[Flag],');
+    await f.change(script, model);
+    for (const markup of [plain, command, plain]) {
+      await f.change(view, markup);
+      for (const [file, marker] of [[view, 'caption'], [script, 'caption =']] as const) {
+        for (const name of ['heading', 'ref', 'containerless']) {
+          const result = f.plan(file, marker, name);
+          if (markup === plain && name === 'ref') {
+            // RefAttributePattern targets 'element', which Flag doesn't have (AUR0707).
+            expect(result).toMatchObject({ status: 'not-available', reason: 'name-conflict', edits: [] });
+            continue;
+          }
+          expect(result, result.displayText).toMatchObject({ status: 'available' });
+          expect(result.edits.map(e => [e.source?.path, e.source?.start, e.source?.end, e.oldText, e.newText])).toEqual(
+            ([['app.html', markup], ['app.ts', model]] as const).flatMap(([fileName, text]) =>
+              [...text.matchAll(/caption/g)].map(match => ['src/' + fileName, match.index, match.index + 7, 'caption', name])),
+          );
+        }
+      }
+    }
   } finally { f.dispose(); }
 }, 60_000);
 

@@ -13,7 +13,7 @@ import { describeAddress, semanticExactSourceReference } from './source-referenc
 export function attributeRenameDispatchConflict(
   store: KernelStore,
   world: TemplateCompilerWorldEmission,
-  owner: HtmlElementAttributeOwner | undefined,
+  owner: HtmlElementAttributeOwner | 'multi-binding' | undefined,
   syntax: AttributeSyntax,
   destination: string,
 ): string | null {
@@ -25,12 +25,15 @@ export function attributeRenameDispatchConflict(
   if (!owner || offset < 0 || raw.slice(offset, offset + syntax.target.length) !== syntax.target) {
     return `Cannot verify how the compiler would read '${destination}' at ${where}.`;
   }
-  const proposed = runtimeAttributeName(
-    raw.slice(0, offset) + destination + raw.slice(offset + syntax.target.length), owner.namespace,
-  );
-  if (isTemplateSpecialAttributeName(proposed) || proposed === AU_SLOT_PROJECTION_ATTRIBUTE_NAME
-    || (proposed === 'as-custom-element' && owner.tagName.toLowerCase() === 'template')) {
-    return `The template compiler consumes '${proposed}' before ordinary binding at ${where}.`;
+  // Inline names are parsed from the attribute value. They enter the same
+  // pattern parser, but never pass through DOM naming or element controls.
+  let proposed = raw.slice(0, offset) + destination + raw.slice(offset + syntax.target.length);
+  if (owner !== 'multi-binding') {
+    proposed = runtimeAttributeName(proposed, owner.namespace);
+    if (isTemplateSpecialAttributeName(proposed) || proposed === AU_SLOT_PROJECTION_ATTRIBUTE_NAME
+      || (proposed === 'as-custom-element' && owner.tagName.toLowerCase() === 'template')) {
+      return `The template compiler consumes '${proposed}' before ordinary binding at ${where}.`;
+    }
   }
   const { execution } = world.attributeParser.parse(
     proposed, syntax.rawValue, new BuiltInAttributeParserExecutionHost(world),

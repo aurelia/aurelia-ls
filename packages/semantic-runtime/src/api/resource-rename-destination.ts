@@ -12,7 +12,7 @@ import { htmlElementAttributeOwnersByElementProduct } from '../template/html-ir.
 import { HydrateElementInstruction } from '../template/instruction-ir.js';
 import { isRuntimeLetElement, runtimeAttributeName, runtimeElementLookupName } from '../template/runtime-dom-name.js';
 import { resourceLocalCompilerReachableHtmlAttributeProductHandles } from '../template/runtime-resource-ownership.js';
-import { isTemplateSpecialAttributeName, TemplateSpecialAttributeName } from '../template/special-attribute-source.js';
+import { TemplateSpecialAttributeName } from '../template/special-attribute-source.js';
 import { resourceLocalEffectiveTemplateExpressionParses } from '../template/template-expression-selection.js';
 import { globalDeclaredType } from '../type-system/dom-node-type.js';
 import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
@@ -51,9 +51,10 @@ export function attributeRenameUseConflict(
         implicit: true,
         message: `An implicit source at ${where} can change when '${target.selectedName}' moves. Supply an explicit binding value first.`,
       };
-      if (!destination || !use.ownerNode.productHandle) continue;
+      if (!destination) continue;
+      const owner = use.ownerNode.productHandle == null ? undefined : owners.get(use.ownerNode.productHandle);
       const conflict = attributeRenameDispatchConflict(
-        store, compilation.compilerWorld, owners.get(use.ownerNode.productHandle), syntax, destination,
+        store, compilation.compilerWorld, owner, syntax, destination,
       );
       if (conflict) return { implicit: false, message: conflict };
       // An element input wins before the compiler consults the custom
@@ -87,9 +88,6 @@ export function resourceRenameDestinationConflict(
   const from = runtimeResourceKeyForKind(kind, target.selectedName);
   const to = runtimeResourceKeyForKind(kind, destination);
   if (!from || !to) return 'Cannot verify the resource lookup keys.';
-  if (kind === ResourceDefinitionKind.CustomAttribute && isTemplateSpecialAttributeName(destination)) {
-    return `'${destination}' is consumed by the template compiler before ordinary attribute lookup.`;
-  }
   if (kind === ResourceDefinitionKind.CustomElement) {
     const tags = globalDeclaredType(emission.typeSystem, 'HTMLElementTagNameMap');
     if (isHtmlVoidElement(destination) || (tags && checkerPropertySymbol(emission.typeSystem.checker, tags, destination))) {
