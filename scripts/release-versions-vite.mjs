@@ -10,23 +10,22 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
-import { checkPublishedPackage, nativePlan, published } from './release-versions-matrix.mjs';
-import { install, read, sha, write } from './release-hosts/install.mjs';
+import { published } from './release-versions-matrix.mjs';
+import { toolingMatrix } from './release-versions-tooling.mjs';
+import { read, sha, write } from './release-hosts/install.mjs';
 import { versionPackages } from './release-workspace.mjs';
 
-const censusFile = new URL('./release-census.json', import.meta.url);
-const census = read(censusFile);
-nativePlan(census);
+const matrix = toolingMatrix();
 const appCompiler = '7.0.2';
 const script = revision => 'export class App { draft = ""; readonly revision = ' + revision + '; }\n';
 const main = "import Aurelia from 'aurelia';\nimport { App } from './app';\nvoid Aurelia.app(App).start();\n";
 const html = '<output>${revision}</output><input value.bind="draft"><strong>${draft}</strong>\n';
 
-function stage(version, vite, offline) {
+function stage(label, version, vite) {
   mkdirSync('src');
   write('package.json', {
     name: 'review-vite', private: true, type: 'module',
-    dependencies: Object.fromEntries(versionPackages.map(name => [name, version])),
+    dependencies: Object.fromEntries(versionPackages.map(name => [name, matrix.dependency(label, name, version)])),
     devDependencies: { typescript: appCompiler, vite },
   });
   write('tsconfig.json', { compilerOptions: {
@@ -36,17 +35,12 @@ function stage(version, vite, offline) {
   writeFileSync('src/main.ts', main);
   writeFileSync('src/app.html', html);
   writeFileSync('src/app.ts', script(0));
-  install(process.cwd(), offline, ['--strict-peer-deps']);
-  const { packages } = read('package-lock.json');
+  const packages = matrix.install(process.cwd(), label);
   for (const name of versionPackages) assert.equal(packages['node_modules/' + name].version, version);
   for (const [id, entry] of Object.entries(packages)) {
     const name = id.split('node_modules/').at(-1);
     if (!name.startsWith('@aurelia/') && name !== 'aurelia') continue;
     assert.equal(entry.version, version);
-    const directory = path.resolve(id);
-    checkPublishedPackage(census, directory, {
-      name, ...entry, esmSha256: sha(path.join(directory, 'dist/esm/index.mjs')),
-    });
   }
   assert.equal(packages['node_modules/vite'].version, vite);
   assert.equal(packages['node_modules/typescript'].version, appCompiler);
@@ -61,7 +55,7 @@ function stage(version, vite, offline) {
 
 // #2447: observe the import initiated by conventions, not the package that
 // happens to resolve from the project root. Compare its API to the native CLI.
-async function observe(version) {
+async function observe(version, label) {
   const entry = name => pathToFileURL(path.resolve('node_modules/@aurelia', name, 'dist/esm/index.mjs')).href;
   const plugin = entry('vite-plugin');
   const conventions = entry('plugin-conventions');
@@ -69,7 +63,7 @@ async function observe(version) {
   const hooks = registerHooks({
     resolve(specifier, context, next) {
       const result = next(specifier, context);
-      if ((context.parentURL === plugin && specifier === '@aurelia/plugin-conventions') ||
+      if ((context.parentURL === plugin && specifier.startsWith('@aurelia/plugin-conventions')) ||
           (context.parentURL === conventions && ['typescript', '@typescript/typescript6'].includes(specifier))) {
         calls.set(specifier, result.url);
       }
@@ -80,7 +74,10 @@ async function observe(version) {
     const { default: aurelia } = await import(plugin);
     assert.equal(calls.get('@aurelia/plugin-conventions'), conventions);
     const dep = version === published.rc2 ? '@typescript/typescript6' : 'typescript';
-    assert.equal(calls.size, 2);
+    if (label === 'freeze') {
+      assert.equal(calls.get('@aurelia/plugin-conventions/node'), new URL('./node.mjs', conventions).href);
+    }
+    assert.equal(calls.size, label === 'freeze' ? 3 : 2);
     const compiler = fileURLToPath(calls.get(dep));
     const api = (await import(calls.get(dep))).default.version;
     const from = path.relative(process.cwd(), realpathSync.native(compiler)).split(path.sep).join('/');
@@ -218,7 +215,7 @@ async function serve(browser, aurelia, version, { esbuild, options, raw }) {
 
 const cwd = process.cwd();
 const base = realpathSync.native(tmpdir());
-const repo = realpathSync.native(fileURLToPath(new URL('../', censusFile)));
+const repo = realpathSync.native(fileURLToPath(new URL('../', matrix.censusFile)));
 const relative = path.relative(repo, base);
 assert.notEqual(path.parse(base).root, base);
 assert.ok(path.isAbsolute(relative) || relative === '..' || relative.startsWith('..' + path.sep));
@@ -227,18 +224,18 @@ console.error(root);
 const browser = await chromium.launch();
 const receipt = {
   node: process.version, browser: browser.version(), platform: process.platform, root: path.basename(root),
-  script: sha(import.meta.filename), census: sha(censusFile), rows: {},
+  script: sha(import.meta.filename), ...matrix.identity, rows: {},
 };
 try {
   for (const vite of ['7.3.8', '8.2.2']) {
     const seven = vite.startsWith('7.');
-    for (const [label, version] of Object.entries(published)) {
+    for (const [label, version] of Object.entries(matrix.versions)) {
       const id = label + '-' + vite;
       const dir = path.join(root, id);
       mkdirSync(dir);
       process.chdir(dir);
-      const installInfo = stage(version, vite, process.argv.includes('--offline'));
-      const { aurelia, compiler } = await observe(version);
+      const installInfo = stage(label, version, vite);
+      const { aurelia, compiler } = await observe(version, label);
       const drive = await filter(aurelia, version);
       const check = config => serve(browser, aurelia, version, config);
       const cases = { defaults: await check({ raw: seven || version !== published.rc2 }) };
