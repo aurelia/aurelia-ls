@@ -196,7 +196,7 @@ export function routerLifecycleObservations(
             ? 'Check whether the RouteNode type and registered router come from the same package.'
             : null);
         for (const write of sites.writes) {
-          const problem = ownerProblem ?? (app.framework.profile === 'installed' && rules && provider.manifest
+          const problem = ownerProblem ?? (app.preTemplate.framework.profile === 'installed' && rules && provider.manifest
             ? titleDeclarationProblem(types, sites.titleAnnotation, provider.manifest, rules.writableTitle, write)
             : null);
           const message = problem ?? (rules?.writableTitle

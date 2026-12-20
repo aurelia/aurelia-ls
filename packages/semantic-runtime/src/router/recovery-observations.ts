@@ -138,7 +138,8 @@ export function routerRecoveryObservations(
         }
         options = placement.options;
         for (const service of services) {
-          reason ??= index.serviceInputProblem(placement, owner.ownerIdentity, service.serviceMembers);
+          reason ??= index.compositionProblem(owner.ownerIdentity, options)
+            ?? index.serviceInputProblem(placement, owner.ownerIdentity, service.serviceMembers);
           reason ??= service.reason ?? (service.contract ? 'The caller supplies the router; verify the active service.' : null);
           if (service.receiver === 'IRouterEvents') {
             if (!overrides.has(options)) overrides.set(options, eventOverride(index, options));

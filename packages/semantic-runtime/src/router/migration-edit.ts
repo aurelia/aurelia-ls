@@ -225,7 +225,7 @@ export function inspectMigrationSite(
     || !sameHostPath(physicalSource, path.resolve(root, path.relative(workspaceRootDir, source.filePath)))) {
     return 'The project or source resolves through a link inside this workspace. Open its actual folder and review again.';
   }
-  if (target === FREEZE_PROFILE && candidate?.app.framework.profile !== target) {
+  if (target === FREEZE_PROFILE && candidate?.app.preTemplate.framework.profile !== target) {
     return 'Edit verification requires an independent target compiler on this capture.';
   }
   const { groups, resolver, proposed } = collectMigrationGroups(store, app, signal, target, source, candidate);

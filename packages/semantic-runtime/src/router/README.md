@@ -36,7 +36,11 @@ ordinary analysis. Use [the shared release cells](../framework/release-rules.ts)
 | Component host and lifecycle | A custom `load` receiver gets an instruction tree on RC.0, a string from RC.1 (#2391). RC.2 supports the containerless viewport render location (#2413), restores context nodes after cancellation (#2431), and permits writing `RouteNode.title` in TypeScript (#2427, not a new method). |
 | Empty path parent with configured children | After local id attempts, RC.0/.1 take fallback on full residue; RC.2 can delegate the whole path to the parent layout's child table (#2418). Fallback strings search local ids, then recognized paths (including ancestor paths), before custom elements. |
 | Non-eager, path-backed child component factory | Master at `af62886741` registers parent metadata before invoking the factory (#2556). The factory is deferred until navigation or discovery; its resulting component and hooks may still be unknown. A direct `import()` promise isn't such a factory. |
-| Bare and explicit link strings | Master keeps the RC priority. Only the pinned #2595 proposals (`redesign-2595` at `1f1641b78b` and `redesign-2595-a46dfd2565` at `a46dfd2565`) treat the primary literal as a path and `route:` as identity. An unresolved identity cannot retry as a path. |
+| Bare and explicit link strings | Historical master `af62886741` keeps the RC priority. The two #2595 overlays and the full `freeze-5ca34bb1f0` profile treat strings as paths and `route:` as identity. A literal id (including punctuation) wins before a deprecated prefix retry. An unresolved identity cannot retry as a path. |
+| Relative path on a page | With the freeze (#2596), a settled page without child routes or an outlet cannot show a fallback. A miss there cancels with AUR3401. Earlier versions can try an inherited fallback and fail to display it. Neither implicitly sends the path to a sibling. `../` climbs a routing context, not a URL directory. |
+| Eager and scoped navigation | The freeze separates traversal and lazy resolution. A parent-only match or cached chain is not a child (#2593). Keep the application’s actual aliases and lazy registration in the check. A per-call transition plan at a child applies to the requested navigation, not a previous one (#2589). |
+| Browser entry | Queries alone can retain the displayed page. Downloads and links targeting a new window can hand the click to the browser. Writing a caller's history state and keeping it across reload are separate capabilities: #2595 snapshots have the write but not the freeze's reload fix. |
+| Recovery | Compare [error delivery and queued loads](recovery-observations.ts) separately from a guard veto. In the freeze (#2605), synchronous error retries wait through recovery; a displaced queued request resolves false without a cancellation event. |
 
 Each side of the [release review](navigation-observations.ts) uses its own materialized tables
 and the same placement and dispatch machinery as the inventory. Where the source chain is
@@ -46,15 +50,19 @@ when the route labels coincide. A different physical runtime-html instance, an i
 recognizer or conflicting entry evidence prevents automatic predictions for that registration.
 Prefer explicit uncertainty for a live receiver, guard, dynamic input, alias-dependent address,
 or a layout the graph cannot close. The report is not a deployment or bookmark validity check.
-The proposal interprets supported literal slots at the router instruction boundary. It does not
-claim a replacement typecheck or compiler bindable surface; compound and bound inputs requiring
-different lowering remain open. No change to a project's AOT ABI is implied.
+The historical overlays interpret literal slots without changing the compiler. The full freeze
+also changes the selected built-in `load` definition: `path` is primary and `route` remains
+explicit. For example, an unrecognized `path:` segment can stop RC template compilation
+with AUR0707 before a link exists. Live values, unresolved inputs and unsupported instruction
+trees remain open. This comparison does not install dependencies or change a project's AOT ABI.
 
 ## Project migration review
 
 The [read-only inventory](migration.ts) works over the committed application, not a second
-installation or a clone with edited sources. A request selects a **particular** #2595 pin; the
-later one additionally leaves disabled `href` values to the browser. Neither is master or a GA
+installation or a clone with edited sources. Select `freeze-5ca34bb1f0` for independent
+compiler worlds over the same source capture. Alternatively select `redesign-2595`
+(`1f1641b78b`) or `redesign-2595-a46dfd2565` for historical router-only overlays;
+the later one additionally leaves disabled `href` values to the browser. No target is a GA
 forecast. See the [migration guide](../../../../docs/router-migration.md) and
 [public result](../api/router-migration.ts). The cursor remains a smaller projection: the
 historical DTO also requires a single closed root plan, representable declarations and
@@ -66,7 +74,12 @@ a concrete saved-address reading. Neither pin runs a second cursor-specific reso
 - The [imperative walk](imperative.ts) proves TS/JS receivers, calls and guard return sites without
   executing them. One physical site may occur in multiple [placements](migration-context.ts);
   these are distinct even when owners, friendly labels or source text are identical.
-  With an installed and active published router, a scalar string `load` may include an explicit
+  The optional `lookup` describes which table starts or answers the request. A component
+  input can replace an injected router or context. A plausible additional `au-compose`
+  host prevents a complete placement claim; runtime-generated markup and arbitrary
+  external constructors are not scanned. An optional `impact` line summarizes just one
+  known, uniquely paired change; never use that line as a key or as edit authority.
+  With a published router or the explicit freeze, a scalar string `load` may include an explicit
   `queryParams` object of literal strings. The router appends these to any existing query
   (including repeated keys) before the fragment. This is URL evidence, not substitution
   for a route parameter. Dynamic bags, mixed history or fragment options, instruction
@@ -113,17 +126,18 @@ A review alternative compares one spelling under the proposal. It is not a reque
 apply that spelling. `runtime.routerMigrationEdit({projectKey, target, revision, siteId})`
 accepts the **inventory** revision and site id, not a row number, source path or replacement.
 The [planner](migration-edit.ts) restricts eligibility to installed and active RC.2 →
-`redesign-2595-a46dfd2565`. It checks the [registered package entries](router-package.ts)
+`redesign-2595-a46dfd2565` or `freeze-5ca34bb1f0`. It checks the [registered package entries](router-package.ts)
 for each affected placement, including the router's own dependencies. A change to a
 conditional entry can invalidate an edit while leaving the static inventory unchanged.
-Those extra reads belong to the proposal, not to unrelated editor queries.
+Those extra reads belong to the proposal, not to unrelated editor queries. `packageInputs`
+lists files a host can watch during preview. A watcher cannot replace the final recheck.
 It rechecks the unfiltered placement group, then analyzes the
 exact replacement in a private application with a [one-source overlay](../api/router-migration-edit.ts)
 on the same captured inputs. The checker compares project errors for script edits: an
 inferred return type can break a caller in a different file.
 
 A proposal includes one exact source span, old and new spelling, all placements and six
-outcomes per placement (original and edited, each under active, corrected and corrected
+outcomes per placement (original and edited, each under active, target and target
 with legacy URL reads). Keep both the original rendered href and written URL: they can
 enter different routes. A refusal can still explain another mount that vetoed a change.
 The proof is not a target installation, a live activation or a server redirect. The runtime
