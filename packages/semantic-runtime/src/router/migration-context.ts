@@ -1,17 +1,23 @@
 import { createHash } from 'node:crypto';
+import ts from 'typescript';
 import type { SemanticRouterMigrationSource } from '../api/router-migration.js';
 import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
+import { readEffectiveObjectProperty, readPropertyName, unwrapExpression } from '../evaluation/ts-syntax.js';
 import type { SemanticFrameworkPlacement, SemanticRouterMigrationTarget } from '../framework/versions.js';
 import type { AddressHandle, IdentityHandle, ProductHandle } from '../kernel/handles.js';
 import { sourceFileAddressForAddress, sourceSpanAddressForAddress } from '../kernel/source-address.js';
 import type { KernelStore } from '../kernel/store.js';
+import { bindableAttributeNameForProperty } from '../resources/bindable-attribute.js';
+import { ResourceDefinitionKind } from '../resources/resource-kind.js';
+import { resourceTargetClassLikeNode } from '../resources/resource-observation-primitives.js';
 import { ResourceRegistryDependencyKind } from '../resources/resource-reference.js';
 import {
   HydrateElementInstruction, InterpolationInstruction, PropertyBindingInstruction, SetPropertyInstruction, TemplateBindingMode,
 } from '../template/instruction-ir.js';
 import { TemplateProductDetails } from '../template/product-details.js';
 import { RuntimeControllerCreationKind } from '../template/runtime-controller.js';
+import { checkerValueImportName } from '../type-system/checker-node-helpers.js';
 import {
   type RouteConfigContextModel,
   type RouteConfigModel,
@@ -127,12 +133,14 @@ export class MigrationContexts {
     // file's order in the project never decides whether its usage counts.
     interface Host { child: IdentityHandle; inputs: readonly (string | null)[] }
     const children = new Map<ProductHandle, Map<IdentityHandle, Host[]>>();
+    let candidates: ReturnType<typeof inheritedInputCandidates> | undefined;
     for (const resource of app.templates.resources) {
       const definition = resource.compilation.definition.target.identityHandle;
       const root = resource.compilation.compilerWorld.world.appRoot?.productHandle;
       if (definition == null || root == null) continue;
       const appHosts = children.get(root) ?? new Map<IdentityHandle, Host[]>();
       children.set(root, appHosts);
+      let attributes: Map<ProductHandle, Set<string>> | undefined;
       for (const controller of resource.runtimeAnalysis.runtimeRendering.controllers) {
         if (controller.creationKind !== RuntimeControllerCreationKind.CustomElement) continue;
         const child = controller.viewModel?.identityHandle;
@@ -157,6 +165,26 @@ export class MigrationContexts {
             if (binding instanceof PropertyBindingInstruction && binding.bindingMode === TemplateBindingMode.FromView) continue;
             inputs.push(binding instanceof SetPropertyInstruction || binding instanceof PropertyBindingInstruction
               ? binding.targetProperty : binding instanceof InterpolationInstruction ? binding.target : null);
+          }
+          const possible = (candidates ??= inheritedInputCandidates(app, signal)).get(child);
+          const node = instruction.node.productHandle;
+          if (possible && node != null) {
+            if (!attributes) {
+              attributes = new Map();
+              const { attributeClassification, attributeSyntax } = resource.compilation;
+              const targets = new Map(attributeSyntax.syntaxes.map(row => [row.productHandle, row]));
+              for (const row of attributeClassification.classifications) {
+                const host = row.ownerNode.productHandle;
+                const syntax = targets.get(row.syntaxProductHandle);
+                if (host == null || !syntax || syntax.command === 'from-view' || row.bindable) continue;
+                const names = attributes.get(host) ?? new Set<string>();
+                names.add(syntax.target);
+                attributes.set(host, names);
+              }
+            }
+            for (const { attribute, name } of possible) {
+              if (attributes.get(node)?.has(attribute)) inputs.push(name);
+            }
           }
         }
         append(appHosts, definition, { child, inputs });
@@ -253,6 +281,102 @@ function append<K, T>(map: Map<K, T[]>, key: K, value: T): void {
   const values = map.get(key);
   if (values == null) map.set(key, [value]);
   else values.push(value);
+}
+
+/** A missing bindable instruction is not proof of a DOM-only write.
+ * Earlier RC definitions can share their base's metadata; definitions
+ * and annotations of the base itself can supply inputs in either model.
+ * Keep these as veto candidates only, never new bindable declarations. */
+function inheritedInputCandidates(app: AureliaAppWorldProjectEmission, signal?: AbortSignal) {
+  type Input = { name: string; attribute: string };
+  type Child = { identity: IdentityHandle; owner: ts.ClassLikeDeclarationBase };
+  const result = new Map<IdentityHandle, Input[]>();
+  const children = new Map<string, Child[]>();
+  const key = (node: ts.Node) => node.getSourceFile().fileName + ':' + node.pos;
+  const shared = app.preTemplate.framework.rules.find(row => row.id === 'bindable-inheritance')?.state !== 'enabled';
+  const sources = new Set<ts.SourceFile>();
+  for (const source of app.resources.sources) {
+    signal?.throwIfAborted();
+    for (const header of source.emission.definitions) {
+      if (header.resourceKind !== ResourceDefinitionKind.CustomElement) continue;
+      const owner = resourceTargetClassLikeNode(source.observations[header.observationIndex]?.definition?.target ?? null);
+      const identity = header.targetReference?.identityHandle;
+      if (!owner?.heritageClauses || identity == null) continue;
+      const types = app.typeSystem.forSourceFile(owner.getSourceFile().fileName);
+      for (const base of types.readClassPrototypeChain(owner).slice(1)) {
+        sources.add(base.getSourceFile());
+        append(children, key(base), { identity, owner });
+      }
+    }
+  }
+  if (!children.size) return result;
+  function offer(base: ts.Node, source: ts.Node, fields: readonly Input[], sibling?: ts.Node) {
+    for (const { identity, owner } of children.get(key(base)) ?? []) {
+      if (sibling && key(owner) === key(sibling)) continue;
+      if (source.getSourceFile().fileName === owner.getSourceFile().fileName && source.pos >= owner.pos) continue;
+      for (const field of fields) append(result, identity, field);
+    }
+  }
+  for (const source of app.resources.sources) {
+    signal?.throwIfAborted();
+    for (const header of source.emission.definitions) {
+      const observation = source.observations[header.observationIndex];
+      const owner = resourceTargetClassLikeNode(observation?.definition?.target ?? null);
+      const definition = app.resourceIndex.lookupByTargetIdentity(header.targetReference?.identityHandle ?? null);
+      if (!observation || !owner || definition?.type !== ResourceDefinitionKind.CustomElement) continue;
+      offer(owner, observation.sourceNode, definition.bindables);
+      if (!shared || !owner.heritageClauses || !definition.bindables.length) continue;
+      const types = app.typeSystem.forSourceFile(owner.getSourceFile().fileName);
+      for (const base of types.readClassPrototypeChain(owner).slice(1)) {
+        offer(base, observation.sourceNode, definition.bindables, owner);
+      }
+    }
+  }
+  // An inline Type can have no definition target in this compiler. An
+  // annotate call need not produce a definition at all. Link only explicit
+  // inputs on the imported metadata API to a real ancestor declaration.
+  const modules = new Set(['aurelia', '@aurelia/runtime-html']);
+  for (const file of sources) {
+    const types = app.typeSystem.forSourceFile(file.fileName);
+    for (const statement of file.statements) {
+      if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression)) continue;
+      const call = statement.expression;
+      if (!ts.isPropertyAccessExpression(call.expression)) continue;
+      const api = types.readProgramExpression(call.expression.expression);
+      if (!api || checkerValueImportName(api, types.checker, modules) !== 'CustomElement') continue;
+      const [first, second, third] = call.arguments;
+      if (!first) continue;
+      let target: ts.Expression | null | undefined;
+      let inputs: ts.Expression | null | undefined;
+      if (call.expression.name.text === 'define' && ts.isObjectLiteralExpression(first)) {
+        target = second ?? readEffectiveObjectProperty(first, 'Type');
+        inputs = readEffectiveObjectProperty(first, 'bindables');
+      } else if (call.expression.name.text === 'annotate' && second && ts.isStringLiteralLike(second) && second.text === 'bindables') {
+        target = first;
+        inputs = third;
+      }
+      if (!target || !inputs) continue;
+      const base = types.readProgramAliasedSymbolAtLocation(unwrapExpression(target))?.valueDeclaration;
+      if (!base || !children.has(key(base))) continue;
+      const fields: Input[] = [];
+      const list = unwrapExpression(inputs);
+      if (ts.isArrayLiteralExpression(list)) {
+        for (const name of list.elements) if (ts.isStringLiteralLike(name)) {
+          fields.push({ name: name.text, attribute: bindableAttributeNameForProperty(name.text) });
+        }
+      } else if (ts.isObjectLiteralExpression(list)) {
+        for (const member of list.properties) {
+          const name = member.name && readPropertyName(member.name);
+          if (!name) continue;
+          const options = ts.isPropertyAssignment(member) && unwrapExpression(member.initializer);
+          const alias = options && ts.isObjectLiteralExpression(options) && readEffectiveObjectProperty(options, 'attribute');
+          fields.push({ name, attribute: alias && ts.isStringLiteralLike(alias) ? alias.text : bindableAttributeNameForProperty(name) });
+        }
+      }
+      offer(base, call, fields);
+    }
+  }
+  return result;
 }
 
 /** Match placements by their authored registration and complete chain of

@@ -2,10 +2,11 @@ import path from 'node:path';
 import ts from 'typescript';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import { AppTaskSlot } from '../configuration/app-task.js';
+import { ConfigurationStepKind } from '../configuration/configuration-sequence.js';
 import { ContainerResolverSlot } from '../di/container-slot.js';
 import { ResolverStrategy } from '../di/resolver.js';
 import { RegistrationStrategy, ResolverRegistrationAdmission } from '../registration/registration-admission.js';
-import { NavigationImports } from './imperative-imports.js';
+import { NavigationImports, type NavigationImport } from './imperative-imports.js';
 import { routerInterpretation } from './interpretation.js';
 import type { IdentityHandle, ProductHandle } from '../kernel/handles.js';
 import type { KernelStore } from '../kernel/store.js';
@@ -20,6 +21,27 @@ import { registeredRouterForOptions } from './router-package.js';
 
 export type * from './imperative-types.js';
 
+function registrationPhase(
+  app: AureliaAppWorldProjectEmission, options: RouterOptionsModel, admission: ProductHandle,
+): 'before' | 'after' | null {
+  const { steps } = app.appWorld.configuration;
+  const root = options.appRoot.productHandle;
+  const creating = root == null ? null : steps.find(step =>
+    step.stepKind === ConfigurationStepKind.AureliaApp && step.producedProductHandles.includes(root));
+  const registered = steps.find(step => step.registrationAdmissionProductHandles.includes(admission));
+  if (creating?.executionOrdinal == null || registered?.executionOrdinal == null
+    || creating.executionOrdinal === registered.executionOrdinal) return null;
+  return registered.executionOrdinal < creating.executionOrdinal ? 'before' : 'after';
+}
+
+function isRegisteredToken(app: AureliaAppWorldProjectEmission, options: RouterOptionsModel, token: NavigationImport) {
+  const edge = registeredRouterForOptions(app, options);
+  if (!edge?.manifest || !token.manifest || token.reason) return null;
+  return canonicalTypeSystemPath(token.manifest) === canonicalTypeSystemPath(edge.manifest)
+    && (edge.runtimeFile == null || token.runtimeFile == null
+      || canonicalTypeSystemPath(token.runtimeFile) === canonicalTypeSystemPath(edge.runtimeFile));
+}
+
 /**
  * RouterConfiguration spends a keyed creating task and installs the default
  * singleton. Compare resolver *identity*, not the local spelling of IRouter:
@@ -31,10 +53,14 @@ export function routerProviderProblem(
 ): string | null {
   const world = app.appWorld.diWorld;
   const container = world.containers.find(row => row.productHandle === options.container.productHandle);
-  const key = world.registeredAppTasks.find(({ operation, task }) =>
+  const creating = world.registeredAppTasks.find(({ operation, task }) =>
     operation.productHandle === options.registrationProductHandle && task.slot === AppTaskSlot.Creating
-  )?.task.key?.identityHandle;
-  if (key == null || container == null) return 'Cannot establish the router service used by this application.';
+  );
+  const key = creating?.task.key?.identityHandle;
+  if (!creating || key == null || container == null) return 'Cannot establish the router service used by this application.';
+  if (registrationPhase(app, options, creating.operation.admission.productHandle) === 'after') {
+    return 'RouterConfiguration is registered after app(). The router creating task may have been missed; check startup and hydration.';
+  }
   const resolvers = container.readResolverSlots(key);
   if (resolvers.length !== 1 || !(resolvers[0] instanceof ContainerResolverSlot)
     || resolvers[0].strategy !== ResolverStrategy.singleton) {
@@ -55,6 +81,14 @@ export function routerProviderProblem(
     const token = (imports ??= new NavigationImports(app.typeSystem)).value(target);
     if (token?.name === 'IRouteContext' || token?.name === 'IContextRouter') {
       return 'Check the application’s explicit ' + token.name + ' provider against the context installed by RouterConfiguration.';
+    }
+    if (token?.name === 'ILocationManager' || token?.name === 'IRouterOptions') {
+      // IRouterOptions is installed by configure(). The first resolver
+      // wins. ILocationManager, unlike the private IBaseHref, is a public
+      // token supplied by default only when the router is constructed.
+      if (token.name === 'IRouterOptions' && operation.ordinal > creating.operation.ordinal) continue;
+      if (isRegisteredToken(app, options, token) === false) continue;
+      return 'The application supplies ' + token.name + '. Check path normalization, history and URL entry with that provider.';
     }
   }
   return null;
@@ -109,13 +143,14 @@ export function imperativeServiceProblem(
   return null;
 }
 
-/** A direct LegacyUrlSyntax registration affects cold entry, not authored
- * navigation. An unused import or an unrelated registry of the same name
- * cannot enable it. Caller-supplied runtime registries remain unmodeled. */
+/** RouterConfiguration asks for IRouter in AppRoot's creating phase.
+ * The singleton reads LegacyUrlSyntax once, not when start() reads the
+ * address. DI operation order alone has no intervening app() marker. */
 export function registeredLegacySyntax(app: AureliaAppWorldProjectEmission, options: RouterOptionsModel) {
   const { configuration, diWorld } = app.appWorld;
   const imports = new NavigationImports(app.typeSystem);
   let legacy = false;
+  let late = false;
   for (const operation of diWorld.registrationOperations) {
     if (operation.container.productHandle !== options.container.productHandle) continue;
     const source = configuration.evaluationBindings.runtimeValueSourceNodeForProduct(operation.admission.productHandle);
@@ -126,14 +161,17 @@ export function registeredLegacySyntax(app: AureliaAppWorldProjectEmission, opti
     if (!routerInterpretation(options.activeProfile)?.splitPathAndIdentity) {
       return { legacy: false, problem: 'This router does not export the registered LegacyUrlSyntax. Check startup before relying on links.' };
     }
-    const manifest = registeredRouterManifest(app, options);
-    if (token.reason || !manifest || !token.manifest
-      || canonicalTypeSystemPath(token.manifest) !== canonicalTypeSystemPath(manifest)) {
+    if (!isRegisteredToken(app, options, token)) {
       return { legacy: false, problem: 'Verify the registered LegacyUrlSyntax export and router instance before testing saved URLs.' };
     }
-    legacy = true;
+    const phase = registrationPhase(app, options, operation.admission.productHandle);
+    if (phase == null) {
+      return { legacy: false, problem: 'Check whether LegacyUrlSyntax was registered before app() constructed the router. Verify written and reopened addresses.' };
+    }
+    if (phase === 'before') legacy = true;
+    else late = true;
   }
-  return { legacy, problem: null };
+  return { legacy, late: late && !legacy, problem: null };
 }
 
 export function registeredRouterManifest(app: AureliaAppWorldProjectEmission, options: RouterOptionsModel): string | null {

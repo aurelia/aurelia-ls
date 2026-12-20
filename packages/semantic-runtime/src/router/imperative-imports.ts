@@ -11,13 +11,18 @@ import type { TypeSystemProject } from '../type-system/project.js';
 export interface NavigationImport {
   readonly name: string;
   readonly manifest: string | null;
+  /** One package can expose a second bundle with distinct DI tokens. */
+  readonly runtimeFile?: string | null;
   /** resolve() consults a module-local currentContainer, even through the aurelia facade. */
   readonly kernelManifest?: string;
   readonly registration?: ProjectPackageEdge;
   readonly reason: string | null;
 }
 
-const router = new Set(['IRouter', 'Router', 'IContextRouter', 'IRouteContext', 'RouteContext', 'IRouteViewModel', 'RouteNode', 'IRouterEvents', 'LegacyUrlSyntax']);
+const router = new Set([
+  'IRouter', 'Router', 'IContextRouter', 'IRouteContext', 'RouteContext', 'IRouteViewModel', 'RouteNode', 'IRouterEvents',
+  'LegacyUrlSyntax', 'ILocationManager', 'IRouterOptions',
+]);
 const kernel = new Set(['resolve', 'lazy', 'IContainer', 'inject']);
 
 /** One reader per captured app. Declaration and value imports are separate:
@@ -159,7 +164,7 @@ export class NavigationImports {
           return { name, manifest: edge.manifest, kernelManifest: kernelEdge.manifest, reason };
         }
       }
-      return { name, manifest: edge.manifest, reason };
+      return { name, manifest: edge.manifest, runtimeFile: edge.runtimeFile, reason };
     }
     const declaration = offered?.declarations?.[0];
     const file = module?.declarations?.find(ts.isSourceFile);
