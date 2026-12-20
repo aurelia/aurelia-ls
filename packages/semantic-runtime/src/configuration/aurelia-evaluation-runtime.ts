@@ -21,6 +21,7 @@ import {
   type StaticInvocationDispatch,
   type StaticInvocationFrame,
   type StaticInvocationIdentity,
+  type StaticInvocationPreparationBoundary,
 } from '../evaluation/invocation.js';
 import {
   EvaluationImportKind,
@@ -700,6 +701,18 @@ export function aureliaFacadeEvaluationForValue(
   return value?.kind === EvaluationValueKind.Object
     ? aureliaFacadeEvaluationsByObject.get(value) ?? null
     : null;
+}
+
+/** An open argument list can prevent even the static register method from
+ * constructing a facade. Identify the prepared function, not its spelling.
+ * The last evaluated argument is the spread at which evaluation stopped. */
+export function blockedFacadeRegistrationSpread(boundary: StaticInvocationPreparationBoundary): ts.SpreadElement | null {
+  const callee = boundary.callee.value;
+  if (boundary.propertyKey !== 'register' || callee.kind !== EvaluationValueKind.Function) return null;
+  const call = aureliaSyntheticCallsByFunction.get(callee);
+  if (call !== evaluateAureliaStaticFacadeCall && call !== evaluateAureliaFacadeInstanceCall) return null;
+  const node = boundary.argumentList.authoredArguments.at(-1)?.node;
+  return node && ts.isSpreadElement(node) ? node : null;
 }
 
 /** Read the framework-owned `DefaultResolver` function represented by an evaluator value. */

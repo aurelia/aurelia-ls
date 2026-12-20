@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import ts from 'typescript';
 import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
+import { blockedFacadeRegistrationSpread } from '../configuration/aurelia-evaluation-runtime.js';
+import { isStaticInvocationOccurrence } from '../evaluation/invocation.js';
 import { compareRouterLink } from './router-comparison.js';
 import { uncertainLetAtCursor } from './let-authority.js';
 import { uncertainLetMessage } from '../template/let-target-authority.js';
@@ -1140,9 +1142,40 @@ export function readTemplateDiagnosticProjection(
   const scoped = scanAll
     ? selections.filter(selection => templateDiagnosticSelectionMatchesFile(store, selection, sourceFile))
     : selections;
-  const omission = readSemanticTemplateDiagnosticOmission(store, emission, sourceFile, scoped);
-  const templateScope = diagnosticTemplateScope(store, emission, request, sourceFile, scoped, sharedTemplates, omission);
+  const blockedStartup = blockedTemplateStartup(emission, sourceFile, request, scoped);
+  const omission = readSemanticTemplateDiagnosticOmission(store, emission, sourceFile, scoped)
+    ?? (blockedStartup ? 'unresolved-registration' : null);
+  const templateScope = diagnosticTemplateScope(store, emission, request, sourceFile, scoped, sharedTemplates, omission, blockedStartup);
   return { rows, omission, templateScope };
+}
+
+/** Absence of a compiler cohort is not absence of registration pressure.
+ * Do not ascribe this gap to an unrelated represented file. */
+function blockedTemplateStartup(
+  emission: AureliaAppWorldProjectEmission,
+  sourceFile: SemanticRuntimeSourceFileInput | null | undefined,
+  request: SemanticDiagnosticTemplateScope['request'],
+  selections: readonly TemplateResourceCursorSelection[],
+): SemanticDiagnosticTemplateScope['blockedStartup'] {
+  const ownership = emission.project.sourceOwnership;
+  const selected = sourceFile == null ? null : ownership.resolveWorkspacePath(sourceFile.filePath);
+  const authoringOnly = emission.templates.resources.length === 0 && (request === 'template-file'
+    || selections.some(selection => selection.lane === 'authoring'));
+  if (request === 'template-file' && !authoringOnly) return undefined;
+  for (const source of emission.evaluation.sources) {
+    if (!source.evaluation || !source.sourceFile) continue;
+    if (selected && !authoringOnly && (selected.kind !== 'resolved'
+      || selected.source.admission.addressHandle !== source.admission.addressHandle)) continue;
+    for (const invocation of source.evaluation.invocationEvaluations) {
+      if (isStaticInvocationOccurrence(invocation)) continue;
+      const spread = blockedFacadeRegistrationSpread(invocation);
+      if (!spread || spread.getSourceFile() !== source.sourceFile) continue;
+      const owner = ownership.resolveProjectPath(source.admission.path);
+      if (owner.kind !== 'resolved') continue;
+      return { path: owner.source.workspacePath, start: spread.getStart(source.sourceFile), end: spread.end };
+    }
+  }
+  return undefined;
 }
 
 function diagnosticTemplateScope(
@@ -1153,6 +1186,7 @@ function diagnosticTemplateScope(
   selections: readonly TemplateResourceCursorSelection[],
   sharedTemplates: TemplateDiagnosticsScanContext['sharedTemplates'],
   omission: TemplateDiagnosticOmission | null,
+  blockedStartup: SemanticDiagnosticTemplateScope['blockedStartup'],
 ): SemanticDiagnosticTemplateScope {
   const hostKey = (path: string) => canonicalTypeSystemPath(sourceFileAddressHostPath(project.workspaceRootDir, { path }));
   const requestedFile = sourceFile == null ? null : hostKey(sourceFile.filePath);
@@ -1216,6 +1250,7 @@ function diagnosticTemplateScope(
     representedFiles: files.size, sharedFiles,
     appResources, authoringResources: selections.length - appResources, unattributedResources,
     discoveryTruncated: project.sourceDiscovery?.truncated === true,
+    ...(blockedStartup && { blockedStartup }),
   };
 }
 

@@ -3299,6 +3299,9 @@ export interface SemanticDiagnosticPresentationResult {
  * A represented file is not proof of all owners, rules or expressions being checked.
  */
 export interface SemanticDiagnosticTemplateScope {
+  /** One reached register spread where invocation itself could not be established.
+   * Workspace path and UTF-16 offsets; evidence of missing coverage, not a finding. */
+  readonly blockedStartup?: { readonly path: string; readonly start: number; readonly end: number };
   /** Source role at boot. An other-file (e.g. TypeScript) may contain inline templates. */
   readonly request: 'project' | 'template-file' | 'other-file' | 'unknown-file';
   /** Opaque membership key: requested scope, candidate and represented files, per-file

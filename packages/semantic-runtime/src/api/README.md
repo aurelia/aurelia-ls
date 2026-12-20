@@ -522,6 +522,13 @@ issues too, not the overview's deliberately narrower `available-products` reques
 diagnostic summary's causes. Invalid pages never confer evidence. Absence of the list on another answer (including
 other open answers) is not evidence of completeness; always inspect the result, selection and coverage axes.
 
+An unclosed spread can prevent even `Aurelia.register(...plugins)` from entering the static method that would
+construct a facade. In this case `templateScope.blockedStartup` locates a spread the evaluator actually reached
+(workspace path and UTF-16 offsets). Project checks, the source of the registration and authoring-only template
+checks without an app cohort retain that coverage gap even with zero rows or the registration finding turned off.
+It is not a claim that the plugins registered, that the app failed to run or that another method named `register`
+is involved.
+
 `AttributeInterpretationExplanation` is the projection-only compiler companion for one exact top-level authored HTML
 attribute name. The cursor must fall inside the exact name span; attribute values, expression tokens, and secondary
 inline multi-binding names do not select this V1 query. Equally specific app-runtime or authoring compiler contexts

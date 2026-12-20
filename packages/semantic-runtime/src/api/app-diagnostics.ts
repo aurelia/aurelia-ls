@@ -88,6 +88,13 @@ export function appDiagnosticTotals(rows: readonly SemanticAppDiagnosticRow[]) {
 }
 
 export function diagnosticTemplateScopeText(scope: SemanticDiagnosticTemplateScope): string {
+  const startup = scope.blockedStartup;
+  const summary = templateRepresentationText(scope);
+  return !startup ? summary : summary + `\nAurelia startup is uncertain at ${JSON.stringify(startup.path)}@${startup.start}..${startup.end}.`
+    + ' A register spread could not be resolved. Check that registration and inspect the component separately.';
+}
+
+function templateRepresentationText(scope: SemanticDiagnosticTemplateScope): string {
   const { candidateFiles, representedCandidates, representedFiles, sharedFiles } = scope;
   const resources = `${scope.appResources} app, ${scope.authoringResources} authoring`;
   const shared = sharedFiles ? ` ${sharedFiles} file(s) have shared template owners.` : '';
