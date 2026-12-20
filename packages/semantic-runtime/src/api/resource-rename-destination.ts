@@ -14,8 +14,7 @@ import { isRuntimeLetElement, runtimeAttributeName, runtimeElementLookupName } f
 import { resourceLocalCompilerReachableHtmlAttributeProductHandles } from '../template/runtime-resource-ownership.js';
 import { TemplateSpecialAttributeName } from '../template/special-attribute-source.js';
 import { resourceLocalEffectiveTemplateExpressionParses } from '../template/template-expression-selection.js';
-import { globalDeclaredType } from '../type-system/dom-node-type.js';
-import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
+import { hasNativeDomTag } from '../type-system/dom-node-type.js';
 import { attributeRenameDispatchConflict } from './attribute-rename-dispatch.js';
 import { describeAddress } from './source-reference.js';
 
@@ -88,12 +87,6 @@ export function resourceRenameDestinationConflict(
   const from = runtimeResourceKeyForKind(kind, target.selectedName);
   const to = runtimeResourceKeyForKind(kind, destination);
   if (!from || !to) return 'Cannot verify the resource lookup keys.';
-  if (kind === ResourceDefinitionKind.CustomElement) {
-    const tags = globalDeclaredType(emission.typeSystem, 'HTMLElementTagNameMap');
-    if (isHtmlVoidElement(destination) || (tags && checkerPropertySymbol(emission.typeSystem.checker, tags, destination))) {
-      return `'${destination}' is an HTML element name. Renaming '${target.selectedName}' could change parsing or native behavior.`;
-    }
-  }
   let visible = false;
   for (const resource of [...emission.templates.resources, ...emission.templates.authoringResources]) {
     const { compilation, runtimeAnalysis } = resource;
@@ -138,8 +131,14 @@ export function resourceRenameDestinationConflict(
           if (isRuntimeLetElement(destination, owner.namespace)) {
             return `Aurelia compiles <${destination}> as a let declaration before custom element lookup.`;
           }
-          if (hasBrowserTagIdentity(destination)) {
-            return `The browser may change parsing or namespace for <${destination}> before Aurelia looks up the element.`;
+          // Changing the tag can remove native behavior as well as introduce
+          // it. An as-element lookup alone never changes the host tag.
+          for (const tag of [lookup, destination]) {
+            if (isHtmlVoidElement(tag) || hasBrowserTagIdentity(tag)
+              || hasNativeDomTag(emission.typeSystem, tag, owner.namespace)) {
+              const where = describeAddress(store, owner.element.tagNameAddressHandle)?.label ?? compilation.definition.name;
+              return `Renaming <${lookup}> to <${destination}> at ${where} could change parsing, namespace or native behavior.`;
+            }
           }
         }
         if (lookup === destination) {

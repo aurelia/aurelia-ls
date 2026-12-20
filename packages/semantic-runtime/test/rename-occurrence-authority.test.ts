@@ -468,7 +468,40 @@ test('resource names must survive the browser parser and the consuming attribute
     expect(f.plan(script, 'caption =', 'ref').edits).toHaveLength(3);
     // An as-element value is a lookup key, not an actual tag in the HTML parser.
     await f.change(view, '<div as-element="invoice-card"></div>');
-    expect(f.plan(view, 'invoice-card', 'image').edits.map(edit => edit.newText)).toEqual(['image', 'image']);
+    for (const name of ['image', 'button']) {
+      expect(f.plan(view, 'invoice-card', name).edits.map(edit => edit.newText)).toEqual([name, name]);
+    }
+  } finally { f.dispose(); }
+}, 60_000);
+
+test('moving an actual native host changes its identity, unlike editing only an as-element lookup', async () => {
+  const markup = '<svg></svg><button></button><canvas></canvas><xmp></xmp><notes></notes><invoice-card></invoice-card>';
+  const f = await fixture(markup, '', `
+declare global { interface HTMLElementTagNameMap { 'invoice-card': HTMLElement; } }
+@customElement({name:'svg',template:'Vector'}) class Vector {}
+@customElement({name:'button',template:'Pay'}) class Pay {}
+@customElement({name:'canvas',template:'Picture'}) class Picture {}
+@customElement({name:'xmp',template:'Text'}) class TextView {}
+@customElement({name:'notes',template:'Notes'}) class Notes {}
+@customElement({name:'invoice-card',template:'Invoice'}) class Invoice {}`);
+  try {
+    const model = f.model.replace('  template,', '  template, dependencies:[Vector,Pay,Picture,TextView,Notes,Invoice],');
+    await f.change(script, model);
+    for (const name of ['svg', 'button', 'canvas', 'xmp']) {
+      expect(f.plan(view, name, 'summary-panel'), name)
+        .toMatchObject({ status: 'not-available', reason: 'name-conflict', edits: [] });
+    }
+    // Neither a non-hyphenated key nor a user augmentation of the DOM map is a native host.
+    for (const name of ['notes', 'invoice-card']) {
+      expect(f.plan(view, name, 'summary-panel').edits.map(e => e.oldText)).toEqual([name, name, name]);
+    }
+    const alias = '<div as-element="svg"></div>';
+    await f.change(view, alias);
+    expectEdits(f.plan(view, 'svg', 'summary-panel'), [
+      [view, alias, 'svg', 'summary-panel'], [script, model, 'svg', 'summary-panel'],
+    ]);
+    await f.change(view, alias + '<svg></svg>');
+    expect(f.plan(view, 'svg', 'summary-panel')).toMatchObject({ reason: 'name-conflict', edits: [] });
   } finally { f.dispose(); }
 }, 60_000);
 

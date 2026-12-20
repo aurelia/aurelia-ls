@@ -108,6 +108,22 @@ export function resolveCheckerDomNodeTypeFromTagNameMap(
   return null;
 }
 
+/** A merged tag map can also describe application elements. Only a
+ * platform declaration identifies a native host for a rename check. */
+export function hasNativeDomTag(
+  typeSystem: TypeSystemProject,
+  tagName: string,
+  namespace: HtmlNamespaceKind,
+): boolean {
+  const localName = runtimeLocalName(tagName, namespace);
+  return tagNameMapNames(namespace).some(name => {
+    const map = globalDeclaredType(typeSystem, name);
+    const symbol = map && checkerPropertySymbol(typeSystem.checker, map, localName);
+    return symbol?.declarations?.some(declaration =>
+      typeSystem.program.isSourceFileDefaultLibrary(declaration.getSourceFile()));
+  });
+}
+
 export function globalDeclaredType(
   typeSystem: TypeSystemProject,
   name: string,
