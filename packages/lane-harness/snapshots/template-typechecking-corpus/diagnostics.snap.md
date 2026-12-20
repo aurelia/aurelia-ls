@@ -1027,7 +1027,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         },
         "typeScriptDiagnosticCode": null
       },
-      "message": "Template method call \"acceptPredicate(...)\" reads this.items inside an undecorated method. Aurelia does not subscribe to these reads when the method runs; add @computed(...), convert the read to a getter, or bind the dependency directly when the result must update with those reads.",
+      "message": "Template method call \"acceptPredicate(...)\" reads this.items inside an undecorated method. Aurelia does not subscribe to these reads when the method runs. To track them, use a getter, bind the dependency directly, or add @computed(...) if your release supports it on methods.",
       "range": {
         "end": {
           "character": 54,

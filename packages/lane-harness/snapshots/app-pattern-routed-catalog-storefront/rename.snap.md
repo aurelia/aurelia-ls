@@ -1317,7 +1317,7 @@ _No in-memory diff._
       {
         "edits": [
           {
-            "newText": "detailItem",
+            "newText": "detail-item",
             "range": {
               "end": {
                 "character": 11,
@@ -1495,7 +1495,7 @@ _No in-memory diff._
   "validation": [
     {
       "file": "src/routes/item-detail-route.html",
-      "newText": "detailItem",
+      "newText": "detail-item",
       "oldText": "item",
       "range": {
         "end": {
@@ -1698,7 +1698,7 @@ diff --git a/src/routes/item-detail-route.html b/src/routes/item-detail-route.ht
 -  <template if.bind="item">
 -    <h1>${item.name}</h1>
 -    <p>${item.summary}</p>
-+  <let detailItem.bind="state.items.readItem(routeParams.itemId)"></let>
++  <let detail-item.bind="state.items.readItem(routeParams.itemId)"></let>
 +  <template if.bind="detailItem">
 +    <h1>${detailItem.name}</h1>
 +    <p>${detailItem.summary}</p>
@@ -1780,7 +1780,7 @@ diff --git a/src/routes/item-detail-route.html b/src/routes/item-detail-route.ht
       {
         "edits": [
           {
-            "newText": "detailItem",
+            "newText": "detail-item",
             "range": {
               "end": {
                 "character": 11,
@@ -1958,7 +1958,7 @@ diff --git a/src/routes/item-detail-route.html b/src/routes/item-detail-route.ht
   "validation": [
     {
       "file": "src/routes/item-detail-route.html",
-      "newText": "detailItem",
+      "newText": "detail-item",
       "oldText": "item",
       "range": {
         "end": {
@@ -2161,7 +2161,7 @@ diff --git a/src/routes/item-detail-route.html b/src/routes/item-detail-route.ht
 -  <template if.bind="item">
 -    <h1>${item.name}</h1>
 -    <p>${item.summary}</p>
-+  <let detailItem.bind="state.items.readItem(routeParams.itemId)"></let>
++  <let detail-item.bind="state.items.readItem(routeParams.itemId)"></let>
 +  <template if.bind="detailItem">
 +    <h1>${detailItem.name}</h1>
 +    <p>${detailItem.summary}</p>
