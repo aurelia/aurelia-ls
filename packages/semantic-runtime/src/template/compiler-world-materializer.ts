@@ -1,4 +1,6 @@
 import type { SemanticFrameworkRule } from '../framework/versions.js';
+import { FrameworkIntrinsicDiKey } from '../di/framework-intrinsic-di-key.js';
+import { hasListenerOverride } from './listener-services.js';
 import { BuiltInResourcePackage } from '../resources/built-in-resources.js';
 import { AU_COMPOSE_RESOURCE_NAME, AU_COMPOSE_TARGET_NAME } from './au-compose-source.js';
 import { readBuiltInVisibleTemplateResource } from './compiler-resource-lookup.js';
@@ -907,6 +909,8 @@ export class TemplateCompilerWorldMaterializer {
       source.addressHandle,
       [],
       selectedByKey,
+      hasListenerOverride(this.store.handles, input.container, FrameworkIntrinsicDiKey.IAttributeParser)
+        || hasListenerOverride(this.store.handles, input.container, FrameworkIntrinsicDiKey.IBindingCommandResolver),
     );
   }
 

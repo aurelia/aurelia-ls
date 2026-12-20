@@ -44,6 +44,7 @@ import {
   type AttributeSyntaxPartSources,
 } from './attribute-syntax-source.js';
 import type { TemplateCompilerWorldEmission } from './compiler-world-materializer.js';
+import { isRuntimeLetElement } from './runtime-dom-name.js';
 import type { TemplateCompilerReadView } from './compiler-read-view.js';
 import type { TemplateCompilationUnit } from './compilation-unit.js';
 import {
@@ -92,6 +93,7 @@ export interface AuthoredAttributeSyntaxSiteRequest {
   readonly attribute: HtmlAttribute;
   /** Browser-shaped namespace of the element that owns the attribute. */
   readonly namespace: HtmlNamespaceKind | undefined;
+  readonly letElement?: boolean;
 }
 
 /** Exact product, normalized rows, and claims emitted by one lowered authored attribute site. */
@@ -147,6 +149,7 @@ export class AttributeSyntaxLoweringSession {
         input.attribute.value,
         input.namespace,
       ),
+      !input.letElement,
     ).parse;
     const partSources = attributeSyntaxPartSources(
       this.store,
@@ -312,10 +315,12 @@ export class AttributeSyntaxMaterializer {
       attributes,
     );
     attributes.forEach((attribute, index) => {
+      const owner = ownersByAttribute.get(attribute.productHandle);
       session.lowerAuthoredSite({
         localKey: `attribute-syntax:${input.localKey}:${index}`,
         attribute,
-        namespace: ownersByAttribute.get(attribute.productHandle)?.namespace,
+        namespace: owner?.namespace,
+        letElement: owner != null && isRuntimeLetElement(owner.tagName, owner.namespace),
       });
     });
     return session.finish();

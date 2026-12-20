@@ -3,6 +3,7 @@ import type { ComputationRun } from '../kernel/computation-lifecycle.js';
 import { compilerTargetForRules, type AppFrameworkContexts } from '../framework/app-framework.js';
 import { frameworkRuleEnabled } from '../framework/versions.js';
 import { RuntimeKeyMappingConfiguration } from '../template/runtime-event-modifier.js';
+import { hasListenerOverride } from '../template/listener-services.js';
 import type { FrameworkSupportCatalogs } from '../framework/framework-support-authority.js';
 import type { ProjectBootFrame } from '../boot/frames.js';
 import type {
@@ -205,6 +206,9 @@ export class AureliaAppWorldComposer {
       this.publication,
     ).recognize(configuration, diWorld, appRootContainers, typeSystem, container => {
       const owner = kernelConfiguration.appRoots.find(root => root.container.productHandle === container.productHandle);
+      if (hasListenerOverride(this.store.handles, container, FrameworkIntrinsicDiKey.IKeyMapping)) {
+        return new RuntimeKeyMappingConfiguration([], [], false, false);
+      }
       return RuntimeKeyMappingConfiguration.forRules(owner == null ? undefined : this.framework?.roots.get(owner));
     });
     const currentResourceCallableBindings = mergeStaticCallableExecutionBindings(

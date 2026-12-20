@@ -85,8 +85,16 @@ export class RuntimeKeyMappingConfiguration {
     true,
   );
 
+  private static readonly standardKeyValues = new RuntimeKeyMappingConfiguration(
+    defaultRuntimeMetaMappings(),
+    defaultRuntimeKeyMappings(26, true),
+    true,
+    true,
+  );
+
   /** Select the initial service before AppTask overrides, never filter the resulting application map. */
   static forRules(rules?: readonly SemanticFrameworkRule[]): RuntimeKeyMappingConfiguration {
+    if (frameworkRuleEnabled(rules, 'keyboard-space-tab', false)) return this.standardKeyValues;
     return frameworkRuleEnabled(rules, 'keyboard-z', true) ? this.frameworkDefault : this.beforeZ;
   }
 
@@ -209,12 +217,12 @@ function defaultRuntimeMetaMappings(): readonly RuntimeKeyMappingEntry[] {
   ];
 }
 
-function defaultRuntimeKeyMappings(letters: 25 | 26): readonly RuntimeKeyMappingEntry[] {
+function defaultRuntimeKeyMappings(letters: 25 | 26, standardKeyValues = false): readonly RuntimeKeyMappingEntry[] {
   const entries = [
     new RuntimeKeyMappingEntry(RuntimeEventModifierName.Escape, 'Escape'),
     new RuntimeKeyMappingEntry(RuntimeEventModifierName.Enter, 'Enter'),
-    new RuntimeKeyMappingEntry(RuntimeEventModifierName.Space, 'Space'),
-    new RuntimeKeyMappingEntry(RuntimeEventModifierName.Tab, 'tab'),
+    new RuntimeKeyMappingEntry(RuntimeEventModifierName.Space, standardKeyValues ? ' ' : 'Space'),
+    new RuntimeKeyMappingEntry(RuntimeEventModifierName.Tab, standardKeyValues ? 'Tab' : 'tab'),
   ];
   // RC2's framework key map covers the complete A-Z/a-z range, including `z`, `90`, and `122`.
   for (let index = 0; index < letters; index += 1) {

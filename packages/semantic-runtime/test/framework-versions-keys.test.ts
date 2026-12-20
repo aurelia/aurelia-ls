@@ -18,7 +18,6 @@ test('shorthand preserves authored modifiers, not a synthetic command or a whole
   const html = '<input @keydown:ctrl+90+stop="handleMouse($event)" @trigger:trigger="handleMouse($event)">'
     + '<input keyup.capture:shift+122="handleMouse($event)">';
   overlay.write(file, html);
-  overlay.write(path.join(root, 'aurelia.project.json'), JSON.stringify({ version: 2, frameworkProfile: '2.0.0-rc.2' }));
   overlay.write(main, readFileSync(main, 'utf8')
     .replace('  AppTask,', '  ShortHandBindingSyntax, AppTask,')
     .replace('    StandardConfiguration,', '    StandardConfiguration, ...ShortHandBindingSyntax,')
