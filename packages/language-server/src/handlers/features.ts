@@ -6,7 +6,7 @@
  * shared request boundary classify cancellation, staleness, and failure.
  */
 import {
-  isRouterRedesignProfile,
+  isRouterMigrationTarget,
   SemanticRuntimeAnswerCoverage,
   SemanticRuntimeAnswerResult,
   SemanticRuntimeAnswerSelection,
@@ -169,7 +169,7 @@ async function hoverRouterComparison(
     const value: unknown = await ctx.connection.workspace.getConfiguration({
       scopeUri: uri, section: "aurelia.routerComparison",
     });
-    if (!token.isCancellationRequested && isRouterRedesignProfile(value)) return value;
+    if (!token.isCancellationRequested && isRouterMigrationTarget(value)) return value;
   } catch {
     if (!token.isCancellationRequested) ctx.logger.warn("[hover] Router comparison setting unavailable; using the active project rules.");
   }

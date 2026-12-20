@@ -8,11 +8,12 @@ import type { OwnContribution } from "../../core/feature.js";
 import { unsynchronizedReviewInput } from "../project-inputs.js";
 import { frameworkChoices, frameworkReviewItems, type FrameworkView } from "./framework-review-items.js";
 import { frameworkPick } from "./framework-pick.js";
-import { watchFrameworkEntries } from "./framework-entry-watch.js";
+import { frameworkEntryFiles, watchFrameworkEntries } from "./framework-entry-watch.js";
 import { projectReviewCommand, projectReviewSession } from "./project-review.js";
 import type { createRouterMigrationReview } from "./review-router-migration.js";
 import { showRouterDetails } from "./router-details.js";
 import { chooseFrameworkProject, discoveryOrigin } from "./router-project-switch.js";
+import { freeze } from "./router-target.js";
 
 const changed = "The source, project or framework evidence changed. Run Review Framework Version again.";
 const unavailable = "Open a template, script or aurelia.project.json in an active Aurelia project.";
@@ -113,7 +114,7 @@ async function reviewFramework(
   if (!initialGuard?.ready()) return notice(changed);
   const owner = ctx.languageClient.sessionForUri(params.uri);
   if (owner?.folder.uri.scheme === "file") {
-    const files = initial.active.packages.flatMap(edge => [edge.runtimeFile, edge.manifest]);
+    const files = frameworkEntryFiles(initial.active.packages);
     inputs.monitor(invalidate => watchFrameworkEntries(owner.folder.uri.fsPath, files, file => {
       const session = ctx.languageClient.sessionForUri(vscode.Uri.file(file));
       return session?.client === owner.client && session.incarnation === owner.incarnation;
@@ -151,6 +152,25 @@ async function reviewFramework(
     });
   }
   const result = await showReview(ctx, cancellation, session, inputs, request, review, intent);
+  if (result === "navigation" && review.status === "assessment" && review.proposed.profile === freeze) {
+    const revision = review.proposed.revision;
+    if (!revision) return retry();
+    const observed = inputs.revision;
+    return inspectRouter(cancellation, freeze, {
+      projectKey: review.projectKey, projectRootUri: review.projectRootUri, activeProfile: review.active.profile,
+    }, {
+      revision,
+      current: async () => {
+        // The inventory is a separate read. Same app/active labels do not
+        // exclude a manifest-only change during the handoff.
+        const fresh = await read(request);
+        const same = inputs.revision === observed && fresh?.status === "assessment"
+          && fresh.evidenceKey === review.evidenceKey && fresh.activeKey === review.activeKey;
+        inputs.dispose();
+        return same;
+      },
+    });
+  }
   if (result === "changed") return retry();
   return result === "recheck" ? result : result === "done";
 }
@@ -158,20 +178,23 @@ async function reviewFramework(
 /** Navigation filters and placement authority do not carry over to rule evidence. */
 export async function reviewRouterRules(
   ctx: ClientContext, cancellation: CancellationTokenSource, session: Session, inputs: Inputs, inventory: RouterMigrationSiteReview,
+  fresh: () => Promise<boolean>,
 ) {
   const request = { ...session.params, compareTo: inventory.target, presentation: "migration" } as const;
   const review = await readReport(ctx, session, inputs, request, cancellation);
   if (!review || review.status === "unavailable") return "unavailable";
-  if (review.status !== "assessment" || review.scope !== "router-only" || review.projectKey !== inventory.projectKey
+  const full = inventory.target === freeze;
+  if (review.status !== "assessment" || review.scope !== (full ? "framework" : "router-only") || review.projectKey !== inventory.projectKey
     || review.projectRootUri !== inventory.projectRootUri || review.active.profile !== inventory.activeProfile
     || review.proposed.profile !== inventory.target || review.proposed.revision !== inventory.targetRevision) return "changed";
-  const outcome = await showReview(ctx, cancellation, session, inputs, request, review);
+  if (full && !await fresh()) return "changed";
+  const outcome = await showReview(ctx, cancellation, session, inputs, request, review, {}, true);
   return outcome === "recheck" ? "changed" : outcome;
 }
 
 async function showReview(
   ctx: ClientContext, cancellation: CancellationTokenSource, session: Session, inputs: Inputs,
-  request: FrameworkReportParams, review: FrameworkReview | FrameworkMigrationReview, intent: Request = {},
+  request: FrameworkReportParams, review: FrameworkReview | FrameworkMigrationReview, intent: Request = {}, fromNavigation = false,
 ): Promise<"changed" | "done" | "navigation" | "recheck"> {
   const { vscode } = ctx;
   const { token } = cancellation;
@@ -179,7 +202,7 @@ async function showReview(
   if (!guard?.ready()) return "changed";
   const subject = [review.active.label, review.proposed?.label].filter(Boolean).join(" → ");
   const rules = review.status === "assessment" && review.scope === "router-only";
-  const items = frameworkReviewItems(vscode, review, guard.unsaved, session.params.uri);
+  const items = frameworkReviewItems(vscode, review, guard.unsaved, session.params.uri, fromNavigation);
   let view: FrameworkView = intent.view ?? "all";
   if (!items[view].length) view = "all";
   const observed = inputs.revision;
@@ -193,7 +216,8 @@ async function showReview(
   };
   while (ready() && !unsynchronizedReviewInput(ctx, session.params.uri)) {
     const focus = { all: "App", packages: "Package imports", file: "Active file", uncertain: "Unresolved and gaps" }[view];
-    const title = rules ? `${review.projectKey} · Router rules · ${review.proposed.label} · read-only` : `${review.projectKey} · ${focus} · ${subject}`;
+    const title = rules ? `${review.projectKey} · Router rules · ${review.proposed.label} · read-only`
+      : `${review.projectKey} · ${focus} · ${subject}${fromNavigation ? " · read-only" : ""}`;
     const placeholder = view === "packages" ? "Search by package, importer or issue · paths do not prove execution" : review.status === "assessment"
       ? "Search current source · unchanged means the two readings agree here"
       : "Select a row for details and source";
@@ -205,7 +229,7 @@ async function showReview(
       delete intent.view;
       return "recheck";
     }
-    if (item.show === "navigation") return "navigation";
+    if (item.show === "navigation") return fromNavigation || await revalidate() ? "navigation" : "changed";
     if (!await revalidate()) return "changed";
     if (item.show) {
       intent.view = view = item.show;

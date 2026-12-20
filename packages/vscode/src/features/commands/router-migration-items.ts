@@ -5,6 +5,7 @@ import type {
 import type { QuickPickItem } from "vscode";
 import type { VscodeApi } from "../../vscode-api.js";
 import { detailPages } from "./router-details.js";
+import { routerName } from "./router-target.js";
 import { activeUrls, entryDestination, urlSample } from "./router-url-entries.js";
 
 type Counts = RouterMigrationReview["totals"];
@@ -122,7 +123,7 @@ export function behavior(label: string, value: RouterMigrationOutcome | null, or
 
 /** Keep the three entry rules together when both original URLs are known.
  * Uncertain, abbreviated and long cases go straight to the full evidence. */
-function entryComparison(row: RouterMigrationEntry, pin: string): string | undefined {
+function entryComparison(row: RouterMigrationEntry, pin: string, proposal: string): string | undefined {
   const { before, after, legacy } = row;
   if (row.omissions.length || row.status !== "changed" || !row.activeProfile
     || !before?.destination || before.href == null || before.address == null
@@ -147,25 +148,26 @@ function entryComparison(row: RouterMigrationEntry, pin: string): string | undef
     entries.push(`${role} ${urlSample(url)}: ${entryDestination(after[field])} → ${entryDestination(legacy[field])}`);
   }
   const text = [
-    `Current source · Active ${row.activeProfile} → #2595 ${pin}`,
+    `Current source · Active ${row.activeProfile} → ${proposal} ${pin}`,
     `Destination: ${entryDestination(before.destination)} → ${entryDestination(after.destination)}`,
     `Rendered href: ${before.href} → ${after.href ?? "—"}`,
     `Written address: ${before.address} → ${after.address ?? "—"}`,
     `Open copy: ${entryDestination(before.copied)} → ${entryDestination(after.copied)}`,
     `Reload: ${entryDestination(before.reload)} → ${entryDestination(after.reload)}`,
     "",
-    "Open active URLs: #2595 → with LegacyUrlSyntax",
+    `Open active URLs: ${proposal} → with LegacyUrlSyntax`,
     ...entries,
   ].join("\n");
   return detailPages(text).length === 1 ? text : undefined;
 }
 
-export function placementItem(vscode: VscodeApi, row: RouterMigrationEntry, pin: string): MigrationItem {
+export function placementItem(vscode: VscodeApi, row: RouterMigrationEntry, pin: string, target: RouterMigrationParams["target"]): MigrationItem {
   const group = statuses.find(([status]) => status === row.status)![1];
   const { source, placement, owner, kind, reason, activeProfile, installedVersion } = row;
   const placementLabel = [owner && !placement?.startsWith(owner + " ") ? owner : null, placement,
     row.placementSource && location(vscode, row.placementSource)].filter(Boolean).join(" · ");
-  const sides = [["Active", row.before], [`#2595 at ${pin}`, row.after], ["With LegacyUrlSyntax", row.legacy]] as const;
+  const proposal = routerName(target);
+  const sides = [["Active", row.before], [`${proposal} at ${pin}`, row.after], ["With LegacyUrlSyntax", row.legacy]] as const;
   const comparison = sides.slice(0, 2).flatMap(([label, value]) => value?.destination
     ? [`${label}: ${value.destination.component} via ${value.destination.match}`] : []).join(" · ");
   const manual = row.manualChecks.filter(check => check !== reason);
@@ -183,7 +185,7 @@ export function placementItem(vscode: VscodeApi, row: RouterMigrationEntry, pin:
     label: singleLine([group, placement || owner || "Project context"].join(" · ")),
     description: placement && owner && !placement.startsWith(owner + " ") ? owner : "",
     detail: singleLine([delta, reason].filter(Boolean).join(" · ")),
-    comparison: entryComparison(row, pin),
+    comparison: entryComparison(row, pin, proposal),
     outcomes: sides.some(([, value]) => value != null)
       ? [
         "Active uses the current source, not a snapshot from before your edits.",
@@ -194,7 +196,7 @@ export function placementItem(vscode: VscodeApi, row: RouterMigrationEntry, pin:
     explanation: [
       [`${group} · ${kind} · ${location(vscode, source)}`, placementLabel && `Owner / placement: ${placementLabel}`,
         row.registration && `Registration: ${location(vscode, row.registration)}`,
-        `Installed router: ${installedVersion ?? "not established"} · Active: ${activeProfile ?? "not established"}`,
+        `Router manifest: ${installedVersion ?? "not established"} · Active: ${activeProfile ?? "not established"}`,
         comparison,
       ].filter(Boolean).join("\n"),
       source?.workspaceDependency && "This site is in a shared workspace dependency. Review it in each importing app.",
@@ -211,7 +213,7 @@ export interface RelatedSource extends QuickPickItem {
 }
 
 /** Never treat a component label or authored URL as a file address. */
-export function relatedSources(vscode: VscodeApi, row: RouterMigrationEntry): RelatedSource[] {
+export function relatedSources(vscode: VscodeApi, row: RouterMigrationEntry, target: RouterMigrationParams["target"]): RelatedSource[] {
   const items: RelatedSource[] = [];
   const add = (label: string, source?: ReviewLocation | null) => {
     if (source) items.push({ label, description: location(vscode, source), source });
@@ -219,7 +221,7 @@ export function relatedSources(vscode: VscodeApi, row: RouterMigrationEntry): Re
   add("Owner", row.ownerSource);
   add("Placement", row.placementSource);
   add("Router registration", row.registration);
-  for (const [name, value] of [["Active", row.before], ["#2595", row.after], ["LegacyUrlSyntax", row.legacy]] as const) {
+  for (const [name, value] of [["Active", row.before], [routerName(target), row.after], ["LegacyUrlSyntax", row.legacy]] as const) {
     if (!value) continue;
     add(`${name} · destination`, value.destination?.declaration);
     add(`${name} · copied link`, value.copied?.declaration);

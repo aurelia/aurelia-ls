@@ -1,6 +1,6 @@
 import path from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { watchFrameworkEntries } from "../../../out/features/commands/framework-entry-watch.js";
+import { frameworkEntryFiles, watchFrameworkEntries } from "../../../out/features/commands/framework-entry-watch.js";
 
 const { watch, realpath } = vi.hoisted(() => ({
   watch: vi.fn<(directory: string, options: { persistent: false }, listener: (event: string, name: string | null) => void) =>
@@ -15,6 +15,18 @@ const pkg = path.join(root, "node_modules", "aurelia");
 const dist = path.join(pkg, "dist");
 const entry = path.join(dist, "index.mjs");
 const other = path.resolve("sibling");
+
+test("withdraw on compared conditional entries, even if they were clean, but never follow a path supplied outside the package", () => {
+  const manifest = path.join(pkg, "package.json");
+  expect([...frameworkEntryFiles([{
+    importer: path.join(root, "main.ts"), specifier: "aurelia", kind: "value", role: "other", mode: "import",
+    status: "resolved", version: "2.0.0-rc.2", name: "aurelia", linked: false, requested: null,
+    manifest, runtimeFile: entry, resolvedFile: null, build: {
+      state: "matched", matches: ["2.0.0-rc.2"], reason: "Selected reference",
+      variantFiles: ["dist/index.dev.mjs", "dist/cjs/index.cjs", "../sibling.js", path.join(other, "external.js")],
+    },
+  }])]).toEqual([entry, manifest, path.join(dist, "index.dev.mjs"), path.join(dist, "cjs/index.cjs")]);
+});
 afterEach(() => {
   watch.mockReset();
   realpath.mockReset();

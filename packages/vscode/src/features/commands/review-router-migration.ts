@@ -14,7 +14,8 @@ import { createRouterGuide } from "./router-guide.js";
 import { showGuideAndReturn } from "./router-guide-return.js";
 import { migrationFilters, type MigrationFilter } from "./router-migration-items.js";
 import { routerPick } from "./router-pick.js";
-import { chooseRouterProject, corrected, discoveryOrigin, type RouterApp } from "./router-project-switch.js";
+import { chooseRouterProject, discoveryOrigin, type RouterApp } from "./router-project-switch.js";
+import { corrected, freeze } from "./router-target.js";
 import { RouterReviewMemory } from "./router-review-memory.js";
 import { readRouterSites, sameRouterInventory, sameRouterSelection } from "./router-review-pages.js";
 import { projectItems } from "./router-site-items.js";
@@ -22,7 +23,7 @@ import { inspectRouterSite, ReviewChanged } from "./router-site-review.js";
 
 const unavailable = "Open a template, script or aurelia.project.json in the Aurelia app to review.";
 const failed = "Aurelia could not review this app's router migration. Check Aurelia Output and retry.";
-const changed = "The source, project or router evidence changed. Run Review Router Migration to #2595 again.";
+const changed = "The source, project or router evidence changed. Review the intended router target again.";
 
 interface Tools {
   memory: RouterReviewMemory;
@@ -36,6 +37,7 @@ type ActiveApp = RouterApp & Pick<RouterMigrationSiteReview, "activeProfile">;
 /** Never carry server ids, cursors, results or guards between reviews. */
 interface Scope {
   target: RouterMigrationParams["target"];
+  handoff?: { revision: string; current(): Promise<boolean> };
   filter: MigrationFilter;
   app?: RouterApp & { activeProfile?: RouterMigrationSiteReview["activeProfile"] };
   applied: boolean;
@@ -56,12 +58,14 @@ export function createRouterMigrationReview(ctx: ClientContext, own: OwnContribu
     return scope.applied;
   };
   return {
+    frozen: projectReviewCommand(ctx, own, failed, cancellation =>
+      review(cancellation, tools, { target: freeze, filter: {}, applied: false })),
     command: projectReviewCommand(ctx, own, failed, cancellation =>
       review(cancellation, tools, { target: corrected, filter: {}, applied: false })),
     // Framework comparison is inspection only. Keep the diff/apply path
     // unreachable there, including after switching app, pin or rechecking.
-    inspect: (cancellation: CancellationTokenSource, target: Scope["target"], app: ActiveApp) =>
-      review(cancellation, { ...tools, compare: null }, { target, app, filter: {}, applied: false }),
+    inspect: (cancellation: CancellationTokenSource, target: Scope["target"], app: ActiveApp, handoff?: Scope["handoff"]) =>
+      review(cancellation, { ...tools, compare: null }, { target, app, handoff, filter: {}, applied: false }),
   };
 }
 
@@ -76,7 +80,7 @@ async function reviewProject(
     if (!token.isCancellationRequested) await vscode.window.showInformationMessage(message);
     return false;
   };
-  const session = projectReviewSession(ctx, cancellation, "Reviewing router migration to #2595");
+  const session = projectReviewSession(ctx, cancellation, "Reviewing router migration");
   const otherApp = { title: "Choose App…" };
   const openGuide = { title: "Open Guide" };
   const document = vscode.window.activeTextEditor?.document;
@@ -130,6 +134,12 @@ async function reviewProject(
     }
     if (scope.app?.activeProfile && scope.app.activeProfile !== first.activeProfile) {
       return notice("The active interpretation changed. Run Review Framework Version again.");
+    }
+    if (scope.handoff) {
+      if (first.targetRevision !== scope.handoff.revision || !await scope.handoff.current() || !session.current()) {
+        return notice("Project inputs changed while opening router sites. Run Review Framework Version again.");
+      }
+      delete scope.handoff;
     }
     scope.app = { projectKey: first.projectKey, projectRootUri: first.projectRootUri };
     const guard = session.guard(first, [first.configuration?.source, ...index.rows.map(site => site.source)]);
@@ -199,7 +209,7 @@ async function reviewProject(
       } else {
         await fresh();
         if (item.action === "rules") {
-          const result = await reviewRouterRules(ctx, cancellation, session, inputs, first);
+          const result = await reviewRouterRules(ctx, cancellation, session, inputs, first, fresh);
           if (result === "changed") throw new ReviewChanged();
           if (result === "unavailable") return await retry("Router rule evidence is unavailable. Recheck the app?");
           if (result === "done") return true;

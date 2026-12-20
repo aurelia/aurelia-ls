@@ -18,6 +18,7 @@ export const AureliaCommand = {
   ReviewBuildProfile: "aurelia.reviewBuildProfile",
   ReviewFramework: "aurelia.reviewFramework",
   PreviewRename: "aurelia.previewRename",
+  ReviewFrozenRouterMigration: "aurelia.reviewFrozenRouterMigration",
   ReviewRouterMigration: "aurelia.reviewRouterMigration",
   RefreshResourceExplorer: "aurelia.refreshResourceExplorer",
   RetryResourceProject: "aurelia.retryResourceProject",

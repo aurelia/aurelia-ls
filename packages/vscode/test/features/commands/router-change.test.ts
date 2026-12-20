@@ -120,11 +120,40 @@ function harness() {
   const tokenSource = cancellation as unknown as import("vscode").CancellationTokenSource;
   const session = projectReviewSession(ctx, tokenSource, "review")!;
   const guard = session.guard(review, [source])!;
-  const run = () => reviewRouterChange(ctx, session, tokenSource, compare, review as unknown as RouterMigrationReview,
-    entry, target, guard.ready);
+  const run = (requested: RouterMigrationEditParams["target"] = target, selected: RouterMigrationEditParams["target"] = requested) =>
+    reviewRouterChange(ctx, session, tokenSource, compare, {
+      ...review, target: selected, targetRevision: selected === target ? review.targetRevision : frozenRevision,
+    } as unknown as RouterMigrationReview, entry, requested, guard.ready);
   return { ctx, active, sibling, owner, watch, progress, cancellation, read, apply, compare, confirm, convert, converted,
     message, picker, open, show, run, vscode };
 }
+
+const frozen = "freeze-5ca34bb1f0";
+const frozenRevision = "5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d";
+
+test.each(["current", "changed before read", "other target", "other revision", "other replay"])(
+  "freeze change keeps the selected pin through the diff and every replay: %s", async mode => {
+    const h = harness();
+    h.read.mockImplementation(async request => ({
+      ...proposal(),
+      target: mode === "other target" || (request.planKey && mode === "other replay") ? target : frozen,
+      targetRevision: mode === "other revision" ? review.targetRevision : frozenRevision,
+    }));
+    const result = await h.run(frozen, mode === "changed before read" ? target : frozen);
+    if (mode === "current") {
+      expect(result).toBe("applied");
+      expect(h.read.mock.calls.map(([p]) => p.target)).toEqual([frozen, frozen, frozen, frozen]);
+      expect(h.confirm.mock.calls[0]?.[1]?.detail).toContain("API freeze at 5ca34bb1f0");
+      expect(h.confirm.mock.calls[0]?.[1]?.detail).not.toContain("#2595");
+      expect(h.picker.mock.calls[0]?.[0].some(item => item.label === "On API freeze")).toBe(true);
+      expect(h.apply).toHaveBeenCalledOnce();
+    } else {
+      expect(result).not.toBe("applied");
+      if (mode === "changed before read") expect(h.read).not.toHaveBeenCalled();
+      expect(h.apply).not.toHaveBeenCalled();
+    }
+  },
+);
 
 test("a clean background manifest open during conversion doesn't withdraw a verified site edit", async () => {
   const h = harness();

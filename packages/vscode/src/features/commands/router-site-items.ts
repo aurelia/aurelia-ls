@@ -3,7 +3,7 @@ import type { VscodeApi } from "../../vscode-api.js";
 import {
   countText, location, placementItem, scopeText, totalsText, type MigrationFilter, type MigrationItem,
 } from "./router-migration-items.js";
-import { corrected } from "./router-project-switch.js";
+import { freeze, previewTarget, routerName } from "./router-target.js";
 import type { RouterGuideTopic } from "./router-guide.js";
 
 export interface SiteIndex {
@@ -16,7 +16,7 @@ function routerBasis(sites: readonly RouterMigrationSite[]) {
   const unknown = installed.delete(null);
   const versions = [...installed].join(", ");
   const incomplete = unknown || sites.some(site => site.omissions.includes("installedVersions"));
-  return versions ? "Router at sites: " + versions + (incomplete ? " · some versions unconfirmed" : "")
+  return versions ? "Router manifests: " + versions + (incomplete ? " · some versions unconfirmed" : "")
     : "No router version reported by navigation sites";
 }
 
@@ -71,7 +71,7 @@ export function projectActions(
 ): MigrationItem[] {
   const { totals, selected, configuration, targetRevision, projectKey, activeProfile } = review;
   const scope = scopeText(filter);
-  const basis = `${projectKey} · Active: ${activeProfile} → #2595 at ${targetRevision.slice(0, 10)}`;
+  const basis = `${projectKey} · Active: ${activeProfile} → ${routerName(review.target)} at ${targetRevision.slice(0, 10)}`;
   const actions: MigrationItem[] = [
     { ...tools[0], description: scope, detail: "Combine status, site kind, file and owner across the project" },
     { ...tools[1], description: projectKey, detail: basis },
@@ -104,8 +104,8 @@ export function projectItems(
   const actions = projectActions(review, filter, placements, marks, limited);
   const filtered = selected.rows !== totals.rows || scopeText(filter) !== "Whole project";
   const active = review.activeProfile === review.target ? "Proposal already active" : `Active: ${review.activeProfile}`;
-  const mode = allowPreview && review.target === corrected ? "" : " · read-only";
-  const title = `${review.projectKey} · #2595 ${review.targetRevision.slice(0, 10)}${mode}`;
+  const mode = allowPreview && previewTarget(review) ? "" : " · read-only";
+  const title = `${review.projectKey} · ${routerName(review.target)} ${review.targetRevision.slice(0, 10)}${mode}`;
   const basis = [active, unsaved && "unsaved", review.configuration?.diagnosticCount && "check configuration",
     limited && "limited search", routerBasis(wholeProject), review.coverage === "open" && "open coverage"].filter(Boolean).join(" · ");
   const summary: MigrationItem = {
@@ -117,8 +117,10 @@ export function projectItems(
   };
   const separator = (label: string): MigrationItem => ({ action: "separator", kind: vscode.QuickPickItemKind.Separator, label });
   const items: MigrationItem[] = [summary, {
-    action: "rules", label: "Review Router Rules", description: "Whole app · read-only",
-    detail: "Check route configuration and rule changes separately, even with no navigation sites.",
+    action: "rules", label: review.target === freeze ? "Review Framework Rules" : "Review Router Rules",
+    description: "Whole app · read-only",
+    detail: review.target === freeze ? "Inspect the full API freeze comparison, including changes outside the router."
+      : "Check route configuration and rule changes separately, even with no navigation sites.",
   }];
   let resume: MigrationItem | undefined;
   if (recovered === "unmatched") {
@@ -155,7 +157,7 @@ export function siteItems(
   hasRelatedSources: boolean, allowPreview = true,
 ) {
   const items: MigrationItem[] = [];
-  if (allowPreview && review.target === corrected) items.push({
+  if (allowPreview && previewTarget(review)) items.push({
     action: "change", label: "Review Change", description: countText(rows.length, "placement"),
     detail: "Check one source edit across every placement or see why it cannot be proposed.",
   });
@@ -175,7 +177,7 @@ export function siteItems(
     });
   }
   items.push({ action: "separator", kind: vscode.QuickPickItemKind.Separator, label: "All placements" },
-    ...rows.map(row => placementItem(vscode, row, review.targetRevision.slice(0, 10))));
+    ...rows.map(row => placementItem(vscode, row, review.targetRevision.slice(0, 10), review.target)));
   items.push({ action: "separator", kind: vscode.QuickPickItemKind.Separator, label: "Review" },
     { action: "manual", label: "Manual Checks", detail: "Review this site's URLs and assumptions" },
     { action: "guide", label: "Open Guide" }, { action: "recheck", label: "Recheck Project" },

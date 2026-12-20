@@ -1,5 +1,6 @@
 import type { FrameworkReview } from "@aurelia-ls/language-server/protocol";
 import type { ReviewItem } from "./framework-review-items.js";
+import { freeze } from "./router-target.js";
 
 type Installation = FrameworkReview["installed"];
 type Edge = FrameworkReview["active"]["packages"][number];
@@ -11,9 +12,12 @@ export function advertised({ versions }: Installation): string {
 
 export function importWarnings(info: Installation, packages: readonly Edge[]): string {
   return [
+    info.freezeEntries && `${info.freezeEntries} JS file${info.freezeEntries === 1 ? "" : "s"} match${info.freezeEntries === 1 ? "es" : ""} only freeze`,
     info.remapped?.length && "Vite may redirect imports",
     packages.some(edge => edge.viteAliasRisk) && "Check possible Vite alias",
-    info.conflicts && `${info.conflicts} JS conflict${info.conflicts === 1 ? "" : "s"}`,
+    info.conflicts && (info.freezeEntries
+      ? `${info.conflicts} import${info.conflicts === 1 ? "" : "s"} differ${info.conflicts === 1 ? "s" : ""} from release`
+      : `${info.conflicts} JS conflict${info.conflicts === 1 ? "" : "s"}`),
     info.preview && "PR build requested",
     info.variantIssues && `${info.variantIssues} other entry file${info.variantIssues === 1 ? "" : "s"} to check`,
     info.multipleCopies.length && `Multiple copies: ${info.multipleCopies.join(", ")}`,
@@ -28,7 +32,7 @@ export function packageSummary(info: Installation, packages: readonly Edge[]): s
   if (issues) return `${advertised(info)} · ${issues}`;
   const runtime = packages.filter(edge => edge.kind !== "type");
   if (!runtime.length || !runtime.every(edge => edge.build?.state === "matched")) return advertised(info);
-  return `${advertised(info)} · Selected JS entries match${info.sharedEntries ? " · shared across releases: " + info.sharedEntries : ""}`;
+  return `${advertised(info)} · Selected JS entries match${info.sharedEntries ? " · shared across builds: " + info.sharedEntries : ""}`;
 }
 
 function implementation({ kind, build }: Edge): string {
@@ -36,7 +40,9 @@ function implementation({ kind, build }: Edge): string {
   switch (build?.state) {
     case "matched":
       return build.matches.length > 1 ? `Selected JS shared by ${build.matches.join(", ")}` : "Selected JS matches";
-    case "conflict": return `JS conflicts with manifest · matches ${build.matches.join(", ")}`;
+    case "conflict": return build.matches.length === 1 && build.matches[0] === freeze
+      ? "Selected JS matches only the API freeze · conflicts with manifest"
+      : `JS conflicts with manifest · matches ${build.matches.join(", ")}`;
     case "unrecognized": return "JS not recognized";
     default: return "JS not verified";
   }
@@ -49,6 +55,7 @@ export function packageItem(edge: Edge, active: string): ReviewItem {
   const declared = edge.version ?? "version unavailable";
   const label = edge.name ?? edge.specifier;
   const basis = implementation(edge);
+  const includesFreeze = edge.build?.matches.includes(freeze);
   const variants = edge.build?.variantIssues;
   const parts = edge.importer.split(/[\\/]/u);
   const lastPackage = parts.lastIndexOf("node_modules");
@@ -68,6 +75,7 @@ export function packageItem(edge: Edge, active: string): ReviewItem {
     `Manifest: ${edge.name ?? "name unavailable"} · ${declared} · ${edge.status}`,
     `Requested: ${request}`,
     basis,
+    includesFreeze && `${freeze} is an unreleased reference. This file does not identify the entire installation.`,
     edge.build?.reason,
     edge.previewRequest && "Check which build is installed. A PR can advertise the version of a different release.",
     `${edge.specifier} (${qualifiers}) from ${edge.importer}`,
