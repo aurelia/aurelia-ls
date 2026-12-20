@@ -54,6 +54,8 @@ export class CheckerExpressionAccessTargetResolution {
   constructor(
     readonly kind: CheckerExpressionAccessTargetResolutionKind,
     readonly targets: readonly CheckerExpressionAccessTarget[],
+    /** A receiver can be known even when no declaration supplies this key. */
+    readonly receiverTypeProductHandle: ProductHandle | null = null,
   ) {}
 
   static exact(target: CheckerExpressionAccessTarget): CheckerExpressionAccessTargetResolution {

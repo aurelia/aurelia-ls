@@ -7,7 +7,7 @@ import {
 import { defineHotDetailSlot } from '../kernel/hot-details.js';
 import { defineProductDetailSlot } from '../kernel/product-details.js';
 import { TemplateDetailDescriptors } from '../template/detail-descriptors.js';
-import { TypeSystemHotDetailDescriptors } from '../type-system/detail-descriptors.js';
+import { TypeSystemDetailDescriptors, TypeSystemHotDetailDescriptors } from '../type-system/detail-descriptors.js';
 import {
   RuntimeExpressionDetailDescriptors,
   RuntimeExpressionHotDetailDescriptors,
@@ -90,6 +90,7 @@ function bindingAccessResolutionReferences(
       resolution.bindingProductHandle,
       resolution.bindingIdentityHandle,
       resolution.scopeProductHandle,
+      resolution.receiverTypeProductHandle,
       ...resolution.targetLinks.flatMap((target) => [
         target.authorityProductHandle,
         target.targetIdentityHandle,
@@ -101,6 +102,7 @@ function bindingAccessResolutionReferences(
         RuntimeExpressionHotDetailDescriptors.TemplateAccessOccurrence,
         resolution.occurrence.detailHandle,
       ),
+      kernelProductDetailReference(TypeSystemDetailDescriptors.TypeShape, resolution.receiverTypeProductHandle),
       ...resolution.targetLinks.flatMap((target) => [
         kernelHotDetailReference(
           TypeSystemHotDetailDescriptors.TypeMember,

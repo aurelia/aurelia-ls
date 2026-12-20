@@ -538,6 +538,36 @@ test('multi-binding names use attribute patterns, but not the outer HTML special
   } finally { f.dispose(); }
 }, 60_000);
 
+test('a member rename cannot turn an untouched fallback into a read or a call on the same receiver', async () => {
+  const peer = '<p>${item.price} ${ticket.discount}</p>';
+  const f = await fixture(peer, 'item = new Quote(); ticket = new Ticket();', `
+    class Quote { [key: string]: number | undefined; price = 42; }
+    class Ticket { discount = 8; }
+  `);
+  try {
+    const origins = [[view, 'price}'], [script, 'price =']] as const;
+    for (const [file, marker] of origins) {
+      expect(f.plan(file, marker, 'discount').edits.map(e => e.oldText)).toEqual(['price', 'price']);
+    }
+    for (const read of ["item['discount']", "item['dis' + 'count']", 'item.discount', 'item?.discount']) {
+      await f.change(view, peer + '<p>${' + read + ' ?? 0}</p>');
+      for (const [file, marker] of origins) {
+        expect(f.plan(file, marker, 'discount'), read + ' from ' + marker)
+          .toMatchObject({ status: 'not-available', reason: 'name-conflict', edits: [] });
+        expect(f.plan(file, marker, 'amount').edits).toHaveLength(2);
+      }
+    }
+    await f.change(view, peer);
+    expect(f.plan(view, 'price}', 'discount').edits).toHaveLength(2);
+    await f.change(script, f.model.replace('[key: string]: number | undefined; price = 42;', 'price() { return 42; }'));
+    await f.change(view, '<p>${item.price()}</p><button click.trigger="item.discount?.()">Apply</button>');
+    for (const file of [view, script]) {
+      expect(f.plan(file, 'price()', 'discount')).toMatchObject({ reason: 'name-conflict', edits: [] });
+      expect(f.plan(file, 'price()', 'amount').edits).toHaveLength(2);
+    }
+  } finally { f.dispose(); }
+}, 90_000);
+
 test('the runtime controller write is not a free member destination on a component', async () => {
   const f = await fixture('<p>${amount} ${row.total}</p>', 'amount = 42; row = { total: 3 };');
   try {

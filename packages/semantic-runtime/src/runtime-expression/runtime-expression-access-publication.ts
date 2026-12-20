@@ -113,6 +113,7 @@ export interface RuntimeBindingExpressionAccessResolutionPublicationInput {
   readonly draft: RuntimeExpressionAccessDraft;
   readonly targetResolution: RuntimeExpressionAccessTargetResolution;
   readonly targetLinks: readonly RuntimeExpressionAccessTargetLink[];
+  readonly receiverTypeProductHandle?: ProductHandle | null;
 }
 
 /** Publish one binding-context target interpretation independently from runtime operation reachability. */
@@ -132,6 +133,7 @@ export function publishRuntimeBindingExpressionAccessResolution(
     input.draft.lexicalLocal,
     input.targetResolution,
     input.targetLinks,
+    input.receiverTypeProductHandle ?? null,
   );
 }
 

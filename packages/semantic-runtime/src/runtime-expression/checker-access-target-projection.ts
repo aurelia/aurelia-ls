@@ -4,6 +4,7 @@ import type { ExpressionAstNode } from '../expression/ast.js';
 import type { BindingScope } from '../configuration/scope.js';
 import { uncommittedScopeCreate } from '../configuration/uncommitted-binding-scope.js';
 import type { KernelStore } from '../kernel/store.js';
+import type { ProductHandle } from '../kernel/handles.js';
 import {
   CheckerTypeMemberProjectionPolicy,
 } from '../type-system/checker-projector.js';
@@ -38,6 +39,7 @@ export class RuntimeCheckerAccessTargetProjection {
   constructor(
     readonly resolution: RuntimeExpressionAccessTargetResolution,
     readonly links: readonly RuntimeExpressionAccessTargetLink[],
+    readonly receiverTypeProductHandle: ProductHandle | null = null,
   ) {}
 }
 
@@ -47,6 +49,7 @@ export function runtimeCheckerAccessTargetProjection(
   return new RuntimeCheckerAccessTargetProjection(
     target.kind,
     target.targets,
+    target.receiverTypeProductHandle,
   );
 }
 

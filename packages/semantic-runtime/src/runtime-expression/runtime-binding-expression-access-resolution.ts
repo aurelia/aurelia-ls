@@ -57,6 +57,8 @@ export class RuntimeBindingExpressionAccessResolution {
     readonly targetResolution: RuntimeExpressionAccessTargetResolution,
     /** Exact or governing target links. */
     readonly targetLinks: readonly RuntimeExpressionAccessTargetLink[],
+    /** Resolution-context receiver, not a fictional target for an absent property. */
+    readonly receiverTypeProductHandle: ProductHandle | null,
   ) {}
 
   get expressionProductHandle(): ProductHandle {
