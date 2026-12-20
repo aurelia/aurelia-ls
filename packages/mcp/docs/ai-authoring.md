@@ -34,8 +34,10 @@ Use this block if the client lists `aurelia_map`. See the [task reference](task-
 - Use `aurelia_framework` with view=build or view=serve for saved Vite
   settings. Static configuration is not proof of what actually ran.
 - For upgrades, inspect `aurelia_framework` first. Compare only the intended
-  target with `aurelia_migration`. For router proposals inspect both the
-  navigation sites and rule changes. Check all placements before editing
+  target with `aurelia_migration`. If navigationCall is offered, inspect
+  both navigation sites and rule changes. Preserve view and compareTo.
+  Neither an RC.2 label nor a single matching file proves a frozen install.
+  Check all placements before editing
   one shared site. Record current links and addresses before replacing them.
 - Use `aurelia_check` on saved files. Check the project after editing code
   that templates use. To compare against existing findings in one session,
