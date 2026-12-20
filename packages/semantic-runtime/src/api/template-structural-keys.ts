@@ -9,6 +9,7 @@ import type { RuntimeBindingExpressionAccessResolution } from '../runtime-expres
 import { readTemplateExpressionParse } from '../template/expression-parse-product.js';
 import { resourceLocalAuthoredTemplateExpressionParses } from '../template/runtime-resource-ownership.js';
 import { checkerPropertySymbol, checkerSymbolValueType } from '../type-system/checker-node-helpers.js';
+import { checkerNumberIndexValueType } from '../type-system/checker-related-types.js';
 import { TypeSystemHotDetails } from '../type-system/product-details.js';
 import { describeAddress, sourceReferenceForParserSpan, sourceReferenceForProjectTsNode, type SemanticSourceReference } from './source-reference.js';
 
@@ -55,19 +56,24 @@ export function* templateStructuralKeys(
         return key != null && owns(sourceReferenceForProjectTsNode(emission.project, key));
       });
       if (row && !args) {
-        const reads = (type: ts.Type) => alternatives(type).some(t => {
-          const property = checkerPropertySymbol(checker, t, name);
+        const reads = (type: ts.Type, owner = checker) => alternatives(type).some(t => {
+          const property = checkerPropertySymbol(owner, t, name);
           return property && matches(property);
         });
         if (alternatives(valueType).some(type => {
-          const item = checker.getIndexTypeOfType(type, ts.IndexKind.Number);
+          const item = checkerNumberIndexValueType(checker, type);
           return item && reads(item);
         }) || carrier.declarations.some(declaration => {
           // TS can choose just the first structurally identical initializer
           // for the array element type. Each record still supplies its own key.
           if (!ts.isPropertyDeclaration(declaration) && !ts.isPropertyAssignment(declaration)) return false;
           const init = declaration.initializer && unwrapExpression(declaration.initializer);
-          return init && ts.isArrayLiteralExpression(init) && init.elements.some(element => reads(checker.getTypeAtLocation(element)));
+          if (!init || !ts.isArrayLiteralExpression(init)) return false;
+          const owner = emission.typeSystem.forSourceFile(declaration.getSourceFile().fileName);
+          return init.elements.some(element => {
+            const type = owner.readProgramTypeAtLocation(element);
+            return type && reads(type, owner.checker);
+          });
         })) yield { kind: 'row', source: row.key, definitionName: row.definitionName } as const;
       }
       if (!args) continue;
