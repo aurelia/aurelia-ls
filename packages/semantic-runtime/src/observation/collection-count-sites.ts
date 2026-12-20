@@ -14,6 +14,7 @@ import {
   RuntimeExpressionAccessTargetResolution, RuntimeExpressionAccessTracking, RuntimeExpressionExecutionQualifierKind,
 } from '../runtime-expression/runtime-expression-access-use.js';
 import { RuntimeOperationRealization, runtimeOperationMayBeReached } from '../runtime-expression/runtime-operation.js';
+import { bindingExpressionAstForProduct } from '../template/expression-parse-product.js';
 import { HydrateTemplateControllerInstruction, TemplateBindingMode } from '../template/instruction-ir.js';
 import { TemplateProductDetails } from '../template/product-details.js';
 import { RuntimeControllerCreationKind, type RuntimeControllerFrame } from '../template/runtime-controller.js';
@@ -24,6 +25,8 @@ import { templateControllerCaseHasExactMatchDomain, templateControllerValuePrope
 import { isRuntimeArrayInstanceType } from '../type-system/checker-collection-types.js';
 import { literalPropertyKeyForExpression } from '../type-system/expression-access-target.js';
 import { readCheckerTypeShapeByProductHandle } from '../type-system/checker-type-shape-access.js';
+import { TypeSystemHotDetails } from '../type-system/product-details.js';
+import type { BatchEdits, NestedBatchWrites } from './nested-index-batch.js';
 import { countCollection } from './collection-count.js';
 import { ComputedObservationDependencyMode } from './computed-observation.js';
 import { ComputedObserverSourceTriggerKind, type ComputedObserverSource, type ComputedObserverSourceProjectResult } from './computed-observer-source.js';
@@ -74,7 +77,7 @@ function getterCount(store: Store, getter: ComputedObserverSource) {
 
 // A controller's condition belongs to its parent, not the view it creates.
 // Only cross the synthetic boundary of a real, re-evaluable Aurelia if.
-function conditionalOwner(store: Store, frame: RuntimeControllerFrame): RuntimeControllerFrame | null {
+function conditionalOwner(store: Store, frame: RuntimeControllerFrame) {
   const parent = frame.parent;
   if (frame.creationKind !== RuntimeControllerCreationKind.SyntheticView || parent?.instructionProductHandle == null
     || parent.instructionProductHandle !== frame.syntheticOwnerInstructionProductHandle) return null;
@@ -82,8 +85,9 @@ function conditionalOwner(store: Store, frame: RuntimeControllerFrame): RuntimeC
   if (!(instruction instanceof HydrateTemplateControllerInstruction)
     || frameworkTemplateControllerSemanticsForInstruction(store, instruction)?.controllerName !== BuiltInTemplateControllerName.If
     || templateControllerCaseHasExactMatchDomain(store, instruction)) return null;
-  const mode = templateControllerValuePropertyBinding(store, instruction)?.bindingMode;
-  return mode === TemplateBindingMode.ToView || mode === TemplateBindingMode.TwoWay ? parent.parent : null;
+  const binding = templateControllerValuePropertyBinding(store, instruction);
+  return parent.parent && (binding?.bindingMode === TemplateBindingMode.ToView || binding?.bindingMode === TemplateBindingMode.TwoWay)
+    ? { owner: parent.parent, condition: binding.expressionProductHandle } : null;
 }
 
 // The runtime treats canonical integer keys as indices. A dynamic key
@@ -103,6 +107,7 @@ export function collectCollectionSites(
   resource: TemplateResourceRuntimeAnalysisEmission,
   workspaceRootDir: string,
   computed: ComputedObserverSourceProjectResult,
+  nestedBatchWrites: NestedBatchWrites,
 ): SemanticFrameworkObservation[] {
   const rules = resource.compilation.compilerWorld.frameworkRules;
   const countRule = rules?.find(r => r.id === 'collection-count-resubscribe');
@@ -131,9 +136,19 @@ export function collectCollectionSites(
   }
   const byDetail = new Map(resolutions.map(row => [row.detailHandle, row]));
   const receivers = new Map<ProductHandle, ReceiverIndex>();
+  const openings = new Map<ProductHandle, BatchEdits>();
   for (const row of resolutions) {
     if (row.contextKind !== RuntimeBindingExpressionAccessContextKind.SourceValue
       || row.targetResolution !== RuntimeExpressionAccessTargetResolution.Exact) continue;
+    // Match the exact field driving this if, not another batch in the
+    // project or another component's field with the same spelling.
+    if (nestedBatchWrites.size && row.occurrence.expression.$kind === 'AccessScope'
+      && bindingExpressionAstForProduct(store, row.expressionProductHandle) === row.occurrence.expression) {
+      const member = row.targetLinks[0]?.targetTypeMemberHandle;
+      const declarations = member && store.readHotDetail(TypeSystemHotDetails.TypeMember, member)?.carrier?.declarations;
+      const opening = declarations?.length === 1 && nestedBatchWrites.get(declarations[0]!);
+      if (opening) openings.set(row.expressionProductHandle, opening);
+    }
     let index = receivers.get(row.bindingProductHandle);
     if (!index) {
       index = new Map<ExpressionAstNode, RuntimeBindingExpressionAccessResolution>();
@@ -144,7 +159,7 @@ export function collectCollectionSites(
 
   const persistent = new Set<string>();
   const projected = new Set<IdentityHandle>();
-  const sites: { key: string | null; row: SemanticFrameworkObservation }[] = [];
+  const sites: { key: string | null; row: SemanticFrameworkObservation; opening?: SemanticFrameworkObservation['state'] }[] = [];
   for (const use of uses) {
     if (use.resolutionHandle == null) continue;
     const resolution = byDetail.get(use.resolutionHandle);
@@ -205,7 +220,7 @@ export function collectCollectionSites(
       || q.kind === RuntimeExpressionExecutionQualifierKind.ConditionalFalseArm
       || q.kind === RuntimeExpressionExecutionQualifierKind.ShortCircuitRightHandSide);
     const parent = conditionalOwner(store, frame);
-    const key = JSON.stringify([(parent ?? frame).productHandle, property, path]);
+    const key = JSON.stringify([(parent?.owner ?? frame).productHandle, property, path]);
     if (!branch && !parent) {
       if (use.executionQualifiers.every(q => q.kind === RuntimeExpressionExecutionQualifierKind.RuntimeReceiverGuard)) {
         persistent.add(key);
@@ -215,7 +230,13 @@ export function collectCollectionSites(
     const indexed = property !== 'length' && property !== 'size';
     const rule = indexed ? indexRule : countRule;
     if (!rule) continue;
-    sites.push({ key, row: indexed
+    let opening: SemanticFrameworkObservation['state'] | undefined;
+    if (indexed && parent?.condition && openings.has(parent.condition) && expression.$kind === 'AccessKeyed') {
+      const field = receivers.get(use.ownerProductHandle)?.get(expression.object)?.targetLinks[0]?.targetTypeMemberHandle;
+      const declarations = field && store.readHotDetail(TypeSystemHotDetails.TypeMember, field)?.carrier?.declarations;
+      if (declarations?.length === 1) opening = openings.get(parent.condition)?.get(declarations[0]!);
+    }
+    sites.push({ key, opening, row: indexed
       ? observeRule(site, rule,
         subject + ': after the last listener leaves, a restored item can be missed. The screen may show one item while an edit changes another.',
         subject + ': the first listener refreshes the comparison value on subscription. A second listener during a batch can still see an interim item.')
@@ -224,5 +245,17 @@ export function collectCollectionSites(
         subject + ': if this is the last listener, a mutation while unobserved can leave the display stale on the first change back.'),
     });
   }
-  return sites.filter(site => site.key == null || !persistent.has(site.key)).map(site => site.row);
+  return sites.flatMap(({ key, row, opening }) => {
+    if (key == null || !persistent.has(key)) return [row];
+    if (!opening) return [];
+    // The existing listener prevents a sole-reader restart. It does not
+    // give a peer that opens mid-batch a separate comparison baseline.
+    const known = row.state === 'known' && opening === 'known';
+    return [{
+      ...row, state: known ? 'known' : 'unknown', value: 'nested-batch-peer',
+      message: known
+        ? 'If another reader stays active and a nested batch opens this binding on a temporary item, it can still display that item after the original returns.'
+        : 'Check the runtime and nested batch behavior before relying on an additional reader of this index.',
+    }];
+  });
 }

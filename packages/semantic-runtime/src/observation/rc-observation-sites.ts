@@ -7,6 +7,7 @@ import { readImportedExportName, readSourceImportBindings } from '../evaluation/
 import { unwrapExpression } from '../evaluation/ts-syntax.js';
 import { serviceProviderContradicted } from '../framework/service-provider.js';
 import { checkerLocalSymbol } from '../type-system/checker-node-helpers.js';
+import { hasNestedIndexWitness } from '../framework/release-rules.js';
 import type { SemanticFrameworkObservation, SemanticFrameworkSelection } from '../framework/versions.js';
 import type { ProductDetailReadView } from '../kernel/product-details.js';
 import { authoredSourceAddressForAnchorHandle } from '../kernel/source-address.js';
@@ -26,6 +27,7 @@ import { ComputedObservationDependencyMode, ComputedObservationMemberKind } from
 import {
   AURELIA_COMPUTED_DECORATOR_MODULES, configuredGetterSelector, observationDecorators, readComputedDependency, type ComputedDecoratorRead,
 } from './computed-observation-recognition.js';
+import { collectBatchOpenings, type NestedBatchWrites } from './nested-index-batch.js';
 import { closedObservationOptions, hasObservationOwner, observationImport } from './rc-observation-authority.js';
 import { observeRule, type ObservationSite } from './release-observation.js';
 import { watchCountReads } from './rc-watch-counts.js';
@@ -62,6 +64,8 @@ function watchToken(
     ? { token: receiver.arguments[0]!, resolver: receiver.expression, stable } : null;
 }
 
+type BatchState = SemanticFrameworkObservation['state'];
+
 /** Static API/declaration changes, not claims that an app executes the calls.
  * Read only the participating project and its captured framework evidence. */
 export function collectRcObservationSites(
@@ -70,8 +74,10 @@ export function collectRcObservationSites(
   framework: SemanticFrameworkSelection,
   effects: RuntimeEffectProjectResult,
   store: KernelStoreReadView & ProductDetailReadView,
-): SemanticFrameworkObservation[] {
+): { rows: SemanticFrameworkObservation[]; nestedBatchWrites: NestedBatchWrites } {
   const rows: SemanticFrameworkObservation[] = [];
+  const nestedBatchWrites = new Map<ts.Declaration, Map<ts.Declaration, BatchState>>();
+  const witnessed = hasNestedIndexWitness(framework, project.projectConfiguration.frameworkProfile);
   const watches = new Map<string, Map<number, RuntimeEffect>>();
   let paths: ReadonlyMap<string, string> | undefined;
   for (const effect of effects.readEffects()) {
@@ -95,6 +101,7 @@ export function collectRcObservationSites(
     const calls = watches.get(canonicalTypeSystemPath(file.fileName));
     const standard = !project.compilerOptions.optionsForFile(file.fileName).experimentalDecorators;
     const imports = new Map<ts.ImportDeclaration, boolean>();
+    const batches = new Map<ts.ArrowFunction, BatchState>();
 
     function record(
       node: ts.Node,
@@ -104,7 +111,7 @@ export function collectRcObservationSites(
       enabled: string,
       open?: string,
       site: Pick<ObservationSite, 'start' | 'end'> = { start: node.getStart(), end: node.end },
-    ): void {
+    ): BatchState | undefined {
       const rule = framework.rules.find(r => r.id === id);
       const declaration = observationImport(api, checker);
       if (rule == null || declaration == null) return;
@@ -115,7 +122,9 @@ export function collectRcObservationSites(
         if (!imports.get(declaration)) open = 'Check the runtime package at this import before relying on its behavior.';
       }
       const loc = { filePath: path.resolve(project.rootDir, node.getSourceFile().fileName), start: site.start, end: site.end };
-      rows.push(observeRule(loc, rule, disabled, enabled, open));
+      const row = observeRule(loc, rule, disabled, enabled, open);
+      rows.push(row);
+      return row.state;
     }
 
     function decoratorSite(
@@ -200,9 +209,19 @@ export function collectRcObservationSites(
       if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
         const api = readImportedExportName(node.expression, bindings, apiNames);
         if (api === 'batch' && ts.isCallExpression(node) && node.arguments.length === 1) {
-          record(node.expression, node.expression, 'batch-notifications',
+          const state = record(node.expression, node.expression, 'batch-notifications',
             'Batched edits can affect later updates. After deleting a repeated item, a later append can fail with AUR0814.',
             'A batch closes its change records before subsequent updates. An inner batch may still deliver before the outer batch ends.');
+          const callback = unwrapExpression(node.arguments[0]!);
+          if (state && ts.isArrowFunction(callback) && !callback.modifiers?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword)) {
+            const enclosing = ts.findAncestor(node, ts.isFunctionLike);
+            if (enclosing && ts.isArrowFunction(enclosing)) {
+              const outer = batches.get(enclosing);
+              if (outer) collectBatchOpenings(node, callback, enclosing, checker, nestedBatchWrites,
+                witnessed && state === 'known' && outer === 'known' ? 'known' : 'unknown');
+            }
+            batches.set(callback, state);
+          }
         }
         if (api != null && (ts.isCallExpression(node) ? queueFunctions.has(api) : api === 'TaskQueueAggregateError')) {
           record(node.expression, node.expression, 'queue-configuration',
@@ -217,7 +236,7 @@ export function collectRcObservationSites(
     }
     visit(file);
   }
-  return rows;
+  return { rows, nestedBatchWrites };
 }
 
 /** A bound built-in Show or Hide, not a local namesake or static attribute.

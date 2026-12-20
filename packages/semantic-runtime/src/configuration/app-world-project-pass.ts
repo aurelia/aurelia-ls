@@ -466,6 +466,7 @@ export class AureliaAppWorldProjectEmission {
   /** Observations read only committed products. Normal editing and AOT need not enumerate sites. */
   get framework(): SemanticFrameworkSelection {
     const dir = this.project.workspaceRootDir;
+    const runtimeSites = collectRcObservationSites(this.project, this.typeSystem, this.preTemplate.framework, this.runtimeEffects, this.store);
     return {
       ...this.preTemplate.framework,
       observations: [
@@ -477,7 +478,7 @@ export class AureliaAppWorldProjectEmission {
         ...collectElementDefineTypeSites(this.typeSystem, this.preTemplate.framework),
         ...collectCompilerApiSites(this.typeSystem, this.preTemplate.framework),
         ...collectDecoratorTypeSites(this.typeSystem, this.preTemplate.framework),
-        ...collectRcObservationSites(this.project, this.typeSystem, this.preTemplate.framework, this.runtimeEffects, this.store),
+        ...runtimeSites.rows,
         ...collectPreprocessHostSites(this.typeSystem, this.preTemplate.framework),
         ...collectPortalCallbackTypeSites(this.typeSystem, this.preTemplate.framework),
         ...collectHydrationSites(this.project, this.typeSystem, this.preTemplate.framework),
@@ -497,7 +498,7 @@ export class AureliaAppWorldProjectEmission {
           ...collectReactivityObservations(this.store, resource, dir),
           ...collectLifecycleSites(this.store, resource, dir),
           ...collectKeyedMethodSites(this.store, resource, dir),
-          ...collectCollectionSites(this.store, resource, dir, this.computedObserverSources),
+          ...collectCollectionSites(this.store, resource, dir, this.computedObserverSources, runtimeSites.nestedBatchWrites),
           ...collectLinkedElseObservations(this.store, resource, dir),
           ...collectOptionalAncestorObservations(this.store, resource, dir),
         ]),

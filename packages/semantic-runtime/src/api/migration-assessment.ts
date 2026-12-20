@@ -113,7 +113,7 @@ const guides = new Map<string, Guide>([
     'With one item, write through the binding beyond the end. Verify the destination, the intervening slots and the rendered rows. Test shrinkage separately.']],
   ['batch-notifications', ['bindings', 'Updates after a batch',
     'The first operation after a batch can reuse stale collection changes. A nested batch also has its own delivery boundary.',
-    'Remove an item in a batch, then append twice outside it. Check row content and order after each operation, and verify any nested flush separately.']],
+    'Remove an item in a batch, then append twice outside it. Check row order. If a nested batch reopens an editor, check unchanged array-index readings too and verify the saved record.']],
   ['computed-getter-options', ['bindings', 'Computed getter dependencies',
     'Calling the decorator with no arguments differs from explicitly disabling tracking. A function in deps differs from a shorthand selector on older runtimes.',
     'Read the getter through a binding. Change the selected dependency, then an incidental read. Check the first update and any startup error.']],
@@ -514,9 +514,15 @@ function readings(
   return texts.join(' / ');
 }
 
+const batchPeerGuide: Guide = ['bindings', 'Second reader of an array index during a batch',
+  'An input can display an interim item while an edit changes the restored item. Switching versions is not a proven fix.',
+  'Keep the other reader active. Open this binding in an inner batch, restore the original item before the outer batch ends, then compare the display and saved records. Repeat in separate steps.'];
+
 function siteRow(id: string, site: Site): SemanticMigrationRow {
   const { active, target, source, rule, beforeChanges, afterChanges, equal } = site;
-  const [area, title, consequence, review] = guide(rule);
+  const peer = rule === 'array-index-resubscribe'
+    && [...active, ...target].every(row => row.value === 'nested-batch-peer');
+  const [area, title, consequence, review] = peer ? batchPeerGuide : guide(rule);
   const multiple = active.length > 1 || target.length > 1;
   let status: SemanticMigrationStatus;
   let why: string;
@@ -535,7 +541,7 @@ function siteRow(id: string, site: Site): SemanticMigrationRow {
     why = consequence;
   } else if (equal.length === active.length) {
     status = 'unchanged';
-    why = 'The observed semantic values match. This does not establish compatibility beyond this rule and site.';
+    why = peer ? consequence : 'The observed semantic values match. This does not establish compatibility beyond this rule and site.';
   } else {
     status = 'unknown';
     why = 'No confirmed comparison for these observations.';
