@@ -1,4 +1,3 @@
-import { statSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { isRouterEditTarget } from "@aurelia-ls/semantic-runtime";
 import { ErrorCodes, ResponseError } from "vscode-languageserver/node";
@@ -118,14 +117,6 @@ export async function handleRouterMigrationEdit(
   if (!workspaceEdit) return refuse(mapped.failures.join(" "));
   const problem = await projectEditTargetProblem(ctx, operation, { projectKey, projectRootDir: scope.projectRootDir }, workspaceEdit);
   if (problem) return refuse(problem);
-  // Distinct hard-link names survive realpath and can make a one-site change affect a sibling file.
-  if (workspaceEdit.aureliaWorkspaceEditTransaction?.documents[0]?.physicalPath != null) {
-    try {
-      if (statSync(span.filePath).nlink !== 1) return refuse("The file has other hard links. A one-site change cannot be guaranteed.");
-    } catch {
-      return refuse("The target file is no longer available.");
-    }
-  }
 
   // The transaction authenticates only the edited document. Bind the independent
   // unedited input proof, all mounts and the Worker generation on every replay.
