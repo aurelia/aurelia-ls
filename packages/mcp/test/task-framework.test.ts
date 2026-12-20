@@ -122,6 +122,7 @@ test('framework task leads with project-wide sites, keeps rule gaps and binds it
   const shared = { ...conflict, build: { ...build, matches: ['2.0.0-rc.1', freeze] } };
   const typeEdge = {
     ...edge, kind: 'type' as const, runtimeFile: null, declarationIssues: ['dist/types/leaf.d.ts'],
+    freezeDifferences: ['dist/types/index.d.ts'],
   };
   const mixed = { runtime: { frameworkReport: () => ({ ...evidence, value: {
     ...evidence.value, active: { ...selection, packages: [frozen, shared, { ...frozen, importer: filePath }, typeEdge] },
@@ -134,11 +135,18 @@ test('framework task leads with project-wide sites, keeps rule gaps and binds it
       guidance: expect.stringContaining('File matches never select the freeze'),
     });
     expect(report.text).toContain('Other JS checked (relative to package.json): dist/cjs/index.cjs');
+    expect(report.text).toContain('Build vs published 2.0.0-rc.2: Different build.');
+    expect(report.text).toContain('Missing or different from ' + freeze + ' (relative to package.json): dist/types/index.d.ts');
     expect(report.text).toContain('dist/types/leaf.d.ts. Check the type selected at the importer, separately from JS.');
     expect(report.text).toContain('Type only; not a runtime selection.');
     expect(report.text).toContain('Build: matched [2.0.0-rc.1, ' + freeze + ']');
     expect(report.text).toContain('frameworkProfile to "' + freeze + '"');
   }
+  const firstDifference = frameworkTask(mixed, 'app', { ...install, page: { size: 1 } });
+  expect(firstDifference.answer.value).toMatchObject({
+    installed: { differentFromFreeze: ['aurelia'] },
+    active: { packages: [typeEdge] },
+  });
 
   // A match is still an observation about the analyzer's path. Do not
   // promote it to a claim about what Vite will actually load or run.
