@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, onTestFinished, test } from 'vitest';
 
+import { stageDispatchHistory } from '../../../scripts/application-histories/dispatch.mjs';
 import { stageDispatch } from '../../../scripts/release-versions-dispatch.mjs';
 import { semanticRuntimeAnalysisReceiptFor } from '../src/api/analysis-receipt.js';
 import { assessFrameworkMigration } from '../src/api/migration-assessment.js';
@@ -13,7 +14,7 @@ const app = 'dispatch-counter';
 const provider = '@dispatch/shift';
 const dependency = (name: string) => realpathSync(path.resolve(import.meta.dirname, '../node_modules/@aurelia', name));
 
-test('only the linked reader joins a peer opening to edits in its own controller, through saves and rollback', async () => {
+function workspace() {
   const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'linked-batch-')));
   onTestFinished(() => rmSync(base, { recursive: true, force: true }));
   const modules = path.join(base, 'node_modules/@aurelia');
@@ -21,6 +22,11 @@ test('only the linked reader joins a peer opening to edits in its own controller
   for (const name of ['runtime-html', 'runtime']) {
     symlinkSync(dependency(name), path.join(modules, name), process.platform === 'win32' ? 'junction' : 'dir');
   }
+  return base;
+}
+
+test('only the linked reader joins a peer opening to edits in its own controller, through saves and rollback', async () => {
+  const base = workspace();
   const h = stageDispatch(base);
   h.start('linked');
   h.save('itinerary');
@@ -93,4 +99,53 @@ test('only the linked reader joins a peer opening to edits in its own controller
   } finally {
     runtime.retireWorkspaceIncarnation();
   }
+}, 90_000);
+
+test('the consumer follows a renamed workspace provider without claiming its sources or trusting a declaration sibling', async () => {
+  const h = stageDispatchHistory(workspace());
+  const runtime = await createSemanticRuntime({ workspaceRoot: h.root });
+  const view = (entry: string) => path.join(path.dirname(entry), 'shift.html');
+  const report = () => runtime.frameworkReport({ projectKey: app, compareTo: FREEZE_PROFILE });
+  const rows = () => assessFrameworkMigration(report()).rows.filter(row => row.rule === 'array-index-resubscribe');
+  const expectProvider = (entry: string) => {
+    const filePath = view(entry);
+    const start = readFileSync(filePath, 'utf8').indexOf('trips[0]');
+    expect(start).toBeGreaterThan(0);
+    expect(rows()).toMatchObject([{ source: { filePath, start, end: start + 'trips[0]'.length }, status: 'unchanged' }]);
+  };
+  try {
+    expectProvider(h.entry);
+    const held = semanticRuntimeAnalysisReceiptFor(report())!;
+    h.apply('night');
+    expect(held.isCurrent()).toBe(false);
+    expectProvider(h.night);
+    h.apply('rekey');
+    expectProvider(h.night);
+    const { emission } = await runtime.openApp({ projectKey: app, analysisDepth: 'binding-observation' });
+    const origin = emission.evaluation.packageOriginForModuleKey(h.night);
+    expect(origin?.packageInstance.name).toBe('@dispatch/relief');
+    expect(origin?.directImports.map(edge => edge.moduleSpecifier)).toEqual([provider]);
+    expect(emission.project.sourceOwnership.admissionForHostPath(h.night)).toBeNull();
+    const revision = semanticRuntimeAnalysisReceiptFor(report())!;
+    h.apply('repair');
+    expect(revision.isCurrent()).toBe(false);
+    expectProvider(h.night);
+
+    // The checker can still find the old JS beside a declarations target.
+    // It must not be used for a different or absent runtime entry.
+    const manifest = path.join(path.dirname(h.night), 'package.json');
+    const original = readFileSync(manifest, 'utf8');
+    const write = (target: string) => writeFileSync(manifest, JSON.stringify({
+      ...JSON.parse(original), exports: { types: './index.d.ts', import: target },
+    }));
+    write('./missing.js');
+    expect(rows()).toMatchObject([{ status: 'gap' }]);
+    writeFileSync(path.join(path.dirname(h.night), 'another.js'), 'export class Shift {}');
+    write('./another.js');
+    expect(rows()).toMatchObject([{ status: 'gap' }]);
+    writeFileSync(manifest, original);
+    expectProvider(h.night);
+    h.apply('day');
+    expectProvider(h.entry);
+  } finally { runtime.retireWorkspaceIncarnation(); }
 }, 90_000);

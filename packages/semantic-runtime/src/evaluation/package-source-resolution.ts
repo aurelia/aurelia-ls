@@ -216,6 +216,16 @@ export class EvaluationPackageSourceResolver {
         : packageBoundaryEvaluationModuleSourceResolution();
     }
 
+    const logicalFile = path.resolve(resolvedModuleOriginalPath(resolved) ?? resolvedFileName);
+    // The checkout folder may be linked under the old package name. Verify
+    // the actual ES entry first; a TS path, subpath or declaration alone
+    // cannot substitute the new name for the old import.
+    const alias = packageInstance != null
+      && packageSourceScope === ResolvedEvaluationModuleSourceScope.ExternalDependency
+      && !authoredCompilerPathSource && resolutionMode === ts.ModuleKind.ESNext
+      && moduleSpecifier !== packageInstance.name
+      && packageNameForBareModuleSpecifier(moduleSpecifier) === moduleSpecifier
+      && this.isLinkedWorkspaceEntry(fromAbsolute, moduleSpecifier, packageInstance, logicalFile, physicalFileName);
     if (!this.shouldAdmitResolvedSource(
       fromPackageOrigin,
       physicalFileName,
@@ -224,6 +234,7 @@ export class EvaluationPackageSourceResolver {
       packageSourceScope,
       authoredCompilerPathSource,
       resolutionMode,
+      alias,
     )) {
       return fromPackageOrigin != null || packageInstance != null
         ? packageBoundaryEvaluationModuleSourceResolution()
@@ -235,11 +246,11 @@ export class EvaluationPackageSourceResolver {
     if (packageInstance != null) {
       const directImport = packageSourceScope === ResolvedEvaluationModuleSourceScope.ExternalDependency
         && resolutionMode === ts.ModuleKind.ESNext
-        && packageNameForBareModuleSpecifier(moduleSpecifier) === packageInstance.name
+        && (alias || packageNameForBareModuleSpecifier(moduleSpecifier) === packageInstance.name)
         && /\.[cm]?js$/u.test(physicalFileName)
         ? {
           containingFile: fromAbsolute, moduleSpecifier,
-          logicalRuntimePath: path.resolve(resolvedModuleOriginalPath(resolved) ?? resolvedFileName),
+          logicalRuntimePath: logicalFile,
         }
         : null;
       this.originIndex.remember(modulePath, physicalFileName, packageInstance, packageSourceScope!, null, directImport);
@@ -466,6 +477,7 @@ export class EvaluationPackageSourceResolver {
     packageSourceScope: ResolvedEvaluationModuleSourceScope | null,
     authoredCompilerPathSource: boolean,
     resolutionMode?: ts.ResolutionMode,
+    linkedEntry = false,
   ): boolean {
     const confinedPathSpecifier = isPackageConfinedPathSpecifier(moduleSpecifier);
     const packageImportSpecifier = moduleSpecifier.startsWith('#');
@@ -494,7 +506,7 @@ export class EvaluationPackageSourceResolver {
     const root = packageInstance.physicalRootDir;
     const conventionalSource = (authoredCompilerPathSource || this.sourceLayout.shouldAdmitExternalSource(root))
       && isAuthoredPackageSourceModule(resolvedFileName, root);
-    if (!conventionalSource
+    if (!conventionalSource && !linkedEntry
       && !this.isWorkspacePackageSource(fromPackageOrigin, packageInstance, moduleSpecifier, resolvedFileName, resolutionMode)) {
       return false;
     }
@@ -508,6 +520,28 @@ export class EvaluationPackageSourceResolver {
       return false;
     }
     return !confinedPathSpecifier;
+  }
+
+  private isLinkedWorkspaceEntry(
+    from: string,
+    specifier: string,
+    instance: ResolvedPackageInstance,
+    logicalFile: string,
+    physicalFile: string,
+  ): boolean {
+    if (!this.workspacePackageSource || !/\.[cm]?js$/u.test(physicalFile)) return false;
+    const root = instance.physicalRootDir;
+    const locator = this.externalPackageRootForBareSpecifier(from, specifier);
+    if (locator == null || !isHostPathWithin(logicalFile, locator)
+      || evaluationModuleHostPathKey(locator) === evaluationModuleHostPathKey(root)
+      || evaluationModuleHostPathKey(this.fileSystem.realpath(locator)) !== evaluationModuleHostPathKey(root)) return false;
+    const manifest = this.sourceLayout.readPackageManifest(root);
+    if (!manifest || manifest.name !== instance.name || !instance.name) return false;
+    const target = simplePackageImportTarget(manifest, instance.name);
+    if (!target?.startsWith('./') || !/\.[cm]?js$/u.test(target)
+      || evaluationModuleHostPathKey(path.resolve(locator, target)) !== evaluationModuleHostPathKey(logicalFile)
+      || evaluationModuleHostPathKey(path.resolve(root, target)) !== evaluationModuleHostPathKey(physicalFile)) return false;
+    return this.isWorkspacePackageSource(null, instance, instance.name, physicalFile, ts.ModuleKind.ESNext);
   }
 
   /** A linked workspace can ship JS and templates outside src/. Require exact
