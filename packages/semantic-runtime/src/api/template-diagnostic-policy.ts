@@ -49,7 +49,7 @@ import {
   RuntimeRendererIssueKind,
 } from '../template/runtime-renderer-issue.js';
 import { TypeSystemProductDetails } from '../type-system/product-details.js';
-import { checkerTypeShapeHasUnresolvedBase } from '../type-system/checker-related-types.js';
+import { checkerTypeShapeHasUnresolvedBase, checkerTypeShapeIsDefinitelyNullish } from '../type-system/checker-related-types.js';
 import {
   CheckerTypeMemberKind,
   CheckerTypeShapeKind,
@@ -154,7 +154,9 @@ export function cursorDiagnosticRows(
     )];
   }
   if (selectedMember == null) {
-    if (checkerTypeShapeHasUnresolvedBase(ownerType)) return [];
+    // No property lookup takes place on a null receiver. Strict-mode failures
+    // belong to the runtime-expression check; optional access may be valid.
+    if (checkerTypeShapeHasUnresolvedBase(ownerType) || checkerTypeShapeIsDefinitelyNullish(ownerType)) return [];
     return [missingMemberDiagnostic(
       source,
       selectedMemberName,
@@ -1141,15 +1143,19 @@ function runtimeBindingBehaviorIssueSuggestion(issue: RuntimeBindingBehaviorIssu
     case RuntimeBindingBehaviorIssueKind.SelfInvalidUsage:
       return 'Use self only on listener bindings created by trigger or capture.';
     case RuntimeBindingBehaviorIssueKind.SignalInvalidUsage:
+      return 'Move signal to a binding with a handleChange method, such as a property binding.';
     case RuntimeBindingBehaviorIssueKind.SignalNoSignals:
-      return 'Use signal only on bindings with handleChange and at least one signal name.';
+      return "Pass a signal name, for example & signal:'refresh'.";
     case RuntimeBindingBehaviorIssueKind.UpdateTriggerInvalidUsage:
+      return 'Use updateTrigger only when the property updates the model through a two-way or from-view binding.';
     case RuntimeBindingBehaviorIssueKind.UpdateTriggerNoTriggers:
+      return "Pass the event that should update the model, for example & updateTrigger:'blur'.";
     case RuntimeBindingBehaviorIssueKind.UpdateTriggerNodePropertyNotObservable:
-      return 'Use updateTrigger only on two-way/from-view property bindings with at least one event argument and a NodeObserverLocator event-backed target.';
+      return 'This property has no event-backed observer. Use an observable input property or remove updateTrigger.';
     case RuntimeBindingBehaviorIssueKind.ValidateInvalidBindingType:
+      return 'Apply validate to a property binding, not to an event listener or interpolation.';
     case RuntimeBindingBehaviorIssueKind.ValidateInvalidBindingTarget:
-      return 'Use validate on a two-way/from-view property binding whose target is a DOM node or custom-element view model.';
+      return 'Bind the validated property on a DOM node or custom-element view model.';
     case RuntimeBindingBehaviorIssueKind.ValidateInvalidTriggerName:
       return 'Use one of the ValidationTrigger names: manual, blur, focusout, change, changeOrBlur, or changeOrFocusout.';
     case RuntimeBindingBehaviorIssueKind.ValidateInvalidController:
