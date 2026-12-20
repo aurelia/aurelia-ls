@@ -927,12 +927,7 @@ function recognizeRouteDecorators(
     );
   }
 
-  const dynamicHook = classNode.members.find((member) =>
-    !hasStaticModifier(member)
-    && 'name' in member
-    && member.name != null
-    && readPropertyName(member.name) === 'getRouteConfig'
-  );
+  const { dynamicHook } = typeDefaults;
   if (component?.resourceDefinition != null && dynamicHook != null) {
     observations.push({
       ...openRouteConfigObservation(
@@ -1774,6 +1769,7 @@ function childRouteObservationForRouteable(
 }
 
 interface RouteTypeDefaults {
+  readonly dynamicHook: ts.Node | null;
   readonly id: string | null;
   readonly paths: readonly string[] | null;
   readonly pathSourceNode: ts.Node | null;
@@ -1794,18 +1790,21 @@ function readRouteTypeDefaults(
   classNode: ts.ClassLikeDeclarationBase,
   routeContextComponent: RouteableComponentObservation | null,
 ): RouteTypeDefaults {
-  const id = readStaticPropertyInitializer(classNode, 'id');
-  const path = readStaticPropertyInitializer(classNode, 'path');
-  const title = readStaticPropertyInitializer(classNode, 'title');
-  const redirectTo = readStaticPropertyInitializer(classNode, 'redirectTo');
-  const caseSensitive = readStaticPropertyInitializer(classNode, 'caseSensitive');
-  const transitionPlan = readStaticPropertyInitializer(classNode, 'transitionPlan');
-  const viewport = readStaticPropertyInitializer(classNode, 'viewport');
-  const data = readStaticPropertyInitializer(classNode, 'data');
-  const routes = readStaticPropertyInitializer(classNode, 'routes');
-  const fallback = readStaticPropertyInitializer(classNode, 'fallback');
-  const nav = readStaticPropertyInitializer(classNode, 'nav');
+  const { members, open, dynamicHook, unknownStatic } = routeMembers(context, classNode);
+  const value = (name: string) => members.get(name) ?? null;
+  const id = value('id');
+  const path = value('path');
+  const title = value('title');
+  const redirectTo = value('redirectTo');
+  const caseSensitive = value('caseSensitive');
+  const transitionPlan = value('transitionPlan');
+  const viewport = value('viewport');
+  const data = value('data');
+  const routes = value('routes');
+  const fallback = value('fallback');
+  const nav = value('nav');
   return {
+    dynamicHook,
     id: readStringValueOrNull(context, id),
     paths: path == null ? null : readStringArrayValue(context, path),
     pathSourceNode: path,
@@ -1819,17 +1818,17 @@ function readRouteTypeDefaults(
     fallback: routeableComponentForExpression(context, fallback, routeContextComponent),
     nav: readBooleanValueOrNull(context, nav),
     fieldSourceNodes: routeConfigFieldSourceNodes([
-      ['id', id],
-      ['path', path],
-      ['title', title],
-      ['redirectTo', redirectTo],
-      ['caseSensitive', caseSensitive],
-      ['transitionPlan', transitionPlan],
-      ['viewport', viewport],
-      ['data', data],
-      ['children', routes],
-      ['fallback', fallback],
-      ['nav', nav],
+      ['id', id ?? open.get('id') ?? unknownStatic],
+      ['path', path ?? open.get('path') ?? unknownStatic],
+      ['title', title ?? open.get('title') ?? unknownStatic],
+      ['redirectTo', redirectTo ?? open.get('redirectTo') ?? unknownStatic],
+      ['caseSensitive', caseSensitive ?? open.get('caseSensitive') ?? unknownStatic],
+      ['transitionPlan', transitionPlan ?? open.get('transitionPlan') ?? unknownStatic],
+      ['viewport', viewport ?? open.get('viewport') ?? unknownStatic],
+      ['data', data ?? open.get('data') ?? unknownStatic],
+      ['children', routes ?? open.get('routes') ?? unknownStatic],
+      ['fallback', fallback ?? open.get('fallback') ?? unknownStatic],
+      ['nav', nav ?? open.get('nav') ?? unknownStatic],
     ]),
   };
 }
@@ -2408,22 +2407,54 @@ function readBooleanValueOrNull(
   return expression == null ? null : readBooleanValue(context, expression);
 }
 
-function readStaticPropertyInitializer(
-  classNode: ts.ClassLikeDeclarationBase,
-  propertyName: string,
-): ts.Expression | null {
-  for (const member of classNode.members) {
-    if (
-      !ts.isPropertyDeclaration(member)
-      || member.initializer == null
-      || !hasStaticModifier(member)
-      || readPropertyName(member.name) !== propertyName
-    ) {
-      continue;
+function routeMemberName(name: ts.PropertyName): string | null {
+  if (!ts.isComputedPropertyName(name)) return readPropertyName(name);
+  const key = unwrapExpression(name.expression);
+  return ts.isStringLiteralLike(key) ? key.text : null;
+}
+
+/** The router reads Type.id, Type.routes, etc. by ordinary property
+ * lookup and calls getRouteConfig on the instance. Never evaluate an
+ * accessor or interpret the base module's expressions in the subclass.
+ * Inherited uncertainty is located at the local extends clause. */
+function routeMembers(context: RouteConfigRecognitionContext, node: ts.ClassLikeDeclarationBase) {
+  const members = new Map<string, ts.Expression>();
+  const open = new Map<string, ts.Node>();
+  let dynamicHook: ts.Node | null = null;
+  let unknownStatic: ts.Node | null = null;
+  const heritage = (owner: ts.ClassLikeDeclarationBase) =>
+    owner.heritageClauses?.find(clause => clause.token === ts.SyntaxKind.ExtendsKeyword);
+  const inherited = heritage(node);
+  const chain = inherited ? context.typeSystem.readClassPrototypeChain(node) : [node];
+  for (const owner of chain) {
+    for (const member of owner.members) {
+      if (ts.isConstructorDeclaration(member)) {
+        if (member.parameters.some(param => ts.isParameterPropertyDeclaration(param, member)
+          && ts.isIdentifier(param.name) && param.name.text === 'getRouteConfig')) {
+          dynamicHook ??= owner === node ? member : inherited!;
+        }
+        continue;
+      }
+      if (!member.name || ts.isPrivateIdentifier(member.name)) continue;
+      const name = routeMemberName(member.name);
+      const site = owner === node ? member : inherited!;
+      if (!hasStaticModifier(member)) {
+        if (name === 'getRouteConfig' || name == null) dynamicHook ??= site;
+      } else if (name == null) {
+        unknownStatic ??= site;
+      } else if (!open.has(name) && !members.has(name)) {
+        if (ts.isPropertyDeclaration(member) && member.initializer && !unknownStatic
+          && owner.getSourceFile().fileName === node.getSourceFile().fileName) {
+          members.set(name, member.initializer);
+        } else {
+          open.set(name, site);
+        }
+      }
     }
-    return member.initializer;
   }
-  return null;
+  // An unresolved mixin or cyclic base is not proof of an empty prototype.
+  if (inherited && heritage(chain[chain.length - 1]!)) dynamicHook ??= inherited;
+  return { members, open, dynamicHook, unknownStatic };
 }
 
 function readStringValue(
@@ -2480,6 +2511,8 @@ function routeConfigFieldState(
       : RouteConfigFieldStateKind.Open;
   }
   const sourceNode = observation.fieldSourceNodes[field];
+  if (observation.originKind === RouteConfigOriginKind.ClassStaticDefaults && field !== 'component'
+    && sourceNode && !ts.isExpression(sourceNode)) return RouteConfigFieldStateKind.Open;
   switch (field) {
     case 'id': if (observation.id != null) return RouteConfigFieldStateKind.Closed; break;
     case 'path': if (observation.paths.length > 0) return RouteConfigFieldStateKind.Closed; break;
