@@ -336,20 +336,25 @@ function expectEdits(plan: SemanticTemplateRenameResult, inputs: readonly [strin
 }
 
 test('an implicit binding reads a property but the same token also names the target', async () => {
-  const body = 'disabled = true; value = "original"; firstName = "Ada"; other = 1;';
+  const body = 'disabled = true; flip() { this.disabled = !this.disabled; } value = "original"; firstName = "Ada"; other = 1;';
   const markup = '<button disabled.bind>Go</button>\r\n<input value.bind><input first-name.bind><p>${disabled} ${value} ${firstName} ${other}</p>';
   const f = await fixture(markup, body);
   try {
     for (const [name, next] of [['disabled','isDisabled'], ['value','address'], ['firstName','label']] as const) {
       for (const [file, marker] of [[script,name+' ='], [view,name+'}']] as const) {
-        for (const destination of [undefined, next]) {
+        for (const destination of [undefined, next, 'flip']) {
           const r = f.plan(file, marker, destination);
-          expect(r, r.displayText).toMatchObject({status:'not-available', edits:[]});
+          expect(r, r.displayText).toMatchObject({
+            status: 'not-available', edits: [], typeScriptReferenceCount: name === 'disabled' ? 3 : 1,
+          });
           expect(r.displayText).toMatch(/implicit.*app\.html/i);
         }
       }
     }
-    expect(f.refs(view,'disabled}').rows.map(row=>row.source?.start)).toContain(markup.indexOf('disabled.bind'));
+    const refs = f.refs(view, 'disabled}').rows;
+    expect(refs.map(row => row.source?.start)).toContain(markup.indexOf('disabled.bind'));
+    expect(refs.filter(row => row.source?.path === 'src/app.ts').map(row => row.source?.start))
+      .toEqual([...f.model.matchAll(/\bdisabled\b/g)].map(match => match.index));
     expectEdits(f.plan(script,'other =','spare'), [[view, markup, 'other','spare'],[script, f.model,'other','spare']]);
     for (const suffix of ['=""', "=''"]) {
       await f.change(view, '<input value.bind'+suffix+'>\n<span>Never edit me</span>${value}');

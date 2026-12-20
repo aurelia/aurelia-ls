@@ -191,6 +191,7 @@ import { checkerClassHasUnresolvedBase } from '../type-system/checker-related-ty
 import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
 import { checkerTypeMemberValueSourceAddressHandle } from '../type-system/checker-type-member-source.js';
 import {
+  relatedMemberReferenceCount,
   TypeSystemRelatedMemberFamilyReadState,
   TypeSystemRelatedMemberRenameState,
   type TypeSystemRelatedMemberFamily,
@@ -349,9 +350,7 @@ export class SemanticAppTemplateQueries {
       );
     }
 
-    const relatedMemberRead = context.includeTypeScriptReferences
-      ? context.relatedMemberRead ?? typeScriptRelatedMemberFamilyRead(this.emission, context.targetSource)
-      : null;
+    const relatedMemberRead = this.referenceFamily(context);
     // References and rename consume the same TypeScript-owned related-symbol family. The API layer
     // projects that family; it does not rediscover member relations by scanning equal symbols.
     const tsUsageRows = relatedMemberRead?.family == null
@@ -559,12 +558,7 @@ export class SemanticAppTemplateQueries {
         {
           candidateRows: context.candidateRows,
           templateReferenceCount: context.templateUsageRows.length,
-          typeScriptReferenceCount: typeScriptRenameReferenceCount(
-            this.emission.project,
-            relatedMemberRead,
-            callbackFamilyReads,
-            placeholder,
-          ),
+          typeScriptReferenceCount: relatedMemberReferenceCount(relatedMemberRead, callbackFamilyReads),
         },
       );
     }
@@ -777,6 +771,15 @@ export class SemanticAppTemplateQueries {
     );
   }
 
+  /** Script cursors already carry the checker result. A template cursor can
+   * reach a refusal before we request a destination-specific rename. */
+  private referenceFamily(
+    context: TemplateReferenceContext | TypeScriptReferenceContext,
+  ): TypeSystemRelatedMemberFamilyRead | null {
+    if ('includeTypeScriptReferences' in context && !context.includeTypeScriptReferences) return null;
+    return context.relatedMemberRead ?? typeScriptRelatedMemberFamilyRead(this.emission, context.targetSource);
+  }
+
   private renameFamilyRefusal(
     context: TemplateReferenceContext | TypeScriptReferenceContext,
     activeSource: SemanticSourceReference | null,
@@ -817,9 +820,7 @@ export class SemanticAppTemplateQueries {
       {
         editBlocker: blocker.editBlocker, candidateRows: context.candidateRows,
         templateReferenceCount: context.templateUsageRows.length,
-        typeScriptReferenceCount: typeScriptRenameReferenceCount(
-          this.emission.project, context.relatedMemberRead ?? null, [], context.selectedMemberName,
-        ),
+        typeScriptReferenceCount: relatedMemberReferenceCount(this.referenceFamily(context)),
       },
     );
   }
@@ -956,12 +957,7 @@ export class SemanticAppTemplateQueries {
         {
           candidateRows: context.candidateRows,
           templateReferenceCount: context.templateUsageRows.length,
-          typeScriptReferenceCount: typeScriptRenameReferenceCount(
-            this.emission.project,
-            relatedMemberRead,
-            callbackFamilyReads,
-            placeholder,
-          ),
+          typeScriptReferenceCount: relatedMemberReferenceCount(relatedMemberRead, callbackFamilyReads),
         },
       );
     }
@@ -3406,24 +3402,6 @@ function typeScriptRelatedMemberRenameEdits(
     site.text,
     `${site.prefixText ?? ''}${newName}${site.suffixText ?? ''}`,
   )));
-}
-
-function typeScriptRenameReferenceCount(
-  project: ProjectBootFrame,
-  primary: TypeSystemRelatedMemberFamilyRead | null,
-  callbacks: readonly TypeSystemRelatedMemberFamilyRead[],
-  selectedMemberName: string,
-): number {
-  return uniqueTemplateRenameEditRows([
-    ...(primary?.family == null
-      ? []
-      : typeScriptRelatedMemberRenameEdits(project, primary.family, selectedMemberName)),
-    ...callbacks.flatMap((read) =>
-      read.family == null
-        ? []
-        : typeScriptRelatedMemberRenameEdits(project, read.family, `${selectedMemberName}Changed`)
-    ),
-  ]).length;
 }
 
 function typeScriptRenameBlocker(

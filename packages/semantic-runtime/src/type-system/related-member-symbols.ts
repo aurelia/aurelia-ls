@@ -56,6 +56,19 @@ export interface TypeSystemRelatedMemberFamilyRead {
   readonly family: TypeSystemRelatedMemberFamily | null;
 }
 
+/** A refused rename can have no editable sites even though the checker
+ * established references. Count those sites once across related families. */
+export function relatedMemberReferenceCount(
+  primary: TypeSystemRelatedMemberFamilyRead | null,
+  callbacks: readonly TypeSystemRelatedMemberFamilyRead[] = [],
+): number {
+  const sites = new Set<string>();
+  for (const read of [primary, ...callbacks]) {
+    for (const site of read?.family?.references ?? []) sites.add(sourceSiteKey(site));
+  }
+  return sites.size;
+}
+
 export interface TypeSystemRelatedMemberFamilyInput {
   readonly program: ts.Program;
   readonly sourceFile: ts.SourceFile;
