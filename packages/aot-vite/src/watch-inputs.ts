@@ -253,7 +253,7 @@ function targetOf(link: string): string | undefined {
   try {
     return sourcePathKey(realpathSync.native(link));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    if (error != null && typeof error === "object" && "code" in error && error.code === "ENOENT") return undefined;
     throw error;
   }
 }
