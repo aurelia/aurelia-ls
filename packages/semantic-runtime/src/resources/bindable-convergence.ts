@@ -48,6 +48,7 @@ import { ResourceCarrierKind, ResourceDefinitionKind } from './resource-kind.js'
 import { resourceTargetClassLikeNode } from './resource-observation.js';
 import { ResourceTargetReference } from './resource-reference.js';
 import {
+  BINDABLE_BINDING_MODES,
   BindableBindingMode,
   BindableContributionKind,
   BindableDefinition,
@@ -59,7 +60,7 @@ import {
 } from './bindable-definition.js';
 import { ResourceFrameworkErrorCode } from './framework-error-code.js';
 import {
-  ResourceIssue,
+  type ResourceIssue,
   ResourceIssueKind,
   ResourceIssuePhase,
 } from './resource-issue.js';
@@ -337,6 +338,43 @@ export function readBindables(
 
 const metadataModules = new Set(['aurelia', '@aurelia/runtime-html']);
 
+function metadataApi(context: ResourceRecognitionContext, call: ts.CallExpression): string | null {
+  const project = context.typeSystem;
+  if (!project || !ts.isPropertyAccessExpression(call.expression)) return null;
+  const api = project.readProgramNode(call.expression.expression);
+  const name = api && checkerValueImportName(api, project.checker, metadataModules);
+  return name === 'CustomElement' || name === 'CustomAttribute' ? name : null;
+}
+
+function targetsClass(context: ResourceRecognitionContext, call: ts.CallExpression, owner: ts.ClassLikeDeclarationBase): boolean {
+  const type = call.arguments[0];
+  if (!type || !ts.isIdentifier(type)) return false;
+  const value = context.expressionReader.evaluateExpression(type).value;
+  return value?.kind === EvaluationValueKind.Class && sameClass(value.declaration, owner);
+}
+
+function beforeReceiver(source: ts.Node, receiver: ts.ClassLikeDeclarationBase): boolean {
+  return source.getSourceFile().fileName !== receiver.getSourceFile().fileName || source.end < receiver.getStart();
+}
+
+/** CustomElement/CustomAttribute.annotate replaces the declared list. Only
+ * unconditional, direct calls can supply a declaration at class creation. */
+function bindableAnnotation(
+  owner: ResourceRecognitionContext, base: ts.ClassLikeDeclarationBase, receiver: ts.ClassLikeDeclarationBase,
+): ts.CallExpression | undefined {
+  let annotation: ts.CallExpression | undefined;
+  for (const statement of owner.sourceFile.statements) {
+    if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression)) continue;
+    const call = statement.expression;
+    if (!ts.isPropertyAccessExpression(call.expression) || call.expression.name.text !== 'annotate'
+      || call.arguments.length !== 3 || !ts.isStringLiteralLike(call.arguments[1]!) || call.arguments[1].text !== 'bindables'
+      || call.getStart() < base.end || !beforeReceiver(call, receiver)
+      || !metadataApi(owner, call) || !targetsClass(owner, call, base)) continue;
+    annotation = call;
+  }
+  return annotation;
+}
+
 /** Reuse the base's own recognized definition carrier. Static $au is lazy,
  * not a declaration simply because the class has that property. */
 function declaredInputs(
@@ -345,22 +383,51 @@ function declaredInputs(
   kind: BindableContributionKind = BindableContributionKind.InheritedMetadata,
 ): BindableEntryRead[] {
   const entries: BindableEntryRead[] = [];
-  for (const observation of owner.readNamedResources()) {
+  const selected = owner.metadataOwner && owner.metadataOwner === owner.readAdmittedNodeContext(receiver)?.metadataOwner
+    ? owner.metadata?.bindableInheritance ?? 'unknown' : 'unknown';
+  const annotation = kind === BindableContributionKind.InheritedMetadata ? bindableAnnotation(owner, base, receiver) : undefined;
+  if (annotation) {
+    const options = annotation.arguments[2]!;
+    const app = owner.readAdmittedNodeContext(receiver);
+    if (app) observeClassMetadata(app, 'bindable-inheritance', annotation, receiver, selected,
+      'An inherited bindables annotation can expose option keys as additional inputs. Check the actual property, attribute and setter.',
+      'The inherited annotation is normalized by property name. Options such as mode and callback do not declare extra inputs.');
+    if (selected === 'enabled') {
+      entries.push(...readBindableListExpression(store, owner, `${local}:annotation`, options, provenance, kind));
+    } else {
+      entries.push(bindableReadOpen('An inherited bindables annotation may not normalize to the declared inputs.', annotation));
+    }
+  }
+  for (const observation of owner.resourceDeclarations(base)) {
     const { definition, sourceNode, definitionNode } = observation;
     if (!definition || (definition.type !== ResourceDefinitionKind.CustomElement
       && definition.type !== ResourceDefinitionKind.CustomAttribute && definition.type !== ResourceDefinitionKind.TemplateController)) continue;
     const target = resourceTargetClassLikeNode(definition.target);
-    if (!target || !sameClass(target, base) || !definitionNode || !ts.isExpression(definitionNode)) continue;
+    if (!target || !sameClass(target, base) || !definitionNode || !ts.isExpression(definitionNode)
+      || (annotation && sourceNode.end < annotation.end)) continue;
     if (observation.carrierKind === ResourceCarrierKind.Decorator) {
       if (!ts.isDecorator(sourceNode) || !hasMetadataDecoratorOwner(owner, sourceNode)) continue;
     } else if (observation.carrierKind === ResourceCarrierKind.DefineCall) {
-      if (!ts.isCallExpression(sourceNode) || !ts.isPropertyAccessExpression(sourceNode.expression)
+      if (!ts.isCallExpression(sourceNode)
         || !ts.isExpressionStatement(sourceNode.parent) || !ts.isSourceFile(sourceNode.parent.parent)
-        || !ts.isObjectLiteralExpression(definitionNode) || definitionNode.properties.some(ts.isSpreadAssignment)
-        || (sourceNode.getSourceFile().fileName === receiver.getSourceFile().fileName && sourceNode.end > receiver.getStart())) continue;
-      const api = owner.typeSystem?.readProgramNode(sourceNode.expression.expression);
-      if (!api || !owner.typeSystem || !['CustomElement', 'CustomAttribute'].includes(
-        checkerValueImportName(api, owner.typeSystem.checker, metadataModules) ?? '')) continue;
+        || !ts.isObjectLiteralExpression(definitionNode) || !beforeReceiver(sourceNode, receiver)) continue;
+      const api = metadataApi(owner, sourceNode);
+      if (!api) continue;
+      const spreads = definitionNode.properties.filter(ts.isSpreadAssignment);
+      if (spreads.length > 0) {
+        // A shallow copy carries the materializing Type. It must not publish
+        // the copy's extra inputs as fresh declarations on that same Type.
+        const copied = spreads[0]!.expression;
+        if (spreads.length !== 1 || !ts.isCallExpression(copied) || !ts.isPropertyAccessExpression(copied.expression)
+          || copied.expression.name.text !== 'getDefinition' || metadataApi(owner, copied) !== api
+          || !targetsClass(owner, copied, base) || !definitionNode.properties.some(p =>
+            ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === 'bindables' && p.pos > copied.pos)) continue;
+        const app = owner.readAdmittedNodeContext(receiver);
+        if (app) observeClassMetadata(app, 'bindable-inheritance', copied, receiver, selected,
+          'Inputs on a same-type definition copy can also be inherited by later subclasses.',
+          'This copy does not declare inputs on the original class. Declare shared inputs on the base itself.');
+        if (selected !== 'disabled') continue;
+      }
     } else continue;
     const read = readObjectProperty(owner.expressionReader, definitionNode, 'bindables');
     if (!read) continue;
@@ -1057,20 +1124,7 @@ function readBindableMode(value: EvaluationValue | null | undefined): BindableBi
     return null;
   }
   if (value.kind === EvaluationValueKind.String) {
-    switch (value.value) {
-      case BindableBindingMode.Default:
-        return BindableBindingMode.Default;
-      case BindableBindingMode.OneTime:
-        return BindableBindingMode.OneTime;
-      case BindableBindingMode.ToView:
-        return BindableBindingMode.ToView;
-      case BindableBindingMode.FromView:
-        return BindableBindingMode.FromView;
-      case BindableBindingMode.TwoWay:
-        return BindableBindingMode.TwoWay;
-      default:
-        return null;
-    }
+    return BINDABLE_BINDING_MODES.find(mode => String(mode) === value.value) ?? null;
   }
   if (value.kind === EvaluationValueKind.Number) {
     switch (value.value) {
