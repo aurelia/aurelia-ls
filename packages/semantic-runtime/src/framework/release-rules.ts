@@ -34,6 +34,12 @@ const plugins = new Set<readonly string[]>([translation, validation, validationH
 // Evidence cells, not a version ordering. Do not assign a change to an untested later release.
 // One package can select a spelling; an instruction consumed by another package needs the pair.
 const rules = {
+  'bindable-inheritance': [[html], 'Keep subclass bindables local and inherit base declarations without sharing their map (#2612).'],
+  'content-observer-inheritance': [[html], 'Inherit children and slotted observers by field without sharing registrations (#2612).'],
+  'watch-inheritance': [[html], 'Collect inherited watch decorators from each declaring class (#2577).'],
+  'di-scoped-disposal': [[html], 'Dispose retired uncached views without removing borrowed scoped registrations (#2557).'],
+  'observable-field-instance': [observation, 'Read the initial observable field value on each instance (#2548).'],
+  'observable-config-types': [observation, 'Type object-form observable decorators separately on classes and fields (#2457).'],
   'vite-convention-decorators': [conventions, 'Handle convention-generated decorators before Vite 8 Oxc (#2449).'],
   'vite-hmr-controllers': [conventions, 'Retain existing controllers across consecutive hot updates (#2378).'],
   'vite-drive-casing': [vite, 'Normalize same-drive Windows module IDs before filtering (#2420).'],
@@ -108,6 +114,12 @@ type RuleId = keyof typeof rules;
 type Release = Readonly<Partial<Record<RuleId, boolean>>>;
 
 const rc0 = {
+  'bindable-inheritance': false,
+  'content-observer-inheritance': false,
+  'watch-inheritance': false,
+  'di-scoped-disposal': false,
+  'observable-field-instance': false,
+  'observable-config-types': false,
   'vite-convention-decorators': false,
   'vite-hmr-controllers': false,
   'vite-drive-casing': false,
@@ -232,6 +244,10 @@ const rc2 = {
 };
 const master = {
   ...rc2,
+  'watch-inheritance': true,
+  'di-scoped-disposal': true,
+  'observable-field-instance': true,
+  'observable-config-types': true,
   'conventions-export': true,
   'conventions-file-host': true,
   'conventions-html-hook': true,
@@ -277,6 +293,7 @@ const releases: Readonly<Record<SemanticFrameworkTarget, Release>> = {
     'validation-object-results': true,
     'validation-object-trigger': true,
     'fetch-body-content-type': true,
+    'bindable-inheritance': true, 'content-observer-inheritance': true,
   },
   'redesign-2595': originalRedesign,
   'redesign-2595-a46dfd2565': { ...originalRedesign, 'router.disabled-href-literal': true },
@@ -299,6 +316,7 @@ function toolingRule(id: RuleId): boolean {
 // corroborate a site even in a locally rebuilt package. Keep drift visible
 // in the installation, not as a veto over this stronger, local proof.
 const shapeChecked = new Set([
+  'observable-config-types',
   'compat-computed-from-types', 'computed-decorator-types', 'computed-universal-types',
   'element-define-types', 'watch-method-types', 'dialog-when-closed',
   'validation-typed-rules', 'validation-email-deprecated',
@@ -339,6 +357,21 @@ export function conventionRules(
   if (packages.length === 0) return [];
   return ruleIds.filter(toolingRule)
     .map(id => selectRule(id, profile, packages, publishedRules, base));
+}
+
+/** Class decorators execute at the declaring module, before app configuration
+ * selects a compiler. Keep this subset on the same release evidence table. */
+export function resourceMetadataRules(
+  profile: SemanticFrameworkProfile,
+  packages: readonly SemanticFrameworkPackage[],
+  base: SemanticFrameworkProfile,
+) {
+  const state = (id: RuleId) => selectRule(id, profile, packages, publishedRules, base).state;
+  return {
+    bindableInheritance: state('bindable-inheritance'),
+    contentInheritance: state('content-observer-inheritance'),
+    watchInheritance: state('watch-inheritance'),
+  };
 }
 
 /** Pure selection seam for testing a prospective *partial* rollover without adding a fake public release. */

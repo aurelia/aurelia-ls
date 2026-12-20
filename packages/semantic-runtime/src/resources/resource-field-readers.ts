@@ -89,13 +89,28 @@ interface AttributePatternEntryRead {
 }
 
 const decoratorModules = new Set(['aurelia', '@aurelia/runtime-html', '@aurelia/template-compiler']);
-const decoratorExports = new Set([...RESOURCE_DECORATOR_KIND.keys(), 'bindable', 'alias']);
+const decoratorExports = new Set([...RESOURCE_DECORATOR_KIND.keys(), 'bindable', 'alias', 'children', 'slotted']);
 const decoratorDeclarationSource = {
   names: decoratorExports,
   packageNames: [...decoratorModules],
   sourcePathFragments: ['/aurelia/packages/runtime-html/', '/aurelia/packages/template-compiler/'],
 };
 const emptyPathIndex = new Map<string, string>();
+
+const metadataModules = new Set(['aurelia', '@aurelia/runtime-html']);
+
+/** After recognizing an Aurelia decorator, check whether this file's
+ * metadata owner also owns that invocation. A local barrel can forward a
+ * different package instance even when the checker merges its declarations. */
+export function hasMetadataDecoratorOwner(context: ResourceRecognitionContext, decorator: ts.Decorator): boolean {
+  const project = context.typeSystem;
+  if (!context.metadataOwner || !project
+    || project.project.compilerOptions.optionsForFile(decorator.getSourceFile().fileName).experimentalDecorators) return false;
+  if (context.metadata?.singleOwner) return true;
+  const expression = unwrapExpression(decorator.expression);
+  const callee = project.readProgramNode(ts.isCallExpression(expression) ? expression.expression : expression);
+  return callee != null && checkerValueImportName(callee, project.checker, metadataModules) != null;
+}
 
 export function readDecoratorCalleeName(decorator: ts.Decorator, context: ResourceRecognitionContext): string | null {
   const expression = unwrapExpression(decorator.expression);
