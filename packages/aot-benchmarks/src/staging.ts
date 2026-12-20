@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { copyFile, cp, mkdir, readFile, readdir } from 'node:fs/promises';
+import { copyFile, cp, mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { listBenchmarkFiles } from './benchmark-files.js';
 import type { BenchmarkLaneBuild, BenchmarkBuildMode } from './build.js';
 import type { Sha256 } from './contracts.js';
 import { lockedRuntimeScenarios } from './portfolio.js';
@@ -101,7 +102,7 @@ export async function stageLockedBrowserWorkloads(
   const files: BrowserStagingFileIdentity[] = [];
   for (const copy of fixtureCopies) {
     await cp(copy.sourceRoot, copy.destinationRoot, { recursive: true, errorOnExist: true });
-    const relativeFiles = await listFiles(copy.sourceRoot);
+    const relativeFiles = await listBenchmarkFiles(copy.sourceRoot);
     for (const relativeFile of relativeFiles) {
       files.push(await readCopiedIdentity({
         kind: 'authored',
@@ -177,7 +178,7 @@ export async function verifyStagedBrowserRoot(
   manifest: BrowserStagingManifest,
 ): Promise<void> {
   assertBrowserStagingManifest(manifest);
-  const actualFiles = await listFiles(browserRoot);
+  const actualFiles = await listBenchmarkFiles(browserRoot);
   const expectedFiles = manifest.files.map(file => file.destinationPath);
   if (actualFiles.length !== expectedFiles.length
     || actualFiles.some((file, index) => toPosixPath(file) !== expectedFiles[index])) {
@@ -305,17 +306,6 @@ async function readCopiedIdentity(request: {
     sourceSha256: sha256(source),
     destinationSha256: sha256(destination),
   };
-}
-
-async function listFiles(root: string, relativeRoot = ''): Promise<string[]> {
-  const entries = await readdir(path.join(root, relativeRoot), { withFileTypes: true });
-  const files: string[] = [];
-  for (const entry of entries) {
-    const relative = path.join(relativeRoot, entry.name);
-    if (entry.isDirectory()) files.push(...await listFiles(root, relative));
-    else if (entry.isFile()) files.push(toPosixPath(relative));
-  }
-  return files.sort((left, right) => left.localeCompare(right));
 }
 
 function removePrefix(value: string, prefix: string): string {

@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import type { BenchmarkLaneBuild, BenchmarkBuildMode } from '../src/build.js';
 import {
@@ -11,6 +11,20 @@ import {
   stageLockedBrowserWorkloads,
   verifyStagedBrowserRoot,
 } from '../src/staging.js';
+
+// Simulate an optimized regular output whose Dirent looks like a link.
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>();
+  return {
+    ...fs,
+    async readdir(dir: string, options: { withFileTypes: true }) {
+      const entries = await fs.readdir(dir, options);
+      return entries.map((entry) => entry.name === 'optimized.js'
+        ? { name: entry.name, isDirectory: () => false, isFile: () => false, isSymbolicLink: () => true }
+        : entry);
+    },
+  };
+});
 
 const packageRoot = path.resolve(import.meta.dirname, '..');
 const temporaryRoots: string[] = [];
@@ -225,6 +239,19 @@ describe('locked browser workload staging', () => {
     });
     await writeFile(path.join(staged.browserRoot, 'benchmarks/results/variants/base/app-repeat-view/app.js'), 'drift');
     await expect(verifyStagedBrowserRoot(staged.browserRoot, staged.manifest)).rejects.toThrow(/no longer matches/u);
+  });
+
+  test('refuses an unrecorded optimized output in the staged browser root', async () => {
+    const setup = await fixtureBuilds();
+    const staged = await stageLockedBrowserWorkloads({
+      packageRoot,
+      browserRoot: path.join(setup.root, 'browser'),
+      order: 'jit-aot',
+      builds: setup.builds,
+    });
+    await verifyStagedBrowserRoot(staged.browserRoot, staged.manifest);
+    await writeFile(path.join(staged.browserRoot, 'keyed-table/pages/optimized.js'), 'unrecorded');
+    await expect(verifyStagedBrowserRoot(staged.browserRoot, staged.manifest)).rejects.toThrow(/file set/u);
   });
 });
 

@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstat, readFile, readdir } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
+import { listBenchmarkFiles } from './benchmark-files.js';
 import type {
   GitObjectId,
   RepositorySourceIdentity,
@@ -57,26 +58,9 @@ export async function hashFileRoots(
   repositoryRoot: string,
   roots: readonly string[],
 ): Promise<Sha256> {
-  const paths = (await Promise.all(roots.map(root => listFiles(repositoryRoot, root))))
-    .flat()
-    .sort((left, right) => left.localeCompare(right));
+  const paths = await listBenchmarkFiles(repositoryRoot, roots);
   if (paths.length === 0) throw new Error(`Built output roots contain no files: ${roots.join(', ')}.`);
   return hashFiles(repositoryRoot, paths);
-}
-
-async function listFiles(repositoryRoot: string, relativeRoot: string): Promise<string[]> {
-  const absoluteRoot = path.resolve(repositoryRoot, relativeRoot);
-  const entries = await readdir(absoluteRoot, { withFileTypes: true });
-  const files: string[] = [];
-  for (const entry of entries) {
-    const absolute = path.join(absoluteRoot, entry.name);
-    const relative = toPosixPath(path.relative(repositoryRoot, absolute));
-    if (entry.isDirectory()) files.push(...await listFiles(repositoryRoot, relative));
-    // An optimized regular file can have an ambiguous directory entry on Windows.
-    // Recheck the entry itself, never the target of an actual link.
-    else if (entry.isFile() || (await lstat(absolute)).isFile()) files.push(relative);
-  }
-  return files;
 }
 
 async function hashFiles(root: string, files: readonly string[]): Promise<Sha256> {
