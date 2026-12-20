@@ -474,6 +474,7 @@ function evaluatedResourceRecognitionContexts(
         ? packages.resolve(template, specifier, aliased)
         : null),
       metadata?.(source.sourceFile.fileName),
+      project.inputGeneration.host,
     );
     index.add(context);
     contexts.set(source.moduleKey, context);

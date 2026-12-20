@@ -350,3 +350,33 @@ test('CommonJS convention pairing follows the admitted require, including member
     expectPairing(await runtime.openApp({ projectKey }), 'unknown');
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 60_000);
+
+test('pairing after a config-only change captures competitors on the current input generation', async () => {
+  const { root, put, install, conditional, esm } = viteFixture();
+  conditional(vite, rc2, viteTypes);
+  install(esm, conventions, rc2);
+  const preset = 'import au from "@aurelia/vite-plugin"; export default {plugins: [au()]};';
+  put('vite.config.ts', preset);
+  const runtime = await createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root', projectInputAuthority: metadataInstall() });
+  const projectKey = runtime.workspace.projects[0]!.projectKey;
+  async function check(paired: boolean) {
+    const app = await runtime.openApp({ projectKey });
+    expect(app.emission.resources.readDefinitions().some(definition =>
+      definition.type === 'custom-element' && definition.name === 'token' && definition.template != null)).toBe(paired);
+    const receipt = semanticRuntimeAnalysisReceiptFor(app.summary())!;
+    expect(receipt.isCurrent()).toBe(true);
+    return receipt;
+  }
+  try {
+    const first = await check(true);
+    put('vite.config.ts', preset.replace('au()', 'au({ hmr: false })'));
+    expect(first.isCurrent()).toBe(false);
+    const changed = await check(true);
+    put('src/token.haml', 'p other');
+    expect(changed.isCurrent()).toBe(false);
+    const displaced = await check(false);
+    rmSync(path.join(root, 'src/token.haml'));
+    expect(displaced.isCurrent()).toBe(false);
+    await check(true);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);

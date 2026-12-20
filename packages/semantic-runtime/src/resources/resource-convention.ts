@@ -345,8 +345,9 @@ function conventionTemplatePair(context: ResourceRecognitionContext): SourceFile
     if (!versioned) return source;
     if (primary != null && override != null) break;
   }
-  const project = context.typeSystem?.project;
-  return versioned && project ? selectHtmlPair(project, withoutExtension, primary, override) : primary;
+  return versioned && context.pairingHost && context.projectRootDir
+    ? selectHtmlPair(context.pairingHost, path.resolve(context.projectRootDir, withoutExtension), primary, override)
+    : primary;
 }
 
 /** A single Vite command can pair a component even if the unqualified
@@ -367,22 +368,20 @@ export function commandTemplatePair(project: ProjectBootFrame, source: ts.Source
     const admitted = project.sourceOwnership.admissionForHostPath(path);
     return admitted?.role === SourceFileRole.Template ? admitted : null;
   };
-  return selectHtmlPair(project, stem, html(stem + '.html'), html(stem + '-view.html'));
+  return selectHtmlPair(project.inputGeneration.host, stem, html(stem + '.html'), html(stem + '-view.html'));
 }
 
 const laterExtensions = ['.jade', '.md', '.pug', '.slim', '.slm'];
 
 function selectHtmlPair(
-  project: ProjectBootFrame,
-  withoutExtension: string,
+  host: NonNullable<ResourceRecognitionContext['pairingHost']>,
+  stem: string,
   primary: SourceFileAdmission | null,
   override: SourceFileAdmission | null,
 ): SourceFileAdmission | null {
   // preprocess() probes a base template before considering a -view override.
   // Non-HTML competitors aren't boot template admissions. Read their existence
   // through the generation host so adding one invalidates a retained answer.
-  const host = project.inputGeneration.host;
-  const stem = path.resolve(project.rootDir, withoutExtension);
   if (!primary && !override) return null;
   const competingBase = host.fileExists(stem + '.haml');
   if (override) {

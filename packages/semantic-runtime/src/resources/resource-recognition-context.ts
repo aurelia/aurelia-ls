@@ -5,6 +5,7 @@ import { readStaticValueProperty, StaticValueMemberReadKind } from '../evaluatio
 import { hasStaticModifier, readPropertyName } from '../evaluation/ts-syntax.js';
 import { EvaluationObjectPropertyState, EvaluationValueKind, type EvaluationValue } from '../evaluation/values.js';
 import type { AddressHandle, EvidenceHandle } from '../kernel/handles.js';
+import type { SemanticRuntimeProjectInputHost } from '../kernel/project-input.js';
 import type { StaticModuleEvaluationResult } from '../evaluation/module-evaluation-result.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import type { SourceFileAdmission } from '../boot/frames.js';
@@ -83,6 +84,8 @@ export class ResourceRecognitionContext {
     conventionRules: readonly SemanticFrameworkRule[] = [],
     readonly templatePackageExports?: (template: SourceFileAdmission, specifier: string, aliased: boolean) => HtmlPackageExports | null,
     readonly metadata?: ResourceMetadataSelection,
+    /** File-pair probes belong to this recognition pass, not a reused checker generation. */
+    readonly pairingHost?: Pick<SemanticRuntimeProjectInputHost, 'fileExists'>,
   ) {
     this.metadataOwner = metadata?.metadataOwner ?? null;
     this.watchInheritance = metadata?.watchInheritance ?? 'unknown';
