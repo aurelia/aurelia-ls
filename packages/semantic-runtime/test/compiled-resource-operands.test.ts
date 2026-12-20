@@ -53,6 +53,22 @@ function expectLateWrite(batch: Awaited<ReturnType<typeof handoff>>, file: strin
   }
 }
 
+test.each(["'bindables'", "['bindables']", '[field]'])(
+  'tracks the operand supplying a static class field named %s at class creation', async field => {
+    const source = badge("let field = 'bindables';", "field = 'unrelated';", '[]', 'static ' + field + ' = keys;');
+    const batch = await handoff(source);
+    expect(batch.resources.map(r => r.state)).toEqual(['exact', 'exact']);
+    const compiled = batch.resources.find(resource => resource.resourceName === 'demo-badge')?.value;
+    expect(compiled?.definitions[0]?.header.bindables.map(field => field.name)).toEqual(['caption']);
+    expect(batch.compilerResourceImports).toContainEqual(expect.objectContaining({ specifier: './names', localName: 'keys' }));
+  }, 60_000);
+
+test('a bracketed $au declaration must not quietly disappear from the compiled application', async () => {
+  const batch = await handoff(badge().replace('static $au', "static ['$au']"));
+  expect(batch.resources.map(r => r.state)).toEqual(['exact', 'exact']);
+  expect(batch.compilerResourceImports).toContainEqual(expect.objectContaining({ specifier: './names', localName: 'keys' }));
+}, 60_000);
+
 test('the first definition consumes the static class inputs alongside $au', async () => {
   const clean = await handoff(badge('', 'Badge.unrelated = [1]; Badge.unrelated.push(2);', '[]',
     "static bindables = keys; static shadowOptions = { mode: 'open' };"));

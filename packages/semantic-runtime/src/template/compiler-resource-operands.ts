@@ -1,5 +1,7 @@
 import path from 'node:path';
 import ts from 'typescript';
+import { staticClassMemberName } from '../evaluation/class-values.js';
+import { hasStaticModifier } from '../evaluation/ts-syntax.js';
 import type { StaticProjectEvaluationResult } from '../evaluation/project-evaluation.js';
 import { evaluationModuleKey } from '../evaluation/package-origin.js';
 import { EvaluationValueKind, type EvaluationValue } from '../evaluation/values.js';
@@ -105,15 +107,17 @@ export function compilerResourceOperands(
       if (!target || !ts.isClassLike(target)) return;
       selected.add(target);
       const fields = staticDefinitionFields(observation?.definition?.type);
+      const environment = sources.get(key(target.getSourceFile().fileName))?.evaluation.environment;
       if (observation?.carrierKind === ResourceCarrierKind.StaticAu && target.name) {
-        const environment = sources.get(key(target.getSourceFile().fileName))?.evaluation.environment;
         writes.add(environment?.readValue(target.name.text) ?? null, target, fields);
       }
       for (const member of target.members) {
-        if (ts.isPropertyDeclaration(member) && member.initializer && ts.isIdentifier(member.name)
-          && member.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.StaticKeyword)
-          && fields.has(member.name.text)) {
-          visit(member.initializer);
+        if (ts.isPropertyDeclaration(member) && member.initializer && hasStaticModifier(member)) {
+          const field = staticClassMemberName(member, environment);
+          if (field != null && fields.has(field)) {
+            if (ts.isComputedPropertyName(member.name)) visit(member.name.expression);
+            visit(member.initializer);
+          }
         }
         if (ts.canHaveDecorators(member)) {
           for (const decorator of ts.getDecorators(member) ?? []) {

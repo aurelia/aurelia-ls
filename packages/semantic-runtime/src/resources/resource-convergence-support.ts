@@ -9,10 +9,8 @@ import {
 import {
   openSeamReasonKindsForEvaluationRead,
 } from '../evaluation/boundary-open-reason.js';
-import {
-  hasStaticModifier,
-  readPropertyName,
-} from '../evaluation/ts-syntax.js';
+import { staticClassInitializer } from '../evaluation/class-values.js';
+import { readPropertyName } from '../evaluation/ts-syntax.js';
 import {
   closedStaticValueMemberValue,
   readStaticValueProperty,
@@ -145,30 +143,13 @@ function compactConvergenceOpenReasonKinds(
   return [...new Set(reasonKinds)];
 }
 
-export function readStaticClassProperty(
-  classNode: ts.ClassLikeDeclarationBase | null,
-  propertyName: string,
-): ts.Expression | null {
-  if (classNode == null) {
-    return null;
-  }
-  for (const member of classNode.members) {
-    if (!hasStaticModifier(member) || !ts.isPropertyDeclaration(member) || member.initializer == null) {
-      continue;
-    }
-    if (readPropertyName(member.name) === propertyName) {
-      return member.initializer;
-    }
-  }
-  return null;
-}
-
 export function readNearestStaticClassProperty(
+  context: ResourceRecognitionContext,
   classPrototypeChain: readonly ts.ClassLikeDeclarationBase[],
   propertyName: string,
 ): ts.Expression | null {
   for (const classNode of classPrototypeChain) {
-    const expression = readStaticClassProperty(classNode, propertyName);
+    const expression = staticClassInitializer(classNode, propertyName, context.readNodeContext(classNode).evaluation.environment);
     if (expression != null) {
       return expression;
     }
@@ -233,7 +214,7 @@ export function readStaticClassPropertyValue(
   targetClass: ts.ClassLikeDeclarationBase | null,
   propertyName: string,
 ): EvaluationRead<EvaluationValue> | null {
-  const initializer = readStaticClassProperty(targetClass, propertyName);
+  const initializer = targetClass && staticClassInitializer(targetClass, propertyName, context.evaluation.environment);
   return initializer == null ? null : context.expressionReader.evaluateExpression(initializer);
 }
 
@@ -383,7 +364,7 @@ export function openIfPresent(
   reasonKinds: readonly OpenSeamReasonKind[],
 ): readonly ConvergenceOpen[] {
   const definitionRead = readObjectProperty(context.expressionReader, definitionExpression, fieldName);
-  const staticExpression = readStaticClassProperty(targetClass, fieldName);
+  const staticExpression = targetClass && staticClassInitializer(targetClass, fieldName, context.evaluation.environment);
   if (definitionRead == null && staticExpression == null) {
     return [];
   }

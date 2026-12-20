@@ -2,7 +2,8 @@ import ts from 'typescript';
 import { normalizeModuleKey } from '../evaluation/module-graph.js';
 import { EvaluationRead, StaticEvaluationExpressionReader } from '../evaluation/expression-reader.js';
 import { readStaticValueProperty, StaticValueMemberReadKind } from '../evaluation/property-access.js';
-import { hasStaticModifier, readPropertyName } from '../evaluation/ts-syntax.js';
+import { staticClassMemberName } from '../evaluation/class-values.js';
+import { hasStaticModifier } from '../evaluation/ts-syntax.js';
 import { EvaluationObjectPropertyState, EvaluationValueKind, type EvaluationValue } from '../evaluation/values.js';
 import type { AddressHandle, EvidenceHandle } from '../kernel/handles.js';
 import type { SemanticRuntimeProjectInputHost } from '../kernel/project-input.js';
@@ -169,7 +170,7 @@ class ResourceExpressionReader extends StaticEvaluationExpressionReader {
   override evaluateExpression(expression: ts.Expression): EvaluationRead<EvaluationValue> {
     const member = expression.parent;
     if (member != null && ts.isPropertyDeclaration(member) && member.initializer === expression
-      && hasStaticModifier(member) && readPropertyName(member.name) === '$au'
+      && hasStaticModifier(member) && staticClassMemberName(member, this.environment) === '$au'
       && ts.isClassDeclaration(member.parent) && member.parent.name) {
       const owner = this.environment.readValue(member.parent.name.text);
       if (owner?.kind === EvaluationValueKind.Class && owner.declaration === member.parent) {

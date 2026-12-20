@@ -26,6 +26,7 @@ import {
   EvaluationFunctionValue,
   EvaluationInstanceValue,
   EvaluationObjectProperty,
+  EvaluationObjectPropertyPresence,
   EvaluationObjectPropertyState,
   EvaluationUndefined,
   EvaluationValueKind,
@@ -34,7 +35,38 @@ import {
   type EvaluationUnknownValue,
   type EvaluationValue,
 } from './values.js';
-import { hasModifier, isParameterProperty } from './ts-syntax.js';
+import { hasModifier, hasStaticModifier, isParameterProperty, readPropertyName, unwrapExpression } from './ts-syntax.js';
+
+/** The key of a computed member was chosen at class creation. Replaying a mutable
+ * selector against the end-of-module environment can choose another field. */
+export function staticClassMemberName(member: ts.ClassElement, environment?: ModuleEnvironmentRecord): string | null {
+  if (!member.name) return null;
+  if (!ts.isComputedPropertyName(member.name)) return readPropertyName(member.name);
+  const key = unwrapExpression(member.name.expression);
+  if (ts.isStringLiteralLike(key) || ts.isNumericLiteral(key)) return key.text;
+  const owner = member.parent;
+  if (!ts.isClassLike(owner)) return null;
+  const value = owner.name && environment?.readValue(owner.name.text);
+  if (value?.kind === EvaluationValueKind.Class && value.declaration === owner) {
+    for (const slot of value.properties.values()) {
+      if (slot.node === member && slot.state === EvaluationObjectPropertyState.Closed
+        && slot.presence === EvaluationObjectPropertyPresence.Present) return slot.name;
+    }
+  }
+  return null;
+}
+
+export function staticClassInitializer(
+  owner: ts.ClassLikeDeclarationBase,
+  name: string,
+  environment?: ModuleEnvironmentRecord,
+): ts.Expression | null {
+  for (const member of owner.members) {
+    if (ts.isPropertyDeclaration(member) && member.initializer && hasStaticModifier(member)
+      && staticClassMemberName(member, environment) === name) return member.initializer;
+  }
+  return null;
+}
 
 export interface StaticClassEvaluationHost {
   readonly bindingHost: StaticBindingPatternHost;

@@ -11,10 +11,9 @@ import {
   openSeamReasonKindsForEvaluationRead,
   openSeamReasonKindsForEvaluationPressure,
 } from '../evaluation/boundary-open-reason.js';
+import { staticClassInitializer } from '../evaluation/class-values.js';
 import {
-  hasStaticModifier,
   readCallCalleeText,
-  readPropertyName,
   unwrapExpression,
 } from '../evaluation/ts-syntax.js';
 import {
@@ -155,16 +154,9 @@ export function readDecoratorCalleeName(decorator: ts.Decorator, context: Resour
 
 export function readStaticAuInitializer(
   classNode: ts.ClassLikeDeclarationBase,
+  context?: ResourceRecognitionContext,
 ): ts.Expression | null {
-  for (const member of classNode.members) {
-    if (!hasStaticModifier(member) || !ts.isPropertyDeclaration(member) || member.initializer == null) {
-      continue;
-    }
-    if (readPropertyName(member.name) === '$au') {
-      return member.initializer;
-    }
-  }
-  return null;
+  return staticClassInitializer(classNode, '$au', context?.evaluation.environment);
 }
 
 export function readEvaluatedExpressionTarget(

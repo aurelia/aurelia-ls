@@ -236,7 +236,7 @@ function recognizeStaticAu(
   classNode: ts.ClassLikeDeclarationBase,
   wantedKind: NamedResourceDefinitionKind | null,
 ): readonly ResourceRecognitionObservation[] {
-  const initializer = readStaticAuInitializer(classNode);
+  const initializer = readStaticAuInitializer(classNode, context);
   if (initializer == null) {
     return [];
   }
@@ -604,7 +604,7 @@ function hasExplicitResourceCarrier(context: ResourceRecognitionContext, classNo
   })) {
     return true;
   }
-  return readStaticAuInitializer(classNode) != null;
+  return readStaticAuInitializer(classNode, context) != null;
 }
 
 function isNestedInFunctionLike(node: ts.Node): boolean {

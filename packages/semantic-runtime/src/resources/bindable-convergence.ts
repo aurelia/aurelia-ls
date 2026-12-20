@@ -253,7 +253,7 @@ export function readBindables(
 ): BindableRead {
   const classPrototypeChain = readClassPrototypeChain(context, targetClass);
   const bindableMetadataChain = [...classPrototypeChain].reverse();
-  const staticBindables = readNearestStaticClassProperty(classPrototypeChain, 'bindables');
+  const staticBindables = readNearestStaticClassProperty(context, classPrototypeChain, 'bindables');
   const reads: BindableEntryRead[] = [];
   let baseMetadata: ts.ClassLikeDeclarationBase | undefined;
   for (const [index, classNode] of bindableMetadataChain.entries()) {

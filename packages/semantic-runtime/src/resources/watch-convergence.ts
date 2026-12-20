@@ -18,10 +18,9 @@ import {
   readStaticOwnProperty,
   readStaticValueProperty,
 } from '../evaluation/property-access.js';
+import { staticClassMemberName } from '../evaluation/class-values.js';
 import { hasStaticModifier, unwrapExpression } from '../evaluation/ts-syntax.js';
 import {
-  EvaluationObjectPropertyPresence,
-  EvaluationObjectPropertyState,
   EvaluationValueKind,
   type EvaluationValue,
 } from '../evaluation/values.js';
@@ -776,24 +775,14 @@ function watchMethodNameExpression(methodName: string, addressHandle: AddressHan
   );
 }
 
-/** A computed key was evaluated when the class was created. Replaying a mutable
- * identifier against the end-of-module environment can select the wrong key. */
 function computedWatchSlot(
   context: ResourceRecognitionContext,
-  owner: ts.ClassLikeDeclarationBase,
   member: ts.ClassElement,
   name: ts.ComputedPropertyName,
 ): boolean | null {
+  const field = staticClassMemberName(member, context.evaluation.environment);
+  if (field != null) return field === 'watches';
   const key = unwrapExpression(name.expression);
-  if (ts.isStringLiteralLike(key)) return key.text === 'watches';
-  if (ts.isNumericLiteral(key)) return false;
-  const value = owner.name && context.evaluation.environment.readValue(owner.name.text);
-  if (value?.kind === EvaluationValueKind.Class && value.declaration === owner) {
-    for (const slot of value.properties.values()) {
-      if (slot.node === member && slot.state === EvaluationObjectPropertyState.Closed
-        && slot.presence === EvaluationObjectPropertyPresence.Present) return slot.name === 'watches';
-    }
-  }
   // Symbol.toStringTag and friends are disjoint from string keys. Require
   // the actual global and library property, not a local object named Symbol.
   const types = context.typeSystem;
@@ -822,7 +811,7 @@ function readStaticWatches(
     for (const candidate of owner.members) {
       if (!hasStaticModifier(candidate) || !candidate.name) continue;
       const selected = ts.isComputedPropertyName(candidate.name)
-        ? computedWatchSlot(context.readNodeContext(owner), owner, candidate, candidate.name)
+        ? computedWatchSlot(context.readNodeContext(owner), candidate, candidate.name)
         : memberName(candidate) === 'watches';
       if (selected == null) return [openWatchEntry('A computed static key can shadow the watch list.', candidate)];
       if (!selected) continue;
