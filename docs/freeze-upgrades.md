@@ -221,9 +221,10 @@ an empty list doesn't verify an installation.
   `<input if.bind="open" value.bind="orders[0].code">`, start with
   order A. Close the editor, put B at the front of the same array,
   reopen and remove B. On all three RCs the input could still say B
-  while typing changed A. The freeze showed A. Check both the display
-  and what the app submitted. A second binding to the same field that
-  stays visible can hide the problem.
+  while typing changed A. The freeze showed A in that sequence. Try
+  your actual update order too. With another binding still observing
+  the first item, reopening the editor inside a nested `batch` can
+  still show B and edit A on the freeze. Check what the app submits.
 - **A price set by a parent.** Suppose a base class declares `amount`
   as bindable and defaults `currency` to EUR. Only one subclass makes
   `currency` bindable. On the RCs, defining that subclass first could

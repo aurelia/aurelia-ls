@@ -153,9 +153,9 @@ route you mean by giving its id explicitly:
    diff tab to return. **Apply Change** rechecks the proposal and edits
    just this occurrence in your app now. Escape cancels. No package is
    installed or changed.
-4. Choose **Open Changed Site** to inspect the result. To reverse it,
-   use **Undo** once in that file, which may not be the file you started
-   from. Recheck the project after the edit or undo.
+4. Choose **Open Changed Site** to inspect the result. If it's still
+   the last edit in that file, **Undo** once there to reverse it. It may
+   not be the file you started from. Recheck after the edit or undo.
 
 What about **Review invoice**? The link edit didn't touch `review()`.
 On the snapshot, the button still opens Public offers. If it should
