@@ -7,7 +7,7 @@ import { DeclarationFrameworkHost } from './framework-package-fixture.js';
 import { semanticAppQueryKey } from '../src/api/app-query-identity.js';
 import { semanticAppQueryCatalogShape, unsupportedSemanticAppQuerySelectorFields } from '../src/api/app-query-catalog.js';
 
-function setup(members: string, extra = '', inherits = '', uncertain = false) {
+function setup(members: string, extra = '', inherits = '', uncertain = false, view?: string) {
   const fixture = routerReviewApp();
   const script = `import {Aurelia, StandardConfiguration, customElement} from '@aurelia/runtime-html';
 import template from './app.html';
@@ -16,9 +16,9 @@ ${extra}
 export class App ${inherits} { ${members} }
 new Aurelia().register(StandardConfiguration).app({component:App,host:document.body}).start();`;
   fixture.save('app.ts', script);
-  fixture.save('app.html', uncertain
+  fixture.save('app.html', view ?? (uncertain
     ? '<button click.trigger:left.stop.prevent="hold()">Hold</button>'
-    : '<button click.trigger="hold()">Hold</button>');
+    : '<button click.trigger="hold()">Hold</button>'));
   const run = async () => {
     const runtime = await createSemanticRuntime({
       workspaceRoot: fixture.root, ...(uncertain && { projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new DeclarationFrameworkHost()) }),
@@ -84,6 +84,26 @@ test.each([
     expect(refs(marker).rows.some(row => row.source?.path?.endsWith('app.html'))).toBe(true);
   } finally { dispose(); }
 }, 90_000);
+
+test('an editor can keep the provider for a possible destination on any implementing receiver', async () => {
+  const { rename, dispose } = await setup(
+    'price = 42;', 'interface Quote { price: number } class Ticket { price = 7; }', 'implements Quote', false,
+    "<span>${$this['discount'] ?? 0}</span>",
+  );
+  try {
+    for (const marker of ['price: number', 'price = 42']) {
+      expect(rename(marker, 'discount')).toMatchObject({ reason: 'name-conflict', edits: [] });
+      expect(rename(marker, 'priceTag').reason).toBe('no-aurelia-references');
+      expect(rename(marker, undefined, true)).toMatchObject({ status: 'available', templateReferenceCount: 0 });
+      expect(rename(marker, 'discount', true)).toMatchObject({ reason: 'name-conflict', edits: [] });
+      const safe = rename(marker, 'priceTag', true);
+      expect(safe.edits.map(edit => edit.newText)).toEqual(['priceTag', 'priceTag']);
+      expect(safe.edits.every(edit => edit.source?.path?.endsWith('app.ts'))).toBe(true);
+    }
+    expect(rename('price = 7', undefined, true).reason).toBe('no-aurelia-references');
+    expect(rename('price = 7', 'discount', true).reason).toBe('no-aurelia-references');
+  } finally { dispose(); }
+}, 60_000);
 
 test('reject an escaped selection that TypeScript would silently omit from its own rename', async () => {
   const { rename, dispose } = await setup(String.raw`hold() {} run() { this["h\u006fld"](); }`);

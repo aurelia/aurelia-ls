@@ -9,6 +9,7 @@ import { isAureliaExpressionIdentifierName } from '../expression/expression-scan
 import { visitExpressionAstNodes } from '../expression/parse-result-inspection.js';
 import type { KernelStore } from '../kernel/store.js';
 import type { ProductHandle } from '../kernel/handles.js';
+import { RuntimeExpressionAccessTargetResolution } from '../runtime-expression/runtime-expression-access-use.js';
 import { bindingExpressionAstForProduct } from '../template/expression-parse-product.js';
 import { resourceLocalRuntimeBindingExpressionAccessResolutions } from '../template/runtime-resource-ownership.js';
 import { runtimeScopeNamedLookup, RuntimeScopeNamedLookupStatus } from '../template/runtime-scope-named-lookup.js';
@@ -24,6 +25,59 @@ import { describeAddress, semanticExactSourceReference, type SemanticSourceRefer
 import { bindableRenameCallbackConflict } from './bindable-rename-callback.js';
 import { bindableAttributeConflict } from './bindable-rename-attribute.js';
 
+function selectedScopeSlot(
+  store: KernelStore, access: CheckerTypeShapeAccess, oldName: string,
+  owns: (source: SemanticSourceReference | null) => boolean,
+) {
+  const selected = new Map<BindingScopeContext, boolean>();
+  return (context: BindingScopeContext): boolean => {
+    const cached = selected.get(context);
+    if (cached != null) return cached;
+    const slot = context.lookup(oldName);
+    const shape = slot == null && context.contextType != null ? access.resolveReference(context.contextType) : null;
+    const member = shape == null ? null : access.memberValueAccess(shape, oldName, `rename-declaration:${shape.productHandle}:${oldName}`).member;
+    const source = slot?.sourceAddressHandle ?? (member == null ? null : checkerTypeMemberSourceAddressHandle(store, member));
+    const matches = owns(describeAddress(store, source));
+    selected.set(context, matches);
+    return matches;
+  };
+}
+
+function receiverOwnsMember(
+  store: KernelStore, access: CheckerTypeShapeAccess, receiver: ProductHandle | null, oldName: string,
+  owns: (source: SemanticSourceReference | null) => boolean,
+): boolean {
+  const owner = readCheckerTypeShapeByProductHandle(store, receiver);
+  if (!owner) return false;
+  const previous = access.memberValueAccess(owner, oldName, `rename-source:${owner.productHandle}:${oldName}`);
+  return previous.member != null && owns(describeAddress(store, previous.memberSourceAddressHandle));
+}
+
+/** Some editors select the provider before a new name exists. An unresolved
+ * read on the selected receiver can acquire a target even if the script
+ * member has no template references yet. Keep that decision until submit. */
+export function templateReceiverNeedsRenameCheck(
+  store: KernelStore, emission: AureliaAppWorldProjectEmission, oldName: string,
+  owns: (source: SemanticSourceReference | null) => boolean,
+): boolean {
+  const access = new CheckerTypeShapeAccess(store, emission.templates.expressionWorld.projector);
+  const ownsSlot = selectedScopeSlot(store, access, oldName, owns);
+  for (const resource of [...emission.templates.resources, ...emission.templates.authoringResources]) {
+    for (const resolution of resourceLocalRuntimeBindingExpressionAccessResolutions(store, resource)) {
+      if (resolution.targetResolution === RuntimeExpressionAccessTargetResolution.Exact
+        || resolution.targetResolution === RuntimeExpressionAccessTargetResolution.Finite) continue;
+      const node = resolution.occurrence.expression;
+      if (node.$kind === 'AccessMember' || node.$kind === 'CallMember' || node.$kind === 'AccessKeyed') {
+        if (receiverOwnsMember(store, access, resolution.receiverTypeProductHandle, oldName, owns)) return true;
+      } else if ((node.$kind === 'AccessScope' || node.$kind === 'CallScope') && resolution.scopeProductHandle != null) {
+        const scope = store.readProductDetail(ConfigurationProductDetails.BindingScope, resolution.scopeProductHandle);
+        if (scope && scopeBindingMayChange(access, scope, oldName, node.name.name, resolution.authoredScopeAncestor ?? 0, false, ownsSlot)) return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * Check where the proposed spelling would bind. A declaration can capture an existing read of the new name,
  * including a read whose text is deliberately absent from the edit. Use the rendered scope at each occurrence.
@@ -36,6 +90,7 @@ export function templateRenameDestinationConflict(
   target: SemanticSourceReference,
   edits: readonly SemanticTemplateRenameEditRow[],
   surface: 'attribute' | 'member' = 'member',
+  relatedDeclarations: readonly SemanticSourceReference[] = [],
 ): string | null {
   if (oldName === newName) return null;
   const sourceKey = (source: SemanticSourceReference | null) => {
@@ -45,7 +100,7 @@ export function templateRenameDestinationConflict(
       ? null
       : `${canonicalTypeSystemPath(file)}@${exact.start}..${exact.end}`;
   };
-  const changed = new Set([target, ...edits.map(edit => edit.source)].map(sourceKey).filter(key => key != null));
+  const changed = new Set([target, ...relatedDeclarations, ...edits.map(edit => edit.source)].map(sourceKey).filter(key => key != null));
   const isChanged = (source: SemanticSourceReference | null) => {
     const key = sourceKey(source);
     return key != null && changed.has(key);
@@ -56,7 +111,7 @@ export function templateRenameDestinationConflict(
   const typeAccess = new CheckerTypeShapeAccess(store, emission.templates.expressionWorld.projector);
   const callbackConflict = bindableRenameCallbackConflict(store, emission, typeAccess, oldName, newName, isChanged);
   if (callbackConflict != null) return callbackConflict;
-  const selectedContexts = new Map<BindingScopeContext, boolean>();
+  const ownsRenamedSlot = selectedScopeSlot(store, typeAccess, oldName, isChanged);
   const parser = new ExpressionParser();
   const parsedAccessKinds = new Map<string, string>();
   const scopeAccessKind = (prefix: string): string => {
@@ -66,17 +121,6 @@ export function templateRenameDestinationConflict(
     const kind = parsed.kind === ExpressionParseResultKind.ExpressionSuccess ? parsed.ast.$kind : 'unparseable';
     parsedAccessKinds.set(prefix, kind);
     return kind;
-  };
-  const ownsRenamedSlot = (context: BindingScopeContext): boolean => {
-    const cached = selectedContexts.get(context);
-    if (cached != null) return cached;
-    const slot = context.lookup(oldName);
-    const shape = slot == null && context.contextType != null ? typeAccess.resolveReference(context.contextType) : null;
-    const member = shape == null ? null : typeAccess.memberValueAccess(shape, oldName, `rename-declaration:${shape.productHandle}:${oldName}`).member;
-    const source = slot?.sourceAddressHandle ?? (member == null ? null : checkerTypeMemberSourceAddressHandle(store, member));
-    const selected = isChanged(describeAddress(store, source));
-    selectedContexts.set(context, selected);
-    return selected;
   };
 
   for (const resource of [...emission.templates.resources, ...emission.templates.authoringResources]) {
@@ -99,14 +143,10 @@ export function templateRenameDestinationConflict(
         // though it has no named declaration, and therefore no reference row.
         // Resolve the old name on this receiver, not every 'discount' in the app.
         if (!edited) {
-          const owner = readCheckerTypeShapeByProductHandle(store, resolution.receiverTypeProductHandle);
-          if (owner) {
-            const previous = typeAccess.memberValueAccess(owner, oldName, `rename-source:${owner.productHandle}:${oldName}`);
-            if (previous.member && isChanged(describeAddress(store, previous.memberSourceAddressHandle))) {
-              return name == null
-                ? `Cannot prove the computed key at ${source.label} stays independent of '${oldName}' and '${newName}'. Narrow the key before renaming.`
-                : `Renaming '${oldName}' to '${newName}' would capture the existing lookup at ${source.label}.`;
-            }
+          if (receiverOwnsMember(store, typeAccess, resolution.receiverTypeProductHandle, oldName, isChanged)) {
+            return name == null
+              ? `Cannot prove the computed key at ${source.label} stays independent of '${oldName}' and '${newName}'. Narrow the key before renaming.`
+              : `Renaming '${oldName}' to '${newName}' would capture the existing lookup at ${source.label}.`;
           }
           continue;
         }

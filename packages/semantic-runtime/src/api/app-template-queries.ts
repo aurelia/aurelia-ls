@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { templateBindingCounts } from './binding-projections.js';
-import { templateRenameDestinationConflict } from './template-rename-destination.js';
+import { templateReceiverNeedsRenameCheck, templateRenameDestinationConflict } from './template-rename-destination.js';
 import { attributeRenameUseConflict, resourceRenameDestinationConflict } from './resource-rename-destination.js';
 import { incompleteExpressionReads } from './incomplete-expression-reads.js';
 import { templateStructuralKeys } from './template-structural-keys.js';
@@ -963,13 +963,18 @@ export class SemanticAppTemplateQueries {
     }
 
     const scriptOnly = context.templateUsageRows.length === 0 && callbackFamilyReads.length === 0 && !effects.participates;
-    if (scriptOnly && !(query.retainDormantListeners && conditionalListenerReceiver(this.store, this.emission, placeholder,
-      source => context.observedTargetSources.some(target => sourceReferencesMatchExactSpan(source, target))))) {
+    const owns = (source: SemanticSourceReference | null) =>
+      context.observedTargetSources.some(target => sourceReferencesMatchExactSpan(source, target));
+    const retainReceiver = scriptOnly && query.retainDormantListeners && (
+      conditionalListenerReceiver(this.store, this.emission, placeholder, owns)
+      || templateReceiverNeedsRenameCheck(this.store, this.emission, placeholder, owns)
+    );
+    if (scriptOnly && !retainReceiver) {
       // No current reads of the old name doesn't mean a native edit is safe:
       // a previously absent member can become the target of an untouched read.
       if (newName != null) {
         const conflict = templateRenameDestinationConflict(
-          this.store, this.emission, placeholder, newName, context.targetSource, [],
+          this.store, this.emission, placeholder, newName, context.targetSource, [], 'member', context.observedTargetSources,
         );
         if (conflict) return templateRenameUnavailable(
           SemanticTemplateRenameUnavailableReason.NameConflict, conflict, placeholder, context.targetSource, context.activeSource,
