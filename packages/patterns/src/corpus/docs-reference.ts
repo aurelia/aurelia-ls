@@ -105,7 +105,12 @@ const DEFAULT_SEARCH_PAGE_SIZE = 8;
 const MAX_SEARCH_PAGE_SIZE = 20;
 const DEFAULT_FETCH_MAX_CHARS = 6000;
 const MAX_FETCH_MAX_CHARS = 12000;
-const MIN_FETCH_MAX_CHARS = 1000;
+
+// The snapshot also carries the table of contents and instructions for
+// contributors. Neither is an authoring guide with a public document URL.
+function isReaderDocument(document: MarkdownDocument): boolean {
+  return document.relativePath !== 'TOC.md' && document.relativePath !== 'AGENTS.md';
+}
 
 export function searchAureliaDocs(
   corpus: DocsCorpus,
@@ -167,7 +172,7 @@ export function fetchAureliaDocs(
   input: AureliaDocsFetchInput
 ): AureliaDocsFetchResult {
   const document = corpus.markdownDocuments.find((candidate) => candidate.relativePath === input.documentPath);
-  if (document === undefined || document.relativePath === 'TOC.md') {
+  if (document === undefined || !isReaderDocument(document)) {
     throw new Error(`Unknown Aurelia docs documentPath '${input.documentPath}'. Use aurelia_docs_search first.`);
   }
 
@@ -258,7 +263,7 @@ function buildDocsSearchEntries(corpus: DocsCorpus): readonly DocsSearchEntry[] 
   const entries: DocsSearchEntry[] = [];
 
   for (const document of corpus.markdownDocuments) {
-    if (document.relativePath === 'TOC.md') {
+    if (!isReaderDocument(document)) {
       continue;
     }
 
@@ -450,7 +455,10 @@ function normalizeMaxChars(maxChars: number | null | undefined): number {
   if (maxChars == null) {
     return DEFAULT_FETCH_MAX_CHARS;
   }
-  return Math.min(Math.max(Math.floor(maxChars), MIN_FETCH_MAX_CHARS), MAX_FETCH_MAX_CHARS);
+  if (!Number.isSafeInteger(maxChars) || maxChars < 1) {
+    throw new Error('Aurelia docs maxChars must be a positive integer.');
+  }
+  return Math.min(maxChars, MAX_FETCH_MAX_CHARS);
 }
 
 function searchCursor(
@@ -489,7 +497,7 @@ function cursorToStartIndex(cursor: string | undefined, total: number, encode: (
 
 function searchableDocumentCount(corpus: DocsCorpus): number {
   return corpus.markdownDocuments.filter((document) =>
-    document.relativePath !== 'TOC.md' && !isSearchExcludedDocument(document.relativePath)
+    isReaderDocument(document) && !isSearchExcludedDocument(document.relativePath)
   ).length;
 }
 

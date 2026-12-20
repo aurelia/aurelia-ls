@@ -394,3 +394,47 @@ Testing value converters directly keeps formatting behavior covered.
     navigation: parseGitBookNavigation('', markdownDocuments.map((document) => document.relativePath))
   };
 }
+
+test('only author-facing documents can be searched and fetched, including unlisted pages', () => {
+  const authorGuide = 'developer-guides/developing-with-ai/agents-md-template.md';
+  const base = docsFixture('# More');
+  const corpus = {
+    ...base,
+    markdownDocuments: [
+      parseMarkdownDocument('AGENTS.md', '# AGENTS.md\nMaintainer directions'),
+      parseMarkdownDocument('TOC.md', '# AGENTS.md'),
+      parseMarkdownDocument(authorGuide, '# AGENTS.md\nApp template')
+    ]
+  };
+  const search = searchAureliaDocs(corpus, { query: 'AGENTS.md' });
+  assert.equal(search.corpus.markdownDocumentCount, 1);
+  assert.deepEqual(search.items.map(row => row.documentPath), [authorGuide]);
+  assert.equal(fetchAureliaDocs(corpus, { documentPath: authorGuide }).sections[0]?.prose, 'App template');
+  for (const documentPath of ['AGENTS.md', 'TOC.md']) {
+    assert.equal(searchAureliaDocs(corpus, { query: 'AGENTS.md', documentPathPrefix: documentPath }).page.totalRows, 0);
+    assert.throws(() => fetchAureliaDocs(corpus, { documentPath }), /Unknown Aurelia docs/);
+  }
+  assert.equal(corpus.markdownDocuments.length, 3);
+});
+
+test('docs reads honor small positive budgets across prose and fences, not just entire documents', () => {
+  const documentPath = 'router/sample.md';
+  const corpus = docsFixture('# Intro\nA\n```ts\n📚BC\n```\n## More\nXYZ');
+  for (const [maxChars, expected] of [[1, 'A'], [2, 'A'], [3, 'A📚'], [4, 'A📚B'], [5, 'A📚BC']] as const) {
+    const result = fetchAureliaDocs(corpus, { documentPath, sectionAnchor: 'intro', maxChars });
+    const section = result.sections[0]!;
+    const fence = section.codeFences[0]!;
+    assert.equal(result.maxChars, maxChars);
+    assert.equal(section.prose + fence.code, expected);
+    assert.equal(fence.truncated, maxChars < 5);
+    assert.equal(section.truncated, maxChars < 5);
+    assert.equal(result.truncated, maxChars < 5);
+    const page = fetchAureliaDocs(corpus, { documentPath, maxChars });
+    assert.equal(page.sections.length, 1);
+    assert.equal(page.truncated, true);
+  }
+  assert.equal(fetchAureliaDocs(corpus, { documentPath, maxChars: 20000 }).maxChars, 12000);
+  for (const maxChars of [NaN, Infinity, 0, -1, 1.1]) {
+    assert.throws(() => fetchAureliaDocs(corpus, { documentPath, maxChars }), /positive integer/);
+  }
+});
