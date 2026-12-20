@@ -5,7 +5,7 @@ import { evaluationPropertyKeyString } from '../evaluation/operators.js';
 import type { EvaluatedProjectSource } from '../evaluation/project-evaluation.js';
 import { readStaticOwnProperty } from '../evaluation/property-access.js';
 import { TypeScriptAccessMode, typescriptAccessModeForExpression, unwrapExpression } from '../evaluation/ts-syntax.js';
-import { evaluationValueLineageRoot } from '../evaluation/value-relation.js';
+import { evaluationValueLineageToken } from '../evaluation/value-relation.js';
 import { EvaluationValueKind, type EvaluationValue } from '../evaluation/values.js';
 import { ResourceDefinitionKind } from '../resources/resource-kind.js';
 
@@ -38,18 +38,18 @@ interface Header {
 export function staticDefinitionWrites() {
   // A shared list can be written between two declarations, in either
   // visitation order. Check the write against each consuming header.
-  const headers = new Map<object, { value: EvaluationValue; owners: Set<Header> }>();
+  const headers = new Map<symbol, { value: EvaluationValue; owners: Set<Header> }>();
   const initializers = new Map<ts.SourceFile, Set<ts.SourceFile>>();
 
   function retain(value: EvaluationValue, header: Header): void {
-    const key = evaluationValueLineageRoot(value);
+    const key = evaluationValueLineageToken(value);
     const previous = headers.get(key);
     if (previous) previous.owners.add(header);
     else headers.set(key, { value, owners: new Set([header]) });
   }
 
   function retainChildren(value: EvaluationValue | undefined, header: Header): void {
-    if (!value || headers.get(evaluationValueLineageRoot(value))?.owners.has(header)) return;
+    if (!value || headers.get(evaluationValueLineageToken(value))?.owners.has(header)) return;
     if (value.kind === EvaluationValueKind.Array) {
       retain(value, header);
       for (const item of value.elements) retainChildren(item.value, header);
@@ -106,7 +106,7 @@ export function staticDefinitionWrites() {
         }
 
         function check(value: EvaluationValue | null, target: ts.Node, name?: string): string | undefined {
-          const owners = value && headers.get(evaluationValueLineageRoot(value))?.owners;
+          const owners = value && headers.get(evaluationValueLineageToken(value))?.owners;
           if (!owners) return;
           for (const { declaration, fields } of owners) {
             if (value.kind === EvaluationValueKind.Class && name != null && !fields.has(name)) continue;
@@ -125,11 +125,11 @@ export function staticDefinitionWrites() {
         // executed helper's position is that of its calling statement here.
         const writes = evaluation.writes;
         if (writes) {
-          for (const { value } of headers.values()) {
-            const sites = writes.lastWrites(value);
-            if (!sites) continue;
+          for (const [receiver, sites] of writes.byReceiver) {
+            const header = headers.get(receiver);
+            if (!header) continue;
             for (const [name, statement] of sites) {
-              const refusal = check(value, statement, name);
+              const refusal = check(header.value, statement, name);
               if (refusal) return refusal;
             }
           }
@@ -144,7 +144,7 @@ export function staticDefinitionWrites() {
             || !opaque(call.callee.value) || !opaque(call.completion.value)) continue;
           for (const { value } of call.argumentList.elements) {
             if (value.kind !== EvaluationValueKind.Array && value.kind !== EvaluationValueKind.Object) continue;
-            const header = headers.get(evaluationValueLineageRoot(value))?.owners.values().next().value;
+            const header = headers.get(evaluationValueLineageToken(value))?.owners.values().next().value;
             if (!header) continue;
             const site = call.node.getSourceFile();
             const { line, character } = site.getLineAndCharacterOfPosition(call.node.getStart(site));

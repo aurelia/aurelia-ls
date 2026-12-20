@@ -26,6 +26,7 @@ import {
 import type { StaticIntrinsicEvaluationHost } from '../src/evaluation/intrinsics/contracts.js';
 import { EvaluationImportEntry, EvaluationImportKind } from '../src/evaluation/module-graph.js';
 import { EvaluationValueEvidence } from '../src/evaluation/value-pressure.js';
+import { evaluationValueLineageToken } from '../src/evaluation/value-relation.js';
 import {
   EvaluationArrayElement,
   EvaluationArrayValue,
@@ -69,6 +70,27 @@ import {
 import { FrameworkRegistrationKind } from '../src/registration/registration-reference.js';
 
 describe('static evaluation sessions', () => {
+  test('last module writes follow the receiver through snapshots without replaying repeated helpers', () => {
+    const source = ts.createSourceFile('src/mod.ts', [
+      'const first = [], second = [];',
+      'function change(list, value) { list[0] = value; }',
+      'change(first, 1);',
+      'change(second, 2);',
+      'change(first, 3);',
+    ].join('\n'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const evaluator = new StaticEvaluator();
+    const evaluation = evaluator.evaluateSourceFile(source);
+    const fork = new StaticEvaluationSessionFork(evaluation.runtimeHost).forkModuleEvaluation(evaluation);
+    expect(fork.writes?.byReceiver.size).toBe(2);
+    for (const [name, line] of [['first', 4], ['second', 3]] as const) {
+      const value = requireValueKind(fork.environment.readValue(name), EvaluationValueKind.Array);
+      expect(value).not.toBe(evaluation.environment.readValue(name));
+      expect(fork.writes?.byReceiver.get(evaluationValueLineageToken(value))?.get('0')).toBe(source.statements[line]);
+    }
+    const empty = evaluator.evaluateSourceFile(ts.createSourceFile('src/clean.ts', 'const first = [];', ts.ScriptTarget.Latest, true));
+    expect(empty.writes).toBeUndefined();
+  });
+
   test('separates closed callable completion from return policy without committing receiver writes', () => {
     const source = ts.createSourceFile('src/callable-completion.ts', [
       'const receiver = {',

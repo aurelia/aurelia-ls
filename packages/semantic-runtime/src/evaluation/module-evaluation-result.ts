@@ -11,11 +11,9 @@ import {
 import { DefaultStaticEvaluationPolicy, type StaticEvaluationPolicy } from './policy.js';
 import { DefaultStaticEvaluationRuntimeHost } from './runtime-host.js';
 import type { EvaluationOpenSeam } from './seams.js';
-import { evaluationValueLineageRoot } from './value-relation.js';
-import type { EvaluationValue } from './values.js';
 
 export interface StaticModuleWrite {
-  readonly receiver: EvaluationValue;
+  readonly receiver: symbol;
   readonly name: string | undefined;
   readonly target: ts.Expression | undefined;
   readonly statement: ts.Statement;
@@ -26,24 +24,21 @@ export interface StaticModuleWrite {
  * Last modeled writes during module execution. An initializer and a late
  * helper call can write the same property from the same function body.
  * Keep the calling statement, not a read of the final lexical environment.
- * Index weakly: neither scratch values nor writable snapshots escape here.
+ * Index by lineage token: no values or writable snapshots escape here.
  */
 export class StaticModuleWrites {
-  private readonly latest = new WeakMap<object, Map<string | undefined, ts.Statement>>();
+  readonly byReceiver: ReadonlyMap<symbol, ReadonlyMap<string | undefined, ts.Statement>>;
   private readonly targets = new WeakSet<ts.Expression>();
 
   constructor(writes: readonly StaticModuleWrite[]) {
+    const latest = new Map<symbol, Map<string | undefined, ts.Statement>>();
     for (const { receiver, name, statement, target } of writes) {
-      const key = evaluationValueLineageRoot(receiver);
-      let fields = this.latest.get(key);
-      if (!fields) this.latest.set(key, fields = new Map());
-      fields.set(name, statement);
+      const fields = latest.get(receiver);
+      if (fields) fields.set(name, statement);
+      else latest.set(receiver, new Map([[name, statement]]));
       if (target) this.targets.add(target);
     }
-  }
-
-  lastWrites(value: EvaluationValue): ReadonlyMap<string | undefined, ts.Statement> | undefined {
-    return this.latest.get(evaluationValueLineageRoot(value));
+    this.byReceiver = latest;
   }
 
   hasEvaluatedTarget(node: ts.Expression): boolean {

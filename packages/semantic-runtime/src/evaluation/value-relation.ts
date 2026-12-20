@@ -184,9 +184,22 @@ export function evaluationValuesSameValueZero(left: EvaluationValue, right: Eval
   return evaluationSameValueZeroDecision(left, right) === EvaluationValueRelationKind.Match;
 }
 
-/** Opaque weak-index key for an identity-bearing carrier across session snapshots.
- * Equality of keys establishes shared lineage, not equality of current contents. */
-export function evaluationValueLineageRoot(value: EvaluationValue): object {
+// A module must be able to enumerate its own writes without retaining
+// the mutable receivers. A token survives a fork; only the weak key
+// connects it to a value graph. It never certifies the current contents.
+const lineageTokens = new WeakMap<object, symbol>();
+
+export function evaluationValueLineageToken(value: EvaluationValue): symbol {
+  const root = evaluationValueLineageRoot(value);
+  let token = lineageTokens.get(root);
+  if (!token) {
+    token = Symbol();
+    lineageTokens.set(root, token);
+  }
+  return token;
+}
+
+function evaluationValueLineageRoot(value: EvaluationValue): object {
   return evaluationValueLineageRoots.get(value) ?? value;
 }
 

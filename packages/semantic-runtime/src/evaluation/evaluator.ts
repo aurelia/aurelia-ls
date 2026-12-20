@@ -147,6 +147,7 @@ import {
 import {
   EvaluationValueRelationKind,
   evaluationStrictEqualityDecision,
+  evaluationValueLineageToken,
 } from './value-relation.js';
 import { hasModifier, isAssignmentOperator } from './ts-syntax.js';
 import { openSeamReasonKindForEvaluationBoundary } from './boundary-open-reason.js';
@@ -3544,7 +3545,9 @@ export class StaticEvaluator {
     this.mutationCount++;
     if (this.moduleStatement && (value?.kind === EvaluationValueKind.Array
       || value?.kind === EvaluationValueKind.Object || value?.kind === EvaluationValueKind.Class)) {
-      this.moduleWrites.push({ receiver: value, target, name, statement: this.moduleStatement, ordinal: this.mutationCount });
+      this.moduleWrites.push({
+        receiver: evaluationValueLineageToken(value), target, name, statement: this.moduleStatement, ordinal: this.mutationCount,
+      });
     }
     if (value != null && this.options.mutationOwnership?.value(value)) this.localMutationCount++;
   }
