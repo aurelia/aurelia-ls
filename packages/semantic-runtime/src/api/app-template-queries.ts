@@ -199,6 +199,8 @@ import { runtimeAttributeName } from '../template/runtime-dom-name.js';
 import { exactTemplateSourceTextForSourceSpan } from '../resources/template-source-text.js';
 import { namedRefTargetController } from '../template/runtime-ref-target.js';
 import { runtimeAcceptedBindingExpressionAstForParse } from '../template/expression-parse-projection.js';
+import { bindingExpressionAstForProduct } from '../template/expression-parse-product.js';
+import { visitExpressionAstNodes } from '../expression/parse-result-inspection.js';
 import {
   expressionResourceOccurrences,
   isBindingBehaviorOccurrence,
@@ -1917,6 +1919,18 @@ export class SemanticAppTemplateQueries {
           targetLink,
           handles,
         );
+        // A navigable access isn't necessarily a replaceable token. Check
+        // each rendered occurrence before collapsing shared source spans.
+        if (site.dualRole && !referenceBlocker) {
+          const where = row.source?.label ?? site.definitionName;
+          referenceBlocker = {
+            reason: SemanticTemplateRenameUnavailableReason.SourceNotEditable,
+            coverage: SemanticRuntimeAnswerCoverage.Complete,
+            summary: site.dualRole === 'target'
+              ? `The implicit binding at ${where} also names its target. Give it an explicit value before renaming '${selectedMemberName}'.`
+              : `The object shorthand at ${where} also names a payload key. Write '${selectedMemberName}: ${selectedMemberName}' before renaming the value.`,
+          };
+        }
         if (!sourceReferencesMatchExactSpan(row.source, targetSource)) {
           templateUsageRows.push(row);
         }
@@ -1962,7 +1976,12 @@ export class SemanticAppTemplateQueries {
 
   private templateRuntimeExpressionAccessSites(): readonly TemplateRuntimeExpressionAccessSite[] {
     const sites: TemplateRuntimeExpressionAccessSite[] = [];
+    const scanned = new Set<ProductHandle>();
+    const shorthand = new Set<object>();
     for (const resource of [...this.emission.templates.resources, ...this.emission.templates.authoringResources]) {
+      const implicit = new Set(resource.compilation.attributeSyntax.syntaxes
+        .filter(syntax => syntax.rawValue === '' && syntax.attribute.productHandle != null)
+        .map(syntax => syntax.attribute.productHandle));
       const local = new ResourceLocalBindings(this.store, resource);
       const observedByAccessUse = new Map<ProductHandle, RuntimeBindingObservedDependency[]>();
       for (const dependency of local.observedDependencies()) {
@@ -1990,6 +2009,20 @@ export class SemanticAppTemplateQueries {
           );
         }
         const accessUses = accessUsesByResolution.get(resolution.detailHandle) ?? [];
+        const { expressionProductHandle, expression } = resolution.occurrence;
+        if (!scanned.has(expressionProductHandle)) {
+          scanned.add(expressionProductHandle);
+          const ast = bindingExpressionAstForProduct(this.store, expressionProductHandle);
+          if (ast) visitExpressionAstNodes(ast, node => {
+            if (node.$kind !== 'ObjectLiteral') return;
+            node.values.forEach((value, i) => {
+              const key = node.keySpans[i];
+              if (value.$kind === 'AccessScope' && key?.start === value.name.span.start && key.end === value.name.span.end) {
+                shorthand.add(value);
+              }
+            });
+          });
+        }
         const observedDependencies = accessUses.flatMap(
           (accessUse) => observedByAccessUse.get(accessUse.productHandle) ?? [],
         );
@@ -1997,6 +2030,8 @@ export class SemanticAppTemplateQueries {
           definitionName: resource.compilation.definition.name,
           bindingKind: binding.bindingKind,
           resolution,
+          dualRole: 'attribute' in binding && binding.attribute && implicit.has(binding.attribute.productHandle)
+            ? 'target' : shorthand.has(expression) ? 'key' : null,
           uncertainLet: uncertainLetAccess(this.store, risks, resolution),
           computedKey: computed.has(resolution),
           accessUses,
@@ -2423,6 +2458,7 @@ interface ReferenceRowsForTarget {
 }
 
 interface TemplateRuntimeExpressionAccessSite {
+  readonly dualRole: 'target' | 'key' | null;
   readonly uncertainLet: UncertainLetTarget | null;
   readonly definitionName: string;
   readonly bindingKind: SemanticTemplateReferenceRow['bindingKind'];
