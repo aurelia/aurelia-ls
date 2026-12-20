@@ -35,6 +35,7 @@ export function staticDefinitionWrites() {
   // A shared list can be written between two declarations, in either
   // visitation order. Check the write against each consuming header.
   const headers = new Map<EvaluationValue, Set<Header>>();
+  const initializers = new Map<ts.SourceFile, Set<ts.SourceFile>>();
 
   function retain(value: EvaluationValue, header: Header): void {
     const owners = headers.get(value);
@@ -60,6 +61,17 @@ export function staticDefinitionWrites() {
       retain(value, header);
       for (const field of fields) retainChildren(value.properties.get(field)?.value, header);
     },
+    // A selected static import from a leaf ESM completes before the
+    // importing class. Never infer this from project enumeration order:
+    // siblings, forwarding modules and cycles require separate proof.
+    imported(importer: ts.SourceFile, producer: ts.SourceFile) {
+      if (!ts.isExternalModule(producer) || producer.statements.some(s =>
+        ts.isImportDeclaration(s) || ts.isImportEqualsDeclaration(s)
+        || (ts.isExportDeclaration(s) && s.moduleSpecifier != null))) return;
+      const previous = initializers.get(importer);
+      if (previous) previous.add(producer);
+      else initializers.set(importer, new Set([producer]));
+    },
     refusal(sources: readonly EvaluatedProjectSource[]): string | undefined {
       if (!headers.size) return;
       for (const { sourceFile, evaluation } of sources) {
@@ -80,7 +92,12 @@ export function staticDefinitionWrites() {
           if (!owners) return;
           for (const { declaration, fields } of owners) {
             if (value.kind === EvaluationValueKind.Class && name != null && !fields.has(name)) continue;
-            if (declaration.getSourceFile() === sourceFile && target.end <= declaration.end) continue;
+            const owner = declaration.getSourceFile();
+            if (owner === sourceFile && target.end <= declaration.end) continue;
+            // Only evaluated module statements count as initialization.
+            // A potential write in an unresolved lane remains a refusal.
+            if (ts.isStatement(target) && initializers.get(owner)?.has(sourceFile)
+              && value.node?.getSourceFile() === sourceFile) continue;
             const { line, character } = sourceFile.getLineAndCharacterOfPosition(target.getStart(sourceFile));
             return `A write at ${sourceFile.fileName}:${line + 1}:${character + 1} may change '${declaration.name?.text ?? '(anonymous)'}.$au' after AOT initializes its definition. Set the metadata in the initializer or use JIT.`;
           }

@@ -80,6 +80,10 @@ export function compilerResourceOperands(
         paths.add(importer);
         paths.add(sourcePath);
         requireImport({ importer, specifier: edge.moduleSpecifier, sourcePath, localName: edge.localName });
+        if (source.sourceFile.statements.some(statement => ts.isImportDeclaration(statement)
+          && ts.isStringLiteral(statement.moduleSpecifier) && statement.moduleSpecifier.text === edge.moduleSpecifier)) {
+          writes.imported(source.sourceFile, target.sourceFile);
+        }
         const producer = binding.importTarget?.declaration?.getSourceFile();
         if (producer && !producer.isDeclarationFile && key(producer.fileName) !== key(sourcePath)) {
           open ??= `Cannot verify forwarded resource binding '${node.text}' from '${sourcePath}' to '${producer.fileName}'. Import the producer directly or use JIT.`;

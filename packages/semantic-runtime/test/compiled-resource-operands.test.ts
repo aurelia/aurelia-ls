@@ -91,3 +91,13 @@ test('initialization is not a late write and a final alias does not identify an 
   ));
   expect(batch.resources.map(r => r.state)).toEqual(['exact', 'exact']);
 }, 60_000);
+
+test('a selected leaf initializes its own list before import; another consumer can still change it later', async () => {
+  for (const edit of ["keys[0] = 'caption';", "keys.splice(0, 1, 'caption');"]) {
+    const producer = "export const keys = ['other']; " + edit;
+    const batch = await handoff(badge(), '', producer);
+    expect(batch.resources.map(r => r.state)).toEqual(['exact', 'exact']);
+    expect(batch.compilerResourceImports).toContainEqual(expect.objectContaining({ specifier: './names', localName: 'keys' }));
+    expectLateWrite(await handoff(badge(), "import * as ids from './names'; ids.keys[0] = 'other';", producer), 'app');
+  }
+}, 60_000);
