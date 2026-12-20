@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { SemanticAotArtifactProvider } from '@aurelia-ls/aot';
 import { toAotTemplateSpecifier } from '@aurelia-ls/aot-vite';
@@ -118,6 +119,7 @@ test('a receiver-sensitive watch getter and freshness check still prevent public
 
 const root = 'Object.assign($definition0, { needsCompile: false });';
 const nested = 'Object.assign($definition1, {});\n';
+const digest = text => createHash('sha256').update(text).digest('hex');
 for (const [mode, input, expected] of [
   ['drop-nested-definition', nested + root, root],
   ['restore-needs-compile', root, 'Object.assign($definition0, { "needsCompile": true });'],
@@ -139,7 +141,31 @@ for (const [mode, input, expected] of [
       await assert.rejects(hooks.evidence(expected.length), /did not mutate any emitted payload/);
     } else {
       await assert.rejects(hooks.evidence(0), /No rendered production chunk/);
-      assert.equal((await hooks.evidence(expected.length)).artifacts[0].moduleId, view);
+      const evidence = await hooks.evidence(expected.length);
+      assert.equal(evidence.artifacts[0].moduleId, view);
+      assert.deepEqual(evidence.intervention, {
+        mode, changes: [{ role: 'definition', moduleId: view, beforeSha256: digest(input), afterSha256: digest(expected) }],
+      });
     }
   });
 }
+
+test('a rendered module and matching variant cannot cover for another resource or digest', async t => {
+  const session = new Session();
+  const { carrierSourcePath, resourceKey, compilerVariantKey, definitionName } = payload;
+  const resource = { carrierSourcePath, resourceKey, compilerVariantKey, definitionName };
+  const artifact = { ...resource, code: root, digest: 'compiled', map: { sources: ['card.html'] } };
+  session.artifactFor = async request => ({ ...request, ...artifact, resource });
+  let override;
+  t.mock.method(SemanticAotArtifactProvider.prototype, 'evidence', () => ({
+    compilation: { preserved: [] }, runtimeConfiguration: { occurrences: [], modules: [] },
+    artifacts: [{ ...artifact, ...override }],
+  }));
+  const hooks = await open(t, session);
+  await hooks.template();
+  for (override of [{ digest: 'other' }, { definitionName: 'other' }, { resourceKey: 'other' }, { carrierSourcePath: '/sibling.ts' }]) {
+    await assert.rejects(hooks.evidence(root.length), /receipt did not match/);
+  }
+  override = {};
+  assert.equal((await hooks.evidence(root.length)).intervention, undefined);
+});

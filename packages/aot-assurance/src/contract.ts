@@ -57,6 +57,7 @@ export interface AotArtifactReceipt {
   readonly sourceId: string;
   readonly moduleId: string;
   readonly definitionName: string;
+  /** Semantic plan before any assurance-only intervention. */
   readonly needsCompile: false;
   readonly sourceMap: {
     readonly generatedFile: string;
@@ -65,6 +66,16 @@ export interface AotArtifactReceipt {
 }
 
 export interface AotBuildEvidence {
+  /** Changed emitted modules which contributed to a chunk. Not proof of execution or activation. */
+  readonly intervention?: {
+    readonly mode: EmissionFalsifier;
+    readonly changes: readonly {
+      readonly moduleId: string;
+      readonly role: 'definition' | 'patch' | 'application';
+      readonly beforeSha256: string;
+      readonly afterSha256: string;
+    }[];
+  };
   /** Actual application analyses, including conditional deeper inquiry on the same semantic runtime. */
   readonly analysisCount: number;
   readonly compilation: {

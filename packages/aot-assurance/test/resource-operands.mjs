@@ -1,0 +1,234 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { resolve } from 'node:path';
+import test from 'node:test';
+import { SemanticAotArtifactProvider } from '@aurelia-ls/aot';
+import { aureliaAot } from '@aurelia-ls/aot-vite';
+import official from '@aurelia/vite-plugin';
+import { chromium } from 'playwright';
+import { build } from 'vite';
+import { createAotAssuranceAdapter } from '../out/aot-adapter.js';
+import { assertAotBuildEvidence } from '../out/evidence.js';
+import { frameworkEsmAliases, frameworkPackages } from '../out/framework-esm.js';
+import { StaticBuildServer } from '../out/server.js';
+
+async function stage(t) {
+  const root = await mkdtemp(resolve(tmpdir(), 'aot-operands-'));
+  const file = name => resolve(root, 'src', name);
+  const write = (name, text) => writeFile(file(name), text);
+  const browser = await chromium.launch();
+  t.after(async () => {
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  await mkdir(file('.'));
+  await writeFile(resolve(root, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: {
+      target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', strict: true, skipLibCheck: true,
+      paths: {
+        aurelia: [resolve(frameworkPackages, 'aurelia/dist/types/index.d.ts')],
+        '@aurelia/*': [resolve(frameworkPackages, '*/dist/types/index.d.ts')],
+      },
+    },
+    include: ['src'],
+  }));
+  await writeFile(resolve(root, 'index.html'), '<!doctype html><board-app></board-app><script type="module" src="/src/main.ts"></script>');
+  await write('main.ts', `import Aurelia from 'aurelia'; import {BoardApp} from './board-app';
+const app = Aurelia.app(BoardApp); await app.start();
+window.update = () => { app.root.controller.viewModel.text = 'Changed'; };
+window.ready = true;`);
+  const conventions = { include: '**/src/**/*.{ts,js,html}', transformStandardDecorators: true };
+  async function deliver(mode, { alias, edit, plugin } = {}) {
+    const semantic = new SemanticAotArtifactProvider();
+    let receipt;
+    const preset = mode === 'jit' ? official({ ...conventions, useDev: false }) : aureliaAot({
+      conventions, runtimeConfiguration: 'require-replaceable',
+      provider: { async openBuild(input) {
+        const session = await semantic.openBuild(input);
+        await edit?.(session);
+        return session;
+      } },
+      receipt: { onReceipt(value) { receipt = value; } },
+    });
+    try {
+      await build({
+        root, configFile: false, mode: 'production', logLevel: 'silent', plugins: [preset, plugin],
+        resolve: { alias: { ...frameworkEsmAliases(), ...alias } }, build: { minify: true, sourcemap: true },
+      });
+    } catch (error) {
+      assert.equal(receipt, undefined);
+      assert.equal(semantic.evidence(), null);
+      throw error;
+    }
+    if (mode === 'strict') {
+      assert.equal(semantic.evidence().compilation.fallbackScope, 'none');
+      assert.ok(receipt.artifacts.some(entry => entry.definitionName === 'board-app'));
+    }
+    const server = new StaticBuildServer(resolve(root, 'dist'));
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    try {
+      await page.goto(await server.start());
+      await page.waitForFunction(() => window.ready, null, { timeout: 5000 });
+      const read = () => page.evaluate(() => {
+        const board = document.querySelector('board-app');
+        const shadow = board.querySelector('demo-badge')?.shadowRoot;
+        return { light: board.textContent, shadow: shadow?.textContent ?? null, keys: window.keys ?? null };
+      });
+      const initial = await read();
+      await page.evaluate(async () => {
+        window.update();
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      });
+      assert.deepEqual(errors, []);
+      return { initial, updated: await read() };
+    } finally {
+      await page.close();
+      await server.close();
+    }
+  }
+  async function both(expected) {
+    for (const mode of ['jit', 'strict']) assert.deepEqual(await deliver(mode), expected, mode);
+  }
+  return { root, browser, write, file, deliver, both };
+}
+
+const board = (imports, template, dependencies = '[Badge]') => `import {customElement} from 'aurelia';
+${imports}
+@customElement({name:'board-app',template:'${template}',dependencies:${dependencies}})
+export class BoardApp { text='App'; }`;
+const app = board("import {Badge} from './stamp';", '<demo-badge caption.bind="text"></demo-badge>');
+const badge = (bindables, options = '') => `export class Badge {
+  static $au={type:'custom-element',name:'demo-badge',template:'<p>\${caption}</p>',bindables:${bindables}${options}};
+  caption='Default'; other='';
+  attached(){window.keys=Object.keys(this.$controller.definition.bindables)}
+}`;
+function expected(keys, live, shadow = false) {
+  const view = text => ({ keys, light: shadow ? '' : text, shadow: shadow ? text : null });
+  return { initial: view(live ? 'App' : 'Default'), updated: view(live ? 'Changed' : 'Default') };
+}
+
+test('imported bindables require the selected source through load and output, not just watch membership', async t => {
+  const { write, file, deliver, both } = await stage(t);
+  const before = "export const names=['caption'];";
+  const after = "export const names=['other'];";
+  await write('board-app.ts', app);
+  await write('stamp.ts', "import {names} from './ids';" + badge('names'));
+  await write('ids.ts', before);
+  await write('other.ts', after);
+  await both(expected(['caption'], true));
+  const alias = { './ids': file('other.ts') };
+  assert.deepEqual(await deliver('jit', { alias }), expected(['other'], false));
+  await assert.rejects(deliver('strict', { alias }), /Cannot verify resource '\.\/ids'.*stamp\.ts.*ids\.ts.*other\.ts/);
+  await assert.rejects(deliver('strict', { edit(session) {
+    assert.equal(session.ownsSource({ sourcePath: file('ids.ts') }), true);
+    return write('ids.ts', after);
+  } }), /ids\.ts.*differs from the admitted AOT build input/);
+  await both(expected(['other'], false));
+  await assert.rejects(deliver('strict', { plugin: {
+    name: 'revert-after-transform', renderStart: () => write('ids.ts', before),
+  } }), /ids\.ts.*changed during compilation/);
+  await write('ids.js', after);
+  assert.deepEqual(await deliver('jit'), expected(['other'], false));
+  await assert.rejects(deliver('strict'), /Cannot verify resource '\.\/ids'.*ids\.ts.*ids\.js/);
+  await rm(file('ids.js'));
+  await both(expected(['caption'], true));
+});
+
+test('array writes update dependency selection and live props; unresolved replacements never authorize a negative lookup', async t => {
+  const { write, deliver, both } = await stage(t);
+  await write('stamp.ts', badge("['caption']") + `
+export class Other { static $au={type:'custom-element',name:'alt-badge',template:'<p>Other</p>'}; }`);
+  const dependency = writeStatement => board(`import {Badge,Other} from './stamp';
+const list=[Other]; const alias=list; ${writeStatement}`,
+    '<demo-badge caption.bind="text"></demo-badge><alt-badge></alt-badge>', 'list');
+  await write('board-app.ts', dependency('alias[0] = Badge;'));
+  await both(expected(['caption'], true));
+  await write('board-app.ts', dependency('if(window.document) alias[0] = Badge;'));
+  assert.deepEqual(await deliver('jit'), expected(['caption'], true));
+  await assert.rejects(deliver('strict'), /possible (?:array )?write/i);
+  await write('board-app.ts', app);
+  await write('stamp.ts', "const keys=['caption']; keys[0]='other';" + badge('keys'));
+  await both(expected(['other'], false));
+  await write('stamp.ts', "const keys=['caption']; if(window.document) keys[0]='other';" + badge('keys'));
+  assert.deepEqual(await deliver('jit'), expected(['other'], false));
+  await assert.rejects(deliver('strict'), /possible array write|Bindable array entry/i);
+});
+
+test('do not freeze a static header before its authored writes; inspect controller keys and native shadow ownership', async t => {
+  const { write, deliver, both } = await stage(t);
+  await write('board-app.ts', app);
+  const light = badge("['caption']", ',shadowOptions:null');
+  await write('stamp.ts', badge("['caption']", ",shadowOptions:{mode:'open'}")
+    + "const unrelated = ['a']; unrelated[0]='b';");
+  await both(expected(['caption'], true, true));
+  for (const [edit, view] of [
+    ["Badge.$au.shadowOptions={mode:'open'};", expected(['caption'], true, true)],
+    ["const meta=Badge.$au; meta.bindables=['other'];", expected(['other'], false)],
+    ["const keys=Badge.$au.bindables; keys.splice(0,1,'other');", expected(['other'], false)],
+    ["Badge.$au.bindables[0]='other';", expected(['other'], false)],
+  ]) {
+    await write('stamp.ts', light + edit);
+    assert.deepEqual(await deliver('jit'), view, edit);
+    await assert.rejects(deliver('strict'), /stamp\.ts:\d+:\d+.*Badge\.\$au.*initializer/);
+  }
+});
+
+test('the restore control changes the consumed definition, not an inert field of a rendered patch', async t => {
+  const { root, file, write, browser } = await stage(t);
+  await write('board-app.ts', board('', '<p>${text}</p>', '[]'));
+  async function run(falsifier) {
+    const adapter = createAotAssuranceAdapter({ sourceRoot: file('.'), compilationMode: 'strict', falsifier });
+    const result = await build({
+      root, configFile: false, mode: 'production', logLevel: 'silent', resolve: { alias: frameworkEsmAliases() },
+      plugins: [adapter.plugins, {
+        name: 'observe-applied-header',
+        enforce: 'post',
+        transform(code, id) {
+          if (!id.endsWith(':virtual:aurelia-aot/runtime')) return;
+          // Read the same header the framework actually receives. Do not write to it.
+          return code.replace('return Type;', 'window.applied = definition.needsCompile; return Type;');
+        },
+      }],
+      build: { minify: true, sourcemap: true },
+    });
+    const evidence = await adapter.readEvidence(result.output.flatMap(output => output.type === 'chunk'
+      ? Object.entries(output.modules).map(([moduleId, detail]) => ({ moduleId, renderedLength: detail.renderedLength }))
+      : []));
+    assertAotBuildEvidence(evidence);
+    assert.equal(evidence.artifacts.length, 1);
+    const server = new StaticBuildServer(resolve(root, 'dist'));
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    try {
+      await page.goto(await server.start());
+      const state = await page.evaluate(() => ({
+        applied: window.applied, ready: Boolean(window.ready), text: document.querySelector('board-app').textContent,
+      }));
+      return { evidence, state, errors };
+    } finally {
+      await page.close();
+      await server.close();
+    }
+  }
+  const before = await run();
+  assert.deepEqual(before.state, { applied: false, ready: true, text: 'App' });
+  assert.equal(before.evidence.intervention, undefined);
+  assert.deepEqual(before.errors, []);
+  const negative = await run('restore-needs-compile');
+  const { mode, changes } = negative.evidence.intervention;
+  assert.equal(mode, 'restore-needs-compile');
+  assert.equal(changes.length, 1);
+  assert.equal(changes[0].role, 'application');
+  assert.notEqual(changes[0].beforeSha256, changes[0].afterSha256);
+  assert.equal(negative.state.applied, true);
+  assert.equal(negative.state.ready, false);
+  assert.match(negative.errors.join('\n'), /refused runtime compilation for "board-app"/);
+  const restored = await run();
+  assert.deepEqual(restored.state, before.state);
+  assert.deepEqual(restored.errors, []);
+  assert.equal(restored.evidence.intervention, undefined);
+});

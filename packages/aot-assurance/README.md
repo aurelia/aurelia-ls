@@ -293,6 +293,11 @@ weakened to accommodate observation instrumentation. The fixture still fails whe
 The `--falsifier mutate-instruction`, `--falsifier restore-needs-compile`, and
 `--falsifier drop-nested-definition` options mutate emitted artifacts and are expected to make the real assurance run
 fail. They remain explicit negative controls rather than a synthetic success-only test mode.
+For carrier patches, `restore-needs-compile` changes the write to the real runtime definition, not the
+unused field on the input patch. The semantic artifact describes the original plan. A separate
+`intervention` records the affected module, its role and the before/after hashes of the emitted code.
+Chunk contribution alone does not establish activation: the inline control reads the applied definition
+in Chromium and checks both the fault's effect and the unmodified rebuild.
 
 The G0 fixture intentionally keeps standards-valid table structure. Actual foster-parenting recovery now runs through
 the separate `browser-recovery` scenario; the earlier compiler-accounting blocker is no longer reproduced by that
