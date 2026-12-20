@@ -98,10 +98,7 @@ function independentRead(
     if (!binding) continue;
     for (const ref of references.get(name.text) ?? []) {
       if (ref === name) continue;
-      const symbol = ts.isShorthandPropertyAssignment(ref.parent)
-        ? checker.getShorthandAssignmentValueSymbol(ref.parent)
-        : checker.getSymbolAtLocation(ref);
-      if (symbol !== binding) continue;
+      if (localValueSymbol(checker, ref) !== binding) continue;
       const read = outerValue(ref);
       let value = read;
       const access = read.parent;
@@ -141,6 +138,20 @@ function independentRead(
   // An unrecognized sole use can itself be the admitted carrier. A second
   // independent read cannot rely on its compiler-specific representation.
   return [...other][templateUse ? 0 : 1];
+}
+
+function localValueSymbol(checker: ts.TypeChecker, ref: ts.Identifier): ts.Symbol | undefined {
+  const parent = ref.parent;
+  if (ts.isShorthandPropertyAssignment(parent)) return checker.getShorthandAssignmentValueSymbol(parent);
+  if (ts.isExportSpecifier(parent)) {
+    // In `export { template }` the identifier denotes the export symbol.
+    // Only the local side of a runtime export consumes this module's value.
+    const declaration = parent.parent.parent;
+    if (parent.isTypeOnly || declaration.isTypeOnly || declaration.moduleSpecifier
+      || (parent.propertyName ?? parent.name) !== ref) return undefined;
+    return checker.getExportSpecifierLocalTargetSymbol(parent);
+  }
+  return checker.getSymbolAtLocation(ref);
 }
 
 function outerValue(node: ts.Expression): ts.Expression {
