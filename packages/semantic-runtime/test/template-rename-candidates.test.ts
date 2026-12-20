@@ -230,10 +230,11 @@ describe('template rename candidates', () => {
       for (const [filename, source, original] of [
         [path.basename(filePath), html, selected],
         ['resources.ts', resources, "'" + selected + "'"],
-      ]) {
-        const edit = plan.edits.find(row => path.basename(row.source.path!) === filename)!;
-        expect(source.slice(edit.source.start!, edit.source.end!)).toBe(selected);
-        const applied = source.slice(0, edit.source.start!) + edit.newText + source.slice(edit.source.end!);
+      ] as const) {
+        const edit = plan.edits.find(row => row.source?.path && path.basename(row.source.path) === filename);
+        if (edit?.source?.start == null || edit.source.end == null) throw new Error('Missing edit span in ' + filename);
+        expect(source.slice(edit.source.start, edit.source.end)).toBe(selected);
+        const applied = source.slice(0, edit.source.start) + edit.newText + source.slice(edit.source.end);
         expect(applied).toBe(source.replace(original, original.replace(selected, 'renamed')));
       }
     }

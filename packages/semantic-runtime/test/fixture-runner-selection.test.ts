@@ -44,6 +44,7 @@ test('default collections must each contribute fixtures, just like requested roo
   const empty = path.join(root, 'empty');
   const { errors } = await selectFixturePaths({
     args: [],
+    manifestName: 'semantic-fixture.json',
     defaults: [{ root: apps }, { root: empty }],
     collect: (directory: string, paths: string[]) => {
       if (directory === apps) paths.push(path.join(apps, 'one'));

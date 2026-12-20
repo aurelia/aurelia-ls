@@ -17,7 +17,7 @@ vi.mock('node:fs', async importOriginal => {
       if (!options?.withFileTypes) return fs.readdirSync(dir);
       return fs.readdirSync(dir, { withFileTypes: true }).map(entry =>
         entry.name === 'optimized.ts'
-          ? { name: entry.name, isFile: () => false, isDirectory: () => false, isSymbolicLink: () => true }
+          ? { name: entry.name, isFile: (): boolean => false, isDirectory: (): boolean => false, isSymbolicLink: (): boolean => true }
           : entry);
     },
   };
@@ -55,7 +55,7 @@ test.each([
   ['expression-context-usage', 'api/incomplete-expression-reads.ts',
     'function unrelatedRead() { return CheckerExpressionTypeEvaluationContext.knownScope(root, scope); }',
     'unrelatedRead', 'function incompleteExpressionReads() { return CheckerExpressionTypeEvaluationContext.knownScope(root, scope); }'],
-])('%s rejects a policy violation in %s even with a healthy peer', (name, file, violation, message, replacement) => {
+])('%s rejects a policy violation in %s even with a healthy peer', (name, file, violation, message, replacement?: string) => {
   const root = mkdtempSync(path.join(realpathSync(tmpdir()), 'contract challenge '));
   const runner = `contract-${name}.mjs`;
   const pkg = path.join(root, 'packages', 'semantic-runtime');

@@ -20,8 +20,8 @@ test('effective children and slotted hooks keep their concrete callback even acr
   try {
     const inherited = f.model.replace('class App {','class App extends Base {');
     await f.change(script,inherited);
-    for (const [field,kind] of [['items','children'],['badges','slotted']]) {
-      for (const [file,marker] of [[script,field+':'],[view,field+'.length'],[script,field+'Changed()']]) {
+    for (const [field,kind] of [['items','children'],['badges','slotted']] as const) {
+      for (const [file,marker] of [[script,field+':'],[view,field+'.length'],[script,field+'Changed()']] as const) {
         for (const dest of [undefined, 'newItems']) {
           const r = f.plan(file,marker,dest);
           expect(r, marker + ': ' + r.displayText).toMatchObject({reason:'name-conflict',edits:[]});
@@ -55,13 +55,13 @@ test('checker-linked escaped reads and finite key aliases cannot disappear behin
       ['count', String.raw`co\u0075nt`, String.raw`co\u0075nt`],
       ['amount', String.raw`am\u006funt`, String.raw`am\u006funt`],
       ['price','key]', 'key'],
-    ]) {
+    ] as const) {
       const expected = f.model.lastIndexOf(use);
       const refs = f.refs(view,member+'}');
       expect(refs.rows.map(r=>[r.source?.start,r.source?.end]),member).toContainEqual([expected,expected+spelling.length]);
       expect(refs.coverage).toBe('open');
       expect(refs.rows.filter(r=>r.source?.path==='src/app.ts')).toHaveLength(2);
-      for (const [file,marker] of [[script,member+' ='],[view,member+'}'],...(member === 'price' ? [] : [[script,use]])]) {
+      for (const [file,marker] of [[script,member+' ='],[view,member+'}'],...(member === 'price' ? [] : [[script,use]] as const)] as const) {
         const plan = f.plan(file,marker,'next');
         expect(plan,marker+': '+plan.displayText).toMatchObject({status:'not-available',edits:[]});
       }
@@ -88,7 +88,7 @@ test('closed expression keys remain whole member references, never replacement f
       const refs = f.refs(view,'labelText}');
       const uses = refs.rows.filter(r=>r.source?.path==='src/app.html').map(r=>[r.source?.start,r.source?.end]);
       expect(uses,key).toEqual([[current.indexOf('labelText'),current.indexOf('labelText')+9],[current.indexOf(key),current.indexOf(key)+key.length]]);
-      for (const [file,marker] of [[script,'labelText ='],[view,'labelText}']]) {
+      for (const [file,marker] of [[script,'labelText ='],[view,'labelText}']] as const) {
         const plan = f.plan(file,marker,'heading');
         expect(plan,key+': '+plan.displayText).toMatchObject({status:'not-available',edits:[]});
       }
@@ -128,7 +128,7 @@ test('script-only fallback stops on row sources and typed payload keys, not simi
     send(data: { ticket: number }) { return data.ticket; }
     unrelated = {part: 'spare'}; ignore(data: { ticket: string }) { return data.ticket; }`);
   try {
-    for (const [marker,key] of [["part:'Pen'",'part'],["part:'Book'",'part'],['ticket: number','ticket'],['ticket; }','ticket']]) {
+    for (const [marker,key] of [["part:'Pen'",'part'],["part:'Book'",'part'],['ticket: number','ticket'],['ticket; }','ticket']] as const) {
       for (const newName of [undefined, 'sku']) {
         const r = f.plan(script,marker,newName);
         expect(r, marker + ': ' + r.displayText).toMatchObject({reason:'unresolved-candidates',edits:[]});
@@ -162,9 +162,9 @@ test('a known command selection or custom pattern is not proof of dormant value 
     for (const [declaration,value] of [
       ['const Stop=BindingCommand.define({name:"other",aliases:["stop"]},class extends TriggerBindingCommand{});','Stop'],
       ['@attributePattern({pattern:"click.trigger:left.stop",symbols:""}) class P {"click.trigger:left.stop"(name:string,value:string){return new AttrSyntax(name,value,"click","trigger");}}','P'],
-    ]) {
+    ] as const) {
       await f.change(main, registration(declaration,value));
-      for (const [file,marker] of [[script,'run(event'],[view,'run($event)'],[view,'run($event)"></button><button click.trigger="extra']]) {
+      for (const [file,marker] of [[script,'run(event'],[view,'run($event)'],[view,'run($event)"></button><button click.trigger="extra']] as const) {
         const r = f.plan(file,marker,'later');
         expect(r, value + ': ' + r.displayText).toMatchObject({reason:'unresolved-candidates',editBlocker:'listener-target-unverified',edits:[]});
       }
@@ -189,7 +189,7 @@ test('closed reads in an unfinished call survive as candidates, not replaceable 
     for (let i = 0; i < 2; i++) {
       expect(f.plan(script,'amount =','price').edits).toHaveLength(3);
       await f.change(view, broken);
-      for (const [file,marker] of [[script,'amount ='],[view,'amount}'],[view,'amount"'],[script,'save(n:']]) {
+      for (const [file,marker] of [[script,'amount ='],[view,'amount}'],[view,'amount"'],[script,'save(n:']] as const) {
         for (const name of [undefined,'price']) {
           const r = f.plan(file,marker,name);
           expect(r, marker + ': ' + r.displayText).toMatchObject({status:'not-available',reason:'unresolved-candidates', edits:[]});
@@ -335,11 +335,11 @@ test('resource renames check other registrations, aliases and formerly native ta
       ['invoice-card','depart-card'],['invoice-card','depart-two'],
       ['mark-up','mark-alt'], ['mark-up','type'],['mark-up','as-element'],['mark-up','containerless'],
       ['mark-up','dock-hold'],['mark-up','dock-right'],
-    ]) {
+    ] as const) {
       const plan = f.plan(view,from,to);
       expect(plan, from + ' → ' + to + ': ' + plan.displayText).toMatchObject({status:'not-available',reason:'name-conflict', edits:[]});
     }
-    for (const [from,to] of [['invoice-card','sales-card'],['dollars','euros'],['mark-up','mark-sale']]) {
+    for (const [from,to] of [['invoice-card','sales-card'],['dollars','euros'],['mark-up','mark-sale']] as const) {
       const safe = f.plan(view,from,to);
       expect(safe,safe.displayText).toMatchObject({status:'available'});
       const positions = [...markup.matchAll(new RegExp(from,'g'))].map(m=>m.index);
@@ -352,7 +352,7 @@ test('resource renames check other registrations, aliases and formerly native ta
 test('the runtime controller write is not a free member destination on a component', async () => {
   const f = await fixture('<p>${amount} ${row.total}</p>', 'amount = 42; row = { total: 3 };');
   try {
-    for (const [file,marker] of [[script,'amount ='],[view,'amount}']]) {
+    for (const [file,marker] of [[script,'amount ='],[view,'amount}']] as const) {
       expect(f.plan(file,marker,'$controller')).toMatchObject({status:'not-available',reason:'name-conflict', edits:[]});
       expect(f.plan(file,marker,'controller').edits).toHaveLength(2);
     }

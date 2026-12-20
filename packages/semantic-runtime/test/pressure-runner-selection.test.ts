@@ -25,7 +25,7 @@ test('every positive pressure shape passes the product selector check, with its 
     expect(query.page, query.kind).toEqual(paged ? { size: 31 } : undefined);
     expect(query.rowPageSize).toBe(query.kind === Kind.RouterOverview ? 20 : undefined);
   }
-  expect(pressureQueries({ kinds: [Kind.TemplateDocumentOwnership] })[0].query)
+  expect(pressureQueries({ kinds: [Kind.TemplateDocumentOwnership] })[0]?.query)
     .toEqual({ kind: Kind.TemplateDocumentOwnership });
 });
 

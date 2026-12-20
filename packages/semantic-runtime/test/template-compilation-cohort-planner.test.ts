@@ -313,6 +313,8 @@ describe('template compilation cohort planning', () => {
       currentPlan.appRootCompilerWorlds,
       [sharedChild, sharedChild],
       currentPlan.authoringCompilerWorld,
+      currentPlan.omittedAuthoringDefinitions,
+      currentPlan.budgetOmittedTemplateSources,
     )).toThrow(/duplicate owner/u);
 
     const retainedCohortPlan = sharedChild.cohorts[0]!;
@@ -327,6 +329,8 @@ describe('template compilation cohort planning', () => {
         candidate.ownerHandle === sharedChild.ownerHandle ? retainedSharedChild : candidate
       ),
       currentPlan.authoringCompilerWorld,
+      currentPlan.omittedAuthoringDefinitions,
+      currentPlan.budgetOmittedTemplateSources,
     );
 
     expect(owner(retainedPlan, 'shared-child').cohorts).toEqual([retainedCohortPlan]);

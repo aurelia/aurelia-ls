@@ -16,6 +16,13 @@ export const defaultPressureKinds = [
   Kind.BindingObservedDependencySummary, Kind.StateStores, Kind.I18nTranslationKeys, Kind.RouterOverview,
 ];
 
+/**
+ * @typedef {import('../out/api/contracts.js').SemanticAppQuery} PressureQuery
+ * @typedef {{ kinds?: Kind[], unsupported?: Kind[], size?: number,
+ *   cursor?: PressureQuery['cursor'], newName?: string, resourceKey?: string }} PressureOptions
+ * @param {PressureOptions} options
+ * @returns {{query: PressureQuery, expected: 'unsupported' | 'answered', problems: readonly string[]}[]}
+ */
 export function pressureQueries({ kinds = defaultPressureKinds, unsupported = [], size = 40, cursor, newName, resourceKey }) {
   const requested = [...new Set([...kinds, ...unsupported])];
   if (!requested.length) throw new Error('Empty pressure query selection.');
@@ -55,6 +62,7 @@ function kindFor(value) {
 }
 
 export function parseAppPressure(args, env = process.env) {
+  /** @type {PressureOptions & {rootArgs: string[], plan: boolean}} */
   const options = { rootArgs: [], plan: false };
   const kinds = [];
   const unsupported = [];

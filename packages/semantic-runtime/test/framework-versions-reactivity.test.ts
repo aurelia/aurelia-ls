@@ -141,7 +141,7 @@ test('Repeat recognizes derived arrays without accepting structural or same-name
       page: { size: 50 } }).value as SemanticTemplateDiagnosticsResult).rows;
     expect(rows.filter(row => row.frameworkErrorCode === 'AUR0777')
       .map(row => markup.slice(row.source?.start, row.source?.end))).toEqual(['indexed', 'fake']);
-    expect(rows.filter(row => row.source && row.source.start < markup.indexOf('indexed'))).toEqual([]);
+    expect(rows.filter(row => row.source?.start != null && row.source.start < markup.indexOf('indexed'))).toEqual([]);
     for (const [at, typeDisplay] of [[0, 'number'], [1, 'string']] as const) {
       const offset = markup.indexOf('item.id', at === 0 ? 0 : markup.indexOf('new Entries')) + 6;
       const info = app.ask({ kind: SemanticAppQueryKind.TemplateCursorInfo,
